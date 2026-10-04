@@ -9,7 +9,6 @@ import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import { needsCompletionOverride, TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
-import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
@@ -34,6 +33,7 @@ import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
 import { openTaskFlow } from "./components/task-flow.ts";
 import { hasRelations, relationPreview, type TaskOutline } from "./components/task-outline.ts";
+import { openTaskYankPopup } from "./components/task-yank-popup.ts";
 import {
 	type FooterHitZone,
 	formatFooterContent,
@@ -1472,6 +1472,22 @@ export async function renderBoardTui(
 			if (notice) showTransientFooter(notice);
 		};
 
+		const yankTask = async (task: Task) => {
+			if (modalOpen) return;
+			await runWithModalGuard(async () => {
+				const core = await getCore();
+				const repositoryRoot = await core.git.getRepositoryRoot();
+				await openTaskYankPopup({
+					screen,
+					task,
+					projectRoot: core.filesystem.rootDir,
+					repositoryRoot,
+					githubUrl: task.filePath ? await core.git.getGitHubFileUrl(task.filePath, repositoryRoot) : null,
+					onFeedback: (message, success) => showTransientFooter(` {${success ? "green" : "red"}-fg}${message}{/}`),
+				});
+			});
+		};
+
 		const openTaskPopup = async (task: Task): Promise<void> => {
 			popupOpen = true;
 			const displayed = structuredClone(task);
@@ -1514,12 +1530,7 @@ export async function renderBoardTui(
 			});
 
 			contentArea.key(["y", "Y"], async () => {
-				const success = await copyToClipboard(task.id, screen);
-				if (success) {
-					showTransientFooter(` {green-fg}Copied ${task.id} to clipboard{/}`);
-				} else {
-					showTransientFooter(" {red-fg}Failed to copy to clipboard{/}");
-				}
+				await yankTask(task);
 			});
 
 			contentArea.key(["a", "A"], async () => {
@@ -2034,12 +2045,7 @@ export async function renderBoardTui(
 			const task = column.tasks[idx];
 			if (!task) return;
 
-			const success = await copyToClipboard(task.id, screen);
-			if (success) {
-				showTransientFooter(` {green-fg}Copied ${task.id} to clipboard{/}`);
-			} else {
-				showTransientFooter(" {red-fg}Failed to copy to clipboard{/}");
-			}
+			await yankTask(task);
 		});
 
 		keys.bind(["a", "A"], async () => {

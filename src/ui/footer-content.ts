@@ -20,7 +20,7 @@ export function getBoardFooterContent(
 	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
 	const outline = options.hasOutline ? " | {cyan-fg}[O]{/}Outline" : "";
 	const taskActions = options.hasSelection
-		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
+		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank menu"
 		: "";
 	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
@@ -28,7 +28,7 @@ export function getBoardFooterContent(
 export function getTaskListFooterContent(options: TaskFooterOptions): string {
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
 	const taskActions = options.hasSelection
-		? " | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
+		? " | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank menu"
 		: " | {cyan-fg}[N]{/}New";
 	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }

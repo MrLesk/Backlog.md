@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { $ } from "bun";
 import lockfile from "proper-lockfile";
 import type { BacklogConfig } from "../types/index.ts";
+import { buildGitHubFileUrl } from "../utils/github-file-url.ts";
 import { refreshOrigin } from "./refresh.ts";
 
 type GitPathContext = {
@@ -669,6 +670,23 @@ export class GitOperations {
 
 	async getRepositoryRoot(cwd = this.projectRoot): Promise<string | null> {
 		return await this.resolveRepoRoot(cwd);
+	}
+
+	async getGitHubFileUrl(filePath: string, repositoryRoot: string | null): Promise<string | null> {
+		if (!repositoryRoot) return null;
+		const [branch, remoteUrl] = await Promise.all([this.getCurrentBranch(), this.getRemoteUrl("origin")]);
+		if (!remoteUrl) return null;
+		const repositoryRelativePath = relative(repositoryRoot, resolve(this.projectRoot, filePath));
+		return buildGitHubFileUrl(remoteUrl, branch, repositoryRelativePath);
+	}
+
+	private async getRemoteUrl(remoteName: string): Promise<string | null> {
+		try {
+			const { stdout } = await this.execGit(["config", "--get", `remote.${remoteName}.url`], { readOnly: true });
+			return stdout.trim() || null;
+		} catch {
+			return null;
+		}
 	}
 
 	async listWorktrees(): Promise<Array<{ path: string; branch?: string; commit: string }>> {
