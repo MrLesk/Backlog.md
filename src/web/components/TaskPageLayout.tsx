@@ -1,8 +1,15 @@
-import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useRef } from "react";
+import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { pageLabelOf } from "../lib/app-pages.ts";
-import { pageBeneath } from "../lib/task-links.ts";
+import { pageBeneath, taskTextTarget } from "../lib/task-links.ts";
+
+/** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
+interface ViewedFile {
+	path: string;
+	viewer: ReactNode;
+	onClose: () => void;
+}
 
 interface TaskPageLayoutProps {
 	taskId: string;
@@ -27,13 +34,20 @@ interface TaskPageLayoutProps {
 	side?: ReactNode;
 	/** Runs before any control inside the page sees a key, for the keyboard shortcuts of the task. */
 	onKeyDownCapture?: KeyboardEventHandler;
+	/**
+	 * The file open in the viewer, shown in place of the title and the sections; the notices stay above it. The task
+	 * text stays mounted but hidden, so it comes back as it was: open subtask levels, drawn diagrams, a comment being
+	 * written, and the scroll position. While a file is open the head shows only the breadcrumb, which names the file,
+	 * and Close; Escape and the task ID in the breadcrumb return to the task text.
+	 */
+	file?: ViewedFile;
 }
 
 /**
  * The page a task opens as, over the page it was opened from: a head row with the breadcrumb, the actions and the close
  * button, which stays in place while the body below it scrolls; then the title and the sections in a reading column
- * beside the properties. It holds no task data: TaskDetails fills it, and App draws it with only its head while the task's
- * first read is pending.
+ * beside the properties, or a file of the task in place of the title and the sections. It holds no task data:
+ * TaskDetails fills it, and App draws it with only its head while the task's first read is pending.
  */
 export default function TaskPageLayout({
 	taskId,
@@ -46,9 +60,15 @@ export default function TaskPageLayout({
 	main,
 	side,
 	onKeyDownCapture,
+	file,
 }: TaskPageLayoutProps) {
 	const pageRef = useRef<HTMLElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	// Where the task text was scrolled to, kept while it is shown, so returning from a file goes back there.
+	const taskTextScrollTopRef = useRef(0);
+	// What had focus when the file opened: the file's link in a side panel, which gets focus back with the task text.
+	const fileOpenerRef = useRef<HTMLElement | null>(null);
+	const filePath = file?.path;
 
 	// A task that opens, here or in place of another one, starts at its top with keyboard focus on the page. Focus goes
 	// back to what opened the task when the page closes: TaskPageLayer in Layout.tsx does that.
@@ -83,6 +103,23 @@ export default function TaskPageLayout({
 		};
 	}, []);
 
+	// A file that opens, or replaces another one, is shown from its first line, and focus stays on the link that opened
+	// it, so the next file is one key away. Returning to the task text restores its scroll position and puts focus back
+	// on that link. Layout effects run before the focus rule above sees a focused control disappear with the viewer.
+	useLayoutEffect(() => {
+		const body = bodyRef.current;
+		if (!body) return;
+		if (filePath !== undefined) {
+			const focused = document.activeElement as HTMLElement | null;
+			if (focused?.matches("a[href]") && pageRef.current?.contains(focused)) fileOpenerRef.current = focused;
+			body.scrollTop = 0;
+			return;
+		}
+		body.scrollTop = taskTextScrollTopRef.current;
+		if (fileOpenerRef.current?.isConnected) fileOpenerRef.current.focus({ preventScroll: true });
+		fileOpenerRef.current = null;
+	}, [filePath]);
+
 	return (
 		<article
 			ref={pageRef}
@@ -92,18 +129,20 @@ export default function TaskPageLayout({
 			onKeyDownCapture={onKeyDownCapture}
 			onKeyDown={(event) => {
 				// Escape closes the page only when no control inside it handled the key: a control that uses Escape, such as
-				// an open menu or list of suggestions, calls preventDefault on it.
+				// an open menu or list of suggestions, calls preventDefault on it. With a file open, Escape returns to the
+				// task text instead.
 				if (event.key !== "Escape" || event.defaultPrevented || closeDisabled) return;
 				event.preventDefault();
 				event.stopPropagation();
-				onClose();
+				if (file) file.onClose();
+				else onClose();
 			}}
 			className="flex h-full flex-col outline-none"
 		>
 			<div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft panel-gutter py-2">
-				<TaskBreadcrumb taskId={taskId} />
+				<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
 				<div className="ml-auto flex shrink-0 items-center gap-1.5">
-					{actions}
+					{!file && actions}
 					<button
 						type="button"
 						onClick={onClose}
@@ -118,14 +157,24 @@ export default function TaskPageLayout({
 					</button>
 				</div>
 			</div>
-			<div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto panel-gutter pt-6 pb-10">
+			<div
+				ref={bodyRef}
+				onScroll={() => {
+					if (!file && bodyRef.current) taskTextScrollTopRef.current = bodyRef.current.scrollTop;
+				}}
+				className="min-h-0 flex-1 overflow-y-auto panel-gutter pt-6 pb-10"
+			>
 				{main !== undefined && (
 					<TaskColumns
 						main={
 							<>
 								{notices}
-								{heading}
-								{main}
+								{/* "contents" keeps the heading and the sections in the column's own spacing. */}
+								<div className={file ? "hidden" : "contents"}>
+									{heading}
+									{main}
+								</div>
+								{file?.viewer}
 							</>
 						}
 						side={side}
@@ -136,9 +185,21 @@ export default function TaskPageLayout({
 	);
 }
 
-/** The way back to the page beneath the task, by its name, followed by the open task's ID. */
-function TaskBreadcrumb({ taskId }: { taskId: string }) {
-	const page = pageBeneath(useAddressBarLocation());
+/**
+ * The way back to the page beneath the task, by its name, followed by the open task's ID. With a file open, the ID
+ * links back to the task text and the file's name follows it.
+ */
+function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: string }) {
+	const addressBarLocation = useAddressBarLocation();
+	const page = pageBeneath(addressBarLocation);
+	const taskText = taskTextTarget(addressBarLocation);
+	const crumbSeparator = (
+		<li aria-hidden="true" className="flex text-ink-3">
+			<svg viewBox="0 0 16 16" className="size-3.5">
+				<path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+			</svg>
+		</li>
+	);
 
 	return (
 		<nav aria-label="Breadcrumb" className="min-w-0">
@@ -151,14 +212,29 @@ function TaskBreadcrumb({ taskId }: { taskId: string }) {
 						{pageLabelOf(page.pathname) ?? "Back"}
 					</Link>
 				</li>
-				<li aria-hidden="true" className="flex text-ink-3">
-					<svg viewBox="0 0 16 16" className="size-3.5">
-						<path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
-				</li>
-				<li aria-current="page" className="min-w-0 font-mono text-xs font-medium text-ink wrap-anywhere">
-					{taskId}
-				</li>
+				{crumbSeparator}
+				{fileName === undefined ? (
+					<li aria-current="page" className="min-w-0 font-mono text-xs font-medium text-ink wrap-anywhere">
+						{taskId}
+					</li>
+				) : (
+					<>
+						<li className="min-w-0">
+							<Link
+								to={taskText.to}
+								state={taskText.state}
+								replace={taskText.replace}
+								className="rounded-[4px] font-mono text-xs font-medium wrap-anywhere transition-colors duration-200 hover:text-ink focus-ring"
+							>
+								{taskId}
+							</Link>
+						</li>
+						{crumbSeparator}
+						<li aria-current="page" className="min-w-0 font-mono text-xs font-medium text-ink wrap-anywhere">
+							{fileName}
+						</li>
+					</>
+				)}
 			</ol>
 		</nav>
 	);
@@ -215,3 +291,17 @@ export function TaskPanel({ title, count, children }: { title: string; count?: n
 		</section>
 	);
 }
+
+/** The last segment of a file's path, which the breadcrumb shows. */
+function fileNameOf(path: string): string {
+	return path.split("/").filter(Boolean).at(-1) ?? path;
+}
+
+/**
+ * The two kinds of buttons of a task page's head, its file viewer and the dialog that creates a task, as drawn:
+ * outlined, and ink for the main action.
+ */
+export const SECONDARY_BUTTON =
+	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50";
+export const PRIMARY_BUTTON =
+	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50";

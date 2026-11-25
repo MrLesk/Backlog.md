@@ -3,6 +3,7 @@ export const DEFAULT_BROWSER_HOSTNAME = "127.0.0.1";
 export const REMOTE_ACCESS_WARNING =
 	"WARNING: INSECURE REMOTE ACCESS\n" +
 	"Anyone who can reach this server can read and change Backlog data and project configuration without authentication.\n" +
+	"They can also read any file in the project folder and open files in the editor on this computer.\n" +
 	"Status-change commands can execute with your account's permissions, allowing access to other local files and credentials.\n" +
 	"HTTP traffic is not encrypted. Do not expose this server to the public internet.";
 

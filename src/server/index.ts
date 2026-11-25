@@ -39,6 +39,7 @@ import {
 import { launchBrowser } from "../utils/browser-launch.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
+import { startEditorFromServer } from "../utils/editor.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
@@ -54,6 +55,7 @@ import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { getVersion } from "../utils/version.ts";
+import { readProjectFileText, resolveProjectFile } from "./project-files.ts";
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -525,6 +527,10 @@ export class BacklogServer {
 						POST: async (req: Request & { params: { id: string } }) =>
 							await this.handleArchiveContentRecord("document", req.params.id),
 					},
+					"/api/docs/:id/open-in-editor": {
+						POST: async (req: Request & { params: { id: string } }) =>
+							await this.handleOpenRecordInEditor("document", req.params.id),
+					},
 					"/api/decisions": {
 						GET: async () => await this.handleListDecisions(),
 						POST: async (req: Request) => await this.handleCreateDecision(req),
@@ -540,6 +546,10 @@ export class BacklogServer {
 					"/api/decisions/:id/archive": {
 						POST: async (req: Request & { params: { id: string } }) =>
 							await this.handleArchiveContentRecord("decision", req.params.id),
+					},
+					"/api/decisions/:id/open-in-editor": {
+						POST: async (req: Request & { params: { id: string } }) =>
+							await this.handleOpenRecordInEditor("decision", req.params.id),
 					},
 					"/api/drafts": {
 						GET: async () => await this.handleListDrafts(),
@@ -594,6 +604,13 @@ export class BacklogServer {
 					},
 					"/api/search": {
 						GET: async (req: Request) => await this.handleSearch(req),
+					},
+					// Any regular file inside the project root (project-files.ts), for the file viewer and Open in editor.
+					"/api/project-file": {
+						GET: async (req: Request) => await this.handleReadProjectFile(req),
+					},
+					"/api/project-file/open-in-editor": {
+						POST: async (req: Request) => await this.handleOpenProjectFileInEditor(req),
 					},
 					// Serve files placed under backlog/assets at /assets/<relative-path>
 					"/assets/*": {
@@ -786,6 +803,62 @@ export class BacklogServer {
 			console.error("Error serving asset:", error);
 			return new Response("Internal Server Error", { status: 500 });
 		}
+	}
+
+	/** The text of a file of the project for the viewer of the task page, or why it is not shown (project-files.ts). */
+	private async handleReadProjectFile(req: Request): Promise<Response> {
+		const path = new URL(req.url).searchParams.get("path") ?? "";
+		try {
+			const file = await readProjectFileText(this.core.filesystem.rootDir, path);
+			if (!file.ok) return Response.json({ error: file.error }, { status: file.status });
+			return Response.json({ path, content: file.content });
+		} catch (error) {
+			console.error("Error reading project file:", error);
+			return Response.json({ error: `${path} could not be read.` }, { status: 500 });
+		}
+	}
+
+	/** Opens a file inside the project, given by its path from the project root, in the editor. */
+	private async handleOpenProjectFileInEditor(req: Request): Promise<Response> {
+		const body = await req.json().catch(() => null);
+		const path = typeof body?.path === "string" ? body.path : "";
+		try {
+			const file = await resolveProjectFile(this.core.filesystem.rootDir, path);
+			if (!file.ok) return Response.json({ error: file.error, path }, { status: file.status });
+			return await this.editorStartResponse(file.filePath, path);
+		} catch (error) {
+			console.error("Error opening project file in the editor:", error);
+			return Response.json({ error: `${path} could not be opened in the editor.`, path }, { status: 500 });
+		}
+	}
+
+	/**
+	 * Opens the file of a document or a decision in the editor. Backlog.md found the file itself, so it opens wherever
+	 * it is kept, even in a docs folder that a link places outside the project.
+	 */
+	private async handleOpenRecordInEditor(kind: ContentRecordKind, id: string): Promise<Response> {
+		try {
+			const record = kind === "document" ? await this.core.getDocument(id) : await this.core.getDecision(id);
+			if (!record) return Response.json({ error: CONTENT_RECORD_WORDS[kind].notFound(id) }, { status: 404 });
+			return await this.editorStartResponse(
+				this.core.filesystem.contentRecordFilePath(kind, record),
+				this.core.filesystem.contentRecordProjectPath(kind, record),
+			);
+		} catch (error) {
+			if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+			throw error;
+		}
+	}
+
+	/**
+	 * Starts the editor the CLI would use on `filePath` (startEditorFromServer). When it cannot be started, the answer
+	 * says why and carries `pathToCopy`, the path the page offers to copy so the person can open the file themselves.
+	 */
+	private async editorStartResponse(filePath: string, pathToCopy: string): Promise<Response> {
+		const config = await this.core.filesystem.loadConfig();
+		const start = await startEditorFromServer(filePath, config, this.core.filesystem.rootDir);
+		if (!start.started) return Response.json({ error: start.reason, path: pathToCopy }, { status: 422 });
+		return Response.json({ success: true });
 	}
 
 	private async handleRequest(req: Request, server: Server<unknown>): Promise<Response> {
@@ -2205,7 +2278,10 @@ export class BacklogServer {
 			const agentInstructions = Array.isArray(body.agentInstructions) ? body.agentInstructions : [];
 			const installClaudeAgentFlag = parseOptionalBoolean(body.installClaudeAgent) ?? false;
 			const filesystemOnly = parseOptionalBoolean(body.filesystemOnly) ?? false;
-			const advancedConfig = body.advancedConfig || {};
+			const advancedConfig = { ...(body.advancedConfig || {}) };
+			// The browser cannot choose a command for this server to run, as in Settings: Open in editor runs
+			// defaultEditor, so it is set with `backlog config` only.
+			delete advancedConfig.defaultEditor;
 
 			// Input validation (browser layer responsibility)
 			if (!projectName) {

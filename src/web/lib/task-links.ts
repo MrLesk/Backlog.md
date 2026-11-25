@@ -2,7 +2,8 @@
  * Where a link to a task goes, and what stays beneath an open task. Every place in the browser that opens a task (rows,
  * cards, subtask trees, parent links, dependency links, Markdown task links, search results and the task rows of other
  * pages) builds its link here, so a task opens the same way from anywhere, over the page it was opened from, and
- * closing it returns to that page.
+ * closing it returns to that page. The links to the files of an open task, shown in its file viewer, are built here
+ * too (taskFileLinkTarget).
  */
 
 import type { Task } from "../../types";
@@ -96,4 +97,43 @@ export function taskLinkTarget(
 /** The accessible name of a link that opens a task, the same wherever the link is. */
 export function taskLinkLabel(task: Pick<Task, "id" | "title">): string {
 	return task.title ? `Open ${task.id}: ${task.title}` : `Open ${task.id}`;
+}
+
+/**
+ * The fragment of an open task's address that names the file shown in its viewer, by its path from the project root:
+ * /tasks/BACK-1/title#file=src/index.ts. A reload or a copied link opens the same file.
+ */
+const FILE_FRAGMENT = "#file=";
+
+/** The file that the address at `location` opens in the task's viewer, or null when it shows the task text. */
+export function viewedFileOf(location: { hash: string }): string | null {
+	if (!location.hash.startsWith(FILE_FRAGMENT)) return null;
+	try {
+		return decodeURIComponent(location.hash.slice(FILE_FRAGMENT.length)) || null;
+	} catch {
+		// A malformed escape names no file.
+		return null;
+	}
+}
+
+/**
+ * The link to a file of the task open at `location`, shown in its viewer. Only the fragment changes: the task route,
+ * its query and its history state (the page beneath) stay, and the link replaces the current entry, so browser Back
+ * still closes the task. Slashes stay readable in the address.
+ */
+export function taskFileLinkTarget(path: string, location: { pathname: string; search: string; state?: unknown }) {
+	return sameTaskTarget(location, `${FILE_FRAGMENT}${encodeURIComponent(path).replaceAll("%2F", "/")}`);
+}
+
+/** The way back from a file to the text of the task open at `location`: the same address without the fragment. */
+export function taskTextTarget(location: { pathname: string; search: string; state?: unknown }) {
+	return sameTaskTarget(location, "");
+}
+
+function sameTaskTarget(location: { pathname: string; search: string; state?: unknown }, hash: string): TaskLinkTarget {
+	return {
+		to: `${location.pathname}${location.search}${hash}`,
+		state: readTaskRouteState(location.state),
+		replace: true,
+	};
 }
