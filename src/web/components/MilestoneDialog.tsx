@@ -1,4 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
+import MarkdownEditor from "./MarkdownEditor";
 import Modal from "./Modal";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 
@@ -6,22 +7,23 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 export const DIALOG_FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
 
 interface MilestoneDialogProps {
-	/** The name and due date of the milestone to edit; absent for a new milestone. */
-	milestone?: { name: string; dueDate: string };
+	/** The name, due date and description of the milestone to edit; absent for a new milestone. */
+	milestone?: { name: string; dueDate: string; description: string };
 	onClose: () => void;
 	/**
-	 * Saves the trimmed name and the due date ("" for none), then closes the dialog. When it throws, the dialog stays
+	 * Saves the trimmed name, the due date ("" for none) and, when editing, the description, then closes the dialog. When it throws, the dialog stays
 	 * open and shows the error's message.
 	 */
-	onSave: (name: string, dueDate: string) => Promise<void>;
+	onSave: (name: string, dueDate: string, description: string) => Promise<void>;
 }
 
-/** The dialog that creates a milestone, or changes the name and due date of one: the same fields in both modes. */
+/** The dialog that creates a milestone with a name and due date, or changes the name, due date and description of one. */
 export default function MilestoneDialog({ milestone, onClose, onSave }: MilestoneDialogProps) {
 	const isNew = milestone === undefined;
 	const saveLabel = isNew ? "Create" : "Save";
 	const [name, setName] = useState(milestone?.name ?? "");
 	const [dueDate, setDueDate] = useState(milestone?.dueDate ?? "");
+	const [description, setDescription] = useState(milestone?.description ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const [isSaving, setIsSaving] = useState(false);
 	// Modal focuses the field after it notes the control that opened the dialog, which gets focus back on close.
@@ -38,7 +40,7 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 		setIsSaving(true);
 		setError(null);
 		try {
-			await onSave(value, dueDate);
+			await onSave(value, dueDate, description);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -51,7 +53,7 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 			isOpen
 			onClose={onClose}
 			title={isNew ? "New milestone" : "Edit milestone"}
-			maxWidthClass="max-w-md"
+			maxWidthClass={isNew ? "max-w-md" : "max-w-3xl"}
 			initialFocusRef={nameField}
 		>
 			<form onSubmit={save} className="space-y-4">
@@ -86,6 +88,12 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 						className={DIALOG_FIELD}
 					/>
 				</div>
+				{!isNew && (
+					<div className="space-y-2">
+						<span className="text-sm font-medium text-ink">Description</span>
+						<MarkdownEditor value={description} onChange={setDescription} height={320} label="Description" />
+					</div>
+				)}
 				<div className="flex justify-end gap-2">
 					<button type="button" onClick={onClose} className={SECONDARY_BUTTON}>
 						Cancel
