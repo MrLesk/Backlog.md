@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import { closeServer, createUniqueTestDir, listenOnEphemeralPort, safeCleanup } from "./test-utils.ts";
+import { closeServer, createTestDirOutsideRepository, listenOnEphemeralPort, safeCleanup } from "./test-utils.ts";
 
 // The browser reads and opens files of the project through /api/project-file. These tests run a real server on a
 // temporary project with a folder beside it, "outside", that the browser must never reach.
@@ -73,7 +73,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 beforeEach(async () => {
-	testRoot = createUniqueTestDir("server-project-files");
+	testRoot = await createTestDirOutsideRepository("server-project-files");
 	projectRoot = join(testRoot, "project");
 	outsideRoot = join(testRoot, "outside");
 	await mkdir(join(projectRoot, "src"), { recursive: true });
