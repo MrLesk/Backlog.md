@@ -1589,6 +1589,38 @@ describe("task detail routes", () => {
 		expect(window.location.pathname).toBe("/tasks");
 	});
 
+	it("keeps edits on another task when an earlier archive finishes", async () => {
+		const container = await renderApp("/tasks/BACK-101");
+		await click(container.querySelector("button[aria-label='More actions']") as HTMLButtonElement);
+		const archiveItem = Array.from(container.querySelectorAll("[role='menuitem']")).find(
+			(element) => element.textContent === "Archive",
+		);
+		const archive = new FetchOperation("pending archive", [
+			expectFetch("archive", "/api/tasks/BACK-101/archive", { manual: true, settleOn: "response" }),
+		]);
+		await click(archiveItem as HTMLButtonElement);
+		archive.finish();
+
+		const search = container.querySelector("input[aria-label='Search project']") as HTMLInputElement;
+		await setInputValue(search, "Padded", [expectFetch("sidebar search", "/api/search")]);
+		const result = Array.from(container.querySelectorAll("a")).find(
+			(link) => link.textContent?.includes("Padded subtask") && !link.closest("[inert]"),
+		);
+		await click(result as HTMLAnchorElement, [expectFetch("second task", "/api/task/BACK-001.02")]);
+		const edit = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find(
+			(button) => button.textContent === "Edit",
+		);
+		await click(edit as HTMLButtonElement);
+		const titleField = () => taskPageOf(container)?.querySelector<HTMLInputElement>("input[placeholder='Enter task title']");
+		await setInputValue(titleField() as HTMLInputElement, "Unsaved title");
+
+		await runOperation("refresh after archive", [expectFetch("updated tasks", "/api/search")], () => {
+			archive.respond("archive", json({}));
+		});
+		expect(window.location.pathname).toBe("/tasks/BACK-001.02/padded-subtask");
+		expect(titleField()?.value).toBe("Unsaved title");
+	});
+
 	it("ignores a stale route response when a newer task wins the navigation race", async () => {
 		const container = await renderApp("/tasks");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "task list");
