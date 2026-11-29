@@ -40,6 +40,7 @@ const emptyDuplicatePlan = (): DuplicateRepairPlan => ({
 
 let tasks: Task[] = [];
 let milestones: Milestone[] = [];
+let archivedMilestones: Milestone[] = [];
 let duplicatePlan: DuplicateRepairPlan = emptyDuplicatePlan();
 let failNextSearch = false;
 let configHold: Promise<void> | null = null;
@@ -119,7 +120,7 @@ const respond = async (url: URL): Promise<Response> => {
 		return json(results);
 	}
 	if (url.pathname === "/api/milestones") return json(milestones);
-	if (url.pathname === "/api/milestones/archived") return json([]);
+	if (url.pathname === "/api/milestones/archived") return json(archivedMilestones);
 	if (url.pathname === "/api/tasks/duplicates") return json(duplicatePlan);
 	if (url.pathname === "/api/version") return json({ version: "test" });
 	return json([]);
@@ -186,8 +187,8 @@ const settle = async () => {
 	});
 };
 
-const renderBoard = async (): Promise<HTMLElement> => {
-	setupDom("/board");
+const renderTasksPage = async (path = "/board"): Promise<HTMLElement> => {
+	setupDom(path);
 	const container = document.getElementById("root") as HTMLElement;
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -198,7 +199,7 @@ const renderBoard = async (): Promise<HTMLElement> => {
 		);
 		await Promise.resolve();
 	});
-	await waitFor(() => (container.textContent ?? "").includes(tasks[0]?.title ?? ""), "initial board content");
+	await waitFor(() => (container.textContent ?? "").includes(tasks[0]?.title ?? ""), "initial task content");
 	await settle();
 	requestLog = [];
 	return container;
@@ -229,6 +230,7 @@ afterEach(() => {
 	activeDom = null;
 	tasks = [];
 	milestones = [];
+	archivedMilestones = [];
 	duplicatePlan = emptyDuplicatePlan();
 	failNextSearch = false;
 	configHold = null;
@@ -238,7 +240,7 @@ afterEach(() => {
 describe("in-place data refresh", () => {
 	it.each(["automatically", "with Retry"])("reconnects %s, catches up and keeps receiving later task changes", async (mode) => {
 		tasks = [makeTask("TASK-1", "Original card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 		await waitFor(() => openSockets().some((socket) => socket.onopen !== null), "the browser connection");
 
 		jest.useFakeTimers();
@@ -275,7 +277,7 @@ describe("in-place data refresh", () => {
 
 	it("applies an external task edit in place through a single search refetch", async () => {
 		tasks = [makeTask("TASK-1", "Original title", "To Do"), makeTask("TASK-2", "Neighbor card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 		const neighborBefore = Array.from(container.querySelectorAll("h4")).find(
 			(node) => node.textContent === "Neighbor card",
 		);
@@ -301,7 +303,7 @@ describe("in-place data refresh", () => {
 
 	it("moves a card between columns in place when its status changes externally", async () => {
 		tasks = [makeTask("TASK-1", "Moving card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 
 		// The nearest ancestor that carries an h3 heading is the task's column,
 		// and that heading is the column's status title.
@@ -330,7 +332,7 @@ describe("in-place data refresh", () => {
 
 	it("shows an externally created task without a full reload", async () => {
 		tasks = [makeTask("TASK-1", "Existing card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 
 		tasks = [...tasks, makeTask("TASK-2", "Brand new card", "To Do")];
 		await act(async () => {
@@ -347,7 +349,7 @@ describe("in-place data refresh", () => {
 
 	it("treats a broadcast that echoes already-applied data as a no-op", async () => {
 		tasks = [makeTask("TASK-1", "Stable card", "To Do")];
-		await renderBoard();
+		await renderTasksPage();
 
 		await act(async () => {
 			getAppDataWebSocket().deliver("tasks-updated");
@@ -358,9 +360,36 @@ describe("in-place data refresh", () => {
 		expect(requestedPaths()).toEqual(["/api/search"]);
 	});
 
+	it.each(["/tasks", "/board"])("keeps the saved milestone filter on %s when the milestone is archived", async (path) => {
+		const assigned = makeTask("TASK-1", "Assigned to launch", "To Do", { milestone: "m-1" });
+		const unassigned = makeTask("TASK-2", "Needs a milestone", "To Do");
+		tasks = [assigned, unassigned];
+		const launch = { id: "m-1", title: "Launch", description: "", rawContent: "" };
+		milestones = [launch];
+		const container = await renderTasksPage(`${path}?milestone=m-1`);
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-controls="task-filters"]')!.click());
+		const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Filter by milestone"]')!;
+		expect(picker.selectedOptions[0]?.textContent).toBe("Launch");
+
+		milestones = [];
+		archivedMilestones = [launch];
+		await act(async () => getAppDataWebSocket().deliver("milestones-updated"));
+		await waitFor(() => !picker.querySelector('option[value="m-1"]:not([hidden])'), "archived milestone to leave the picker");
+		expect(container.textContent).toContain(assigned.title);
+		expect(container.textContent).not.toContain(unassigned.title);
+		expect(picker.value).toBe("m-1");
+
+		await act(async () => {
+			picker.value = "__none";
+			picker.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(container.textContent).toContain(unassigned.title);
+		expect(container.textContent).not.toContain(assigned.title);
+	});
+
 	it("refetches milestone entities incrementally on a milestone-scoped broadcast", async () => {
 		tasks = [makeTask("TASK-1", "Milestone card", "To Do")];
-		await renderBoard();
+		await renderTasksPage();
 
 		milestones = [
 			{ id: "m-1", title: "Launch", description: "", rawContent: "", createdDate: "2026-07-10" } as Milestone,
@@ -389,7 +418,7 @@ describe("in-place data refresh", () => {
 			repairable: true,
 			fingerprint: "live-plan",
 		} as DuplicateRepairPlan;
-		await renderBoard();
+		await renderTasksPage();
 
 		// Editing a colliding task changes the plan's fingerprint without
 		// changing the ID set, so the plan must be refetched anyway.
@@ -404,7 +433,7 @@ describe("in-place data refresh", () => {
 
 	it("routes the next refresh through the full loader while a load error stands", async () => {
 		tasks = [makeTask("TASK-1", "Error-state card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 
 		await act(async () => {
 			getAppDataWebSocket().deliver(JSON.stringify({ type: "error", message: "corpus failed" }));
@@ -433,7 +462,7 @@ describe("in-place data refresh", () => {
 
 	it("adopts the scope of an in-flight full refresh instead of superseding it", async () => {
 		tasks = [makeTask("TASK-1", "Race card", "To Do")];
-		await renderBoard();
+		await renderTasksPage();
 
 		let releaseConfig = () => {};
 		configHold = new Promise<void>((resolve) => {
@@ -458,7 +487,7 @@ describe("in-place data refresh", () => {
 
 	it("falls back to the full reload when the incremental refresh fails", async () => {
 		tasks = [makeTask("TASK-1", "Fallback card", "To Do")];
-		const container = await renderBoard();
+		const container = await renderTasksPage();
 
 		failNextSearch = true;
 		tasks = [makeTask("TASK-1", "Fallback card renamed", "To Do")];

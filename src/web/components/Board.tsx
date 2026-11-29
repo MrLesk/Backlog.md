@@ -3,7 +3,7 @@ import { type Milestone, type Task } from '../../types';
 import { apiClient, type ReorderTaskPayload } from '../lib/api';
 import {
   buildLanes,
-  createMilestoneCanonicalizer,
+  createLaneMilestoneResolver,
   DEFAULT_LANE_KEY,
   groupTasksByLaneAndStatus,
   type LaneMode,
@@ -83,8 +83,8 @@ const Board: React.FC<BoardProps> = ({
   const subtaskLevels = useSubtaskLevels();
   const terminalStatus = getTerminalStatus(statuses);
   const resolveStatus = useMemo(() => createStatusResolver(statuses), [statuses]);
-  const canonicalizeMilestone = useMemo(
-    () => createMilestoneCanonicalizer(milestoneEntities, archivedMilestones),
+  const laneMilestone = useMemo(
+    () => createLaneMilestoneResolver(milestoneEntities, archivedMilestones),
     [milestoneEntities, archivedMilestones]
   );
   const archivedMilestoneIds = useMemo(
@@ -161,7 +161,7 @@ const Board: React.FC<BoardProps> = ({
         (task) =>
           resolveStatus(task.status) === targetStatus &&
           (targetMilestone === undefined ||
-            canonicalizeMilestone(task.milestone) === canonicalizeMilestone(targetMilestone))
+            laneMilestone(task.milestone) === laneMilestone(targetMilestone))
       );
     if (landsWhereItAlreadyIs) return;
 

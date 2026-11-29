@@ -1,7 +1,12 @@
 import type { Milestone, Task } from "../../types";
 import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp.ts";
-import { getMilestoneLabel, milestoneKey, normalizeMilestoneName } from "../utils/milestones";
+import {
+	collectArchivedMilestoneKeys,
+	getMilestoneLabel,
+	milestoneKey,
+	normalizeMilestoneName,
+} from "../utils/milestones";
 
 export type LaneMode = "none" | "milestone";
 
@@ -151,16 +156,18 @@ function canonicalizeMilestone(value: string | null | undefined, aliasMap: Map<s
 	return normalized;
 }
 
-/**
- * Resolves a milestone value (an ID, a numeric alias or a unique title) to the milestone ID its lane is keyed by,
- * with the same rules buildLanes and groupTasksByLaneAndStatus use.
- */
-export function createMilestoneCanonicalizer(
+/** Only active milestones have lanes. Tasks assigned to an archived milestone share the No milestone lane. */
+export function createLaneMilestoneResolver(
 	milestoneEntities: Milestone[],
-	archivedMilestones: Milestone[] = [],
+	archivedMilestones: Milestone[],
+	archivedMilestoneIds = collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities),
 ): (value: string | null | undefined) => string {
 	const aliasMap = buildMilestoneAliasMap(milestoneEntities, archivedMilestones);
-	return (value) => canonicalizeMilestone(value, aliasMap);
+	const archivedKeys = new Set(archivedMilestoneIds.map(milestoneKey));
+	return (value) => {
+		const id = canonicalizeMilestone(value, aliasMap);
+		return archivedKeys.has(milestoneKey(id)) ? "" : id;
+	};
 }
 
 export function buildLanes(
@@ -180,15 +187,16 @@ export function buildLanes(
 		];
 	}
 
-	const archivedKeys = new Set((options?.archivedMilestoneIds ?? []).map((id) => milestoneKey(id)));
-	const aliasMap = buildMilestoneAliasMap(milestoneEntities, options?.archivedMilestones ?? []);
+	const laneMilestone = createLaneMilestoneResolver(
+		milestoneEntities,
+		options?.archivedMilestones ?? [],
+		options?.archivedMilestoneIds,
+	);
 	const milestonesByKey = new Map<string, string>();
 	const addMilestone = (value: string) => {
-		const normalized = canonicalizeMilestone(value, aliasMap);
+		const normalized = laneMilestone(value);
 		if (!normalized) return;
 		const key = milestoneKey(normalized);
-		if (!key) return;
-		if (archivedKeys.has(key)) return;
 		if (milestonesByKey.has(key)) return;
 		milestonesByKey.set(key, normalized);
 	};
@@ -349,22 +357,11 @@ export function groupTasksByLaneAndStatus(
 	options?: { archivedMilestoneIds?: string[]; milestoneEntities?: Milestone[]; archivedMilestones?: Milestone[] },
 ): Map<string, Map<string, Task[]>> {
 	const result = new Map<string, Map<string, Task[]>>();
-	const archivedKeys = new Set((options?.archivedMilestoneIds ?? []).map((id) => milestoneKey(id)));
-	const aliasMap = buildMilestoneAliasMap(options?.milestoneEntities ?? [], options?.archivedMilestones ?? []);
-	const normalizedTasks = tasks.map((task) => {
-		const canonicalMilestone = canonicalizeMilestone(task.milestone, aliasMap);
-		const key = milestoneKey(canonicalMilestone);
-		if (!key || (archivedKeys.size > 0 && archivedKeys.has(key))) {
-			if (task.milestone === undefined) {
-				return task;
-			}
-			return { ...task, milestone: undefined };
-		}
-		if (task.milestone === canonicalMilestone) {
-			return task;
-		}
-		return { ...task, milestone: canonicalMilestone };
-	});
+	const laneMilestone = createLaneMilestoneResolver(
+		options?.milestoneEntities ?? [],
+		options?.archivedMilestones ?? [],
+		options?.archivedMilestoneIds,
+	);
 
 	const ensureStatusMap = (laneKey: string): Map<string, Task[]> => {
 		const existing = result.get(laneKey);
@@ -382,9 +379,9 @@ export function groupTasksByLaneAndStatus(
 	}
 
 	const resolveStatus = createStatusResolver(statuses);
-	for (const task of normalizedTasks) {
+	for (const task of tasks) {
 		const statusKey = resolveStatus(task.status ?? "");
-		const laneKey = mode === "milestone" ? laneKeyFromMilestone(task.milestone) : DEFAULT_LANE_KEY;
+		const laneKey = mode === "milestone" ? laneKeyFromMilestone(laneMilestone(task.milestone)) : DEFAULT_LANE_KEY;
 		const statusMap = ensureStatusMap(laneKey);
 
 		let bucket = statusMap.get(statusKey);

@@ -8,7 +8,7 @@ import { createTaskHierarchy } from "../../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import type { LaneMode } from "../lib/lanes.ts";
+import { createLaneMilestoneResolver, type LaneMode } from "../lib/lanes.ts";
 import {
 	countActiveFilters,
 	isFiltered,
@@ -193,7 +193,10 @@ export default function TasksPage({
 
 	const assignees = useMemo(() => collectAssignees(tasks), [tasks]);
 	const labels = useMemo(() => collectAvailableLabels(tasks, availableLabels), [tasks, availableLabels]);
-	const hasTasksWithMilestones = useMemo(() => tasks.some((task) => Boolean(task.milestone?.trim())), [tasks]);
+	const hasTasksWithMilestones = useMemo(() => {
+		const laneMilestone = createLaneMilestoneResolver(milestoneEntities, archivedMilestones);
+		return tasks.some((task) => Boolean(laneMilestone(task.milestone)));
+	}, [tasks, milestoneEntities, archivedMilestones]);
 	const filtered = isFiltered(filters);
 
 	// Parents and subtasks, read once per task list: among every task, which markers count, and among the tasks the
