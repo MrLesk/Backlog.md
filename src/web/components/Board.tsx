@@ -357,7 +357,7 @@ const Board: React.FC<BoardProps> = ({
   } : undefined;
 
   const renderColumns = (laneKey: string, targetMilestone?: string | null) => (
-    <div className="grid grid-flow-col auto-cols-[minmax(11.5rem,1fr)] overflow-x-auto pb-2 sm:auto-cols-[minmax(14rem,1fr)] lg:auto-cols-[minmax(16rem,1fr)]">
+    <div className="grid grow grid-flow-col auto-cols-[minmax(11.5rem,1fr)] overflow-x-auto sm:auto-cols-[minmax(14rem,1fr)] lg:auto-cols-[minmax(16rem,1fr)]">
       {visibleStatuses.map((status) => (
         <TaskColumn
           key={status}
@@ -382,7 +382,7 @@ const Board: React.FC<BoardProps> = ({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already clears the selection for keyboard users.
     <div
-      className="w-full panel-gutter pt-2 pb-4"
+      className="flex w-full grow flex-col panel-gutter pt-2"
       onClick={(event) => {
         if (selectedTaskIds.length > 0 && event.target === event.currentTarget) clearSelection();
       }}
@@ -434,7 +434,7 @@ const Board: React.FC<BoardProps> = ({
       {isLoading ? (
         <BoardLoadingSkeleton columnCount={statuses.length} />
       ) : laneMode === 'milestone' ? (
-        <div className="space-y-4">
+        <div className="space-y-4 pb-4">
           {visibleLanes.map((lane) => {
             const taskCount = laneTaskCount(lane.key);
             const progress = getLaneProgress(lane.key);
@@ -485,7 +485,7 @@ const Board: React.FC<BoardProps> = ({
 
                 {/* Lane content - columns */}
                 {!isCollapsed && (
-                  <div className="p-2">
+                  <div className="p-2 pb-4">
                     {renderColumns(lane.key, lane.milestone ?? null)}
                   </div>
                 )}

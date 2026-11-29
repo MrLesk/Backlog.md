@@ -216,7 +216,7 @@ export default function TasksPage({
 
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
-		<div className="md:flex md:h-full md:flex-col">
+		<div className="flex min-h-full flex-col md:h-full">
 			<header className="border-b border-line-soft panel-gutter pt-4 pb-3 md:shrink-0">
 				<div className="mb-3 flex items-baseline gap-2.5">
 					<h2 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">Tasks</h2>
@@ -259,7 +259,7 @@ export default function TasksPage({
 			</header>
 
 			{/* Keyed by layout, so each layout starts at the top. */}
-			<div key={layout} className="md:min-h-0 md:flex-1 md:overflow-y-auto">
+			<div key={layout} className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
 				{loadError ? (
 					<div className="panel-gutter py-6">
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">
@@ -280,7 +280,7 @@ export default function TasksPage({
 							<p className="panel-gutter py-10 text-center text-sm text-ink-2">No tasks match these filters</p>
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}
-						<div hidden={showsNoMatches}>
+						<div hidden={showsNoMatches} className="flex grow flex-col">
 							{layout === "list" ? (
 								<TaskList
 									tasks={visibleTasks}
