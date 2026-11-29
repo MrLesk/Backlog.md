@@ -5,6 +5,8 @@ import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
 import DocumentationIndex from './components/DocumentationIndex';
 import DecisionDetail from './components/DecisionDetail';
+import DecisionLog from './components/DecisionLog';
+import { getDecisionStatusValues } from '../utils/decision-status';
 import DraftsList from './components/DraftsList';
 import Settings from './components/Settings';
 import Statistics from './components/Statistics';
@@ -731,10 +733,10 @@ function AppContent() {
         </>
       )}
       {sections.decisions && (
-        <Route
-          path="decisions/:id?/:title?"
-          element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />}
-        />
+        <>
+          <Route path="decisions" element={<DecisionLog decisions={decisions} statuses={getDecisionStatusValues(config)} dateFormat={config?.dateFormat} />} />
+          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+        </>
       )}
     </>
   );

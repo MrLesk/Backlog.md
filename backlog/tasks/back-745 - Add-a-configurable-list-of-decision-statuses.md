@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: 2026-10-11 19:24
-updated_date: '2026-11-29T22:06:00Z'
+updated_date: '2026-11-29T22:07:00Z'
 labels:
   - enhancement
 dependencies:
@@ -92,4 +92,6 @@ Teach the existing YAML list reader and serializer about decision_statuses. Use 
 
 <!-- SECTION:NOTES:BEGIN -->
 Verified that the CLI refused a misspelled status on create and edit, left the records unchanged and named all valid values. Confirmed custom status round-trips through CLI and HTTP, YAML list persistence and help output. In Chrome the compiled binary opened a historical decision with an unlisted status after its status was removed from config. The browser and CLI both retain and display the saved status. Cold review corrected the empty-status error and kept POST limited to title and status until BACK-740 adds section editing.
+
+Verification: 129 passing focused tests across the six decision/config flow suites. bun run check:types, bunx tsc --noEmit, bun run check, and bun run build passed. Built CLI help and backlog instructions overview report the status list. Pending plan review only for creation without proposed and old unlisted status updates.
 <!-- SECTION:NOTES:END -->

@@ -12,10 +12,11 @@ import { copyBrowserAttachments } from "./browser-export-assets.ts";
 
 export type BrowserExportSections = Partial<Record<"tasks" | "docs" | "decisions" | "milestones", boolean>>;
 
-function publishedConfig(config: BacklogConfig): BacklogConfig {
+function publishedConfig(config: BacklogConfig, sections: BrowserExportSections): BacklogConfig {
 	return {
 		projectName: config.projectName,
 		statuses: config.statuses,
+		...(sections.decisions && { decisionStatuses: config.decisionStatuses }),
 		labels: config.labels,
 		types: config.types,
 		priorities: config.priorities,
@@ -72,7 +73,7 @@ async function loadBrowserSnapshot(
 		sections.decisions ? fs.listDecisions() : undefined,
 		sections.milestones ? activeMilestones : undefined,
 	]);
-	return { version, config: publishedConfig(config), ...taskData, docs, decisions, milestones };
+	return { version, config: publishedConfig(config, sections), ...taskData, docs, decisions, milestones };
 }
 
 type BrowserAsset = { name: string; contents: Blob };
