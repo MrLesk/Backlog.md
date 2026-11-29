@@ -406,7 +406,7 @@ Document and decision updates automatically keep unknown top-level YAML frontmat
 | Create with status | `backlog decision create "Migrate to TypeScript" -s proposed` |
 | View decision | `backlog decision view decision-1 --plain` (also reads archived decisions); use `--json` for versioned JSON |
 | Edit content or title | `backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""` |
-| Change status | `backlog decision edit decision-1 -s superseded` (the status is free-form; legacy sections gain markers in place and other content is preserved) |
+| Change status | `backlog decision edit decision-1 -s superseded` (run `backlog config get decisionStatuses` for valid values and edit `decision_statuses` in the project configuration file to change them) |
 | Set replacement | `backlog decision edit decision-1 --superseded-by decision-2` (does not change status; combine with `-s superseded` if needed) |
 | Clear replacement | `backlog decision edit decision-1 --superseded-by ""` |
 | Archive decision | `backlog decision archive decision-1` (move the decision to `backlog/archive/decisions/`; its ID stays reserved and it becomes read-only) |

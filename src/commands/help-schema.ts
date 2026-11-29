@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Command } from "commander";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
+import { FileSystem } from "../file-system/operations.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
+import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import { getPriorityLabels } from "../utils/priority-config.ts";
 import { getProjectValues } from "../utils/project-config.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
@@ -290,6 +292,20 @@ export function choiceType(values: readonly string[], options?: { multiple?: boo
 export function statusType(options?: { includeDraft?: boolean; multiple?: boolean }): string {
 	const cardinality = options?.multiple ? "one or more of" : "one of";
 	return `${cardinality} configured statuses: ${getCliStatusValues(options).join(", ")}`;
+}
+
+export function decisionStatusType(): string {
+	const cwd = getRuntimeConfigStartDir();
+	const configPath = findBacklogConfigPathSync(cwd);
+	let statuses = getDecisionStatusValues();
+	if (configPath) {
+		try {
+			statuses = getDecisionStatusValues(new FileSystem(cwd).parseConfig(readFileSync(configPath, "utf8")));
+		} catch {
+			// Help also works outside a usable project. Writes still report the configuration error.
+		}
+	}
+	return `one of configured decision statuses: ${statuses.join(", ")}`;
 }
 
 export function priorityType(): string {

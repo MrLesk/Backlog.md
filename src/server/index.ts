@@ -509,6 +509,9 @@ export class BacklogServer {
 					"/api/tasks/:id/demote": {
 						POST: async (req: Request & { params: { id: string } }) => await this.handleDemoteTask(req.params.id),
 					},
+					"/api/decision-statuses": {
+						GET: async () => Response.json(await this.core.getDecisionStatuses()),
+					},
 					"/api/statuses": {
 						GET: async () => await this.handleGetStatuses(),
 					},
@@ -1621,12 +1624,13 @@ export class BacklogServer {
 	}
 
 	private async handleCreateDecision(req: Request): Promise<Response> {
-		const { title } = await req.json();
-
 		try {
-			const decision = await this.core.createDecisionFromInput({ title });
+			const decision = await this.core.createDecisionFromInput(await req.json());
 			return Response.json(decision, { status: 201 });
 		} catch (error) {
+			if (error instanceof SyntaxError)
+				return Response.json({ error: "Invalid JSON decision create" }, { status: 400 });
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			console.error("Error creating decision:", error);
 			return Response.json({ error: "Failed to create decision" }, { status: 500 });
 		}

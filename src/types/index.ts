@@ -239,7 +239,7 @@ export interface Decision {
 	date: string;
 	updatedDate?: string;
 	supersededBy?: string;
-	status: "proposed" | "accepted" | "rejected" | "superseded";
+	status: string;
 	context: string;
 	decision: string;
 	consequences: string;
@@ -389,6 +389,7 @@ export interface BacklogConfig {
 	defaultAssignee?: string[];
 	defaultReporter?: string;
 	statuses: string[];
+	decisionStatuses?: string[];
 	labels: string[];
 	/** Allowed task types. Defaults to DEFAULT_TASK_TYPES when not configured. */
 	types?: string[];

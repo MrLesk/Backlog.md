@@ -145,7 +145,7 @@ export function parseDecision(content: string): Decision {
 		date: normalizeDate(frontmatter.date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		supersededBy: frontmatter.superseded_by ? String(frontmatter.superseded_by) : undefined,
-		status: String(frontmatter.status || "proposed") as Decision["status"],
+		status: String(frontmatter.status || "proposed"),
 		context: sections.context ?? "",
 		decision: sections.decision ?? "",
 		consequences: sections.consequences ?? "",

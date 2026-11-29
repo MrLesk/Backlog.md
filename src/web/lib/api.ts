@@ -6,6 +6,7 @@ import { type TaskDetail, toTaskDetail } from "../../core/task-detail.ts";
 import type {
 	BacklogConfig,
 	Decision,
+	DecisionCreateInput,
 	DecisionUpdateInput,
 	Document,
 	DocumentCreateInput,
@@ -619,16 +620,20 @@ export class ApiClient {
 		}
 	}
 
-	async createDecision(title: string): Promise<Decision> {
+	async getDecisionStatuses(): Promise<string[]> {
+		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
+	}
+
+	async createDecision(input: DecisionCreateInput): Promise<Decision> {
 		const response = await this.fetchLive(`${API_BASE}/decisions`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title }),
+			body: JSON.stringify(input),
 		});
 		if (!response.ok) {
-			throw new Error("Failed to create decision");
+			throw await toApiError(response, "Failed to create decision");
 		}
 		return response.json();
 	}

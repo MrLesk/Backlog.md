@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -168,6 +168,7 @@ describe("decision CLI content and view", () => {
 
 	it("writes the same file through CLI flags and the JSON update endpoint", async () => {
 		const first = await seed();
+		await appendFile(core.fs.configFilePath, '\ndecision_statuses: ["proposed", "Under Review"]\n');
 		await Bun.write(
 			join(core.fs.decisionsDir, "decision-2 - Original.md"),
 			(await readFile(first, "utf8")).replace("id: decision-1", "id: decision-2"),
