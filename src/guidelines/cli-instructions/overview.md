@@ -22,6 +22,8 @@ For scripts, `task list`, `task view`, `task <id>`, `draft list`, `decision list
 
 Create a decision with `backlog decision create "Title" --context "Why" --decision "The choice"`, then read it with `backlog decision view decision-1 --plain` or `--json`. `decision list --plain` lists active decisions; `decision view` also reads archived decisions. Use `backlog decision edit decision-1 -t "New title" --context "New context"` to update it. Create and edit accept `--context`, `--decision`, `--consequences` and `--alternatives`; each replaces a section, an empty value clears it, and omitted flags keep existing content. Multi-line values need real newlines, for example `--context $'First line\nSecond line'` in bash/zsh. Literal `\n` stays literal.
 
+Run `backlog config get decisionStatuses` to see the allowed decision statuses. Edit `decision_statuses` in the project configuration file to change them. Create and edit accept the configured values regardless of case and spaces.
+
 To record a replacement, use `backlog decision edit decision-1 --superseded-by decision-2`; this leaves status unchanged, or combine it with `-s superseded`. The replacement must identify one existing decision and cannot be the decision itself. Pass `--superseded-by ""` to clear the link. Changes set `updated_date`; omitted fields, unknown metadata and unmanaged text stay intact. Run `backlog decision edit --help` for details.
 
 ### Required Guides

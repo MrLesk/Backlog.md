@@ -791,6 +791,8 @@ backlog doc delete doc-1
 
 ### Decision Management
 
+Run `backlog config get decisionStatuses` to see the allowed statuses. Change `decision_statuses` in the project configuration file to add or remove a choice.
+
 Decisions are records of choices, kept in `backlog/decisions/`. The CLI creates, lists, views and edits decisions, and archives, restores, and deletes them; MCP has no decision tools. The first edit adds section markers in place. Unknown metadata and text outside the four managed sections stay unchanged. Duplicate known section headings must be resolved before saving. Auto-commit refuses edits when a decision links to content outside the Git repository; disable auto-commit for that edit.
 
 ```bash
