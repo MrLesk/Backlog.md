@@ -1,9 +1,11 @@
 ---
 id: BACK-745
 title: Add a configurable list of decision statuses
-status: To Do
-assignee: []
-created_date: '2026-10-11 19:24'
+status: In Progress
+assignee:
+  - '@codex'
+created_date: 2026-10-11 19:24
+updated_date: '2026-11-29T22:06:00Z'
 labels:
   - enhancement
 dependencies:
@@ -11,8 +13,31 @@ dependencies:
   - BACK-737
   - BACK-727
 references:
-  - 'https://github.com/MrLesk/Backlog.md/issues/1090'
-  - 'https://github.com/MrLesk/Backlog.md/issues/1065'
+  - https://github.com/MrLesk/Backlog.md/issues/1090
+  - https://github.com/MrLesk/Backlog.md/issues/1065
+  - src/core/backlog.ts
+  - src/file-system/operations.ts
+  - src/commands/help-schema.ts
+  - src/server/index.ts
+modified_files:
+  - src/test/cli-decision-status.test.ts
+  - src/types/index.ts
+  - src/markdown/parser.ts
+  - src/constants/index.ts
+  - src/file-system/operations.ts
+  - src/file-system/config-serialization.ts
+  - src/core/backlog.ts
+  - src/server/index.ts
+  - src/commands/help-schema.ts
+  - src/cli.ts
+  - ADVANCED-CONFIG.md
+  - src/guidelines/cli-instructions/overview.md
+  - src/guidelines/agent-guidelines.md
+  - CLI-INSTRUCTIONS.md
+  - src/test/cli-doc-decision-board.test.ts
+  - src/test/decision-create.test.ts
+  - src/utils/decision-status.ts
+  - src/test/cli-decision-content.test.ts
 type: enhancement
 ordinal: 363000
 ---
@@ -56,3 +81,15 @@ Depends on BACK-734 and BACK-737 (the single decision create and update path, wh
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Teach the existing YAML list reader and serializer about decision_statuses. Use the shared status matcher in the locked Core decision create/update paths, leaving reads unchanged. Expose the values at GET /api/decision-statuses, validate JSON writes through Core, and describe the list in config get/list, command help and shipped instructions. Exercise the new behavior with the existing CLI/HTTP flow suites and check types, formatting and build. Pending plan-review details sent to Alex concern the initial status without proposed and updating a legacy unlisted status.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Verified that the CLI refused a misspelled status on create and edit, left the records unchanged and named all valid values. Confirmed custom status round-trips through CLI and HTTP, YAML list persistence and help output. In Chrome the compiled binary opened a historical decision with an unlisted status after its status was removed from config. The browser and CLI both retain and display the saved status. Cold review corrected the empty-status error and kept POST limited to title and status until BACK-740 adds section editing.
+<!-- SECTION:NOTES:END -->

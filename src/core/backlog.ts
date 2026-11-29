@@ -52,6 +52,7 @@ import {
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
+import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
@@ -451,7 +452,6 @@ function assertDecisionInput(input: DecisionCreateInput | DecisionUpdateInput, o
 	}
 	if ((operation === "create" && input.title === undefined) || (input.title !== undefined && !input.title.trim()))
 		throw new RecordRefusedError("Decision title cannot be empty.");
-	if (input.status !== undefined && !input.status) throw new RecordRefusedError("Decision status cannot be empty.");
 	for (const key of DECISION_SECTION_KEYS) {
 		try {
 			assertSectionInputHasNoMarkerLines(input[key], key);
@@ -4545,6 +4545,17 @@ export class Core {
 		}
 	}
 
+	async getDecisionStatuses(): Promise<string[]> {
+		return getDecisionStatusValues(await this.fs.loadConfig());
+	}
+
+	private async requireDecisionStatus(status: string): Promise<string> {
+		const statuses = await this.getDecisionStatuses();
+		const canonical = await resolveCanonicalStatus(status, this, statuses);
+		if (canonical) return canonical;
+		throw new RecordRefusedError(`Invalid status: ${status}. Valid statuses are: ${statuses.join(", ")}`);
+	}
+
 	/** Apply a partial decision update to the record found under the lock. */
 	async updateDecisionFromInput(
 		decisionId: string,
@@ -4560,7 +4571,7 @@ export class Core {
 			const updated: Decision = {
 				...existing,
 				...fields,
-				status: (input.status ?? existing.status) as Decision["status"],
+				status: input.status === undefined ? existing.status : await this.requireDecisionStatus(input.status),
 			};
 			if (input.supersededBy !== undefined) {
 				updated.supersededBy = undefined;
@@ -4594,7 +4605,7 @@ export class Core {
 				id: await generateNextDecisionId(this),
 				title: input.title,
 				date: formatUtcTimestamp(),
-				status: (input.status ?? "proposed") as Decision["status"],
+				status: await this.requireDecisionStatus(input.status ?? "proposed"),
 				context: input.context ?? "",
 				decision: input.decision ?? "",
 				consequences: input.consequences ?? "",

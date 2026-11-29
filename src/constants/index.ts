@@ -56,6 +56,7 @@ export const DEFAULT_FILES = {
  * Default task statuses
  */
 export const DEFAULT_STATUSES = ["To Do", "In Progress", "Done"] as const;
+export const DEFAULT_DECISION_STATUSES = ["proposed", "accepted", "rejected", "superseded"] as const;
 
 /**
  * Fallback status when no default is configured

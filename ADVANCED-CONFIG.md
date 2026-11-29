@@ -25,6 +25,7 @@ Running `backlog config` with no arguments launches the interactive advanced wiz
 | `defaultStatus`   | First column       | `To Do`                       |
 | `definition_of_done` | Default DoD checklist items for new tasks | `(not set)` |
 | `statuses`        | Board columns      | `[To Do, In Progress, Done]`  |
+| `decision_statuses` | Allowed decision statuses, in project order | `[proposed, accepted, rejected, superseded]` |
 | `priorities`      | Ordered task priority labels | `[High, Medium, Low]` |
 | `projects`        | Allowed project values for monorepo backlogs | `(not set)` |
 | `dateFormat`      | Display-only date format | `yyyy-mm-dd`            |

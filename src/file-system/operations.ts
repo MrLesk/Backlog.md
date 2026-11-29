@@ -110,7 +110,14 @@ interface LockAttemptSettings {
 }
 
 /** Config keys stored as YAML lists. `default_assignee` also accepts a single scalar. */
-type ConfigListKey = "statuses" | "labels" | "types" | "priorities" | "projects" | "default_assignee";
+type ConfigListKey =
+	| "statuses"
+	| "decision_statuses"
+	| "labels"
+	| "types"
+	| "priorities"
+	| "projects"
+	| "default_assignee";
 
 /**
  * A mapping key line, whatever characters the name uses. Keys Backlog does not read still end the
@@ -2467,6 +2474,7 @@ ${description || `Milestone: ${title}`}`,
 		const parseListValue = (key: ConfigListKey) =>
 			parseConfigListValue(content, key, this.resolvedConfigPath, rootIndent);
 		config.statuses = parseListValue("statuses");
+		config.decisionStatuses = parseListValue("decision_statuses");
 		config.labels = parseListValue("labels");
 		config.types = parseListValue("types");
 		config.priorities = parseListValue("priorities");
@@ -2568,6 +2576,7 @@ ${description || `Milestone: ${title}`}`,
 			defaultAssignee: config.defaultAssignee,
 			defaultReporter: config.defaultReporter,
 			statuses: config.statuses || [...DEFAULT_STATUSES],
+			decisionStatuses: config.decisionStatuses,
 			labels: config.labels || [],
 			types: config.types,
 			priorities: config.priorities,
