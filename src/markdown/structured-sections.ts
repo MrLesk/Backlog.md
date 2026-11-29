@@ -32,6 +32,10 @@ const DECISION_SECTION_CONFIG: Record<DecisionSectionKey, SectionConfig> = {
 	consequences: { title: "Consequences", markerId: "CONSEQUENCES" },
 	alternatives: { title: "Alternatives", markerId: "ALTERNATIVES" },
 };
+export function decisionSectionTitle(key: DecisionSectionKey): string {
+	return DECISION_SECTION_CONFIG[key].title;
+}
+
 const MARKED_SECTION_CONFIG = { ...SECTION_CONFIG, ...DECISION_SECTION_CONFIG };
 type MarkedSectionKey = StructuredSectionKey | DecisionSectionKey;
 
@@ -1593,20 +1597,6 @@ function assertUniqueDecisionSections(ranges: DecisionSectionRange[]): void {
 		if (seen.has(key)) throw new AmbiguousDecisionSectionError(getConfig(key).title);
 		seen.add(key);
 	}
-}
-
-/** Raw editors must validate structure before extraction can hide a pasted delimiter or duplicate section. */
-export function assertDecisionEditorStructure(original: string, edited: string): void {
-	const markerLines = (source: string) =>
-		source
-			.split("\n")
-			.map((line) => line.trimEnd())
-			.filter((line) => SECTION_SENTINEL_LINE_REGEX.test(line))
-			.join("\n");
-	if (markerLines(original) !== markerLines(edited)) {
-		throw new Error("Keep decision section marker lines unchanged and edit only the section text.");
-	}
-	assertUniqueDecisionSections(decisionSectionRanges(edited));
 }
 
 /** Read section fields without exposing the stored marker lines. Duplicate headings are refused on write. */
