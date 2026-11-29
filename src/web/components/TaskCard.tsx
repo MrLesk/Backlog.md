@@ -239,7 +239,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
               draggable={false}
               aria-label={accessibleLabel}
               onKeyDown={handleTitleKeyDown}
-              className="block w-fit rounded-[4px] wrap-anywhere focus-ring md:line-clamp-2"
+              className="block w-fit rounded-[4px] wrap-anywhere focus-ring md:line-clamp-2 lg:text-[0.8125rem]/[1lh]"
             >
               {task.title}
             </TaskLink>
