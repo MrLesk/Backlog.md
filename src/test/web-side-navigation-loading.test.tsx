@@ -101,9 +101,9 @@ describe("SideNavigation task loading", () => {
 		const loadedText = visibleText(loaded);
 		// The entry's label followed by its count.
 		expect(tasksEntry(loaded).text).toBe("Tasks3");
-		expect(loadedText).toContain("Documents (0)");
+		expect(loadedText).toContain("Docs0");
 		expect(loadedText).toContain("Decisions (0)");
-		expect(loadedText).toContain("No documents");
+		expect(loadedText).not.toContain("No documents");
 		expect(loadedText).toContain("No decisions");
 		expect(loaded).not.toContain('aria-label="Loading task count"');
 	});
@@ -129,6 +129,7 @@ describe("SideNavigation task loading", () => {
 		expect(failed).toContain("Failed to load navigation");
 		expect(failed).toContain("Retry");
 		expect(failed).toContain('aria-label="task count unavailable"');
+		expect(failed).toContain('aria-label="document count unavailable"');
 		expect(failed).not.toContain('aria-label="Loading task count"');
 		expect(failed).not.toContain("No documents");
 		expect(failed).not.toContain("No decisions");

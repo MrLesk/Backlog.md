@@ -91,6 +91,28 @@ describe("BacklogServer document endpoints", () => {
 		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
 	});
 
+	it("changes document properties without replacing the current text", async () => {
+		const document = await fetchJson<Document>("/api/docs", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Runbook", content: "Current instructions", tags: ["old"] }),
+		});
+		const path = `/api/docs/${document.id}`;
+		const update = (changes: object) =>
+			fetchJson<Document>(path, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(changes),
+			});
+
+		const typed = await update({ type: "guide" });
+		expect(typed.tags).toEqual(["old"]);
+		await update({ tags: ["team"] });
+
+		const saved = await fetchJson<Document>(path);
+		expect(saved).toMatchObject({ type: "guide", tags: ["team"], rawContent: "Current instructions" });
+	});
+
 	it("rejects unsafe document paths", async () => {
 		const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
 			method: "POST",
@@ -176,6 +198,17 @@ describe("BacklogServer document endpoints", () => {
 		});
 		expect(invalidUpdateTags.status).toBe(400);
 		expect(await invalidUpdateTags.text()).toContain("Document tags must be an array of strings.");
+
+		for (const body of [{ tags: ["changed"], content: null }, {}]) {
+			const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			expect(response.status).toBe(400);
+		}
+		const unchanged = await fetchJson<Document>(`/api/docs/${created.id}`);
+		expect(unchanged).toMatchObject({ tags: ["setup"], rawContent: "Content" });
 	});
 
 	it("preserves 500 status for unexpected document create and update failures", async () => {

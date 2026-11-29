@@ -1,3 +1,5 @@
+import type { fromMarkdown } from "mdast-util-from-markdown";
+import { toString as markdownText } from "mdast-util-to-string";
 import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from "react";
 import MDEditor from "@uiw/react-md-editor";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -8,6 +10,8 @@ import TaskLink from "./TaskLink";
 
 interface Props {
 	source: string;
+	theme?: "light" | "dark";
+	omitLeadingTitle?: string;
 }
 
 /**
@@ -27,6 +31,17 @@ function treatHtmlAsText(this: { data(): object }): void {
 	settings.micromarkExtensions ??= [];
 	// "htmlFlow" is block-level HTML and "htmlText" is inline HTML in micromark, the parser behind remark.
 	settings.micromarkExtensions.push({ disable: { null: ["htmlFlow", "htmlText"] } });
+}
+
+// The record title is already above the document. Keep the source intact for editing.
+function omitRepeatedHeading(title: string) {
+	return () => (tree: ReturnType<typeof fromMarkdown>) => {
+		const first = tree.children[0];
+		if (first?.type === "heading" && first.depth === 1 && markdownText(first).trim() === title.trim()) {
+			// The preview's later plugins still need the heading to assign unique anchor IDs.
+			first.data = { ...first.data, hProperties: { ...first.data?.hProperties, "data-record-title": "true" } };
+		}
+	};
 }
 
 function keepHashLinksInCurrentRoute(url: string, key: string): string {
@@ -66,13 +81,24 @@ function MarkdownLink({ node: _node, ...props }: ComponentProps<"a"> & { node?: 
 	return <TaskLink {...linkProps} task={task} />;
 }
 
-const MARKDOWN_COMPONENTS = { a: MarkdownLink };
+function MarkdownHeading({ node: _node, "data-record-title": repeatedTitle, ...props }: ComponentProps<"h1"> & {
+	node?: unknown;
+	"data-record-title"?: string;
+}) {
+	if (repeatedTitle) return <span id={props.id} className="absolute scroll-mt-28" aria-hidden="true" />;
+	return <h1 {...props} />;
+}
 
-export default function MermaidMarkdown({ source }: Props) {
+const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
+
+export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle }: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite } = useBrowserAccess();
 	const taskIdIndex = useTaskIdIndex();
-	const remarkPlugins = useMemo(() => [treatHtmlAsText, createTaskIdLinkPlugin(taskIdIndex)], [taskIdIndex]);
+	const remarkPlugins = useMemo(() => {
+		const links = createTaskIdLinkPlugin(taskIdIndex);
+		return omitLeadingTitle ? [treatHtmlAsText, omitRepeatedHeading(omitLeadingTitle), links] : [treatHtmlAsText, links];
+	}, [omitLeadingTitle, taskIdIndex]);
 
 	useEffect(() => {
 		if (!ref.current) return;
@@ -81,16 +107,17 @@ export default function MermaidMarkdown({ source }: Props) {
 		// Use requestAnimationFrame to ensure MDEditor has finished rendering
 		const frameId = requestAnimationFrame(() => {
 			if (ref.current) {
-				void renderMermaidIn(ref.current);
+				void renderMermaidIn(ref.current, theme);
 			}
 		});
 
 		return () => cancelAnimationFrame(frameId);
-	}, [source]);
+	}, [source, theme, omitLeadingTitle]);
 
 	return (
-		<div ref={ref} className="wmde-markdown" onClick={canWrite ? undefined : openPublishedHeading}>
+		<div key={theme} ref={ref} className="wmde-markdown" onClick={canWrite ? undefined : openPublishedHeading}>
 			<MDEditor.Markdown
+				key={source}
 				source={source}
 				urlTransform={canWrite ? keepHashLinksInCurrentRoute : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}

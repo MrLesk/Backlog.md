@@ -128,7 +128,7 @@ export function ArchiveButton({ onClick, disabled }: { onClick: () => void; disa
 /** Shown in the header of an archived record, which the page shows read-only. */
 export function ArchivedLabel() {
 	return (
-		<span className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-700">
+		<span className="inline-flex items-center rounded-chip border border-you-line bg-you-bg px-2 py-1 text-xs font-medium text-you">
 			Archived
 		</span>
 	);
@@ -137,14 +137,14 @@ export function ArchivedLabel() {
 /** The server's message when it refused the archive, under the header, until dismissed. */
 export function ArchiveRefusal({ message, onDismiss }: { message: string; onDismiss: () => void }) {
 	return (
-		<div role="alert" className="max-w-4xl mx-auto px-8 pb-4">
-			<div className="flex items-start gap-3 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3">
-				<span className="flex-1 text-sm text-red-700 dark:text-red-200 break-words">{message}</span>
+		<div role="alert" className="w-full">
+			<div className="flex items-start gap-3 rounded-control border border-blocked bg-blocked-bg px-4 py-3">
+				<span className="flex-1 text-sm text-blocked break-words">{message}</span>
 				<button
 					type="button"
 					onClick={onDismiss}
 					aria-label="Dismiss"
-					className="text-red-700 hover:text-red-900 dark:text-red-200 dark:hover:text-red-100 focus:outline-none focus:ring-2 focus:ring-red-400 rounded"
+					className="shrink-0 rounded-control text-blocked hover:bg-hover focus-ring"
 				>
 					<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

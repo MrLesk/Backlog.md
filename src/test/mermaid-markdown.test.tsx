@@ -51,6 +51,18 @@ function textOf(rendered: Document, selector: string): string[] {
 }
 
 describe("MermaidMarkdown", () => {
+	it("keeps Markdown anchor IDs when the leading heading repeats the visible record title", () => {
+		const source = "# Service **guide**\n\n[Back to title](#service-guide)\n\n# Service guide";
+		const preview = (title: string) => new JSDOM(renderToString(
+			<MemoryRouter><MermaidMarkdown source={source} omitLeadingTitle={title} /></MemoryRouter>,
+		)).window.document;
+		const duplicateTitle = preview("Service guide");
+		expect(duplicateTitle.querySelectorAll("h1")).toHaveLength(1);
+		expect(duplicateTitle.getElementById("service-guide")?.tagName).toBe("SPAN");
+		expect(duplicateTitle.getElementById("service-guide-1")?.tagName).toBe("H1");
+		expect(preview("Other title").getElementById("service-guide")?.tagName).toBe("H1");
+	});
+
 	it("renders angle-bracket type strings without throwing", () => {
 		const source =
 			"Implemented contracts: getDishesByMenu(String menuId) -> Result<List<MenuItem>>";
