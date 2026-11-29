@@ -1577,8 +1577,7 @@ export class BacklogServer {
 
 	private async handleCreateDecision(req: Request): Promise<Response> {
 		try {
-			const { title, status } = await req.json();
-			const decision = await this.core.createDecisionFromInput({ title, status });
+			const decision = await this.core.createDecisionFromInput(await req.json());
 			return Response.json(decision, { status: 201 });
 		} catch (error) {
 			if (error instanceof SyntaxError)
