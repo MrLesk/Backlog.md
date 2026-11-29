@@ -40,8 +40,10 @@ interface FilterSelectProps {
  * it and the keyboard and screen readers reach it as usual.
  */
 function FilterSelect({ name, label, value, options, onChange }: FilterSelectProps) {
-	// A value from a link that no option offers is still shown as it is.
-	const choice = value === "" ? "All" : (options.find((option) => option.value === value)?.label ?? value);
+	// A saved link can name an archived milestone. Its hidden option keeps the native value in sync,
+	// so choosing All clears the filter even though the old milestone is no longer offered.
+	const current = options.find((option) => option.value === value);
+	const choice = value === "" ? "All" : (current?.label ?? value);
 	// The keyboard focus ring of the select is drawn on this control. Its color is set before focus, as in the
 	// focus-ring utility, so transition-colors cannot fade the ring in.
 	return (
@@ -58,6 +60,7 @@ function FilterSelect({ name, label, value, options, onChange }: FilterSelectPro
 				onChange={(event) => onChange(event.target.value)}
 				className="absolute inset-0 cursor-pointer opacity-0"
 			>
+				{value !== "" && !current && <option value={value} hidden>{value}</option>}
 				<option value="">All</option>
 				{options.map((option) => (
 					<option key={option.value} value={option.value}>
