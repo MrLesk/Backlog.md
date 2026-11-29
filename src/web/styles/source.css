@@ -519,6 +519,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     scroll-margin-block-start: 16px;
 }
 
+.record-markdown .wmde-markdown code:not(pre code) {
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    background: var(--color-surface-2);
+    font: 500 .88em/1.4 var(--font-mono);
+}
+
 .record-markdown .wmde-markdown pre {
     padding: 12px 14px;
     border: 1px solid var(--color-line);
@@ -535,8 +542,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     font: inherit;
 }
 
-.record-markdown .wmde-markdown .markdown-alert {
-    --callout-caption: var(--color-accent-text);
+.record-markdown[data-color-mode] .wmde-markdown .markdown-alert {
+    margin-block: 0;
     padding: 12px 14px;
     border: 1px solid var(--color-line);
     border-radius: 8px;
@@ -544,9 +551,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     color: var(--color-ink);
 }
 
-.record-markdown .wmde-markdown .markdown-alert-important { --callout-caption: var(--color-ink); }
-.record-markdown .wmde-markdown .markdown-alert-warning { --callout-caption: var(--color-you); }
-.record-markdown .wmde-markdown .markdown-alert-caution { --callout-caption: var(--color-blocked); }
+.record-markdown .wmde-markdown .markdown-alert code:not(pre code) {
+    background: var(--color-surface);
+}
+
+.record-markdown .markdown-alert { --callout-caption: var(--color-accent-text); }
+.record-markdown .markdown-alert-important { --callout-caption: var(--color-ink); }
+.record-markdown .markdown-alert-warning { --callout-caption: var(--color-you); }
+.record-markdown .markdown-alert-caution { --callout-caption: var(--color-blocked); }
 
 .record-markdown[data-color-mode] .wmde-markdown .markdown-alert .markdown-alert-title {
     margin: 0 0 6px;
