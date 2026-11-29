@@ -6,12 +6,14 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
+import { literalHtml, markReadingHeadings } from "../utils/reading-markdown";
 import TaskLink from "./TaskLink";
 
 interface Props {
 	source: string;
 	theme?: "light" | "dark";
 	omitLeadingTitle?: string;
+	sectionHeadings?: ReadonlyMap<number, string>;
 }
 
 /**
@@ -30,7 +32,7 @@ function treatHtmlAsText(this: { data(): object }): void {
 	const settings: { micromarkExtensions?: unknown[] } = this.data();
 	settings.micromarkExtensions ??= [];
 	// "htmlFlow" is block-level HTML and "htmlText" is inline HTML in micromark, the parser behind remark.
-	settings.micromarkExtensions.push({ disable: { null: ["htmlFlow", "htmlText"] } });
+	settings.micromarkExtensions.push(literalHtml);
 }
 
 // The record title is already above the document. Keep the source intact for editing.
@@ -91,14 +93,19 @@ function MarkdownHeading({ node: _node, "data-record-title": repeatedTitle, ...p
 
 const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
 
-export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle }: Props) {
+export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle, sectionHeadings }: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite } = useBrowserAccess();
 	const taskIdIndex = useTaskIdIndex();
 	const remarkPlugins = useMemo(() => {
 		const links = createTaskIdLinkPlugin(taskIdIndex);
-		return omitLeadingTitle ? [treatHtmlAsText, omitRepeatedHeading(omitLeadingTitle), links] : [treatHtmlAsText, links];
-	}, [omitLeadingTitle, taskIdIndex]);
+		return [
+			treatHtmlAsText,
+			...(sectionHeadings ? [markReadingHeadings(sectionHeadings)] : []),
+			...(omitLeadingTitle ? [omitRepeatedHeading(omitLeadingTitle)] : []),
+			links,
+		];
+	}, [omitLeadingTitle, sectionHeadings, taskIdIndex]);
 
 	useEffect(() => {
 		if (!ref.current) return;

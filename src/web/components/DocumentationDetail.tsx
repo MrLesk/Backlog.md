@@ -9,11 +9,11 @@ import { useTheme } from "../contexts/ThemeContext";
 import { apiClient, ApiError, isAmbiguousIdConflict } from "../lib/api";
 import { APP_PAGES } from "../lib/app-pages";
 import { createRecordUrlPath } from "../utils/urlHelpers";
-import ActionsMenu from "./ActionsMenu";
+import RecordReadActions from "./RecordReadActions";
 import AmbiguousIdNotice from "./AmbiguousIdNotice";
 import ChipInput from "./ChipInput";
 import MermaidMarkdown from "./MermaidMarkdown";
-import { EditorFailureNotice, RecordEditorButton, useOpenInEditor } from "./OpenInEditor";
+import { EditorFailureNotice, useOpenInEditor } from "./OpenInEditor";
 import PropertySelect from "./PropertySelect";
 import { ArchivedLabel, ArchiveRefusal, useRecordArchive } from "./RecordArchive";
 import { RecordProperties, RecordReader } from "./RecordPage";
@@ -256,33 +256,13 @@ function DocumentSession({
 			</button>
 		</>
 	) : writable && record ? (
-		<>
-			<button type="button" className={SECONDARY_BUTTON} onClick={() => setChanges({})}>
-				<svg
-					viewBox="0 0 16 16"
-					className="size-3.5"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.5"
-					aria-hidden="true"
-				>
-					<path d="m10.8 2.8 2.4 2.4-7.7 7.7-3 .6.6-3zM9.4 4.2l2.4 2.4" />
-				</svg>
-				Edit
-			</button>
-			<RecordEditorButton
-				onClick={() => void editor.open(() => apiClient.openDocumentInEditor(record.id))}
-				disabled={editor.pending}
-			/>
-			<div className="relative">
-				<ActionsMenu
-					label="More actions"
-					disabled={archive.isArchiving || busy}
-					menuClassName="absolute right-0 top-full mt-1 w-40"
-					actions={[{ label: "Archive", onSelect: () => void archive.archive() }]}
-				/>
-			</div>
-		</>
+		<RecordReadActions
+			onEdit={() => setChanges({})}
+			onOpenInEditor={() => void editor.open(() => apiClient.openDocumentInEditor(record.id))}
+			openingEditor={editor.pending}
+			onArchive={archive.archive}
+			archiveDisabled={archive.isArchiving || busy}
+		/>
 	) : null;
 
 	const properties = (
