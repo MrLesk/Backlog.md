@@ -604,7 +604,7 @@ const SideNavigation = memo(function SideNavigation({
 			)}
 
 			{!isCollapsed && searchQuery.trim() && searchError && (
-				<div className="mx-4 px-3 py-2 text-sm text-red-700 dark:text-red-400 border-b border-line">
+				<div className="mx-4 px-3 py-2 text-sm text-blocked border-b border-line">
 					{searchError}
 				</div>
 			)}
@@ -617,7 +617,7 @@ const SideNavigation = memo(function SideNavigation({
 						<button
 							type="button"
 							onClick={onRetry}
-							className="flex w-full items-center justify-center rounded-control bg-red-50 p-3 font-bold text-red-700 hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30 focus-ring"
+							className="flex w-full items-center justify-center rounded-control bg-blocked-bg p-3 font-bold text-blocked hover:bg-hover focus-ring"
 							aria-label="Failed to load navigation. Retry"
 							title="Failed to load navigation. Retry"
 						>
@@ -628,12 +628,12 @@ const SideNavigation = memo(function SideNavigation({
 				)}
 				{error && !isCollapsed && (
 					<div className="px-4 py-4">
-						<div className="text-center p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-control">
-							<p className="text-sm text-red-700 dark:text-red-400 mb-2">Failed to load navigation</p>
+						<div className="text-center p-4 bg-blocked-bg border border-blocked rounded-control">
+							<p className="text-sm text-blocked mb-2">Failed to load navigation</p>
 								{onRetry && (
 									<button
 										onClick={onRetry}
-										className="text-xs px-3 py-1 bg-red-600 dark:bg-red-700 text-white rounded-control hover:bg-red-700 dark:hover:bg-red-600 transition-colors duration-200 focus-ring"
+										className="text-xs px-3 py-1 bg-ink text-on-ink rounded-control hover:opacity-90 transition-colors duration-200 focus-ring"
 									>
 										Retry
 									</button>
