@@ -3,6 +3,7 @@ import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNav
 import Layout from './components/Layout';
 import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
+import DocumentationIndex from './components/DocumentationIndex';
 import DecisionDetail from './components/DecisionDetail';
 import DraftsList from './components/DraftsList';
 import Settings from './components/Settings';
@@ -724,10 +725,10 @@ function AppContent() {
         />
       )}
       {sections.docs && (
-        <Route
-          path="documentation/:id?/:title?"
-          element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />}
-        />
+        <>
+          <Route path="documentation" element={<DocumentationIndex docs={docs} isLoading={isLoading} error={loadError} onRetry={refreshData} dateFormat={config?.dateFormat} />} />
+          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+        </>
       )}
       {sections.decisions && (
         <Route

@@ -11,7 +11,7 @@ export const APP_PAGES = {
 	milestones: { path: "/milestones", label: "Milestones" },
 	drafts: { path: "/drafts", label: "Drafts" },
 	statistics: { path: "/statistics", label: "Statistics" },
-	documents: { path: "/documentation", label: "Documents" },
+	documents: { path: "/documentation", label: "Docs" },
 	decisions: { path: "/decisions", label: "Decisions" },
 	settings: { path: "/settings", label: "Settings" },
 } as const;

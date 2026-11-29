@@ -1,10 +1,11 @@
 ---
 id: BACK-832
 title: Add a documents index and a reading view to the web UI
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-24T19:31:00Z'
+updated_date: '2026-11-29T22:14:00Z'
 labels:
   - web
 dependencies:
@@ -13,6 +14,38 @@ references:
   - src/web/components/DocumentationDetail.tsx
   - src/web/lib/docs-tree.ts
   - src/web/components/SideNavigation.tsx
+  - docs-and-decisions
+  - markdown-viewer
+  - app-shell
+  - web-server
+  - api-client
+modified_files:
+  - src/test/server-documents-endpoint.test.ts
+  - src/server/index.ts
+  - src/web/lib/api.ts
+  - src/web/components/RecordPage.tsx
+  - src/web/components/SideNavigation.tsx
+  - src/web/lib/app-pages.ts
+  - src/web/lib/docs-tree.ts
+  - src/web/components/DocumentationIndex.tsx
+  - src/test/web-side-navigation-loading.test.tsx
+  - src/test/web-documentation-index.test.tsx
+  - src/web/components/DocumentationDetail.tsx
+  - src/web/App.tsx
+  - src/test/mermaid.test.ts
+  - src/web/utils/mermaid.ts
+  - src/test/web-record-archive.test.tsx
+  - src/web/components/OpenInEditor.tsx
+  - package.json
+  - bun.lock
+  - src/test/mermaid-markdown.test.tsx
+  - src/web/components/RecordArchive.tsx
+  - src/web/components/MermaidMarkdown.tsx
+  - src/web/components/TaskDetails.tsx
+  - src/web/styles/source.css
+  - src/test/web-document-properties.test.tsx
+  - src/web/components/PropertySelect.tsx
+  - src/test/web-ambiguous-id.test.tsx
 priority: medium
 type: enhancement
 ordinal: 428000
@@ -47,3 +80,20 @@ This slice follows the slice that introduces the colors, type and page shell. It
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build on the BACK-831 document editor action and the November 25 Docs implementation plan. Use frames 7 and 8 of the approved Claude export and the task acceptance criteria. Confirm sidebar sizing, index order, leading heading handling and the existing creation route before changing the UI.
+1. Preserve document write semantics. Allow partial type or tag changes on the existing HTTP update route without resending Markdown, using the same Core update as the CLI. Send only changed fields and test that the body stays intact.
+2. Replace the sidebar tree with one Docs link and count, and bring the folder groups into the index. Make each document a normal link. Keep the selected type and title/ID search in the URL, with usable loading, empty and error states.
+3. Use the documented two-column reader and shared record header with breadcrumb, actions and Close. Keep theme-aware, styled Markdown, diagrams, and an outline that moves to the actual rendered headings. Preserve ambiguous-ID and archived/static read-only behavior, current editor, labeled creation fields, and archive flow.
+4. Preserve local document edits and focus through live updates, retain changed properties and prevent stale responses from changing another document. Keep component responsibilities close to the data or layout they own. Coordinate shared index/reader components with Decisions.
+5. Test folder grouping, filtering, property writes, identity and read-only mode. Compare rendered pages to both design frames in Chrome and verify keyboard, narrow and dark layouts and the exported site. Complete type, lint, focused/full test and build checks, followed by the required reviews.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The November 24 Claude PDF and its Docs.dc.html, Doc.dc.html and backlog.css sources were verified against the running index and reader. Folder rows measure 34px and document rows 42px. The index, outline, property edits, no-op Save, live update during a title edit, creation and archive were checked in Chrome, including light/dark, narrow layouts and a Docs-only static export. The source has no mobile frame. Cold and full-context reviews found and prompted fixes to heading anchors, outline navigation after a theme change, narrow scrolling and an ID that becomes ambiguous on refresh. The four November 25 choices are still with the maintainer: desktop sidebar size, handling a different opening H1, sort order within a folder, and the creation page. Keep this task in progress until those answers are applied.
+<!-- SECTION:NOTES:END -->

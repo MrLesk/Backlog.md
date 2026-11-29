@@ -9,6 +9,8 @@ import type {
 	DecisionCreateInput,
 	DecisionUpdateInput,
 	Document,
+	DocumentCreateInput,
+	DocumentUpdateInput,
 	Milestone,
 	SearchPriorityFilter,
 	SearchResult,
@@ -527,21 +529,11 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async updateDoc(filename: string, content: string, title?: string, path?: string | null): Promise<Document> {
-		const payload: Record<string, unknown> = { content };
-		if (typeof title === "string") {
-			payload.title = title;
-		}
-		if (path !== undefined) {
-			payload.path = path;
-		}
-
-		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(filename)}`, {
+	async updateDoc(id: string, changes: Omit<DocumentUpdateInput, "id">): Promise<Document> {
+		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(id)}`, {
 			method: "PUT",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify(payload),
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(changes),
 		});
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to update document");
@@ -549,16 +541,14 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async createDoc(filename: string, content: string, path?: string): Promise<Document & { success?: boolean }> {
+	async createDoc(input: DocumentCreateInput): Promise<Document> {
 		const response = await this.fetchLive(`${API_BASE}/docs`, {
 			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ filename, content, path }),
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
 		});
 		if (!response.ok) {
-			throw new Error("Failed to create document");
+			throw await toApiError(response, "Failed to create document");
 		}
 		return response.json();
 	}

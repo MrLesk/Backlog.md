@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef, memo, type ComponentType, type ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
 import {
 	type Decision,
@@ -17,7 +17,6 @@ import TaskLink from './TaskLink';
 import { getWebVersion } from '../utils/version';
 import { apiClient } from '../lib/api';
 import { parseSearchCommandQuery } from '../utils/search-command-query';
-import { buildDocsTree, type DocsTreeNode } from '../lib/docs-tree';
 import { APP_PAGES } from '../lib/app-pages';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from '../lib/task-view';
 
@@ -72,11 +71,6 @@ const Icons = {
 	Draft: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-		</svg>
-	),
-	Document: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
 		</svg>
 	),
 	DocumentPage: () => (
@@ -160,11 +154,6 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
 		</svg>
 	),
-	Folder: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-		</svg>
-	),
 	Statistics: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
@@ -203,78 +192,20 @@ const BrandMark = () => (
 );
 
 // The look of a sidebar row: its shape, its keyboard focus ring and whether it is the current page, which
-// is the only row in medium weight. Page links, documents, folders, decisions and Settings all use it, so a
+// is the only row in medium weight. Page links, decisions and Settings all use it, so a
 // row cannot miss the focus ring; call sites add only their layout.
 const navItemClass = (isActive: boolean) =>
 	`rounded-control transition-colors duration-200 focus-ring ${
 		isActive ? 'bg-surface font-medium text-ink ring-1 ring-line' : 'text-ink-2 hover:bg-hover hover:text-ink'
 	}`;
 
-// The Documents and Decisions captions also link to their pages: a full row in the drawer, a caption on wide screens.
+// The Decisions caption links to its page: a full row in the drawer, a caption on wide screens.
 const SECTION_LINK_CLASS =
 	'flex min-h-11 flex-1 items-center gap-3 whitespace-nowrap px-3 text-sm text-ink-2 hover:text-ink hover:underline focus-ring lg:min-h-0 lg:pr-0 lg:section-caption';
 
-// The chevron after each of those captions that shows or hides its list.
+// The chevron after the Decisions caption shows or hides its list.
 const SECTION_TOGGLE_CLASS =
 	'inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring lg:size-auto lg:p-1';
-
-// Shared render path for sidebar document links (search results, folder tree, and flat list).
-const DocLink = ({ doc, depth = 0 }: { doc: Document; depth?: number }) => (
-	<NavLink
-		to={createRecordUrlPath('/documentation', doc)}
-		className={({ isActive }) =>
-			`flex items-center space-x-3 px-3 py-2 text-sm ${navItemClass(isActive)}`
-		}
-		style={depth > 0 ? { paddingLeft: `${12 + depth * 12}px` } : undefined}
-	>
-		<span className="text-ink-3"><Icons.DocumentPage /></span>
-		<span className="truncate">{doc.title}</span>
-	</NavLink>
-);
-
-interface FolderNodeProps {
-	node: DocsTreeNode;
-	depth: number;
-	folderExpanded: Record<string, boolean>;
-	onToggleFolder: (path: string) => void;
-}
-
-const FolderNode = memo(function FolderNode({ node, depth, folderExpanded, onToggleFolder }: FolderNodeProps) {
-	const isExpanded = folderExpanded[node.path] ?? true;
-
-	return (
-		<div>
-			<button
-				onClick={() => onToggleFolder(node.path)}
-				aria-label={`${node.name} folder`}
-				aria-expanded={isExpanded}
-				title={node.name}
-				className={`flex w-full items-center px-3 py-2 text-sm ${navItemClass(false)}`}
-				style={{ paddingLeft: `${12 + depth * 12}px` }}
-			>
-				<span className="shrink-0">{isExpanded ? <Icons.ChevronDown /> : <Icons.ChevronRight />}</span>
-				<span className="text-ink-3 ml-1 shrink-0"><Icons.Folder /></span>
-				<span className="ml-2 truncate">{node.name}</span>
-			</button>
-			{isExpanded && (
-				<div>
-					{node.children.map(child => (
-						<FolderNode
-							key={child.path}
-							node={child}
-							depth={depth + 1}
-							folderExpanded={folderExpanded}
-							onToggleFolder={onToggleFolder}
-						/>
-					))}
-					{node.docs.map(doc => (
-						<DocLink key={doc.id} doc={doc} depth={depth + 1} />
-					))}
-				</div>
-			)}
-		</div>
-	);
-});
 
 // The drawer starts with destinations. The desktop tree remembers the reader's choice.
 function useSectionCollapse(key: string, count: number, inDrawer: boolean) {
@@ -329,11 +260,6 @@ const SideNavigation = memo(function SideNavigation({
 		focusSearchOnExpandRef.current = true;
 		setDesktopCollapsed(false);
 	}, []);
-	const [isDocsCollapsed, setIsDocsCollapsed] = useSectionCollapse('docsCollapsed', docs.length, Boolean(onCloseDrawer));
-	const [folderExpanded, setFolderExpanded] = useState<Record<string, boolean>>(() => {
-		const saved = localStorage.getItem('docsFolderExpanded');
-		return saved ? JSON.parse(saved) : {};
-	});
 	const [isDecisionsCollapsed, setIsDecisionsCollapsed] = useSectionCollapse('decisionsCollapsed', decisions.length, Boolean(onCloseDrawer));
 	const [version, setVersion] = useState<string>('');
 	const location = useLocation();
@@ -346,10 +272,6 @@ const SideNavigation = memo(function SideNavigation({
 	useEffect(() => {
 		getWebVersion().then(setVersion).catch(() => setVersion(''));
 	}, []);
-
-	useEffect(() => {
-		localStorage.setItem('docsFolderExpanded', JSON.stringify(folderExpanded));
-	}, [folderExpanded]);
 
 	// Add keyboard shortcut for search
 	useEffect(() => {
@@ -439,16 +361,6 @@ const SideNavigation = memo(function SideNavigation({
 		return sorted.slice(0, 5);
 	}, [searchQuery, searchResults]);
 
-	// Always show full lists in their sections, search results are separate
-	const filteredDocs = docs;
-	const filteredDecisions = decisions;
-
-	const { tree, ungroupedDocs } = useMemo(() => buildDocsTree(filteredDocs), [filteredDocs]);
-
-	const toggleFolder = useCallback((path: string) => {
-		setFolderExpanded(prev => ({ ...prev, [path]: !(prev[path] ?? true) }));
-	}, []);
-
 	const toggleCollapse = useCallback(() => {
 		if (isCollapsed) {
 			expandAndFocusSearch();
@@ -466,6 +378,10 @@ const SideNavigation = memo(function SideNavigation({
 	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; count?: ReactNode }> = [
 		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: taskCountBadge },
 		...(isCollapsed ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
+		{
+			...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs,
+			count: <NavigationCount count={docs.length} isLoading={isLoading} error={error} label="document" />,
+		},
 		{ ...APP_PAGES.statistics, Icon: Icons.Statistics, visible: sections.tasks },
 	].filter(({ visible }) => visible);
 
@@ -669,86 +585,9 @@ const SideNavigation = memo(function SideNavigation({
 					))}
 				</div>
 
-				{!isCollapsed && sections.docs && (
-					<>
-						{pageLinks.length > 0 && <div className="mx-4 my-2 border-t border-line" />}
-						
-						{/* Documents Section */}
-						<div className="px-4 pt-1">
-							<div className="flex items-center justify-between lg:mb-1">
-								<div className="flex flex-1 items-center gap-2 lg:flex-initial lg:gap-3">
-									<NavLink
-										to={APP_PAGES.documents.path}
-										end
-										className={SECTION_LINK_CLASS}
-									>
-										<span className="text-ink-3"><Icons.Document /></span>
-										<span>{APP_PAGES.documents.label} (<NavigationCount count={docs.length} isLoading={isLoading} error={error} label="document" />)</span>
-									</NavLink>
-									<button
-										onClick={() => setIsDocsCollapsed(!isDocsCollapsed)}
-										className={SECTION_TOGGLE_CLASS}
-										aria-expanded={!isDocsCollapsed}
-										title={isDocsCollapsed ? "Expand documents" : "Collapse documents"}
-									>
-										{isDocsCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronDown />}
-									</button>
-								</div>
-									{canWrite && (
-										// A link, so a task with unsaved edits asks before this leaves it, as it does for every link.
-										<Link
-											to="/documentation/new"
-											className="rounded-control p-1 text-ink-3 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring"
-											title="Create new document"
-											aria-label="Create new document"
-										>
-											<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-											<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-											<circle cx="12" cy="12" r="10" />
-										</svg>
-									</Link>
-									)}
-							</div>
-							
-							{/* Document List */}
-							{!isDocsCollapsed && (
-								<div className="space-y-1">
-									{isLoading ? (
-										<LoadingPhase className="px-3 py-2 text-sm text-ink-3" />
-									) : error ? (
-										<p className="px-3 py-2 text-sm text-ink-3">Documents unavailable</p>
-									) : filteredDocs.length === 0 ? (
-										<p className="px-3 py-2 text-sm text-ink-3">No documents</p>
-									) : searchQuery.trim() ? (
-										// Search results stay flat, bypassing folder grouping
-										filteredDocs.map(doc => (
-											<DocLink key={doc.id} doc={doc} />
-										))
-									) : (
-										<>
-											{tree.map(node => (
-												<FolderNode
-													key={node.path}
-													node={node}
-													depth={0}
-													folderExpanded={folderExpanded}
-													onToggleFolder={toggleFolder}
-												/>
-											))}
-											{ungroupedDocs.map(doc => (
-												<DocLink key={doc.id} doc={doc} />
-											))}
-										</>
-									)}
-								</div>
-							)}
-						</div>
-					</>
-				)}
-
 				{!isCollapsed && sections.decisions && (
 					<>
-						{(pageLinks.length > 0 || sections.docs) && (
+						{pageLinks.length > 0 && (
 							<div className="mx-4 my-2 border-t border-line" />
 						)}
 
@@ -782,10 +621,10 @@ const SideNavigation = memo(function SideNavigation({
 										<LoadingPhase className="px-3 py-2 text-sm text-ink-3" />
 									) : error ? (
 										<p className="px-3 py-2 text-sm text-ink-3">Decisions unavailable</p>
-									) : filteredDecisions.length === 0 ? (
+									) : decisions.length === 0 ? (
 										<p className="px-3 py-2 text-sm text-ink-3">No decisions</p>
 									) : (
-										filteredDecisions.map((decision) => (
+										decisions.map((decision) => (
 											<NavLink
 												key={decision.id}
 												to={createRecordUrlPath('/decisions', decision)}
@@ -804,40 +643,22 @@ const SideNavigation = memo(function SideNavigation({
 					</>
 				)}
 
-				{isCollapsed && (sections.docs || sections.decisions) && (
+				{isCollapsed && sections.decisions && (
 					<div className="px-2 space-y-2">
-						{sections.docs && (
-							<button
-								onClick={() => {
-									setDesktopCollapsed(false);
-									setIsDocsCollapsed(false);
-								}}
-									data-tooltip-id="sidebar-tooltip"
-									aria-label={APP_PAGES.documents.label}
-								data-tooltip-content={APP_PAGES.documents.label}
-									className={`flex w-full items-center justify-center p-3 ${navItemClass(location.pathname.startsWith(APP_PAGES.documents.path))}`}
-							>
-								<div className="w-6 h-6 flex items-center justify-center">
-									<Icons.Document />
-								</div>
-							</button>
-						)}
-						{sections.decisions && (
-							<button
-								onClick={() => {
-									setDesktopCollapsed(false);
-									setIsDecisionsCollapsed(false);
-								}}
-									data-tooltip-id="sidebar-tooltip"
-									aria-label={APP_PAGES.decisions.label}
-								data-tooltip-content={APP_PAGES.decisions.label}
-									className={`flex w-full items-center justify-center p-3 ${navItemClass(location.pathname.startsWith(APP_PAGES.decisions.path))}`}
-							>
-								<div className="w-6 h-6 flex items-center justify-center">
-									<Icons.Decision />
-								</div>
-							</button>
-						)}
+						<button
+							onClick={() => {
+								setDesktopCollapsed(false);
+								setIsDecisionsCollapsed(false);
+							}}
+								data-tooltip-id="sidebar-tooltip"
+								aria-label={APP_PAGES.decisions.label}
+							data-tooltip-content={APP_PAGES.decisions.label}
+								className={`flex w-full items-center justify-center p-3 ${navItemClass(location.pathname.startsWith(APP_PAGES.decisions.path))}`}
+						>
+							<div className="w-6 h-6 flex items-center justify-center">
+								<Icons.Decision />
+							</div>
+						</button>
 					</div>
 				)}
 			</nav>
