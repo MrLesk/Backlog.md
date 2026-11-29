@@ -799,28 +799,23 @@ function AppContent() {
     }, 4000);
   };
 
-  const handleArchiveTask = async (taskId: string) => {
+  const handleArchiveTask = async (taskId: string, session: number) => {
     try {
       await apiClient.archiveTask(taskId);
-      closeTaskPage();
-      await refreshData();
     } catch (error) {
       console.error('Failed to archive task:', error);
-      // The task reached the archive and the commit after it failed. Close and refresh so the view
-      // shows what happened, and say so: a page left open on an archived task invites a retry.
-      if (readMovedFailureState(error, 'archiveState')) {
-        closeTaskPage();
-        try {
-          window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
-        } catch {
-          // A blocked dialog must not take the refresh down with it.
-        }
-        await refreshData();
-        return;
+      if (!readMovedFailureState(error, 'archiveState')) throw error;
+      try {
+        window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
+      } catch {
+        // A blocked dialog must not take the refresh down with it.
       }
-      // Any other failure is core's answer about the task the page still shows; the page reports it.
-      throw error;
     }
+
+    // The task moved even if its commit failed. Refresh it everywhere, but only close the page that started the archive.
+    const current = taskViewRef.current;
+    if (current.kind === 'page' && current.session === session) closeTaskPage();
+    await refreshData();
   };
 
   // Show loading state while checking initialization
@@ -946,7 +941,7 @@ function AppContent() {
           key={pageTask.id}
           task={pageTask}
           onClose={closeTaskPage}
-          onArchive={canWrite ? () => handleArchiveTask(pageTask.id) : undefined}
+          onArchive={canWrite ? () => handleArchiveTask(pageTask.id, taskView.session) : undefined}
           availableStatuses={statuses}
           {...taskDetailsProps}
         />
