@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-29T22:20:00Z'
+updated_date: '2026-11-29T22:24:00Z'
 labels:
   - web
 dependencies:
@@ -33,6 +33,7 @@ modified_files:
   - src/web/components/DocumentationDetail.tsx
   - src/web/components/RecordIndex.tsx
   - src/web/components/RecordArchive.tsx
+  - src/web/styles/source.css
 priority: medium
 type: enhancement
 ordinal: 429000
@@ -86,6 +87,8 @@ After both record trees have left the sidebar, use the original expanded desktop
 
 <!-- SECTION:NOTES:BEGIN -->
 Compared the running log and reader with the original design frames 9, 10 and 13. Chrome verified desktop at 1440px, the 390px drawer, both themes, keyboard-only opening and closing, status and ID filters, replacement links, New decision and the missing-ID link. Isolated browser responses also verified list and reader loading, empty and error states. An export retained custom status filters and made no API calls. Expanded navigation measured 224px wide with 30px rows and 13px labels; drawer rows measured at least 44px.
+
+Final reader comparison corrected list spacing in Docs and Decisions. Four-item lists now measure 108px with a 20px indent, zero outer margins and 4px between items. Running Chrome confirmed nested list markers and ordered starts, mixed checkboxes and plain items, table cells, and the existing task-description layout.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
