@@ -438,6 +438,17 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async fetchDrafts(): Promise<Task[]> {
+		const response = await this.fetchLive(`${API_BASE}/drafts`);
+		if (!response.ok) throw new Error(`Failed to load drafts: ${response.statusText}`);
+		return response.json();
+	}
+
+	async promoteDraft(id: string): Promise<void> {
+		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, { method: "POST" });
+		if (!response.ok) throw new Error(`Failed to promote draft: ${response.statusText}`);
+	}
+
 	async getCleanupPreview(age: number): Promise<{
 		count: number;
 		tasks: Array<{ id: string; title: string; updatedDate?: string; createdDate: string }>;
