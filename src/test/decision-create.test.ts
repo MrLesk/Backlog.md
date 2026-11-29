@@ -47,6 +47,40 @@ describe("decision creation", () => {
 		expect(diagnosis.exitCode).toBe(0);
 	});
 
+	it("offers project statuses and rejects invalid HTTP creates and edits without changing decisions", async () => {
+		const config = await core.filesystem.loadConfig();
+		if (!config) throw new Error("Missing fixture configuration");
+		await core.filesystem.saveConfig({ ...config, decisionStatuses: ["Under Review", "Accepted"] });
+
+		server = new BacklogServer(directory);
+		await server.start(0, false);
+		const api = `http://127.0.0.1:${server.getPort()}/api`;
+		expect(await (await fetch(`${api}/decision-statuses`)).json()).toEqual(["Under Review", "Accepted"]);
+		const post = (method: string, path: string, body: object) =>
+			fetch(`${api}/decisions${path}`, {
+				method,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const created = await post("POST", "", { title: "Choice", status: "underreview" });
+		expect(created.status).toBe(201);
+		expect(await created.json()).toMatchObject({ id: "decision-1", status: "Under Review" });
+		const path = join(core.fs.decisionsDir, "decision-1 - Choice.md");
+		const original = await Bun.file(path).text();
+		for (const [method, suffix] of [
+			["POST", ""],
+			["PUT", "/decision-1"],
+		] as const) {
+			const response = await post(method, suffix, { title: "Changed", status: "acepted" });
+			expect(response.status).toBe(400);
+			expect(await response.json()).toEqual({
+				error: "Invalid status: acepted. Valid statuses are: Under Review, Accepted",
+			});
+		}
+		expect(await readdir(core.fs.decisionsDir)).toEqual(["decision-1 - Choice.md"]);
+		expect(await Bun.file(path).text()).toBe(original);
+	});
+
 	it("creates the same empty sections through HTTP and CLI", async () => {
 		await $`bun ${cli} decision create "Same choice"`.cwd(directory).quiet();
 		server = new BacklogServer(directory);
