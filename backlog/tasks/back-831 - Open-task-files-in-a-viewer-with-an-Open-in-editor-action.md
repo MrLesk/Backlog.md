@@ -6,7 +6,7 @@ assignee:
   - '@claude'
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-29T22:06:00Z'
+updated_date: '2026-11-29T22:25:00Z'
 labels:
   - web
 dependencies:
@@ -184,6 +184,8 @@ Flows this extends
 - codehygiene on the changed files, a cold simplicity review and a final complexity review. Modified files are recorded on the task as they change (groma backlog guide); new files get a groma owner if the scan works by then.
 
 Complete integration after the November 29 ownership decision. The live server passes project-file reads and editor commands to the selected Core. FileSystem resolves and reads files inside its own project root. The HTTP adapter translates domain refusals into HTTP status codes and preserves the existing responses. Keep web assets and static publishing in the website. Verify two projects with the same relative file name, the existing viewer and editor flows, and the rendered viewer against the approved design.
+
+Isolate the HTTP viewer fixture from the source checkout. Its document and decision creation needs its own allocator lock so parallel suites cannot delay the editor flow. Verify this by holding the allocator in a disposable clone, then rerun the macOS platform suite with the pinned CI runtime.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -224,6 +226,8 @@ Verification
   - Edit mode and the static export keep plain rows; the first-run setup no longer offers an editor field; backlog browser --help shows the new sentence of the warning (the startup warning prints the same constant; not started on a non-local address here).
 
 November 29 integration: live project-file reads and editor requests go through the selected Core. FileSystem resolves and reads within its project. Bun still serves web assets; the static export keeps paths as plain text. Regression checks covered two independent projects, a project-relative editor and a directory link followed by a parent segment. Chrome rendered the 280,622-byte minified D3 file with all source text intact. Compared with the original Claude Design frame 6, all twelve YAML field names now receive the expected syntax color. The compiled live viewer passed at 1440 and 390 pixels in light and dark, including links, focus return, Escape, editor fallback, and file reload. A freshly generated static export made no API calls. Both independent reviews finished, all 101 focused tests passed, and the type, Biome and compiled-binary smoke checks passed.
+
+The macOS test fixture now uses an operating-system temporary directory. In a disposable clone on pinned Bun 1.4.4, holding the checkout allocator while opening a document or decision reproduced the 10-second timeout. With the fixture outside the checkout the same test passed in 219 ms while the lock was still held. On the combined decision-reader branch all 553 tests in the macOS CI platform profile passed with four workers and the original 10-second timeout. The 18 focused viewer server tests, types and Biome also passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
