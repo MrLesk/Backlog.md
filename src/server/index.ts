@@ -8,6 +8,7 @@ import {
 	CONTENT_RECORD_WORDS,
 	Core,
 	DocumentNotFoundError,
+	type EditorFile,
 	formatCleanupResult,
 	RecordRefusedError,
 } from "../core/backlog.ts";
@@ -16,7 +17,7 @@ import { initializeProject } from "../core/init.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
-import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
+import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
 import { AmbiguousDecisionSectionError } from "../markdown/structured-sections.ts";
 import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
 import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
@@ -54,6 +55,11 @@ import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { getVersion } from "../utils/version.ts";
+
+function projectFileErrorResponse(error: ProjectFileError, path?: string): Response {
+	const status = { invalid: 400, outside: 403, missing: 404, unsupported: 422 }[error.reason];
+	return Response.json({ error: error.message, path }, { status });
+}
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -525,6 +531,10 @@ export class BacklogServer {
 						POST: async (req: Request & { params: { id: string } }) =>
 							await this.handleArchiveContentRecord("document", req.params.id),
 					},
+					"/api/docs/:id/open-in-editor": {
+						POST: async (req: Request & { params: { id: string } }) =>
+							await this.handleOpenInEditor({ kind: "document", id: req.params.id }),
+					},
 					"/api/decisions": {
 						GET: async () => await this.handleListDecisions(),
 						POST: async (req: Request) => await this.handleCreateDecision(req),
@@ -540,6 +550,10 @@ export class BacklogServer {
 					"/api/decisions/:id/archive": {
 						POST: async (req: Request & { params: { id: string } }) =>
 							await this.handleArchiveContentRecord("decision", req.params.id),
+					},
+					"/api/decisions/:id/open-in-editor": {
+						POST: async (req: Request & { params: { id: string } }) =>
+							await this.handleOpenInEditor({ kind: "decision", id: req.params.id }),
 					},
 					"/api/drafts": {
 						GET: async () => await this.handleListDrafts(),
@@ -594,6 +608,13 @@ export class BacklogServer {
 					},
 					"/api/search": {
 						GET: async (req: Request) => await this.handleSearch(req),
+					},
+					// The file viewer reads through the Core for this project.
+					"/api/project-file": {
+						GET: async (req: Request) => await this.handleReadProjectFile(req),
+					},
+					"/api/project-file/open-in-editor": {
+						POST: async (req: Request) => await this.handleOpenProjectFileInEditor(req),
 					},
 					// Serve files placed under backlog/assets at /assets/<relative-path>
 					"/assets/*": {
@@ -785,6 +806,41 @@ export class BacklogServer {
 		} catch (error) {
 			console.error("Error serving asset:", error);
 			return new Response("Internal Server Error", { status: 500 });
+		}
+	}
+
+	private async handleReadProjectFile(req: Request): Promise<Response> {
+		const path = new URL(req.url).searchParams.get("path") ?? "";
+		try {
+			const content = await this.core.readProjectFileText(path);
+			return Response.json({ path, content });
+		} catch (error) {
+			if (error instanceof ProjectFileError) return projectFileErrorResponse(error);
+			console.error("Error reading project file:", error);
+			return Response.json({ error: `${path} could not be read.` }, { status: 500 });
+		}
+	}
+
+	private async handleOpenProjectFileInEditor(req: Request): Promise<Response> {
+		const body = await req.json().catch(() => null);
+		return this.handleOpenInEditor({ kind: "project", path: typeof body?.path === "string" ? body.path : "" });
+	}
+
+	private async handleOpenInEditor(target: EditorFile): Promise<Response> {
+		try {
+			await this.core.openFileInEditor(target);
+			return Response.json({ success: true });
+		} catch (error) {
+			if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+			if (error instanceof ProjectFileError) {
+				return projectFileErrorResponse(error, error.path ?? (target.kind === "project" ? target.path : undefined));
+			}
+			if (target.kind !== "project") throw error;
+			console.error("Error opening project file in the editor:", error);
+			return Response.json(
+				{ error: `${target.path} could not be opened in the editor.`, path: target.path },
+				{ status: 500 },
+			);
 		}
 	}
 
@@ -2205,7 +2261,10 @@ export class BacklogServer {
 			const agentInstructions = Array.isArray(body.agentInstructions) ? body.agentInstructions : [];
 			const installClaudeAgentFlag = parseOptionalBoolean(body.installClaudeAgent) ?? false;
 			const filesystemOnly = parseOptionalBoolean(body.filesystemOnly) ?? false;
-			const advancedConfig = body.advancedConfig || {};
+			const advancedConfig = { ...(body.advancedConfig || {}) };
+			// The browser cannot choose a command for this server to run, as in Settings: Open in editor runs
+			// defaultEditor, so it is set with `backlog config` only.
+			delete advancedConfig.defaultEditor;
 
 			// Input validation (browser layer responsibility)
 			if (!projectName) {

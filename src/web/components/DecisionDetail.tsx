@@ -15,6 +15,7 @@ import { sanitizeUrlTitle } from '../utils/urlHelpers';
 import StoredDate from './StoredDate';
 import { decisionIdKey } from '../../utils/decision-id';
 import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from './RecordArchive';
+import { RecordEditorButton, RecordEditorFailure, useOpenInEditor } from './OpenInEditor';
 
 // Utility function for ID transformations
 const stripIdPrefix = (id: string): string => {
@@ -102,6 +103,8 @@ export default function DecisionDetail({ decisions, onRefreshData, dateFormat }:
 	const canEdit = canWrite && !isArchived;
 	const isEditing = canEdit && editRequested;
 	const archiveRecord = canEdit && !isEditing && !isLoading ? currentDecision : null;
+	// Open in editor is offered for the decision's own file while it can be changed, outside edit mode.
+	const editor = useOpenInEditor(currentDecision?.id);
 	const { archive, isArchiving, archiveError, dismissArchiveError } = useRecordArchive(
 		'decision',
 		archiveRecord,
@@ -357,6 +360,12 @@ export default function DecisionDetail({ decisions, onRefreshData, dateFormat }:
 							</div>
 						</div>
 						<div className="flex items-center space-x-3">
+							{canEdit && !isEditing && currentDecision && (
+								<RecordEditorButton
+									onClick={() => void editor.open(() => apiClient.openDecisionInEditor(currentDecision.id))}
+									disabled={editor.pending}
+								/>
+							)}
 							{archiveRecord && <ArchiveButton onClick={archive} disabled={isArchiving} />}
 							{isEditing && (
 								<div className="flex items-center space-x-2">
@@ -386,6 +395,7 @@ export default function DecisionDetail({ decisions, onRefreshData, dateFormat }:
 					</div>
 				</div>
 				{archiveError && <ArchiveRefusal message={archiveError} onDismiss={dismissArchiveError} />}
+				{editor.failure && <RecordEditorFailure failure={editor.failure} onDismiss={editor.dismiss} />}
 			</div>
 
 			{/* Content Section */}

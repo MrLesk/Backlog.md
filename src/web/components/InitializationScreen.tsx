@@ -16,7 +16,6 @@ interface AdvancedConfig {
 	autoCommit: boolean;
 	zeroPaddedIds: number | null;
 	taskPrefix: string;
-	defaultEditor: string;
 	defaultPort: number;
 	autoOpenBrowser: boolean;
 }
@@ -50,7 +49,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 		autoCommit: DEFAULT_INIT_CONFIG.autoCommit,
 		zeroPaddedIds: DEFAULT_INIT_CONFIG.zeroPaddedIds ?? null,
 		taskPrefix: "",
-		defaultEditor: DEFAULT_INIT_CONFIG.defaultEditor ?? "",
 		defaultPort: DEFAULT_INIT_CONFIG.defaultPort,
 		autoOpenBrowser: DEFAULT_INIT_CONFIG.autoOpenBrowser,
 	});
@@ -177,7 +175,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 							...advancedConfig,
 							zeroPaddedIds: advancedConfig.zeroPaddedIds || undefined,
 							taskPrefix: advancedConfig.taskPrefix || undefined,
-							defaultEditor: advancedConfig.defaultEditor || undefined,
 						}
 					: undefined,
 			});
@@ -751,23 +748,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 								BUG, ISSUE
 							</p>
 						</div>
-					</div>
-
-					{/* Editor */}
-					<div>
-						<h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Editor</h3>
-						<input
-							type="text"
-							value={advancedConfig.defaultEditor}
-							onChange={(e) =>
-								setAdvancedConfig((prev) => ({ ...prev, defaultEditor: e.target.value }))
-							}
-							placeholder="e.g., code --wait, vim, nano"
-							className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700"
-						/>
-						<p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-							Leave blank to use system default
-						</p>
 					</div>
 
 					{/* Web UI Settings */}

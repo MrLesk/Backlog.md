@@ -14,6 +14,7 @@ import { sanitizeUrlTitle } from '../utils/urlHelpers';
 import StoredDate from './StoredDate';
 import { documentIdKey } from '../../utils/document-id';
 import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from './RecordArchive';
+import { RecordEditorButton, RecordEditorFailure, useOpenInEditor } from './OpenInEditor';
 
 // Custom MDEditor wrapper for proper height handling
 const MarkdownEditor = memo(function MarkdownEditor({
@@ -105,6 +106,8 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const isEditing = canEdit && editRequested;
     const showEditAction = canEdit && !isEditing;
     const archiveRecord = showEditAction && !isLoading ? currentDocument : null;
+    // Open in editor is offered with Edit, for the document's own file.
+    const editor = useOpenInEditor(currentDocument?.id);
     const {archive, isArchiving, archiveError, dismissArchiveError} = useRecordArchive(
         'document',
         archiveRecord,
@@ -410,6 +413,12 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                                         Edit
                                     </button>
                                 )}
+                                {showEditAction && currentDocument && (
+                                    <RecordEditorButton
+                                        onClick={() => void editor.open(() => apiClient.openDocumentInEditor(currentDocument.id))}
+                                        disabled={editor.pending}
+                                    />
+                                )}
                                 {archiveRecord && <ArchiveButton onClick={archive} disabled={isArchiving} />}
                                 {isEditing && (
                                     <div className="flex items-center space-x-2">
@@ -441,6 +450,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                         </div>
                     </div>
                     {archiveError && <ArchiveRefusal message={archiveError} onDismiss={dismissArchiveError} />}
+                    {editor.failure && <RecordEditorFailure failure={editor.failure} onDismiss={editor.dismiss} />}
                 </div>
 
                 {/* Content Section */}

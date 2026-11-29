@@ -572,6 +572,35 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/archive`, { method: "POST" });
 	}
 
+	/**
+	 * The text of a file of the project, by its path from the project root, for the file viewer. A file the viewer does
+	 * not show (outside the project, missing, binary, too large) rejects with the server's message.
+	 */
+	async fetchProjectFile(path: string): Promise<{ path: string; content: string }> {
+		return this.fetchJson<{ path: string; content: string }>(
+			`${API_BASE}/project-file?path=${encodeURIComponent(path)}`,
+		);
+	}
+
+	// Opening a file in the editor is never retried: a second attempt would start a second editor. When the editor
+	// cannot be started, the ApiError carries the server's reason and, in its data, the path to copy.
+	async openProjectFileInEditor(path: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/project-file/open-in-editor`, {
+			method: "POST",
+			body: JSON.stringify({ path }),
+		});
+	}
+
+	async openDocumentInEditor(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/open-in-editor`, { method: "POST" });
+	}
+
+	async openDecisionInEditor(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/open-in-editor`, {
+			method: "POST",
+		});
+	}
+
 	async fetchDecision(id: string): Promise<Decision> {
 		if (this.snapshot) {
 			const decisions = this.snapshot.decisions ?? [];
@@ -733,7 +762,6 @@ export class ApiClient {
 			autoCommit?: boolean;
 			zeroPaddedIds?: number;
 			taskPrefix?: string;
-			defaultEditor?: string;
 			defaultPort?: number;
 			autoOpenBrowser?: boolean;
 		};
