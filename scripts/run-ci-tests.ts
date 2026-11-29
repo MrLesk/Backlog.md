@@ -45,6 +45,7 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/server-hostname.test.ts",
 	"src/test/server-init.test.ts",
 	"src/test/server-port.test.ts",
+	"src/test/server-project-files.test.ts",
 ] as const;
 
 const profileArgument = process.argv.find((argument) => argument.startsWith("--profile="));

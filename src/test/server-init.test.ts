@@ -56,6 +56,15 @@ describe("BacklogServer init endpoint", () => {
 		expect(config?.browserHostname).toBe("127.0.0.1");
 	});
 
+	it("does not save an editor command sent by the browser", async () => {
+		// Open in editor runs defaultEditor, so only backlog config sets it, as in Settings.
+		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const response = await server.handleInit(initRequest({ advancedConfig: { defaultEditor: "code --wait" } }));
+		expect(response.status).toBe(200);
+		const config = await new Core(TEST_DIR).filesystem.loadConfig();
+		expect(config?.defaultEditor).toBeUndefined();
+	});
+
 	it("rejects reserved task prefixes before writing config", async () => {
 		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(

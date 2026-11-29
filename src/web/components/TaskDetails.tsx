@@ -18,8 +18,9 @@ import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import TaskBranch from "./TaskBranch";
 import TaskFileList from "./TaskFileList";
+import TaskFileViewer from "./TaskFileViewer";
 import TaskLink, { useOpenTask } from "./TaskLink";
-import TaskPageLayout, { TaskColumns, TaskPanel, TaskSection } from "./TaskPageLayout";
+import TaskPageLayout, { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskColumns, TaskPanel, TaskSection } from "./TaskPageLayout";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getProjectValues, resolveProjectValue } from "../../utils/project-config";
@@ -28,6 +29,9 @@ import { formatReadinessBlockers } from "../../utils/readiness";
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
+import { taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
+import { useNavigate } from "react-router-dom";
 import { describeSubtasks } from "./SubtaskControls";
 import SubtaskTree from "./SubtaskTree";
 
@@ -200,6 +204,17 @@ export default function TaskDetails({
   const [interactiveMode, setMode] = useState<Mode>(isCreateMode ? "create" : "preview");
   const mode = canWrite ? interactiveMode : "preview";
   const canEditPreview = mode === "preview" && !isReadOnly;
+  // The files of a task open in the viewer while the task is being read on a live server (canWrite is false only in a
+  // static export, which has no server to read files from). The viewed file is the address's #file= fragment, read from
+  // the address bar, because inside the routes the location is the page beneath the task.
+  const addressBarLocation = useAddressBarLocation();
+  const navigate = useNavigate();
+  const canOpenFiles = canWrite && !isCreateMode && mode === "preview";
+  const viewedFile = canOpenFiles ? viewedFileOf(addressBarLocation) : null;
+  const showTaskText = () => {
+    const taskText = taskTextTarget(addressBarLocation);
+    navigate(taskText.to, { state: taskText.state, replace: taskText.replace });
+  };
   const modeRef = useRef(mode);
   const formBaselineRef = useRef<TaskDetailsFormState | null>(null);
   const formRevisionRef = useRef(task?.revision);
@@ -555,7 +570,8 @@ export default function TaskDetails({
       void handleSave();
       return;
     }
-    if (mode !== "preview" || isEditableKeyboardTarget(e.target)) {
+    // While a file is open the page has no Edit button, so E does not edit either.
+    if (mode !== "preview" || viewedFile || isEditableKeyboardTarget(e.target)) {
       return;
     }
     if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1681,6 +1697,8 @@ export default function TaskDetails({
   );
 
   // Removing an entry saves at once whenever the task can be changed; the field that adds one is offered in preview mode.
+  // References and modified files open in the file viewer and the editor while the task is being read.
+  const fileViewer = canOpenFiles ? { viewedFile } : undefined;
   const fileLists = (
     <>
       {(canWrite || references.length > 0) && (
@@ -1692,6 +1710,7 @@ export default function TaskDetails({
           onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}
           onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
           addPlaceholder="URL or file path"
+          fileViewer={fileViewer}
         />
       )}
       {(canWrite || modifiedFiles.length > 0) && (
@@ -1704,6 +1723,7 @@ export default function TaskDetails({
           onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ modifiedFiles: [...modifiedFiles, value] }) : undefined}
           addPlaceholder="Path from the project root"
           scrolls
+          fileViewer={fileViewer}
         />
       )}
       {documentation.length > 0 && (
@@ -1823,15 +1843,15 @@ export default function TaskDetails({
         </>
       }
       onKeyDownCapture={handlePageKeyDownCapture}
+      file={
+        viewedFile
+          ? { path: viewedFile, viewer: <TaskFileViewer path={viewedFile} onBack={showTaskText} />, onClose: showTaskText }
+          : undefined
+      }
     />
   );
 }
 
-/** The two kinds of buttons of the page head and the create dialog, as drawn: outlined, and ink for the main action. */
-const SECONDARY_BUTTON =
-  "inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50";
-const PRIMARY_BUTTON =
-  "inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50";
 const TEXT_FIELD =
   "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus-ring";
 /** The quiet type chip and the label chips of the Tasks page's rows. */

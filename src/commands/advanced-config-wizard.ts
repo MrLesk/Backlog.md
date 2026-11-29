@@ -216,7 +216,7 @@ export async function runAdvancedConfigWizard({
 	// project without one is offered the environment's editor or the platform default.
 	let defaultEditor: string | undefined = config
 		? config.defaultEditor
-		: (process.env.EDITOR ?? process.env.VISUAL ?? resolveEditor(null));
+		: (process.env.EDITOR ?? process.env.VISUAL ?? resolveEditor(null).command);
 	let defaultPort = config?.defaultPort ?? 6420;
 	let autoOpenBrowser = config?.autoOpenBrowser ?? true;
 	let definitionOfDone = normalizeDefinitionOfDoneItems(config?.definitionOfDone);

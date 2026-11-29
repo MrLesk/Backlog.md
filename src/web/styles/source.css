@@ -150,6 +150,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #FDF1DA;
     --color-blocked: #B3261E;       /* blocked */
     --color-blocked-bg: #FBE6E3;
+    --color-syntax-keyword: #2461E6; /* the file viewer's syntax coloring: Groma's colors, a shade darker */
+    --color-syntax-string: #0E7B54; /* so they keep 4.5:1 on the hover of a line */
+    --color-syntax-number: #C0400C;
 
     --radius-panel: 12px;           /* the content panel */
     --radius-control: 8px;          /* buttons, inputs and navigation items */
@@ -188,6 +191,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #2E2410;
     --color-blocked: #F28B82;
     --color-blocked-bg: #36171A;
+    --color-syntax-keyword: #79C0FF;
+    --color-syntax-string: #7EE787;
+    --color-syntax-number: #FFA657;
 }
 
 /* react-tooltip, which draws the labels of the collapsed sidebar, injects its default colors at run time with no
