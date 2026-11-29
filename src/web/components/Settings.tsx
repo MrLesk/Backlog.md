@@ -4,6 +4,9 @@ import { apiClient } from '../lib/api';
 import { SuccessToast } from './SuccessToast';
 import type { BacklogConfig } from '../../types';
 
+const switchTrackClass =
+	"relative h-6 w-11 rounded-circle bg-ink-3 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent-strong peer-checked:bg-ink after:absolute after:top-[2px] after:left-[2px] after:h-5 after:w-5 after:rounded-circle after:bg-on-ink after:transition-transform after:content-[''] peer-checked:after:translate-x-full";
+
 function PublishedSettings({ config }: { config: BacklogConfig }) {
 	const values = [
 		["Project Name", config.projectName],
@@ -19,12 +22,12 @@ function PublishedSettings({ config }: { config: BacklogConfig }) {
 	return (
 		<div className="page-shell">
 			<div className="max-w-4xl mx-auto">
-				<h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-8">Settings</h1>
-				<dl className="divide-y divide-gray-200 rounded-lg bg-white px-6 shadow dark:divide-gray-700 dark:bg-gray-800">
+				<h1 className="text-3xl font-bold text-ink mb-8">Settings</h1>
+				<dl className="divide-y divide-line-soft rounded-panel bg-surface px-6 shadow">
 					{values.map(([label, value]) => (
 						<div key={label} className="flex flex-wrap items-baseline justify-between gap-2 py-4 text-sm">
-							<dt className="font-medium text-gray-700 dark:text-gray-300">{label}</dt>
-							<dd className="whitespace-pre-line text-gray-900 dark:text-gray-100">{value ?? "—"}</dd>
+							<dt className="font-medium text-ink-2">{label}</dt>
+							<dd className="whitespace-pre-line text-ink">{value ?? "—"}</dd>
 						</div>
 					))}
 				</dl>
@@ -146,7 +149,7 @@ const Settings: React.FC = () => {
 		return (
 			<div className="page-shell">
 				<div className="flex items-center justify-center py-12">
-					<div className="text-lg text-gray-600 dark:text-gray-300">Loading settings...</div>
+					<div className="text-lg text-ink-2">Loading settings...</div>
 				</div>
 			</div>
 		);
@@ -156,7 +159,7 @@ const Settings: React.FC = () => {
 		return (
 			<div className="page-shell">
 				<div className="flex items-center justify-center py-12">
-					<div className="text-red-600 dark:text-red-400">Failed to load configuration</div>
+					<div className="text-blocked">Failed to load configuration</div>
 				</div>
 			</div>
 		);
@@ -167,21 +170,21 @@ const Settings: React.FC = () => {
 	return (
 		<div className="page-shell transition-colors duration-200">
 			<div className="max-w-4xl mx-auto">
-				<h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-8">Settings</h1>
+				<h1 className="text-3xl font-bold text-ink mb-8">Settings</h1>
 
 				{error && (
-					<div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 rounded-lg">
-						<p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+					<div className="mb-6 p-4 bg-blocked-bg border border-blocked rounded-control">
+						<p className="text-sm text-blocked">{error}</p>
 					</div>
 				)}
 
 				<div className="space-y-8">
 					{/* Project Settings */}
-					<div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Project Settings</h2>
+					<div className="bg-surface rounded-panel shadow p-6">
+						<h2 className="text-lg font-semibold text-ink mb-4">Project Settings</h2>
 						<div className="space-y-4">
 							<div>
-								<label htmlFor="projectName" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="projectName" className="block text-sm font-medium text-ink-2 mb-1">
 									Project Name
 								</label>
 								<input
@@ -189,32 +192,32 @@ const Settings: React.FC = () => {
 									type="text"
 									value={config.projectName}
 									onChange={(e) => handleInputChange('projectName', e.target.value)}
-									className={`w-full px-3 py-2 border rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200 ${
+									className={`w-full px-3 py-2 border rounded-control text-ink bg-surface focus-ring transition-colors duration-200 ${
 										validationErrors.projectName 
-											? 'border-red-500 dark:border-red-400' 
-											: 'border-gray-300 dark:border-gray-600'
+											? 'border-blocked'
+											: 'border-line'
 									}`}
 								/>
 								{validationErrors.projectName && (
-									<p className="mt-1 text-sm text-red-600 dark:text-red-400">{validationErrors.projectName}</p>
+									<p className="mt-1 text-sm text-blocked">{validationErrors.projectName}</p>
 								)}
 							</div>
 
 							<div>
-								<label htmlFor="dateFormat" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="dateFormat" className="block text-sm font-medium text-ink-2 mb-1">
 									Date Format
 								</label>
 								<select
 									id="dateFormat"
 									value={config.dateFormat}
 									onChange={(e) => handleInputChange('dateFormat', e.target.value)}
-									className="w-full h-10 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
+									className="w-full h-10 px-3 py-2 border border-line rounded-control bg-surface text-ink focus-ring transition-colors duration-200"
 								>
 									<option value="yyyy-mm-dd">yyyy-mm-dd</option>
 									<option value="dd/mm/yyyy">dd/mm/yyyy</option>
 									<option value="mm/dd/yyyy">mm/dd/yyyy</option>
 								</select>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-sm text-ink-3">
 									Controls how dates are displayed in the web UI and TUI. Dates in markdown files are always stored as yyyy-mm-dd.
 								</p>
 							</div>
@@ -222,14 +225,14 @@ const Settings: React.FC = () => {
 					</div>
 
 					{/* Workflow Settings */}
-					<div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Workflow Settings</h2>
+					<div className="bg-surface rounded-panel shadow p-6">
+						<h2 className="text-lg font-semibold text-ink mb-4">Workflow Settings</h2>
 						<div className="space-y-4">
 							<div>
 								<label className="flex items-center justify-between">
 									<div>
-										<span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Commit</span>
-										<p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+										<span className="text-sm font-medium text-ink-2">Auto Commit</span>
+										<p className="text-sm text-ink-3 mt-1">
 											Automatically commit changes to Git after task operations
 										</p>
 									</div>
@@ -240,7 +243,7 @@ const Settings: React.FC = () => {
 											onChange={(e) => handleInputChange('autoCommit', e.target.checked)}
 											className="sr-only peer"
 										/>
-										<div className="w-11 h-6 bg-gray-200 dark:bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-circle peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-circle after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+										<div className={switchTrackClass}></div>
 									</div>
 								</label>
 							</div>
@@ -248,8 +251,8 @@ const Settings: React.FC = () => {
 							<div>
 								<label className="flex items-center justify-between">
 									<div>
-										<span className="text-sm font-medium text-gray-700 dark:text-gray-300">Remote Operations</span>
-										<p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+										<span className="text-sm font-medium text-ink-2">Remote Operations</span>
+										<p className="text-sm text-ink-3 mt-1">
 											Fetch tasks information from remote branches
 										</p>
 									</div>
@@ -260,26 +263,26 @@ const Settings: React.FC = () => {
 											onChange={(e) => handleInputChange('remoteOperations', e.target.checked)}
 											className="sr-only peer"
 										/>
-										<div className="w-11 h-6 bg-gray-200 dark:bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-circle peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-circle after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+										<div className={switchTrackClass}></div>
 									</div>
 								</label>
 							</div>
 
 							<div>
-								<label htmlFor="defaultStatus" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="defaultStatus" className="block text-sm font-medium text-ink-2 mb-1">
 									Default Status
 								</label>
 								<select
 									id="defaultStatus"
 									value={config.defaultStatus}
 									onChange={(e) => handleInputChange('defaultStatus', e.target.value)}
-									className="w-full h-10 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
+									className="w-full h-10 px-3 py-2 border border-line rounded-control bg-surface text-ink focus-ring transition-colors duration-200"
 								>
 									{statuses.map(status => (
 										<option key={status} value={status}>{status}</option>
 									))}
 								</select>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-sm text-ink-3">
 									Default status for new tasks
 								</p>
 							</div>
@@ -288,9 +291,9 @@ const Settings: React.FC = () => {
 					</div>
 
 					{/* Definition of Done Defaults */}
-					<div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">Definition of Done Defaults</h2>
-						<p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+					<div className="bg-surface rounded-panel shadow p-6">
+						<h2 className="text-lg font-semibold text-ink mb-2">Definition of Done Defaults</h2>
+						<p className="text-sm text-ink-3 mb-4">
 							These checklist items are added to new tasks by default.
 						</p>
 						<div className="space-y-3">
@@ -304,7 +307,7 @@ const Settings: React.FC = () => {
 											next[index] = e.target.value;
 											handleInputChange('definitionOfDone', next);
 										}}
-										className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
+										className="flex-1 px-3 py-2 border border-line rounded-control text-ink bg-surface focus-ring transition-colors duration-200"
 										placeholder="Checklist item"
 									/>
 									<button
@@ -313,7 +316,7 @@ const Settings: React.FC = () => {
 											const next = (config.definitionOfDone ?? []).filter((_, idx) => idx !== index);
 											handleInputChange('definitionOfDone', next);
 										}}
-										className="px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:underline"
+										className="focus-ring px-3 py-2 text-sm text-blocked hover:underline"
 									>
 										Remove
 									</button>
@@ -322,7 +325,7 @@ const Settings: React.FC = () => {
 							<button
 								type="button"
 								onClick={() => handleInputChange('definitionOfDone', [...(config.definitionOfDone ?? []), ""])}
-								className="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+								className="focus-ring inline-flex items-center px-3 py-2 text-sm font-medium text-accent-text hover:underline"
 							>
 								+ Add item
 							</button>
@@ -330,11 +333,11 @@ const Settings: React.FC = () => {
 					</div>
 
 					{/* Web UI Settings */}
-					<div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Web UI Settings</h2>
+					<div className="bg-surface rounded-panel shadow p-6">
+						<h2 className="text-lg font-semibold text-ink mb-4">Web UI Settings</h2>
 						<div className="space-y-4">
 							<div>
-								<label htmlFor="defaultPort" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="defaultPort" className="block text-sm font-medium text-ink-2 mb-1">
 									Default Port
 								</label>
 								<input
@@ -344,22 +347,22 @@ const Settings: React.FC = () => {
 									max="65535"
 									value={config.defaultPort || 6420}
 									onChange={(e) => handleInputChange('defaultPort', parseInt(e.target.value) || 6420)}
-									className={`w-full px-3 py-2 border rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200 ${
+									className={`w-full px-3 py-2 border rounded-control text-ink bg-surface focus-ring transition-colors duration-200 ${
 										validationErrors.defaultPort 
-											? 'border-red-500 dark:border-red-400' 
-											: 'border-gray-300 dark:border-gray-600'
+											? 'border-blocked'
+											: 'border-line'
 									}`}
 								/>
 								{validationErrors.defaultPort && (
-									<p className="mt-1 text-sm text-red-600 dark:text-red-400">{validationErrors.defaultPort}</p>
+									<p className="mt-1 text-sm text-blocked">{validationErrors.defaultPort}</p>
 								)}
 							</div>
 
 							<div>
 								<label className="flex items-center justify-between">
 									<div>
-										<span className="text-sm font-medium text-gray-700 dark:text-gray-300">Auto Open Browser</span>
-										<p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+										<span className="text-sm font-medium text-ink-2">Auto Open Browser</span>
+										<p className="text-sm text-ink-3 mt-1">
 											Automatically open browser when starting web UI
 										</p>
 									</div>
@@ -370,7 +373,7 @@ const Settings: React.FC = () => {
 											onChange={(e) => handleInputChange('autoOpenBrowser', e.target.checked)}
 											className="sr-only peer"
 										/>
-										<div className="w-11 h-6 bg-gray-200 dark:bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-circle peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-circle after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+										<div className={switchTrackClass}></div>
 									</div>
 								</label>
 							</div>
@@ -378,8 +381,8 @@ const Settings: React.FC = () => {
 							<div>
 								<label className="flex items-center justify-between">
 									<div>
-										<span className="text-sm font-medium text-gray-700 dark:text-gray-300">Hide Empty Columns</span>
-										<p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+										<span className="text-sm font-medium text-ink-2">Hide Empty Columns</span>
+										<p className="text-sm text-ink-3 mt-1">
 											Hide board columns whose status has no tasks. Columns reappear while dragging a task so they remain valid drop targets.
 										</p>
 									</div>
@@ -390,7 +393,7 @@ const Settings: React.FC = () => {
 											onChange={(e) => handleInputChange('hideEmptyColumns', e.target.checked)}
 											className="sr-only peer"
 										/>
-										<div className="w-11 h-6 bg-gray-200 dark:bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-circle peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-circle after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+										<div className={switchTrackClass}></div>
 									</div>
 								</label>
 							</div>
@@ -398,11 +401,11 @@ const Settings: React.FC = () => {
 					</div>
 
 					{/* Advanced Settings */}
-					<div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-						<h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Advanced Settings</h2>
+					<div className="bg-surface rounded-panel shadow p-6">
+						<h2 className="text-lg font-semibold text-ink mb-4">Advanced Settings</h2>
 						<div className="space-y-4">
 							<div>
-								<label htmlFor="maxColumnWidth" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="maxColumnWidth" className="block text-sm font-medium text-ink-2 mb-1">
 									Max Column Width
 								</label>
 								<input
@@ -412,15 +415,15 @@ const Settings: React.FC = () => {
 									max="200"
 									value={config.maxColumnWidth}
 									onChange={(e) => handleInputChange('maxColumnWidth', parseInt(e.target.value) || 80)}
-									className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
+									className="w-full px-3 py-2 border border-line rounded-control text-ink bg-surface focus-ring transition-colors duration-200"
 								/>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-sm text-ink-3">
 									Maximum width for text columns in CLI output
 								</p>
 							</div>
 
 							<div>
-								<label htmlFor="zeroPaddedIds" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+								<label htmlFor="zeroPaddedIds" className="block text-sm font-medium text-ink-2 mb-1">
 									Zero-Padded IDs
 								</label>
 								<input
@@ -430,24 +433,24 @@ const Settings: React.FC = () => {
 									max="10"
 									value={config.zeroPaddedIds || 0}
 									onChange={(e) => handleInputChange('zeroPaddedIds', parseInt(e.target.value) || 0)}
-									className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 transition-colors duration-200"
+									className="w-full px-3 py-2 border border-line rounded-control text-ink bg-surface focus-ring transition-colors duration-200"
 								/>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-sm text-ink-3">
 									Number of digits for ID padding (0 = disabled, 3 = task-001, 4 = task-0001)
 								</p>
 							</div>
 
 							<div>
-								<label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-									Task Prefix <span className="text-gray-400 dark:text-gray-500 font-normal">(read-only)</span>
+								<label className="block text-sm font-medium text-ink-2 mb-1">
+									Task Prefix <span className="text-ink-3 font-normal">(read-only)</span>
 								</label>
 								<input
 									type="text"
 									value={(config.prefixes?.task || 'task').toUpperCase()}
 									disabled
-									className="w-full px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 cursor-not-allowed"
+									className="focus-ring w-full px-3 py-2 border border-line rounded-control text-ink-3 bg-surface-2 cursor-not-allowed"
 								/>
-								<p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-sm text-ink-3">
 									Set during initialization. Cannot be changed to avoid breaking existing task IDs.
 								</p>
 							</div>
@@ -459,14 +462,14 @@ const Settings: React.FC = () => {
 							<button
 								onClick={handleCancel}
 								disabled={!hasUnsavedChanges || saving}
-								className="px-4 py-2 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 disabled:opacity-50 transition-colors duration-200"
+								className="px-4 py-2 text-ink-2 bg-surface border border-line rounded-control hover:bg-hover focus-ring disabled:opacity-50 transition-colors duration-200"
 							>
 								Cancel
 							</button>
 							<button
 								onClick={handleSave}
 								disabled={!hasUnsavedChanges || saving}
-								className="px-4 py-2 bg-blue-500 dark:bg-blue-600 text-white rounded-lg hover:bg-blue-600 dark:hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-400 dark:focus:ring-blue-500 disabled:opacity-50 transition-colors duration-200"
+								className="px-4 py-2 bg-ink text-on-ink rounded-control hover:opacity-90 focus-ring disabled:opacity-50 transition-colors duration-200"
 							>
 								{saving ? 'Saving...' : 'Save Changes'}
 							</button>

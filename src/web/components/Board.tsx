@@ -388,7 +388,7 @@ const Board: React.FC<BoardProps> = ({
       }}
     >
       {updateError && (
-        <div className="mb-4 rounded-md bg-red-100 px-4 py-3 text-sm text-red-700 dark:bg-red-900/40 dark:text-red-200 transition-colors duration-200">
+        <div className="mb-4 rounded-control bg-blocked-bg px-4 py-3 text-sm text-blocked transition-colors duration-200">
           {updateError}
         </div>
       )}

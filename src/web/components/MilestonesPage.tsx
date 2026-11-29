@@ -390,42 +390,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 		}
 	};
 
-	const getStatusBadgeClass = (status?: string | null) => {
-		const normalized = (status ?? "").toLowerCase();
-		if (isTerminalStatus(status, statuses)) {
-			return "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300";
-		}
-		if (normalized.includes("progress")) {
-			return "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300";
-		}
-		return "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300";
-	};
-
-	const getPriorityBadgeClass = (priority?: string) => {
-		switch (priority?.toLowerCase()) {
-			case "high":
-				return "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300";
-			case "medium":
-				return "bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-300";
-			case "low":
-				return "bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-300";
-			default:
-				return "";
-		}
-	};
-
-	const getStatusDotColor = (status?: string | null) => {
-		const normalized = (status ?? "").toLowerCase();
-		if (isTerminalStatus(status, statuses)) return "#10b981";
-		if (normalized.includes("progress")) return "#3b82f6";
-		return "#6b7280";
-	};
-
-	const getInlineStatusClass = (status: string) => {
+	const getStatusTextClass = (status: string) => {
 		const normalized = status.toLowerCase();
-		if (isTerminalStatus(status, statuses)) return "text-emerald-700 dark:text-emerald-300";
-		if (normalized.includes("progress")) return "text-blue-700 dark:text-blue-300";
-		return "text-gray-600 dark:text-gray-400";
+		if (isTerminalStatus(status, statuses)) return "text-ink";
+		if (normalized.includes("progress")) return "text-accent-text";
+		return "text-ink-2";
 	};
 
 	const getSortedTasks = (bucketTasks: Task[]) => {
@@ -457,7 +426,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 					type="button"
 					onClick={() => openEditModal(bucket)}
 					disabled={isBusy}
-					className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-60"
+					className="focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-control border border-line text-ink-2 bg-surface hover:bg-hover transition-colors disabled:opacity-60"
 				>
 					<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
@@ -468,7 +437,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 					type="button"
 					onClick={() => openRemoveModal(bucket)}
 					disabled={isBusy}
-					className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-red-200 dark:border-red-800 text-red-600 dark:text-red-300 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors disabled:opacity-60"
+					className="focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-control border border-blocked text-blocked bg-blocked-bg hover:bg-hover transition-colors disabled:opacity-60"
 				>
 					<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7h6m2 0H7m3 0V5a2 2 0 012-2h0a2 2 0 012 2v2" />
@@ -479,7 +448,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 					type="button"
 					onClick={() => handleArchiveMilestone(bucket)}
 					disabled={isBusy}
-					className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors disabled:opacity-60"
+					className="focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-control border border-you text-you bg-you-bg hover:bg-hover transition-colors disabled:opacity-60"
 				>
 					<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
@@ -507,12 +476,12 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 		return (
 			<div
 				key={bucket.key}
-				className={`rounded-lg border-2 transition-all duration-200 ${
+				className={`rounded-control border-2 transition-all duration-200 ${
 					isDropTarget
-						? "border-blue-400 dark:border-blue-500 bg-blue-50 dark:bg-blue-900/20 scale-[1.01]"
+						? "border-accent-strong bg-surface-2 scale-[1.01]"
 						: isDragging
-						? "border-dashed border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
-						: "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+						? "border-dashed border-line bg-surface"
+						: "border-line bg-surface"
 				}`}
 				onDragOver={canWrite ? (e) => handleDragOver(e, bucket.key) : undefined}
 				onDragLeave={canWrite ? handleDragLeave : undefined}
@@ -522,24 +491,24 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 					{/* Header row */}
 					<div className="flex items-center justify-between gap-4">
 						<div className="min-w-0">
-							<h3 className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">{bucket.label}</h3>
+							<h3 className="text-base font-semibold text-ink truncate">{bucket.label}</h3>
 							{milestoneEntity?.dueDate && (
-								<p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+								<p className="mt-1 text-xs text-ink-3">
 									Due: <StoredDate value={milestoneEntity.dueDate} dateFormat={dateFormat} />
 								</p>
 							)}
 						</div>
 						{showTasks &&
 							(isEmpty ? (
-									<span className="text-sm text-gray-400 dark:text-gray-500">
+									<span className="text-sm text-ink-3">
 										{isDragging ? "Drop here" : "No tasks"}
 									</span>
 								) : (
 									<div className="flex items-center gap-3">
-										<span className="text-sm text-gray-500 dark:text-gray-400">
-											{bucket.total} task{bucket.total === 1 ? "" : "s"}
+										<span className="text-sm text-ink-3">
+											<span className="font-mono">{bucket.total}</span> task{bucket.total === 1 ? "" : "s"}
 										</span>
-										<span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+										<span className="font-mono text-lg font-bold text-ink">
 											{progress}%
 										</span>
 									</div>
@@ -548,16 +517,16 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 					{showTaskDetails && (
 						<>
-							<div className="mt-3 w-full h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
-								<div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${progress}%` }} />
+							<div className="mt-3 w-full h-2 rounded-circle bg-surface-2 overflow-hidden">
+								<div className="h-full bg-ink transition-all duration-300" style={{ width: `${progress}%` }} />
 							</div>
 							<div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
 								{statuses.map((status) => {
 									const count = bucket.statusCounts[status] ?? 0;
 									if (count === 0) return null;
 									return (
-										<span key={status} className={`inline-flex items-center gap-1.5 ${getInlineStatusClass(status)}`}>
-											<span className="h-2 w-2 rounded-full" style={{ backgroundColor: getStatusDotColor(status) }} />
+										<span key={status} className={`inline-flex items-center gap-1.5 ${getStatusTextClass(status)}`}>
+											<span className="h-2 w-2 rounded-circle bg-current" />
 											{count} {status}
 										</span>
 									);
@@ -567,11 +536,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 					)}
 
 					{showTasks && (
-						<div className="mt-4 flex items-center justify-between gap-3 border-t border-gray-100 dark:border-gray-700 pt-4">
+						<div className="mt-4 flex items-center justify-between gap-3 border-t border-line-soft pt-4">
 							<div className="flex items-center gap-2">
 								<Link
 									to={`/board?lane=milestone&milestone=${encodeURIComponent(bucket.milestone ?? "")}`}
-									className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+									className="focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-control border border-line text-ink-2 bg-surface hover:bg-hover transition-colors"
 								>
 									<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
@@ -580,7 +549,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 								</Link>
 								<Link
 									to={`/tasks?milestone=${encodeURIComponent(bucket.milestone ?? "")}`}
-									className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+									className="focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-control border border-line text-ink-2 bg-surface hover:bg-hover transition-colors"
 								>
 									<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
@@ -594,7 +563,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 								aria-expanded={isExpanded}
 								aria-controls={listId}
 								onClick={() => setExpandedBuckets((c) => ({ ...c, [bucket.key]: !isExpanded }))}
-								className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+								className="focus-ring inline-flex items-center gap-1 text-xs font-medium text-ink-3 hover:text-ink transition-colors"
 							>
 								{isExpanded ? "Hide" : "Show"} tasks
 								<svg className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -606,24 +575,23 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 					{/* Task list */}
 					{showTaskDetails && isExpanded && (
-						<div id={listId} className="mt-4 rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden">
-							<div className="divide-y divide-gray-200 dark:divide-gray-700">
+						<div id={listId} className="mt-4 rounded-control border border-line overflow-hidden">
+							<div className="divide-y divide-line-soft">
 								{sortedTasks.slice(0, 10).map((task) => {
 									return (
 										<MilestoneTaskRow
 											key={task.id}
 											task={task}
 											isDone={isTerminalStatus(task.status, statuses)}
-											statusBadgeClass={getStatusBadgeClass(task.status)}
-											priorityBadgeClass={getPriorityBadgeClass(task.priority)}
+											statusTextClass={getStatusTextClass(task.status)}
 											drag={taskDrag}
 										/>
 									);
 								})}
 							</div>
 							{sortedTasks.length > 10 && (
-								<div className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700">
-									<Link to={`/tasks?milestone=${encodeURIComponent(bucket.milestone ?? "")}`} className="text-blue-600 dark:text-blue-400 hover:underline">
+								<div className="px-3 py-2 text-xs text-ink-3 border-t border-line">
+									<Link to={`/tasks?milestone=${encodeURIComponent(bucket.milestone ?? "")}`} className="focus-ring text-accent-text hover:underline">
 										View all {sortedTasks.length} tasks →
 									</Link>
 								</div>
@@ -646,25 +614,25 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 		const hasActiveUnassignedTasks = sortedActiveTasks.length > 0;
 
 		return (
-			<div className="mb-8 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800/50 transition-colors duration-200">
+			<div className="mb-8 rounded-panel border border-line bg-surface-2 transition-colors duration-200">
 				<div className="px-5 py-4">
 					{/* Header */}
 					<div className="flex items-center justify-between gap-4">
 						<div className="flex items-center gap-2">
-							<svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<svg className="w-4 h-4 text-ink-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
 							</svg>
-							<h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+							<h3 className="text-base font-semibold text-ink">
 								Unassigned tasks
 							</h3>
-							<span className="text-sm text-gray-500 dark:text-gray-400">
+							<span className="text-sm text-ink-3">
 								({sortedActiveTasks.length})
 							</span>
 						</div>
 						<button
 							type="button"
 							onClick={() => setExpandedBuckets((c) => ({ ...c, "__unassigned": !isExpanded }))}
-							className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+							className="focus-ring inline-flex items-center gap-1 text-xs font-medium text-ink-3 hover:text-ink"
 						>
 							{isExpanded ? "Collapse" : "Expand"}
 							<svg className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -678,9 +646,9 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							{hasActiveUnassignedTasks ? (
 								<>
 									{/* Table */}
-									<div className="rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden bg-white dark:bg-gray-800">
+									<div className="rounded-control border border-line overflow-hidden bg-surface">
 										{/* Table header */}
-										<div className="hidden md:grid md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] gap-3 px-3 py-2 bg-gray-50 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+										<div className="hidden md:grid md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] gap-3 px-3 py-2 bg-surface-2 border-b border-line text-xs font-medium text-ink-3 uppercase tracking-wider">
 											<div className="w-6" /> {/* Drag handle column */}
 											<div className="w-24">ID</div>
 											<div>Title</div>
@@ -689,14 +657,13 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 										</div>
 
 										{/* Table rows */}
-										<div className="divide-y divide-gray-200 dark:divide-gray-700">
+										<div className="divide-y divide-line-soft">
 											{displayTasks.map((task) => (
 												<MilestoneTaskRow
 													key={task.id}
 													task={task}
 													isDone={isTerminalStatus(task.status, statuses)}
-													statusBadgeClass={getStatusBadgeClass(task.status)}
-													priorityBadgeClass={getPriorityBadgeClass(task.priority)}
+													statusTextClass={getStatusTextClass(task.status)}
 													drag={taskDrag}
 												/>
 											))}
@@ -704,11 +671,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 										{/* Footer with show more/less */}
 										{hasMore && (
-											<div className="px-3 py-2 text-xs border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/30">
+											<div className="px-3 py-2 text-xs border-t border-line bg-surface-2">
 												<button
 													type="button"
 													onClick={() => setShowAllUnassigned(!showAllUnassigned)}
-													className="text-blue-600 dark:text-blue-400 hover:underline"
+													className="focus-ring text-accent-text hover:underline"
 												>
 													{showAllUnassigned
 														? "Show less ↑"
@@ -719,13 +686,13 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 									</div>
 
 									{taskDrag && (
-										<p className="mt-3 text-xs text-gray-400 dark:text-gray-500">
+										<p className="mt-3 text-xs text-ink-3">
 											Drag tasks to a milestone below to assign them
 										</p>
 									)}
 								</>
 							) : (
-								<p className="rounded-md border border-dashed border-gray-300 dark:border-gray-600 bg-white/70 dark:bg-gray-800/50 px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
+								<p className="rounded-control border border-dashed border-line bg-surface px-4 py-3 text-sm text-ink-3">
 									{isSearchActive
 										? "No matching unassigned tasks."
 										: "No active unassigned tasks. Completed tasks are hidden."}
@@ -748,10 +715,10 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			{/* Header */}
 			<div className="flex flex-wrap items-center justify-between gap-4 mb-6">
 				<div className="flex flex-wrap items-center gap-4">
-					<h1 className="text-2xl font-bold text-gray-900 dark:text-white">Milestones</h1>
+					<h1 className="text-2xl font-bold text-ink">Milestones</h1>
 					{showTasks && (
 						<div className="relative w-full min-w-[240px] max-w-[420px]">
-							<span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400 dark:text-gray-500">
+							<span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-ink-3">
 								<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
 								</svg>
@@ -766,14 +733,14 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 								onInput={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
 								placeholder="Search tasks"
 								aria-label="Search milestones"
-								className="w-full pl-10 pr-10 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-stone-500 dark:focus:ring-stone-400 focus:border-transparent transition-colors duration-200"
+								className="w-full pl-10 pr-10 py-2 border border-line rounded-control bg-surface text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
 							/>
 							{isSearchActive && (
 								<button
 									type="button"
 									onClick={() => setSearchQuery("")}
 									aria-label="Clear milestone search"
-									className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+									className="focus-ring absolute inset-y-0 right-0 flex items-center pr-3 text-ink-3 hover:text-ink"
 								>
 									<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -785,7 +752,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 				</div>
 				<div className="flex items-center gap-3">
 					{success && (
-						<span className="inline-flex items-center gap-1.5 text-sm text-green-600 dark:text-green-400">
+						<span className="inline-flex items-center gap-1.5 text-sm text-ink">
 							<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
 							</svg>
@@ -793,7 +760,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 						</span>
 					)}
 					{error && (
-						<span className="inline-flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400">
+						<span className="inline-flex items-center gap-1.5 text-sm text-blocked">
 							<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M5.07 19h13.86a2 2 0 001.74-3L13.74 4a2 2 0 00-3.48 0L3.33 16a2 2 0 001.74 3z" />
 							</svg>
@@ -804,7 +771,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 						<button
 							type="button"
 							onClick={() => setShowAddModal(true)}
-							className="inline-flex items-center px-4 py-2 bg-blue-500 text-white text-sm font-medium rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-400 dark:focus:ring-offset-gray-900 transition-colors"
+							className="inline-flex items-center px-4 py-2 bg-ink text-on-ink text-sm font-medium rounded-control hover:opacity-90 focus-ring transition-colors"
 						>
 							+ Add milestone
 						</button>
@@ -814,14 +781,14 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 
 			{/* Search no-match hint */}
 			{showSearchNoMatchHint && (
-				<div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-4 py-3">
-					<p className="text-sm text-amber-800 dark:text-amber-200">
+				<div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-control border border-you bg-you-bg px-4 py-3">
+					<p className="text-sm text-you">
 						No milestones or tasks match &quot;{searchQueryTrimmed}&quot;.
 					</p>
 					<button
 						type="button"
 						onClick={() => setSearchQuery("")}
-						className="rounded-md border border-amber-300 dark:border-amber-700 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
+						className="focus-ring rounded-control border border-you px-3 py-1.5 text-xs font-medium text-you hover:bg-hover transition-colors"
 					>
 						Clear search
 					</button>
@@ -842,18 +809,18 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			{completedMilestones.length > 0 && (
 				<div className="mt-8">
 					{isSearchActive ? (
-						<div className="inline-flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300">
+						<div className="inline-flex items-center gap-2 text-sm font-medium text-ink-2">
 							<span>Completed milestones</span>
-							<span className="text-xs text-gray-400 dark:text-gray-500">({completedMilestones.length})</span>
+							<span className="text-xs text-ink-3">({completedMilestones.length})</span>
 						</div>
 					) : (
 						<button
 							type="button"
 							onClick={() => setShowCompleted((value) => !value)}
-							className="inline-flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition-colors"
+							className="focus-ring inline-flex items-center gap-2 text-sm font-medium text-ink-2 hover:text-ink transition-colors"
 						>
 							<span>Completed milestones</span>
-							<span className="text-xs text-gray-400 dark:text-gray-500">({completedMilestones.length})</span>
+							<span className="text-xs text-ink-3">({completedMilestones.length})</span>
 							<svg
 								className={`w-4 h-4 transition-transform ${showCompleted ? "rotate-180" : ""}`}
 								fill="none"
@@ -875,10 +842,10 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			{/* Empty state */}
 			{noMilestones && !unassignedBucket?.total && (
 				<div className="flex flex-col items-center justify-center py-16 text-center">
-					<svg className="w-12 h-12 text-gray-300 dark:text-gray-600 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+					<svg className="w-12 h-12 text-ink-3 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
 					</svg>
-					<p className="text-gray-500 dark:text-gray-400">
+					<p className="text-ink-3">
 						No milestones yet.{canWrite && " Create one to start organizing your tasks."}
 					</p>
 				</div>
@@ -888,19 +855,19 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			<Modal isOpen={canWrite && showAddModal} onClose={closeAddModal} title="Add milestone" maxWidthClass="max-w-md">
 				<form onSubmit={handleAddMilestone} className="space-y-4">
 					<div className="space-y-2">
-						<label className="text-sm font-medium text-gray-900 dark:text-gray-100">Milestone name</label>
+						<label className="text-sm font-medium text-ink">Milestone name</label>
 						<input
 							type="text"
 							value={newMilestone}
 							onChange={(e) => handleNewMilestoneChange(e.target.value)}
 							placeholder="e.g. Release 1.0"
 							autoFocus
-							className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500"
+							className="w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring"
 						/>
-						{error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+						{error && <p className="text-xs text-blocked">{error}</p>}
 					</div>
 					<div className="space-y-2">
-						<label htmlFor="new-milestone-due-date" className="text-sm font-medium text-gray-900 dark:text-gray-100">
+						<label htmlFor="new-milestone-due-date" className="text-sm font-medium text-ink">
 							Due
 						</label>
 						<input
@@ -908,21 +875,21 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							type="date"
 							value={newMilestoneDueDate}
 							onChange={(event) => setNewMilestoneDueDate(event.target.value)}
-							className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500"
+							className="w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring"
 						/>
 					</div>
 					<div className="flex justify-end gap-2">
 						<button
 							type="button"
 							onClick={closeAddModal}
-							className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+							className="focus-ring px-4 py-2 border border-line rounded-control text-sm font-medium text-ink-2 bg-surface hover:bg-hover transition-colors"
 						>
 							Cancel
 						</button>
 						<button
 							type="submit"
 							disabled={isSaving || !newMilestone.trim()}
-							className="px-4 py-2 rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 transition-colors"
+							className="focus-ring px-4 py-2 rounded-control text-sm font-medium text-on-ink bg-ink hover:opacity-90 disabled:opacity-60 transition-colors"
 						>
 							{isSaving ? "Saving..." : "Create"}
 						</button>
@@ -934,7 +901,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			<Modal isOpen={canWrite && editingBucket !== null} onClose={closeEditModal} title="Edit milestone" maxWidthClass="max-w-md">
 				<form onSubmit={handleUpdateMilestone} className="space-y-4">
 					<div className="space-y-2">
-						<label htmlFor="edit-milestone-name" className="text-sm font-medium text-gray-900 dark:text-gray-100">
+						<label htmlFor="edit-milestone-name" className="text-sm font-medium text-ink">
 							Milestone name
 						</label>
 						<input
@@ -943,15 +910,15 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							value={editMilestoneName}
 							onInput={(event) => handleEditMilestoneNameChange((event.target as HTMLInputElement).value)}
 							autoFocus
-							className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500"
+							className="w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring"
 						/>
-						<p className="text-xs text-gray-500 dark:text-gray-400">
+						<p className="text-xs text-ink-3">
 							Renaming updates local tasks that reference this milestone.
 						</p>
-						{modalError && <p className="text-xs text-red-600 dark:text-red-400">{modalError}</p>}
+						{modalError && <p className="text-xs text-blocked">{modalError}</p>}
 					</div>
 					<div className="space-y-2">
-						<label htmlFor="edit-milestone-due-date" className="text-sm font-medium text-gray-900 dark:text-gray-100">
+						<label htmlFor="edit-milestone-due-date" className="text-sm font-medium text-ink">
 							Due
 						</label>
 						<input
@@ -959,21 +926,21 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							type="date"
 							value={editMilestoneDueDate}
 							onChange={(event) => setEditMilestoneDueDate(event.target.value)}
-							className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500"
+							className="w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring"
 						/>
 					</div>
 					<div className="flex justify-end gap-2">
 						<button
 							type="button"
 							onClick={closeEditModal}
-							className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+							className="focus-ring px-4 py-2 border border-line rounded-control text-sm font-medium text-ink-2 bg-surface hover:bg-hover transition-colors"
 						>
 							Cancel
 						</button>
 						<button
 							type="submit"
 							disabled={savingMilestoneKey !== null || !editMilestoneName.trim()}
-							className="px-4 py-2 rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 transition-colors"
+							className="focus-ring px-4 py-2 rounded-control text-sm font-medium text-on-ink bg-ink hover:opacity-90 disabled:opacity-60 transition-colors"
 						>
 							{savingMilestoneKey ? "Saving..." : "Save"}
 						</button>
@@ -984,11 +951,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 			{/* Remove modal */}
 			<Modal isOpen={canWrite && removingBucket !== null} onClose={closeRemoveModal} title="Remove milestone" maxWidthClass="max-w-md">
 				<div className="space-y-4">
-					<p className="text-sm text-gray-600 dark:text-gray-300">
+					<p className="text-sm text-ink-2">
 						Remove milestone &quot;{removingBucket?.label ?? ""}&quot; and choose what happens to its tasks.
 					</p>
 					<div className="space-y-3">
-						<label className="flex cursor-pointer items-start gap-3 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-3 text-sm text-gray-700 dark:text-gray-200">
+						<label className="flex cursor-pointer items-start gap-3 rounded-control border border-line px-3 py-3 text-sm text-ink-2">
 							<input
 								type="radio"
 								name="remove-milestone-task-handling"
@@ -998,16 +965,16 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 									setRemoveTaskHandling("clear");
 									setModalError(null);
 								}}
-								className="mt-0.5"
+								className="accent-ink focus-ring mt-0.5"
 							/>
 							<span>
-								<span className="block font-medium text-gray-900 dark:text-gray-100">Leave tasks unassigned</span>
-								<span className="block text-xs text-gray-500 dark:text-gray-400">
+								<span className="block font-medium text-ink">Leave tasks unassigned</span>
+								<span className="block text-xs text-ink-3">
 									Clear this milestone from matching local tasks.
 								</span>
 							</span>
 						</label>
-						<label className="flex cursor-pointer items-start gap-3 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-3 text-sm text-gray-700 dark:text-gray-200">
+						<label className="flex cursor-pointer items-start gap-3 rounded-control border border-line px-3 py-3 text-sm text-ink-2">
 							<input
 								type="radio"
 								name="remove-milestone-task-handling"
@@ -1018,11 +985,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 									setRemoveTaskHandling("reassign");
 									setModalError(null);
 								}}
-								className="mt-0.5"
+								className="accent-ink focus-ring mt-0.5"
 							/>
 							<span className="flex-1">
-								<span className="block font-medium text-gray-900 dark:text-gray-100">Reassign tasks</span>
-								<span className="block text-xs text-gray-500 dark:text-gray-400">
+								<span className="block font-medium text-ink">Reassign tasks</span>
+								<span className="block text-xs text-ink-3">
 									Move matching local tasks to another milestone.
 								</span>
 								<select
@@ -1032,7 +999,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 										setModalError(null);
 									}}
 									disabled={removeTaskHandling !== "reassign" || !canReassignRemovedMilestone}
-									className="mt-2 w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-60"
+									className="focus-ring mt-2 w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink disabled:opacity-60"
 								>
 									{removeReassignOptions.map((milestone) => (
 										<option key={milestone.id} value={milestone.id}>
@@ -1043,12 +1010,12 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							</span>
 						</label>
 					</div>
-					{modalError && <p className="text-xs text-red-600 dark:text-red-400">{modalError}</p>}
+					{modalError && <p className="text-xs text-blocked">{modalError}</p>}
 					<div className="flex justify-end gap-2">
 						<button
 							type="button"
 							onClick={closeRemoveModal}
-							className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+							className="focus-ring px-4 py-2 border border-line rounded-control text-sm font-medium text-ink-2 bg-surface hover:bg-hover transition-colors"
 						>
 							Cancel
 						</button>
@@ -1056,7 +1023,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							type="button"
 							onClick={handleRemoveMilestone}
 							disabled={removingMilestoneKey !== null || (removeTaskHandling === "reassign" && !removeReassignTo)}
-							className="px-4 py-2 rounded-md text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 transition-colors"
+							className="focus-ring px-4 py-2 rounded-control text-sm font-medium text-on-ink bg-ink hover:opacity-90 disabled:opacity-60 transition-colors"
 						>
 							{removingMilestoneKey ? "Removing..." : "Remove milestone"}
 						</button>

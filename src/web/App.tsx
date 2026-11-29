@@ -995,12 +995,12 @@ function AppContent() {
           ref={taskRouteAlertRef}
           role="alert"
           tabIndex={-1}
-          className="fixed left-1/2 top-4 z-[70] flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg focus:outline-none focus:ring-2 focus:ring-red-500 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
+          className="fixed left-1/2 top-4 z-[70] flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-control border border-blocked bg-blocked-bg px-4 py-3 text-sm text-blocked shadow-lg focus-ring"
         >
           <span>{taskRouteError}</span>
           <button
             type="button"
-            className="shrink-0 font-medium underline decoration-red-300 underline-offset-2 hover:no-underline focus:outline-none focus:ring-2 focus:ring-red-500"
+            className="shrink-0 font-medium underline decoration-blocked underline-offset-2 hover:no-underline focus-ring"
             onClick={() => navigate(`${location.pathname}${location.search}`, { replace: true, state: null })}
           >
             Dismiss
