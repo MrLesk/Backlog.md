@@ -47,137 +47,6 @@ import { pageBeneath, readTaskRouteState, type TaskRouteState, taskRouteOf } fro
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 
-const buildMilestoneAliasMap = (milestones: Milestone[], archivedMilestones: Milestone[]): Map<string, string> => {
-  const aliasMap = new Map<string, string>();
-  const collectIdAliasKeys = (value: string): string[] => {
-    const normalized = value.trim();
-    const normalizedKey = normalized.toLowerCase();
-    if (!normalizedKey) return [];
-    const keys = new Set<string>([normalizedKey]);
-    if (/^\d+$/.test(normalized)) {
-      const numericAlias = String(Number.parseInt(normalized, 10));
-      keys.add(numericAlias);
-      keys.add(`m-${numericAlias}`);
-      return Array.from(keys);
-    }
-    const idMatch = normalized.match(/^m-(\d+)$/i);
-    if (idMatch?.[1]) {
-      const numericAlias = String(Number.parseInt(idMatch[1], 10));
-      keys.add(`m-${numericAlias}`);
-      keys.add(numericAlias);
-    }
-    return Array.from(keys);
-  };
-  const reservedIdKeys = new Set<string>();
-  for (const milestone of [...milestones, ...archivedMilestones]) {
-    for (const key of collectIdAliasKeys(milestone.id)) {
-      reservedIdKeys.add(key);
-    }
-  }
-  const setAlias = (aliasKey: string, id: string, allowOverwrite: boolean) => {
-    const existing = aliasMap.get(aliasKey);
-    if (!existing) {
-      aliasMap.set(aliasKey, id);
-      return;
-    }
-    if (!allowOverwrite) {
-      return;
-    }
-    const existingKey = existing.toLowerCase();
-    const nextKey = id.toLowerCase();
-    const preferredRawId = /^\d+$/.test(aliasKey) ? `m-${aliasKey}` : /^m-\d+$/.test(aliasKey) ? aliasKey : null;
-    if (preferredRawId) {
-      const existingIsPreferred = existingKey === preferredRawId;
-      const nextIsPreferred = nextKey === preferredRawId;
-      if (existingIsPreferred && !nextIsPreferred) {
-        return;
-      }
-      if (nextIsPreferred && !existingIsPreferred) {
-        aliasMap.set(aliasKey, id);
-      }
-      return;
-    }
-    aliasMap.set(aliasKey, id);
-  };
-  const addIdAliases = (id: string, allowOverwrite = true) => {
-    const idKey = id.toLowerCase();
-    setAlias(idKey, id, allowOverwrite);
-    const idMatch = id.match(/^m-(\d+)$/i);
-    if (!idMatch?.[1]) return;
-    const numericAlias = String(Number.parseInt(idMatch[1], 10));
-    const canonicalId = `m-${numericAlias}`;
-    setAlias(canonicalId, id, allowOverwrite);
-    setAlias(numericAlias, id, allowOverwrite);
-  };
-  const activeTitleCounts = new Map<string, number>();
-  for (const milestone of milestones) {
-    const title = milestone.title.trim();
-    if (!title) continue;
-    const titleKey = title.toLowerCase();
-    activeTitleCounts.set(titleKey, (activeTitleCounts.get(titleKey) ?? 0) + 1);
-  }
-  const activeTitleKeys = new Set(activeTitleCounts.keys());
-
-  for (const milestone of milestones) {
-    const id = milestone.id.trim();
-    const title = milestone.title.trim();
-    if (!id) continue;
-    addIdAliases(id);
-    if (title && !reservedIdKeys.has(title.toLowerCase()) && activeTitleCounts.get(title.toLowerCase()) === 1) {
-      const titleKey = title.toLowerCase();
-      if (!aliasMap.has(titleKey)) {
-        aliasMap.set(titleKey, id);
-      }
-    }
-  }
-
-  const archivedTitleCounts = new Map<string, number>();
-  for (const milestone of archivedMilestones) {
-    const title = milestone.title.trim();
-    if (!title) continue;
-    const titleKey = title.toLowerCase();
-    if (activeTitleKeys.has(titleKey)) continue;
-    archivedTitleCounts.set(titleKey, (archivedTitleCounts.get(titleKey) ?? 0) + 1);
-  }
-  for (const milestone of archivedMilestones) {
-    const id = milestone.id.trim();
-    const title = milestone.title.trim();
-    if (!id) continue;
-    addIdAliases(id, false);
-    const titleKey = title.toLowerCase();
-    if (
-      title &&
-      !activeTitleKeys.has(titleKey) &&
-      !reservedIdKeys.has(titleKey) &&
-      archivedTitleCounts.get(titleKey) === 1
-    ) {
-      if (!aliasMap.has(titleKey)) {
-        aliasMap.set(titleKey, id);
-      }
-    }
-  }
-  return aliasMap;
-};
-
-const canonicalizeMilestone = (value: string | null | undefined, aliasMap?: Map<string, string>): string => {
-  const normalized = (value ?? '').trim();
-  if (!normalized) return '';
-  const direct = aliasMap?.get(milestoneKey(normalized));
-  if (direct) {
-    return direct;
-  }
-  const idMatch = normalized.match(/^m-(\d+)$/i);
-  if (idMatch?.[1]) {
-    const numericAlias = String(Number.parseInt(idMatch[1], 10));
-    return aliasMap?.get(`m-${numericAlias}`) ?? aliasMap?.get(numericAlias) ?? normalized;
-  }
-  if (/^\d+$/.test(normalized)) {
-    const numericAlias = String(Number.parseInt(normalized, 10));
-    return aliasMap?.get(`m-${numericAlias}`) ?? aliasMap?.get(numericAlias) ?? normalized;
-  }
-  return normalized;
-};
-
 /**
  * What the task view is showing, as one value: nothing, the dialog that creates a task or a draft, or the task page.
  *
@@ -236,7 +105,6 @@ function AppContent() {
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
   const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
-  const [milestones, setMilestones] = useState<string[]>([]);
   const [milestoneEntities, setMilestoneEntities] = useState<Milestone[]>([]);
   const [archivedMilestones, setArchivedMilestones] = useState<Milestone[]>([]);
   const [showReconnectToast, setShowReconnectToast] = useState(false);
@@ -251,6 +119,13 @@ function AppContent() {
   const [tasks, setTasks] = useState<Task[]>([]);
   // Archived tasks stay off the Tasks page; they remain reachable through their task detail.
   const tasksPageTasks = React.useMemo(() => tasks.filter((task) => task.source !== 'archived'), [tasks]);
+  // The picker offers active milestones. Saved filters still match each task's stored assignment.
+  const milestoneFilterOptions = React.useMemo(() => {
+    const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities));
+    return collectMilestoneIds(tasks, milestoneEntities, archivedMilestones).filter(
+      (id) => !archivedKeys.has(milestoneKey(id)),
+    );
+  }, [tasks, milestoneEntities, archivedMilestones]);
   const [docs, setDocs] = useState<Document[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   // Mirrors of the store lists, so refreshes can reconcile in place without
@@ -258,8 +133,6 @@ function AppContent() {
   const tasksRef = useRef<Task[]>([]);
   const docsRef = useRef<Document[]>([]);
   const decisionsRef = useRef<Decision[]>([]);
-  const milestoneEntitiesRef = useRef<Milestone[]>([]);
-  const archivedMilestonesRef = useRef<Milestone[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -319,43 +192,19 @@ function AppContent() {
     setIsInitialized(true);
   }, []);
 
-  const applySearchResults = useCallback((
-    results: SearchResult[],
-    archivedMilestoneKeys?: Set<string>,
-    milestoneAliases?: Map<string, string>,
-  ) => {
+  const applySearchResults = useCallback((results: SearchResult[]) => {
     const taskResults = results.filter((result): result is TaskSearchResult => result.type === 'task');
     const documentResults = results.filter((result): result is DocumentSearchResult => result.type === 'document');
     const decisionResults = results.filter((result): result is DecisionSearchResult => result.type === 'decision');
 
     const tasksList = taskResults.map((result) => result.task);
-    const normalizedTasks =
-      archivedMilestoneKeys && archivedMilestoneKeys.size > 0
-        ? tasksList.map((task) => {
-            const canonicalMilestone = canonicalizeMilestone(task.milestone, milestoneAliases);
-            const key = milestoneKey(canonicalMilestone);
-            if (!key || !archivedMilestoneKeys.has(key)) {
-              if (task.milestone === canonicalMilestone) {
-                return task;
-              }
-              return { ...task, milestone: canonicalMilestone || undefined };
-            }
-            return { ...task, milestone: undefined };
-          })
-        : tasksList.map((task) => {
-            const canonicalMilestone = canonicalizeMilestone(task.milestone, milestoneAliases);
-            if (task.milestone === canonicalMilestone) {
-              return task;
-            }
-            return { ...task, milestone: canonicalMilestone || undefined };
-          });
     const docsList = documentResults.map((result) => result.document);
     const decisionsList = decisionResults.map((result) => result.decision);
 
     // Reconcile instead of replacing: unchanged records keep their identity, so
     // views re-render only for real changes and a refresh that merely echoes an
     // already-applied update (e.g. after a surgical drag update) is a no-op.
-    const nextTasks = reconcileById(tasksRef.current, normalizedTasks);
+    const nextTasks = reconcileById(tasksRef.current, tasksList);
     tasksRef.current = nextTasks;
     setTasks(nextTasks);
     const nextDocs = reconcileById(docsRef.current, docsList);
@@ -368,13 +217,7 @@ function AppContent() {
     // never receives, so the refresh itself is what an open task detail reacts to.
     setDataVersion(version => version + 1);
 
-    return { tasks: nextTasks };
-  }, []);
-
-  const applyMilestoneIds = useCallback((next: string[]) => {
-    setMilestones((current) =>
-      next.length === current.length && next.every((id, index) => id === current[index]) ? current : next,
-    );
+    return nextTasks;
   }, []);
 
   const applyLoadError = useCallback((error: Error | null) => {
@@ -417,8 +260,6 @@ function AppContent() {
       setProjectName(configData.projectName);
       setAvailableLabels(collectAvailableLabels([], configData.labels || []));
       setConfig(configData);
-      milestoneEntitiesRef.current = milestonesData;
-      archivedMilestonesRef.current = archivedMilestonesData;
       setMilestoneEntities(milestonesData);
       setArchivedMilestones(archivedMilestonesData);
 
@@ -428,16 +269,9 @@ function AppContent() {
         return;
       }
 
-      const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestonesData, milestonesData));
-      const milestoneAliases = buildMilestoneAliasMap(milestonesData, archivedMilestonesData);
-      const { tasks: tasksList } = applySearchResults(searchResults, archivedKeys, milestoneAliases);
+      applySearchResults(searchResults);
       hasLoadedDataRef.current = true;
 
-      applyMilestoneIds(
-        collectMilestoneIds(tasksList, milestonesData, archivedMilestonesData).filter(
-          (milestone) => !archivedKeys.has(milestoneKey(milestone)),
-        ),
-      );
       if (canWrite) {
         void apiClient.fetchDuplicateTaskRepairPlan().then((duplicatePlan) => {
           if (loadAllDataRequestRef.current === requestId) applyDuplicateRepairPlan(duplicatePlan);
@@ -457,7 +291,7 @@ function AppContent() {
         setLoadingMessage(null);
       }
     }
-  }, [applySearchResults, applyMilestoneIds, applyLoadError, applyDuplicateRepairPlan, canWrite]);
+  }, [applySearchResults, applyLoadError, applyDuplicateRepairPlan, canWrite]);
 
   React.useEffect(() => {
     // Only load data when initialized
@@ -582,34 +416,25 @@ function AppContent() {
     pendingDataRequestRef.current = requestId;
     pendingScopeRankRef.current = withMilestones ? 1 : 0;
     try {
-      const [milestonesData, archivedMilestonesData, searchResults] = await Promise.all([
-        withMilestones ? apiClient.fetchMilestones() : milestoneEntitiesRef.current,
-        withMilestones ? apiClient.fetchArchivedMilestones() : archivedMilestonesRef.current,
+      const [searchResults, milestoneLists] = await Promise.all([
         apiClient.search(),
+        withMilestones ? Promise.all([apiClient.fetchMilestones(), apiClient.fetchArchivedMilestones()]) : null,
       ]);
       if (loadAllDataRequestRef.current !== requestId) {
         return;
       }
-      if (withMilestones) {
-        milestoneEntitiesRef.current = milestonesData;
-        archivedMilestonesRef.current = archivedMilestonesData;
-        setMilestoneEntities(milestonesData);
-        setArchivedMilestones(archivedMilestonesData);
+      if (milestoneLists) {
+        const [active, archived] = milestoneLists;
+        setMilestoneEntities(active);
+        setArchivedMilestones(archived);
       }
-      const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestonesData, milestonesData));
-      const milestoneAliases = buildMilestoneAliasMap(milestonesData, archivedMilestonesData);
       const idSignature = (list: Task[]) =>
         list
           .map((task) => task.id)
           .sort()
           .join("\n");
       const previousIdSignature = idSignature(tasksRef.current);
-      const { tasks: tasksList } = applySearchResults(searchResults, archivedKeys, milestoneAliases);
-      applyMilestoneIds(
-        collectMilestoneIds(tasksList, milestonesData, archivedMilestonesData).filter(
-          (milestone) => !archivedKeys.has(milestoneKey(milestone)),
-        ),
-      );
+      const tasksList = applySearchResults(searchResults);
       // In the healthy steady state (an empty plan on record), duplicate IDs can
       // only appear when the set of task IDs changes, so edits and reorders skip
       // the plan's filesystem rescan. While duplicates exist their plan
@@ -633,7 +458,7 @@ function AppContent() {
         pendingDataRequestRef.current = null;
       }
     }
-  }, [applySearchResults, applyMilestoneIds, applyDuplicateRepairPlan, canWrite, loadAllData]);
+  }, [applySearchResults, applyDuplicateRepairPlan, canWrite, loadAllData]);
 
   const refreshData = useCallback(async () => {
     await refreshTasksData(false);
@@ -845,7 +670,7 @@ function AppContent() {
       tasks={tasksPageTasks}
       statuses={statuses}
       availableLabels={availableLabels}
-      milestones={milestones}
+      milestones={milestoneFilterOptions}
       milestoneEntities={milestoneEntities}
       archivedMilestones={archivedMilestones}
       availablePriorities={config?.priorities}
