@@ -1,11 +1,12 @@
 ---
 id: BACK-831
 title: Open task files in a viewer with an Open in editor action
-status: In Progress
+status: Done
 assignee:
   - '@claude'
+  - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-25T20:55:00Z'
+updated_date: '2026-11-29T22:06:00Z'
 labels:
   - web
 dependencies:
@@ -27,6 +28,8 @@ references:
   - api-client
   - core
   - settings-and-setup
+  - src/core/backlog.ts
+  - src/file-system/operations.ts
 modified_files:
   - src/utils/path-within.ts
   - src/server/browser-export-assets.ts
@@ -55,6 +58,8 @@ modified_files:
   - src/test/web-task-file-viewer.test.tsx
   - src/test/web-record-archive.test.tsx
   - scripts/run-ci-tests.ts
+  - src/file-system/operations.ts
+  - src/core/backlog.ts
 priority: medium
 type: feature
 ordinal: 427000
@@ -177,6 +182,8 @@ Flows this extends
 - bun run check:types, bun run check, the focused tests, the full suite through scripts/run-ci-tests.ts, bun run build and scripts/smoke-compiled-build.ts.
 - The compiled binary on a temporary project outside the repository holding the cases above, with EDITOR unset and defaultEditor set first to a fake editor that records its arguments, then to nano. Headless Chrome in light and dark at 1440, 1280, 768 and 390 px, and a keyboard-only pass: open and switch files from both lists; a reload and a new tab with #file=; Back, Escape, the breadcrumb, Close and browser Back; focus and scroll on return; every message; the editor's success and failure with Copy path; the document and decision pages; the first-run setup without the editor field; no sideways page scroll at 390 px; the render time of a file near 1 MB (the limit goes down if it is slow).
 - codehygiene on the changed files, a cold simplicity review and a final complexity review. Modified files are recorded on the task as they change (groma backlog guide); new files get a groma owner if the scan works by then.
+
+Complete integration after the November 29 ownership decision. The live server passes project-file reads and editor commands to the selected Core. FileSystem resolves and reads files inside its own project root. The HTTP adapter translates domain refusals into HTTP status codes and preserves the existing responses. Keep web assets and static publishing in the website. Verify two projects with the same relative file name, the existing viewer and editor flows, and the rendered viewer against the approved design.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -215,4 +222,12 @@ Verification
   - Keyboard only: Enter on a row opens the file, Tab to the next row and Enter switches, E does nothing while a file is open, Escape returns with focus on the row, Back and the breadcrumb ID by keyboard do the same.
   - Editor: with defaultEditor set to a stand-in graphical editor, the viewer, the rows, a document and a decision start it with the absolute path in the project root, and no process is left; with a stand-in named nano the reason ("nano runs in a terminal ... It is set by defaultEditor ...") and the path show next to the control, Copy path copies, and the reason does not follow to the next file, document or decision.
   - Edit mode and the static export keep plain rows; the first-run setup no longer offers an editor field; backlog browser --help shows the new sentence of the warning (the startup warning prints the same constant; not started on a non-local address here).
+
+November 29 integration: live project-file reads and editor requests go through the selected Core. FileSystem resolves and reads within its project. Bun still serves web assets; the static export keeps paths as plain text. Regression checks covered two independent projects, a project-relative editor and a directory link followed by a parent segment. Chrome rendered the 280,622-byte minified D3 file with all source text intact. Compared with the original Claude Design frame 6, all twelve YAML field names now receive the expected syntax color. The compiled live viewer passed at 1440 and 390 pixels in light and dark, including links, focus return, Escape, editor fallback, and file reload. A freshly generated static export made no API calls. Both independent reviews finished, all 101 focused tests passed, and the type, Biome and compiled-binary smoke checks passed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Task references and modified files open in a read-only, addressable viewer. Its file list stays visible, Back restores the task, and Open in editor is available for files, documents and decisions on the live server. File reads and editor requests use the selected project’s Core and FileSystem. Static exports retain the publisher’s existing content boundary.
+<!-- SECTION:FINAL_SUMMARY:END -->

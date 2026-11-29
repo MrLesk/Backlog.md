@@ -14,6 +14,7 @@ import {
 	isConfigValueError,
 	isTaskLockError,
 	newTaskLockError,
+	ProjectFileError,
 } from "../file-system/operations.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/operations.ts";
 import { FrontmatterReferenceError } from "../markdown/frontmatter.ts";
@@ -59,7 +60,7 @@ import {
 	type DraftIdentityFindings,
 	detectContentIdentityIssues,
 } from "../utils/duplicate-detection.ts";
-import { openInEditor } from "../utils/editor.ts";
+import { openInEditor, startEditorWithoutTerminal } from "../utils/editor.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
 import { generateNextDecisionId, generateNextDocId } from "../utils/id-generators.ts";
@@ -694,6 +695,8 @@ export class TaskHasSubtasksError extends RecordRefusedError {
 
 /** Delete removed the file, but a later step failed. Every interface must report the applied deletion. */
 export class TaskDeletionAppliedError extends Error {}
+
+export type EditorFile = { kind: "project"; path: string } | { kind: ContentRecordKind; id: string };
 
 export class Core {
 	public fs: FileSystem;
@@ -5141,6 +5144,29 @@ export class Core {
 			changed: true,
 			task: refreshedTask ?? { ...editableTask, updatedDate: now },
 		};
+	}
+
+	readProjectFileText(path: string): Promise<string> {
+		return this.fs.readProjectFileText(path);
+	}
+
+	/** Opens a file belonging to this project in an editor without a terminal. */
+	async openFileInEditor(target: EditorFile): Promise<void> {
+		const fs = this.fs;
+		let filePath: string;
+		let projectPath: string;
+		if (target.kind === "project") {
+			filePath = (await fs.resolveProjectFile(target.path)).filePath;
+			projectPath = target.path;
+		} else {
+			// Managed records may live in a configured or linked Backlog directory.
+			const record = await this.contentRecords(target.kind).find(target.id);
+			if (!record) throw new ProjectFileError("missing", CONTENT_RECORD_WORDS[target.kind].notFound(target.id));
+			filePath = fs.contentRecordFilePath(target.kind, record);
+			projectPath = fs.contentRecordProjectPath(target.kind, record);
+		}
+		const start = await startEditorWithoutTerminal(filePath, await fs.loadConfig(), fs.rootDir);
+		if (!start.started) throw new ProjectFileError("unsupported", start.reason, projectPath);
 	}
 
 	async openEditor(filePath: string, screen?: BlessedScreen): Promise<boolean> {

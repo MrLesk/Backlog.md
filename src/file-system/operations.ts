@@ -49,6 +49,7 @@ import { normalizeDocumentRelativePath, normalizeDocumentSubPath } from "../util
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "../utils/entity-id.ts";
+import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
 	extractAnyPrefix,
@@ -408,6 +409,22 @@ export class DraftIdentityError extends Error {
 	}
 }
 
+const PROJECT_FILE_TEXT_LIMIT = 1024 * 1024;
+
+export class ProjectFileError extends Error {
+	constructor(
+		readonly reason: "invalid" | "outside" | "missing" | "unsupported",
+		message: string,
+		readonly path?: string,
+	) {
+		super(message);
+	}
+}
+
+function formatMegabytes(bytes: number): string {
+	return `${Math.ceil((bytes / (1024 * 1024)) * 10) / 10} MB`;
+}
+
 export class FileSystem {
 	private resolvedBacklogDir: string;
 	private resolvedBacklogDirName: string;
@@ -479,6 +496,44 @@ export class FileSystem {
 	/** Get the project root directory */
 	get rootDir(): string {
 		return this.projectRoot;
+	}
+
+	/** Resolves a local or absolute path to a regular file in this project's checkout. */
+	async resolveProjectFile(path: string): Promise<{ filePath: string; size: number }> {
+		if (!path || path.includes("\0")) throw new ProjectFileError("invalid", "The file path is empty or not valid.");
+		try {
+			// realpath must follow a directory link before applying a subsequent "..".
+			const candidate = isAbsolute(path) ? path : `${this.projectRoot}${sep}${path}`;
+			const filePath = await realpath(candidate);
+			if (!isWithin(await realpath(this.projectRoot), filePath)) {
+				throw new ProjectFileError("outside", `${path} is outside the project folder.`);
+			}
+			const stats = await stat(filePath);
+			if (stats.isDirectory()) throw new ProjectFileError("unsupported", `${path} is a folder, not a file.`);
+			if (!stats.isFile()) throw new ProjectFileError("unsupported", `${path} is not a regular file.`);
+			return { filePath, size: stats.size };
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" || code === "ENOTDIR")
+				throw new ProjectFileError("missing", `${path} is not in this checkout.`);
+			if (code === "ELOOP")
+				throw new ProjectFileError("unsupported", `${path} cannot be opened: its symbolic links form a loop.`);
+			throw error;
+		}
+	}
+
+	/** Reads small UTF-8 files. As in Git, a NUL in the first 8,000 bytes marks a binary file. */
+	async readProjectFileText(path: string): Promise<string> {
+		const { filePath, size } = await this.resolveProjectFile(path);
+		if (size > PROJECT_FILE_TEXT_LIMIT)
+			throw new ProjectFileError(
+				"unsupported",
+				`${path} is ${formatMegabytes(size)}. The viewer shows files up to ${formatMegabytes(PROJECT_FILE_TEXT_LIMIT)}.`,
+			);
+		const bytes = await readFile(filePath);
+		if (bytes.subarray(0, 8000).includes(0))
+			throw new ProjectFileError("unsupported", `${path} is a binary file, so the viewer does not show it.`);
+		return new TextDecoder().decode(bytes);
 	}
 
 	invalidateConfigCache(): void {

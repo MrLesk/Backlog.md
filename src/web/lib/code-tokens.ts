@@ -1,6 +1,6 @@
 /**
  * The light syntax coloring of the file viewer, taken from Groma's source viewer (groma src/viewers/source/
- * highlight.ts). It knows four kinds of token: keywords, strings, numbers and comments. It is not a parser: it colors
+ * highlight.ts). It colors keywords, YAML field names, strings, numbers and comments. It is not a parser: it colors
  * each line on its own, and only a block comment (from /* to its end) is followed from one line to the next.
  */
 
@@ -125,29 +125,35 @@ const TOKEN_PATTERNS: Record<LineComment, RegExp> = {
 	"#": new RegExp(`#.*|${STRINGS_NUMBERS_AND_WORDS}`, "g"),
 };
 
-/** The line comment of the file at `path`, or undefined when the viewer shows the file without coloring. */
-export function lineCommentOf(path: string): LineComment | undefined {
+// A plain YAML key at the start of a mapping or list item, such as "runs-on" in "- runs-on: linux".
+const YAML_FIELD = /^(\s*(?:-\s+)?)([\w.-]+)(?=:(?:\s|$))/;
+
+/** Colors the file's lines, preserving their text and following block comments across lines. */
+export function codeLines(path: string, lines: string[]): CodeToken[][] {
 	const name = path.slice(path.lastIndexOf("/") + 1);
 	const dot = name.lastIndexOf(".");
-	return dot > 0 ? LINE_COMMENTS[name.slice(dot + 1).toLowerCase()] : undefined;
-}
+	const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+	const lineComment = LINE_COMMENTS[extension];
+	if (!lineComment) return lines.map((text) => [{ text }]);
 
-/**
- * The tokens of each line of a file whose line comment is `lineComment`; together the tokens of a line spell it. A
- * block comment that a line opens and does not close colors the lines after it as a comment up to its end.
- */
-export function codeLines(lines: string[], lineComment: LineComment): CodeToken[][] {
+	const isYaml = extension === "yml" || extension === "yaml";
 	let inBlockComment = false;
 	return lines.map((line) => {
 		const tokens: CodeToken[] = [];
 		let rest = line;
-		if (inBlockComment) {
+		const field = isYaml ? YAML_FIELD.exec(line) : null;
+		if (field) {
+			const [, indent = "", key = ""] = field;
+			if (indent) tokens.push({ text: indent });
+			tokens.push({ text: key, kind: "keyword" });
+			rest = line.slice(field[0].length);
+		} else if (inBlockComment) {
 			const end = line.indexOf("*/");
 			if (end === -1) return [{ text: line, kind: "comment" }];
 			tokens.push({ text: line.slice(0, end + 2), kind: "comment" });
 			rest = line.slice(end + 2);
 		}
-		tokens.push(...codeTokens(rest, lineComment));
+		appendCodeTokens(tokens, rest, lineComment);
 		const last = tokens.at(-1);
 		inBlockComment = last?.kind === "comment" && last.text.startsWith("/*") && !/^\/\*.*\*\/$/.test(last.text);
 		return tokens;
@@ -155,8 +161,7 @@ export function codeLines(lines: string[], lineComment: LineComment): CodeToken[
 }
 
 /** The tokens of one line, in order. */
-function codeTokens(line: string, lineComment: LineComment): CodeToken[] {
-	const tokens: CodeToken[] = [];
+function appendCodeTokens(tokens: CodeToken[], line: string, lineComment: LineComment): void {
 	let offset = 0;
 	for (const match of line.matchAll(TOKEN_PATTERNS[lineComment])) {
 		if (match.index > offset) tokens.push({ text: line.slice(offset, match.index) });
@@ -164,7 +169,6 @@ function codeTokens(line: string, lineComment: LineComment): CodeToken[] {
 		tokens.push({ text: match[0], kind: tokenKind(match[0], lineComment) });
 	}
 	if (offset < line.length) tokens.push({ text: line.slice(offset) });
-	return tokens;
 }
 
 function tokenKind(token: string, lineComment: LineComment): TokenKind | undefined {

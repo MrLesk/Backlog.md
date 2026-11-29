@@ -8,6 +8,7 @@ import {
 	CONTENT_RECORD_WORDS,
 	Core,
 	DocumentNotFoundError,
+	type EditorFile,
 	formatCleanupResult,
 	RecordRefusedError,
 } from "../core/backlog.ts";
@@ -16,7 +17,7 @@ import { initializeProject } from "../core/init.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
-import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
+import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
 import { AmbiguousDecisionSectionError } from "../markdown/structured-sections.ts";
 import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
 import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
@@ -39,7 +40,6 @@ import {
 import { launchBrowser } from "../utils/browser-launch.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
-import { startEditorFromServer } from "../utils/editor.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
@@ -55,7 +55,11 @@ import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { getVersion } from "../utils/version.ts";
-import { readProjectFileText, resolveProjectFile } from "./project-files.ts";
+
+function projectFileErrorResponse(error: ProjectFileError, path?: string): Response {
+	const status = { invalid: 400, outside: 403, missing: 404, unsupported: 422 }[error.reason];
+	return Response.json({ error: error.message, path }, { status });
+}
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -529,7 +533,7 @@ export class BacklogServer {
 					},
 					"/api/docs/:id/open-in-editor": {
 						POST: async (req: Request & { params: { id: string } }) =>
-							await this.handleOpenRecordInEditor("document", req.params.id),
+							await this.handleOpenInEditor({ kind: "document", id: req.params.id }),
 					},
 					"/api/decisions": {
 						GET: async () => await this.handleListDecisions(),
@@ -549,7 +553,7 @@ export class BacklogServer {
 					},
 					"/api/decisions/:id/open-in-editor": {
 						POST: async (req: Request & { params: { id: string } }) =>
-							await this.handleOpenRecordInEditor("decision", req.params.id),
+							await this.handleOpenInEditor({ kind: "decision", id: req.params.id }),
 					},
 					"/api/drafts": {
 						GET: async () => await this.handleListDrafts(),
@@ -605,7 +609,7 @@ export class BacklogServer {
 					"/api/search": {
 						GET: async (req: Request) => await this.handleSearch(req),
 					},
-					// Any regular file inside the project root (project-files.ts), for the file viewer and Open in editor.
+					// The file viewer reads through the Core for this project.
 					"/api/project-file": {
 						GET: async (req: Request) => await this.handleReadProjectFile(req),
 					},
@@ -805,60 +809,39 @@ export class BacklogServer {
 		}
 	}
 
-	/** The text of a file of the project for the viewer of the task page, or why it is not shown (project-files.ts). */
 	private async handleReadProjectFile(req: Request): Promise<Response> {
 		const path = new URL(req.url).searchParams.get("path") ?? "";
 		try {
-			const file = await readProjectFileText(this.core.filesystem.rootDir, path);
-			if (!file.ok) return Response.json({ error: file.error }, { status: file.status });
-			return Response.json({ path, content: file.content });
+			const content = await this.core.readProjectFileText(path);
+			return Response.json({ path, content });
 		} catch (error) {
+			if (error instanceof ProjectFileError) return projectFileErrorResponse(error);
 			console.error("Error reading project file:", error);
 			return Response.json({ error: `${path} could not be read.` }, { status: 500 });
 		}
 	}
 
-	/** Opens a file inside the project, given by its path from the project root, in the editor. */
 	private async handleOpenProjectFileInEditor(req: Request): Promise<Response> {
 		const body = await req.json().catch(() => null);
-		const path = typeof body?.path === "string" ? body.path : "";
-		try {
-			const file = await resolveProjectFile(this.core.filesystem.rootDir, path);
-			if (!file.ok) return Response.json({ error: file.error, path }, { status: file.status });
-			return await this.editorStartResponse(file.filePath, path);
-		} catch (error) {
-			console.error("Error opening project file in the editor:", error);
-			return Response.json({ error: `${path} could not be opened in the editor.`, path }, { status: 500 });
-		}
+		return this.handleOpenInEditor({ kind: "project", path: typeof body?.path === "string" ? body.path : "" });
 	}
 
-	/**
-	 * Opens the file of a document or a decision in the editor. Backlog.md found the file itself, so it opens wherever
-	 * it is kept, even in a docs folder that a link places outside the project.
-	 */
-	private async handleOpenRecordInEditor(kind: ContentRecordKind, id: string): Promise<Response> {
+	private async handleOpenInEditor(target: EditorFile): Promise<Response> {
 		try {
-			const record = kind === "document" ? await this.core.getDocument(id) : await this.core.getDecision(id);
-			if (!record) return Response.json({ error: CONTENT_RECORD_WORDS[kind].notFound(id) }, { status: 404 });
-			return await this.editorStartResponse(
-				this.core.filesystem.contentRecordFilePath(kind, record),
-				this.core.filesystem.contentRecordProjectPath(kind, record),
-			);
+			await this.core.openFileInEditor(target);
+			return Response.json({ success: true });
 		} catch (error) {
 			if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
-			throw error;
+			if (error instanceof ProjectFileError) {
+				return projectFileErrorResponse(error, error.path ?? (target.kind === "project" ? target.path : undefined));
+			}
+			if (target.kind !== "project") throw error;
+			console.error("Error opening project file in the editor:", error);
+			return Response.json(
+				{ error: `${target.path} could not be opened in the editor.`, path: target.path },
+				{ status: 500 },
+			);
 		}
-	}
-
-	/**
-	 * Starts the editor the CLI would use on `filePath` (startEditorFromServer). When it cannot be started, the answer
-	 * says why and carries `pathToCopy`, the path the page offers to copy so the person can open the file themselves.
-	 */
-	private async editorStartResponse(filePath: string, pathToCopy: string): Promise<Response> {
-		const config = await this.core.filesystem.loadConfig();
-		const start = await startEditorFromServer(filePath, config, this.core.filesystem.rootDir);
-		if (!start.started) return Response.json({ error: start.reason, path: pathToCopy }, { status: 422 });
-		return Response.json({ success: true });
 	}
 
 	private async handleRequest(req: Request, server: Server<unknown>): Promise<Response> {

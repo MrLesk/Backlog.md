@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { apiClient } from "../lib/api";
-import { type CodeToken, codeLines, lineCommentOf, type TokenKind } from "../lib/code-tokens";
+import { type CodeToken, codeLines, type TokenKind } from "../lib/code-tokens";
 import { CopyPathButton, EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { FileIcon } from "./TaskFileList";
 import { SECONDARY_BUTTON } from "./TaskPageLayout";
@@ -139,6 +139,5 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 function tokenizedLines(content: string, path: string): CodeToken[][] {
 	const lines = content.replace(/\r\n/g, "\n").split("\n");
 	if (lines.at(-1) === "") lines.pop();
-	const lineComment = lineCommentOf(path);
-	return lineComment ? codeLines(lines, lineComment) : lines.map((line) => [{ text: line }]);
+	return codeLines(path, lines);
 }

@@ -131,7 +131,7 @@ type EditorStart = { started: true } | { started: false; reason: string };
  * taken for an option of the editor. The editor runs in `workingDirectory`, the project root, rather than the server's
  * own working directory, which the server can change (BACKLOG_BUNDLE_ASSET_DIR).
  */
-export async function startEditorFromServer(
+export async function startEditorWithoutTerminal(
 	filePath: string,
 	config: BacklogConfig | null,
 	workingDirectory: string,
@@ -151,13 +151,14 @@ export async function startEditorFromServer(
 			reason: `${programName(program)} runs in a terminal, so the browser cannot open it. ${origin}`,
 		};
 	}
-	if (!(await isEditorAvailable(editor.command))) {
+	const executable = Bun.which(program, { cwd: workingDirectory });
+	if (!executable) {
 		return { started: false, reason: `${program} is not installed or not on the PATH of the server. ${origin}` };
 	}
 
 	let editorProcess: Bun.Subprocess;
 	try {
-		editorProcess = Bun.spawn([program, ...args, filePath], {
+		editorProcess = Bun.spawn([executable, ...args, filePath], {
 			cwd: workingDirectory,
 			stdin: "ignore",
 			stdout: "ignore",

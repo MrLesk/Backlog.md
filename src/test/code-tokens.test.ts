@@ -1,17 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { codeLines, lineCommentOf } from "../web/lib/code-tokens.ts";
+import { codeLines } from "../web/lib/code-tokens.ts";
 
-/** The colored tokens of each line of the file at `path`, as [kind, text] pairs, or null when it is not colored. */
-function coloredLines(path: string, lines: string[]): Array<Array<[string, string]>> | null {
-	const lineComment = lineCommentOf(path);
-	if (!lineComment) return null;
-	return codeLines(lines, lineComment).map((tokens) =>
+/** The colored tokens of each line of the file at `path`, as [kind, text] pairs, leaving plain text out. */
+function coloredLines(path: string, lines: string[]): Array<Array<[string, string]>> {
+	return codeLines(path, lines).map((tokens) =>
 		tokens.flatMap((token): Array<[string, string]> => (token.kind ? [[token.kind, token.text]] : [])),
 	);
 }
 
 /** The colored tokens of one line. */
-const colored = (path: string, line: string) => coloredLines(path, [line])?.[0] ?? null;
+const colored = (path: string, line: string) => coloredLines(path, [line])[0] ?? [];
 
 describe("file viewer syntax coloring", () => {
 	it("colors keywords, strings, numbers and comments, and keeps the text of the line", () => {
@@ -28,7 +26,7 @@ describe("file viewer syntax coloring", () => {
 			["comment", "/* rate */"],
 		]);
 		expect(
-			codeLines([line], "//")[0]
+			codeLines("src/app.ts", [line])[0]
 				?.map((token) => token.text)
 				.join(""),
 		).toBe(line);
@@ -50,16 +48,24 @@ describe("file viewer syntax coloring", () => {
 		]);
 	});
 
-	it("takes # as the line comment of YAML and similar files, but not inside a string", () => {
+	it("colors YAML field names, keeping quoted comments and indented sequence fields intact", () => {
 		expect(colored(".github/workflows/ci.yml", 'name: "build # nightly" # runs at night')).toEqual([
+			["keyword", "name"],
 			["string", '"build # nightly"'],
 			["comment", "# runs at night"],
 		]);
+		expect(colored("build.yaml", "    - runs-on: ubuntu-latest")).toEqual([["keyword", "runs-on"]]);
+	});
+
+	it("preserves a long line of compact JSON within the viewer's file size limit", () => {
+		const json = JSON.stringify(Array.from({ length: 70_000 }, (_, id) => id));
+		const [tokens] = codeLines("ids.json", [json]);
+		expect(tokens?.map((token) => token.text).join("")).toBe(json);
 	});
 
 	it("leaves Markdown, plain text and files without an extension uncolored", () => {
-		expect(colored("README.md", "Don't color this 'prose'.")).toBeNull();
-		expect(colored("notes.txt", "true")).toBeNull();
-		expect(colored("Makefile", "build: 'all'")).toBeNull();
+		expect(colored("README.md", "Don't color this 'prose'.")).toEqual([]);
+		expect(colored("notes.txt", "true")).toEqual([]);
+		expect(colored("Makefile", "build: 'all'")).toEqual([]);
 	});
 });

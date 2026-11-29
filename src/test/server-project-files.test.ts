@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import { VIEWER_FILE_SIZE_LIMIT } from "../server/project-files.ts";
 import { closeServer, createUniqueTestDir, listenOnEphemeralPort, safeCleanup } from "./test-utils.ts";
 
 // The browser reads and opens files of the project through /api/project-file. These tests run a real server on a
@@ -107,6 +106,15 @@ afterEach(async () => {
 });
 
 describe("Reading a project file for the viewer", () => {
+	it("reads the same relative file from the project selected by each Core", async () => {
+		await mkdir(join(outsideRoot, "src"));
+		await writeFile(join(outsideRoot, "src", "app.ts"), "export const answer = 17;\n");
+		const first = new Core(projectRoot);
+		const second = new Core(outsideRoot);
+
+		expect(await first.readProjectFileText("src/app.ts")).toBe("export const answer = 42;\n");
+		expect(await second.readProjectFileText("src/app.ts")).toBe("export const answer = 17;\n");
+	});
 	it("reads a file by its path from the project root and by its absolute path", async () => {
 		await startServer();
 
@@ -146,6 +154,17 @@ describe("Reading a project file for the viewer", () => {
 		const { status, body } = await readProjectFile("linked-outside/secret.txt");
 		expect(status).toBe(403);
 		expect(JSON.stringify(body)).not.toContain(SECRET);
+	});
+
+	it("reads the same file as the host filesystem when a parent segment follows a linked folder", async () => {
+		await mkdir(join(projectRoot, "samples", "nested"), { recursive: true });
+		await symlink(join(projectRoot, "samples", "nested"), join(projectRoot, "examples"), "junction");
+		await writeFile(join(projectRoot, "guide.md"), "Project guide");
+		await writeFile(join(projectRoot, "samples", "guide.md"), "Sample guide");
+		const path = "examples/../guide.md";
+
+		const core = new Core(projectRoot);
+		expect(await core.readProjectFileText(path)).toBe(await readFile(`${projectRoot}/${path}`, "utf8"));
 	});
 
 	it("follows a linked folder that stays inside the project", async () => {
@@ -192,7 +211,7 @@ describe("Reading a project file for the viewer", () => {
 
 	it("does not show a folder, a binary file or a file over the size limit", async () => {
 		await writeFile(join(projectRoot, "image.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d]));
-		await writeFile(join(projectRoot, "large.log"), "x".repeat(VIEWER_FILE_SIZE_LIMIT + 1));
+		await writeFile(join(projectRoot, "large.log"), "x".repeat(1024 * 1024 + 1));
 		await startServer();
 
 		expect(await readProjectFile("src")).toEqual({ status: 422, body: { error: "src is a folder, not a file." } });
@@ -229,7 +248,7 @@ describe("Reading a project file for the viewer", () => {
 describe.skipIf(isWindows)("Opening a file in the editor from the browser", () => {
 	it("starts the editor the CLI would use on the file, in the project folder", async () => {
 		const editor = await fakeEditor("editor");
-		process.env.EDITOR = editor.command;
+		process.env.EDITOR = "../editors/editor";
 		await startServer();
 
 		expect(await openInEditor("src/app.ts")).toEqual({ status: 200, body: { success: true } } as never);
