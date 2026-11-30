@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import WorkspacePage from "./components/WorkspacePage";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
+import { ApiClient } from "./lib/api";
 import { browserSnapshot } from "./lib/browser-snapshot";
 import { fetchBrowserWorkspace, projectIdFromPath } from "./lib/workspace";
 
@@ -13,6 +14,7 @@ async function openPage() {
 	if (!browserSnapshot && (path === "/" || selectedId)) {
 		const workspace = await fetchBrowserWorkspace();
 		if (workspace.mode === "workspace") {
+			if (selectedId) await new ApiClient({ projectId: selectedId }).openProject();
 			return (
 				<WorkspaceProvider projects={workspace.projects} selectedId={selectedId}>
 					{selectedId ? <App /> : <WorkspacePage />}
