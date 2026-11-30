@@ -27,7 +27,7 @@ function TaskColumn({
 				<a
 					key={task.id}
 					className="overview-task focus-ring"
-					href={projectPageBase(project.id) + taskLinkTarget(task, { pathname: "/", search: "" }).to}
+					href={projectPageBase(project.id) + taskLinkTarget(task, { pathname: "/", search: "" }).href}
 				>
 					<StatusMark status={task.status} statuses={workflow} />
 					<span className="truncate font-mono text-xs font-medium text-ink-3">{task.id}</span>

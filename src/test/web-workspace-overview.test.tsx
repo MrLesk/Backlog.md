@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
+import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import WorkspaceOverview from "../web/components/WorkspaceOverview";
 import { labelWorkspaceProjects, readWorkspaceProject } from "../web/lib/workspace-overview";
@@ -34,32 +35,30 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 			dependencies: [],
 			createdDate: "2026-11-01",
 		}));
-		if (endpoint === "config") return Response.json({ projectName: id, statuses });
-		if (endpoint === "status") return Response.json({ branch: "main" });
-		if (endpoint === "tasks") {
-			expect(url.searchParams.get("crossBranch")).toBe("false");
-			return Response.json(records);
-		}
-		if (endpoint === "search") {
-			expect(url.searchParams.get("type")).toBe("decision");
-			return Response.json(
-				["proposed", "accepted"].map((status, index) => ({
-					type: "decision",
-					decision: { id: "decision-" + (index + 1), title: id + " proposal", status, date: "2026-11-01" },
-				})),
-			);
-		}
-		if (endpoint === "drafts")
-			return Response.json([
+		expect(endpoint).toBe("overview");
+		expect(url.searchParams.get("records")).toBe("true");
+		return Response.json({
+			config: { projectName: id, statuses },
+			tasks: records,
+			branch: "main",
+			decisions: ["Proposed", "Accepted"].map((status, index) => ({
+				id: "decision-" + (index + 1),
+				title: id + " proposal",
+				status,
+				date: "2026-11-01",
+			})),
+			drafts: [
 				{ id: "DRAFT-2", title: "Later", createdDate: "2026-11-02" },
 				{ id: "DRAFT-1", title: id + " draft", createdDate: "2026-10-01" },
-			]);
-		throw new Error("Unexpected read: " + url);
+			],
+		});
 	}) as typeof fetch;
 	const views = await Promise.all(names.map((id) => readWorkspaceProject({ id, path: "/" + id }, true)));
 	expect(views.map((view) => view.openTasks)).toEqual([3, 4]);
 	const html = renderToStaticMarkup(
-		<WorkspaceOverview projects={[...views, { id: "missing", path: "/missing", error: "Directory missing" }]} />,
+		<MemoryRouter>
+			<WorkspaceOverview projects={[...views, { id: "missing", path: "/missing", error: "Directory missing" }]} />
+		</MemoryRouter>,
 	);
 	const dom = new JSDOM(html).window.document;
 	for (const name of names) {
@@ -83,9 +82,9 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 
 it("identifies two checkouts with the same display name in mixed project lists", () => {
 	const named = labelWorkspaceProjects([
-		{id:"a", path:"/first", name:"Backend"},
-		{id:"e", path:"/second", projectName:"Backend"},
-		{id:"web", path:"/web", name:"Frontend"},
+		{ id: "a", path: "/first", name: "Backend" },
+		{ id: "e", path: "/second", projectName: "Backend" },
+		{ id: "web", path: "/web", name: "Frontend" },
 	]);
-	expect(named.map(project => project.name)).toEqual(["Backend (a)", "Backend (e)", "Frontend"]);
+	expect(named.map((project) => project.name)).toEqual(["Backend (a)", "Backend (e)", "Frontend"]);
 });

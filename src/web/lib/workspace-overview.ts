@@ -42,20 +42,13 @@ export async function readWorkspaceProject(
 	withOverview: boolean,
 ): Promise<WorkspaceProjectView> {
 	const client = new ApiClient({ projectId: project.id });
-	const [config, tasks, details] = await Promise.all([
-		client.fetchConfig(),
-		client.fetchTasks({ crossBranch: false }),
-		withOverview
-			? Promise.all([client.checkStatus(), client.search({ types: ["decision"] }), client.fetchDrafts()])
-			: null,
-	]);
+	const { config, tasks, branch, decisions, drafts } = await client.fetchProjectOverview(withOverview);
 	const statusCounts = countTasksByStatus(tasks, config.statuses);
 	const finalStatus = config.statuses.at(-1);
 	const openTasks = tasks.length - (finalStatus ? (statusCounts.get(finalStatus) ?? 0) : 0);
 	const summary = { ...project, name: project.name ?? config.projectName, openTasks };
-	if (!details) return summary;
+	if (!withOverview) return summary;
 
-	const [status, records, drafts] = details;
 	const [first] = config.statuses;
 	const intermediate = config.statuses.slice(1, -1);
 	const resolveStatus = createStatusResolver(config.statuses);
@@ -64,7 +57,7 @@ export async function readWorkspaceProject(
 	return {
 		...summary,
 		overview: {
-			branch: status.branch ?? null,
+			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
 			workflow: config.statuses,
 			statusCounts,
@@ -72,10 +65,8 @@ export async function readWorkspaceProject(
 			upNext: ordered
 				.filter((task) => resolveStatus(task.status) === first && !isTerminalStatus(task.status, config.statuses))
 				.slice(0, 3),
-			proposed: records.flatMap((record) =>
-				record.type === "decision" && !record.decision.archived && record.decision.status === "proposed"
-					? [record.decision]
-					: [],
+			proposed: decisions.filter(
+				(decision) => !decision.archived && decision.status.trim().toLowerCase() === "proposed",
 			),
 			drafts: oldest ? { count: drafts.length, oldest } : null,
 		},

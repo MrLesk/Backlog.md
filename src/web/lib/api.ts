@@ -369,7 +369,7 @@ export class ApiClient {
 			}
 		}
 		// Default to true for cross-branch loading to match TUI behavior
-		params.set("crossBranch", String(options?.crossBranch !== false));
+		if (options?.crossBranch !== false) params.append("crossBranch", "true");
 
 		const url = `${API_BASE}/tasks${params.toString() ? `?${params.toString()}` : ""}`;
 		return this.fetchJson<Task[]>(url);
