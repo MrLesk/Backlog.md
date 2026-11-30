@@ -93,6 +93,9 @@ export default function MilestonesPage({
 
 	const [milestoneDialog, setMilestoneDialog] = useState<MilestoneDialogState | null>(null);
 	const [viewingBucket, setViewingBucket] = useState<MilestoneBucket | null>(null);
+	// The details dialog's description while a checkbox click in it is saving, so the box shows its new state at once.
+	const [savingDescription, setSavingDescription] = useState<string | null>(null);
+	const [descriptionError, setDescriptionError] = useState<string | null>(null);
 	const { theme } = useTheme();
 
 	const [removingBucket, setRemovingBucket] = useState<MilestoneBucket | null>(null);
@@ -291,6 +294,26 @@ export default function MilestonesPage({
 		await onRefreshData?.();
 	};
 
+	const showDetails = (bucket: MilestoneBucket | null) => {
+		setViewingBucket(bucket);
+		setDescriptionError(null);
+	};
+
+	const saveDescriptionCheckbox = async (milestone: Milestone, description: string) => {
+		// One save at a time: a second click would be computed from a description the server has not stored yet.
+		if (savingDescription !== null) return;
+		setSavingDescription(description);
+		setDescriptionError(null);
+		try {
+			await apiClient.updateMilestone(milestone.id, milestone.title, undefined, description);
+			await onRefreshData?.();
+		} catch (err) {
+			setDescriptionError(err instanceof Error ? err.message : "Failed to update milestone.");
+		} finally {
+			setSavingDescription(null);
+		}
+	};
+
 	const handleArchiveMilestone = async (bucket: MilestoneBucket) => {
 		if (!bucket.milestone) return;
 
@@ -395,7 +418,7 @@ export default function MilestonesPage({
 						<button
 							type="button"
 							aria-label={`${bucket.label} details`}
-							onClick={() => setViewingBucket(bucket)}
+							onClick={() => showDetails(bucket)}
 							className={QUIET_CONTROL}
 						>
 							Details
@@ -482,6 +505,7 @@ export default function MilestonesPage({
 	const noMilestones = !isSearchActive && milestoneCount === 0;
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
 	const editedBucket = milestoneDialog?.mode === "edit" ? milestoneDialog.bucket : undefined;
+	const viewingMilestone = viewingBucket ? milestoneOf(viewingBucket) : undefined;
 
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
@@ -591,7 +615,7 @@ export default function MilestonesPage({
 			{viewingBucket && (
 				<Modal
 					isOpen
-					onClose={() => setViewingBucket(null)}
+					onClose={() => showDetails(null)}
 					title={viewingBucket.label}
 					maxWidthClass="max-w-3xl"
 					actions={
@@ -599,7 +623,7 @@ export default function MilestonesPage({
 							<button
 								type="button"
 								onClick={() => {
-									setViewingBucket(null);
+									showDetails(null);
 									setMilestoneDialog({ mode: "edit", bucket: viewingBucket });
 								}}
 								className={SECONDARY_BUTTON}
@@ -610,18 +634,27 @@ export default function MilestonesPage({
 					}
 				>
 					<div className="space-y-4">
-						{milestoneOf(viewingBucket)?.dueDate && (
+						{viewingMilestone?.dueDate && (
 							<p className="text-sm text-ink-2">
-								Due: <StoredDate value={milestoneOf(viewingBucket)?.dueDate ?? ""} dateFormat={dateFormat} />
+								Due: <StoredDate value={viewingMilestone?.dueDate ?? ""} dateFormat={dateFormat} />
 							</p>
 						)}
-						{ownDescription(milestoneOf(viewingBucket)) ? (
+						{(savingDescription ?? ownDescription(viewingMilestone)) ? (
 							<div className="task-markdown" data-color-mode={theme}>
-								<MermaidMarkdown source={ownDescription(milestoneOf(viewingBucket))} />
+								<MermaidMarkdown
+									source={savingDescription ?? ownDescription(viewingMilestone)}
+									theme={theme}
+									onSourceChange={
+										canWrite && viewingMilestone
+											? (next) => void saveDescriptionCheckbox(viewingMilestone, next)
+											: undefined
+									}
+								/>
 							</div>
 						) : (
 							<p className="text-sm text-ink-2">No description</p>
 						)}
+						{descriptionError && <p className="text-xs text-blocked">{descriptionError}</p>}
 					</div>
 				</Modal>
 			)}

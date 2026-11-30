@@ -425,7 +425,12 @@ function DocumentSession({
 			) : (
 				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 					{content.trim() ? (
-						<MermaidMarkdown source={content} theme={theme} omitLeadingTitle={title} />
+						<MermaidMarkdown
+							source={content}
+							theme={theme}
+							omitLeadingTitle={title}
+							onSourceChange={writable && record ? (next) => void write({ content: next }, false) : undefined}
+						/>
 					) : (
 						<p className="text-ink-3">No content yet.</p>
 					)}
