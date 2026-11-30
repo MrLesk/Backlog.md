@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import type { Command } from "commander";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { FileSystem } from "../file-system/operations.ts";
+import { workspaceFileAt } from "../file-system/workspace-location.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import { getPriorityLabels } from "../utils/priority-config.ts";
@@ -179,6 +180,13 @@ function findBacklogConfigPathSync(startDir: string): string | null {
 		const resolution = resolveBacklogDirectory(current);
 		if (resolution.configPath) {
 			return resolution.configPath;
+		}
+		// Help may run before Commander has read an explicit --workspace-file. An ambiguous workspace
+		// still marks the boundary for project defaults; the command handles the choice itself.
+		try {
+			if (workspaceFileAt(current)) return null;
+		} catch {
+			return null;
 		}
 		current = dirname(current);
 	}

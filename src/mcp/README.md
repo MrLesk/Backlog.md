@@ -30,6 +30,10 @@ the moved file.
 relative path under `backlog/docs/`. Delete works only on an archived document, asks no question, removes its file and
 releases its ID; the result names the tasks and drafts whose documentation list names the removed file.
 
+## Choose a project from a workspace
+
+Start `backlog mcp start` in the folder containing `backlog-workspace.yml`, or run `backlog --workspace-file team.yml mcp start`. Read `backlog://workflow/overview` and call `workspace_list_projects` for the available project keys. Use `workspace_project_tools` with a `projectId` to discover its tools and their configured fields. Send the same `projectId`, tool name, and arguments to `workspace_project_call`. Concurrent requests each operate on their selected project. To pin an entire session to one project, use `backlog mcp start --cwd <checkout>`.
+
 ## Development workflow
 
 ```bash

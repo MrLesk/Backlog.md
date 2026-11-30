@@ -24,7 +24,7 @@ import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { registerMcpCommand } from "./commands/mcp.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
-import { registerWorkspaceCommand } from "./commands/workspace.ts";
+import { registerWorkspaceCommand, resolveWorkspaceFile } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
@@ -32,8 +32,10 @@ import { type DuplicateRepairPlan, findLocalDuplicateTaskIds } from "./core/dupl
 import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
+import { selectWorkspaceProject } from "./core/workspace.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
+import { rememberWorkspaceFile } from "./file-system/workspace-location.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
 	decisionListJson,
@@ -102,7 +104,7 @@ import {
 	hasDraftIdentityFindings,
 } from "./utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
-import { findBacklogRoot } from "./utils/find-backlog-root.ts";
+import { backlogContextAt, findBacklogContext } from "./utils/find-backlog-root.ts";
 import {
 	addListWindowOptions,
 	LIST_WINDOW_HELP_FIELDS,
@@ -139,7 +141,7 @@ import {
 	resolveProjectValues,
 } from "./utils/project-config.ts";
 import { type ReadOutputMode, type ReadOutputOptions, resolveReadOutputMode } from "./utils/read-output-mode.ts";
-import { resolveRuntimeCwd } from "./utils/runtime-cwd.ts";
+import { BACKLOG_CWD_ENV, resolveRuntimeCwd } from "./utils/runtime-cwd.ts";
 import { formatValidStatuses, getCanonicalStatus, getCanonicalStatuses, getValidStatuses } from "./utils/status.ts";
 import {
 	type DependencyDefects,
@@ -896,18 +898,23 @@ async function requireRuntimeCwd(): Promise<string> {
 	}
 }
 
+const PROJECT_SELECTION_REQUIRED =
+	"Choose a project with --workspace-project <key>. Run backlog workspace list to see the project keys.";
+
 /**
  * Resolves the Backlog.md project root from the current working directory.
  * Walks up the directory tree to find backlog/ or backlog.json, with git root fallback.
  * Exits with error message if no Backlog.md project is found.
  */
 async function requireProjectRoot(): Promise<string> {
-	const root = await findBacklogRoot(await requireRuntimeCwd());
-	if (!root) {
-		console.error("No Backlog.md project found. Run `backlog init` to initialize.");
-		process.exit(1);
-	}
-	return root;
+	const context = await findBacklogContext(await requireRuntimeCwd());
+	if (context?.kind === "project") return context.root;
+	console.error(
+		context?.kind === "workspace"
+			? PROJECT_SELECTION_REQUIRED
+			: "No Backlog.md project found. Run `backlog init` to initialize.",
+	);
+	process.exit(1);
 }
 
 // Windows color fix
@@ -995,11 +1002,16 @@ try {
 	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && rawArgs[0] === "--plain");
 	if (isBareRoot && !wantsHelp && !wantsVersion) {
 		let initialized = false;
+		let workspace = false;
 		try {
 			const runtimeCwd = await resolveRuntimeCwd();
-			const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
-			if (projectRoot) {
-				const core = new Core(projectRoot);
+			const context = await findBacklogContext(runtimeCwd.cwd).catch((error: unknown) => {
+				console.error(error instanceof Error ? error.message : String(error));
+				process.exit(1);
+			});
+			workspace = context?.kind === "workspace";
+			if (context?.kind === "project") {
+				const core = new Core(context.root);
 				const cfg = await core.filesystem.loadConfig();
 				initialized = !!cfg;
 			}
@@ -1016,6 +1028,7 @@ try {
 		const { printRootEntry } = await import("./ui/root-entry.ts");
 		await printRootEntry({
 			version,
+			workspace,
 			initialized,
 			...(rawArgs.includes("--plain") ? { color: false } : {}),
 		});
@@ -1038,24 +1051,44 @@ const program = new Command();
 program
 	.name("backlog")
 	.description("Backlog.md - Project management CLI")
+	.option("--workspace-project <key>", "run this command in the project listed under this workspace key")
+	.option("--workspace-file <path>", "use this workspace manifest instead of backlog-workspace.yml")
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see accepted fields and examples.");
 
-// The workspace is an independent, read-only command. Decide whether to migrate only after Commander
-// resolves the actual command, so argument separators and file names cannot change this choice.
+// Resolve an explicit project before Commander renders its help or starts the command. From here on,
+// every existing entry point, including interactive views and subprocesses, uses the ordinary project path.
+program.hook("preSubcommand", async (_program, command) => {
+	const { workspaceProject, workspaceFile } = program.opts();
+	if (workspaceProject === undefined) return;
+	if (command.name() === "workspace") {
+		throw new Error("Choose a workspace command or a project command with --workspace-project.");
+	}
+	const project = await selectWorkspaceProject(await resolveWorkspaceFile(workspaceFile), workspaceProject);
+	process.env[BACKLOG_CWD_ENV] = project.path;
+});
+
 program.hook("preAction", async (_program, command) => {
-	if (command.name() === "init" || command.parent?.name() === "workspace") return;
-	// Browser startup chooses a workspace or a single project before migrating. Export chooses one project.
-	if (command === browserCmd || command.parent === browserCmd) return;
-	try {
-		const cwd = command.name() === "start" && command.parent?.name() === "mcp" ? command.opts().cwd : undefined;
-		const runtimeCwd = await resolveRuntimeCwd({ cwd });
-		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
-		if (!projectRoot) return;
-		await migrateInitializedProject(new Core(projectRoot));
-	} catch {
-		// Migration is best effort, as an uninitialized project has no configuration yet.
+	let top = command;
+	while (top.parent && top.parent !== program) top = top.parent;
+	if (top.name() === "workspace" || top.name() === "init") return;
+	const opts = program.opts();
+	const workspaceEntry = command === browserCmd || ["instructions", "agents", "mcp"].includes(top.name());
+	if (opts.workspaceFile && !opts.workspaceProject && !workspaceEntry) {
+		throw new Error(PROJECT_SELECTION_REQUIRED);
+	}
+	// The browser and MCP handle their own entry modes, including explicit workspace files.
+	if (top === browserCmd) return;
+	const mcpCwd = top.name() === "mcp" ? command.opts().cwd : undefined;
+	if (mcpCwd && opts.workspaceProject) throw new Error("Choose either --cwd or --workspace-project.");
+	const { cwd } = await resolveRuntimeCwd({ cwd: mcpCwd });
+	const context = await findBacklogContext(cwd, opts.workspaceProject ? undefined : opts.workspaceFile);
+	if (context?.kind === "workspace" && !workspaceEntry && top.name() !== "completion") {
+		throw new Error(PROJECT_SELECTION_REQUIRED);
+	}
+	if (context?.kind === "project") {
+		await migrateInitializedProject(new Core(context.root));
 	}
 });
 
@@ -5418,7 +5451,7 @@ const agentsCmd = addHelpSchema(program.command("agents"), {
 		},
 	],
 	writes:
-		"Creates or updates the managed Backlog.md CLI nudge in selected instruction files; preserves existing content outside the managed block",
+		"Creates or updates the managed Backlog.md CLI nudge in selected instruction files; preserves existing content outside the managed block. Workspace setup records a custom manifest filename in .backlog-workspace beside the manifest.",
 	output: "Interactive file selection followed by created, updated, or unchanged file summary",
 	examples: ["backlog agents --update-instructions"],
 });
@@ -5435,15 +5468,22 @@ agentsCmd
 			return;
 		}
 		try {
-			const cwd = await requireProjectRoot();
-			const core = new Core(cwd);
-
-			// Check if backlog project is initialized
-			const config = await core.filesystem.loadConfig();
-			if (!config) {
-				console.error("No backlog project found. Initialize one first with: backlog init");
-				process.exit(1);
+			const { cwd: start } = await resolveRuntimeCwd();
+			const { workspaceFile, workspaceProject } = program.opts();
+			const context = await findBacklogContext(start, workspaceProject ? undefined : workspaceFile);
+			if (!context) throw new Error("No Backlog project or workspace found.");
+			const cwd = context.kind === "workspace" ? dirname(context.file) : context.root;
+			if (context.kind === "workspace") {
+				if ((await backlogContextAt(cwd))?.kind === "project") {
+					throw new Error(
+						"This folder opens as a project. Use a separate workspace folder to install workspace startup instructions.",
+					);
+				}
+				await readWorkspaceProjects(context.file);
 			}
+			const core = context.kind === "project" ? new Core(cwd) : undefined;
+			const config = await core?.filesystem.loadConfig();
+			if (core && !config) throw new Error("No backlog project found. Initialize one first with: backlog init");
 
 			const selected = await clack.multiselect({
 				message: "Select agent instruction files to update (space toggles selections; enter confirms)",
@@ -5451,7 +5491,7 @@ agentsCmd
 				options: [
 					{ label: "CLAUDE.md (Claude Code)", value: "CLAUDE.md" },
 					{
-						label: "AGENTS.md (Codex, Jules, Amp, Cursor, Zed, Warp, Aider, GitHub, RooCode)",
+						label: "AGENTS.md (Codex, Antigravity, Jules, Amp, Cursor, Zed, Warp, Aider, GitHub, RooCode)",
 						value: "AGENTS.md",
 					},
 					{ label: "GEMINI.md (Google CLI)", value: "GEMINI.md" },
@@ -5465,10 +5505,8 @@ agentsCmd
 
 			const files: AgentInstructionFile[] = Array.isArray(selected) ? (selected as AgentInstructionFile[]) : [];
 			if (files.length > 0) {
-				// Get autoCommit setting from config
-				const config = await core.filesystem.loadConfig();
-				const shouldAutoCommit = config?.autoCommit ?? false;
-				await addAgentInstructions(cwd, core.gitOps, files, shouldAutoCommit);
+				if (context.kind === "workspace") await rememberWorkspaceFile(context.file);
+				await addAgentInstructions(cwd, core?.gitOps, files, config?.autoCommit ?? false);
 				console.log(`Updated ${files.length} agent instruction file(s): ${files.join(", ")}`);
 			} else {
 				console.log("No files selected for update.");
@@ -6244,12 +6282,11 @@ addHelpSchema(program.command("cleanup"), {
 
 async function resolveBrowserTarget(file?: string) {
 	const cwd = await requireRuntimeCwd();
-	try {
-		return await readWorkspaceProjects(resolve(cwd, file ?? DEFAULT_WORKSPACE_FILE));
-	} catch (error) {
-		if (file !== undefined || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		return requireProjectRoot();
-	}
+	const { workspaceFile, workspaceProject } = program.opts();
+	if (file && workspaceProject) throw new Error("Choose either browser --file or --workspace-project.");
+	const context = await findBacklogContext(cwd, file ?? (workspaceProject ? undefined : workspaceFile));
+	if (context?.kind === "workspace") return readWorkspaceProjects(context.file);
+	return requireProjectRoot();
 }
 
 const browserCmd = program
