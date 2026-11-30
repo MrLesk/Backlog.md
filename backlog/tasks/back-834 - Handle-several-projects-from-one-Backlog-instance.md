@@ -1,9 +1,11 @@
 ---
 id: BACK-834
 title: Handle several projects from one Backlog instance
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@codex'
 created_date: '2026-11-23T20:53:00Z'
+updated_date: '2026-11-30T01:17:00Z'
 labels:
   - web
   - core
@@ -41,16 +43,34 @@ This task holds the outcome. Its subtasks deliver it in order: the workspace fil
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One backlog browser started for a workspace shows every listed project, and each project can be opened with its tasks, milestones, drafts, documents, decisions, statistics and settings behaving as in a single-project browser.
-- [ ] #2 A project used without a workspace behaves exactly as it does today in the CLI, the TUI and the browser.
-- [ ] #3 The cross-project level reads and links only. Every change is made inside one project through the core of that project.
-- [ ] #4 Wherever records of two projects can meet, a record is identified by project and ID, and no read or change guesses the project.
-- [ ] #5 The CLI can list the projects of a workspace, and CLI help and the shipped instructions describe the workspace file and the command.
+- [x] #1 One backlog browser started for a workspace shows every listed project, and each project can be opened with its tasks, milestones, drafts, documents, decisions, statistics and settings behaving as in a single-project browser.
+- [x] #2 A project used without a workspace behaves exactly as it does today in the CLI, the TUI and the browser.
+- [x] #3 The cross-project level reads and links only. Every change is made inside one project through the core of that project.
+- [x] #4 Wherever records of two projects can meet, a record is identified by project and ID, and no read or change guesses the project.
+- [x] #5 The CLI can list the projects of a workspace, and CLI help and the shipped instructions describe the workspace file and the command.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Deliver the workspace file and CLI, the project-scoped browser server, and the Overview in BACK-834.1 through BACK-834.3. Verify them together with two repositories sharing record IDs and with a project running outside a workspace.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The three workspace features are available together in PR #1285. Their individual reviews are #1282 (workspace CLI), #1288 (server) and #1286 (Overview). Each project owns its Core, records, requests, and notifications. Selecting a task from Overview preserves that project in the shared URL.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+One workspace serves several projects. Its read-only Overview lists work and links to the owning project. Each project has its own Core, file access, settings, and live updates. In a workspace, the task's existing monorepo field is labeled Subproject. Verified duplicate IDs and filenames in two checkouts, independent live edits, all seven project pages, standalone mode, the workspace CLI and shipped help. A bare Overview left every file and directory timestamp unchanged.
+<!-- SECTION:FINAL_SUMMARY:END -->
