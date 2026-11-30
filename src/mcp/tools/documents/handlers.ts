@@ -1,5 +1,6 @@
 import {
 	type ContentRecordChangeResult,
+	type Core,
 	DocumentNotFoundError,
 	describeContentRecordChange,
 } from "../../../core/backlog.ts";
@@ -8,7 +9,6 @@ import { documentNotFoundMessage, documentSelector } from "../../../utils/docume
 import { isAmbiguousIdError } from "../../../utils/entity-id.ts";
 import { formatUtcDateForDisplay } from "../../../utils/utc-date-display.ts";
 import { BacklogToolError, McpValidationError, runCoreOperation } from "../../errors/mcp-errors.ts";
-import type { McpServer } from "../../server.ts";
 import type { CallToolResult } from "../../types.ts";
 import { formatDocumentCallResult, formatFileSummary } from "../../utils/document-response.ts";
 import { sanitizeString } from "../../validation/validators.ts";
@@ -44,7 +44,7 @@ export type DocumentSearchArgs = {
 };
 
 export class DocumentHandlers {
-	constructor(private readonly core: McpServer) {}
+	constructor(private readonly core: Core) {}
 
 	private formatDocumentSummaryLine(document: Document): string {
 		if (document.kind === "file") return formatFileSummary(document);

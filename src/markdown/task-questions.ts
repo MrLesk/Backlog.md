@@ -25,13 +25,16 @@ export function readTaskQuestions(body: string): TaskQuestion[] {
 				"Invalid Questions & answers entry. Each question needs a unique numbered heading such as '### Q1'.",
 			);
 		}
-		const link = decisionLink && /^(Decision|Promoting to): (decision-[a-zA-Z0-9._-]+)$/.exec(decisionLink);
+		const link =
+			decisionLink &&
+			/^(Decision|Promoting to): (decision-[a-zA-Z0-9._-]+)(?: <!-- promotion: ([a-z0-9-]+) -->)?$/.exec(decisionLink);
 		if (decisionLink && (!link || !answered)) throw new Error(`Invalid decision link for Q${index}.`);
 		seen.add(index);
 		return {
 			index,
 			...readMessage("Asked", asked, questionBody),
 			...(answered && { answer: readMessage("Answered", answered, answerBody) }),
+			...(link?.[3] && { promotionId: link[3] }),
 			...(link && (link[1] === "Decision" ? { decisionId: link[2] } : { pendingDecisionId: link[2] })),
 		};
 	});
@@ -50,8 +53,9 @@ function formatQuestions(questions: TaskQuestion[]): string {
 		.map((q) => {
 			const blocks = [`### Q${q.index}`, formatMessage("Asked", q)];
 			if (q.answer) blocks.push(formatMessage("Answered", q.answer));
-			if (q.decisionId) blocks.push(`Decision: ${q.decisionId}`);
-			else if (q.pendingDecisionId) blocks.push(`Promoting to: ${q.pendingDecisionId}`);
+			const tag = q.promotionId ? ` <!-- promotion: ${q.promotionId} -->` : "";
+			if (q.decisionId) blocks.push(`Decision: ${q.decisionId}${tag}`);
+			else if (q.pendingDecisionId) blocks.push(`Promoting to: ${q.pendingDecisionId}${tag}`);
 			return blocks.join("\n\n");
 		})
 		.join("\n\n");

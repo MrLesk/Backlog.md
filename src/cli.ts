@@ -6307,7 +6307,7 @@ async function resolveBrowserTarget(file?: string) {
 	const { workspaceFile, workspaceProject } = program.opts();
 	if (file && workspaceProject) throw new Error("Choose either browser --file or --workspace-project.");
 	const context = await findBacklogContext(cwd, file ?? (workspaceProject ? undefined : workspaceFile));
-	if (context?.kind === "workspace") return readWorkspaceProjects(context.file);
+	if (context?.kind === "workspace") return { file: context.file, projects: await readWorkspaceProjects(context.file) };
 	return requireProjectRoot();
 }
 

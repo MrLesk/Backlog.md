@@ -27,6 +27,7 @@ import { backlogContextAt } from "../utils/find-backlog-root.ts";
 import { getVersion } from "../utils/version.ts";
 import { registerInitRequiredResource } from "./resources/init-required/index.ts";
 import { registerWorkflowResources } from "./resources/workflow/index.ts";
+import { registerDecisionTools } from "./tools/decisions/index.ts";
 import { registerDefinitionOfDoneTools } from "./tools/definition-of-done/index.ts";
 import { registerDocumentTools } from "./tools/documents/index.ts";
 import { registerMilestoneTools } from "./tools/milestones/index.ts";
@@ -535,6 +536,7 @@ function registerProjectToolsAndResources(server: McpServer, config: BacklogConf
 	registerMilestoneTools(server);
 	registerDefinitionOfDoneTools(server);
 	registerDocumentTools(server, config);
+	registerDecisionTools(server, async () => server, "project");
 }
 
 /**

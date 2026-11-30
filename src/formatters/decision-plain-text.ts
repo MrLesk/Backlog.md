@@ -10,7 +10,10 @@ export function formatDecisionPlainText(decision: Decision): string {
 		`Date: ${decision.date}`,
 		`Status: ${decision.status}`,
 	];
-	if (decision.sourceQuestion) lines.push(`Source question: ${formatSourceQuestion(decision.sourceQuestion)}`);
+	if (decision.sourceQuestion) {
+		const project = decision.sourceProject ? `${decision.sourceProject}/` : "";
+		lines.push(`Source question: ${project}${formatSourceQuestion(decision.sourceQuestion)}`);
+	}
 	if (decision.supersededBy) lines.push(`Superseded by: ${decision.supersededBy}`);
 	if (decision.updatedDate) lines.push(`Updated: ${decision.updatedDate}`);
 	return `${lines.join("\n")}\n\n${stripDecisionSectionMarkers(decision.rawContent)}`;

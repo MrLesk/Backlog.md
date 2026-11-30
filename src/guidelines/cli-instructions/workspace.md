@@ -37,3 +37,5 @@ Use `--workspace-file <path>` before a command if the manifest has a different n
 From the workspace folder, run `backlog agents --update-instructions` to install the short startup instruction for your tools. Choose AGENTS.md for Codex or Antigravity and CLAUDE.md for Claude Code. The instruction asks Backlog for the workflow in the current folder.
 
 Installing instructions for a nonstandard manifest writes its filename to `.backlog-workspace` beside it. The startup command then opens that workspace from its folder. A checkout still opens its own project. Use separate folders to install startup instructions for different workspaces.
+
+In the terminal, open `backlog workspace browse` to read or edit shared records and move a decision from a project. With MCP, use the `workspace_document_*` and `workspace_decision_*` tools. Give `workspace_decision_promote` the source project key and its decision ID.

@@ -8,13 +8,15 @@ import {
 import type { Decision } from "../../types";
 import { formatSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import SourceQuestionProperty from "./SourceQuestionProperty";
 import { useTheme } from "../contexts/ThemeContext";
+import { projectPageBase } from "../lib/workspace";
 import { collectReadingSections } from "../utils/reading-markdown";
+import { createUrlPath } from "../utils/urlHelpers";
 import { DecisionStatusBadge, DecisionStatusMark, ReplacementDecisionLink } from "./DecisionStatus";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { ArchivedLabel } from "./RecordArchive";
 import { RecordProperties, RecordReader } from "./RecordPage";
+import SourceQuestionProperty from "./SourceQuestionProperty";
 import StoredDate from "./StoredDate";
 
 const sectionTitles = DECISION_SECTION_KEYS.map(decisionSectionTitle);
@@ -28,7 +30,7 @@ interface DecisionReaderProps {
 
 export default function DecisionReader({ record, actions, notice, dateFormat }: DecisionReaderProps) {
 	const { theme } = useTheme();
-	const { sections } = useBrowserAccess();
+	const { sections, workspaceRecords } = useBrowserAccess();
 	const source = record.sourceQuestion;
 	const location = useLocation();
 	const markdown = useMemo(
@@ -64,6 +66,19 @@ export default function DecisionReader({ record, actions, notice, dateFormat }: 
 					<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : "Never"}</dd>
 					{source && sections.tasks && (
 						<SourceQuestionProperty key={`${record.id}/${formatSourceQuestion(source)}`} source={source} decisionId={record.id} />
+					)}
+					{workspaceRecords && record.sourceProject && source && (
+						<>
+							<dt>Source question</dt>
+							<dd>
+								<a
+									href={`${projectPageBase(record.sourceProject)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
+									className="rounded text-accent-text underline-offset-2 hover:underline focus-ring"
+								>
+									{record.sourceProject}/{formatSourceQuestion(source)}
+								</a>
+							</dd>
+						</>
 					)}
 					<dt>Superseded by</dt>
 					<dd>

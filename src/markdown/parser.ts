@@ -155,6 +155,7 @@ export function parseDecision(content: string): Decision {
 		date: normalizeDate(frontmatter.date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		sourceQuestion: parseSourceQuestion(frontmatter.source_question),
+		...(typeof frontmatter.answer_promotion === "string" && { promotionId: frontmatter.answer_promotion }),
 		...(typeof frontmatter.source_project === "string" && { sourceProject: frontmatter.source_project }),
 		...(typeof frontmatter.source_decision === "string" && { sourceDecisionId: frontmatter.source_decision }),
 		...(pendingPromotion && { pendingPromotion }),

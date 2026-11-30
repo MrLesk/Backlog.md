@@ -1,6 +1,6 @@
 import type { Task } from "../types/index.ts";
 import { decisionIdsEqual } from "../utils/decision-id.ts";
-import { sameSourceQuestion } from "../utils/decision-source-question.ts";
+import { decisionMatchesAnswer } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
@@ -163,10 +163,7 @@ export async function loadTaskDetail(
 		const id = question.decisionId;
 		if (!id) continue;
 		const matches = decisions.filter((d) => decisionIdsEqual(d.id, id));
-		if (
-			matches.length === 1 &&
-			sameSourceQuestion(matches[0]?.sourceQuestion, { taskId: task.id, index: question.index })
-		) {
+		if (matches.length === 1 && decisionMatchesAnswer(matches[0], task.id, question)) {
 			detail.questionDecisionLinks[question.index] = id;
 		}
 	}

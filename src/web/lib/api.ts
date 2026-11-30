@@ -228,8 +228,14 @@ function publishedSearchFilters(
 	return { ...filters, excludeStatus: values };
 }
 
-// Request configuration interface
+export interface WorkspaceRecordIndex {
+	docs: Document[];
+	decisions: Decision[];
+	statuses: string[];
+}
+
 interface RequestConfig {
+	workspaceRecords?: boolean;
 	projectId?: string;
 	retries?: number;
 	timeout?: number;
@@ -253,7 +259,7 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 
 export class ApiClient {
 	private readonly config: RequestConfig;
-	private readonly projectBase: string;
+	private readonly routeBase: string;
 	private readonly snapshotSearch?: SearchIndex;
 
 	constructor(
@@ -261,7 +267,7 @@ export class ApiClient {
 		private readonly snapshot?: BrowserSnapshot,
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
-		this.projectBase = config.projectId ? projectPageBase(config.projectId) : "";
+		this.routeBase = config.workspaceRecords ? "/workspace" : config.projectId ? projectPageBase(config.projectId) : "";
 		if (snapshot) {
 			const corpus = publishedTaskCorpus(snapshot);
 			this.snapshotSearch = new SearchIndex({
@@ -274,7 +280,7 @@ export class ApiClient {
 
 	private async fetchLive(url: string, options?: RequestInit): Promise<Response> {
 		if (this.snapshot) throw new ApiError("This operation is unavailable in a static export.", 405);
-		return fetch(this.projectBase + url, options);
+		return fetch(this.routeBase + url, options);
 	}
 
 	// Enhanced fetch with retry logic and better error handling
@@ -666,6 +672,17 @@ export class ApiClient {
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to update decision");
 		}
+	}
+
+	async fetchWorkspaceRecordIndex(): Promise<WorkspaceRecordIndex> {
+		return this.fetchJson<WorkspaceRecordIndex>(`${API_BASE}/record-index`);
+	}
+
+	async moveDecisionToWorkspace(id: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/move-to-workspace`, {
+			method: "POST",
+		});
+		return response.json();
 	}
 
 	async getDecisionStatuses(): Promise<string[]> {

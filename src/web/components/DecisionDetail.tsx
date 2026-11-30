@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { Decision } from "../../types";
 import { parseSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
 import { decisionIdKey } from "../../utils/decision-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import { ApiError, isAmbiguousIdConflict } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import RecordReadActions from "./RecordReadActions";
@@ -59,7 +60,18 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [search, setSearch] = useSearchParams();
-	const { apiClient, canWrite } = useBrowserAccess();
+	const { apiClient, canWrite, projectId } = useBrowserAccess();
+	const workspace = useWorkspace();
+	const [moveError, setMoveError] = useState("");
+	const [moving, setMoving] = useState(false);
+	const activeMove = useRef<object | null>(null);
+	useLayoutEffect(() => {
+		setMoving(false);
+		setMoveError("");
+		return () => {
+			activeMove.current = null;
+		};
+	}, [id]);
 	const [read, setRead] = useState<{ id: string; decision?: Decision; error?: Error } | null>(null);
 	const current = read?.id === id ? read : null;
 	const decision = current?.decision;
@@ -127,6 +139,25 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 		return () => clearTimeout(timer);
 	}, [savedRecord]);
 
+	async function moveToWorkspace(record: Decision) {
+		if (activeMove.current || !window.confirm(`Move “${record.title}” to the workspace? It will leave this project.`)) return;
+		const request = {};
+		activeMove.current = request;
+		setMoving(true);
+		setMoveError("");
+		try {
+			const moved = await apiClient.moveDecisionToWorkspace(record.id);
+			if (activeMove.current === request) window.location.assign("/workspace" + createRecordUrlPath("/decisions", moved));
+		} catch (cause) {
+			if (activeMove.current === request) setMoveError(cause instanceof Error ? cause.message : String(cause));
+		} finally {
+			if (activeMove.current === request) {
+				activeMove.current = null;
+				setMoving(false);
+			}
+		}
+	}
+
 	function finishSave(saved: Pick<Decision, "id" | "title">) {
 		setEditId(null);
 		setRead(null);
@@ -182,12 +213,16 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 							onOpenInEditor={() => void editor.open(() => apiClient.openDecisionInEditor(decision.id))}
 							openingEditor={editor.pending}
 							onArchive={archive}
-							archiveDisabled={isArchiving}
+							archiveDisabled={isArchiving || moving}
+							extraAction={workspace && projectId
+								? { label: "Move to workspace", onSelect: () => void moveToWorkspace(decision) }
+								: undefined}
 						/>
 					)
 				}
 				notice={
 					<>
+						{moveError && <p role="alert" className="text-sm text-blocked">{moveError}</p>}
 						{error && (
 							<p role="alert" className="text-sm text-blocked">
 								{error.message}

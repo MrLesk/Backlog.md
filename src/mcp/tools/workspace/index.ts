@@ -4,17 +4,21 @@ import { McpValidationError } from "../../errors/mcp-errors.ts";
 import type { McpServer } from "../../server.ts";
 import { createSimpleValidatedTool } from "../../validation/tool-wrapper.ts";
 import type { JsonSchema } from "../../validation/validators.ts";
+import { registerWorkspaceRecordTools } from "./records.ts";
 
 const workspaceGuide = [
 	"Use workspace_list_projects to find project keys and checkout paths.",
 	"Use workspace_project_tools with the chosen projectId to read its tool names and input schemas.",
 	"Call workspace_project_call with that same projectId, the tool name, and its arguments.",
-	"Each call targets one checkout. If the intended project is unclear, ask the person requesting the work.",
+	"Each project call targets one checkout. If the intended project is unclear, ask the person requesting the work.",
+	"Use workspace_document_* and workspace_decision_* for documents and decisions owned by this workspace.",
+	"Use workspace_decision_promote with the source project key and its decision ID to move a decision here.",
 ].join("\n");
 
 const projectId = { type: "string", minLength: 1, description: "Exact project key from workspace_list_projects" };
 
 export function registerWorkspaceTools(server: McpServer, workspaceFile: string): void {
+	registerWorkspaceRecordTools(server, workspaceFile);
 	server.addResource({
 		uri: "backlog://workflow/overview",
 		name: "Backlog.md Workspace",

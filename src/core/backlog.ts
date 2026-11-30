@@ -54,7 +54,7 @@ import {
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { decisionIdKey, decisionIdsEqual, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
-import { formatSourceQuestion, sameSourceQuestion } from "../utils/decision-source-question.ts";
+import { decisionMatchesAnswer, formatSourceQuestion } from "../utils/decision-source-question.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import {
 	documentIdKey,
@@ -1717,15 +1717,27 @@ export class Core {
 		);
 	}
 
+	/** The question stores the decision ID assigned by the project where the answer was promoted. */
+	protected decisionQuestionOrigin(decision: Decision): { project: Core; decisionId: string } | null {
+		return { project: this, decisionId: decision.id };
+	}
+
 	/** Detail reads expose source links only while the numbered question still names this decision. */
 	async getDecisionForView(decisionId: string): Promise<Decision | null> {
 		const decision = await this.getDecision(decisionId);
 		const source = decision?.sourceQuestion;
 		if (!decision || !source) return decision;
+		const origin = this.decisionQuestionOrigin(decision);
+		if (!origin) return { ...decision, sourceQuestion: undefined };
 		try {
-			const task = await this.loadTaskById(source.taskId, { includeCrossBranch: false });
-			const link = task?.questions?.find((q) => q.index === source.index)?.decisionId;
-			if (link && decisionIdsEqual(link, decision.id)) return decision;
+			const task = await origin.project.loadTaskById(source.taskId, { includeCrossBranch: false });
+			const question = task?.questions?.find((q) => q.index === source.index);
+			if (
+				question?.decisionId &&
+				question.promotionId === decision.promotionId &&
+				decisionIdsEqual(question.decisionId, origin.decisionId)
+			)
+				return decision;
 		} catch (error) {
 			if (!isAmbiguousIdError(error)) throw error;
 		}
@@ -4730,7 +4742,7 @@ export class Core {
 				const ref = formatSourceQuestion(source);
 				if (question.decisionId) {
 					const linked = await this.getDecision(question.decisionId);
-					if (!linked || !sameSourceQuestion(linked.sourceQuestion, source)) {
+					if (!linked || !decisionMatchesAnswer(linked, task.id, question)) {
 						throw new RecordRefusedError(
 							`The project decision linked from ${ref} (${question.decisionId}) is no longer available for this answer.`,
 						);
@@ -4749,7 +4761,7 @@ export class Core {
 				const commit = await this.shouldAutoCommit(autoCommit);
 				let decision: Decision;
 				let decisionPath: string;
-				if (pending && sameSourceQuestion(pending.sourceQuestion, source)) {
+				if (pending && decisionMatchesAnswer(pending, task.id, question)) {
 					decision = pending;
 					decisionPath = this.fs.contentRecordFilePath("decision", pending);
 				} else {
@@ -4760,12 +4772,18 @@ export class Core {
 						decision: text,
 					});
 					if (commit) await this.checkDecisionCommitPath(decision);
-					if (question.pendingDecisionId !== decision.id)
-						await saveQuestion({ ...question, pendingDecisionId: decision.id });
+					decision.promotionId = question.promotionId ?? crypto.randomUUID();
+					if (question.pendingDecisionId !== decision.id || !question.promotionId)
+						await saveQuestion({ ...question, pendingDecisionId: decision.id, promotionId: decision.promotionId });
 					decision.sourceQuestion = source;
 					decisionPath = (await this.fs.saveDecision(decision)).filepath;
 				}
-				const taskPath = await saveQuestion({ ...question, pendingDecisionId: undefined, decisionId: decision.id });
+				const taskPath = await saveQuestion({
+					...question,
+					pendingDecisionId: undefined,
+					decisionId: decision.id,
+					promotionId: decision.promotionId,
+				});
 				if (commit) {
 					try {
 						await this.commitWrittenFile(`backlog: Promote ${ref} to ${decision.id}`, [], decisionPath, [taskPath]);
