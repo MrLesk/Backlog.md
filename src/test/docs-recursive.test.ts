@@ -59,6 +59,15 @@ describe("Docs recursive listing and ID generation", () => {
 		);
 	});
 
+	it("shows a Markdown file that starts with a horizontal rule", async () => {
+		const core = new Core(TEST_DIR);
+		const body = "---\n# Notes\n\n- First\n\nMore.\n";
+		await writeFile(join(core.filesystem.docsDir, "rules.md"), body);
+		const document = await core.getDocument("./rules.md");
+		expect(document?.title).toBe("Notes");
+		expect(document?.rawContent).toBe(body);
+	});
+
 	it("adds only a title header to an ordinary file and keeps its path searchable", async () => {
 		const core = new Core(TEST_DIR);
 		const file = join(core.filesystem.docsDir, "Migration guide.md");

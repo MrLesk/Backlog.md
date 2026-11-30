@@ -4,8 +4,8 @@ import type { MarkdownDocumentFile } from "../types/index.ts";
 import { stringifyFrontmatter, updateRecordFrontmatter } from "./frontmatter.ts";
 
 /** The complete YAML header, including its original delimiters and final newline. */
-function markdownHeader(source: string): string {
-	return source.match(/^\uFEFF?---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[^\n]*\n)*?---[ \t]*(?:\r?\n|$)/i)?.[0] ?? "";
+export function markdownHeader(source: string): string {
+	return source.match(/^\uFEFF?---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[^\n]*\n)*?---(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)/i)?.[0] ?? "";
 }
 
 export function readMarkdownFile(source: string, path: string, frontmatterTitle: string): MarkdownDocumentFile {
