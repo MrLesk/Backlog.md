@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -70,6 +71,51 @@ describe("CLI doc search command", () => {
 		expect(stdout).toContain("View: backlog doc view doc-1");
 		expect(stdout).toMatch(/\[score [0-1]\.\d{3}]/);
 		expect(stdout).not.toContain("Support Playbook");
+	});
+
+	it("returns a usable docs-relative selector for an ordinary Markdown file", async () => {
+		const parent = "Team docs";
+		const path = `${parent}/README.md`;
+		const selector = `./${path}`;
+		const folder = join(TEST_DIR, "backlog", "docs", parent);
+		await mkdir(folder, { recursive: true });
+		await Bun.write(
+			join(folder, "README.md"),
+			"---\ntitle: Deployment instructions\naudience: maintainers\n---\n\nRelease steps.\n",
+		);
+
+		const list = await $`bun ${cliPath} doc list --plain`.cwd(TEST_DIR).quiet();
+		expect(list.stdout.toString()).toContain(`${selector} - Deployment instructions`);
+		const search = await $`bun ${cliPath} doc search "Deployment instructions"`.cwd(TEST_DIR).quiet();
+		expect(search.stdout.toString()).toContain(`View: backlog doc view '${selector}'`);
+		const json = await $`bun ${cliPath} search "Deployment instructions" --type document --json`.cwd(TEST_DIR).json();
+		expect(json.results).toContainEqual({
+			type: "document",
+			data: { kind: "file", id: null, selector, path: `backlog/docs/${path}`, title: "Deployment instructions" },
+		});
+
+		const update = await $`bun ${cliPath} doc update ${selector} --title "Deploy safely"`.cwd(TEST_DIR).quiet();
+		expect(update.stdout.toString()).toContain(`Updated document ${selector}`);
+		const view = await $`bun ${cliPath} doc view ${selector} --plain`.cwd(TEST_DIR).quiet();
+		expect(view.stdout.toString()).toContain("Deploy safely");
+		expect(view.stdout.toString()).toContain("Release steps.");
+	});
+
+	it("prints distinct follow-up commands for a managed ID and a matching filename", async () => {
+		const docs = new Core(TEST_DIR).filesystem.docsDir;
+		await Bun.write(
+			join(docs, "managed.md"),
+			"---\nid: doc-release.md\ntitle: Release policy\n---\nManaged instructions.",
+		);
+		await Bun.write(join(docs, "doc-release.md"), "---\ntitle: Release guide\n---\nFile instructions.");
+
+		const search = await $`bun ${cliPath} doc search Release`.cwd(TEST_DIR).text();
+		expect(search).toContain("View: backlog doc view doc-release.md");
+		expect(search).toContain("View: backlog doc view ./doc-release.md");
+		const managed = await $`bun ${cliPath} doc view doc-release.md --plain`.cwd(TEST_DIR).text();
+		const file = await $`bun ${cliPath} doc view ./doc-release.md --plain`.cwd(TEST_DIR).text();
+		expect(managed).toContain("Managed instructions.");
+		expect(file).toContain("File instructions.");
 	});
 
 	it("prints a query-specific no-result message", async () => {

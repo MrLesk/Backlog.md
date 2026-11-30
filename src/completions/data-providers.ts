@@ -1,5 +1,6 @@
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import type { BacklogConfig } from "../types/index.ts";
+import { documentSelector } from "../utils/document-id.ts";
 import { getPriorityValues } from "../utils/priority-config.ts";
 import { getProjectValues } from "../utils/project-config.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
@@ -119,12 +120,15 @@ export async function getAssignees(): Promise<string[]> {
 }
 
 /**
- * Get the IDs of the documents in the docs folder
+ * Get the selectors supported by this document command
  */
-export async function getDocumentIds(): Promise<string[]> {
+export async function getActiveDocumentSelectors(includeFiles: boolean): Promise<string[]> {
 	return await withCore(async (core) => {
-		const docs = await core.filesystem.listDocuments();
-		return docs.map((doc) => doc.id).sort();
+		const docs = await core.listDocuments();
+		return docs
+			.filter((doc) => includeFiles || doc.kind !== "file")
+			.map(documentSelector)
+			.sort();
 	}, []);
 }
 

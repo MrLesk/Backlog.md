@@ -68,7 +68,7 @@ async function loadBrowserSnapshot(
 	const activeMilestones = sections.tasks || sections.milestones ? fs.listMilestones() : Promise.resolve([]);
 	const [taskData, docs, decisions, milestones] = await Promise.all([
 		sections.tasks ? loadPublishedTasks(core, activeMilestones) : undefined,
-		sections.docs ? fs.listDocuments() : undefined,
+		sections.docs ? core.listDocuments() : undefined,
 		sections.decisions ? fs.listDecisions() : undefined,
 		sections.milestones ? activeMilestones : undefined,
 	]);

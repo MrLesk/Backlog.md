@@ -4,13 +4,14 @@ import {
 	describeContentRecordChange,
 } from "../../../core/backlog.ts";
 import type { Document, DocumentSearchResult } from "../../../types/index.ts";
-import { documentNotFoundMessage } from "../../../utils/document-id.ts";
+import { documentNotFoundMessage, documentSelector } from "../../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../../utils/entity-id.ts";
 import { formatUtcDateForDisplay } from "../../../utils/utc-date-display.ts";
-import { BacklogToolError, runCoreOperation } from "../../errors/mcp-errors.ts";
+import { BacklogToolError, McpValidationError, runCoreOperation } from "../../errors/mcp-errors.ts";
 import type { McpServer } from "../../server.ts";
 import type { CallToolResult } from "../../types.ts";
-import { formatDocumentCallResult } from "../../utils/document-response.ts";
+import { formatDocumentCallResult, formatFileSummary } from "../../utils/document-response.ts";
+import { sanitizeString } from "../../validation/validators.ts";
 
 export type DocumentListArgs = {
 	search?: string;
@@ -31,7 +32,7 @@ export type DocumentCreateArgs = {
 export type DocumentUpdateArgs = {
 	id: string;
 	title?: string;
-	content: string;
+	content?: string;
 	type?: Document["type"];
 	path?: string;
 	tags?: string[];
@@ -46,6 +47,7 @@ export class DocumentHandlers {
 	constructor(private readonly core: McpServer) {}
 
 	private formatDocumentSummaryLine(document: Document): string {
+		if (document.kind === "file") return formatFileSummary(document);
 		const metadata: string[] = [
 			`type: ${document.type}`,
 			`path: ${document.path ?? "(unknown)"}`,
@@ -72,12 +74,12 @@ export class DocumentHandlers {
 
 	async listDocuments(args: DocumentListArgs = {}): Promise<CallToolResult> {
 		const search = args.search?.toLowerCase();
-		const documents = await this.core.filesystem.listDocuments();
+		const documents = await this.core.listDocuments();
 
 		const filtered =
 			search && search.length > 0
 				? documents.filter((document) => {
-						const haystacks = [document.id, document.title];
+						const haystacks = [documentSelector(document), document.title];
 						return haystacks.some((value) => value.toLowerCase().includes(search));
 					})
 				: documents;
@@ -148,9 +150,18 @@ export class DocumentHandlers {
 		});
 	}
 
-	async updateDocument(args: DocumentUpdateArgs): Promise<CallToolResult> {
+	async updateDocument({ id, ...changes }: DocumentUpdateArgs): Promise<CallToolResult> {
 		const document = await this.changeDocument("Failed to update document", () =>
-			this.core.updateDocumentFromInput(args),
+			this.core.editDocument(id, (current) => {
+				if (current.kind === "file") {
+					if (changes.content === null) throw new McpValidationError("File content must be a string.");
+					return changes;
+				}
+				if (typeof changes.content !== "string") {
+					throw new McpValidationError("Managed document updates require a content string.");
+				}
+				return { ...changes, content: sanitizeString(changes.content) };
+			}),
 		);
 		return await formatDocumentCallResult(document, {
 			summaryLines: ["Document updated successfully."],
@@ -218,8 +229,11 @@ export class DocumentHandlers {
 		const lines: string[] = ["Documents:"];
 		for (const result of documents) {
 			const { document } = result;
-			const scoreText = this.formatScore(result.score);
-			lines.push(`  ${document.id} - ${document.title} (${document.path ?? "(unknown)"})${scoreText}`);
+			const summary =
+				document.kind === "file"
+					? formatFileSummary(document)
+					: `  ${document.id} - ${document.title} (${document.path ?? "(unknown)"})`;
+			lines.push(summary + this.formatScore(result.score));
 		}
 
 		return {

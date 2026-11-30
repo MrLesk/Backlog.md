@@ -7,10 +7,10 @@ import {
 	getTopLevelCommands,
 } from "./command-structure.ts";
 import {
+	getActiveDocumentSelectors,
 	getArchivedDocumentIds,
 	getArchivedTaskIds,
 	getAssignees,
-	getDocumentIds,
 	getLabels,
 	getPriorities,
 	getProjects,
@@ -110,7 +110,8 @@ async function getArgumentCompletions(argumentName: string, context: CompletionC
 		return archivedOnly ? await getArchivedTaskIds() : await getTaskIds();
 	}
 	if (lowerName.includes("docid") || lowerName.includes("documentid")) {
-		return archivedOnly ? await getArchivedDocumentIds() : await getDocumentIds();
+		if (archivedOnly) return await getArchivedDocumentIds();
+		return await getActiveDocumentSelectors(context.subcommand === "view" || context.subcommand === "update");
 	}
 	if (lowerName.includes("title") || lowerName.includes("name")) {
 		return []; // Free-form text, no completions

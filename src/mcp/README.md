@@ -14,7 +14,9 @@ logic.
 
 Everything routes through existing Core APIs so the MCP layer stays a protocol wrapper.
 
-Document tool `path` inputs are subdirectories under the configured docs directory, for example `guides/setup`.
+`document_list` and `document_search` return the selector for each document. Pass that value as `id` to view or update it. For ordinary Markdown files, use the listed selector, such as `./guides/README.md`. The `./` prefix selects the exact docs-relative path even when a managed document has the same ID. A bare value resolves to a managed ID first. Supply `title`, `content`, or both to update a file in place. Archive, restore and delete apply only to managed documents.
+
+For managed documents, `document_update` requires `content`. Its optional `path` names a subdirectory under the configured docs directory, for example `guides/setup`.
 Created and updated document responses include the persisted docs-relative file path. Absolute paths and traversal
 segments such as `..` are rejected by the shared core/filesystem path handling.
 

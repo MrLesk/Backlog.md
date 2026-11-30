@@ -220,7 +220,7 @@ function validateField(
 /**
  * Sanitizes string input to prevent various injection attacks
  */
-function sanitizeString(input: string): string {
+export function sanitizeString(input: string): string {
 	if (typeof input !== "string") {
 		return String(input);
 	}

@@ -2,6 +2,7 @@ import type { AcceptanceCriterion, Decision, Document, Milestone, ParsedMarkdown
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
+import { markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -154,10 +155,17 @@ export function parseDecision(content: string): Decision {
 	};
 }
 
-export function parseDocument(content: string): Document {
+export function parseDocument(content: string, path?: string): Document {
+	const header = path === undefined ? "" : markdownHeader(content);
+	if (path !== undefined && !header) {
+		return readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "");
+	}
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
-
+	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
+		return readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || ""));
+	}
 	return {
+		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		type: String(frontmatter.type || "other") as Document["type"],
