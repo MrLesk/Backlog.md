@@ -4549,10 +4549,12 @@ export class Core {
 		return getDecisionStatusValues(await this.fs.loadConfig());
 	}
 
-	private async requireDecisionStatus(status: string): Promise<string> {
+	private async resolveDecisionWriteStatus(status: string | undefined): Promise<string> {
 		const statuses = await this.getDecisionStatuses();
-		const canonical = await resolveCanonicalStatus(status, this, statuses);
+		const canonical = await resolveCanonicalStatus(status ?? "proposed", this, statuses);
 		if (canonical) return canonical;
+		// A new decision without an explicit status starts at the first project status when proposed is absent.
+		if (status === undefined && statuses[0]) return statuses[0];
 		throw new RecordRefusedError(`Invalid status: ${status}. Valid statuses are: ${statuses.join(", ")}`);
 	}
 
@@ -4571,7 +4573,7 @@ export class Core {
 			const updated: Decision = {
 				...existing,
 				...fields,
-				status: input.status === undefined ? existing.status : await this.requireDecisionStatus(input.status),
+				status: input.status === undefined ? existing.status : await this.resolveDecisionWriteStatus(input.status),
 			};
 			if (input.supersededBy !== undefined) {
 				updated.supersededBy = undefined;
@@ -4605,7 +4607,7 @@ export class Core {
 				id: await generateNextDecisionId(this),
 				title: input.title,
 				date: formatUtcTimestamp(),
-				status: await this.requireDecisionStatus(input.status ?? "proposed"),
+				status: await this.resolveDecisionWriteStatus(input.status),
 				context: input.context ?? "",
 				decision: input.decision ?? "",
 				consequences: input.consequences ?? "",
