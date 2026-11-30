@@ -2657,6 +2657,7 @@ async function runTaskList(
 		return;
 	}
 	const baseFilters: TaskListFilter = {};
+	if (options.needsFeedback) baseFilters.needsFeedback = true;
 	if (options.status) {
 		baseFilters.status = parseDelimitedStringList(options.status) ?? options.status;
 	}
@@ -2829,6 +2830,7 @@ async function runTaskList(
 	if (options.assignee) activeFilters.push(`Assignee: ${options.assignee}`);
 	if (options.unassigned) activeFilters.push("Unassigned");
 	if (options.ready) activeFilters.push("Ready");
+	if (options.needsFeedback) activeFilters.push("Needs feedback");
 	if (parentId) {
 		activeFilters.push(`Parent: ${parentDisplayId}`);
 	}
@@ -2868,6 +2870,7 @@ async function runTaskList(
 		parentTaskId?: string;
 		limit?: number;
 		ready?: boolean;
+		needsFeedback?: boolean;
 	} = {
 		status: baseFilters.status,
 		excludeStatus: Array.isArray(baseFilters.excludeStatus) ? baseFilters.excludeStatus : undefined,
@@ -2888,6 +2891,7 @@ async function runTaskList(
 		parentTaskId: parentId,
 		limit: taskLimit,
 		ready: options.ready,
+		needsFeedback: options.needsFeedback,
 	};
 	if (searchQuery) {
 		initialUnifiedFilter.searchQuery = searchQuery;
@@ -2895,6 +2899,7 @@ async function runTaskList(
 
 	const { runUnifiedView } = await import("./ui/unified-view.ts");
 	const interactiveLoaderFilters: TaskListFilter = {};
+	if (options.needsFeedback) interactiveLoaderFilters.needsFeedback = true;
 	if (options.assignee) {
 		interactiveLoaderFilters.assignee = options.assignee;
 	}
@@ -2981,6 +2986,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 			description: "Require every listed label; repeat --labels or use label1,label2",
 		},
 		{ name: "search", type: "String", description: "Search task title, description, notes, comments, and metadata" },
+		{ name: "needs-feedback", type: "Boolean", description: "Only tasks with unanswered questions" },
 		{
 			name: "ready",
 			type: "Boolean",
@@ -3047,6 +3053,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 		createMultiValueAccumulator(),
 	)
 	.option("--search <query>", "search task title, description, notes, comments, and metadata")
+	.option("--needs-feedback", "only tasks with unanswered questions")
 	.option("--ready", "only show tasks in the first configured status with all dependencies completed")
 	.option("--limit <number>", "limit tasks displayed after sorting")
 	.option("--sort <field>", `sort tasks by field (${TASK_SORT_FIELD_LIST}); default: ordinal, then priority, then ID`);
@@ -3943,8 +3950,58 @@ configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefine
 
 // Note: Implementation notes appending is handled via `task edit --append-notes` only.
 
+const questionAuthorField = { name: "author", type: "String", description: "Name to record on this entry" };
+
+addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
+	required: [
+		{ name: "taskId", type: "Task ID", description: "Task to ask about" },
+		{ name: "question", type: "Markdown", description: "Question to add to the task body" },
+	],
+	optional: [questionAuthorField],
+	writes: "Adds a numbered question to the task body. Find unanswered questions with task list --needs-feedback.",
+	output: "Task ID and question number",
+	examples: ['backlog task ask {{TASK_ID:1}} "Which time zone should exports use?" --author @sam'],
+})
+	.description("ask a numbered question on a task")
+	.option("--author <name>", "name to record with the question")
+	.action(async (id: string, body: string, options: { author?: string }) => {
+		const core = new Core(await requireProjectRoot());
+		const task = await core.updateTaskFromInput(id, { askQuestion: { body, author: options.author } }, undefined, {
+			includeCrossBranch: false,
+		});
+		console.log(`Asked Q${task.questions?.at(-1)?.index} on ${task.id}.`);
+	});
+
+addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
+	required: [
+		{ name: "taskId", type: "Task ID", description: "Task holding the question" },
+		{ name: "number", type: "Positive integer", description: "Question number shown by task view --plain" },
+		{ name: "answer", type: "Markdown", description: "Answer to record under the question" },
+	],
+	optional: [questionAuthorField],
+	writes: "Records one answer to an open question. After the last answer the task leaves Needs feedback.",
+	output: "Task ID and answered question number",
+	examples: ['backlog task answer {{TASK_ID:1}} 1 "Use UTC." --author @alex'],
+})
+	.description("answer an open task question")
+	.option("--author <name>", "name to record with the answer")
+	.action(async (id: string, number: string, body: string, options: { author?: string }) => {
+		const index = parsePositiveIntegerOption(number, "Question number", "backlog task answer --help");
+		if (index === null) return;
+		const core = new Core(await requireProjectRoot());
+		const task = await core.updateTaskFromInput(
+			id,
+			{ answerQuestion: { index, body, author: options.author } },
+			undefined,
+			{
+				includeCrossBranch: false,
+			},
+		);
+		console.log(`Answered Q${index} on ${task.id}.`);
+	});
+
 addHelpSchema(taskCmd.command("view <taskId>"), {
-	reads: "Task metadata, description, plan, notes, comments, final summary, AC, and DoD",
+	reads: "Task metadata, description, plan, notes, questions and answers, comments, final summary, AC, and DoD",
 	required: [{ name: "taskId", type: "Task ID", description: "Task to display" }],
 	optional: [
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },

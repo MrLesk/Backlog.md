@@ -18,6 +18,29 @@ export const taskViewSchema: JsonSchema = {
 	additionalProperties: false,
 };
 
+const questionFields: Record<string, JsonSchema> = {
+	id: { type: "string", minLength: 1, maxLength: 50 },
+	body: { type: "string", minLength: 1, description: "Markdown text of the entry." },
+	author: { type: "string", description: "Optional name to record with the entry." },
+};
+
+export const taskAskSchema: JsonSchema = {
+	type: "object",
+	properties: questionFields,
+	required: ["id", "body"],
+	additionalProperties: false,
+};
+
+export const taskAnswerSchema: JsonSchema = {
+	type: "object",
+	properties: {
+		...questionFields,
+		number: { type: "integer", minimum: 1, description: "Stable question number shown by task_view." },
+	},
+	required: ["id", "number", "body"],
+	additionalProperties: false,
+};
+
 export const taskArchiveSchema: JsonSchema = {
 	type: "object",
 	properties: {

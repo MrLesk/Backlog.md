@@ -8,10 +8,10 @@ import {
 	AcceptanceCriteriaManager,
 	CommentsManager,
 	DefinitionOfDoneManager,
-	extractStructuredSection,
 	getDecisionSections,
-	STRUCTURED_SECTION_KEYS,
+	getStructuredSections,
 } from "./structured-sections.ts";
+import { readTaskQuestions } from "./task-questions.ts";
 
 function normalizeDate(value: unknown): string {
 	if (!value) return "";
@@ -91,12 +91,9 @@ export function parseTask(content: string): Task {
 	const structuredCriteria: AcceptanceCriterion[] = AcceptanceCriteriaManager.parseAllCriteria(rawContent);
 	const structuredDefinitionOfDone: AcceptanceCriterion[] = DefinitionOfDoneManager.parseAllCriteria(rawContent);
 	const comments = CommentsManager.parseAllComments(rawContent);
+	const questions = readTaskQuestions(rawContent);
 
-	// Parse other sections
-	const descriptionSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.description) || "";
-	const planSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.implementationPlan) || undefined;
-	const notesSection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.implementationNotes) || undefined;
-	const finalSummarySection = extractStructuredSection(rawContent, STRUCTURED_SECTION_KEYS.finalSummary) || undefined;
+	const sections = getStructuredSections(rawContent);
 
 	return {
 		revision: getTaskRevision(content),
@@ -121,11 +118,12 @@ export function parseTask(content: string): Task {
 		rawContent,
 		acceptanceCriteriaItems: structuredCriteria,
 		definitionOfDoneItems: structuredDefinitionOfDone,
-		description: descriptionSection,
-		implementationPlan: planSection,
-		implementationNotes: notesSection,
+		description: sections.description ?? "",
+		implementationPlan: sections.implementationPlan,
+		implementationNotes: sections.implementationNotes,
 		comments,
-		finalSummary: finalSummarySection,
+		...(questions.length > 0 && { questions }),
+		finalSummary: sections.finalSummary,
 		parentTaskId: frontmatter.parent_task_id ? String(frontmatter.parent_task_id) : undefined,
 		subtasks: Array.isArray(frontmatter.subtasks) ? frontmatter.subtasks.map(String) : undefined,
 		priority,

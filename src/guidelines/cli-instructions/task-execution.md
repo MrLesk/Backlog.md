@@ -41,8 +41,10 @@ Work in short loops:
 2. Run relevant tests or checks.
 3. Record useful progress:
    - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added tests."`
-4. Add comments for discussion or review questions:
-   - `backlog task edit {{TASK_ID:123}} --comment "Question for review" --comment-author @your-name`
+4. If you need an answer, ask on the task:
+   - `backlog task ask {{TASK_ID:123}} "Which time zone should exports use?" --author @your-name`
+   - Find open questions with `backlog task list --needs-feedback --plain`, then read their numbers with `backlog task view {{TASK_ID:123}} --plain`.
+   - Answer with `backlog task answer {{TASK_ID:123}} 1 "Use UTC." --author @your-name`. Asking and answering leave status, assignee, and readiness alone.
 
 Use `backlog task edit {{TASK_ID:123}} --help` before changing unfamiliar fields.
 
