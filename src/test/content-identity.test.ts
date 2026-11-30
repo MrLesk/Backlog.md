@@ -91,7 +91,7 @@ describe("blank entity IDs", () => {
 	});
 
 	it("keep documents and decisions without an id in frontmatter unaddressable", async () => {
-		await writeDocument("no-id.md", { ...makeDocument("", "Unidentified doc"), id: "" });
+		await writeDocument("no-id.md", makeDocument("", "Unidentified doc"));
 		await writeDecision("decision-blank.md", { ...makeDecision("", "Unidentified decision"), id: "" });
 
 		expect((await core.filesystem.listDocuments()).map((document) => document.title)).toContain("Unidentified doc");
@@ -181,7 +181,7 @@ describe("diagnoseContentIdentity", () => {
 	});
 
 	it("reports documents and decisions with no id as malformed", async () => {
-		await writeDocument("no-id.md", { ...makeDocument("", "Unidentified doc"), id: "" });
+		await writeDocument("no-id.md", makeDocument("", "Unidentified doc"));
 		await writeDecision("decision-blank.md", { ...makeDecision("", "Unidentified decision"), id: "" });
 
 		const report = await core.diagnoseContentIdentity();

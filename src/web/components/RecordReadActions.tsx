@@ -6,7 +6,7 @@ interface RecordReadActionsProps {
 	onEdit: () => void;
 	onOpenInEditor: () => void;
 	openingEditor: boolean;
-	onArchive: () => void;
+	onArchive?: () => void;
 	archiveDisabled: boolean;
 }
 
@@ -34,14 +34,14 @@ export default function RecordReadActions({
 				Edit
 			</button>
 			<RecordEditorButton onClick={onOpenInEditor} disabled={openingEditor} />
-			<div className="relative">
+			{onArchive && <div className="relative">
 				<ActionsMenu
 					label="More actions"
 					disabled={archiveDisabled}
 					menuClassName="absolute right-0 top-full mt-1 w-40"
 					actions={[{ label: "Archive", onSelect: onArchive }]}
 				/>
-			</div>
+			</div>}
 		</>
 	);
 }

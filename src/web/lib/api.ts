@@ -10,6 +10,7 @@ import type {
 	DecisionUpdateInput,
 	Document,
 	DocumentCreateInput,
+	DocumentSelectorKind,
 	DocumentUpdateInput,
 	Milestone,
 	SearchPriorityFilter,
@@ -19,7 +20,7 @@ import type {
 	TaskStatus,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
-import { findDocumentById } from "../../utils/document-id.ts";
+import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../../utils/priority-config.ts";
 import { resolveConfiguredStatuses } from "../../utils/status-filter.ts";
@@ -27,6 +28,13 @@ import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
 
 const API_BASE = "/api";
+
+function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
+	if (kind === "file") {
+		return `${API_BASE}/document-files${action}?${new URLSearchParams({ path: selector })}`;
+	}
+	return `${API_BASE}/docs/${encodeURIComponent(selector)}${action}`;
+}
 
 export interface ReorderTaskPayload {
 	taskId: string;
@@ -517,20 +525,27 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchDoc(id: string): Promise<Document> {
+	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<Document> {
 		if (this.snapshot) {
 			const docs = this.snapshot.docs ?? [];
-			return requirePublishedRecord(() => findDocumentById(docs, id, (doc) => doc.path ?? doc.title), "Document");
+			return requirePublishedRecord(
+				() => findDocumentBySelector(docs, selector, (doc) => doc.path ?? doc.title, kind),
+				"Document",
+			);
 		}
-		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(id)}`);
+		const response = await this.fetchLive(documentEndpoint(selector, kind));
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch document");
 		}
 		return response.json();
 	}
 
-	async updateDoc(id: string, changes: Omit<DocumentUpdateInput, "id">): Promise<Document> {
-		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(id)}`, {
+	async updateDoc(
+		selector: string,
+		changes: Omit<DocumentUpdateInput, "id" | "selectorKind">,
+		kind: DocumentSelectorKind = "managed",
+	): Promise<Document> {
+		const response = await this.fetchLive(documentEndpoint(selector, kind), {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(changes),
@@ -582,8 +597,8 @@ export class ApiClient {
 		});
 	}
 
-	async openDocumentInEditor(id: string): Promise<void> {
-		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/open-in-editor`, { method: "POST" });
+	async openDocumentInEditor(selector: string, kind: DocumentSelectorKind = "managed"): Promise<void> {
+		await this.fetchWithoutRetry(documentEndpoint(selector, kind, "/open-in-editor"), { method: "POST" });
 	}
 
 	async openDecisionInEditor(id: string): Promise<void> {

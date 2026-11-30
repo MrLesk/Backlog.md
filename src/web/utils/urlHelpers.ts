@@ -1,3 +1,4 @@
+import type { Document } from "../../types/index.ts";
 import { extractIdBody } from "../../utils/prefix-config";
 
 /**
@@ -39,4 +40,11 @@ export function createRecordUrlPath(path: RecordListPath, record: { id: string; 
 	// The unprefixed "new" route opens the record editor.
 	const routeId = id === "new" ? `${prefix}-new` : id;
 	return createUrlPath(path, routeId, record.title);
+}
+
+/** An ordinary Markdown file keeps its exact path, including case and extension. */
+export function documentUrlPath(doc: Document): string {
+	return doc.kind === "file"
+		? `/documentation/file?${new URLSearchParams({ path: doc.path })}`
+		: createRecordUrlPath("/documentation", doc);
 }

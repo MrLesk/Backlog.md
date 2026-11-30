@@ -1,14 +1,20 @@
 import MDEditor from "@uiw/react-md-editor";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType, type DocumentUpdateInput } from "../../types";
-import { documentIdKey, documentNotFoundMessage } from "../../utils/document-id";
+import {
+	DOCUMENT_TYPE_VALUES,
+	type Document,
+	type DocumentSelectorKind,
+	type DocumentType,
+	type DocumentUpdateInput,
+} from "../../types";
+import { documentIdKey, documentKey, documentNotFoundMessage, isDocumentFileSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { apiClient, ApiError, isAmbiguousIdConflict } from "../lib/api";
 import { APP_PAGES } from "../lib/app-pages";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { documentUrlPath } from "../utils/urlHelpers";
 import RecordReadActions from "./RecordReadActions";
 import AmbiguousIdNotice from "./AmbiguousIdNotice";
 import ChipInput from "./ChipInput";
@@ -27,31 +33,48 @@ interface DocumentationDetailProps {
 	dateFormat?: string;
 }
 
-type DocumentChanges = Omit<DocumentUpdateInput, "id">;
+type DocumentChanges = Omit<DocumentUpdateInput, "id" | "selectorKind">;
 type EditFields = Pick<DocumentChanges, "title" | "content" | "path">;
 
 const FIELD_CLASS = "w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus-ring";
 const TYPE_CLASS =
 	"inline-flex h-[21px] items-center rounded-chip border border-line bg-surface px-1.5 text-xs font-medium text-ink-2";
 
+function matchesDocument(record: Document, identity: string, kind: DocumentSelectorKind): boolean {
+	if ((record.kind ?? "managed") !== kind) return false;
+	return record.kind === "file" ? record.path === identity : documentIdKey(record.id) === identity;
+}
+
 export default function DocumentationDetail(props: DocumentationDetailProps) {
 	const { id = "" } = useParams();
+	const [params] = useSearchParams();
+	const path = id === "file" ? params.get("path") : null;
 	const { canWrite } = useBrowserAccess();
 	const creating = id === "new";
-	const identity = documentIdKey(id) ?? "";
+	const identity = path === null ? (documentIdKey(id) ?? "") : isDocumentFileSelector(path) ? path : "";
+	const kind = path === null ? "managed" : "file";
+	const sessionKey = creating ? "create" : `${kind}:${identity}`;
 	const [loaded, setLoaded] = useState<Document | null>(null);
-	const record = identity && loaded && documentIdKey(loaded.id) === identity ? loaded : null;
+	const record = identity && loaded && matchesDocument(loaded, identity, kind) ? loaded : null;
 	// The pending archive belongs to the reader route, even when the user opens another record.
 	const archive = useRecordArchive(
 		"document",
-		canWrite && !record?.archived ? record : null,
-		identity || null,
+		canWrite && !record?.archived && record?.kind !== "file" ? record : null,
+		identity ? sessionKey : null,
 		props.onRefreshData,
 	);
+	if (path !== null && !identity) {
+		return (
+			<RecordReader index={APP_PAGES.documents} id={path} closeLabel="Close document">
+				<p role="alert">Provide an exact Markdown path relative to the Docs folder.</p>
+			</RecordReader>
+		);
+	}
 	if (creating && !canWrite) return <Navigate to={APP_PAGES.documents.path} replace />;
 	return (
 		<DocumentSession
-			key={creating ? "create" : identity}
+			key={sessionKey}
+			kind={kind}
 			creating={creating}
 			identity={identity}
 			record={record}
@@ -63,6 +86,7 @@ export default function DocumentationDetail(props: DocumentationDetailProps) {
 }
 
 interface DocumentSessionProps extends DocumentationDetailProps {
+	kind: DocumentSelectorKind;
 	identity: string;
 	creating: boolean;
 	record: Document | null;
@@ -72,6 +96,7 @@ interface DocumentSessionProps extends DocumentationDetailProps {
 
 function DocumentSession({
 	identity,
+	kind,
 	creating,
 	refreshVersion,
 	record,
@@ -98,7 +123,7 @@ function DocumentSession({
 	const revision = useRef(0);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
-	const editor = useOpenInEditor(record?.id);
+	const editor = useOpenInEditor(identity);
 	const writable = canWrite && !record?.archived;
 	const editing = writable && changes !== null;
 
@@ -122,10 +147,10 @@ function DocumentSession({
 		const read = ++revision.current;
 		let active = true;
 		apiClient
-			.fetchDoc(identity)
+			.fetchDoc(identity, kind)
 			.then((updated) => {
 				if (!active || read !== revision.current) return;
-				if (documentIdKey(updated.id) !== identity) {
+				if (!matchesDocument(updated, identity, kind)) {
 					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
 					return;
 				}
@@ -141,7 +166,7 @@ function DocumentSession({
 		return () => {
 			active = false;
 		};
-	}, [identity, creating, refreshVersion, retry, onLoaded]);
+	}, [identity, kind, creating, refreshVersion, retry, onLoaded]);
 
 	useEffect(() => {
 		if (!savedTitle) return;
@@ -150,11 +175,11 @@ function DocumentSession({
 	}, [savedTitle]);
 
 	const title = changes?.title ?? record?.title ?? "";
-	const folder = getDocumentSubPathFromRelativePath(record?.path);
+	const folder = record?.kind === "file" ? "" : getDocumentSubPathFromRelativePath(record?.path);
 	const content = changes?.content ?? record?.rawContent ?? "";
 	const type = record?.type ?? newType;
 	const tags = record?.tags ?? [];
-	const id = record?.id ?? (creating ? "New doc" : identity);
+	const id = record ? documentKey(record) : creating ? "New doc" : identity;
 	const editingPath = changes?.path ?? folder;
 
 	async function write(input: DocumentChanges, finishEditing: boolean) {
@@ -165,7 +190,7 @@ function DocumentSession({
 		try {
 			const updated = creating
 				? await apiClient.createDoc({ title: title.trim(), type: newType, path: editingPath.trim(), content })
-				: await apiClient.updateDoc(record!.id, input);
+				: await apiClient.updateDoc(identity, input, kind);
 			// The watcher can report the same change before the request returns. A GET started
 			// before this response does not supersede the server's answer to the write.
 			if (mounted.current) {
@@ -175,8 +200,8 @@ function DocumentSession({
 				if (finishEditing) {
 					setChanges(null);
 					setSavedTitle(updated.title);
-					const next = createRecordUrlPath("/documentation", updated);
-					if (creating || (input.title && location.pathname !== next)) {
+					const next = documentUrlPath(updated);
+					if (creating || (updated.kind !== "file" && input.title && location.pathname !== next)) {
 						navigate(next, { replace: !creating, state: location.state });
 					}
 				}
@@ -258,14 +283,14 @@ function DocumentSession({
 	) : writable && record ? (
 		<RecordReadActions
 			onEdit={() => setChanges({})}
-			onOpenInEditor={() => void editor.open(() => apiClient.openDocumentInEditor(record.id))}
+			onOpenInEditor={() => void editor.open(() => apiClient.openDocumentInEditor(identity, kind))}
 			openingEditor={editor.pending}
-			onArchive={archive.archive}
+			onArchive={record.kind === "file" ? undefined : archive.archive}
 			archiveDisabled={archive.isArchiving || busy}
 		/>
 	) : null;
 
-	const properties = (
+	const managedProperties = (
 		<RecordProperties>
 			<dt>Type</dt>
 			<dd>
@@ -342,6 +367,16 @@ function DocumentSession({
 		</RecordProperties>
 	);
 
+	const properties =
+		record?.kind === "file" ? (
+			<RecordProperties>
+				<dt>File</dt>
+				<dd className="font-mono text-xs wrap-anywhere">{record.path}</dd>
+			</RecordProperties>
+		) : (
+			managedProperties
+		);
+
 	return (
 		<RecordReader {...reader} actions={actions} outlineKey={editing ? undefined : content} properties={properties}>
 			{archive.archiveError && (
@@ -369,15 +404,19 @@ function DocumentSession({
 			)}
 			{record && (
 				<div className="record-meta">
-					<span>{record.id}</span>
+					<span className="wrap-anywhere">{record.kind === "file" ? record.path?.split("/").pop() : record.id}</span>
 					<span className={TYPE_CLASS}>{record.type}</span>
 					{record.archived && <ArchivedLabel />}
-					<span>
-						Updated <StoredDate value={record.updatedDate ?? record.createdDate} dateFormat={dateFormat} />
-					</span>
-					<span>
-						Created <StoredDate value={record.createdDate} dateFormat={dateFormat} />
-					</span>
+					{(record.updatedDate || record.createdDate) && (
+						<span>
+							Updated <StoredDate value={record.updatedDate || record.createdDate} dateFormat={dateFormat} />
+						</span>
+					)}
+					{record.createdDate && (
+						<span>
+							Created <StoredDate value={record.createdDate} dateFormat={dateFormat} />
+						</span>
+					)}
 				</div>
 			)}
 			{editing ? (

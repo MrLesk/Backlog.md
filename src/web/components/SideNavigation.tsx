@@ -12,7 +12,8 @@ import {
 } from '../../types';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import ErrorBoundary from './ErrorBoundary';
-import { createRecordUrlPath } from '../utils/urlHelpers';
+import { documentKey } from '../../utils/document-id';
+import { createRecordUrlPath, documentUrlPath } from '../utils/urlHelpers';
 import TaskLink from './TaskLink';
 import { getWebVersion } from '../utils/version';
 import { apiClient } from '../lib/api';
@@ -439,6 +440,7 @@ const SideNavigation = memo(function SideNavigation({
 								: result.type === 'document'
 									? (result as DocumentSearchResult).document
 									: (result as DecisionSearchResult).decision;
+							const identity = result.type === 'document' ? documentKey(result.document) : item.id;
 							const ResultIcon = SEARCH_RESULT_ICONS[result.type];
 							const className = "flex items-center space-x-3 px-3 py-2 text-sm rounded-control transition-colors duration-200 hover:bg-hover text-ink focus-ring";
 							const content = (
@@ -449,7 +451,7 @@ const SideNavigation = memo(function SideNavigation({
 											{item.title}
 										</div>
 										<div className="text-xs text-ink-3 truncate">
-											{result.type.charAt(0).toUpperCase() + result.type.slice(1)} • <span className="font-mono">{item.id}</span>
+											{result.type === 'document' && result.document.kind === 'file' ? 'Document file' : result.type.charAt(0).toUpperCase() + result.type.slice(1)} • <span className="font-mono">{identity}</span>
 										</div>
 									</div>
 									{result.score !== null && (
@@ -459,7 +461,7 @@ const SideNavigation = memo(function SideNavigation({
 									)}
 								</>
 							);
-							const key = `${result.type}-${item.id}-${index}`;
+							const key = `${result.type}-${identity}-${index}`;
 							// A task result is a task link like any other (taskLinkTarget): it opens the task over the Tasks page, or in
 							// place of the task that is open.
 							return result.type === 'task' ? (
@@ -469,7 +471,7 @@ const SideNavigation = memo(function SideNavigation({
 							) : (
 								<NavLink
 									key={key}
-									to={createRecordUrlPath(result.type === 'document' ? '/documentation' : '/decisions', item)}
+									to={result.type === 'document' ? documentUrlPath(result.document) : createRecordUrlPath('/decisions', result.decision)}
 									className={className}
 								>
 									{content}
