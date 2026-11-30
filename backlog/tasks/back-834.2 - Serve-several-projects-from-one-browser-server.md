@@ -1,11 +1,11 @@
 ---
 id: BACK-834.2
 title: Serve several projects from one browser server
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-30T01:03:00Z'
+updated_date: '2026-11-30T01:11:00Z'
 labels:
   - web
   - core
@@ -67,6 +67,7 @@ modified_files:
   - src/file-system/operations.ts
   - src/test/server-workspace-overview-live.test.ts
   - src/file-system/watch-project-records.ts
+  - src/utils/config-watcher.ts
 parent_task_id: BACK-834
 priority: medium
 type: feature
@@ -85,21 +86,21 @@ This subtask changes the server and the plumbing of the web client. The pages a 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The backlog browser command started for a workspace serves every listed project from one port, with one core per project.
-- [ ] #2 Every API route and every WebSocket message that refers to project data names its project.
-- [ ] #3 A request that names a project that is not in the workspace, or names none where one is required, fails with a clear error and changes nothing.
-- [ ] #4 A change is applied by the core of the project that owns the record, and a change in one project never touches the files of another.
-- [ ] #5 A file change in one project updates the pages that show that project and does not refresh pages that show another.
-- [ ] #6 The backlog browser command started in a project without a workspace keeps its current addresses and behavior, so existing links and bookmarks work.
-- [ ] #7 The browser request validation from BACK-806 applies to every route, and the settings of one project cannot be changed through another.
-- [ ] #8 Tests start one server over two projects that share a task prefix and cover reads, a change, a live update and an unknown project.
+- [x] #1 The backlog browser command started for a workspace serves every listed project from one port, with one core per project.
+- [x] #2 Every API route and every WebSocket message that refers to project data names its project.
+- [x] #3 A request that names a project that is not in the workspace, or names none where one is required, fails with a clear error and changes nothing.
+- [x] #4 A change is applied by the core of the project that owns the record, and a change in one project never touches the files of another.
+- [x] #5 A file change in one project updates the pages that show that project and does not refresh pages that show another.
+- [x] #6 The backlog browser command started in a project without a workspace keeps its current addresses and behavior, so existing links and bookmarks work.
+- [x] #7 The browser request validation from BACK-806 applies to every route, and the settings of one project cannot be changed through another.
+- [x] #8 Tests start one server over two projects that share a task prefix and cover reads, a change, a live update and an unknown project.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -119,4 +120,18 @@ Alex approved the workspace contract on November 30. BACK-834.1 defines the mani
 
 <!-- SECTION:NOTES:BEGIN -->
 Independent client work verified on November 29. Drafts now loads and promotes through ApiClient. Chrome opened /drafts on a temporary project, promoted DRAFT-1 with a single POST and reloaded the list. The promoted title was in To Do on disk and the other draft remained private. The static export opened the promoted task offline and issued zero API requests or WebSocket connections. Both draft client operations on a snapshot returned 405. The draft DOM and server suites passed (15 tests), as did types and Biome. Workspace routes and the project resolver depend on the public contract review.
+
+Verified on November 30 with one listener and separate Chrome tabs. Both projects used TASK-1, doc-1, decision-1 and identical attachment paths. Opening and editing the library task affected only that checkout. An external change refreshed only its tab. After stopping and restarting the server, reconnect recovered a missed edit without losing the selected project. Both versions of the project landing URL work. Close kept the original board and its label filter. Standalone bookmarks and published files opened normally. Published content worked offline without API or socket traffic.
+
+In the combined BACK-831, Docs and Decisions checkout, six Open in editor actions launched the selected fixture editor with the correct absolute file and project working directory. File previews displayed distinct bytes from the two repositories. The published version kept the task file reference as text and showed neither editor actions nor a file preview.
+
+The project picker and read-only Overview leave a config-only project's directory tree unchanged. An Overview opened before the first draft existed showed the draft after its CLI creation. A project page runs the normal migration once: opening Milestones materialized Release under the selected project and left the unopened project's files and directories byte-identical. The CLI and workspace reject entries sharing one physical data directory.
+
+Two independent reviews verified isolation when a project changes its configured data folder while the server is running. Fresh requests receive a restart instruction. Even a write already in progress kept both projects’ files byte-identical. Restoring the original config re-enables the project immediately. A fresh minimal project can use a custom data folder that does not exist yet. Closing the listener releases its project subscriptions and waits for pending initialization.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+One browser server serves all configured projects. Each workspace address and live subscription selects its own Core. Two projects with identical task, document and decision IDs were verified in separate Chrome tabs. The read-only Overview can watch an empty project until its first draft arrives without changing its files. Existing single-project bookmarks and offline exports continue to work. The project-isolation, server and CLI suite passed 280 tests.
+<!-- SECTION:FINAL_SUMMARY:END -->
