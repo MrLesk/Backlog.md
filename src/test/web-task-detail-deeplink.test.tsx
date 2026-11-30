@@ -705,7 +705,7 @@ describe("task detail routes", () => {
 			await Promise.resolve();
 		});
 		await Promise.all(duplicate.calls.map((call) => call.settledSignal));
-		expect(duplicate.calls.filter((call) => call.url === "/api/search")).toHaveLength(0);
+		expect(duplicate.calls.filter((call) => call.url.startsWith("/api/search"))).toHaveLength(0);
 		duplicate.finish();
 	});
 
@@ -757,7 +757,7 @@ describe("task detail routes", () => {
 			dataSocket.deliver(JSON.stringify({ type: "loaded" }));
 			await Promise.resolve();
 		});
-		expect(activeRefresh.calls.filter((call) => call.url === "/api/search")).toHaveLength(1);
+		expect(activeRefresh.calls.filter((call) => call.url === "/api/search?includeReadiness=true")).toHaveLength(1);
 
 		await act(async () => {
 			activeRefresh.respond("active search", json(searchResults));
@@ -783,7 +783,7 @@ describe("task detail routes", () => {
 			await Promise.resolve();
 		});
 		await Promise.all(recovery.calls.map((call) => call.settledSignal));
-		expect(recovery.calls.filter((call) => call.url === "/api/search")).toHaveLength(1);
+		expect(recovery.calls.filter((call) => call.url === "/api/search?includeReadiness=true")).toHaveLength(1);
 		expect(container.querySelector("[aria-label='Loading tasks']")).toBeNull();
 		expect(container.textContent).toContain(tasks[0]?.title ?? "");
 		recovery.finish();
@@ -901,7 +901,7 @@ describe("task detail routes", () => {
 	it("applies every rebalanced task when the data WebSocket is disconnected", async () => {
 		const container = await renderApp("/board?lane=none");
 		const dataSocket = getAppDataWebSocket();
-		dataSocket.close();
+		await act(async () => dataSocket.disconnect());
 		const sourceTask = tasks[0];
 		const siblingTask = tasks[1];
 		if (!sourceTask || !siblingTask) throw new Error("Expected source and sibling tasks");
@@ -934,6 +934,42 @@ describe("task detail routes", () => {
 			(element) => element.textContent,
 		);
 		expect(visibleTaskTitles.slice(0, 2)).toEqual([siblingTask.title, sourceTask.title]);
+	});
+
+	it("updates dependent readiness if the socket disconnects while completing the blocker", async () => {
+		const container = await renderApp("/board?lane=none");
+		const dataSocket = getAppDataWebSocket();
+		const [sourceTask, siblingTask] = tasks;
+		if (!sourceTask || !siblingTask) throw new Error("Expected blocker and dependent tasks");
+		const completed = { ...sourceTask, status: "Done" };
+		const finish = new FetchOperation("disconnected completion", [
+			expectFetch("move", "/api/tasks/reorder", { manual: true }),
+			expectFetch("read readiness", "/api/search", { manual: true }),
+		]);
+		await dropTaskIntoStatus(container, sourceTask.id, "To Do", "Done", finish.startedSignals.get("move")?.promise);
+		await act(async () => dataSocket.disconnect());
+		await act(async () => {
+			finish.respond("move", json({ success: true, task: completed, changedTasks: [completed] }));
+			await finish.settle("move");
+			await finish.startedSignals.get("read readiness")?.promise;
+			const results = searchResults.map((result) => {
+				if (result.type !== "task") return result;
+				if (result.task.id === completed.id) return { ...result, task: { ...completed, isReady: false } };
+				if (result.task.id === siblingTask.id) {
+					return { ...result, task: { ...siblingTask, dependencies: [sourceTask.id], isReady: true } };
+				}
+				return result;
+			});
+			finish.respond("read readiness", json(results));
+			await finish.settle("read readiness");
+		});
+		finish.finish();
+
+		const ready = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Ready");
+		if (!ready) throw new Error("Ready control missing");
+		await click(ready);
+		expect(container.querySelector(`[aria-label="Open ${siblingTask.id}: ${siblingTask.title}"]`)).toBeTruthy();
+		expect(container.querySelector(`[aria-label^="Open ${sourceTask.id}:"]`)).toBeNull();
 	});
 
 	it("opens the task panel on the board and closes it with browser Back", async () => {

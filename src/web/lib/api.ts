@@ -2,7 +2,7 @@ import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
-import { type TaskDetail, toTaskDetail } from "../../core/task-detail.ts";
+import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -159,6 +159,7 @@ function requirePublishedRecord<T>(find: () => T | null, label: string): T {
 }
 
 interface BrowserSearchOptions {
+	includeReadiness?: boolean;
 	query?: string;
 	types?: SearchResultType[];
 	status?: string | string[];
@@ -228,6 +229,15 @@ const DEFAULT_CONFIG: RequestConfig = {
 	timeout: 10000,
 };
 
+/** Both task-list readiness and the detail graph use exactly the records the publisher shared. */
+function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
+	return {
+		tasks: snapshot.tasks ?? [],
+		archivedTasks: snapshot.archivedDependencyStatuses ?? [],
+		statuses: snapshot.config.statuses,
+	};
+}
+
 export class ApiClient {
 	private readonly config: RequestConfig;
 	private readonly snapshotSearch?: SearchIndex;
@@ -238,8 +248,9 @@ export class ApiClient {
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
 		if (snapshot) {
+			const corpus = publishedTaskCorpus(snapshot);
 			this.snapshotSearch = new SearchIndex({
-				tasks: snapshot.tasks ?? [],
+				tasks: withReadiness(corpus.tasks, corpus),
 				documents: snapshot.docs ?? [],
 				decisions: snapshot.decisions ?? [],
 			});
@@ -351,7 +362,13 @@ export class ApiClient {
 		return this.fetchJson<Task[]>(url);
 	}
 
-	async search({ query, types, limit, ...filters }: BrowserSearchOptions = {}): Promise<SearchResult[]> {
+	async search({
+		query,
+		types,
+		limit,
+		includeReadiness,
+		...filters
+	}: BrowserSearchOptions = {}): Promise<SearchResult[]> {
 		if (this.snapshot && this.snapshotSearch) {
 			return this.snapshotSearch.search({
 				query,
@@ -362,6 +379,7 @@ export class ApiClient {
 		}
 
 		const params = new URLSearchParams();
+		if (includeReadiness) params.set("includeReadiness", "true");
 		if (query) params.set("query", query);
 		appendSearchValues(params, "type", types ?? []);
 		appendSearchValues(params, "status", searchValues(filters.status));
@@ -378,15 +396,11 @@ export class ApiClient {
 	/** Reads one task through the detail path, so the response already carries its dependency graph. */
 	async fetchTask(id: string): Promise<TaskDetail> {
 		if (this.snapshot) {
-			const { tasks = [], config, archivedDependencyStatuses = [] } = this.snapshot;
-			const result = resolveTaskById(tasks, id);
+			const corpus = publishedTaskCorpus(this.snapshot);
+			const result = resolveTaskById(corpus.tasks, id);
 			switch (result.status) {
 				case "found":
-					return toTaskDetail(result.task, {
-						tasks,
-						archivedTasks: archivedDependencyStatuses,
-						statuses: config.statuses,
-					});
+					return toTaskDetail(result.task, corpus);
 				case "invalid":
 					throw new ApiError(`Invalid task ID: ${id}`, 400);
 				case "ambiguous":
