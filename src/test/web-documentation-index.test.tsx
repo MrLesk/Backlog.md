@@ -20,10 +20,20 @@ const documents: Document[] = [
 		title: "Install",
 		type: "guide",
 		path: "guides/setup/install.md",
-		createdDate: "2026-01-02",
+		createdDate: "2026-01-02T01:00:00Z",
 		rawContent: "",
 	},
 	{ id: "doc-1", title: "Start here", type: "guide", path: "start.md", createdDate: "2026-01-01", rawContent: "" },
+	{
+		id: "doc-4",
+		title: "Upgrade",
+		type: "guide",
+		path: "guides/setup/upgrade.md",
+		createdDate: "2025-12-31",
+		updatedDate: "2026-01-02T00:15:00-02:00",
+		rawContent: "",
+	},
+	{ id: "doc-5", title: "Welcome", type: "readme", path: "welcome.md", createdDate: "2026-01-03", rawContent: "" },
 ];
 
 describe("Docs index", () => {
@@ -66,11 +76,17 @@ describe("Docs index", () => {
 
 	const links = () => Array.from(document.querySelectorAll("li a"), (link) => link.getAttribute("href"));
 
-	it("groups by folder with top-level records first, and toggles only the chosen group", () => {
+	it("lists top-level records first, sorts each folder by latest update and toggles only the chosen group", () => {
 		render();
 		const folders = Array.from(document.querySelectorAll<HTMLButtonElement>("h3 button"));
-		expect(folders.map((folder) => folder.textContent)).toEqual(["Top level1", "guides/setup1", "specs1"]);
-		expect(links()).toEqual(["/documentation/1/start-here", "/documentation/2/install", "/documentation/3/networking"]);
+		expect(folders.map((folder) => folder.textContent)).toEqual(["Top level2", "guides/setup2", "specs1"]);
+		expect(links()).toEqual([
+			"/documentation/5/welcome",
+			"/documentation/1/start-here",
+			"/documentation/4/upgrade",
+			"/documentation/2/install",
+			"/documentation/3/networking",
+		]);
 		const nested = folders[1]!;
 		act(() => nested.click());
 		const list = document.getElementById(nested.getAttribute("aria-controls")!);

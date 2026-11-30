@@ -255,9 +255,25 @@ describe("changing a decision's status from the CLI", () => {
 		expect(withoutUpdatedDate(await readFile(filepath, "utf8"))).toBe(asCreated);
 	});
 
-	it("keeps an older unlisted status readable", async () => {
+	it("preserves an unlisted status on unrelated edits and rejects reassigning it", async () => {
 		await writeDecisionFile("decision-1 - Earlier.md", "---\nid: decision-1\ntitle: Earlier\nstatus: elsewhere\n---\n");
 		expect((await cli("decision", "list", "--plain")).stdout.toString()).toContain("decision-1 - Earlier (elsewhere)");
+		expect((await cli("decision", "edit", "decision-1", "-t", "Renamed")).exitCode).toBe(0);
+		expect((await cli("decision", "list", "--plain")).stdout.toString()).toContain("decision-1 - Renamed (elsewhere)");
+		const before = await snapshotDecisions();
+		expect((await changeStatus("decision-1", "elsewhere")).exitCode).toBe(1);
+		expect(await snapshotDecisions()).toEqual(before);
+	});
+
+	it.each([
+		{ values: ["Reviewing", "Proposed"], expected: "Proposed" },
+		{ values: ["Reviewing", "Accepted"], expected: "Reviewing" },
+	])("defaults a new decision to $expected with $values", async ({ values, expected }) => {
+		await appendFile(join(TEST_DIR, "backlog", "config.yml"), `\ndecision_statuses: ${JSON.stringify(values)}\n`);
+		expect((await cli("decision", "create", "New choice")).exitCode).toBe(0);
+		expect((await cli("decision", "list", "--plain")).stdout.toString().trim()).toBe(
+			`decision-1 - New choice (${expected})`,
+		);
 	});
 
 	it("rejects an unlisted status on create and edit without writing a file", async () => {
