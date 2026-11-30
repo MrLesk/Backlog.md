@@ -62,7 +62,7 @@ Backlog.md itself. The full task ledger lives in this repo's [backlog folder](ba
 
 * 📊 **Terminal Kanban** -- `backlog board` paints a live board in your shell; `backlog board export` creates shareable markdown reports
 
-* 🌐 **Web UI** -- `backlog browser` serves a local Kanban board with drag-and-drop and task editing forms
+* 🌐 **Web UI** -- `backlog browser` opens your project with List and Board layouts, a Ready filter, Docs, and Decisions
 
 * 🔍 **Search** -- fuzzy search across tasks, docs & decisions with `backlog search`
 
@@ -255,7 +255,10 @@ When the current directory contains `backlog-workspace.yml`, `backlog browser`
 opens that workspace. Otherwise it opens the current project. Each workspace
 project has its own address, settings, and live updates.
 
-**Features:**
+**Features**
+
+- Use **Ready** in List or Board to find unfinished tasks whose dependencies are complete. The CLI uses the same rule with `backlog task list --ready`.
+- Open ordinary Markdown files in the Docs folder. Editing the title or body keeps the original filename.
 - Interactive Kanban board with drag-and-drop
 - Multi-select cards to move several tasks to one column
 - Task creation and editing with forms
@@ -268,7 +271,7 @@ project has its own address, settings, and live updates.
 Click a task to open it in a side panel. Share the address bar URL to open the same task and filters, for example
 `/board?label=bug&task=TASK-42`. Choose **Expand** to see the full task page, or middle-click a task link to open that page in a new tab.
 
-![Web Interface Screenshot](./.github/web.jpeg)
+![The Tasks list with Ready selected, showing work whose dependencies are complete](./.github/web.jpeg)
 
 To keep the Web UI running as an auto-starting local service, see [Running Backlog.md as a Service](backlog/docs/doc-003%20-%20Running-Backlog-Browser-as-a-Service.md).
 
