@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-30T00:57:00Z'
+updated_date: '2026-11-30T01:08:00Z'
 labels:
   - core
 dependencies: []
@@ -84,6 +84,8 @@ November 30: Alex approved the workspace command, file discovery, YAML entries w
 The packaged command and source tests cover equal task IDs, custom folders and statuses, explicit and default workspace discovery, a legacy invoking checkout, project errors, duplicate directories and YAML keys. Stored checkout files and the manifest stayed byte-identical. Numeric status display order, YAML keys that resemble numbers or booleans, and file identity across symlinks and case-insensitive aliases were verified. Compiled CLI help and instructions show the file format and command. Two type checkers, Biome, 40 focused tests and the full compiled smoke passed. Independent reviews prompted a regression check for a leading argument separator in the built CLI.
 
 The server integration review reproduced two distinct checkout roots configured to use one Backlog data directory. The shared workspace reader now checks the physical directory selected by the same resolver the FileSystem uses. Both entries report the conflict. The new real CLI regression failed before the change and passed after; all six workspace tests, both type checks, Biome and the compiled smoke passed.
+
+A valid root configuration can name a data folder that does not yet exist. An integration regression reproduced the prior ENOENT result. The shared reader now identifies an intended folder relative to its nearest existing directory without creating anything, so this checkout lists zero active tasks and two entries targeting that same future folder both report the conflict. Direct reader verification, all seven workspace tests, both type checks, Biome and packaged smoke passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
