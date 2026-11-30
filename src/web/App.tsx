@@ -46,7 +46,7 @@ import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from 
 import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
-import { pageBeneath, readTaskRouteState, type TaskRouteState, taskRouteOf } from './lib/task-links';
+import { pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 
@@ -157,13 +157,12 @@ function AppContent() {
   const navigate = useNavigate();
   const taskRouteAlertRef = useRef<HTMLDivElement | null>(null);
   // The task the address names, if one is open.
-  const taskRoute = taskRouteOf(location.pathname);
+  const taskRoute = taskRouteOf(location);
   const routeTaskId = taskRoute?.taskId;
-  const routeBasePath = taskRoute?.basePath ?? null;
   const routeState = readTaskRouteState(location.state);
   // The page on screen. While a task is open it is the page beneath the task, which stays mounted and keeps its state;
   // the task is shown over it.
-  const pageLocation = routeTaskId ? pageBeneath(location) : location;
+  const pageLocation = taskRoute ? pageBeneath(location) : location;
   const taskRouteError = routeState.taskRouteError;
 
   // Set version data attribute on body
@@ -347,7 +346,7 @@ function AppContent() {
   // from outside the app, to the Tasks page beneath it in place of the task.
   const closeTaskPage = () => {
     clearTaskView();
-    if (routeState.background) {
+    if (routeState.background && !routeState.replaceOnClose) {
       navigate(-1);
     } else {
       navigate(pageBeneath(location), { replace: true });
@@ -359,8 +358,8 @@ function AppContent() {
   // one: from this moment the page names a different session.
   useEffect(() => {
     const current = taskViewRef.current;
-    if (!sections.tasks || !routeTaskId || !routeBasePath || isInitialized !== true) {
-      if (!routeTaskId && current.kind === 'page') {
+    if (!sections.tasks || routeTaskId === undefined || isInitialized !== true) {
+      if (routeTaskId === undefined && current.kind === 'page') {
         clearTaskView();
       }
       return;
@@ -381,7 +380,7 @@ function AppContent() {
       return;
     }
     openTaskPage(routeTaskId);
-  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, routeBasePath, routeTaskId, sections.tasks]);
+  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, routeTaskId, sections.tasks]);
 
   useEffect(() => {
     if (taskRouteError) {
@@ -498,7 +497,6 @@ function AppContent() {
   const reportDetailReadFailure = useCallback(
     (taskId: string, error: unknown) => {
       clearTaskView();
-      if (!routeBasePath) return;
       const message =
         error instanceof ApiError && error.status === 409
           ? `Task "${taskId}" is ambiguous. Repair duplicate task IDs before opening this link.`
@@ -512,7 +510,7 @@ function AppContent() {
         state: { taskRouteError: message } satisfies TaskRouteState,
       });
     },
-    [clearTaskView, location, navigate, routeBasePath],
+    [clearTaskView, location, navigate],
   );
   const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
   useEffect(() => {
@@ -761,6 +759,16 @@ function AppContent() {
   // The task the route names, which Layout shows over the Tasks page. Until its first read lands only the page's head
   // is drawn, so moving from one task to another never shows the list in between.
   const pageTask = taskView.kind === 'page' ? taskView.value : null;
+  // Keep the same task session and editor when the panel expands. A shared panel has an origin in its URL
+  // but no previous history entry, so Close must replace the full page with that origin.
+  const expandTask = taskRoute?.presentation === 'panel' ? () => {
+    const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location);
+    const fileHash = viewedFileOf(location) ? location.hash : '';
+    navigate(target.href + fileHash, {
+      replace: true,
+      state: target.state ?? { background: pageBeneath(location), replaceOnClose: true } satisfies TaskRouteState,
+    });
+  } : undefined;
   const taskPage = sections.tasks && taskView.kind === 'page'
     ? pageTask
       ? (
@@ -768,13 +776,15 @@ function AppContent() {
           // One TaskDetails per task: another task gets a fresh one, so no form state carries over between tasks.
           key={pageTask.id}
           task={pageTask}
+          presentation={taskRoute?.presentation}
+          onExpand={expandTask}
           onClose={closeTaskPage}
           onArchive={canWrite ? () => handleArchiveTask(pageTask.id, taskView.session) : undefined}
           availableStatuses={statuses}
           {...taskDetailsProps}
         />
       )
-      : <TaskPageLayout taskId={taskView.id} onClose={closeTaskPage} />
+      : <TaskPageLayout taskId={taskView.id} presentation={taskRoute?.presentation} onExpand={expandTask} onClose={closeTaskPage} />
     : undefined;
 
   return (
@@ -796,6 +806,7 @@ function AppContent() {
                 onRefreshData={refreshData}
                 duplicateRepairPlan={duplicateRepairPlan}
                 taskPage={taskPage}
+                taskPresentation={taskRoute?.presentation}
               />
             }
           >

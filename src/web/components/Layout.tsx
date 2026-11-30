@@ -6,6 +6,7 @@ import { DuplicateIdWarning } from './DuplicateIdWarning';
 import type { DuplicateRepairPlan } from '../../core/duplicate-task-repair';
 import { type Task, type Document, type Decision } from '../../types';
 import { useAddressBarLocation } from '../contexts/AddressBarLocationContext';
+import type { TaskPresentation } from '../lib/task-links';
 
 const DRAWER_MEDIA_QUERY = '(width < 64rem)';
 
@@ -22,13 +23,14 @@ interface LayoutProps {
 	duplicateRepairPlan?: DuplicateRepairPlan | null;
 	/** The open task's page, shown over the page beneath it while a task is open. */
 	taskPage?: ReactNode;
+	taskPresentation?: TaskPresentation;
 }
 
 /**
  * The layer that holds the task page over the current page. It returns keyboard focus to whatever opened the task,
  * a row, a card or a link, when the task closes. Focus while the task is open is TaskPageLayout's.
  */
-function TaskPageLayer({ children }: { children: ReactNode }) {
+function TaskPageLayer({ presentation, children }: { presentation: TaskPresentation; children: ReactNode }) {
 	// Read while the layer first renders, before the page beneath becomes inert and loses its focus.
 	const [opener] = useState(() => document.activeElement as HTMLElement | null);
 	useEffect(
@@ -37,7 +39,7 @@ function TaskPageLayer({ children }: { children: ReactNode }) {
 		},
 		[opener],
 	);
-	return <div className="absolute inset-0 bg-surface">{children}</div>;
+	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/25' : 'bg-surface'}`}>{children}</div>;
 }
 
 export default function Layout({
@@ -52,6 +54,7 @@ export default function Layout({
 	onRefreshData,
 	duplicateRepairPlan = null,
 	taskPage,
+	taskPresentation = 'page',
 }: LayoutProps) {
 	// The address bar, not the page on screen: opening a task from the drawer, or another task from an open one, closes it.
 	const addressBarLocation = useAddressBarLocation();
@@ -132,7 +135,7 @@ export default function Layout({
 					<div ref={pageScroll} inert={Boolean(taskPage)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
 						<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
 					</div>
-					{taskPage && <TaskPageLayer>{taskPage}</TaskPageLayer>}
+					{taskPage && <TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>}
 				</main>
 			</div>
 		</div>

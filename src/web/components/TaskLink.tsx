@@ -1,10 +1,10 @@
-import { type MouseEvent, useCallback } from "react";
-import { Link, type LinkProps, useNavigate } from "react-router-dom";
+import { type ComponentProps, type MouseEvent, useCallback } from "react";
+import { useHref, useLinkClickHandler, useNavigate } from "react-router-dom";
 import type { Task } from "../../types";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { taskLinkTarget } from "../lib/task-links.ts";
 
-type TaskLinkProps = Omit<LinkProps, "to" | "state" | "replace"> & {
+type TaskLinkProps = Omit<ComponentProps<"a">, "href"> & {
 	task: Pick<Task, "id" | "title">;
 };
 
@@ -12,9 +12,20 @@ type TaskLinkProps = Omit<LinkProps, "to" | "state" | "replace"> & {
  * A link to a task, built by taskLinkTarget. It is a real link: a plain click opens the task in the app, and
  * Ctrl/Cmd-click, middle-click and the context menu open it in a new tab.
  */
-export default function TaskLink({ task, ...linkProps }: TaskLinkProps) {
-	const target = taskLinkTarget(task, useAddressBarLocation());
-	return <Link {...linkProps} to={target.to} state={target.state} replace={target.replace} />;
+export default function TaskLink({ task, onClick, target, ...linkProps }: TaskLinkProps) {
+	const { href, to, state, replace } = taskLinkTarget(task, useAddressBarLocation());
+	const openInApp = useLinkClickHandler(to, { state, replace, target });
+	return (
+		<a
+			{...linkProps}
+			href={useHref(href)}
+			target={target}
+			onClick={(event) => {
+				onClick?.(event);
+				if (!event.defaultPrevented) openInApp(event);
+			}}
+		/>
+	);
 }
 
 /**

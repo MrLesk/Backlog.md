@@ -2,7 +2,7 @@ import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutE
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { pageLabelOf } from "../lib/app-pages.ts";
-import { pageBeneath, taskTextTarget } from "../lib/task-links.ts";
+import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
 
 /** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
 interface ViewedFile {
@@ -12,6 +12,8 @@ interface ViewedFile {
 }
 
 interface TaskPageLayoutProps {
+	presentation?: TaskPresentation;
+	onExpand?: () => void;
 	taskId: string;
 	/** What screen readers call the page: the ID and the title once the task is read. */
 	label?: string;
@@ -30,8 +32,8 @@ interface TaskPageLayoutProps {
 	 * is marked busy, and the notices, the heading and the side column wait for the sections.
 	 */
 	main?: ReactNode;
-	/** The properties and the file panels, beside the reading column. */
-	side?: ReactNode;
+	properties?: ReactNode;
+	files?: ReactNode;
 	/** Runs before any control inside the page sees a key, for the keyboard shortcuts of the task. */
 	onKeyDownCapture?: KeyboardEventHandler;
 	/**
@@ -43,13 +45,10 @@ interface TaskPageLayoutProps {
 	file?: ViewedFile;
 }
 
-/**
- * The page a task opens as, over the page it was opened from: a head row with the breadcrumb, the actions and the close
- * button, which stays in place while the body below it scrolls; then the title and the sections in a reading column
- * beside the properties, or a file of the task in place of the title and the sections. It holds no task data:
- * TaskDetails fills it, and App draws it with only its head while the task's first read is pending.
- */
+/** TaskDetails supplies the same form in either presentation. While the task loads, App shows only this header. */
 export default function TaskPageLayout({
+	presentation = "page",
+	onExpand,
 	taskId,
 	label,
 	onClose,
@@ -58,10 +57,12 @@ export default function TaskPageLayout({
 	notices,
 	heading,
 	main,
-	side,
+	properties,
+	files,
 	onKeyDownCapture,
 	file,
 }: TaskPageLayoutProps) {
+	const isPanel = presentation === "panel";
 	const pageRef = useRef<HTMLElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	// Where the task text was scrolled to, kept while it is shown, so returning from a file goes back there.
@@ -121,67 +122,96 @@ export default function TaskPageLayout({
 	}, [filePath]);
 
 	return (
-		<article
-			ref={pageRef}
-			tabIndex={-1}
-			aria-label={label ?? taskId}
-			aria-busy={main === undefined}
-			onKeyDownCapture={onKeyDownCapture}
-			onKeyDown={(event) => {
-				// Escape closes the page only when no control inside it handled the key: a control that uses Escape, such as
-				// an open menu or list of suggestions, calls preventDefault on it. With a file open, Escape returns to the
-				// task text instead.
-				if (event.key !== "Escape" || event.defaultPrevented || closeDisabled) return;
-				event.preventDefault();
-				event.stopPropagation();
-				if (file) file.onClose();
-				else onClose();
-			}}
-			className="flex h-full flex-col outline-none"
-		>
-			<div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft panel-gutter py-2">
-				<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
-				<div className="ml-auto flex shrink-0 items-center gap-1.5">
-					{!file && actions}
-					<button
-						type="button"
-						onClick={onClose}
-						disabled={closeDisabled}
-						aria-label="Close task"
-						title="Close task"
-						className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
-					>
-						<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-							<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-						</svg>
-					</button>
-				</div>
-			</div>
-			<div
-				ref={bodyRef}
-				onScroll={() => {
-					if (!file && bodyRef.current) taskTextScrollTopRef.current = bodyRef.current.scrollTop;
+		<>
+			{isPanel && (
+				<button
+					type="button"
+					tabIndex={-1}
+					aria-hidden="true"
+					disabled={closeDisabled}
+					onMouseDown={(event) => event.preventDefault()}
+					onClick={onClose}
+					className="absolute inset-0"
+				/>
+			)}
+			<article
+				ref={pageRef}
+				tabIndex={-1}
+				aria-label={label ?? taskId}
+				aria-busy={main === undefined}
+				onKeyDownCapture={onKeyDownCapture}
+				onKeyDown={(event) => {
+					// Escape closes the page only when no control inside it handled the key: a control that uses Escape, such as
+					// an open menu or list of suggestions, calls preventDefault on it.
+					if (event.key !== "Escape" || event.defaultPrevented || closeDisabled) return;
+					event.preventDefault();
+					event.stopPropagation();
+					if (file) file.onClose();
+					else onClose();
 				}}
-				className="min-h-0 flex-1 overflow-y-auto panel-gutter pt-6 pb-10"
+				className={`relative flex h-full flex-col bg-surface outline-none ${isPanel ? "ml-auto w-full sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl" : ""}`}
 			>
-				{main !== undefined && (
-					<TaskColumns
-						main={
-							<>
-								{notices}
-								{/* "contents" keeps the heading and the sections in the column's own spacing. */}
-								<div className={file ? "hidden" : "contents"}>
-									{heading}
-									{main}
-								</div>
-								{file?.viewer}
-							</>
-						}
-						side={side}
-					/>
-				)}
-			</div>
-		</article>
+				<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "panel-gutter"}`}>
+					<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+						<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
+						<div className="ml-auto flex shrink-0 items-center gap-1.5">
+							{!file && actions}
+							{isPanel && onExpand && (
+								<button
+									type="button"
+									onClick={onExpand}
+									disabled={closeDisabled}
+									className="inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50"
+								>
+									<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+										<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+									</svg>
+									Expand
+								</button>
+							)}
+							<button
+								type="button"
+								onClick={onClose}
+								disabled={closeDisabled}
+								aria-label="Close task"
+								title="Close task"
+								className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
+							>
+								<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+									<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+								</svg>
+							</button>
+						</div>
+					</div>
+					{isPanel && !file && heading && <div className="max-h-[25dvh] overflow-y-auto px-2 -mx-2 pb-4">{heading}</div>}
+				</header>
+				<div ref={bodyRef} onScroll={() => {
+					if (!file && bodyRef.current) taskTextScrollTopRef.current = bodyRef.current.scrollTop;
+				}} className={`min-h-0 flex-1 overflow-y-auto pt-6 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "panel-gutter"}`}>
+					{main !== undefined && (
+						<>
+							{isPanel && notices}
+							<TaskColumns
+								presentation={presentation}
+								viewingFile={Boolean(file)}
+								main={
+									<>
+										{!isPanel && notices}
+										<div className={file ? "hidden" : "contents"}>
+											{!isPanel && heading}
+											{main}
+										</div>
+										{file?.viewer}
+									</>
+								}
+								properties={properties}
+								files={files}
+							/>
+						</>
+					)}
+				</div>
+			</article>
+		</>
 	);
 }
 
@@ -206,7 +236,7 @@ function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: strin
 			<ol className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink-2">
 				<li>
 					<Link
-						to={`${page.pathname}${page.search}`}
+						to={page}
 						className="rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring"
 					>
 						{pageLabelOf(page.pathname) ?? "Back"}
@@ -240,23 +270,37 @@ function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: strin
 	);
 }
 
-/**
- * The reading column and the properties beside it, from a width of 36rem (576px); below that the properties follow the
- * sections. That keeps two columns in the content panel of a 1024px window with the sidebar open. The properties take
- * 260 to 340px, room for a status, a date and a label beside their names, and the reading column up to 780px. The task page and the dialog that creates a task both lay out a task
- * this way, and the reading column's width is set here and only here.
- */
-export function TaskColumns({ main, side }: { main: ReactNode; side: ReactNode }) {
+/** Keep the same controls mounted when a panel expands. On the page the reading column spans the properties and
+ * files beside it. In the panel the reading and tab order is properties, sections, then files. */
+export function TaskColumns({
+	main,
+	properties,
+	files,
+	viewingFile = false,
+	presentation = "page",
+}: {
+	main: ReactNode;
+	properties: ReactNode;
+	files: ReactNode;
+	viewingFile?: boolean;
+	presentation?: TaskPresentation;
+}) {
+	const isPanel = presentation === "panel";
+	const reading = (
+		<div key="reading" className={`flex min-w-0 flex-col gap-[22px] ${isPanel ? "" : "@xl:col-start-1 @xl:row-start-1 @xl:row-span-3"}`}>
+			{main}
+		</div>
+	);
+	const propertyList = (
+		<aside key="properties" aria-label="Task properties" className={isPanel ? "min-w-0" : "min-w-0 @xl:col-start-2 @xl:row-start-1"}>
+			{properties}
+		</aside>
+	);
 	return (
 		<div className="@container">
-			<div className="flex flex-col gap-8 @xl:flex-row @xl:items-start">
-				<div className="flex min-w-0 flex-col gap-[22px] @xl:max-w-[780px] @xl:flex-[999_1_480px]">{main}</div>
-				<aside
-					aria-label="Task properties"
-					className="flex min-w-0 flex-col gap-3 @xl:min-w-[260px] @xl:max-w-[340px] @xl:flex-[1_1_280px]"
-				>
-					{side}
-				</aside>
+			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @xl:grid @xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @xl:grid-rows-[auto_auto_1fr] @xl:items-start @xl:gap-x-8 @xl:gap-y-3"}>
+				{isPanel && !viewingFile ? [propertyList, reading] : [reading, propertyList]}
+				<div className={`flex min-w-0 flex-col gap-3 empty:hidden ${isPanel ? "" : "@xl:col-start-2 @xl:row-start-2"}`}>{files}</div>
 			</div>
 		</div>
 	);
@@ -279,11 +323,11 @@ export function TaskSection({ title, detail, children }: { title: string; detail
 }
 
 /** A panel of the side column: Properties, or a list of files. */
-export function TaskPanel({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function TaskPanel({ title, count, plain = false, children }: { title: string; count?: number; plain?: boolean; children: ReactNode }) {
 	const headingId = useId();
 	return (
-		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-line px-4 py-3.5">
-			<h3 id={headingId} className="section-caption flex items-center gap-2">
+		<section aria-labelledby={headingId} className={plain ? "min-w-0" : "flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-line px-4 py-3.5"}>
+			<h3 id={headingId} className={plain ? "sr-only" : "section-caption flex items-center gap-2"}>
 				{title}
 				{count !== undefined && count > 0 && <span className="tracking-normal">{count}</span>}
 			</h3>

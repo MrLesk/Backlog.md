@@ -30,13 +30,15 @@ import { formatReadinessBlockers } from "../../utils/readiness";
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
-import { taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
+import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useNavigate } from "react-router-dom";
 import { describeSubtasks } from "./SubtaskControls";
 import SubtaskTree from "./SubtaskTree";
 
 interface Props {
+  presentation?: TaskPresentation;
+  onExpand?: () => void;
   task?: Task | TaskDetail; // Absent while creating a task or a draft
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
@@ -171,6 +173,8 @@ const buildTaskDetailsFormState = ({
  * while it shows something.
  */
 export default function TaskDetails({
+  presentation = "page",
+  onExpand,
   task,
   onClose,
   onSaved,
@@ -1479,7 +1483,7 @@ export default function TaskDetails({
   const milestoneLabel = resolveMilestoneLabel(milestoneSelectionValue);
 
   const properties = (
-    <TaskPanel title="Properties">
+    <TaskPanel title="Properties" plain={presentation === "panel"}>
       <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
         {/* In the dialog that creates a task every property is a field to fill in, so their frames show (property-field). */}
         <dl
@@ -1744,15 +1748,7 @@ export default function TaskDetails({
         actions={<div className="flex flex-nowrap items-center justify-end gap-2">{editActions}</div>}
       >
         {error && <p role="alert" className="mb-3 text-sm text-blocked">{error}</p>}
-        <TaskColumns
-          main={sections}
-          side={
-            <>
-              {properties}
-              {fileLists}
-            </>
-          }
-        />
+        <TaskColumns main={sections} properties={properties} files={fileLists} />
       </Modal>
     );
   }
@@ -1823,6 +1819,8 @@ export default function TaskDetails({
 
   return (
     <TaskPageLayout
+      presentation={presentation}
+      onExpand={onExpand}
       taskId={task.id}
       label={`${task.id}: ${title}`}
       onClose={closeTask}
@@ -1837,12 +1835,8 @@ export default function TaskDetails({
         )
       }
       main={sections}
-      side={
-        <>
-          {properties}
-          {fileLists}
-        </>
-      }
+      properties={properties}
+      files={fileLists}
       onKeyDownCapture={handlePageKeyDownCapture}
       file={
         viewedFile
