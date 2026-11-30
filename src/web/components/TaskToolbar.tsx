@@ -5,6 +5,8 @@ import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
 
 interface TaskToolbarProps {
 	layout: TaskLayout;
+	ready: boolean;
+	onToggleReady: () => void;
 	search: string;
 	onSearchChange: (search: string) => void;
 	/** How many filters of the Filter panel are set. */
@@ -40,15 +42,17 @@ function ToolbarIcon({ path }: { path: string }) {
 }
 
 /**
- * The controls of the Tasks page in two groups. On the left, the layout switch and the board's Milestone lanes
+ * The controls of the Tasks page in two groups. On the left, the layout switch, Ready and the board's Milestone lanes
  * toggle; on the right, Clear filters, the search, Filter and New task. The right group keeps to the right edge and
  * Clear filters is its first control, so nothing right of the search appears or disappears. In a toolbar narrower
- * than 55rem, where both groups with every control do not fit on one row, the right group always takes a row of
+ * than 60rem, where both groups with every control do not fit on one row, the right group always takes a row of
  * its own, so changing the layout or typing the first letter never moves the search either. It holds no state;
  * TasksPage owns the URL the controls change.
  */
 export default function TaskToolbar({
 	layout,
+	ready,
+	onToggleReady,
 	search,
 	onSearchChange,
 	activeFilterCount,
@@ -71,7 +75,7 @@ export default function TaskToolbar({
 
 	return (
 		<div className="flex flex-wrap items-center gap-2 @container">
-			<div className="flex items-center gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<nav aria-label="Layout" className="inline-flex gap-0.5 rounded-[9px] bg-surface-2 p-0.5">
 					{LAYOUT_LINKS.map((link) => {
 						const isCurrent = link.layout === layout;
@@ -90,6 +94,16 @@ export default function TaskToolbar({
 						);
 					})}
 				</nav>
+				<button
+					type="button"
+					aria-pressed={ready}
+					title="Show unfinished tasks whose dependencies are complete"
+					onClick={onToggleReady}
+					className={`${QUIET_BUTTON_CLASS} aria-pressed:bg-surface-2 aria-pressed:text-accent-text aria-pressed:ring-1 aria-pressed:ring-line`}
+				>
+					<ToolbarIcon path="m3.5 8.5 3 3 6-7" />
+					Ready
+				</button>
 				{layout === "board" && (
 					<button
 						type="button"
@@ -105,7 +119,7 @@ export default function TaskToolbar({
 				)}
 			</div>
 
-			<div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 @[55rem]:w-auto">
+			<div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 @[60rem]:w-auto">
 				{isFiltered && (
 					<button
 						type="button"

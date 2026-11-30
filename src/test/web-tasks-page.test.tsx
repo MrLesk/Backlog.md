@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { withReadiness } from "../core/task-detail.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import TasksPage from "../web/components/TasksPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
@@ -90,6 +91,13 @@ const renderPage = (path: string, options: PageOptions = {}): HTMLElement => {
 	globalThis.navigator = dom.window.navigator as unknown as Navigator;
 	globalThis.localStorage = dom.window.localStorage as unknown as Storage;
 
+	const container = document.getElementById("root") as HTMLElement;
+	activeRoot = createRoot(container);
+	renderTaskRoutes(options);
+	return container;
+};
+
+const renderTaskRoutes = (options: PageOptions) => {
 	const page = (layout: TaskLayout) => (
 		<TasksPage
 			layout={layout}
@@ -111,8 +119,6 @@ const renderPage = (path: string, options: PageOptions = {}): HTMLElement => {
 			onTasksUpdated={options.onTasksUpdated ?? (() => {})}
 		/>
 	);
-	const container = document.getElementById("root") as HTMLElement;
-	activeRoot = createRoot(container);
 	act(() => {
 		activeRoot?.render(
 			<BrowserRouter>
@@ -123,7 +129,6 @@ const renderPage = (path: string, options: PageOptions = {}): HTMLElement => {
 			</BrowserRouter>,
 		);
 	});
-	return container;
 };
 
 afterEach(() => {
@@ -229,6 +234,48 @@ describe("Tasks page layouts", () => {
 		await click(layoutLink(container, "List"));
 		expect(window.location.pathname).toBe("/tasks");
 		expect(window.location.search).toBe(query);
+	});
+
+	it("filters both layouts by readiness and keeps the other filters when Ready is toggled", async () => {
+		const tasks = [
+			...TASKS,
+			createTask({ id: "task-105", priority: "medium", dependencies: ["task-103"] }),
+			createTask({ id: "task-106", priority: "medium", dependencies: ["task-104"] }),
+		];
+		const pageOptions = (records: Task[]) => ({
+			tasks: withReadiness(records, { tasks: records, archivedTasks: [], statuses: STATUSES }),
+		});
+		const options = pageOptions(tasks);
+		const list = renderPage("/tasks?priority=medium&lane=none", options);
+		const ready = button(list, "Ready");
+
+		expect(ready.getAttribute("aria-pressed")).toBe("false");
+		expect(await listedTaskIds(list)).toEqual(["task-105", "task-106", "task-102", "task-104"]);
+		await click(ready);
+		expect(ready.getAttribute("aria-pressed")).toBe("true");
+		expect(search().get("ready")).toBe("true");
+		expect(await listedTaskIds(list)).toEqual(["task-106", "task-102"]);
+
+		await click(layoutLink(list, "Board"));
+		expect(boardTaskIds(list)).toEqual(["task-106", "task-102"]);
+		const bookmark = window.location.pathname + window.location.search;
+		act(() => activeRoot?.unmount());
+		const board = renderPage(bookmark, options);
+		expect(button(board, "Ready").getAttribute("aria-pressed")).toBe("true");
+		expect(boardTaskIds(board)).toEqual(["task-106", "task-102"]);
+
+		// An update to a dependency outside the priority filter makes its waiting task ready.
+		renderTaskRoutes(pageOptions(tasks.map((task) => task.id === "task-103" ? { ...task, status: "Done" } : task)));
+		expect(boardTaskIds(board)).toEqual(["task-105", "task-106", "task-102"]);
+
+		await click(button(board, "Ready"));
+		expect(search().has("ready")).toBe(false);
+		expect(search().get("priority")).toBe("medium");
+		expect(boardTaskIds(board)).toEqual(["task-105", "task-106", "task-102", "task-104"]);
+		await click(button(board, "Ready"));
+		await click(button(board, "Clear filters"));
+		expect(window.location.search).toBe("?lane=none");
+		expect(boardTaskIds(board)).toHaveLength(tasks.length);
 	});
 
 	it("restores the layout and the filters from a URL opened afresh", async () => {

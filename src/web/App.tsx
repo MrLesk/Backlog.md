@@ -37,6 +37,7 @@ import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { collectAvailableLabels } from '../utils/label-filter';
 import { isValidTaskId } from '../utils/task-id';
+import { isTerminalStatus } from '../utils/terminal-status';
 import { useBrowserConnection } from './hooks/useBrowserConnection';
 import { getWebVersion } from './utils/version';
 import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from './utils/milestones';
@@ -404,7 +405,7 @@ function AppContent() {
         apiClient.fetchMilestones(),
         apiClient.fetchArchivedMilestones(),
       ]);
-      const searchResultsPromise = apiClient.search();
+      const searchResultsPromise = apiClient.search({ includeReadiness: true });
       void searchResultsPromise.catch(() => {});
 
       const [statusesData, configData, milestonesData, archivedMilestonesData] = await shellDataPromise;
@@ -585,7 +586,7 @@ function AppContent() {
       const [milestonesData, archivedMilestonesData, searchResults] = await Promise.all([
         withMilestones ? apiClient.fetchMilestones() : milestoneEntitiesRef.current,
         withMilestones ? apiClient.fetchArchivedMilestones() : archivedMilestonesRef.current,
-        apiClient.search(),
+        apiClient.search({ includeReadiness: true }),
       ]);
       if (loadAllDataRequestRef.current !== requestId) {
         return;
@@ -652,15 +653,27 @@ function AppContent() {
     window.dispatchEvent(new Event('drafts-updated'));
   }, [loadAllData]);
 
-	const applyReorderedTasks = useCallback((updatedTasks: Task[], requestTask: Task) => {
-		const current = tasksRef.current;
-		const currentRequest = current.find((task) => task.id === requestTask.id);
-		if (currentRequest !== requestTask) return;
-		const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
-		const next = current.map((task) => updatesById.get(task.id) ?? task);
-		tasksRef.current = next;
-		setTasks(next);
-	}, []);
+  const applyReorderedTasks = useCallback((updatedTasks: Task[], requestTask: Task) => {
+    const current = tasksRef.current;
+    if (current.find((task) => task.id === requestTask.id) !== requestTask) return;
+    const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
+    let completionChanged = false;
+    const next = current.map((task) => {
+      const update = updatesById.get(task.id);
+      if (!update) return task;
+      if (isTerminalStatus(update.status, statuses) !== isTerminalStatus(task.status, statuses)) {
+        completionChanged = true;
+        return update;
+      }
+      // Reordering a task or moving it between unfinished statuses preserves its Core verdict.
+      return 'isReady' in task ? { ...update, isReady: task.isReady } : update;
+    });
+    tasksRef.current = next;
+    setTasks(next);
+    // Completing or reopening a task can change other cards' readiness. Read their verdicts
+    // in the background even if the socket missed the change during this move.
+    if (completionChanged) void refreshTasksData(false);
+  }, [refreshTasksData, statuses]);
 
   /**
    * A detail read that could not be shown. A page that has nothing on screen yet cannot stay open,
