@@ -2457,21 +2457,29 @@ describe("ContentStore", () => {
 		expect(store.getDecisions()[0]?.title).toBe("Decision collection retry");
 	});
 
-	it("uses the same visible paths for ordinary Markdown in scans and live updates", async () => {
+	it("lists new hidden Markdown files with their exact paths in live updates", async () => {
 		store.dispose();
 		store = new ContentStore(filesystem, undefined, true);
 		const visible = " guides/doc-check.md";
 		await mkdir(join(filesystem.docsDir, ".hidden"));
 		await mkdir(join(filesystem.docsDir, " guides"));
 		await store.ensureInitialized();
-		await writeFile(join(filesystem.docsDir, ".hidden", "doc-note.md"), "# Hidden");
+		const hidden = ".hidden/.guide.MD";
+		await writeFile(join(filesystem.docsDir, hidden), "# Hidden");
 		await writeFile(join(filesystem.docsDir, visible), "# Visible");
 		await waitForContentState(
 			store,
-			(content) => content.documents.some((doc) => doc.title === "Visible"),
-			"file addition",
+			(content) =>
+				content.documents.some((doc) => doc.title === "Visible") &&
+				content.documents.some((doc) => doc.title === "Hidden"),
+			"visible and hidden Markdown file additions",
 		);
-		expect(store.getDocuments().map((doc) => doc.path)).toEqual([visible]);
+		expect(
+			store
+				.getDocuments()
+				.map((doc) => doc.path)
+				.sort(),
+		).toEqual([visible, hidden]);
 	});
 
 	it("updates documents when new files are added", async () => {

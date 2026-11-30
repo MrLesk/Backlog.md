@@ -28,7 +28,7 @@ Humans and agents can run `backlog instructions` for workflow guides and `backlo
 
 ## Documentation
 
-Use the document ID for a managed record or the exact path under the configured docs folder for an ordinary Markdown file, including a nested README. Prefix the path with `./` to select that file even when a managed document has the same ID. Change its title or body with `doc update`. Other front matter and the filename stay intact. Lifecycle commands such as archive require a managed ID.
+Use the document ID for a managed record or the exact path under the configured docs folder for an ordinary Markdown file, including files in hidden folders and nested README files. Prefix the path with `./` to select that file even when a managed document has the same ID. Change its title or body with `doc update`, or press `e` in the interactive document reader. The first edit to a file without front matter saves its displayed title in a new header. Other metadata and the filename stay intact. Lifecycle commands such as archive require a managed ID.
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.

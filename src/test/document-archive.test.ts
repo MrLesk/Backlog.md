@@ -328,34 +328,33 @@ describe("archived documents in core and storage", () => {
 		]);
 	});
 
-	it.skipIf(isWindows())(
-		"takes the same files for documents as before: no hidden ones, no missing targets",
-		async () => {
-			const listed = await createDocument("Listed", "guides");
-			const content = await readFile(docsPath(listed), "utf8");
-			const variant = (id: string) => content.replace("id: doc-1", `id: ${id}`);
-			// A link to a file is a document. These are not: hidden names, another extension, an extension
-			// in upper case, and a link whose target is missing. A README is a document.
-			await symlink(docsPath(listed), docsPath("doc-2 - Link-to-a-file.md"));
-			await writeFile(docsPath(".doc-3 - Hidden-file.md"), variant("doc-3"));
-			await mkdir(docsPath(".hidden"));
-			await writeFile(docsPath(".hidden", "doc-4 - In-a-hidden-folder.md"), variant("doc-4"));
-			await writeFile(docsPath("doc-5 - Text-file.txt"), variant("doc-5"));
-			await writeFile(docsPath("doc-6 - UPPER.MD"), variant("doc-6"));
-			await symlink(docsPath("never-created.md"), docsPath("doc-7 - Missing-target.md"));
-			await writeFile(docsPath("guides", "README.md"), variant("doc-8"));
-			const unreadable: string[] = [];
+	it.skipIf(isWindows())("lists hidden and mixed-case Markdown files and skips missing link targets", async () => {
+		const listed = await createDocument("Listed", "guides");
+		const content = await readFile(docsPath(listed), "utf8");
+		const variant = (id: string) => content.replace("id: doc-1", `id: ${id}`);
+		// A link to a file is a document when its target exists.
+		await symlink(docsPath(listed), docsPath("doc-2 - Link-to-a-file.md"));
+		await writeFile(docsPath(".doc-3 - Hidden-file.md"), variant("doc-3"));
+		await mkdir(docsPath(".hidden"));
+		await writeFile(docsPath(".hidden", "doc-4 - In-a-hidden-folder.md"), variant("doc-4"));
+		await writeFile(docsPath("doc-5 - Text-file.txt"), variant("doc-5"));
+		await writeFile(docsPath("doc-6 - UPPER.MD"), variant("doc-6"));
+		await symlink(docsPath("never-created.md"), docsPath("doc-7 - Missing-target.md"));
+		await writeFile(docsPath("guides", "README.md"), variant("doc-8"));
+		const unreadable: string[] = [];
 
-			const documents = await core.filesystem.listDocuments(unreadable);
+		const documents = await core.filesystem.listDocuments(unreadable);
 
-			expect(documents.map((document) => document.path).sort()).toEqual([
-				"doc-2 - Link-to-a-file.md",
-				"guides/README.md",
-				listed,
-			]);
-			expect(unreadable).toEqual([]);
-		},
-	);
+		expect(documents.map((document) => document.path).sort()).toEqual([
+			".doc-3 - Hidden-file.md",
+			".hidden/doc-4 - In-a-hidden-folder.md",
+			"doc-2 - Link-to-a-file.md",
+			"doc-6 - UPPER.MD",
+			"guides/README.md",
+			listed,
+		]);
+		expect(unreadable).toEqual([]);
+	});
 
 	it.skipIf(isWindows())("reports a subfolder it cannot read and still lists the other documents", async () => {
 		await createDocument("Readable");

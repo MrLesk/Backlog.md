@@ -83,6 +83,7 @@ import type { TaskEditArgs } from "./types/task-edit-args.ts";
 import { formatAcceptanceCriteriaSummarySuffix } from "./ui/acceptance-criteria-progress.ts";
 import { genericSelectList } from "./ui/components/generic-list.ts";
 import { createLoadingScreen } from "./ui/loading.ts";
+import { viewMarkdownDocument } from "./ui/markdown-document.ts";
 import { viewTaskEnhanced } from "./ui/task-viewer-with-search.ts";
 import { scrollableViewer } from "./ui/tui.ts";
 import { type AgentSelectionValue, processAgentSelection } from "./utils/agent-selection.ts";
@@ -4959,6 +4960,22 @@ addHelpSchema(docCmd.command("delete <docId>"), {
 	.description("permanently delete an archived document, releasing its ID")
 	.action((docId: string) => changeContentRecord("document", "delete", docId));
 
+async function showDocument(core: Core, selector: string, plain: boolean): Promise<boolean> {
+	const document = await core.getDocument(selector);
+	if (!document) return false;
+	if (document.kind === "file" && !plain) {
+		await viewMarkdownDocument(document, (changes) =>
+			core.updateDocumentFromInput({ id: document.path, selectorKind: "file", ...changes }),
+		);
+		return true;
+	}
+	const content = await core.getDocumentViewText(document);
+	if (content === null) return false;
+	if (plain) console.log(content);
+	else await scrollableViewer(content);
+	return true;
+}
+
 const docListCommand = addHelpSchema(docCmd.command("list"), {
 	reads: "Documents under the configured docs directory",
 	required: [],
@@ -4994,12 +5011,7 @@ addListWindowOptions(docListCommand)
 		const selected = await genericSelectList("Select a document", docs, {
 			itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
 		});
-		if (selected) {
-			const content = await core.getDocumentViewText(documentSelector(selected));
-			if (content !== null) {
-				await scrollableViewer(content);
-			}
-		}
+		if (selected) await showDocument(core, documentSelector(selected), false);
 	});
 
 const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
@@ -5086,25 +5098,13 @@ addHelpSchema(docCmd.command("view <docId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			const content = await core.getDocumentViewText(docId);
-			if (content === null) {
+			if (!(await showDocument(core, docId, isPlainRequested(options) || shouldAutoPlain))) {
 				console.error(`Document ${docId} not found.`);
 				process.exitCode = 1;
-				return;
 			}
-			const usePlainOutput = isPlainRequested(options) || shouldAutoPlain;
-			if (usePlainOutput) {
-				console.log(content);
-				return;
-			}
-			await scrollableViewer(content);
 		} catch (error) {
 			process.exitCode = 1;
-			if (isAmbiguousIdError(error)) {
-				console.error(error.message);
-				return;
-			}
-			console.error(`Document ${docId} not found.`);
+			console.error(error instanceof Error ? error.message : String(error));
 		}
 	});
 

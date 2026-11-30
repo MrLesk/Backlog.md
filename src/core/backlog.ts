@@ -1705,8 +1705,8 @@ export class Core {
 	 * is stored and, for an archived document, {@link ARCHIVED_DOCUMENT_NOTICE} on a line above it.
 	 * Null when no document claims the ID or its file cannot be read.
 	 */
-	async getDocumentViewText(documentId: string): Promise<string | null> {
-		const document = await this.getDocument(documentId);
+	async getDocumentViewText(selector: string | Document): Promise<string | null> {
+		const document = typeof selector === "string" ? await this.getDocument(selector) : selector;
 		if (!document) return null;
 
 		let content: string;

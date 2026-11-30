@@ -5,7 +5,7 @@ import type { FileSystem } from "../file-system/operations.ts";
 import { parseDecision, parseDocument, parseTask } from "../markdown/parser.ts";
 import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "../types/index.ts";
 import { watchConfigFile } from "../utils/config-watcher.ts";
-import { documentIdKey, documentIdsEqual, documentStoreKey } from "../utils/document-id.ts";
+import { documentIdKey, documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
 import { normalizeDocumentRelativePath } from "../utils/document-path.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { matchesProjectFilter } from "../utils/project-config.ts";
@@ -93,7 +93,7 @@ const CONTENT_RETRY_DELAY_MS = 75;
  * or null when the name carries no addressable document identity.
  */
 function documentFilenameId(filename: string): string | null {
-	const [candidate] = basename(filename, ".md").split(" - ");
+	const [candidate] = basename(filename).replace(/\.md$/i, "").split(" - ");
 	if (!candidate?.startsWith("doc-") || !documentIdKey(candidate)) return null;
 	return candidate;
 }
@@ -1280,7 +1280,7 @@ export class ContentStore {
 		return this.createDirectoryWatcher(docsDir, epoch, async (eventType, absolutePath, relativePath) => {
 			if (!this.isRootWatcherCurrent(epoch)) return;
 			const base = basename(absolutePath);
-			if (!base.endsWith(".md")) {
+			if (!isDocumentFileSelector(base)) {
 				if (relativePath === null) await this.refreshDocumentsFromDisk(undefined, epoch);
 				return;
 			}
@@ -1306,7 +1306,7 @@ export class ContentStore {
 					findIdentity: () =>
 						this.findIdentityCandidate(
 							docsDir,
-							"**/*.md",
+							"**/*.[mM][dD]",
 							(path) => {
 								const candidateId = documentFilenameId(path);
 								return candidateId ? documentIdsEqual(candidateId, id) : false;
@@ -1319,6 +1319,7 @@ export class ContentStore {
 								if (!documentIdsEqual(document.id, id)) throw new Error("Document identity mismatch");
 								return document;
 							},
+							{ dot: true },
 						),
 					current: () => this.findWatchedDocumentByPath(eventPath),
 					hasChanged: (previous, next) => this.hasDocumentChanged(previous, next),
@@ -1562,12 +1563,15 @@ export class ContentStore {
 		pattern: string,
 		matchesIdentity: (relativePath: string) => boolean,
 		readCandidate: (absolutePath: string, relativePath: string) => Promise<T>,
+		options: { dot?: boolean } = {},
 	): Promise<IdentityLookup<T>> {
 		let relativePaths: string[];
 		try {
 			const root = await stat(rootDir);
 			if (!root.isDirectory()) return { state: "incomplete" };
-			relativePaths = await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: rootDir, followSymlinks: true }));
+			relativePaths = await Array.fromAsync(
+				new Bun.Glob(pattern).scan({ cwd: rootDir, followSymlinks: true, ...options }),
+			);
 			await stat(rootDir);
 		} catch {
 			return { state: "incomplete" };
