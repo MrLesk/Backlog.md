@@ -1350,6 +1350,32 @@ describe("task detail routes", () => {
 		expect(window.location.search).toBe("?lane=none&type=Bug");
 	});
 
+	it("returns focus to Needs feedback when a live answer removes the row that opened the task", async () => {
+		const task = tasks[0];
+		const savedResult = searchResults[0];
+		if (!task || !savedResult) throw new Error("Missing test task");
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		task.questions = [question];
+		try {
+			const container = await renderApp("/tasks?needsFeedback=true");
+			const opener = Array.from(container.querySelectorAll("a")).find(link => link.textContent === task.title);
+			if (!opener) throw new Error("Missing feedback task link");
+			const page = opener.closest("main");
+			opener.focus();
+			await click(opener, [expectFetch("opened task", "/api/task/BACK-101")]);
+			expect(document.activeElement?.id).toBe("q1");
+			searchResults[0] = { type: "task", task: { ...task, questions: [{ ...question, answer: { body: "Today", createdDate: "2026-03-02" } }] }, score: 1 };
+			await runOperation("refreshed feedback", [expectFetch("search", "/api/search")], () => getAppDataWebSocket().deliver("tasks-updated"));
+			expect(opener.isConnected).toBe(false);
+			await travel("back");
+			expect(window.location.search).toBe("?needsFeedback=true");
+			expect(document.activeElement).toBe(page);
+		} finally {
+			delete task.questions;
+			searchResults[0] = savedResult;
+		}
+	});
+
 	it("keeps the filtered list mounted through panel Back, Forward, and Escape", async () => {
 		const container = await renderApp("/tasks?status=To%20Do");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "task list");

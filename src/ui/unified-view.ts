@@ -44,6 +44,7 @@ export interface UnifiedViewOptions {
 		parentTaskId?: string;
 		limit?: number;
 		ready?: boolean;
+		needsFeedback?: boolean;
 	};
 	preloadedKanbanData?: {
 		tasks: Task[];
@@ -122,6 +123,7 @@ export function createUnifiedTaskUpdateCallbacks(
 }
 
 export interface UnifiedViewFilters {
+	needsFeedback?: boolean;
 	searchQuery: string;
 	statusFilter: string[];
 	excludeStatus: string[];
@@ -138,6 +140,7 @@ type UnifiedViewFilterUpdate = Omit<UnifiedViewFilters, "excludeStatus" | "typeF
 	Partial<Pick<UnifiedViewFilters, "excludeStatus" | "typeFilter" | "projectFilter">>;
 
 export interface KanbanSharedFilters {
+	needsFeedback?: boolean;
 	searchQuery: string;
 	excludeStatus: string[];
 	typeFilter?: string[];
@@ -152,6 +155,7 @@ export interface KanbanSharedFilters {
 export function createKanbanSharedFilters(filters: UnifiedViewFilters): KanbanSharedFilters {
 	return {
 		searchQuery: filters.searchQuery,
+		needsFeedback: filters.needsFeedback,
 		excludeStatus: [...filters.excludeStatus],
 		typeFilter: [...filters.typeFilter],
 		projectFilter: [...filters.projectFilter],
@@ -167,6 +171,7 @@ export function createUnifiedViewFilters(filter: UnifiedViewOptions["filter"] | 
 	const status = filter?.status;
 	return {
 		searchQuery: filter?.searchQuery || "",
+		needsFeedback: filter?.needsFeedback,
 		statusFilter: Array.isArray(status) ? [...status] : status ? [status] : [],
 		excludeStatus: [...(filter?.excludeStatus || [])],
 		typeFilter: [...(filter?.type || [])],
@@ -186,6 +191,7 @@ export function mergeUnifiedViewFilters(
 	return {
 		...current,
 		searchQuery: update.searchQuery,
+		needsFeedback: update.needsFeedback ?? current.needsFeedback,
 		statusFilter: update.statusFilter,
 		excludeStatus: [...(update.excludeStatus ?? current.excludeStatus)],
 		typeFilter: [...(update.typeFilter ?? current.typeFilter)],
@@ -418,6 +424,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 					labelMatch: currentFilters.labelMatch,
 					milestoneFilter: currentFilters.milestoneFilter,
 					readyFilter: options.filter?.ready,
+					needsFeedbackFilter: currentFilters.needsFeedback,
 					readinessTasks: loadedReadinessTasks,
 					limit: currentFilters.limit,
 					sort: options.filter?.sort,
@@ -479,6 +486,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 					onFilterChange: (filters) => {
 						currentFilters = mergeUnifiedViewFilters(currentFilters, {
 							searchQuery: filters.searchQuery,
+							needsFeedback: filters.needsFeedback,
 							statusFilter: currentFilters.statusFilter,
 							excludeStatus: filters.excludeStatus,
 							typeFilter: [...filters.typeFilter],

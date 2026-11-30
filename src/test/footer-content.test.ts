@@ -25,14 +25,14 @@ describe("TUI footer filter hint", () => {
 	// because L navigates columns there. Both views list the letters in filter-header order:
 	// status, type, project, priority, milestone, labels.
 	it("maps to the filter keys each view actually binds", () => {
-		expect(boundKeys(getBoardFooterContent())).toEqual(["t", "p", "i", "f"]);
+		expect(boundKeys(getBoardFooterContent())).toEqual(["t", "p", "i", "f", "u"]);
 		expect(boundKeys(getTaskListFooterContent())).toEqual(["s", "t", "p", "i", "l"]);
 	});
 
 	// The project filter key is only bound when `projects:` is configured, so the footer must
 	// advertise it only then -- the board and task list bind "v"/"V" behind the same check.
 	it("advertises the project filter key only when projects are configured", () => {
-		expect(boundKeys(getBoardFooterContent({ hasProjects: true }))).toEqual(["t", "v", "p", "i", "f"]);
+		expect(boundKeys(getBoardFooterContent({ hasProjects: true }))).toEqual(["t", "v", "p", "i", "f", "u"]);
 		expect(boundKeys(getTaskListFooterContent({ hasProjects: true }))).toEqual(["s", "t", "v", "p", "i", "l"]);
 	});
 

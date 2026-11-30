@@ -1115,6 +1115,9 @@ export class BrowserProject {
 			updateInput.implementationNotes = updates.implementationNotes;
 		}
 
+		if ("askQuestion" in updates) updateInput.askQuestion = updates.askQuestion;
+		if ("answerQuestion" in updates) updateInput.answerQuestion = updates.answerQuestion;
+
 		if ("commentsAppend" in updates && Array.isArray(updates.commentsAppend)) {
 			const author =
 				typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
