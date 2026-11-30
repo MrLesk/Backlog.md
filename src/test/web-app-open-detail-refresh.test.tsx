@@ -1,11 +1,19 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { JSDOM } from "jsdom";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Core } from "../core/backlog.ts";
+import { BacklogServer } from "../server/index.ts";
 import { type TaskDetail, toTaskDetail } from "../core/task-detail.ts";
 import type { BacklogConfig, SearchResult, Task } from "../types/index.ts";
 import App from "../web/App.tsx";
+import WorkspacePage from "../web/components/WorkspacePage";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { apiClient } from "../web/lib/api.ts";
+import { setNativeInputValue } from "./react-dom-input.ts";
+import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
 const statuses = ["To Do", "In Progress", "Done"];
 
@@ -173,6 +181,144 @@ afterEach(() => {
 	while (restore.length > 0) restore.pop()?.();
 	activeDom?.window.close();
 	activeDom = null;
+});
+
+describe("tasks opened from the workspace Overview", () => {
+	let directory: string;
+	let projects: { id: string; path: string }[];
+	let cores: Core[];
+	let server: BacklogServer;
+	let origin: string;
+	let detailReads: string[];
+	let writes: string[];
+
+	beforeEach(async () => {
+		directory = await createTestDirOutsideRepository("overview-task-panel");
+		projects = ["First", "Second"].map((id) => ({ id, path: join(directory, id) }));
+		cores = projects.map(({ path }) => new Core(path));
+		server = new BacklogServer(projects);
+		for (const [index, project] of projects.entries()) {
+			await mkdir(project.path);
+			await initializeFilesystemTestProject(cores[index]!, project.id);
+			await cores[index]!.createTaskFromInput({ title: project.id + " title" });
+		}
+		await server.start(0, false);
+		origin = "http://127.0.0.1:" + server.getPort();
+		detailReads = [];
+		writes = [];
+		const transport = globalThis.fetch;
+		assignGlobals({ fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), origin);
+			if (url.pathname.endsWith("/task/TASK-1")) detailReads.push(url.pathname);
+			if (init?.method && init.method !== "GET") writes.push(init.method + " " + url.pathname);
+			return transport(url, init);
+		} });
+	});
+
+	afterEach(async () => {
+		await act(async () => activeRoot?.unmount());
+		activeRoot = null;
+		await server.stop();
+		for (const core of cores) {
+			core.disposeSearchService();
+			core.disposeContentStore();
+		}
+		await safeCleanup(directory);
+	});
+
+	async function openOverview(address: string) {
+		const { container } = setupDom(address);
+		activeRoot = createRoot(container);
+		await act(async () => {
+			activeRoot?.render(<StrictMode><WorkspaceProvider projects={projects}><WorkspacePage /></WorkspaceProvider></StrictMode>);
+		});
+		return container;
+	}
+	const click = async (element: HTMLElement) => act(async () => element.click());
+	const taskOf = (view: HTMLElement) => view.querySelector<HTMLElement>('article[aria-label^="TASK-1:"]');
+	const action = (view: HTMLElement, label: string) => Array.from(taskOf(view)?.querySelectorAll("button") ?? [])
+		.find((button) => button.textContent?.trim() === label)!;
+
+	it("edits only the selected project's TASK-1 after sharing and expanding an Overview panel", async () => {
+		let view = await openOverview(origin + "/");
+		const overviewLink = () => view.querySelector<HTMLAnchorElement>('article[aria-label="Second"] a[href*="TASK-1"]');
+		await waitFor("the second project's Overview task", () => !!overviewLink());
+		expect(detailReads).toEqual([]);
+		expect(writes).toEqual([]);
+		const fullPagePath = "/projects/Second/board/TASK-1/second-title";
+		expect(overviewLink()?.getAttribute("href")).toBe(fullPagePath);
+		await click(overviewLink()!);
+		const task = () => taskOf(view);
+		await waitFor("Second's task detail", () => task()?.getAttribute("aria-label") === "TASK-1: Second title");
+		const openSecond = "POST /projects/Second/api/open";
+		expect(writes).toEqual([openSecond]);
+		const shared = new URL(window.location.href);
+		expect(shared.pathname).toBe("/");
+		expect(shared.searchParams.get("project")).toBe("Second");
+		expect(shared.searchParams.get("task")).toBe("TASK-1");
+
+		// A separate browser window opens only the copied address. It has no saved router state.
+		await act(async () => activeRoot?.unmount());
+		activeRoot = null;
+		activeDom?.window.close();
+		view = await openOverview(shared.href);
+		await waitFor("the shared project's task", () => task()?.getAttribute("aria-label") === "TASK-1: Second title");
+		await click(action(view, "Edit"));
+		const titleField = () => task()?.querySelector<HTMLInputElement>('input[aria-label="Title"]');
+		await act(async () => setNativeInputValue(titleField()!, "Updated in Second"));
+		await click(action(view, "Expand"));
+		expect(window.location.pathname).toBe(fullPagePath);
+		expect(titleField()?.value).toBe("Updated in Second");
+		await click(action(view, "Save"));
+		await waitFor("Second's saved task", () => !!task()?.querySelector("h2") && !titleField());
+		await click(task()!.querySelector<HTMLButtonElement>('[aria-label="Close task"]')!);
+		await waitFor("Close returning to the Overview", () => !task() && !!overviewLink());
+		expect(window.location.pathname + window.location.search).toBe("/");
+		expect(new Set(detailReads)).toEqual(new Set(["/projects/Second/api/task/TASK-1"]));
+		expect(writes).toEqual([openSecond, openSecond, "PUT /projects/Second/api/tasks/TASK-1"]);
+		expect(await Promise.all(cores.map(async (core) => (await core.filesystem.loadTask("TASK-1"))?.title)))
+			.toEqual(["First title", "Updated in Second"]);
+	});
+
+	it("keeps the other project's editor when an earlier archive response arrives", async () => {
+		const archived = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const transport = globalThis.fetch;
+		assignGlobals({ fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+			const response = await transport(input, init);
+			if (!String(input).endsWith("/projects/First/api/tasks/TASK-1/archive")) return response;
+			expect(response.ok).toBe(true);
+			const held = new Response(await response.text(), { headers: response.headers });
+			archived.resolve();
+			await release.promise;
+			return held;
+		} });
+		const view = await openOverview(origin + "/");
+		const row = (project: string) => view.querySelector<HTMLAnchorElement>(`article[aria-label="${project}"] a[href*="TASK-1"]`);
+		await waitFor("both Overview tasks", () => !!row("First") && !!row("Second"));
+		await click(row("First")!);
+		await waitFor("First's task", () => taskOf(view)?.getAttribute("aria-label") === "TASK-1: First title");
+		window.confirm = () => true;
+		await click(taskOf(view)!.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!);
+		await click(action(view, "Archive"));
+		try {
+			await act(async () => { await archived.promise; });
+			await act(async () => window.history.back());
+			await waitFor("Back returning to Overview", () => !taskOf(view));
+			await click(row("Second")!);
+			await waitFor("Second's task", () => taskOf(view)?.getAttribute("aria-label") === "TASK-1: Second title");
+			await click(action(view, "Edit"));
+			const title = () => taskOf(view)?.querySelector<HTMLInputElement>('input[aria-label="Title"]');
+			await act(async () => setNativeInputValue(title()!, "Unsaved work in Second"));
+
+			await act(async () => release.resolve());
+			await settle(2);
+			expect(new URLSearchParams(window.location.search).get("project")).toBe("Second");
+			expect(title()?.value).toBe("Unsaved work in Second");
+		} finally {
+			release.resolve();
+		}
+	});
 });
 
 /**

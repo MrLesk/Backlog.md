@@ -1,11 +1,11 @@
 import type { Task } from "../../types";
 import { APP_PAGES } from "../lib/app-pages";
-import { taskLinkTarget } from "../lib/task-links";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS } from "../lib/task-view";
 import { projectPageBase } from "../lib/workspace";
 import type { ProjectOverview, WorkspaceProjectView } from "../lib/workspace-overview";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
+import TaskLink from "./TaskLink";
 import StatusMark from "./StatusMark";
 import { ProjectMark } from "./WorkspaceNavigation";
 
@@ -24,10 +24,11 @@ function TaskColumn({
 		<div className="overview-task-column min-w-0 py-2.5">
 			<h3 className="section-caption px-3.5 pb-1.5">{heading}</h3>
 			{tasks.map((task) => (
-				<a
+				<TaskLink
+					task={task}
+					overviewProject={project.id}
 					key={task.id}
 					className="overview-task focus-ring"
-					href={projectPageBase(project.id) + taskLinkTarget(task, { pathname: "/", search: "" }).href}
 				>
 					<StatusMark status={task.status} statuses={workflow} />
 					<span className="truncate font-mono text-xs font-medium text-ink-3">{task.id}</span>
@@ -42,7 +43,7 @@ function TaskColumn({
 							</span>
 						)}
 					</span>
-				</a>
+				</TaskLink>
 			))}
 			{!tasks.length && <p className="px-3.5 py-1.5 text-ink-3">None</p>}
 		</div>
