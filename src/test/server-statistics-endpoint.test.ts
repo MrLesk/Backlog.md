@@ -7,7 +7,7 @@ import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
-import { archiveTaskFile, createUniqueTestDir, safeCleanup } from "./test-utils.ts";
+import { archiveTaskFile, createUniqueTestDir, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let testDir: string;
 let filesystem: FileSystem;
@@ -133,7 +133,7 @@ describe("BacklogServer statistics endpoint", () => {
 
 	it("reuses branch state while reconciling cached working-copy tasks across statistics requests", async () => {
 		if (!server) throw new Error("Server not started");
-		const core = (server as unknown as { core: Core }).core;
+		const core = standaloneProjectOf(server).core;
 		const originalListTasks = core.filesystem.listTasks.bind(core.filesystem);
 		const originalListArchivedTasks = core.filesystem.listArchivedTasks.bind(core.filesystem);
 		const originalStatisticsLoader = core.loadAllTasksForStatistics;
@@ -208,7 +208,7 @@ describe("BacklogServer statistics endpoint", () => {
 	it("uses fresh priorities without rebuilding the task corpus", async () => {
 		if (!server) throw new Error("Server not started");
 		await requestStatistics();
-		const serverInternals = server as unknown as {
+		const serverInternals = standaloneProjectOf(server) as unknown as {
 			core: Core;
 			getContentStoreInstance: () => Promise<ContentStore>;
 		};
@@ -252,7 +252,7 @@ describe("BacklogServer statistics endpoint", () => {
 		await rootB.saveDraft(createTask({ id: "DRAFT-10", title: "Root B draft", status: "Draft" }));
 		await rootB.saveDraft(createTask({ id: "DRAFT-11", title: "Root B draft too", status: "Draft" }));
 
-		const core = (server as unknown as { core: Core }).core;
+		const core = standaloneProjectOf(server).core;
 		await Bun.write(join(testDir, "backlog.config.yml"), rootConfig("Root B", "root-b"));
 		core.filesystem.invalidateConfigCache();
 		expect(core.filesystem.backlogDirName).toBe("root-b");
@@ -289,7 +289,7 @@ describe("BacklogServer statistics endpoint", () => {
 	it("keeps task and config generations coherent during a same-root config change", async () => {
 		if (!server) throw new Error("Server not started");
 		await requestStatistics();
-		const serverInternals = server as unknown as {
+		const serverInternals = standaloneProjectOf(server) as unknown as {
 			core: Core;
 			getContentStoreInstance: () => Promise<ContentStore>;
 		};

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-29T22:15:00Z'
+updated_date: '2026-11-30T00:54:00Z'
 labels:
   - web
   - core
@@ -21,6 +21,48 @@ references:
 modified_files:
   - src/web/lib/api.ts
   - src/web/components/DraftsList.tsx
+  - src/test/server-workspace.test.ts
+  - src/server/project.ts
+  - src/server/index.ts
+  - src/web/lib/workspace.ts
+  - src/web/contexts/BrowserAccessContext.tsx
+  - src/web/hooks/useBrowserConnection.ts
+  - src/utils/browser-loading-state.ts
+  - src/web/components/Board.tsx
+  - src/web/components/CleanupModal.tsx
+  - src/web/components/DecisionDetail.tsx
+  - src/web/components/DocumentationDetail.tsx
+  - src/web/components/DuplicateIdRepairModal.tsx
+  - src/web/components/InitializationScreen.tsx
+  - src/web/components/MilestonesPage.tsx
+  - src/web/components/RecordArchive.tsx
+  - src/web/components/Settings.tsx
+  - src/web/components/SideNavigation.tsx
+  - src/web/components/Statistics.tsx
+  - src/web/components/TaskDetails.tsx
+  - src/test/server-init.test.ts
+  - src/test/server-task-detail-dependency-graph.test.ts
+  - src/test/server-due-date-endpoint.test.ts
+  - src/test/server-task-project-endpoint.test.ts
+  - src/test/readiness-surface-agreement.test.ts
+  - src/test/malformed-checklist-marks.test.ts
+  - src/test/server-documents-endpoint.test.ts
+  - src/test/server-statistics-endpoint.test.ts
+  - src/test/server-tasks-spa-fallback.test.ts
+  - src/test/server-loading-progress.test.ts
+  - src/test/server-reorder-publication.test.ts
+  - src/test/server-hostname.test.ts
+  - src/test/server-search-endpoint.test.ts
+  - src/test/server-duplicate-repair.test.ts
+  - src/test/test-utils.ts
+  - README.md
+  - src/cli.ts
+  - src/test/cli-browser-port.test.ts
+  - src/test/mermaid-markdown.test.tsx
+  - src/test/web-in-place-refresh.test.tsx
+  - src/web/App.tsx
+  - src/web/components/MermaidMarkdown.tsx
+  - src/web/main.tsx
 parent_task_id: BACK-834
 priority: medium
 type: feature

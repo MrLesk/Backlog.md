@@ -5,7 +5,7 @@ import { Core } from "../core/backlog.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup, sleep, withTimeout } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, sleep, standaloneProjectOf, withTimeout } from "./test-utils.ts";
 
 let testDir: string;
 let server: BacklogServer | null = null;
@@ -101,7 +101,7 @@ describe("reorder WebSocket publication", () => {
 	});
 
 	it("returns 409 and writes nothing when the reorder target is ambiguous", async () => {
-		const serverCore = (server as unknown as { core: Core }).core;
+		const serverCore = standaloneProjectOf(server).core;
 		const firstPath = join(serverCore.filesystem.tasksDir, "task-1 - Task-TASK-1.md");
 		const duplicatePath = join(serverCore.filesystem.tasksDir, "task-01 - Duplicate.md");
 		await Bun.write(duplicatePath, serializeTask({ ...task("TASK-01"), title: "Duplicate" }));

@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { Core } from "../core/backlog.ts";
+import { BacklogServer } from "../server/index.ts";
+import {
+	createTestDirOutsideRepository,
+	initializeFilesystemTestProject,
+	safeCleanup,
+	withTimeout,
+} from "./test-utils.ts";
+
+async function createProject(root: string, id: string, name: string) {
+	const path = join(root, id);
+	await mkdir(path);
+	const core = new Core(path);
+	await initializeFilesystemTestProject(core, name);
+	const { filePath } = await core.createTaskFromInput({ title: name, status: "To Do" });
+	if (!filePath) throw new Error("Expected a stored task");
+	await Bun.write(join(core.filesystem.backlogDir, "assets", "note.txt"), name);
+	return { entry: { id, name, path }, core, filePath };
+}
+
+type Project = Awaited<ReturnType<typeof createProject>>;
+type Message = { projectId: string; event: string | { type: string } };
+
+describe("workspace browser server", () => {
+	let root: string;
+	let app: Project;
+	let lib: Project;
+	let server: BacklogServer | undefined;
+	let origin: string;
+	const sockets: WebSocket[] = [];
+
+	beforeEach(async () => {
+		root = await createTestDirOutsideRepository("backlog-server-workspace");
+		[app, lib] = await Promise.all([createProject(root, "app", "App"), createProject(root, "lib", "Library")]);
+		server = new BacklogServer([
+			app.entry,
+			lib.entry,
+			{ id: "removed", path: join(root, "removed"), error: "Project directory is missing" },
+		]);
+		await server.start(0, false);
+		origin = `http://127.0.0.1:${server.getPort()}`;
+	});
+
+	afterEach(async () => {
+		for (const socket of sockets.splice(0)) socket.close();
+		await server?.stop();
+		server = undefined;
+		for (const project of [app, lib]) {
+			project?.core.disposeSearchService();
+			project?.core.disposeContentStore();
+		}
+		await safeCleanup(root);
+	});
+
+	function put(path: string, changes: object, headers?: Record<string, string>) {
+		return fetch(origin + path, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json", ...headers },
+			body: JSON.stringify(changes),
+		});
+	}
+
+	function openSocket(path: string) {
+		const socket = new WebSocket(origin.replace("http:", "ws:") + path);
+		sockets.push(socket);
+		return socket;
+	}
+
+	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {
+		const descriptor = await (await fetch(`${origin}/api/workspace`)).json();
+		expect(descriptor.mode).toBe("workspace");
+		expect(descriptor.projects.map((entry: { id: string }) => entry.id)).toEqual(["app", "lib", "removed"]);
+		expect(descriptor.projects[2].error).toContain("missing");
+
+		for (const address of ["/projects/lib", "/projects/lib/"]) {
+			const page = await fetch(origin + address);
+			expect(page.status).toBe(200);
+			expect(page.headers.get("content-type")).toContain("text/html");
+		}
+
+		for (const project of [app, lib]) {
+			const base = `${origin}/projects/${project.entry.id}`;
+			const detail = await (await fetch(`${base}/api/task/TASK-1`)).json();
+			expect(detail.title).toBe(project.entry.name);
+			expect(await (await fetch(`${base}/assets/note.txt`)).text()).toBe(project.entry.name);
+		}
+
+		const originalAppTask = await Bun.file(app.filePath).text();
+		const originalAppConfig = await Bun.file(app.core.filesystem.configFilePath).text();
+		expect((await put("/projects/lib/api/tasks/TASK-1", { status: "Done" })).status).toBe(200);
+		expect((await put("/projects/lib/api/config", { projectName: "Renamed library" })).status).toBe(200);
+		expect((await lib.core.filesystem.loadTask("TASK-1"))?.status).toBe("Done");
+		lib.core.filesystem.invalidateConfigCache();
+		expect((await lib.core.filesystem.loadConfig())?.projectName).toBe("Renamed library");
+		expect(await Bun.file(app.filePath).text()).toBe(originalAppTask);
+		expect(await Bun.file(app.core.filesystem.configFilePath).text()).toBe(originalAppConfig);
+	});
+
+	it("rejects missing, unknown or unavailable projects and keeps request validation on project routes", async () => {
+		const before = await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()));
+		for (const prefix of ["", "/projects/unknown", "/projects/removed"]) {
+			const rejected = await put(`${prefix}/api/tasks/TASK-1`, { status: "Done" });
+			expect(rejected.ok).toBe(false);
+			expect((await rejected.json()).error).toMatch(/project/i);
+			const socket = openSocket(prefix ? `${prefix}/ws` : "/");
+			const opened = await withTimeout(
+				new Promise<boolean>((resolve) => {
+					socket.onopen = () => resolve(true);
+					socket.onerror = () => resolve(false);
+				}),
+				"project selection during the WebSocket handshake",
+				3000,
+			);
+			expect(opened).toBe(false);
+		}
+		expect(
+			(await put("/projects/app/api/tasks/TASK-1", { status: "Done" }, { Origin: "https://other.example" })).status,
+		).toBe(403);
+		expect(await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()))).toEqual(before);
+	});
+
+	it("delivers an external task edit only to the project whose file changed", async () => {
+		function listen(id: string) {
+			const socket = openSocket(`/projects/${id}/ws`);
+			const messages: Message[] = [];
+			const loaded = Promise.withResolvers<void>();
+			const updated = Promise.withResolvers<void>();
+			socket.onmessage = (message) => {
+				const data: Message = JSON.parse(String(message.data));
+				messages.push(data);
+				if (typeof data.event === "object" && data.event.type === "loaded") loaded.resolve();
+				if (data.event === "tasks-updated") updated.resolve();
+			};
+			return { messages, loaded: loaded.promise, updated: updated.promise };
+		}
+
+		const appTab = listen("app");
+		const libTab = listen("lib");
+		await withTimeout(Promise.all([appTab.loaded, libTab.loaded]), "project watchers to finish loading", 3000);
+		await lib.core.updateTaskFromInput("TASK-1", { status: "Done" });
+		await withTimeout(libTab.updated, "external task edit notification", 3000);
+		const tasks = await (await fetch(`${origin}/projects/lib/api/tasks`)).json();
+		expect(tasks[0].status).toBe("Done");
+		expect(libTab.messages.every(({ projectId }) => projectId === "lib")).toBe(true);
+		expect(appTab.messages.every(({ projectId }) => projectId === "app")).toBe(true);
+		expect(appTab.messages.some(({ event }) => event === "tasks-updated")).toBe(false);
+	});
+});

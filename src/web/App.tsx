@@ -32,7 +32,8 @@ import {
 	type TaskSearchResult,
 } from '../types';
 import { formatDependencyCleanupMessage } from '../utils/dependency-graph';
-import { ApiError, apiClient, readMovedFailureState } from './lib/api';
+import { ApiError, readMovedFailureState } from './lib/api';
+import { projectIdFromPath, projectPageBase } from './lib/workspace';
 import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { collectAvailableLabels } from '../utils/label-filter';
@@ -200,7 +201,7 @@ type TaskViewState =
     };
 
 function AppContent() {
-  const { canWrite, sections } = useBrowserAccess();
+  const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
     || (sections.docs && '/documentation')
     || (sections.decisions && '/decisions')
@@ -734,6 +735,7 @@ function AppContent() {
 
   const { isOnline, retry } = useBrowserConnection({
     enabled: canWrite,
+    projectId,
     onMessage(data) {
       const loadingState = parseBrowserLoadingState(data);
       if (loadingState?.type === 'loading') {
@@ -1048,11 +1050,12 @@ function AppContent() {
 }
 
 function App() {
+  const projectId = browserSnapshot ? undefined : projectIdFromPath(window.location.pathname);
   const Router = browserSnapshot ? HashRouter : BrowserRouter;
   return (
-    <BrowserAccessProvider snapshot={browserSnapshot}>
+    <BrowserAccessProvider key={projectId} snapshot={browserSnapshot} projectId={projectId}>
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
-      <Router useTransitions={false}>
+      <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
           <AppContent />
         </AddressBarLocationProvider>

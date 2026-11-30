@@ -22,6 +22,7 @@ import { formatValidPriorityValues, resolvePriorityValue } from "../../utils/pri
 import { resolveConfiguredStatuses } from "../../utils/status-filter.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
+import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
 
@@ -93,6 +94,7 @@ export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "p
 export interface InitializationStatus {
 	initialized: boolean;
 	projectPath: string;
+	branch?: string | null;
 	backlogDirectory?: string | null;
 	backlogDirectorySource?: "backlog" | ".backlog" | "custom" | null;
 	configLocation?: "folder" | "root" | null;
@@ -214,6 +216,7 @@ function publishedSearchFilters(
 
 // Request configuration interface
 interface RequestConfig {
+	projectId?: string;
 	retries?: number;
 	timeout?: number;
 	Headers?: Record<string, string>;
@@ -227,6 +230,7 @@ const DEFAULT_CONFIG: RequestConfig = {
 
 export class ApiClient {
 	private readonly config: RequestConfig;
+	private readonly projectBase: string;
 	private readonly snapshotSearch?: SearchIndex;
 
 	constructor(
@@ -234,6 +238,7 @@ export class ApiClient {
 		private readonly snapshot?: BrowserSnapshot,
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
+		this.projectBase = config.projectId ? projectPageBase(config.projectId) : "";
 		if (snapshot) {
 			this.snapshotSearch = new SearchIndex({
 				tasks: snapshot.tasks ?? [],
@@ -245,7 +250,7 @@ export class ApiClient {
 
 	private async fetchLive(url: string, options?: RequestInit): Promise<Response> {
 		if (this.snapshot) throw new ApiError("This operation is unavailable in a static export.", 405);
-		return fetch(url, options);
+		return fetch(this.projectBase + url, options);
 	}
 
 	// Enhanced fetch with retry logic and better error handling

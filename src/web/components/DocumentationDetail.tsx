@@ -1,6 +1,6 @@
 import {useState, useEffect, memo, useCallback} from 'react';
 import {Navigate, useParams, useNavigate, useSearchParams} from 'react-router-dom';
-import {apiClient, isAmbiguousIdConflict} from '../lib/api';
+import {isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from '@uiw/react-md-editor';
 import MermaidMarkdown from './MermaidMarkdown';
 import RecordIndex from './RecordIndex';
@@ -82,7 +82,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const {id, title} = useParams<{ id: string; title: string }>();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
-    const { canWrite } = useBrowserAccess();
+    const { apiClient, canWrite } = useBrowserAccess();
     const isNewDocument = id === "new";
     const [document, setDocument] = useState<Document | null>(null);
     const [content, setContent] = useState<string>('');

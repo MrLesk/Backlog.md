@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal, { isExpandedCombobox } from "./Modal";
-import { apiClient, ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import MDEditor from "@uiw/react-md-editor";
@@ -187,7 +187,7 @@ export default function TaskDetails({
   dateFormat,
 }: Props) {
   const { theme } = useTheme();
-  const { canWrite } = useBrowserAccess();
+  const { apiClient, canWrite } = useBrowserAccess();
   const isCreateMode = !task;
   const isReadOnlyRecord = Boolean(task && isReadOnlyTask(task));
   const isReadOnly = !canWrite || isReadOnlyRecord;
