@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { apiClient } from '../lib/api';
+import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import type { TaskStatistics } from '../../core/statistics';
 import type { Task } from '../../types';
 import { isTerminalStatus } from '../../utils/terminal-status';
@@ -119,6 +119,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 	projectName,
 	dateFormat,
 }) => {
+	const { apiClient } = useBrowserAccess();
 	const [statistics, setStatistics] = useState<StatisticsData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);

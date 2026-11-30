@@ -23,6 +23,7 @@ import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { registerMcpCommand } from "./commands/mcp.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
+import { registerWorkspaceCommand } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
@@ -31,6 +32,7 @@ import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
+import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
 	decisionListJson,
@@ -969,24 +971,18 @@ if (process.env.BUN_OPTIONS) {
 // Get version from package.json
 const version = await getVersion();
 
+// Bun global shims may pass the resolved executable as an extra argument.
+let cliArgs = process.argv.slice(2);
+if (/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(cliArgs[0] ?? "")) {
+	cliArgs = cliArgs.slice(1);
+}
+
 // Bare-run entry handling (before Commander parses commands)
 // Show a plain local help entry when invoked without subcommands, unless help/version requested.
 try {
-	let rawArgs = process.argv.slice(2);
-	// Some package managers (e.g., Bun global shims) may inject the resolved
-	// CLI executable path as the first non-node argument. Strip it if detected.
-	if (rawArgs.length > 0) {
-		const first = rawArgs[0];
-		if (
-			typeof first === "string" &&
-			/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(first)
-		) {
-			rawArgs = rawArgs.slice(1);
-		}
-	}
-	const wantsHelp = rawArgs.includes("-h") || rawArgs.includes("--help");
-	const wantsVersion = rawArgs.includes("-v") || rawArgs.includes("--version");
-	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && rawArgs[0] === "--plain");
+	const wantsHelp = cliArgs.includes("-h") || cliArgs.includes("--help");
+	const wantsVersion = cliArgs.includes("-v") || cliArgs.includes("--version");
+	const isBareRoot = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === "--plain");
 	if (isBareRoot && !wantsHelp && !wantsVersion) {
 		let initialized = false;
 		try {
@@ -1011,7 +1007,7 @@ try {
 		await printRootEntry({
 			version,
 			initialized,
-			...(rawArgs.includes("--plain") ? { color: false } : {}),
+			...(cliArgs.includes("--plain") ? { color: false } : {}),
 		});
 		// Ensure we don't enter Commander command parsing
 		process.exit(0);
@@ -1045,9 +1041,18 @@ function getMcpStartCwdOverrideFromArgv(argv = process.argv): string | undefined
 	return undefined;
 }
 
-// Global config migration - run before any command processing
-// Only run if we're in a backlog project (skip for init, help, version)
+async function migrateInitializedProject(core: Core): Promise<void> {
+	try {
+		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+	} catch {
+		// Automatic migration has always been best effort at CLI startup.
+	}
+}
+
+// Browser commands choose their project after checking for a workspace.
 const shouldRunMigration =
+	cliArgs[0] !== "workspace" &&
+	cliArgs[0] !== "browser" &&
 	!process.argv.includes("init") &&
 	!process.argv.includes("--help") &&
 	!process.argv.includes("-h") &&
@@ -1060,13 +1065,7 @@ if (shouldRunMigration) {
 		const runtimeCwd = await resolveRuntimeCwd({ cwd: getMcpStartCwdOverrideFromArgv() });
 		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
 		if (projectRoot) {
-			const core = new Core(projectRoot);
-
-			// Only migrate if config already exists (project is already initialized)
-			const config = await core.filesystem.loadConfig();
-			if (config) {
-				await core.ensureConfigMigrated();
-			}
+			await migrateInitializedProject(new Core(projectRoot));
 		}
 	} catch (_error) {
 		// Silently ignore migration errors - project might not be initialized yet
@@ -6158,11 +6157,21 @@ addHelpSchema(program.command("cleanup"), {
 		}
 	});
 
-// Browser command for web UI
+async function resolveBrowserTarget(file?: string) {
+	const cwd = await requireRuntimeCwd();
+	try {
+		return await readWorkspaceProjects(resolve(cwd, file ?? DEFAULT_WORKSPACE_FILE));
+	} catch (error) {
+		if (file !== undefined || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return requireProjectRoot();
+	}
+}
+
 const browserCmd = program
 	.command("browser")
 	.description("open browser interface (default host: 127.0.0.1; press Ctrl+C or Cmd+C to stop)")
 	.option("-p, --port <port>", "port to run server on")
+	.option("--file <path>", `workspace file (default: ${DEFAULT_WORKSPACE_FILE} in the current directory)`)
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -6172,14 +6181,14 @@ const browserCmd = program
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const cwd = await requireProjectRoot();
+			const target = await resolveBrowserTarget(options.file);
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
-			const server = new BacklogServer(cwd);
-
-			const core = new Core(cwd);
-			const config = await core.filesystem.loadConfig();
+			const server = new BacklogServer(target);
+			const core = server.standaloneProject?.core;
+			if (core) await migrateInitializedProject(core);
+			const config = await core?.filesystem.loadConfig();
 			const defaultPort = config?.defaultPort ?? 6420;
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
 
@@ -6268,12 +6277,16 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 	.option("--milestones", "include milestones")
 	.action(async (directory: string, options: BrowserExportSections) => {
 		try {
+			if (browserCmd.opts().file !== undefined) {
+				throw new Error("Browser export uses one project. Run it in the project you want to publish.");
+			}
 			const sections =
 				options.tasks || options.docs || options.decisions || options.milestones
 					? options
 					: { tasks: true, docs: true, decisions: true, milestones: true };
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
+			await migrateInitializedProject(core);
 			if (sections.tasks && (await printDuplicateIntegrityWarning(core))) return;
 			const { exportBrowserSite } = await import("./server/browser-export.ts");
 			const output = resolve(cwd, directory);
@@ -6306,6 +6319,8 @@ program
 			reportCommandFailure("Failed to display project overview", err);
 		}
 	});
+
+registerWorkspaceCommand(program);
 
 // Completion command group
 registerCompletionCommand(program);

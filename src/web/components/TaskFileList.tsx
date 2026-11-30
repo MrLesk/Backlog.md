@@ -1,7 +1,7 @@
 import { type FormEvent, useId } from "react";
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { TaskPanel } from "./TaskPageLayout";
@@ -49,6 +49,7 @@ export default function TaskFileList({
 	scrolls = false,
 	fileViewer,
 }: TaskFileListProps) {
+	const { apiClient } = useBrowserAccess();
 	const inputId = useId();
 	const editor = useOpenInEditor();
 

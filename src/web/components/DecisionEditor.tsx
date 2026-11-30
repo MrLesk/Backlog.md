@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DECISION_SECTION_KEYS, decisionSectionTitle } from "../../markdown/structured-sections";
 import type { Decision, DecisionUpdateInput } from "../../types";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 
 const FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
 
@@ -24,6 +24,7 @@ interface DecisionEditorProps {
 
 /** One edit session. Only the fields changed since opening it belong in an update. */
 export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEditorProps) {
+	const { apiClient } = useBrowserAccess();
 	const [initial] = useState(() => decisionFields(record));
 	const [fields, setFields] = useState(initial);
 	const [statuses, setStatuses] = useState<string[]>([]);
@@ -40,7 +41,7 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 			error => { if (current) setStatusError(error instanceof Error ? error.message : "Could not load decision statuses."); },
 		);
 		return () => { active.current = false; current = false; };
-	}, []);
+	}, [apiClient]);
 
 	const changes: DecisionUpdateInput = {};
 	for (const key of ["title", "status", ...DECISION_SECTION_KEYS] as const) {

@@ -1,5 +1,5 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { type CodeToken, codeLines, type TokenKind } from "../lib/code-tokens";
 import { CopyPathButton, EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { FileIcon } from "./TaskFileList";
@@ -29,6 +29,7 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
  * Groma's source viewer.
  */
 export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
+	const { apiClient } = useBrowserAccess();
 	const [read, setRead] = useState<FileRead | null>(null);
 	const editor = useOpenInEditor(path);
 
@@ -46,7 +47,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 		return () => {
 			isShown = false;
 		};
-	}, [path]);
+	}, [apiClient, path]);
 
 	// Until the answer for this path arrives, the file is loading; an answer for the previous file is not shown.
 	const current = read?.path === path ? read : null;

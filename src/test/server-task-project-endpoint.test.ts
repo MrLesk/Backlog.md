@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { $ } from "bun";
 import { FileSystem } from "../file-system/operations.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, safeCleanup, withTimeout } from "./test-utils.ts";
@@ -15,7 +15,7 @@ type ProjectServerHandlers = {
 
 describe("BacklogServer task project field", () => {
 	let testDir: string;
-	let server: BacklogServer | null;
+	let server: BrowserProject | null;
 	let handlers: ProjectServerHandlers;
 
 	beforeEach(async () => {
@@ -35,7 +35,7 @@ describe("BacklogServer task project field", () => {
 			autoCommit: false,
 			projects: ["web", "api"],
 		});
-		server = new BacklogServer(testDir);
+		server = new BrowserProject(testDir);
 		handlers = server as unknown as ProjectServerHandlers;
 	});
 

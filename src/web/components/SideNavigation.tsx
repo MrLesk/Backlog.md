@@ -15,7 +15,6 @@ import ErrorBoundary from './ErrorBoundary';
 import { createRecordUrlPath } from '../utils/urlHelpers';
 import TaskLink from './TaskLink';
 import { getWebVersion } from '../utils/version';
-import { apiClient } from '../lib/api';
 import { parseSearchCommandQuery } from '../utils/search-command-query';
 import { APP_PAGES } from '../lib/app-pages';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from '../lib/task-view';
@@ -207,7 +206,7 @@ const SideNavigation = memo(function SideNavigation({
 	onOpenDrawer,
 	onCloseDrawer,
 }: SideNavigationProps) {
-	const { canWrite, sections } = useBrowserAccess();
+	const { apiClient, canWrite, sections } = useBrowserAccess();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
 		const saved = localStorage.getItem('sideNavCollapsed');

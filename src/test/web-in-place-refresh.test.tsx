@@ -67,7 +67,7 @@ class FakeWebSocket {
 	onerror: (() => void) | null = null;
 	onmessage: ((event: { data: string }) => void) | null = null;
 
-	constructor() {
+	constructor(readonly url: string) {
 		FakeWebSocket.instances.push(this);
 		Promise.resolve().then(() => {
 			if (this.readyState === FakeWebSocket.OPEN) this.onopen?.();
@@ -130,6 +130,7 @@ const installFetchMock = () => {
 		const value = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 		const url = new URL(value, window.location.origin);
 		requestLog.push(url.pathname);
+		url.pathname = url.pathname.replace(/^\/projects\/[^/]+\/api\//, "/api/");
 		return respond(url);
 	}) as typeof fetch;
 };
@@ -186,8 +187,8 @@ const settle = async () => {
 	});
 };
 
-const renderBoard = async (): Promise<HTMLElement> => {
-	setupDom("/board");
+const renderBoard = async (path = "/board"): Promise<HTMLElement> => {
+	setupDom(path);
 	const container = document.getElementById("root") as HTMLElement;
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -236,6 +237,24 @@ afterEach(() => {
 });
 
 describe("in-place data refresh", () => {
+	it("only refreshes the selected project's board from its own live notifications", async () => {
+		tasks = [makeTask("TASK-1", "Latest manual", "To Do")];
+		const container = await renderBoard("/projects/docs/board");
+		const socket = getAppDataWebSocket();
+		expect(socket.url).toBe("ws://localhost/projects/docs/ws");
+		tasks = [makeTask("TASK-1", "Updated manual", "To Do")];
+		await act(async () => {
+			socket.deliver(JSON.stringify({ projectId: "website", event: "tasks-updated" }));
+		});
+		expect(requestedPaths()).toEqual([]);
+		expect(container.textContent).toContain("Latest manual");
+		await act(async () => {
+			socket.deliver(JSON.stringify({ projectId: "docs", event: "tasks-updated" }));
+		});
+		await waitFor(() => Boolean(container.textContent?.includes("Updated manual")), "the project's update");
+		expect(requestedPaths()).toEqual(["/projects/docs/api/search"]);
+	});
+
 	it.each(["automatically", "with Retry"])("reconnects %s, catches up and keeps receiving later task changes", async (mode) => {
 		tasks = [makeTask("TASK-1", "Original card", "To Do")];
 		const container = await renderBoard();

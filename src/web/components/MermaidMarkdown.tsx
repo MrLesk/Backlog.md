@@ -4,6 +4,8 @@ import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from
 import MDEditor from "@uiw/react-md-editor";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTaskIdIndex } from "../contexts/TaskIdIndexContext";
+import { pageLabelOf } from "../lib/app-pages";
+import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
 import { literalHtml, markReadingHeadings } from "../utils/reading-markdown";
@@ -46,7 +48,12 @@ function omitRepeatedHeading(title: string) {
 	};
 }
 
-function keepHashLinksInCurrentRoute(url: string, key: string): string {
+function liveLinkUrl(url: string, key: string, projectId?: string): string {
+	if (projectId) {
+		const asset = /^(?:\.?\/)?(assets\/.*)$/.exec(url);
+		if (asset) return `${projectPageBase(projectId)}/${asset[1]}`;
+		if (key === "href" && pageLabelOf(url.split(/[?#]/, 1)[0] ?? "")) return projectPageBase(projectId) + url;
+	}
 	if (key !== "href" || !url.startsWith("#") || typeof window === "undefined") {
 		return url;
 	}
@@ -95,7 +102,7 @@ const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
 
 export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle, sectionHeadings }: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
-	const { canWrite } = useBrowserAccess();
+	const { canWrite, projectId } = useBrowserAccess();
 	const taskIdIndex = useTaskIdIndex();
 	const remarkPlugins = useMemo(() => {
 		const links = createTaskIdLinkPlugin(taskIdIndex);
@@ -126,7 +133,7 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 			<MDEditor.Markdown
 				key={source}
 				source={source}
-				urlTransform={canWrite ? keepHashLinksInCurrentRoute : publishedLinkUrl}
+				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId) : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
 				components={MARKDOWN_COMPONENTS}
 			/>

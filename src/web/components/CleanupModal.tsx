@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CLEANUP_AGE_OPTIONS } from "../../utils/cleanup-age";
 import Modal from "./Modal";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import StoredDate from "./StoredDate";
 
 interface CleanupModalProps {
@@ -24,6 +24,7 @@ type CleanupSelection =
 	| { phase: "preview" | "confirm" | "executing"; age: number; tasks: TaskPreview[] };
 
 const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess, dateFormat }) => {
+	const { apiClient } = useBrowserAccess();
 	const [selection, setSelection] = useState<CleanupSelection>({ phase: "choose" });
 	const [error, setError] = useState<string | null>(null);
 	const requestId = useRef(0);
