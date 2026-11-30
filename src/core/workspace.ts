@@ -3,11 +3,20 @@ import type { WorkspaceProject } from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
 import { createReadinessGraph, getTaskReadiness } from "../utils/readiness.ts";
-import { countTasksByStatus } from "../utils/terminal-status.ts";
+import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
+
+export interface WorkspaceProjectCounts {
+	projectName: string;
+	openTasks: number;
+	draftCount?: number;
+}
 
 export interface WorkspaceProjectData {
 	config: BacklogConfig;
+	openTasks: number;
+	/** Pairs retain the configured order, including for numeric column names. */
+	statusCounts: Array<[string, number]>;
 	tasks: Task[];
 	blockedTaskIds: string[];
 	branch: string | null;
@@ -16,12 +25,30 @@ export interface WorkspaceProjectData {
 }
 
 /** Workspace reads must work on a config-only checkout without creating any directories or starting the editor's services. */
-export async function readWorkspaceProjectData(core: Core, withRecords: boolean): Promise<WorkspaceProjectData> {
+async function readCheckoutTasks(core: Core) {
 	const config = await core.filesystem.loadConfig({ useCache: false });
 	if (!config) throw new Error("No readable Backlog project configuration found.");
 	const tasks = await core.loadWorkingCopyTasks();
-	if (!withRecords) return { config, tasks, blockedTaskIds: [], branch: null, decisions: [], drafts: [] };
+	const statuses = config.statuses ?? DEFAULT_STATUSES;
+	const statusCounts = countTasksByStatus(tasks, statuses);
+	const terminal = getTerminalStatus(statuses);
+	const openTasks = tasks.length - (terminal ? (statusCounts.get(terminal) ?? 0) : 0);
+	return { config, tasks, statusCounts, openTasks };
+}
 
+/** Project pages only need a display name and a count for each sidebar entry. */
+export async function readWorkspaceProjectCounts(
+	core: Core,
+	includeDraftCount: boolean,
+): Promise<WorkspaceProjectCounts> {
+	const { config, openTasks } = await readCheckoutTasks(core);
+	const counts = { projectName: config.projectName, openTasks };
+	if (!includeDraftCount) return counts;
+	return { ...counts, draftCount: (await core.filesystem.listDrafts()).length };
+}
+
+export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
+	const { config, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
 	const [branch, decisions, drafts, archivedTasks] = await Promise.all([
 		config.filesystemOnly ? null : core.git.getCurrentBranch(),
 		core.filesystem.listDecisions(),
@@ -30,7 +57,16 @@ export async function readWorkspaceProjectData(core: Core, withRecords: boolean)
 	]);
 	const graph = createReadinessGraph({ tasks, archivedTasks, statuses: config.statuses });
 	const blockedTaskIds = tasks.filter((task) => getTaskReadiness(task, graph).isBlocked).map((task) => task.id);
-	return { config, tasks, blockedTaskIds, branch: branch || null, decisions, drafts };
+	return {
+		config,
+		tasks,
+		openTasks,
+		statusCounts: [...statusCounts],
+		blockedTaskIds,
+		branch: branch || null,
+		decisions,
+		drafts,
+	};
 }
 
 /** Count the active tasks in the named checkout. Loading other branches can fetch remote refs. */
@@ -40,16 +76,15 @@ export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	if (project.error) return { id, name, path, error: project.error };
 
 	try {
-		const { config, tasks } = await readWorkspaceProjectData(new Core(path), false);
+		const { config, statusCounts } = await readCheckoutTasks(new Core(path));
 		name = project.name ?? config.projectName ?? id;
-		const statuses = config.statuses ?? DEFAULT_STATUSES;
 
 		return {
 			id,
 			name,
 			path,
 			taskPrefix: getPrefixForType(EntityType.Task, config),
-			statusCounts: countTasksByStatus(tasks, statuses),
+			statusCounts,
 		};
 	} catch (error) {
 		return { id, name, path, error: error instanceof Error ? error.message : String(error) };

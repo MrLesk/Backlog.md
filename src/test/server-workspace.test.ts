@@ -69,6 +69,21 @@ describe("workspace browser server", () => {
 		return socket;
 	}
 
+	it("returns only the project name and open count for a sidebar summary", async () => {
+		const config = await app.core.filesystem.loadConfig();
+		if (!config) throw new Error("Expected the fixture config");
+		await app.core.filesystem.saveConfig({ ...config, statuses: ["Queued", "Review", "Published"] });
+		await app.core.createTaskFromInput({ title: "Private completed record", status: "Published" });
+		await app.core.createTaskFromInput({ title: "Private active record", status: "Review" });
+		const response = await fetch(`${origin}/projects/app/api/overview?records=false`);
+		expect(response.ok).toBe(true);
+		// The original task keeps its unconfigured To Do status, which also counts as open.
+		expect(await response.json()).toEqual({ projectName: "App", openTasks: 2 });
+		await app.core.createTaskFromInput({ title: "Private draft", status: "Draft" });
+		const selected = await fetch(`${origin}/projects/app/api/overview?records=false&draftCount=true`);
+		expect(await selected.json()).toEqual({ projectName: "App", openTasks: 2, draftCount: 1 });
+	});
+
 	it("uses the current project name and keeps explicit workspace aliases when Settings renames a project", async () => {
 		expect((await put("/projects/app/api/config", { projectName: "Product" })).status).toBe(200);
 		expect((await put("/projects/lib/api/config", { projectName: "Shared library" })).status).toBe(200);

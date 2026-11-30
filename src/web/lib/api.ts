@@ -3,7 +3,7 @@ import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/dupl
 import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
 import { type TaskDetail, toTaskDetail } from "../../core/task-detail.ts";
-import type { WorkspaceProjectData } from "../../core/workspace.ts";
+import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -735,8 +735,13 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/open`, { method: "POST" });
 	}
 
-	async fetchProjectOverview(withRecords: boolean): Promise<WorkspaceProjectData> {
-		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?records=${withRecords}`);
+	async fetchProjectCounts(includeDraftCount: boolean): Promise<WorkspaceProjectCounts> {
+		const query = includeDraftCount ? "records=false&draftCount=true" : "records=false";
+		return this.fetchJson<WorkspaceProjectCounts>(`${API_BASE}/overview?${query}`);
+	}
+
+	async fetchProjectOverview(): Promise<WorkspaceProjectData> {
+		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?records=true`);
 	}
 
 	async initializeProject(options: {

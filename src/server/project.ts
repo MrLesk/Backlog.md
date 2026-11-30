@@ -13,7 +13,7 @@ import { initializeProject } from "../core/init.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
-import { readWorkspaceProjectData } from "../core/workspace.ts";
+import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
 import { isCreateLockError, isTaskLockError } from "../file-system/operations.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import { AmbiguousDecisionSectionError } from "../markdown/structured-sections.ts";
@@ -395,8 +395,13 @@ export class BrowserProject {
 
 	async overview(req: Request): Promise<Response> {
 		try {
-			const withRecords = new URL(req.url).searchParams.get("records") === "true";
-			return Response.json(await readWorkspaceProjectData(this.core, withRecords));
+			const query = new URL(req.url).searchParams;
+			const withRecords = query.get("records") === "true";
+			return Response.json(
+				withRecords
+					? await readWorkspaceProjectData(this.core)
+					: await readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true"),
+			);
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
 		}

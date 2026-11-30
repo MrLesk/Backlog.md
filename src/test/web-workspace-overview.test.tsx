@@ -40,6 +40,11 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 		return Response.json({
 			config: { projectName: id, statuses },
 			tasks: records,
+			openTasks: id === "First" ? 3 : 4,
+			statusCounts: statuses.map((status) => [
+				status,
+				records.filter((record) => record.status?.toLowerCase() === status.toLowerCase()).length,
+			]),
 			blockedTaskIds: id === "First" ? ["TASK-3"] : [],
 			branch: "main",
 			decisions: ["Proposed", "Accepted"].map((status, index) => ({
@@ -54,7 +59,7 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 			],
 		});
 	}) as typeof fetch;
-	const views = await Promise.all(names.map((id) => readWorkspaceProject({ id, path: "/" + id }, true)));
+	const views = await Promise.all(names.map((id) => readWorkspaceProject({ id, path: "/" + id }, "overview")));
 	expect(views.map((view) => view.openTasks)).toEqual([3, 4]);
 	const html = renderToStaticMarkup(
 		<MemoryRouter>
