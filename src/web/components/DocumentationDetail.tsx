@@ -1,505 +1,428 @@
-import {useState, useEffect, memo, useCallback} from 'react';
-import {Navigate, useParams, useNavigate, useSearchParams} from 'react-router-dom';
-import {apiClient, isAmbiguousIdConflict} from '../lib/api';
-import MDEditor from '@uiw/react-md-editor';
-import MermaidMarkdown from './MermaidMarkdown';
-import RecordIndex from './RecordIndex';
-import {type Document} from '../../types';
-import AmbiguousIdNotice from './AmbiguousIdNotice';
-import ErrorBoundary from '../components/ErrorBoundary';
-import {SuccessToast} from './SuccessToast';
-import { useTheme } from '../contexts/ThemeContext';
+import MDEditor from "@uiw/react-md-editor";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType, type DocumentUpdateInput } from "../../types";
+import { documentIdKey, documentNotFoundMessage } from "../../utils/document-id";
+import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { sanitizeUrlTitle } from '../utils/urlHelpers';
-import StoredDate from './StoredDate';
-import { documentIdKey } from '../../utils/document-id';
-import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from './RecordArchive';
-import { RecordEditorButton, RecordEditorFailure, useOpenInEditor } from './OpenInEditor';
-
-// Custom MDEditor wrapper for proper height handling
-const MarkdownEditor = memo(function MarkdownEditor({
-	value,
-	onChange,
-	isEditing
-}: {
-    value: string;
-    onChange?: (val: string | undefined) => void;
-    isEditing: boolean;
-    isReadonly?: boolean;
-}) {
-    const { theme } = useTheme();
-    if (!isEditing) {
-        // Preview mode - just show the rendered markdown without editor UI
-        return (
-            <div
-                className="prose prose-sm !max-w-none w-full p-3 sm:p-6 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-x-auto wrap-anywhere"
-                data-color-mode={theme}>
-                <MermaidMarkdown source={value} />
-            </div>
-        );
-    }
-
-    // Edit mode - show full editor that fills the available space
-    return (
-        <div className="h-full w-full flex flex-col">
-            <div className="flex-1 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-white dark:bg-gray-800">
-                <MDEditor
-                    value={value}
-                    onChange={onChange}
-                    preview="edit"
-                    height="100%"
-                    hideToolbar={false}
-                    data-color-mode={theme}
-                    textareaProps={{
-                        placeholder: 'Write your documentation here...',
-                        style: {
-                            fontSize: '14px',
-                            resize: 'none'
-                        }
-                    }}
-                />
-            </div>
-        </div>
-    );
-});
-
-// Utility function to add doc prefix for API calls
-const addDocPrefix = (id: string): string => {
-    return id.startsWith('doc-') ? id : `doc-${id}`;
-};
-
-const getDocumentDirectory = (path?: string): string => {
-    if (!path) return '';
-    return path.split(/[\\/]+/).slice(0, -1).join('/');
-};
+import { useTheme } from "../contexts/ThemeContext";
+import { apiClient, ApiError, isAmbiguousIdConflict } from "../lib/api";
+import { APP_PAGES } from "../lib/app-pages";
+import { createRecordUrlPath } from "../utils/urlHelpers";
+import ActionsMenu from "./ActionsMenu";
+import AmbiguousIdNotice from "./AmbiguousIdNotice";
+import ChipInput from "./ChipInput";
+import MermaidMarkdown from "./MermaidMarkdown";
+import { EditorFailureNotice, RecordEditorButton, useOpenInEditor } from "./OpenInEditor";
+import PropertySelect from "./PropertySelect";
+import { ArchivedLabel, ArchiveRefusal, useRecordArchive } from "./RecordArchive";
+import { RecordProperties, RecordReader } from "./RecordPage";
+import StoredDate from "./StoredDate";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { SuccessToast } from "./SuccessToast";
 
 interface DocumentationDetailProps {
-    docs: Document[];
-    onRefreshData: () => Promise<void>;
-    dateFormat?: string;
+	refreshVersion: number;
+	onRefreshData: () => Promise<void>;
+	dateFormat?: string;
 }
 
-export default function DocumentationDetail({docs, onRefreshData, dateFormat}: DocumentationDetailProps) {
-    const {id, title} = useParams<{ id: string; title: string }>();
-    const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
-    const { canWrite } = useBrowserAccess();
-    const isNewDocument = id === "new";
-    const [document, setDocument] = useState<Document | null>(null);
-    const [content, setContent] = useState<string>('');
-    const [originalContent, setOriginalContent] = useState<string>('');
-    const [docTitle, setDocTitle] = useState<string>('');
-    const [originalDocTitle, setOriginalDocTitle] = useState<string>('');
-    const [docPath, setDocPath] = useState<string>('');
-    const [originalDocPath, setOriginalDocPath] = useState<string>('');
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSaving, setIsSaving] = useState(false);
-    const [editRequested, setEditRequested] = useState(false);
-    const [error, setError] = useState<Error | null>(null);
-    const [saveError, setSaveError] = useState<Error | null>(null);
-    const [showSaveSuccess, setShowSaveSuccess] = useState(false);
-    // An archived document is read-only: it shows the Archived label and neither Edit nor Archive.
-    const routeIdentity = id && !isNewDocument ? documentIdKey(id) : null;
-    const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
-    const isArchived = currentDocument?.archived === true;
-    const canEdit = canWrite && !isArchived;
-    const isEditing = canEdit && editRequested;
-    const showEditAction = canEdit && !isEditing;
-    const archiveRecord = showEditAction && !isLoading ? currentDocument : null;
-    // Open in editor is offered with Edit, for the document's own file.
-    const editor = useOpenInEditor(currentDocument?.id);
-    const {archive, isArchiving, archiveError, dismissArchiveError} = useRecordArchive(
-        'document',
-        archiveRecord,
-        routeIdentity,
-        onRefreshData,
-    );
+type DocumentChanges = Omit<DocumentUpdateInput, "id">;
+type EditFields = Pick<DocumentChanges, "title" | "content" | "path">;
 
-    useEffect(() => {
-        let active = true;
-        if (isNewDocument) {
-            if (!canWrite) return;
-            // Handle new document creation
-            setEditRequested(true);
-            setIsLoading(false);
-            // Creating is unrelated to whatever failed to load before, so clear any load error.
-            // Otherwise a previous ambiguity notice keeps rendering instead of the create editor.
-            setError(null);
-            setDocument(null);
-            setDocTitle('');
-            setOriginalDocTitle('');
-            setDocPath('');
-            setOriginalDocPath('');
-            setContent('');
-            setOriginalContent('');
-        } else if (id) {
-            setEditRequested(false); // Ensure we start in preview mode for existing documents
-            void loadDocContent(() => active);
-        }
-        return () => { active = false; };
-    }, [id, docs, isNewDocument, canWrite]);
+const FIELD_CLASS = "w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus-ring";
+const TYPE_CLASS =
+	"inline-flex h-[21px] items-center rounded-chip border border-line bg-surface px-1.5 text-xs font-medium text-ink-2";
 
-    // Check for edit query parameter to start in edit mode
-    useEffect(() => {
-        if (searchParams.get('edit') === 'true') {
-            setEditRequested(canWrite);
-            // Remove the edit parameter from URL
-            setSearchParams(params => {
-                params.delete('edit');
-                return params;
-            });
-        }
-    }, [searchParams, setSearchParams, canWrite]);
+export default function DocumentationDetail(props: DocumentationDetailProps) {
+	const { id = "" } = useParams();
+	const { canWrite } = useBrowserAccess();
+	const creating = id === "new";
+	const identity = documentIdKey(id) ?? "";
+	const [loaded, setLoaded] = useState<Document | null>(null);
+	const record = identity && loaded && documentIdKey(loaded.id) === identity ? loaded : null;
+	// The pending archive belongs to the reader route, even when the user opens another record.
+	const archive = useRecordArchive(
+		"document",
+		canWrite && !record?.archived ? record : null,
+		identity || null,
+		props.onRefreshData,
+	);
+	if (creating && !canWrite) return <Navigate to={APP_PAGES.documents.path} replace />;
+	return (
+		<DocumentSession
+			key={creating ? "create" : identity}
+			creating={creating}
+			identity={identity}
+			record={record}
+			onLoaded={setLoaded}
+			archive={archive}
+			{...props}
+		/>
+	);
+}
 
-    const loadDocContent = useCallback(async (isCurrent: () => boolean) => {
-        try {
-            setIsLoading(true);
-            setError(null);
-            setDocument(null);
-            setContent('');
-            setOriginalContent('');
-            if (!routeIdentity) {
-                setDocTitle('');
-                setOriginalDocTitle('');
-                setDocPath('');
-                setOriginalDocPath('');
-                return;
-            }
-            // Find document from props using the same identity as the route.
-            const prefixedId = routeIdentity;
-            const doc = docs.find(d => documentIdKey(d.id) === routeIdentity);
-            
-            // Always try to fetch the document from API, whether we found it in docs or not
-            // This ensures deep linking works even before the parent component loads the docs array
-            try {
-                const fullDoc = await apiClient.fetchDoc(prefixedId);
-                if (!isCurrent()) return;
-                setContent(fullDoc.rawContent || '');
-                setOriginalContent(fullDoc.rawContent || '');
-                setDocTitle(fullDoc.title || '');
-                setOriginalDocTitle(fullDoc.title || '');
-                setDocPath(getDocumentDirectory(fullDoc.path));
-                setOriginalDocPath(getDocumentDirectory(fullDoc.path));
-                // Update document state with full data
-                setDocument(fullDoc);
-            } catch (fetchError) {
-                if (!isCurrent()) return;
-                // Never fall back to the cached list entry when the ID is ambiguous: that entry is
-                // one of the candidates, and showing it would silently pick a winner.
-                if (isAmbiguousIdConflict(fetchError)) {
-                    setDocument(null);
-                    setError(fetchError);
-                    console.error('Failed to load document:', fetchError);
-                } else if (!doc) {
-                    // If fetch fails and we don't have the doc in props, show error
-                    setError(new Error(`Document with ID "${prefixedId}" not found`));
-                    console.error('Failed to load document:', fetchError);
-                } else {
-                    // We have basic info from props even if fetch failed
-                    setDocument(doc);
-                    setDocTitle(doc.title || '');
-                    setOriginalDocTitle(doc.title || '');
-                    setDocPath(getDocumentDirectory(doc.path));
-                    setOriginalDocPath(getDocumentDirectory(doc.path));
-                }
-            }
-        } catch (err) {
-            if (!isCurrent()) return;
-            const error = err instanceof Error ? err : new Error('Failed to load document');
-            setError(error);
-            console.error('Failed to load document:', error);
-        } finally {
-            if (isCurrent()) setIsLoading(false);
-        }
-    }, [routeIdentity, docs]);
+interface DocumentSessionProps extends DocumentationDetailProps {
+	identity: string;
+	creating: boolean;
+	record: Document | null;
+	onLoaded: (record: Document | null) => void;
+	archive: ReturnType<typeof useRecordArchive>;
+}
 
-    const handleSave = useCallback(async () => {
-        if (!docTitle.trim()) {
-            setSaveError(new Error('Document title is required'));
-            return;
-        }
+function DocumentSession({
+	identity,
+	creating,
+	refreshVersion,
+	record,
+	onLoaded,
+	archive,
+	dateFormat,
+	onRefreshData,
+}: DocumentSessionProps) {
+	const { canWrite } = useBrowserAccess();
+	const { theme } = useTheme();
+	const navigate = useNavigate();
+	const location = useLocation();
+	const [params, setParams] = useSearchParams();
+	const [readError, setReadError] = useState<Error | null>(null);
+	const [ready, setReady] = useState(false);
+	const [retry, setRetry] = useState(0);
+	const [changes, setChanges] = useState<EditFields | null>(() =>
+		creating || params.get("edit") === "true" ? {} : null,
+	);
+	const [newType, setNewType] = useState<DocumentType>("other");
+	const [busy, setBusy] = useState(false);
+	const writing = useRef(false);
+	const mounted = useRef(false);
+	const revision = useRef(0);
+	const [saveError, setSaveError] = useState("");
+	const [savedTitle, setSavedTitle] = useState("");
+	const editor = useOpenInEditor(record?.id);
+	const writable = canWrite && !record?.archived;
+	const editing = writable && changes !== null;
 
-        try {
-            setIsSaving(true);
-            setSaveError(null);
-            const normalizedTitle = docTitle.trim();
-            const normalizedPath = docPath.trim();
+	useLayoutEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
-            if (isNewDocument) {
-                // Create new document
-                const result = await apiClient.createDoc(normalizedTitle, content, normalizedPath);
-                // Refresh data and navigate to the new document
-                await onRefreshData();
-                // Show success toast
-                setShowSaveSuccess(true);
-                setTimeout(() => setShowSaveSuccess(false), 4000);
-                // Exit edit mode and navigate to the new document
-                setEditRequested(false);
-                setDocTitle(normalizedTitle);
-                setOriginalDocTitle(normalizedTitle);
-                setDocPath(getDocumentDirectory(result.path) || normalizedPath);
-                setOriginalDocPath(getDocumentDirectory(result.path) || normalizedPath);
-                // Use the returned document ID for navigation
-                const documentId = result.id.replace('doc-', ''); // Remove prefix for URL
-                navigate(`/documentation/${documentId}/${sanitizeUrlTitle(normalizedTitle)}`);
-            } else {
-                // Update existing document
-                if (!id) return;
+	useEffect(() => {
+		if (params.get("edit") !== "true") return;
+		setChanges({});
+		const next = new URLSearchParams(params);
+		next.delete("edit");
+		setParams(next, { replace: true, state: location.state });
+	}, [location.state, params, setParams]);
 
-                // Check if title has changed
-                const titleChanged = normalizedTitle !== originalDocTitle;
-                const pathChanged = normalizedPath !== originalDocPath;
+	useEffect(() => {
+		if (creating || !identity) return;
+		const read = ++revision.current;
+		let active = true;
+		apiClient
+			.fetchDoc(identity)
+			.then((updated) => {
+				if (!active || read !== revision.current) return;
+				if (documentIdKey(updated.id) !== identity) {
+					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
+					return;
+				}
+				onLoaded(updated);
+				setReady(true);
+				setReadError(null);
+			})
+			.catch((error: Error) => {
+				if (!active || read !== revision.current) return;
+				// An ambiguous or missing ID must never keep an earlier record's actions on screen.
+				setReadError(error);
+			});
+		return () => {
+			active = false;
+		};
+	}, [identity, creating, refreshVersion, retry, onLoaded]);
 
-                // Pass title only if it has changed
-                const updatedDocument = await apiClient.updateDoc(
-                    addDocPrefix(id),
-                    content,
-                    titleChanged ? normalizedTitle : undefined,
-                    pathChanged ? normalizedPath : undefined
-                );
+	useEffect(() => {
+		if (!savedTitle) return;
+		const timer = window.setTimeout(() => setSavedTitle(""), 4000);
+		return () => window.clearTimeout(timer);
+	}, [savedTitle]);
 
-                // Update original title to the new value
-                if (titleChanged) {
-                    setDocTitle(normalizedTitle);
-                    setOriginalDocTitle(normalizedTitle);
-                }
-                if (pathChanged) {
-                    const updatedPath = getDocumentDirectory(updatedDocument.path) || normalizedPath;
-                    setDocPath(updatedPath);
-                    setOriginalDocPath(updatedPath);
-                }
+	const title = changes?.title ?? record?.title ?? "";
+	const folder = getDocumentSubPathFromRelativePath(record?.path);
+	const content = changes?.content ?? record?.rawContent ?? "";
+	const type = record?.type ?? newType;
+	const tags = record?.tags ?? [];
+	const id = record?.id ?? (creating ? "New doc" : identity);
+	const editingPath = changes?.path ?? folder;
 
-                // Refresh data from parent
-                await onRefreshData();
-                // Show success toast
-                setShowSaveSuccess(true);
-                setTimeout(() => setShowSaveSuccess(false), 4000);
-                // Exit edit mode and navigate to document detail page (this will load in preview mode)
-                setEditRequested(false);
-                navigate(`/documentation/${id}/${sanitizeUrlTitle(normalizedTitle)}`);
-            }
-        } catch (err) {
-            const error = err instanceof Error ? err : new Error('Failed to save document');
-            setSaveError(error);
-            console.error('Failed to save document:', error);
-        } finally {
-            setIsSaving(false);
-        }
-    }, [id, docTitle, docPath, originalDocPath, content, isNewDocument, onRefreshData, navigate, loadDocContent]);
+	async function write(input: DocumentChanges, finishEditing: boolean) {
+		if (!writable || writing.current || (!record && !creating)) return;
+		writing.current = true;
+		setBusy(true);
+		setSaveError("");
+		try {
+			const updated = creating
+				? await apiClient.createDoc({ title: title.trim(), type: newType, path: editingPath.trim(), content })
+				: await apiClient.updateDoc(record!.id, input);
+			// The watcher can report the same change before the request returns. A GET started
+			// before this response does not supersede the server's answer to the write.
+			if (mounted.current) {
+				revision.current++;
+				onLoaded(updated);
+				setReadError(null);
+				if (finishEditing) {
+					setChanges(null);
+					setSavedTitle(updated.title);
+					const next = createRecordUrlPath("/documentation", updated);
+					if (creating || (input.title && location.pathname !== next)) {
+						navigate(next, { replace: !creating, state: location.state });
+					}
+				}
+			}
+			await onRefreshData();
+		} catch (error) {
+			if (mounted.current) setSaveError(error instanceof Error ? error.message : String(error));
+		} finally {
+			writing.current = false;
+			if (mounted.current) setBusy(false);
+		}
+	}
 
-    const handleEdit = () => {
-        setEditRequested(true);
-    };
+	function saveText() {
+		if (!title.trim()) {
+			setSaveError("Document title is required");
+			return;
+		}
+		const input: DocumentChanges = {};
+		if (changes?.title !== undefined && title.trim() !== record?.title) input.title = title.trim();
+		if (changes?.content !== undefined && content !== record?.rawContent) input.content = content;
+		if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
+		if (!creating && Object.keys(input).length === 0) {
+			setChanges(null);
+			setSaveError("");
+			return;
+		}
+		void write(input, true);
+	}
 
-    const handleCancelEdit = () => {
-        if (isNewDocument) {
-            // Navigate back for new documents
-            navigate('/documentation');
-        } else {
-            // Revert changes for existing documents
-            setContent(originalContent);
-            setDocTitle(originalDocTitle);
-            setDocPath(originalDocPath);
-            setEditRequested(false);
-        }
-    };
+	const reader = { id, index: APP_PAGES.documents, closeLabel: "Close document" };
+	if (!creating && (!identity || readError)) {
+		const notFound = !identity || (readError instanceof ApiError && readError.status === 404);
+		return (
+			<RecordReader {...reader}>
+				{isAmbiguousIdConflict(readError) ? (
+					<AmbiguousIdNotice message={readError.message} />
+				) : (
+					<>
+						<p role="alert">{notFound ? documentNotFoundMessage(identity || "doc-") : readError?.message}</p>
+						{!notFound && (
+							<button type="button" className={SECONDARY_BUTTON + " self-start"} onClick={() => setRetry(retry + 1)}>
+								Retry
+							</button>
+						)}
+						<Link className="self-start text-accent-text hover:underline focus-ring" to={APP_PAGES.documents.path}>
+							Back to Docs
+						</Link>
+					</>
+				)}
+			</RecordReader>
+		);
+	}
+	if (!creating && (!record || !ready))
+		return (
+			<RecordReader {...reader}>
+				<p role="status">Loading document…</p>
+			</RecordReader>
+		);
 
-    const hasChanges = content !== originalContent || docTitle !== originalDocTitle || docPath !== originalDocPath;
+	const actions = editing ? (
+		<>
+			<button
+				type="button"
+				className={SECONDARY_BUTTON}
+				disabled={busy}
+				onClick={() => {
+					setSaveError("");
+					if (creating) navigate(APP_PAGES.documents.path);
+					else setChanges(null);
+				}}
+			>
+				Cancel
+			</button>
+			<button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={saveText}>
+				{creating ? "Create" : "Save"}
+			</button>
+		</>
+	) : writable && record ? (
+		<>
+			<button type="button" className={SECONDARY_BUTTON} onClick={() => setChanges({})}>
+				<svg
+					viewBox="0 0 16 16"
+					className="size-3.5"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					aria-hidden="true"
+				>
+					<path d="m10.8 2.8 2.4 2.4-7.7 7.7-3 .6.6-3zM9.4 4.2l2.4 2.4" />
+				</svg>
+				Edit
+			</button>
+			<RecordEditorButton
+				onClick={() => void editor.open(() => apiClient.openDocumentInEditor(record.id))}
+				disabled={editor.pending}
+			/>
+			<div className="relative">
+				<ActionsMenu
+					label="More actions"
+					disabled={archive.isArchiving || busy}
+					menuClassName="absolute right-0 top-full mt-1 w-40"
+					actions={[{ label: "Archive", onSelect: () => void archive.archive() }]}
+				/>
+			</div>
+		</>
+	) : null;
 
-    if (isNewDocument && !canWrite) return <Navigate to="/documentation" replace />;
+	const properties = (
+		<RecordProperties>
+			<dt>Type</dt>
+			<dd>
+				{creating ? (
+					<select
+						aria-label="Type"
+						className={FIELD_CLASS}
+						value={newType}
+						onChange={(event) => setNewType(event.target.value as DocumentType)}
+					>
+						{DOCUMENT_TYPE_VALUES.map((value) => (
+							<option key={value} value={value}>
+								{value}
+							</option>
+						))}
+					</select>
+				) : writable ? (
+					<PropertySelect
+						label="Type"
+						value={type}
+						disabled={busy || archive.isArchiving}
+						choices={(DOCUMENT_TYPE_VALUES.includes(type) ? DOCUMENT_TYPE_VALUES : [type, ...DOCUMENT_TYPE_VALUES]).map(
+							(value) => ({ value, label: value }),
+						)}
+						onChange={(next) => {
+							if (next !== type) void write({ type: next as DocumentType }, false);
+						}}
+					>
+						<span className={TYPE_CLASS}>{type}</span>
+					</PropertySelect>
+				) : (
+					<span className={TYPE_CLASS}>{type}</span>
+				)}
+			</dd>
+			{!creating && (
+				<>
+					<dt>Tags</dt>
+					<dd>
+						{writable ? (
+							<ChipInput
+								label="Tags"
+								name="document-tags"
+								placeholder={tags.length ? "" : "None"}
+								value={tags}
+								disabled={busy || archive.isArchiving}
+								onChange={(next) => void write({ tags: next }, false)}
+							/>
+						) : tags.length ? (
+							tags.map((tag) => (
+								<span key={tag} className="rounded-chip bg-surface-2 px-1.5 text-xs">
+									{tag}
+								</span>
+							))
+						) : (
+							"None"
+						)}
+					</dd>
+				</>
+			)}
+			<dt>Folder</dt>
+			<dd>
+				{editing ? (
+					<input
+						aria-label="Folder"
+						className={FIELD_CLASS}
+						placeholder="Top level"
+						value={editingPath}
+						onChange={(event) => setChanges({ ...changes, path: event.target.value })}
+					/>
+				) : (
+					<span className="font-mono text-xs wrap-anywhere">{folder || "Top level"}</span>
+				)}
+			</dd>
+		</RecordProperties>
+	);
 
-    if (!routeIdentity && !isNewDocument) {
-        return (
-            <RecordIndex
-                title="Documentation"
-                path="/documentation"
-                records={id ? [] : docs}
-                emptyMessage={id ? "No document selected" : "No documents"}
-            />
-        );
-    }
-
-    if (isLoading) {
-        return (
-            <div className="flex-1 flex items-center justify-center">
-                <div className="text-gray-500">Loading...</div>
-            </div>
-        );
-    }
-
-    if (isAmbiguousIdConflict(error)) {
-        return <AmbiguousIdNotice message={error.message} />;
-    }
-
-    return (
-        <ErrorBoundary>
-            <div className="h-full bg-white dark:bg-gray-900 flex flex-col transition-colors duration-200">
-                {/* Header Section - Confluence/Linear Style */}
-                <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 transition-colors duration-200">
-                    <div className="max-w-4xl mx-auto px-4 py-4 sm:px-8 sm:py-6">
-                        {/* The header and its metadata row wrap, so on a narrow window the buttons stay on the page. */}
-                        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 mb-6">
-                            <div className="min-w-0 flex-1">
-                                {isEditing ? (
-                                    <div className="space-y-3 mb-2">
-                                        <input
-                                            type="text"
-                                            value={docTitle}
-                                            onChange={(e) => setDocTitle(e.target.value)}
-                                            className="text-3xl font-bold text-gray-900 dark:text-gray-100 w-full bg-transparent border border-gray-300 dark:border-gray-600 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-transparent transition-colors duration-200"
-                                            placeholder="Document title"
-                                        />
-                                        <input
-                                            type="text"
-                                            value={docPath}
-                                            onChange={(e) => setDocPath(e.target.value)}
-                                            className="w-full max-w-md bg-transparent border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-transparent transition-colors duration-200"
-                                            placeholder="guides/setup"
-                                        />
-                                    </div>
-                                ) : (
-                                    <h1 className="wrap-anywhere text-2xl sm:text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2 transition-colors duration-200">
-                                        {docTitle || document?.title || (title ? decodeURIComponent(title) : `Document ${id}`)}
-                                    </h1>
-                                )}
-                                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-500 dark:text-gray-400 transition-colors duration-200">
-                                    {isArchived && <ArchivedLabel />}
-                                    <div className="flex items-center space-x-2">
-                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                  d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a.997.997 0 01-1.414 0l-7-7A1.997 1.997 0 013 12V7a4 4 0 014-4z"/>
-                                        </svg>
-                                        <span>ID: {document?.id || `doc-${id}`}</span>
-                                    </div>
-                                    <div className="flex items-center space-x-2">
-                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                  d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
-                                        </svg>
-                                        <span>Documentation</span>
-                                    </div>
-                                    {document?.path && (
-                                        <div className="flex items-center space-x-2">
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                      d="M3 7h5l2 2h11v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>
-                                            </svg>
-                                            <span className="min-w-0 wrap-anywhere">{document.path}</span>
-                                        </div>
-                                    )}
-                                    {document?.createdDate && (
-                                        <div className="flex items-center space-x-2">
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor"
-                                                 viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                      d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-                                            </svg>
-                                            <span>Created: <StoredDate value={document.createdDate} dateFormat={dateFormat} /></span>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                            <div className="flex items-center space-x-3">
-                                {showEditAction && (
-                                    <button
-                                        onClick={handleEdit}
-                                        className="inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200"
-                                    >
-                                        <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor"
-                                             viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                  d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
-                                        </svg>
-                                        Edit
-                                    </button>
-                                )}
-                                {showEditAction && currentDocument && (
-                                    <RecordEditorButton
-                                        onClick={() => void editor.open(() => apiClient.openDocumentInEditor(currentDocument.id))}
-                                        disabled={editor.pending}
-                                    />
-                                )}
-                                {archiveRecord && <ArchiveButton onClick={archive} disabled={isArchiving} />}
-                                {isEditing && (
-                                    <div className="flex items-center space-x-2">
-	                                        <button
-	                                            onClick={handleCancelEdit}
-	                                            className="inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 dark:focus:ring-gray-400 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200"
-	                                        >
-	                                            Cancel
-	                                        </button>
-                                        <button
-                                            onClick={handleSave}
-                                            disabled={!hasChanges || isSaving}
-	                                            className={`inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 ${
-	                                                hasChanges && !isSaving
-	                                                    ? 'bg-blue-600 dark:bg-blue-600 text-white hover:bg-blue-700 dark:hover:bg-blue-700 focus:ring-blue-500 dark:focus:ring-blue-400'
-	                                                    : 'bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
-	                                            }`}
-	                                        >
-                                            <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor"
-                                                 viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                                      d="M5 13l4 4L19 7"/>
-                                            </svg>
-                                            {isSaving ? 'Saving...' : 'Save'}
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                    {archiveError && <ArchiveRefusal message={archiveError} onDismiss={dismissArchiveError} />}
-                    {editor.failure && <RecordEditorFailure failure={editor.failure} onDismiss={editor.dismiss} />}
-                </div>
-
-                {/* Content Section */}
-                <div className="flex-1 bg-gray-50 dark:bg-gray-800 transition-colors duration-200 flex flex-col">
-                    <div className="flex-1 p-4 sm:p-8 flex flex-col min-h-0">
-                        <MarkdownEditor
-                            value={content}
-                            onChange={(val) => setContent(val || '')}
-                            isEditing={isEditing}
-                        />
-                    </div>
-                </div>
-
-                {/* Save Error Alert */}
-                {saveError && (
-                    <div className="border-t border-red-200 bg-red-50 px-8 py-3">
-                        <div className="flex items-center space-x-3">
-                            <svg className="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.464 0L4.35 16.5c-.77.833.192 2.5 1.732 2.5z"/>
-                            </svg>
-                            <span className="text-sm text-red-700">Failed to save: {saveError.message}</span>
-                            <button
-                                onClick={() => setSaveError(null)}
-                                className="ml-auto text-red-700 hover:text-red-900"
-                            >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                          d="M6 18L18 6M6 6l12 12"/>
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {/* Save Success Toast */}
-            {showSaveSuccess && (
-                <SuccessToast
-                    message={`Document "${docTitle}" saved successfully!`}
-                    onDismiss={() => setShowSaveSuccess(false)}
-                    icon={
-                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                                  d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                        </svg>
-                    }
-                />
-            )}
-        </ErrorBoundary>
-    );
+	return (
+		<RecordReader {...reader} actions={actions} outlineKey={editing ? undefined : content} properties={properties}>
+			{archive.archiveError && (
+				<ArchiveRefusal message={archive.archiveError} onDismiss={archive.dismissArchiveError} />
+			)}
+			{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
+			{saveError && (
+				<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
+					{saveError}
+				</p>
+			)}
+			{editing ? (
+				<label className="grid gap-2">
+					<span className="section-caption">Title</span>
+					<input
+						type="text"
+						className={FIELD_CLASS + " record-title"}
+						placeholder="Document title"
+						value={title}
+						onChange={(event) => setChanges({ ...changes, title: event.target.value })}
+					/>
+				</label>
+			) : (
+				<h1 className="record-title">{title}</h1>
+			)}
+			{record && (
+				<div className="record-meta">
+					<span>{record.id}</span>
+					<span className={TYPE_CLASS}>{record.type}</span>
+					{record.archived && <ArchivedLabel />}
+					<span>
+						Updated <StoredDate value={record.updatedDate ?? record.createdDate} dateFormat={dateFormat} />
+					</span>
+					<span>
+						Created <StoredDate value={record.createdDate} dateFormat={dateFormat} />
+					</span>
+				</div>
+			)}
+			{editing ? (
+				<div className="task-markdown overflow-hidden rounded-control border border-line">
+					<MDEditor
+						value={content}
+						onChange={(value) => setChanges({ ...changes, content: value ?? "" })}
+						preview="edit"
+						height="65vh"
+						data-color-mode={theme}
+						textareaProps={{ "aria-label": "Document text", placeholder: "Write your documentation here…" }}
+					/>
+				</div>
+			) : (
+				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
+					{content.trim() ? (
+						<MermaidMarkdown source={content} theme={theme} omitLeadingTitle={title} />
+					) : (
+						<p className="text-ink-3">No content yet.</p>
+					)}
+				</div>
+			)}
+			{savedTitle && (
+				<SuccessToast message={`Document "${savedTitle}" saved successfully!`} onDismiss={() => setSavedTitle("")} />
+			)}
+		</RecordReader>
+	);
 }

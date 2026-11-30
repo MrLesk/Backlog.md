@@ -1,3 +1,4 @@
+import PropertySelect from "./PropertySelect";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
@@ -1890,49 +1891,6 @@ function PropertyText({ value, mono = false }: { value: string; mono?: boolean }
   return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs font-normal text-ink-2" : ""}`}>{value}</span>;
 }
 
-interface PropertySelectProps {
-  /** The accessible name of the select, such as "Task status". */
-  label: string;
-  value: string;
-  choices: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  describedBy?: string;
-  invalid?: boolean;
-  /** The value as drawn: a status mark, priority bars, a chip or text. */
-  children: React.ReactNode;
-}
-
-/**
- * A property value that changes in place: the value is drawn as in the page, and a native select lies over it,
- * invisible, so a click anywhere on it opens the choices and the keyboard and screen readers use the select as usual.
- * Only a change of the choice calls onChange. The filter panel of the Tasks page draws its selects the same way.
- */
-function PropertySelect({ label, value, choices, onChange, disabled, describedBy, invalid, children }: PropertySelectProps) {
-  return (
-    <span className="relative inline-flex property-field min-w-0 items-center gap-[7px] hover:bg-hover has-[select:disabled]:opacity-60">
-      <span aria-hidden="true" className="flex min-w-0 items-center gap-[7px]">
-        {children}
-      </span>
-      <select
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-invalid={invalid || undefined}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-      >
-        {choices.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
-    </span>
-  );
-}
-
 /** Acceptance criteria or Definition of Done items outside edit mode, each checked in place while the task can change. */
 function Checklist({
   items,
@@ -1973,7 +1931,7 @@ function Checklist({
 function MarkdownText({ source, theme }: { source: string; theme: "light" | "dark" }) {
   return (
     <div className="task-markdown" data-color-mode={theme}>
-      <MermaidMarkdown source={source} />
+      <MermaidMarkdown source={source} theme={theme} />
     </div>
   );
 }

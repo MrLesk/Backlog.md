@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
+import { SECONDARY_BUTTON } from "./TaskPageLayout";
 
 /** Why a file did not open in the editor, and the path the person can copy to open it another way. */
 interface EditorFailure {
@@ -81,9 +82,9 @@ export function RecordEditorButton({ onClick, disabled }: { onClick: () => void;
 			type="button"
 			onClick={onClick}
 			disabled={disabled}
-			className="inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200 disabled:opacity-50"
+			className={SECONDARY_BUTTON}
 		>
-			<EditorIcon className="w-4 h-4 mr-2" />
+			<EditorIcon />
 			Open in editor
 		</button>
 	);

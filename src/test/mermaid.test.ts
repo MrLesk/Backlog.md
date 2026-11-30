@@ -41,7 +41,8 @@ describe("renderMermaidIn", () => {
 		dom.window.close();
 	});
 
-	it("uses run API when available", async () => {
+	it("renders with the requested theme after switching from light to dark", async () => {
+		const themes: string[] = [];
 		// biome-ignore lint/suspicious/noExplicitAny: Mock needed for testing
 		(globalThis as any).__MERMAID_MOCK__ = {
 			default: {
@@ -52,7 +53,7 @@ describe("renderMermaidIn", () => {
 						el.innerHTML = "<svg><text>mock-run</text></svg>";
 					}
 				},
-				initialize: () => {},
+				initialize: ({ theme }: { theme: string }) => themes.push(theme),
 			},
 		};
 
@@ -62,6 +63,11 @@ describe("renderMermaidIn", () => {
 		const mermaidDiv = container.querySelector(".mermaid");
 		expect(mermaidDiv).toBeTruthy();
 		expect(mermaidDiv?.innerHTML).toContain("mock-run");
+
+		const next = createContainerWithMermaid();
+		await renderMermaidIn(next.container as HTMLElement, "dark");
+		expect(next.container.querySelector(".mermaid svg")).toBeTruthy();
+		expect(themes).toEqual(["default", "dark"]);
 	});
 
 	it("falls back to render API when run is not available", async () => {

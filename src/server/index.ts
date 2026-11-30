@@ -1533,33 +1533,25 @@ export class BacklogServer {
 	private async handleUpdateDoc(req: Request, docId: string): Promise<Response> {
 		try {
 			const body = await req.json();
-			const content = typeof body?.content === "string" ? body.content : undefined;
-			const title = typeof body?.title === "string" ? body.title : undefined;
-			const path = parseUpdateDocumentPath(body?.path);
-			const type = parseDocumentType(body?.type);
-			const tags = parseDocumentTags(body?.tags);
-
-			if (typeof content !== "string") {
-				return Response.json({ error: "Document content is required" }, { status: 400 });
+			const content: unknown = body?.content;
+			if (content !== undefined && typeof content !== "string") {
+				return Response.json({ error: "Document content must be a string." }, { status: 400 });
 			}
-
-			let normalizedTitle: string | undefined;
-
-			if (typeof title === "string") {
-				normalizedTitle = title.trim();
-				if (normalizedTitle.length === 0) {
-					return Response.json({ error: "Document title cannot be empty" }, { status: 400 });
-				}
+			const title = typeof body?.title === "string" ? body.title.trim() : undefined;
+			if (title === "") {
+				return Response.json({ error: "Document title cannot be empty" }, { status: 400 });
 			}
-
-			const document = await this.core.updateDocumentFromInput({
-				id: docId,
+			const changes = {
 				content,
-				...(normalizedTitle && { title: normalizedTitle }),
-				...(path !== undefined && { path }),
-				...(type !== undefined && { type }),
-				...(tags !== undefined && { tags }),
-			});
+				title,
+				path: parseUpdateDocumentPath(body?.path),
+				type: parseDocumentType(body?.type),
+				tags: parseDocumentTags(body?.tags),
+			};
+			if (Object.values(changes).every((value) => value === undefined)) {
+				return Response.json({ error: "Provide at least one document field to update." }, { status: 400 });
+			}
+			const document = await this.core.updateDocumentFromInput({ id: docId, ...changes });
 			return Response.json({ success: true, ...document });
 		} catch (error) {
 			if (error instanceof SyntaxError) {
