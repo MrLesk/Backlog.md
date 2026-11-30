@@ -132,6 +132,22 @@ describe("workspace list", () => {
 		expect(result.json().projects.map((project: { id: string }) => project.id)).toEqual(["123", "true"]);
 	});
 
+	it("rejects different checkout roots that configure the same Backlog data folder", async () => {
+		await mkdir(join(root, "parent"));
+		const nested = await createProject("parent/app", ["Open"]);
+		await nested.createTaskFromInput({ title: "Shared task", status: "Open" });
+		await writeFile(join(root, "parent/backlog.config.yml"), "project_name: Parent\nbacklog_directory: app/backlog\n");
+		await writeFile(
+			join(root, "backlog-workspace.yml"),
+			"projects:\n  parent: {path: parent}\n  app: {path: parent/app}\n",
+		);
+		const result = await list(root, "--json");
+		expect(result.exitCode).toBe(0);
+		const [parent, app] = result.json().projects;
+		expect(parent.error).toMatch(/same.*app/i);
+		expect(app.error).toMatch(/same.*parent/i);
+	});
+
 	it("reports alternate letter casing as a duplicate only when both paths point to one directory", async () => {
 		await createProject("Client", ["Open"]);
 		const sameDirectory = existsSync(join(root, "client"));

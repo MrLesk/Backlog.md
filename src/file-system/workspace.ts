@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parse } from "yaml";
+import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 
 export const DEFAULT_WORKSPACE_FILE = "backlog-workspace.yml";
 
@@ -27,7 +28,7 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 	}
 
 	const projects: WorkspaceProject[] = [];
-	const roots = new Map<string, WorkspaceProject>();
+	const projectDirectories = new Map<string, WorkspaceProject>();
 	for (const [id, entry] of entries) {
 		if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) {
 			throw new Error(
@@ -49,9 +50,11 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 		let identity: string;
 		try {
 			project.path = await realpath(project.path);
-			const directory = await stat(project.path, { bigint: true });
+			// Two different checkout roots may configure the same Backlog folder. That is one set of records.
+			const dataDirectory = resolveBacklogDirectory(project.path).backlogPath ?? project.path;
+			const directory = await stat(dataDirectory, { bigint: true });
 			if (!directory.isDirectory()) {
-				project.error = "The project path is not a directory.";
+				project.error = `Not a project directory: ${dataDirectory}`;
 				continue;
 			}
 			// On a case-insensitive volume realpath can preserve two spellings of the same directory.
@@ -61,12 +64,12 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 			continue;
 		}
 
-		const first = roots.get(identity);
+		const first = projectDirectories.get(identity);
 		if (first) {
-			first.error ??= `Same project directory as "${id}".`;
-			project.error = `Same project directory as "${first.id}".`;
+			first.error ??= `Same project data directory as "${id}".`;
+			project.error = `Same project data directory as "${first.id}".`;
 		} else {
-			roots.set(identity, project);
+			projectDirectories.set(identity, project);
 		}
 	}
 	return projects;

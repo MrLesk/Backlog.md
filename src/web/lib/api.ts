@@ -3,6 +3,7 @@ import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/dupl
 import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
 import { type TaskDetail, toTaskDetail } from "../../core/task-detail.ts";
+import type { WorkspaceProjectData } from "../../core/workspace.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -94,7 +95,6 @@ export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "p
 export interface InitializationStatus {
 	initialized: boolean;
 	projectPath: string;
-	branch?: string | null;
 	backlogDirectory?: string | null;
 	backlogDirectorySource?: "backlog" | ".backlog" | "custom" | null;
 	configLocation?: "folder" | "root" | null;
@@ -729,6 +729,14 @@ export class ApiClient {
 
 	async checkStatus(): Promise<InitializationStatus> {
 		return this.fetchJson<InitializationStatus>(`${API_BASE}/status`);
+	}
+
+	async openProject(): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/open`, { method: "POST" });
+	}
+
+	async fetchProjectOverview(withRecords: boolean): Promise<WorkspaceProjectData> {
+		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?records=${withRecords}`);
 	}
 
 	async initializeProject(options: {

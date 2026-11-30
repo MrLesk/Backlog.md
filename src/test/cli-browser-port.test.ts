@@ -193,7 +193,10 @@ describe("browser command port selection", () => {
 		try {
 			await waitForOutput(child, "browser interface running");
 			const result = await fetch(`http://127.0.0.1:${probe.port}/api/workspace`);
-			expect(await result.json()).toMatchObject({ mode: "workspace", projects: [{ id: "product", name: "Product" }] });
+			expect(await result.json()).toMatchObject({
+				mode: "workspace",
+				projects: [{ id: "product", projectName: "Product" }],
+			});
 			expect(await readFile(configPath, "utf8")).toBe(legacy);
 		} finally {
 			await stopChild(child);

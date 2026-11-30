@@ -63,6 +63,41 @@ afterEach(async () => {
 });
 
 describe("browser corpus loading progress", () => {
+	it("closes the socket and drains its first content store load before disposing the project", async () => {
+		server = new BacklogServer(testDir);
+		const core = standaloneProjectOf(server).core;
+		const loadTasks = core.loadTasks.bind(core);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let loads = 0;
+		core.loadTasks = async (...args) => {
+			loads++;
+			started.resolve();
+			await release.promise;
+			return loadTasks(...args);
+		};
+		await server.start(0, false);
+		const port = server.getPort() ?? 0;
+		const { socket } = await openSocket(port);
+		await withTimeout(started.promise, "first content store load", 2000);
+		const firstStore = core.getContentStore();
+		const closed = new Promise<void>((resolve) => socket.addEventListener("close", () => resolve(), { once: true }));
+		const stopped = server.stop();
+		try {
+			await withTimeout(closed, "closing the socket while initialization is held", 2000);
+		} finally {
+			release.resolve();
+		}
+		const loadedStore = await firstStore;
+		await stopped;
+		expect(loads).toBe(1);
+		try {
+			expect(await core.getContentStore()).not.toBe(loadedStore);
+		} finally {
+			core.disposeContentStore();
+		}
+	});
+
 	it("forwards Core progress verbatim to current and late sockets without duplicating the shared load", async () => {
 		let loadCalls = 0;
 		let reportPhase: () => void = () => {};

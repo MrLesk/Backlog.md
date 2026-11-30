@@ -4,6 +4,7 @@ import { projectPageBase } from "../lib/workspace.ts";
 interface BrowserConnectionOptions {
 	enabled: boolean;
 	projectId?: string;
+	overview?: boolean;
 	onMessage: (data: unknown) => void;
 	onDisconnect: () => void;
 	onReconnect: () => void;
@@ -12,6 +13,7 @@ interface BrowserConnectionOptions {
 export function useBrowserConnection({
 	enabled,
 	projectId,
+	overview = false,
 	onMessage,
 	onDisconnect,
 	onReconnect,
@@ -26,7 +28,8 @@ export function useBrowserConnection({
 		if (!enabled) return;
 		const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 		const path = projectId ? `${projectPageBase(projectId)}/ws` : "";
-		const url = `${protocol}//${window.location.host}${path}`;
+		const url = new URL(path, `${protocol}//${window.location.host}`);
+		if (projectId && overview) url.searchParams.set("view", "overview");
 		let socket: WebSocket | null = null;
 		let retryTimer: ReturnType<typeof setTimeout> | undefined;
 		let needsCatchUp = false;
@@ -43,7 +46,7 @@ export function useBrowserConnection({
 			if (socket) return;
 			clearTimeout(retryTimer);
 			try {
-				socket = new WebSocket(url);
+				socket = new WebSocket(url.href);
 			} catch (error) {
 				console.error("Failed to create browser WebSocket:", error);
 				handleClose();
@@ -85,7 +88,7 @@ export function useBrowserConnection({
 				socket.close();
 			}
 		};
-	}, [enabled, projectId]);
+	}, [enabled, projectId, overview]);
 
 	return { isOnline, retry: () => retryRef.current?.() };
 }
