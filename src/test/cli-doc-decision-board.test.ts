@@ -38,6 +38,7 @@ describe("CLI Integration", () => {
 			},
 			false,
 		);
+		await Bun.write(join(core.filesystem.docsDir, "guides", "README.md"), "# Unmanaged export proof");
 		const assets = join(core.filesystem.docsDir, "..", "assets");
 		const output = join(TEST_DIR, "public", "backlog");
 		await Bun.write(join(assets, "task.txt"), "task attachment");
@@ -47,12 +48,14 @@ describe("CLI Integration", () => {
 		const index = Bun.file(join(output, "index.html"));
 		await $`bun ${CLI_PATH} browser export ${output} --tasks --docs`.cwd(TEST_DIR).quiet();
 		expect(await index.text()).toContain("Publishing guide");
+		expect(await index.text()).toContain("Unmanaged export proof");
 		expect(await Bun.file(join(output, "assets", "guide.txt")).text()).toBe("guide attachment");
 
 		await $`bun ${CLI_PATH} browser export ${output} --tasks`.cwd(TEST_DIR).quiet();
 		const taskExport = await index.text();
 		expect(taskExport).toContain("Publish this task");
 		expect(taskExport).not.toContain("Publishing guide");
+		expect(taskExport).not.toContain("Unmanaged export proof");
 		expect(await Bun.file(join(output, "assets", "guide.txt")).exists()).toBe(false);
 		expect(await Bun.file(join(output, "assets", "task.txt")).text()).toBe("task attachment");
 		expect(await Bun.file(join(output, "assets", "site.txt")).text()).toBe("site attachment");

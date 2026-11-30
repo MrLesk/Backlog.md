@@ -63,12 +63,12 @@ describe("Docs index", () => {
 		}
 	});
 
-	function render(query = "") {
+	function render(query = "", docs = documents) {
 		window.history.replaceState(null, "", `/documentation${query}`);
 		act(() =>
 			root.render(
 				<BrowserRouter>
-					<DocumentationIndex docs={documents} isLoading={false} onRetry={() => {}} />
+					<DocumentationIndex docs={docs} isLoading={false} onRetry={() => {}} />
 				</BrowserRouter>,
 			),
 		);
@@ -94,6 +94,28 @@ describe("Docs index", () => {
 		expect(document.querySelector("ul")?.hidden).toBe(false);
 		act(() => nested.click());
 		expect(list?.hidden).toBe(false);
+	});
+
+	it("gives equal filenames distinct routes and finds them by the full Docs-relative path", () => {
+		const paths = ["guides/README.md", "guides/sub & dir/README.md"];
+		const docs = paths.map(
+			(path): Document => ({
+				id: "",
+				kind: "file",
+				path,
+				title: "Setup",
+				type: "guide",
+				createdDate: "",
+				rawContent: "",
+			}),
+		);
+		render("", docs);
+		expect(links()).toEqual(paths.map((path) => `/documentation/file?${new URLSearchParams({ path })}`));
+		act(() => {
+			window.history.pushState(null, "", "?search=sub+%26+dir");
+			window.dispatchEvent(new window.PopStateEvent("popstate"));
+		});
+		expect(links()).toEqual(["/documentation/file?path=guides%2Fsub+%26+dir%2FREADME.md"]);
 	});
 
 	it("combines a type from the URL with case-insensitive ID search and updates the URL from a filter button", () => {

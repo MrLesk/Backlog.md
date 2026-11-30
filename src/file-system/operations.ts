@@ -11,6 +11,7 @@ import {
 	DEFAULT_STATUSES,
 	FALLBACK_STATUS,
 } from "../constants/index.ts";
+import { updateMarkdownFile } from "../markdown/document-file.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
@@ -26,6 +27,7 @@ import type {
 	ContentRecordKind,
 	Decision,
 	Document,
+	MarkdownDocumentFile,
 	Milestone,
 	Task,
 	TaskListFilter,
@@ -42,7 +44,8 @@ import {
 	documentIdKey,
 	documentIdsEqual,
 	documentNotFoundMessage,
-	findDocumentById,
+	findDocumentBySelector,
+	isDocumentFileSelector,
 	normalizeDocumentId,
 } from "../utils/document-id.ts";
 import { normalizeDocumentRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
@@ -851,9 +854,18 @@ export class FileSystem {
 	}
 
 	/** Lock the stable ID before looking up a filename that another edit can change. */
-	async withContentRecordLock<T>(kind: ContentRecordKind, id: string, fn: () => Promise<T>): Promise<T> {
+	async withContentRecordLock<T>(
+		kind: ContentRecordKind,
+		id: string,
+		fn: () => Promise<T>,
+		documentFilePath?: string,
+	): Promise<T> {
 		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") return await fn();
-		const key = kind === "document" ? documentIdKey(id) : decisionIdKey(id);
+		const key = documentFilePath
+			? `file:${documentFilePath}`
+			: kind === "document"
+				? documentIdKey(id)
+				: decisionIdKey(id);
 		// An empty ID cannot match a record. Let the caller return its usual missing-record result.
 		if (!key) return await fn();
 		return await this.withEntityLock(kind, key, fn);
@@ -1710,6 +1722,7 @@ export class FileSystem {
 		document: Document,
 		subPath = "",
 	): Promise<{ relativePath: string; movedFrom: string | undefined }> {
+		if (document.kind === "file") throw new Error("A Markdown file must be edited at its existing path.");
 		if (document.archived) {
 			throw new Error(`Cannot save document ${document.id}: it is archived, and archived documents are read-only.`);
 		}
@@ -1733,6 +1746,24 @@ export class FileSystem {
 
 		document.path = relativePath;
 		return { relativePath, movedFrom };
+	}
+
+	async readDocumentSource(document: Document): Promise<string> {
+		const bytes = await readFile(this.contentRecordFilePath("document", document));
+		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+	}
+
+	async updateDocumentFile(
+		document: MarkdownDocumentFile,
+		changes: { title?: string; content?: string },
+	): Promise<Document> {
+		const original = await this.readDocumentSource(document);
+		if (parseDocument(original, document.path).kind !== "file")
+			throw new Error("This file now belongs to a managed document.");
+		const updated = updateMarkdownFile(original, changes);
+		const filePath = this.contentRecordFilePath("document", document);
+		if (updated !== original) await this.writeRecordFile(filePath, updated, filePath);
+		return parseDocument(updated, document.path);
 	}
 
 	/**
@@ -1796,7 +1827,7 @@ export class FileSystem {
 
 	/**
 	 * Reads the documents stored under one of the two document folders. `path` on each document is
-	 * relative to `directory`. README files are instructions, not documents, and are left out.
+	 * relative to `directory`. The archive contains only managed records.
 	 */
 	private async readDocumentsUnder(
 		directory: string,
@@ -1805,10 +1836,14 @@ export class FileSystem {
 	): Promise<Document[]> {
 		const docs: Document[] = [];
 		for (const relativePath of await this.findDocumentFiles(directory, otherDocumentsDir, unreadable)) {
-			if (basename(relativePath).toLowerCase() === "readme.md") continue;
+			if (directory === this.archiveDocsDir && basename(relativePath).toLowerCase() === "readme.md") continue;
 			try {
-				const content = await Bun.file(join(directory, ...relativePath.split("/"))).text();
-				docs.push({ ...parseDocument(content), path: relativePath });
+				const content = await readFile(join(directory, ...relativePath.split("/")), "utf8");
+				const document =
+					directory === this.docsDir
+						? parseDocument(content, relativePath)
+						: { ...parseDocument(content), path: relativePath };
+				docs.push(document);
 			} catch {
 				// One malformed file must not hide every other document from lookups.
 				unreadable?.push(relativePath);
@@ -1937,6 +1972,10 @@ export class FileSystem {
 	 * of its kind when it is archived. This is the one place that maps `archived` to a folder.
 	 */
 	contentRecordFilePath(kind: ContentRecordKind, record: ContentRecord): string {
+		if (kind === "document" && "kind" in record && record.kind === "file") {
+			if (!record.path || !isDocumentFileSelector(record.path)) throw new Error("Invalid document file path.");
+			return join(this.docsDir, ...record.path.split("/"));
+		}
 		const storage = this.contentRecordStorage(kind);
 		const folder = record.archived ? storage.archiveFolder : storage.folder;
 		return join(folder, ...storage.relativePath(record).split("/"));
@@ -1986,7 +2025,7 @@ export class FileSystem {
 	 * `Core.getDocument`, which fails closed when an archived file claims the same ID.
 	 */
 	async loadDocument(id: string): Promise<Document> {
-		const document = findDocumentById(await this.listDocuments(), id, (candidate) =>
+		const document = findDocumentBySelector(await this.listDocuments(), id, (candidate) =>
 			this.contentRecordProjectPath("document", candidate),
 		);
 		if (!document) {

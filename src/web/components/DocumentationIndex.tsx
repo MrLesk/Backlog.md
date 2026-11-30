@@ -1,11 +1,12 @@
 import { useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType } from "../../types";
+import { documentKey, documentSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { APP_PAGES } from "../lib/app-pages";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { documentUrlPath } from "../utils/urlHelpers";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
 import StoredDate from "./StoredDate";
 
@@ -30,7 +31,8 @@ function lastUpdateTime(doc: Document) {
 function groupByFolder(docs: Document[]) {
 	const folders = new Map<string, Document[]>();
 	for (const doc of docs) {
-		const folder = getDocumentSubPathFromRelativePath(doc.path);
+		const folder =
+			doc.kind === "file" ? doc.path.split("/").slice(0, -1).join("/") : getDocumentSubPathFromRelativePath(doc.path);
 		const group = folders.get(folder);
 		if (group) group.push(doc);
 		else folders.set(folder, [doc]);
@@ -45,9 +47,9 @@ function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSea
 	const tags = doc.tags ?? [];
 	return (
 		<Link
-			to={createRecordUrlPath(APP_PAGES.documents.path, doc)}
+			to={documentUrlPath(doc)}
 			state={{ indexSearch }}
-			aria-label={`Open ${doc.id}: ${doc.title}`}
+			aria-label={doc.kind === "file" ? `Open file ${doc.path}: ${doc.title}` : `Open ${doc.id}: ${doc.title}`}
 			className={`grid min-h-[42px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1 border-t border-line-soft panel-gutter py-2 text-[13px] text-ink hover:bg-hover focus-ring @4xl:py-0 ${desktopColumns}`}
 		>
 			<span className="flex min-w-0 items-center gap-[9px] font-medium">
@@ -66,7 +68,9 @@ function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSea
 					{doc.title}
 				</span>
 			</span>
-			<span className="font-mono text-xs font-medium text-ink-3">{doc.id}</span>
+			<span title={documentKey(doc)} className="truncate font-mono text-xs font-medium text-ink-3">
+				{documentSelector(doc)}
+			</span>
 			<span className="col-span-2 flex min-w-0 flex-wrap items-center gap-1 @4xl:contents">
 				<span className="inline-flex min-w-0">
 					<span className={`${chip} ring-1 ring-line ring-inset`}>{doc.type}</span>
@@ -173,7 +177,7 @@ export default function DocumentationIndex({ docs, isLoading, error, onRetry, da
 			docs.filter(
 				(doc) =>
 					(!type || doc.type === type) &&
-					(doc.title.toLowerCase().includes(query) || doc.id.toLowerCase().includes(query)),
+					(doc.title.toLowerCase().includes(query) || documentKey(doc).toLowerCase().includes(query)),
 			),
 		[docs, query, type],
 	);
@@ -239,7 +243,7 @@ export default function DocumentationIndex({ docs, isLoading, error, onRetry, da
 							className={`sticky top-0 z-10 hidden h-8 items-center gap-x-3.5 border-b border-line-soft bg-surface panel-gutter section-caption @4xl:grid ${desktopColumns}`}
 						>
 							<span>Title</span>
-							<span>ID</span>
+							<span>{docs.some((doc) => doc.kind === "file") ? "ID or file" : "ID"}</span>
 							<span>Type</span>
 							<span>Tags</span>
 							<span>Updated</span>

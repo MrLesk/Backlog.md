@@ -22,12 +22,14 @@ import {
 	type ContentRecordKind,
 	DOCUMENT_TYPE_VALUES,
 	type Document,
+	type DocumentSelectorKind,
 	type SearchPriorityFilter,
 	type SearchResultType,
 	type Task,
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
+import { isDocumentFileSelector } from "../utils/document-id.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
@@ -382,6 +384,13 @@ export class BrowserProject {
 			"/api/doc/:id": {
 				GET: async (req: Request & { params: { id: string } }) => await this.handleGetDoc(req.params.id),
 			},
+			"/api/document-files": {
+				GET: (req: Request) => this.handleDocumentFile(req, "read"),
+				PUT: (req: Request) => this.handleDocumentFile(req, "update"),
+			},
+			"/api/document-files/open-in-editor": {
+				POST: (req: Request) => this.handleDocumentFile(req, "open-in-editor"),
+			},
 			"/api/docs/:id": {
 				GET: async (req: Request & { params: { id: string } }) => await this.handleGetDoc(req.params.id),
 				PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateDoc(req, req.params.id),
@@ -392,7 +401,7 @@ export class BrowserProject {
 			},
 			"/api/docs/:id/open-in-editor": {
 				POST: async (req: Request & { params: { id: string } }) =>
-					await this.handleOpenInEditor({ kind: "document", id: req.params.id }),
+					await this.handleOpenInEditor({ kind: "document", id: req.params.id, selectorKind: "managed" }),
 			},
 			"/api/decisions": {
 				GET: async () => await this.handleListDecisions(),
@@ -1188,11 +1197,26 @@ export class BrowserProject {
 	}
 
 	// Documentation handlers
+	private async handleDocumentFile(req: Request, action: "read" | "update" | "open-in-editor"): Promise<Response> {
+		const path = new URL(req.url).searchParams.get("path") ?? "";
+		if (!isDocumentFileSelector(path)) {
+			return Response.json({ error: "Provide an exact Markdown path relative to the Docs folder." }, { status: 400 });
+		}
+		switch (action) {
+			case "read":
+				return this.handleGetDoc(path, "file");
+			case "update":
+				return this.handleUpdateDoc(req, path, "file");
+			case "open-in-editor":
+				return this.handleOpenInEditor({ kind: "document", id: path, selectorKind: "file" });
+		}
+	}
+
 	private async handleListDocs(): Promise<Response> {
 		try {
-			const store = await this.getContentStoreInstance();
-			const docs = store.getDocuments();
+			const docs = await this.core.listDocuments();
 			const docFiles = docs.map((doc) => ({
+				...(doc.kind === "file" && { kind: doc.kind }),
 				name: doc.path?.split(/[\\/]+/).pop() ?? `${doc.title}.md`,
 				id: doc.id,
 				title: doc.title,
@@ -1210,9 +1234,9 @@ export class BrowserProject {
 		}
 	}
 
-	private async handleGetDoc(docId: string): Promise<Response> {
+	private async handleGetDoc(docId: string, selectorKind: DocumentSelectorKind = "managed"): Promise<Response> {
 		try {
-			const doc = await this.core.getDocument(docId);
+			const doc = await this.core.getDocument(docId, selectorKind);
 			if (!doc) {
 				return Response.json({ error: "Document not found" }, { status: 404 });
 			}
@@ -1258,7 +1282,11 @@ export class BrowserProject {
 		}
 	}
 
-	private async handleUpdateDoc(req: Request, docId: string): Promise<Response> {
+	private async handleUpdateDoc(
+		req: Request,
+		docId: string,
+		selectorKind: DocumentSelectorKind = "managed",
+	): Promise<Response> {
 		try {
 			const body = await req.json();
 			const content: unknown = body?.content;
@@ -1279,7 +1307,7 @@ export class BrowserProject {
 			if (Object.values(changes).every((value) => value === undefined)) {
 				return Response.json({ error: "Provide at least one document field to update." }, { status: 400 });
 			}
-			const document = await this.core.updateDocumentFromInput({ id: docId, ...changes });
+			const document = await this.core.updateDocumentFromInput({ id: docId, selectorKind, ...changes });
 			return Response.json({ success: true, ...document });
 		} catch (error) {
 			if (error instanceof SyntaxError) {

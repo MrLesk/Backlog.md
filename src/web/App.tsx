@@ -49,6 +49,7 @@ import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
 import { pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
+import { documentStoreKey } from '../utils/document-id';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
 
@@ -211,7 +212,7 @@ function AppContent() {
     const nextTasks = reconcileById(tasksRef.current, tasksList);
     tasksRef.current = nextTasks;
     setTasks(nextTasks);
-    const nextDocs = reconcileById(docsRef.current, docsList);
+    const nextDocs = reconcileById(docsRef.current, docsList, documentStoreKey);
     docsRef.current = nextDocs;
     setDocs(nextDocs);
     const nextDecisions = reconcileById(decisionsRef.current, decisionsList);

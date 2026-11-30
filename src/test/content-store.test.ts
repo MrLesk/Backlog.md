@@ -2319,7 +2319,7 @@ describe("ContentStore", () => {
 		if (!publishedTask) {
 			throw new Error("Expected the published task");
 		}
-		if (!publishedDocument) {
+		if (!publishedDocument || publishedDocument.kind === "file") {
 			throw new Error("Expected the published document");
 		}
 		if (!publishedDecision) {

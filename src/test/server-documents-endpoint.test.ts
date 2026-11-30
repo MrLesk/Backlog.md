@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FileSystem } from "../file-system/operations.ts";
 import { serializeDecision, serializeDocument } from "../markdown/serializer.ts";
@@ -49,6 +50,66 @@ describe("BacklogServer document endpoints", () => {
 			server = null;
 		}
 		await safeCleanup(TEST_DIR);
+	});
+
+	it("addresses ordinary documents by exact path and keeps managed IDs out of that endpoint", async () => {
+		const docs = new FileSystem(TEST_DIR).docsDir;
+		await mkdir(join(docs, "guides"));
+		await mkdir(join(docs, "policy"));
+		const header = "---\nowner: support\n---\n";
+		const first = join(docs, "guides", "README.md");
+		const second = join(docs, "policy", "README.md");
+		await writeFile(first, `${header}# Install\n`);
+		await writeFile(second, "# Review\n");
+
+		const endpoint = "/api/document-files?path=guides%2FREADME.md";
+		const read = await fetchJson<Document>(endpoint);
+		expect(read.path).toBe("guides/README.md");
+		expect(read.rawContent).toContain("Install");
+		await fetchJson(endpoint, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "# Configure\n" }),
+		});
+		expect(await readFile(first, "utf8")).toBe(`${header}# Configure\n`);
+		await fetchJson(endpoint, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Installation guide" }),
+		});
+		expect((await fetchJson<Document>(endpoint)).title).toBe("Installation guide");
+		expect(await readFile(second, "utf8")).toBe("# Review\n");
+
+		const wrongKind = await fetch(`http://127.0.0.1:${serverPort}/api/document-files?path=doc-1`);
+		expect(wrongKind.status).toBe(400);
+	});
+
+	it("keeps a .md document ID distinct from a file named with the same string", async () => {
+		const docs = new FileSystem(TEST_DIR).docsDir;
+		await writeFile(
+			join(docs, "release-record.md"),
+			"---\nid: doc-release.md\ntitle: Managed release\n---\nManaged body\n",
+		);
+		const file = join(docs, "doc-release.md");
+		await writeFile(file, "Plain file body\n");
+
+		const byId = "/api/docs/doc-release.md";
+		const byFile = "/api/document-files?path=doc-release.md";
+		expect((await fetchJson<Document>(byId)).rawContent).toContain("Managed body");
+		expect((await fetchJson<Document>(byFile)).rawContent).toContain("Plain file body");
+		await fetchJson(byId, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "Edited managed body" }),
+		});
+		expect(await readFile(file, "utf8")).toBe("Plain file body\n");
+		await fetchJson(byFile, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "Edited file body\n" }),
+		});
+		expect((await fetchJson<Document>(byId)).rawContent).toContain("Edited managed body");
+		expect(await readFile(file, "utf8")).toBe("Edited file body\n");
 	});
 
 	it("creates, lists, views, and moves documents with path metadata", async () => {
