@@ -1,6 +1,7 @@
 import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
+import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import { pageLabelOf } from "../lib/app-pages.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
 
@@ -221,7 +222,8 @@ export default function TaskPageLayout({
  */
 function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: string }) {
 	const addressBarLocation = useAddressBarLocation();
-	const page = pageBeneath(addressBarLocation);
+	const overviewProject = useOverviewTaskProject();
+	const page = pageBeneath(addressBarLocation, overviewProject);
 	const taskText = taskTextTarget(addressBarLocation);
 	const crumbSeparator = (
 		<li aria-hidden="true" className="flex text-ink-3">
@@ -239,7 +241,7 @@ function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: strin
 						to={page}
 						className="rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring"
 					>
-						{pageLabelOf(page.pathname) ?? "Back"}
+						{overviewProject ? "Overview" : (pageLabelOf(page.pathname) ?? "Back")}
 					</Link>
 				</li>
 				{crumbSeparator}

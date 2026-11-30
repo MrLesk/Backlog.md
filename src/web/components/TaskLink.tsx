@@ -2,18 +2,21 @@ import { type ComponentProps, type MouseEvent, useCallback } from "react";
 import { useHref, useLinkClickHandler, useNavigate } from "react-router-dom";
 import type { Task } from "../../types";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
-import { taskLinkTarget } from "../lib/task-links.ts";
+import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
+import { pageBeneath, readTaskRouteState, taskLinkTarget } from "../lib/task-links.ts";
 
 type TaskLinkProps = Omit<ComponentProps<"a">, "href"> & {
 	task: Pick<Task, "id" | "title">;
+	overviewProject?: string;
 };
 
 /**
  * A link to a task, built by taskLinkTarget. It is a real link: a plain click opens the task in the app, and
  * Ctrl/Cmd-click, middle-click and the context menu open it in a new tab.
  */
-export default function TaskLink({ task, onClick, target, ...linkProps }: TaskLinkProps) {
-	const { href, to, state, replace } = taskLinkTarget(task, useAddressBarLocation());
+export default function TaskLink({ task, overviewProject, onClick, target, ...linkProps }: TaskLinkProps) {
+	const editorProject = useOverviewTaskProject();
+	const { href, to, state, replace } = taskLinkTarget(task, useAddressBarLocation(), overviewProject ?? editorProject);
 	const openInApp = useLinkClickHandler(to, { state, replace, target });
 	return (
 		<a
@@ -45,12 +48,24 @@ export function isTaskOpeningClick(event: MouseEvent): boolean {
  */
 export function useOpenTask(): (task: Pick<Task, "id" | "title">) => void {
 	const location = useAddressBarLocation();
+	const overviewProject = useOverviewTaskProject();
 	const navigate = useNavigate();
 	return useCallback(
 		(task) => {
-			const target = taskLinkTarget(task, location);
+			const target = taskLinkTarget(task, location, overviewProject);
 			navigate(target.to, { state: target.state, replace: target.replace });
 		},
-		[location, navigate],
+		[location, navigate, overviewProject],
 	);
+}
+
+/** Return to the entry that opened the task, or replace a shared task address with its originating view. */
+export function useCloseTaskRoute(overviewProject?: string) {
+	const location = useAddressBarLocation();
+	const navigate = useNavigate();
+	return () => {
+		const state = readTaskRouteState(location.state);
+		if (state.background && !state.replaceOnClose) navigate(-1);
+		else navigate(pageBeneath(location, overviewProject), { replace: true });
+	};
 }

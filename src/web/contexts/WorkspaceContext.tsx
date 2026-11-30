@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useReducer, useState } from "react";
 import type { WorkspaceProject } from "../../file-system/workspace";
+import { useBrowserAccess } from "./BrowserAccessContext";
 import { useBrowserConnection } from "../hooks/useBrowserConnection";
 import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../lib/workspace-overview";
 
@@ -9,6 +10,14 @@ interface WorkspaceState {
 }
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export const useWorkspace = () => useContext(WorkspaceContext);
+
+/** The Overview router serves every checkout, so links in its task editor include the owning project explicitly.
+ * A project page's router already supplies that prefix through its basename. */
+export function useOverviewTaskProject() {
+	const workspace = useWorkspace();
+	const { projectId } = useBrowserAccess();
+	return workspace && !workspace.selectedId ? projectId : undefined;
+}
 
 /** A notification from one project only reloads that project's data. */
 function ProjectSubscription({

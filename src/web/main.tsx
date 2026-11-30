@@ -5,6 +5,7 @@ import WorkspacePage from "./components/WorkspacePage";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { ApiClient } from "./lib/api";
 import { browserSnapshot } from "./lib/browser-snapshot";
+import { readTaskRouteState } from "./lib/task-links";
 import { fetchBrowserWorkspace, projectIdFromPath } from "./lib/workspace";
 
 const root = createRoot(document.getElementById("root") as HTMLElement);
@@ -14,10 +15,11 @@ async function openPage() {
 	if (!browserSnapshot && (path === "/" || selectedId)) {
 		const workspace = await fetchBrowserWorkspace();
 		if (workspace.mode === "workspace") {
-			if (selectedId) await new ApiClient({ projectId: selectedId }).openProject();
+			const overview = !selectedId || readTaskRouteState(window.history.state?.usr).fromOverview;
+			if (selectedId && !overview) await new ApiClient({ projectId: selectedId }).openProject();
 			return (
-				<WorkspaceProvider projects={workspace.projects} selectedId={selectedId}>
-					{selectedId ? <App /> : <WorkspacePage />}
+				<WorkspaceProvider projects={workspace.projects} selectedId={overview ? undefined : selectedId}>
+					{overview ? <WorkspacePage /> : <App />}
 				</WorkspaceProvider>
 			);
 		}

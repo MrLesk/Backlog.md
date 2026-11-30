@@ -13,13 +13,14 @@ import Statistics from './components/Statistics';
 import MilestonesPage from './components/MilestonesPage';
 import TaskDetails from './components/TaskDetails';
 import TaskPageLayout from './components/TaskPageLayout';
-import { useOpenTask } from './components/TaskLink';
+import { useCloseTaskRoute, useOpenTask } from './components/TaskLink';
 import InitializationScreen from './components/InitializationScreen';
 import LoadingSpinner from './components/LoadingSpinner';
 import { HealthIndicator } from './components/HealthIndicator';
 import { SuccessToast } from './components/SuccessToast';
 import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAccessContext';
 import { browserSnapshot } from './lib/browser-snapshot';
+import TaskRouteNotice from './components/TaskRouteNotice';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
 import { AddressBarLocationProvider } from './contexts/AddressBarLocationContext';
@@ -74,8 +75,9 @@ type TaskViewState =
       value: Task | TaskDetail | null;
     };
 
-function AppContent() {
+export function AppContent({ overviewTask = false }: { overviewTask?: boolean }) {
   const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
+  const overviewProject = overviewTask ? projectId : undefined;
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
     || (sections.docs && '/documentation')
     || (sections.decisions && '/decisions')
@@ -85,6 +87,8 @@ function AppContent() {
   const pageSessionRef = useRef(0);
   const taskViewRef = useRef<TaskViewState>(taskView);
   taskViewRef.current = taskView;
+  // The workspace unmounts this project when its panel closes. A late response then owns no task page.
+  useEffect(() => () => { taskViewRef.current = { kind: 'closed' }; }, []);
   // Advanced by every completed data refresh, whether or not the records visibly changed.
   const [dataVersion, setDataVersion] = useState(0);
   const detailReadGenerationRef = useRef(0);
@@ -158,14 +162,13 @@ function AppContent() {
   const protocolOnlyLoadingRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const taskRouteAlertRef = useRef<HTMLDivElement | null>(null);
   // The task the address names, if one is open.
   const taskRoute = taskRouteOf(location);
   const routeTaskId = taskRoute?.taskId;
   const routeState = readTaskRouteState(location.state);
   // The page on screen. While a task is open it is the page beneath the task, which stays mounted and keeps its state;
   // the task is shown over it.
-  const pageLocation = taskRoute ? pageBeneath(location) : location;
+  const pageLocation = taskRoute ? pageBeneath(location, overviewProject) : location;
   const taskRouteError = routeState.taskRouteError;
 
   // Set version data attribute on body
@@ -344,16 +347,13 @@ function AppContent() {
   // Opens a task where its link goes, for the Tasks page's shortcuts that are not links: a click elsewhere on a List row
   // or a Board card, and the legacy highlight link.
   const handleOpenTask = useOpenTask();
+  const returnToOrigin = useCloseTaskRoute(overviewProject);
 
   // Back to the page beneath the task: one step back in history to the page it was opened from, or for a task opened
   // from outside the app, to the Tasks page beneath it in place of the task.
   const closeTaskPage = () => {
     clearTaskView();
-    if (routeState.background && !routeState.replaceOnClose) {
-      navigate(-1);
-    } else {
-      navigate(pageBeneath(location), { replace: true });
-    }
+    returnToOrigin();
   };
 
   // The task route says which task is open; the reader below is what reads it. Opening the session
@@ -370,7 +370,7 @@ function AppContent() {
 
     if (!isValidTaskId(routeTaskId)) {
       clearTaskView();
-      navigate(pageBeneath(location), {
+      navigate(pageBeneath(location, overviewProject), {
         replace: true,
         state: { taskRouteError: `"${routeTaskId}" is not a valid task ID.` } satisfies TaskRouteState,
       });
@@ -383,13 +383,8 @@ function AppContent() {
       return;
     }
     openTaskPage(routeTaskId);
-  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, routeTaskId, sections.tasks]);
+  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, overviewProject, routeTaskId, sections.tasks]);
 
-  useEffect(() => {
-    if (taskRouteError) {
-      taskRouteAlertRef.current?.focus();
-    }
-  }, [taskRouteError]);
 
   // Incremental refresh: the single-card reorder path's surgical store update,
   // generalized. Refetches only the search corpus (plus milestone entities when
@@ -520,12 +515,12 @@ function AppContent() {
             : error instanceof ApiError && error.status === 404
               ? `Task "${taskId}" was not found.`
               : `Task "${taskId}" could not be opened. Try again.`;
-      navigate(pageBeneath(location), {
+      navigate(pageBeneath(location, overviewProject), {
         replace: true,
         state: { taskRouteError: message } satisfies TaskRouteState,
       });
     },
-    [clearTaskView, location, navigate],
+    [clearTaskView, location, navigate, overviewProject],
   );
   const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
   useEffect(() => {
@@ -662,22 +657,21 @@ function AppContent() {
 
   // Show loading state while checking initialization
   if (isInitialized === null) {
+    if (overviewTask && taskRoute) {
+      return <TaskPageLayout taskId={taskRoute.taskId} presentation={taskRoute.presentation} onClose={closeTaskPage} />;
+    }
     return (
-      <ThemeProvider>
         <div className="min-h-screen flex items-center justify-center" role="status">
           <LoadingSpinner size="md" text="" />
           <span className="sr-only">Loading</span>
         </div>
-      </ThemeProvider>
     );
   }
 
   // Show initialization screen if not initialized
   if (isInitialized === false) {
     return (
-      <ThemeProvider>
         <InitializationScreen onInitialized={handleInitialized} />
-      </ThemeProvider>
     );
   }
 
@@ -708,7 +702,7 @@ function AppContent() {
   // open task (pageLocation), and the task is shown over it. A deeper path under a layout is not a task link.
   const invalidTaskLink = (
     <Navigate
-      to={pageBeneath(location)}
+      to={pageBeneath(location, overviewProject)}
       replace
       state={{ taskRouteError: 'That task link is not valid.' } satisfies TaskRouteState}
     />
@@ -778,11 +772,11 @@ function AppContent() {
   // Keep the same task session and editor when the panel expands. A shared panel has an origin in its URL
   // but no previous history entry, so Close must replace the full page with that origin.
   const expandTask = taskRoute?.presentation === 'panel' ? () => {
-    const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location);
+    const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location, overviewProject);
     const fileHash = viewedFileOf(location) ? location.hash : '';
     navigate(target.href + fileHash, {
       replace: true,
-      state: target.state ?? { background: pageBeneath(location), replaceOnClose: true } satisfies TaskRouteState,
+      state: target.state ?? { background: pageBeneath(location, overviewProject), replaceOnClose: true, ...(overviewTask ? { fromOverview: true } : {}) } satisfies TaskRouteState,
     });
   } : undefined;
   const taskPage = sections.tasks && taskView.kind === 'page'
@@ -804,9 +798,8 @@ function AppContent() {
     : undefined;
 
   return (
-    <ThemeProvider>
       <TaskIdIndexProvider tasks={tasks}>
-        <Routes location={pageLocation}>
+        {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
             element={
@@ -838,24 +831,10 @@ function AppContent() {
             <Route path="settings" element={<Settings />} />
             {!canWrite && <Route path="*" element={<Navigate to={landingPath} replace />} />}
           </Route>
-        </Routes>
+        </Routes>}
 
       {taskRouteError && (
-        <div
-          ref={taskRouteAlertRef}
-          role="alert"
-          tabIndex={-1}
-          className="fixed left-1/2 top-4 z-[70] flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-control border border-blocked bg-blocked-bg px-4 py-3 text-sm text-blocked shadow-lg focus-ring"
-        >
-          <span>{taskRouteError}</span>
-          <button
-            type="button"
-            className="shrink-0 font-medium underline decoration-blocked underline-offset-2 hover:no-underline focus-ring"
-            onClick={() => navigate(`${location.pathname}${location.search}`, { replace: true, state: null })}
-          >
-            Dismiss
-          </button>
-        </div>
+        <TaskRouteNotice message={taskRouteError} onDismiss={() => navigate(location, { replace: true, state: null })} />
       )}
 
       {canWrite && taskView.kind === 'create' && (
@@ -893,7 +872,6 @@ function AppContent() {
         />
       )}
       </TaskIdIndexProvider>
-    </ThemeProvider>
   );
 }
 
@@ -905,7 +883,7 @@ function App() {
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
       <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
-          <AppContent />
+          <ThemeProvider><AppContent /></ThemeProvider>
         </AddressBarLocationProvider>
       </Router>
     </BrowserAccessProvider>

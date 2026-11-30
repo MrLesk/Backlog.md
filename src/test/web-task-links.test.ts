@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
-import { pageBeneath, taskLinkTarget } from "../web/lib/task-links.ts";
+import { overviewTaskProject, pageBeneath, taskLinkTarget } from "../web/lib/task-links.ts";
 import { rememberTaskLayout } from "../web/lib/task-view.ts";
 
 const task = { id: "BACK-7", title: "Show the task page" };
@@ -25,6 +25,17 @@ describe("taskLinkTarget", () => {
 			state: { background: { pathname: "/board", search: "?lane=milestone" } },
 			replace: false,
 		});
+	});
+
+	it("opens the clicked project's task even if the Overview URL already names another project", () => {
+		const origin = { pathname: "/", search: "?project=First&tab=active" };
+		const target = taskLinkTarget(task, origin, "Second");
+		const address = new URL(target.to, "http://localhost");
+		expect(address.searchParams.getAll("project")).toEqual(["Second"]);
+		expect(overviewTaskProject(address)).toBe("Second");
+		expect(address.searchParams.get("tab")).toBe("active");
+		expect(target.state?.background).toEqual(origin);
+		expect(overviewTaskProject({ pathname: "/", search: "?project=First&project=Second&task=BACK-7" })).toBeUndefined();
 	});
 
 	it("replaces one dedicated task page with another and keeps the page beneath it", () => {
