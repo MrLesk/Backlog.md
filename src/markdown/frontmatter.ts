@@ -285,8 +285,8 @@ export function preprocessFrontmatter(frontmatter: string): string {
 		.join("\n"); // Always join with \n for consistent YAML parsing
 }
 
-/** Change named record metadata without rewriting unrelated fields. Decision status retains its plain-entry contract. */
-export function updateRecordFrontmatter(content: string, updates: Record<string, unknown>): string {
+/** Change decision metadata without rewriting untouched source. Status retains its plain-entry contract. */
+export function updateDecisionFrontmatter(content: string, updates: Record<string, unknown>): string {
 	const original = parseFrontmatter(preprocessFrontmatter(content)).data;
 	const expected = { ...original };
 	const lines = content.split(/(?<=\n)/);
