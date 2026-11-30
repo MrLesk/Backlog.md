@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30T21:15:00Z'
-updated_date: '2026-11-30T21:38:00Z'
+updated_date: '2026-11-30T21:46:00Z'
 labels: []
 dependencies: []
 references:
@@ -61,6 +61,7 @@ modified_files:
   - src/web/contexts/WorkspaceContext.tsx
   - src/web/lib/api.ts
   - src/web/main.tsx
+  - src/test/test-utils.ts
 ordinal: 448000
 ---
 
@@ -95,6 +96,8 @@ Provide an explicit workspace browse terminal command. Let people read, create a
 
 <!-- SECTION:NOTES:BEGIN -->
 Verified workspace and project isolation through HTTP, MCP, a real interactive terminal and a compiled browser. Tested ID collisions, a removed project, reused task and decision IDs and recovery of older records. A cold review caught extra project loading and unclear restore guidance; both were corrected. A full-context review verified the stale source-question link fix.
+
+Linux CI reproduced the workspace terminal test missing the selected Quit label when the terminal colored its selection mark. The pseudo-terminal test helper now matches visible prompt text. The colored-terminal reproduction failed before the change and passed after it.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
