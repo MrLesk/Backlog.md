@@ -22,6 +22,7 @@ import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { registerMcpCommand } from "./commands/mcp.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
+import { registerWorkspaceCommand } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
@@ -966,24 +967,18 @@ if (process.env.BUN_OPTIONS) {
 // Get version from package.json
 const version = await getVersion();
 
+// Bun global shims may pass the resolved executable as an extra argument.
+let cliArgs = process.argv.slice(2);
+if (/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(cliArgs[0] ?? "")) {
+	cliArgs = cliArgs.slice(1);
+}
+
 // Bare-run entry handling (before Commander parses commands)
 // Show a plain local help entry when invoked without subcommands, unless help/version requested.
 try {
-	let rawArgs = process.argv.slice(2);
-	// Some package managers (e.g., Bun global shims) may inject the resolved
-	// CLI executable path as the first non-node argument. Strip it if detected.
-	if (rawArgs.length > 0) {
-		const first = rawArgs[0];
-		if (
-			typeof first === "string" &&
-			/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(first)
-		) {
-			rawArgs = rawArgs.slice(1);
-		}
-	}
-	const wantsHelp = rawArgs.includes("-h") || rawArgs.includes("--help");
-	const wantsVersion = rawArgs.includes("-v") || rawArgs.includes("--version");
-	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && rawArgs[0] === "--plain");
+	const wantsHelp = cliArgs.includes("-h") || cliArgs.includes("--help");
+	const wantsVersion = cliArgs.includes("-v") || cliArgs.includes("--version");
+	const isBareRoot = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === "--plain");
 	if (isBareRoot && !wantsHelp && !wantsVersion) {
 		let initialized = false;
 		try {
@@ -1008,7 +1003,7 @@ try {
 		await printRootEntry({
 			version,
 			initialized,
-			...(rawArgs.includes("--plain") ? { color: false } : {}),
+			...(cliArgs.includes("--plain") ? { color: false } : {}),
 		});
 		// Ensure we don't enter Commander command parsing
 		process.exit(0);
@@ -1045,6 +1040,7 @@ function getMcpStartCwdOverrideFromArgv(argv = process.argv): string | undefined
 // Global config migration - run before any command processing
 // Only run if we're in a backlog project (skip for init, help, version)
 const shouldRunMigration =
+	cliArgs[0] !== "workspace" &&
 	!process.argv.includes("init") &&
 	!process.argv.includes("--help") &&
 	!process.argv.includes("-h") &&
@@ -6294,6 +6290,8 @@ program
 			reportCommandFailure("Failed to display project overview", err);
 		}
 	});
+
+registerWorkspaceCommand(program);
 
 // Completion command group
 registerCompletionCommand(program);

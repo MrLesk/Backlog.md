@@ -1,15 +1,28 @@
 ---
 id: BACK-834.1
 title: Read a workspace file and list its projects from the CLI
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-23T20:53:00Z'
+updated_date: '2026-11-30T00:50:00Z'
 labels:
   - core
 dependencies: []
 references:
   - https://github.com/MrLesk/Backlog.md/issues/1069
   - src/core/backlog.ts
+  - src/cli.ts
+  - src/file-system/operations.ts
+  - src/formatters/json-output.ts
+  - src/guidelines/cli-instructions/overview.md
+modified_files:
+  - src/file-system/workspace.ts
+  - src/test/workspace-list.test.ts
+  - src/core/workspace.ts
+  - src/commands/workspace.ts
+  - src/cli.ts
+  - src/guidelines/cli-instructions/overview.md
 parent_task_id: BACK-834
 priority: medium
 type: feature
@@ -44,3 +57,25 @@ To settle with the maintainer at plan review: the file name and where it is look
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Proposed for maintainer review, November 29.
+1. Public interface. Run `backlog workspace list` from the folder containing `backlog-workspace.yml`, or supply `--file <path>`. Use the effective CLI directory (including BACKLOG_CWD) to resolve that argument. Project entries are explicit. Edit the YAML file to add or remove a project. The read-only command runs outside any Backlog project. Ask Alex to confirm these conventions before implementing them.
+2. Workspace format. Under `projects`, put each checkout under a unique, stable short key. Each value has a required `path` and optional display `name`. Relative checkout paths start at the workspace file. Absolute paths also work. The key identifies a project to later browser routes, even when two projects have the same task prefix or display name.
+3. Put reading the workspace file and resolving its project entries in a small shared workspace module. Use the existing YAML parser, report malformed manifests clearly, and detect duplicate real checkout paths before opening any project. A missing, invalid, or duplicate project gets an error entry while the other projects remain usable. Look for configuration in the named root, including the existing custom backlog folder rules.
+4. Use one Core per valid project to read its configuration and the current checkout's active tasks. Get its prefix and count tasks in configured status order, including zero counts and retaining actual unlisted statuses. Use the canonical read-only task and config paths, with no file changes, watchers or remote refreshes. Keep output in manifest order.
+5. Register the CLI with Commander, human help and the machine-readable help used by existing commands. Use the existing --plain/--json rules and the schemaVersion/kind envelope for a workspace list. Add a real workspace YAML example and command to the shipped CLI instructions.
+6. Exercise the real CLI in temporary directories with two projects sharing TASK-1, separate names and statuses, a custom backlog location, relative and absolute paths, a missing project and two paths to the same project. Compare file contents before and after. Verify errors, plain/JSON output, shipped help and instructions; run focused tests, types and Biome. Obtain the required cold simplicity and full-context complexity reviews.
+
+For the no-write acceptance criterion, bypass the existing pre-Commander project migration for the workspace command family. Use Core.loadWorkingCopyTasks() for active tasks in the named checkout and core.filesystem.loadConfig() to read the project. Include the invoking legacy project in the no-write regression alongside the listed projects.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Verified the existing Core reads against two temporary CLI-created projects. Both contain TASK-1; one uses a custom tracker folder. Counts stayed separate (API: 0/1/1, Web: 1/0/0), a nonexistent root reported no configuration, and the complete file tree, contents and modification times were unchanged. Statistics and Milestones already have distinct callers and scopes. Wiring a new production flow starts at the workspace command/file contract awaiting maintainer review.
+
+November 30: Alex approved the workspace command, file discovery, YAML entries with stable keys and editing the file to manage projects. Proceeding with the recorded plan.
+<!-- SECTION:NOTES:END -->
