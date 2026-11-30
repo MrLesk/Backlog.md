@@ -26,7 +26,6 @@ const renderNavigation = (isLoading: boolean, taskCount: number, error?: Error, 
 				isLoading={isLoading}
 				error={error}
 				onRetry={async () => {}}
-				onRefreshData={async () => {}}
 			/>
 		</MemoryRouter>,
 	);

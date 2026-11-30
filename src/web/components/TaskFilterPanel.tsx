@@ -1,3 +1,4 @@
+import { useTaskProjectLabel } from "../contexts/BrowserAccessContext";
 import type { Milestone } from "../../types";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { NO_MILESTONE, type TaskPageFilters, UNASSIGNED } from "../lib/task-filters.ts";
@@ -83,6 +84,7 @@ export default function TaskFilterPanel({
 	milestones,
 	milestoneEntities,
 }: TaskFilterPanelProps) {
+	const taskProjectLabel = useTaskProjectLabel();
 	// A link may spell the assignee in another letter case than the option that selects the same tasks.
 	const assigneeOption =
 		assignees.find((name) => name.toLowerCase() === filters.assignee.toLowerCase()) ?? filters.assignee;
@@ -135,8 +137,8 @@ export default function TaskFilterPanel({
 			/>
 			{projects.length > 0 && (
 				<FilterSelect
-					name="Project"
-					label="Filter by project"
+					name={taskProjectLabel}
+					label={`Filter by ${taskProjectLabel.toLowerCase()}` }
 					value={filters.project}
 					options={valuesAsOptions(projects)}
 					onChange={(project) => onChange({ project })}
