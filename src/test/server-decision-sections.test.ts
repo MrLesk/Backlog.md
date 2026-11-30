@@ -51,6 +51,25 @@ describe("decision section round trips", () => {
 		return read.json();
 	}
 
+	it("persists the fields entered together when creating a decision in the browser", async () => {
+		const fields = {
+			title: "Keep a local copy",
+			context: "Read records offline.",
+			decision: "Use Markdown.",
+			consequences: "No account is required.",
+			alternatives: "Use a remote service.",
+		};
+		const response = await fetch(url, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(fields),
+		});
+		expect(response.status).toBe(201);
+		const created = (await response.json()) as Decision;
+		const read = await fetch(`${url}/${created.id}`);
+		expect(await read.json()).toMatchObject(fields);
+	});
+
 	it.each(["\n", "\r\n"])("preserves nested headings and inline hashes with %j line endings", async (newline) => {
 		const sections = {
 			context: "Before\n\n### Detail\n\nContext tail",
