@@ -967,18 +967,24 @@ if (process.env.BUN_OPTIONS) {
 // Get version from package.json
 const version = await getVersion();
 
-// Bun global shims may pass the resolved executable as an extra argument.
-let cliArgs = process.argv.slice(2);
-if (/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(cliArgs[0] ?? "")) {
-	cliArgs = cliArgs.slice(1);
-}
-
 // Bare-run entry handling (before Commander parses commands)
 // Show a plain local help entry when invoked without subcommands, unless help/version requested.
 try {
-	const wantsHelp = cliArgs.includes("-h") || cliArgs.includes("--help");
-	const wantsVersion = cliArgs.includes("-v") || cliArgs.includes("--version");
-	const isBareRoot = cliArgs.length === 0 || (cliArgs.length === 1 && cliArgs[0] === "--plain");
+	let rawArgs = process.argv.slice(2);
+	// Some package managers (e.g., Bun global shims) may inject the resolved
+	// CLI executable path as the first non-node argument. Strip it if detected.
+	if (rawArgs.length > 0) {
+		const first = rawArgs[0];
+		if (
+			typeof first === "string" &&
+			/node_modules[\\/]+backlog\.md-(darwin|linux|windows)-[^\\/]+[\\/]+backlog(\.exe)?$/.test(first)
+		) {
+			rawArgs = rawArgs.slice(1);
+		}
+	}
+	const wantsHelp = rawArgs.includes("-h") || rawArgs.includes("--help");
+	const wantsVersion = rawArgs.includes("-v") || rawArgs.includes("--version");
+	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && rawArgs[0] === "--plain");
 	if (isBareRoot && !wantsHelp && !wantsVersion) {
 		let initialized = false;
 		try {
@@ -1003,67 +1009,13 @@ try {
 		await printRootEntry({
 			version,
 			initialized,
-			...(cliArgs.includes("--plain") ? { color: false } : {}),
+			...(rawArgs.includes("--plain") ? { color: false } : {}),
 		});
 		// Ensure we don't enter Commander command parsing
 		process.exit(0);
 	}
 } catch {
 	// Fall through to normal CLI parsing on any root entry error.
-}
-
-function getMcpStartCwdOverrideFromArgv(argv = process.argv): string | undefined {
-	const args = argv.slice(2);
-	const mcpIndex = args.indexOf("mcp");
-	if (mcpIndex < 0 || args[mcpIndex + 1] !== "start") {
-		return undefined;
-	}
-
-	for (let i = mcpIndex + 2; i < args.length; i++) {
-		const arg = args[i];
-		if (!arg) {
-			continue;
-		}
-		if (arg === "--cwd") {
-			const next = args[i + 1]?.trim();
-			return next || undefined;
-		}
-		if (arg?.startsWith("--cwd=")) {
-			const value = arg.slice("--cwd=".length).trim();
-			return value || undefined;
-		}
-	}
-
-	return undefined;
-}
-
-// Global config migration - run before any command processing
-// Only run if we're in a backlog project (skip for init, help, version)
-const shouldRunMigration =
-	cliArgs[0] !== "workspace" &&
-	!process.argv.includes("init") &&
-	!process.argv.includes("--help") &&
-	!process.argv.includes("-h") &&
-	!process.argv.includes("--version") &&
-	!process.argv.includes("-v") &&
-	process.argv.length > 2; // Ensure we have actual commands
-
-if (shouldRunMigration) {
-	try {
-		const runtimeCwd = await resolveRuntimeCwd({ cwd: getMcpStartCwdOverrideFromArgv() });
-		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
-		if (projectRoot) {
-			const core = new Core(projectRoot);
-
-			// Only migrate if config already exists (project is already initialized)
-			const config = await core.filesystem.loadConfig();
-			if (config) {
-				await core.ensureConfigMigrated();
-			}
-		}
-	} catch (_error) {
-		// Silently ignore migration errors - project might not be initialized yet
-	}
 }
 
 const program = new Command();
@@ -1073,6 +1025,22 @@ program
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see accepted fields and examples.");
+
+// The workspace is an independent, read-only command. Decide whether to migrate only after Commander
+// resolves the actual command, so argument separators and file names cannot change this choice.
+program.hook("preAction", async (_program, command) => {
+	if (command.name() === "init" || command.parent?.name() === "workspace") return;
+	try {
+		const cwd = command.name() === "start" && command.parent?.name() === "mcp" ? command.opts().cwd : undefined;
+		const runtimeCwd = await resolveRuntimeCwd({ cwd });
+		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
+		if (!projectRoot) return;
+		const core = new Core(projectRoot);
+		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+	} catch {
+		// Migration is best effort, as an uninitialized project has no configuration yet.
+	}
+});
 
 addHelpSchema(program.command("init [projectName]"), {
 	required: [],
