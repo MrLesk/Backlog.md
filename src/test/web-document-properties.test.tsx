@@ -86,9 +86,9 @@ it("saves only the chosen property and leaves the document text intact", async (
 			type.value = "specification";
 			type.dispatchEvent(new window.Event("change", { bubbles: true }));
 		});
-		expect(write).toHaveBeenNthCalledWith(1, "doc-1", { type: "specification" });
+		expect(write).toHaveBeenNthCalledWith(1, "doc-1", { type: "specification" }, "managed");
 		await act(async () => main.querySelector<HTMLButtonElement>('button[aria-label="Remove service"]')!.click());
-		expect(write).toHaveBeenNthCalledWith(2, "doc-1", { tags: [] });
+		expect(write).toHaveBeenNthCalledWith(2, "doc-1", { tags: [] }, "managed");
 		expect(main.querySelector("[data-record-prose]")?.textContent).toContain("Read this.");
 		expect(type.value).toBe("specification");
 	} finally {
