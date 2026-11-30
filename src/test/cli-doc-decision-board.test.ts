@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
@@ -237,14 +237,15 @@ describe("CLI Integration", () => {
 
 		it("should list decisions with id, title, and status as plain text", async () => {
 			await $`bun ${CLI_PATH} decision create "Choose Stack" -s accepted`.cwd(TEST_DIR).quiet();
-			await $`bun ${CLI_PATH} decision create "Adopt Free Form Status" -s "Under Review"`.cwd(TEST_DIR).quiet();
+			await appendFile(join(TEST_DIR, "backlog", "config.yml"), '\ndecision_statuses: ["accepted", "Under Review"]\n');
+			await $`bun ${CLI_PATH} decision create "Under review decision" -s "Under Review"`.cwd(TEST_DIR).quiet();
 
 			const result = await $`bun ${CLI_PATH} decision list --plain`.cwd(TEST_DIR).quiet();
 			expect(result.exitCode).toBe(0);
 			const lines = result.stdout.toString().trim().split("\n");
 			expect(lines).toEqual([
 				"decision-1 - Choose Stack (accepted)",
-				"decision-2 - Adopt Free Form Status (Under Review)",
+				"decision-2 - Under review decision (Under Review)",
 			]);
 		});
 

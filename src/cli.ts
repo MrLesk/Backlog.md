@@ -12,6 +12,7 @@ import { configureAdvancedSettings } from "./commands/configure-advanced-setting
 import {
 	addHelpSchema,
 	choiceType,
+	decisionStatusType,
 	getCliTaskTypeValues,
 	priorityType,
 	projectType,
@@ -86,6 +87,7 @@ import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { launchBrowser } from "./utils/browser-launch.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
+import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
 import {
 	type ContentIdentityReport,
@@ -165,6 +167,7 @@ const CONFIG_GET_KEYS = [
 	"defaultAssignee",
 	"defaultStatus",
 	"statuses",
+	"decisionStatuses",
 	"labels",
 	"priorities",
 	"types",
@@ -5135,7 +5138,11 @@ addDecisionSectionOptions(
 	addHelpSchema(decisionCmd.command("create <title>"), {
 		required: [{ name: "title", type: "String", description: "Decision title" }],
 		optional: [
-			{ name: "status", type: "String", description: "Decision status; free-form, defaults to proposed" },
+			{
+				name: "status",
+				type: decisionStatusType,
+				description: "Defaults to proposed if configured, otherwise the first status",
+			},
 			...decisionSectionHelpFields,
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
@@ -5147,7 +5154,7 @@ addDecisionSectionOptions(
 	}),
 )
 	.description("create a decision")
-	.option("-s, --status <status>", "set decision status (free-form, defaults to proposed)")
+	.option("-s, --status <status>", "set decision status")
 	.option("--plain", "use plain text output")
 	.action(async (title: string, options) => {
 		const core = new Core(await requireProjectRoot());
@@ -5167,7 +5174,7 @@ addDecisionSectionOptions(
 		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to update" }],
 		optional: [
 			{ name: "title", type: "String", description: "Replacement title" },
-			{ name: "status", type: "String", description: "New decision status; free-form" },
+			{ name: "status", type: decisionStatusType, description: "New decision status" },
 			...decisionSectionHelpFields,
 			{
 				name: "superseded-by",
@@ -5187,7 +5194,7 @@ addDecisionSectionOptions(
 )
 	.description("edit decision content, title, status or replacement link")
 	.option("-t, --title <title>", "set decision title")
-	.option("-s, --status <status>", "set decision status (free-form)")
+	.option("-s, --status <status>", "set decision status")
 	.option("--superseded-by <id>", "set the replacing decision; pass an empty value to clear")
 	.option("--plain", "use plain text output")
 	.action(async (decisionId: string, options) => {
@@ -5389,7 +5396,7 @@ agentsCmd
 
 // Config command group
 const CONFIG_AVAILABLE_KEYS =
-	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, labels, priorities, types, projects, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
+	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, projects, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
 
 const configCmd = addHelpSchema(program.command("config"), {
 	reads: "Project Backlog.md configuration",
@@ -5520,6 +5527,9 @@ addHelpSchema(configCmd.command("get <key>"), {
 					break;
 				case "statuses":
 					console.log(config.statuses.join(", "));
+					break;
+				case "decisionStatuses":
+					console.log(getDecisionStatusValues(config).join(", "));
 					break;
 				case "labels":
 					console.log(config.labels.join(", "));
@@ -5773,6 +5783,7 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 					break;
 				}
 				case "statuses":
+				case "decisionStatuses":
 				case "labels":
 				case "types":
 				case "priorities":
@@ -5843,6 +5854,7 @@ addHelpSchema(configCmd.command("list"), {
 			console.log(`  defaultAssignee: [${(config.defaultAssignee ?? []).join(", ")}]`);
 			console.log(`  defaultStatus: ${config.defaultStatus || "(not set)"}`);
 			console.log(`  statuses: [${config.statuses.join(", ")}]`);
+			console.log(`  decisionStatuses: [${getDecisionStatusValues(config).join(", ")}]`);
 			console.log(`  labels: [${config.labels.join(", ")}]`);
 			console.log(
 				`  priorities: [${getPriorityOptions(config)
