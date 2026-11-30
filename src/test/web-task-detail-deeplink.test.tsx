@@ -471,7 +471,7 @@ const renderApp = async (
 	const routeMatch = pathname.match(/^\/(?:tasks|board)\/([^/]+)(?:\/[^/]+)?$/);
 	const routeId = routeMatch?.[1]
 		? decodeURIComponent(routeMatch[1])
-		: requestedUrl.searchParams.get("highlight")?.trim() || null;
+		: requestedUrl.searchParams.get("task") || requestedUrl.searchParams.get("highlight")?.trim() || null;
 	const controlledTimer = requestedUrl.searchParams.has("highlight") ? controlTimer(100) : null;
 	const operation = new FetchOperation(`render ${path}`, [
 		expectFetch("initial status", "/api/status"),
@@ -600,8 +600,14 @@ const travel = async (direction: "back" | "forward", expectations: FetchExpectat
 	});
 };
 
-// The open task's page: the page layer over the Tasks page, named by the task's ID and title.
+// The same task detail article is presented in the panel and on its dedicated page.
 const taskPageOf = (container: HTMLElement) => container.querySelector<HTMLElement>("article");
+
+const expandTaskButton = (container: HTMLElement) =>
+	Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find((button) => button.textContent?.trim() === "Expand");
+
+const hasTaskPanelUrl = (pathname: string, id: string) =>
+	window.location.pathname === pathname && new URLSearchParams(window.location.search).get("task") === id;
 
 // The sidebar's Tasks entry, whose text is its label followed by the task count once the tasks have loaded.
 const sidebarTasksLink = (container: HTMLElement) =>
@@ -930,7 +936,7 @@ describe("task detail routes", () => {
 		expect(visibleTaskTitles.slice(0, 2)).toEqual([siblingTask.title, sourceTask.title]);
 	});
 
-	it("uses the canonical board route for task clicks and browser Back", async () => {
+	it("opens the task panel on the board and closes it with browser Back", async () => {
 		const container = await renderApp("/");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "board task");
 		expect(window.location.pathname).toBe("/board");
@@ -945,9 +951,9 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/board/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
-			"canonical board task route",
+			"board with its task panel open",
 		);
 
 		await travel("back");
@@ -1050,11 +1056,11 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/board/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
 			"filtered board task route",
 		);
-		expect(window.location.search).toBe(filteredSearch);
+		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
 
 		await travel("back");
 		assertState(
@@ -1066,11 +1072,11 @@ describe("task detail routes", () => {
 		await travel("forward", [expectFetch("reopened task", "/api/task/BACK-101")]);
 		assertState(
 			() =>
-				window.location.pathname === "/board/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
 			"filtered board Forward",
 		);
-		expect(window.location.search).toBe(filteredSearch);
+		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
 
 		await clickWithHistory(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
 		assertState(
@@ -1078,6 +1084,72 @@ describe("task detail routes", () => {
 			"filtered board close",
 		);
 		expect(window.location.search).toBe(filteredSearch);
+	});
+
+	it.each([
+		{ origin: "/board?label=web&lane=none", expand: false },
+		{ origin: "/milestones", expand: true },
+	])("closes a shared panel back to $origin (expanded: $expand)", async ({ origin, expand }) => {
+		const panelUrl = new URL(origin, "http://localhost");
+		panelUrl.searchParams.set("task", "BACK-101");
+		const container = await renderApp(panelUrl.pathname + panelUrl.search);
+		expect(taskPageOf(container)?.getAttribute("aria-label")).toContain("Fix labels");
+		const expandButton = expandTaskButton(container);
+		expect(expandButton).toBeTruthy();
+
+		if (expand) {
+			await click(expandButton as HTMLButtonElement);
+			expect(window.location.pathname).toBe("/board/BACK-101/fix-labels-caf-docs");
+		}
+		await click(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
+		expect(taskPageOf(container)).toBeNull();
+		expect(window.location.pathname + window.location.search).toBe(origin);
+	});
+
+	it("expands a panel to its link's dedicated page, keeps edits, and closes to the same list", async () => {
+		const container = await renderApp("/tasks?label=web");
+		const link = container.querySelector<HTMLAnchorElement>("a[aria-label^='Open BACK-101:']");
+		const dedicatedPath = "/tasks/BACK-101/fix-labels-caf-docs?label=web";
+		expect(link?.getAttribute("href")).toBe(dedicatedPath);
+		await click(link as HTMLAnchorElement, [expectFetch("opened panel task", "/api/task/BACK-101")]);
+		expect(hasTaskPanelUrl("/tasks", "BACK-101")).toBe(true);
+
+		const edit = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find(
+			(button) => button.textContent?.trim() === "Edit",
+		);
+		await click(edit as HTMLButtonElement);
+		const titleField = () => taskPageOf(container)?.querySelector<HTMLInputElement>("input[aria-label='Title']");
+		await setInputValue(titleField() as HTMLInputElement, "Unsaved panel edit");
+
+		const prompts: string[] = [];
+		window.confirm = (message) => {
+			prompts.push(String(message));
+			return true;
+		};
+		await click(expandTaskButton(container) as HTMLButtonElement);
+		expect(window.location.pathname + window.location.search).toBe(dedicatedPath);
+		expect(titleField()?.value).toBe("Unsaved panel edit");
+		expect(prompts).toHaveLength(0);
+		expect(expandTaskButton(container)).toBeUndefined();
+
+		await clickWithHistory(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
+		expect(prompts).toHaveLength(1);
+		expect(window.location.pathname + window.location.search).toBe("/tasks?label=web");
+		expect(taskPageOf(container)).toBeNull();
+	});
+
+	it("keeps edits when expanding a panel opened through a short task ID", async () => {
+		const container = await renderApp("/tasks?task=101");
+		const edit = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find(
+			(button) => button.textContent?.trim() === "Edit",
+		);
+		await click(edit as HTMLButtonElement);
+		const titleField = () => taskPageOf(container)?.querySelector<HTMLInputElement>("input[aria-label='Title']");
+		await setInputValue(titleField() as HTMLInputElement, "Unsaved title from an alias");
+
+		await click(expandTaskButton(container) as HTMLButtonElement);
+		expect(window.location.pathname).toStartWith("/tasks/");
+		expect(titleField()?.value).toBe("Unsaved title from an alias");
 	});
 
 	it("preserves a type filter when closing a direct board task route", async () => {
@@ -1182,11 +1254,11 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/board/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
 			"sidebar filtered task route",
 		);
-		expect(window.location.search).toBe(filteredSearch);
+		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
 
 		await clickWithHistory(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
 		assertState(
@@ -1227,11 +1299,12 @@ describe("task detail routes", () => {
 		const container = await renderApp("/?highlight=BACK-101&lane=none&type=bug");
 		assertState(
 			() =>
-				window.location.pathname === "/board/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
 			"legacy highlight route",
 		);
-		expect(window.location.search).toBe("?lane=none&type=Bug");
+		expect(new URLSearchParams(window.location.search).get("lane")).toBe("none");
+		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
 
 		const closeButton = container.querySelector("button[aria-label='Close task']");
 		expect(closeButton).toBeTruthy();
@@ -1241,7 +1314,7 @@ describe("task detail routes", () => {
 		expect(window.location.search).toBe("?lane=none&type=Bug");
 	});
 
-	it("pushes a stable list URL and keeps close, Back, and Forward coherent", async () => {
+	it("keeps the filtered list mounted through panel Back, Forward, and Escape", async () => {
 		const container = await renderApp("/tasks?status=To%20Do");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "task list");
 		const ownerDocument = container.ownerDocument;
@@ -1276,13 +1349,13 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/tasks/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/tasks", "BACK-101") &&
 				taskPageOf(container) !== null,
 			"stable task route and task page",
 		);
 		const taskPage = taskPageOf(container);
 		expect(ownerDocument.activeElement).toBe(taskPage);
-		expect(window.location.search).toBe("?status=To%20Do");
+		expect(new URLSearchParams(window.location.search).get("status")).toBe("To Do");
 		// The list stays mounted beneath the page, out of reach until the page closes.
 		expect(title?.closest("[inert]")).toBeTruthy();
 
@@ -1303,7 +1376,7 @@ describe("task detail routes", () => {
 		await travel("forward", [expectFetch("reopened task", "/api/task/BACK-101")]);
 		assertState(
 			() =>
-				window.location.pathname === "/tasks/BACK-101/fix-labels-caf-docs" &&
+				hasTaskPanelUrl("/tasks", "BACK-101") &&
 				taskPageOf(container) !== null,
 			"Forward to reopen the task page",
 		);
@@ -1343,7 +1416,7 @@ describe("task detail routes", () => {
 			(title as HTMLAnchorElement).focus();
 			await click(title as HTMLAnchorElement, [expectFetch("opened parent", "/api/task/BACK-301")]);
 			assertState(
-				() => window.location.pathname === "/tasks/BACK-301/tree-parent" && taskPageOf(container) !== null,
+				() => hasTaskPanelUrl("/tasks", "BACK-301") && taskPageOf(container) !== null,
 				"parent task page",
 			);
 
@@ -1353,11 +1426,11 @@ describe("task detail routes", () => {
 			await click(subtaskTitle as HTMLElement, [expectFetch("opened subtask", "/api/task/BACK-301.1")]);
 			assertState(
 				() =>
-					window.location.pathname === "/tasks/BACK-301.1/tree-child" &&
+					hasTaskPanelUrl("/tasks", "BACK-301.1") &&
 					taskPageOf(container)?.getAttribute("aria-label")?.includes("Tree child") === true,
 				"subtask page",
 			);
-			expect(window.location.search).toBe("?label=web");
+			expect(new URLSearchParams(window.location.search).get("label")).toBe("web");
 
 			await pressWithHistory(taskPageOf(container) as HTMLElement, "Escape");
 			assertState(
@@ -1447,7 +1520,7 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/tasks/JIRA-007/jira-task" &&
+				hasTaskPanelUrl("/tasks", "JIRA-007") &&
 				taskPageOf(container)?.getAttribute("aria-label")?.includes("Jira task") === true,
 			"unambiguous cross-prefix task route",
 		);
@@ -1466,7 +1539,7 @@ describe("task detail routes", () => {
 
 		assertState(
 			() =>
-				window.location.pathname === "/tasks/TASK-PREFIXED/legacy-prefixed-task" &&
+				hasTaskPanelUrl("/tasks", "TASK-PREFIXED") &&
 				taskPageOf(container)?.getAttribute("aria-label")?.includes("Legacy prefixed task") === true,
 			"legacy task route",
 		);
@@ -1518,10 +1591,9 @@ describe("task detail routes", () => {
 			(row as HTMLAnchorElement).focus();
 
 			await click(row as HTMLAnchorElement, [expectFetch("milestone task detail", "/api/task/BACK-513")]);
-			// Milestones has no task route of its own: the task's address is in the layout used last, the Board by default,
-			// and the Milestones page stays beneath it, out of reach.
+			// The task query belongs to Milestones, which stays mounted beneath the panel.
 			assertState(
-				() => window.location.pathname === "/board/BACK-513/filler-task-14" && Boolean(taskPageOf(container)),
+				() => hasTaskPanelUrl("/milestones", "BACK-513") && Boolean(taskPageOf(container)),
 				"task page over Milestones",
 			);
 			expect(search.isConnected).toBe(true);
@@ -1568,7 +1640,7 @@ describe("task detail routes", () => {
 		await click(title as HTMLAnchorElement, [expectFetch("opened task", "/api/task/BACK-101")]);
 		assertState(
 			() =>
-				window.location.pathname.startsWith("/tasks/BACK-101/") &&
+				hasTaskPanelUrl("/tasks", "BACK-101") &&
 				Boolean(taskPageOf(container)),
 			"routed task page",
 		);
@@ -1633,7 +1705,7 @@ describe("task detail routes", () => {
 		]);
 		await click(firstTitle as HTMLAnchorElement);
 		staleRoute.finish();
-		expect(window.location.pathname).toStartWith("/tasks/BACK-101/");
+		expect(hasTaskPanelUrl("/tasks", "BACK-101")).toBe(true);
 		// While the first read is pending, the page is already there with its head, over the list.
 		expect(taskPageOf(container)?.getAttribute("aria-busy")).toBe("true");
 		expect(firstTitle?.closest("[inert]")).toBeTruthy();

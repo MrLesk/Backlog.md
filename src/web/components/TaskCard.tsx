@@ -148,19 +148,16 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const selectsCard = (event: React.MouseEvent | React.KeyboardEvent) =>
     Boolean(onSelect) && !isFromOtherBranch && (event.ctrlKey || event.metaKey || event.shiftKey);
 
-  // Runs while the click goes down to its target, so a modifier-click anywhere on the card selects it, also on the
-  // parent link, the subtask bar or a subtask row, which then never see the click. A click from the keyboard counts
-  // too: Shift+Enter on one of those controls selects the card, as it does on the card's title.
+  // The body and Shift-click select the card. Ctrl/Cmd-click on a link keeps the browser's new-tab action.
   const selectOnModifierClick = (event: React.MouseEvent) => {
     if (!selectsCard(event)) return;
+    if ((event.ctrlKey || event.metaKey) && (event.target as Element).closest("a[href]")) return;
     event.preventDefault();
     event.stopPropagation();
     onSelect?.({ shiftKey: event.shiftKey });
   };
 
-  // A card is a selectable item with keys of its own, unlike a task link anywhere else, which leaves its keys to the
-  // browser. Enter opens the task, as on any link, and Space does too without scrolling the page. With Ctrl/Cmd or
-  // Shift both select the card instead, as a click with those keys does, so they never open a new tab or window here.
+  // Enter and Space open the card. With a selection modifier, both select it instead.
   const handleTitleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     if (selectsCard(event)) {

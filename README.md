@@ -258,6 +258,9 @@ backlog browser --no-open
 - Task archiving with confirmation dialogs
 - Seamless CLI integration - all changes sync with markdown files
 
+Click a task to open it in a side panel. Share the address bar URL to open the same task and filters, for example
+`/board?label=bug&task=TASK-42`. Choose **Expand** to see the full task page, or middle-click a task link to open that page in a new tab.
+
 ![Web Interface Screenshot](./.github/web.jpeg)
 
 To keep the Web UI running as an auto-starting local service, see [Running Backlog.md as a Service](backlog/docs/doc-003%20-%20Running-Backlog-Browser-as-a-Service.md).
