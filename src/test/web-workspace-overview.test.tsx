@@ -40,6 +40,7 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 		return Response.json({
 			config: { projectName: id, statuses },
 			tasks: records,
+			blockedTaskIds: id === "First" ? ["TASK-3"] : [],
 			branch: "main",
 			decisions: ["Proposed", "Accepted"].map((status, index) => ({
 				id: "decision-" + (index + 1),
@@ -63,6 +64,7 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 	const dom = new JSDOM(html).window.document;
 	for (const name of names) {
 		const card = dom.querySelector(`article[aria-label="${name}"]`)!;
+		expect(card.textContent?.includes("Blocked")).toBe(name === "First");
 		const tasks = [...card.querySelectorAll("a[href*='/TASK-']")].map((link) => link.getAttribute("href"));
 		expect(tasks).toEqual(
 			(name === "First" ? [1, 3, 2] : [1, 5, 3, 2]).map(

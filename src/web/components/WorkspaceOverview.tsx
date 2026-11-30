@@ -54,6 +54,11 @@ function TaskColumn({
 					</span>
 					<span className="flex min-w-0 items-center gap-2.5">
 						<AcceptanceCriteriaProgress task={task} density="list" />
+						{project.overview?.blockedTaskIds.has(task.id) && (
+							<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-[11.5px] font-medium text-blocked">
+								Blocked
+							</span>
+						)}
 						{task.assignee.length > 0 && (
 							<span className="max-w-24 truncate font-mono text-xs text-ink-2" title={task.assignee.join(", ")}>
 								{task.assignee.join(", ")}
@@ -62,17 +67,26 @@ function TaskColumn({
 					</span>
 				</WorkspaceTaskLink>
 			))}
-			{!tasks.length && <p className="px-3.5 py-1.5 text-ink-3">None</p>}
+			{!tasks.length && (
+				<p className="px-3.5 py-1.5 text-ink-3">
+					{heading === "In progress" ? "Nothing in progress" : "No tasks up next"}
+				</p>
+			)}
 		</div>
 	);
 }
 
 function StatusCounts({ overview }: { overview: ProjectOverview }) {
 	const counts = [...overview.statusCounts];
+	const first = overview.workflow[0];
 	const final = overview.workflow.at(-1);
+	const caption = [
+		...counts.filter(([status]) => status !== first && status !== final),
+		...counts.filter(([status]) => status === first || status === final),
+	];
 	return (
 		<div className="overview-counts">
-			<span>{counts.map(([status, count]) => count + " " + status.toLowerCase()).join(" · ")}</span>
+			<span>{caption.map(([status, count]) => count + " " + status.toLowerCase()).join(" · ")}</span>
 			<span aria-hidden="true" className="flex h-1.5 w-[132px] shrink-0 gap-0.5 overflow-hidden rounded-[3px]">
 				{counts
 					.toReversed()
@@ -106,7 +120,7 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 	);
 	return (
 		<article aria-label={name} className="overview-card">
-			<header className="flex min-h-11 flex-wrap items-center gap-2.5 py-2 pl-3.5 pr-2.5">
+			<header className="overview-project-header flex min-h-11 flex-wrap items-center gap-2.5 py-2 pl-3.5 pr-2.5">
 				<h3 className="min-w-0 break-words text-[14.5px] font-semibold">
 					{project.error ? (
 						<span className="flex items-center gap-1.5">{title}</span>
@@ -124,7 +138,7 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 						{overview.taskPrefix}
 					</span>
 				)}
-				<span className="min-w-0 truncate font-mono text-xs text-ink-3" title={project.path}>
+				<span className="overview-project-path min-w-0 truncate font-mono text-xs text-ink-3" title={project.path}>
 					{project.path}
 				</span>
 				{overview?.branch && (

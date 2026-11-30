@@ -78,6 +78,13 @@
 	font: 400 12px/1.4 var(--font-mono);
 }
 
+/* A long checkout path yields space to the branch and counts on a desktop card. */
+@container (width >= 840px) {
+	.overview-project-header { flex-wrap: nowrap; }
+	.overview-project-header > :not(.overview-project-path) { flex-shrink: 0; max-width: 60%; }
+	.overview-project-path { flex-shrink: 1; }
+}
+
 @container (width < 840px) {
 	.overview-waiting {
 		grid-template-columns: 14px 92px minmax(0, 1fr) 120px 58px;

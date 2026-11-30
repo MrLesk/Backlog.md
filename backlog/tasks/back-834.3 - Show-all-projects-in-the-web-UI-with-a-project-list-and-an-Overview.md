@@ -1,11 +1,11 @@
 ---
 id: BACK-834.3
 title: Show all projects in the web UI with a project list and an Overview
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-30T01:02:00Z'
+updated_date: '2026-11-30T01:08:00Z'
 labels:
   - web
 dependencies:
@@ -15,24 +15,27 @@ references:
   - src/web/components/SideNavigation.tsx
   - src/web/App.tsx
 modified_files:
-  - src/test/web-workspace-overview.test.tsx
-  - src/web/components/BrowserFrame.tsx
-  - src/web/components/WorkspaceNavigation.tsx
-  - src/web/components/WorkspaceOverview.tsx
-  - src/web/components/WorkspacePage.tsx
-  - src/web/contexts/WorkspaceContext.tsx
-  - src/web/lib/workspace-overview.ts
-  - src/web/styles/workspace-overview.css
+  - src/core/workspace.ts
   - src/test/web-side-navigation-loading.test.tsx
+  - src/test/web-workspace-overview.test.tsx
+  - src/web/App.tsx
+  - src/web/components/BrowserFrame.tsx
   - src/web/components/Layout.tsx
   - src/web/components/SideNavigation.tsx
   - src/web/components/TaskDetails.tsx
   - src/web/components/TaskFilterPanel.tsx
+  - src/web/components/TaskPageLayout.tsx
   - src/web/components/TaskTags.tsx
+  - src/web/components/WorkspaceNavigation.tsx
+  - src/web/components/WorkspaceOverview.tsx
+  - src/web/components/WorkspacePage.tsx
   - src/web/contexts/BrowserAccessContext.tsx
-  - src/web/lib/api.ts
+  - src/web/contexts/WorkspaceContext.tsx
+  - src/web/lib/task-links.ts
+  - src/web/lib/workspace-overview.ts
   - src/web/main.tsx
   - src/web/styles/source.css
+  - src/web/styles/workspace-overview.css
 parent_task_id: BACK-834
 priority: medium
 type: feature
@@ -53,23 +56,23 @@ To settle with the maintainer at plan review: the label for the monorepo project
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With a workspace, the sidebar lists its projects with a color mark and the number of open tasks, and choosing one shows the pages of that project (Tasks, Milestones, Drafts, Docs, Decisions, Statistics, Settings) under it.
-- [ ] #2 The address shows which project a page belongs to, and reloading or sharing it opens the same project and page.
-- [ ] #3 The Overview shows one card per project with name, task prefix, path, current branch, the number of tasks per status, the tasks in progress and the next tasks of the first status in manual order.
-- [ ] #4 The Overview lists the proposed decisions and the drafts of every project under Waiting for you, each with its project.
-- [ ] #5 Every task, decision and draft on the Overview opens inside its own project, and the Overview itself changes nothing.
-- [ ] #6 A task ID, document ID or decision ID is shown together with its project wherever items of several projects appear in one list.
-- [ ] #7 A project that cannot be read is shown with the reason on its card and does not hide the others.
-- [ ] #8 Without a workspace, the sidebar and the start page are the same as in a single-project browser.
-- [ ] #9 The monorepo project attribute is labeled so that it cannot be mistaken for a Project.
-- [ ] #10 The Overview and the project list are checked in the running browser UI in light and dark, at desktop and narrow widths, and with the keyboard alone, and tests cover a workspace of two projects and the single-project case.
+- [x] #1 With a workspace, the sidebar lists its projects with a color mark and the number of open tasks, and choosing one shows the pages of that project (Tasks, Milestones, Drafts, Docs, Decisions, Statistics, Settings) under it.
+- [x] #2 The address shows which project a page belongs to, and reloading or sharing it opens the same project and page.
+- [x] #3 The Overview shows one card per project with name, task prefix, path, current branch, the number of tasks per status, the tasks in progress and the next tasks of the first status in manual order.
+- [x] #4 The Overview lists the proposed decisions and the drafts of every project under Waiting for you, each with its project.
+- [x] #5 Every task, decision and draft on the Overview opens inside its own project, and the Overview itself changes nothing.
+- [x] #6 A task ID, document ID or decision ID is shown together with its project wherever items of several projects appear in one list.
+- [x] #7 A project that cannot be read is shown with the reason on its card and does not hide the others.
+- [x] #8 Without a workspace, the sidebar and the start page are the same as in a single-project browser.
+- [x] #9 The monorepo project attribute is labeled so that it cannot be mistaken for a Project.
+- [x] #10 The Overview and the project list are checked in the running browser UI in light and dark, at desktop and narrow widths, and with the keyboard alone, and tests cover a workspace of two projects and the single-project case.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -86,4 +89,12 @@ To settle with the maintainer at plan review: the label for the monorepo project
 
 <!-- SECTION:NOTES:BEGIN -->
 The approved monorepo field label in workspace mode is Subproject. Colors follow each manifest key. Two checkouts that share a name show their keys. The browser walk-through covered all seven selected-project destinations, overlapping IDs, standalone mode and export.
+
+Compared the running four-project replica to the author’s light and dark Overview frames. At 1440×960 the waiting rows are 42 px, task rows 30 px and all four project headers 44 px; long paths yield to the counts. At 390×844 the task groups stack, attribution stays visible and the drawer works with Tab, Enter and Escape. Opened and reloaded all seven pages under each of two projects with overlapping task, draft and decision IDs. Verified isolated live edits, an externally created first draft, duplicate names, closed-task return and the direct-link fallback. A checkout containing only a config file with legacy milestone names kept its exact directory and file contents when opening the Overview, subscribing and reading its summaries. Standalone and exported Tasks kept their normal start page.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The workspace root shows per-project task counts, work in progress, the next tasks in manual order, proposed decisions and drafts. Links and live updates identify the owning project. Configured monorepo fields are named Subproject in workspace mode. The original four-project design, two real repositories with overlapping IDs, and a config-only checkout were checked in the browser.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -10,6 +10,7 @@ export interface ProjectOverview {
 	taskPrefix: string;
 	workflow: string[];
 	statusCounts: Map<string, number>;
+	blockedTaskIds: Set<string>;
 	inProgress: Task[];
 	upNext: Task[];
 	proposed: Decision[];
@@ -42,7 +43,7 @@ export async function readWorkspaceProject(
 	withOverview: boolean,
 ): Promise<WorkspaceProjectView> {
 	const client = new ApiClient({ projectId: project.id });
-	const { config, tasks, branch, decisions, drafts } = await client.fetchProjectOverview(withOverview);
+	const { config, tasks, blockedTaskIds, branch, decisions, drafts } = await client.fetchProjectOverview(withOverview);
 	const statusCounts = countTasksByStatus(tasks, config.statuses);
 	const finalStatus = config.statuses.at(-1);
 	const openTasks = tasks.length - (finalStatus ? (statusCounts.get(finalStatus) ?? 0) : 0);
@@ -60,6 +61,7 @@ export async function readWorkspaceProject(
 			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
 			workflow: config.statuses,
+			blockedTaskIds: new Set(blockedTaskIds),
 			statusCounts,
 			inProgress: ordered.filter((task) => intermediate.includes(resolveStatus(task.status))),
 			upNext: ordered
