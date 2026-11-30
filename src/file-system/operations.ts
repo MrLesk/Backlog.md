@@ -1803,13 +1803,11 @@ export class FileSystem {
 			const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 			const header = markdownHeader(original);
 			if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
-			// Replacement IDs belong to the source project, even when the workspace has the same ID.
 			published =
 				updateDecisionFrontmatter(header, {
 					id: workspaceId,
 					source_project: projectId,
 					source_decision: record.id,
-					superseded_by: record.supersededBy ? `${projectId}/${record.supersededBy}` : undefined,
 					promotion_pending: { sourceHash, sourceFile: basename(from) },
 				}) + original.slice(header.length);
 			const name = requireRecordFilename(

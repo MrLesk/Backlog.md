@@ -48,13 +48,17 @@ export async function promoteWorkspaceDecision(
 		);
 	const project = new Core(entry.path);
 	const workspace = new Core(root, { workspaceRecordsDirectory: recordsDirectory });
-	return await project.filesystem.withContentRecordLock("decision", decisionId, () =>
-		project.withCreateLock(async () => {
+	return await project.withCreateLock(() =>
+		project.filesystem.withContentRecordLock("decision", decisionId, async () => {
 			const source = await project.getDecision(decisionId);
 			if (source?.archived) throw new RecordRefusedError(`No active decision ${decisionId} in ${projectId}.`);
+			if (source?.supersededBy)
+				throw new RecordRefusedError(
+					`Project decision ${source.id} names ${source.supersededBy} as its replacement. In project ${projectId}, clear its link with backlog decision edit <id> --superseded-by "". If both decisions move to this workspace, link them again using their workspace IDs.`,
+				);
 			if (source?.sourceQuestion) {
 				const { taskId, index } = source.sourceQuestion;
-				const task = await project.getTask(taskId, { includeCrossBranch: false });
+				const task = await project.loadTaskById(taskId, { includeCrossBranch: false });
 				const pendingId = task?.questions?.find((question) => question.index === index)?.pendingDecisionId;
 				if (pendingId && decisionIdsEqual(pendingId, source.id))
 					throw new RecordRefusedError(

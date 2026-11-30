@@ -4687,10 +4687,9 @@ export class Core {
 			await this.createDecision(updated, autoCommit);
 			return (await this.getDecision(updated.id)) ?? updated;
 		};
-		// A replacement must remain in this project until the referencing edit is saved.
-		return await this.fs.withContentRecordLock("decision", decisionId, () =>
-			input.supersededBy === undefined ? update() : this.withCreateLock(update),
-		);
+		// Keep the replacement in scope until the edit is saved. Promotion takes these locks in the same order.
+		const updateRecord = () => this.fs.withContentRecordLock("decision", decisionId, update);
+		return await (input.supersededBy === undefined ? updateRecord() : this.withCreateLock(updateRecord));
 	}
 
 	/** Called under the project allocation lock. */
@@ -4995,7 +4994,7 @@ export class Core {
 		direction: "archive" | "restore",
 		autoCommit?: boolean,
 	): Promise<ContentRecordChangeResult | null> {
-		return await this.fs.withContentRecordLock(kind, id, async () => {
+		const move = async () => {
 			const record = await this.loadContentRecordForChange(kind, id, direction);
 			if (!record) return null;
 			// Everything that only reads comes before the move: a config or a task file that cannot be
@@ -5043,7 +5042,10 @@ export class Core {
 				}
 			}
 			return { id: record.id, listedAsDocumentationBy };
-		});
+		};
+		// A promotion checks both decision folders. Keep a concurrent restore from moving a link between the two reads.
+		const moveRecord = () => this.fs.withContentRecordLock(kind, id, move);
+		return await (kind === "decision" ? this.withCreateLock(moveRecord) : moveRecord());
 	}
 
 	/**
