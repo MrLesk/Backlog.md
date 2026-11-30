@@ -2,7 +2,7 @@ import type { AcceptanceCriterion, Decision, Document, Milestone, ParsedMarkdown
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
-import { readMarkdownFile } from "./document-file.ts";
+import { markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -156,6 +156,11 @@ export function parseDecision(content: string): Decision {
 }
 
 export function parseDocument(content: string, path?: string): Document {
+	if (path !== undefined && !markdownHeader(content)) {
+		// A leading horizontal rule is Markdown. Only a complete YAML header owns file metadata.
+		normalizeYamlOpeningLine(content);
+		return readMarkdownFile(content, path, "");
+	}
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
 		return readMarkdownFile(content, path, String(frontmatter.title || ""));

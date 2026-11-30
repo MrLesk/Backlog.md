@@ -9,8 +9,6 @@ type DocumentIdentity = { id: string };
 export function isDocumentFileSelector(selector: string): boolean {
 	return (
 		/\.md$/i.test(selector) &&
-		!/^[A-Za-z]:/.test(selector) &&
-		!selector.includes("\\") &&
 		!selector.includes("\0") &&
 		selector.split("/").every((part) => part !== "" && part !== "." && part !== "..")
 	);

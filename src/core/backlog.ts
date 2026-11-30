@@ -4756,7 +4756,7 @@ export class Core {
 
 		if (existingDoc.kind === "file") {
 			if (input.tags !== undefined || input.type !== undefined || input.path !== undefined) {
-				throw new Error("Only the title and body of a Markdown file can be edited.");
+				throw new RecordRefusedError("Only the title and body of a Markdown file can be edited.");
 			}
 			if (input.title === undefined && input.content === undefined) return existingDoc;
 			const commit = await this.shouldAutoCommit(autoCommit);

@@ -80,6 +80,16 @@ describe("BacklogServer document endpoints", () => {
 		expect((await fetchJson<Document>(endpoint)).title).toBe("Installation guide");
 		expect(await readFile(second, "utf8")).toBe("# Review\n");
 
+		const beforeRefusal = await readFile(first, "utf8");
+		const refused = await fetch(`http://127.0.0.1:${serverPort}${endpoint}`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ tags: ["public"] }),
+		});
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "Only the title and body of a Markdown file can be edited." });
+		expect(await readFile(first, "utf8")).toBe(beforeRefusal);
+
 		const wrongKind = await fetch(`http://127.0.0.1:${serverPort}/api/document-files?path=doc-1`);
 		expect(wrongKind.status).toBe(400);
 	});

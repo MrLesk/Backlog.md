@@ -1322,8 +1322,9 @@ export class ContentStore {
 						),
 					current: () => this.findWatchedDocumentByPath(eventPath),
 					hasChanged: (previous, next) => this.hasDocumentChanged(previous, next),
-					publish: (document) => {
-						strandedEquivalent = this.publishWatchedDocument(document, eventPath);
+					publish: async (document) => {
+						if (document.kind === "file") await this.refreshDocumentsFromDisk(undefined, epoch);
+						else strandedEquivalent = this.publishWatchedDocument(document, eventPath);
 					},
 					remove: () => this.removeDocument(eventPath),
 				});
@@ -1338,7 +1339,11 @@ export class ContentStore {
 				}
 				try {
 					const document = parseDocument(await Bun.file(absolutePath).text(), eventPath);
-					if (document.kind !== "file" && !documentIdsEqual(document.id, id)) return true;
+					if (document.kind === "file") {
+						await this.refreshDocumentsFromDisk(undefined, epoch);
+						return false;
+					}
+					if (!documentIdsEqual(document.id, id)) return true;
 					const previous = this.findWatchedDocumentByPath(eventPath);
 					if (previous && !this.hasDocumentChanged(previous, document)) return true;
 					strandedEquivalent = this.publishWatchedDocument(document, eventPath);

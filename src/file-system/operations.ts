@@ -1974,7 +1974,9 @@ export class FileSystem {
 	contentRecordFilePath(kind: ContentRecordKind, record: ContentRecord): string {
 		if (kind === "document" && "kind" in record && record.kind === "file") {
 			if (!record.path || !isDocumentFileSelector(record.path)) throw new Error("Invalid document file path.");
-			return join(this.docsDir, ...record.path.split("/"));
+			const target = resolve(this.docsDir, ...record.path.split("/"));
+			if (!isWithin(this.docsDir, target)) throw new Error("Invalid document file path.");
+			return target;
 		}
 		const storage = this.contentRecordStorage(kind);
 		const folder = record.archived ? storage.archiveFolder : storage.folder;
