@@ -1,7 +1,7 @@
 import { assertDecisionEditorStructure, DECISION_SECTION_KEYS, getDecisionSections, stripDecisionSectionMarkers } from '../../markdown/structured-sections';
 import { useState, useEffect, memo } from 'react';
 import { Navigate, useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { apiClient, isAmbiguousIdConflict } from '../lib/api';
+import { isAmbiguousIdConflict } from '../lib/api';
 import MDEditor from '@uiw/react-md-editor';
 import MermaidMarkdown from './MermaidMarkdown';
 import RecordIndex from './RecordIndex';
@@ -82,7 +82,7 @@ export default function DecisionDetail({ decisions, onRefreshData, dateFormat }:
 	const { id, title } = useParams<{ id: string; title: string }>();
 	const navigate = useNavigate();
 	const [searchParams, setSearchParams] = useSearchParams();
-	const { canWrite } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const isNewDecision = id === "new";
 	const [decision, setDecision] = useState<Decision | null>(null);
 	const [content, setContent] = useState<string>('');

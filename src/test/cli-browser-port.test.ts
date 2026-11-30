@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { $ } from "bun";
@@ -8,7 +8,7 @@ import { Core } from "../core/backlog.ts";
 import { browserUrl } from "../utils/browser-host.ts";
 import {
 	closeServer,
-	createUniqueTestDir,
+	createTestDirOutsideRepository,
 	initializeFilesystemTestProject,
 	listenOnEphemeralPort,
 	safeCleanup,
@@ -70,8 +70,7 @@ async function stopChild(child: BrowserProcess): Promise<void> {
 
 describe("browser command port selection", () => {
 	beforeEach(async () => {
-		TEST_DIR = createUniqueTestDir("test-cli-browser-port");
-		await mkdir(TEST_DIR, { recursive: true });
+		TEST_DIR = await createTestDirOutsideRepository("test-cli-browser-port");
 
 		const core = new Core(TEST_DIR);
 		await initializeFilesystemTestProject(core, "Browser Port Test");
@@ -160,10 +159,58 @@ describe("browser command port selection", () => {
 
 		expect(output).toContain("127.0.0.1");
 		expect(output).toContain("--host <hostname>");
+		expect(output).toContain("--file <path>");
+		expect(output).toContain("backlog-workspace.yml");
 		expect(output).not.toContain("browserHostname");
 		expect(output).toContain("INSECURE REMOTE ACCESS");
 		expect(output).toContain("authentication");
 		expect(output).toContain("commands");
 		expect(output).toContain("not encrypted");
+	});
+
+	it.each([
+		{ manifest: "backlog-workspace.yml", args: [] },
+		{ manifest: "team.yml", args: ["--file", "team.yml"] },
+	])("starts a workspace from BACKLOG_CWD using $manifest", async ({ manifest, args }) => {
+		const workspace = join(TEST_DIR, "workspace");
+		const product = join(workspace, "product");
+		await mkdir(product, { recursive: true });
+		await initializeFilesystemTestProject(new Core(product), "Product");
+		await writeFile(join(workspace, manifest), "projects:\n  product:\n    path: ./product\n");
+
+		// Standalone startup would migrate this enclosing project. The workspace owns only its listed roots.
+		const configPath = join(TEST_DIR, "backlog", "config.yml");
+		const legacy = 'project_name: Outside\nmilestones: ["Previous release"]\n';
+		await writeFile(configPath, legacy);
+		const probe = await listenOnEphemeralPort();
+		await closeServer(probe.server);
+		const child = spawn("bun", [CLI_PATH, "--", "browser", ...args, "--port", String(probe.port), "--no-open"], {
+			cwd: TEST_DIR,
+			env: { ...process.env, BACKLOG_CWD: workspace },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		try {
+			await waitForOutput(child, "browser interface running");
+			const result = await fetch(`http://127.0.0.1:${probe.port}/api/workspace`);
+			expect(await result.json()).toMatchObject({
+				mode: "workspace",
+				projects: [{ id: "product", projectName: "Product" }],
+			});
+			expect(await readFile(configPath, "utf8")).toBe(legacy);
+		} finally {
+			await stopChild(child);
+		}
+	});
+
+	it("reports a missing explicit workspace or an invalid default file without opening a project", async () => {
+		const missing = await $`bun ${CLI_PATH} browser --file absent.yml --port 0`.cwd(TEST_DIR).nothrow().quiet();
+		expect(missing.exitCode).toBe(1);
+		expect(missing.stderr.toString()).toContain("absent.yml");
+
+		await writeFile(join(TEST_DIR, "backlog-workspace.yml"), "projects: wrong\n");
+		const invalid = await $`bun ${CLI_PATH} browser --port 0`.cwd(TEST_DIR).nothrow().quiet();
+		expect(invalid.exitCode).toBe(1);
+		expect(invalid.stderr.toString()).toContain("Invalid workspace file");
 	});
 });

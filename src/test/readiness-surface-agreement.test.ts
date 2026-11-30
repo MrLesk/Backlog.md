@@ -7,7 +7,7 @@ import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from ".
 import { searchJson } from "../formatters/json-output.ts";
 import { McpServer } from "../mcp/server.ts";
 import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import { generateDetailContent } from "../ui/task-viewer-with-search.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup, withTimeout } from "./test-utils.ts";
@@ -24,7 +24,7 @@ describe("readiness agreement across surfaces", () => {
 	let testDir: string;
 	let core: Core;
 	let mcpServer: McpServer;
-	let server: BacklogServer | null;
+	let server: BrowserProject | null;
 	let handlers: { handleGetTask(taskId: string): Promise<Response> };
 
 	/** The verdict every surface has to reach for this project, by task ID. */
@@ -79,7 +79,7 @@ describe("readiness agreement across surfaces", () => {
 		if (!mcpConfig) throw new Error("Expected MCP test config");
 		registerTaskTools(mcpServer, mcpConfig);
 
-		server = new BacklogServer(testDir);
+		server = new BrowserProject(testDir);
 		handlers = server as unknown as typeof handlers;
 	});
 

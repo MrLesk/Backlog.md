@@ -4,7 +4,7 @@ import { FileSystem } from "../file-system/operations.ts";
 import { serializeDecision, serializeDocument } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Document } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let server: BacklogServer | null = null;
@@ -183,7 +183,7 @@ describe("BacklogServer document endpoints", () => {
 			throw new Error("Expected server to be started");
 		}
 		const core = (
-			server as unknown as {
+			standaloneProjectOf(server) as unknown as {
 				core: {
 					createDocumentFromInput: (...args: unknown[]) => Promise<Document>;
 					updateDocumentFromInput: (...args: unknown[]) => Promise<Document>;

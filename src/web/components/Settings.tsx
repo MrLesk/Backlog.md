@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { apiClient } from '../lib/api';
 import { SuccessToast } from './SuccessToast';
 import type { BacklogConfig } from '../../types';
 
@@ -34,7 +33,7 @@ function PublishedSettings({ config }: { config: BacklogConfig }) {
 }
 
 const Settings: React.FC = () => {
-	const { canWrite } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const [config, setConfig] = useState<BacklogConfig | null>(null);
 	const [originalConfig, setOriginalConfig] = useState<BacklogConfig | null>(null);
 	const [loading, setLoading] = useState(true);

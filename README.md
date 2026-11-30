@@ -246,7 +246,16 @@ backlog browser --port 8080
 
 # Don't open browser automatically
 backlog browser --no-open
+
+# Open the projects listed in a workspace file
+backlog browser --file ~/work/backlog-workspace.yml
 ```
+
+When the current directory contains `backlog-workspace.yml`, `backlog browser`
+opens that workspace. Otherwise it opens the current project. Each workspace
+project has its own address, settings, and live updates. If you move a project's
+Backlog folder or change its `backlog_directory`, restart the workspace browser
+so it can verify which project owns each folder.
 
 **Features:**
 - Interactive Kanban board with drag-and-drop

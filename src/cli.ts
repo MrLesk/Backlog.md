@@ -31,6 +31,7 @@ import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
+import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
 	decisionListJson,
@@ -1018,6 +1019,14 @@ try {
 	// Fall through to normal CLI parsing on any root entry error.
 }
 
+async function migrateInitializedProject(core: Core): Promise<void> {
+	try {
+		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+	} catch {
+		// Automatic migration has always been best effort at CLI startup.
+	}
+}
+
 const program = new Command();
 program
 	.name("backlog")
@@ -1030,13 +1039,14 @@ program
 // resolves the actual command, so argument separators and file names cannot change this choice.
 program.hook("preAction", async (_program, command) => {
 	if (command.name() === "init" || command.parent?.name() === "workspace") return;
+	// Browser startup chooses a workspace or a single project before migrating. Export chooses one project.
+	if (command === browserCmd || command.parent === browserCmd) return;
 	try {
 		const cwd = command.name() === "start" && command.parent?.name() === "mcp" ? command.opts().cwd : undefined;
 		const runtimeCwd = await resolveRuntimeCwd({ cwd });
 		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
 		if (!projectRoot) return;
-		const core = new Core(projectRoot);
-		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+		await migrateInitializedProject(new Core(projectRoot));
 	} catch {
 		// Migration is best effort, as an uninitialized project has no configuration yet.
 	}
@@ -6110,11 +6120,21 @@ addHelpSchema(program.command("cleanup"), {
 		}
 	});
 
-// Browser command for web UI
+async function resolveBrowserTarget(file?: string) {
+	const cwd = await requireRuntimeCwd();
+	try {
+		return await readWorkspaceProjects(resolve(cwd, file ?? DEFAULT_WORKSPACE_FILE));
+	} catch (error) {
+		if (file !== undefined || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return requireProjectRoot();
+	}
+}
+
 const browserCmd = program
 	.command("browser")
 	.description("open browser interface (default host: 127.0.0.1; press Ctrl+C or Cmd+C to stop)")
 	.option("-p, --port <port>", "port to run server on")
+	.option("--file <path>", `workspace file (default: ${DEFAULT_WORKSPACE_FILE} in the current directory)`)
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -6124,14 +6144,14 @@ const browserCmd = program
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const cwd = await requireProjectRoot();
+			const target = await resolveBrowserTarget(options.file);
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
-			const server = new BacklogServer(cwd);
-
-			const core = new Core(cwd);
-			const config = await core.filesystem.loadConfig();
+			const server = new BacklogServer(target);
+			const core = server.standaloneProject?.core;
+			if (core) await migrateInitializedProject(core);
+			const config = await core?.filesystem.loadConfig();
 			const defaultPort = config?.defaultPort ?? 6420;
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
 
@@ -6220,12 +6240,16 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 	.option("--milestones", "include milestones")
 	.action(async (directory: string, options: BrowserExportSections) => {
 		try {
+			if (browserCmd.opts().file !== undefined) {
+				throw new Error("Browser export uses one project. Run it in the project you want to publish.");
+			}
 			const sections =
 				options.tasks || options.docs || options.decisions || options.milestones
 					? options
 					: { tasks: true, docs: true, decisions: true, milestones: true };
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
+			await migrateInitializedProject(core);
 			if (sections.tasks && (await printDuplicateIntegrityWarning(core))) return;
 			const { exportBrowserSite } = await import("./server/browser-export.ts");
 			const output = resolve(cwd, directory);

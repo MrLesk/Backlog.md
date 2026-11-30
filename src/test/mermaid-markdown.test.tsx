@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Task } from "../types/index.ts";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
+import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 
 afterEach(() => {
@@ -51,6 +52,23 @@ function textOf(rendered: Document, selector: string): string[] {
 }
 
 describe("MermaidMarkdown", () => {
+	it("opens Markdown attachments and record links in the project that owns the Markdown", () => {
+		const source = "![Screenshot](assets/image.png) [Report](/assets/report.pdf) [Plan](/documentation/doc-1)";
+		const html = renderToString(
+			<MemoryRouter>
+				<BrowserAccessProvider projectId="docs">
+					<MermaidMarkdown source={source} />
+				</BrowserAccessProvider>
+			</MemoryRouter>,
+		);
+		const page = new JSDOM(html).window.document;
+		expect(page.querySelector("img")?.getAttribute("src")).toBe("/projects/docs/assets/image.png");
+		expect(Array.from(page.querySelectorAll("p a"), link => link.getAttribute("href"))).toEqual([
+			"/projects/docs/assets/report.pdf",
+			"/projects/docs/documentation/doc-1",
+		]);
+	});
+
 	it("renders angle-bracket type strings without throwing", () => {
 		const source =
 			"Implemented contracts: getDishesByMenu(String menuId) -> Result<List<MenuItem>>";

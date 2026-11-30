@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { DEFAULT_INIT_CONFIG } from "../../constants/index.ts";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 
 type IntegrationMode = "mcp" | "cli" | "none";
 type McpClient = "claude" | "codex" | "gemini" | "guide";
@@ -28,6 +28,7 @@ interface InitializationScreenProps {
 type WizardStep = "projectName" | "integrationMode" | "mcpClients" | "agentFiles" | "advancedConfig" | "summary";
 
 const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitialized }) => {
+	const { apiClient } = useBrowserAccess();
 	// Wizard state
 	const [currentStep, setCurrentStep] = useState<WizardStep>("projectName");
 

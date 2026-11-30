@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
-import { apiClient } from "../lib/api";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import Modal from "./Modal";
 
 interface DuplicateIdRepairModalProps {
@@ -11,6 +11,7 @@ interface DuplicateIdRepairModalProps {
 }
 
 export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: DuplicateIdRepairModalProps) {
+	const { apiClient } = useBrowserAccess();
 	const [showConfirmation, setShowConfirmation] = useState(false);
 	const [isRepairing, setIsRepairing] = useState(false);
 	const [error, setError] = useState<string | null>(null);

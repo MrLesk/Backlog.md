@@ -1,7 +1,7 @@
 import { type FSWatcher, unwatchFile, watch, watchFile } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { Core } from "../core/backlog.ts";
-import type { FileSystem } from "../file-system/operations.ts";
+import { BacklogDirectoryChangedError, type FileSystem } from "../file-system/operations.ts";
 import type { BacklogConfig } from "../types/index.ts";
 
 export interface ConfigWatcherCallbacks {
@@ -131,12 +131,17 @@ export function watchConfigFile(filesystem: FileSystem, callbacks: ConfigWatcher
 				if (stopped || eventGeneration !== generation) {
 					return;
 				}
-				if (!filesystem.publishConfig(config, configPath, secondContent)) {
-					continue;
+				let published: BacklogConfig | null = config;
+				try {
+					if (!filesystem.publishConfig(config, configPath, secondContent)) continue;
+				} catch (error) {
+					if (!(error instanceof BacklogDirectoryChangedError)) throw error;
+					// Tell workspace readers to refresh the error, while observers stay on their original records.
+					published = null;
 				}
 				while (!stopped && eventGeneration === generation) {
 					try {
-						await callbacks.onConfigChanged?.(config);
+						await callbacks.onConfigChanged?.(published);
 						lastPublishedContent = secondContent;
 						break;
 					} catch {

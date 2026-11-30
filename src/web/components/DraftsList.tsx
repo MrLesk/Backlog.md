@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { type Task } from '../../types';
+import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import StoredDate from './StoredDate';
 import TaskLink from './TaskLink';
 import { formatPriorityLabel } from '../../utils/priority-config';
@@ -10,6 +11,7 @@ interface DraftsListProps {
 }
 
 const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
+  const { apiClient } = useBrowserAccess();
   const [drafts, setDrafts] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,11 +33,7 @@ const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
   const loadDrafts = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/drafts');
-      if (!response.ok) {
-        throw new Error(`Failed to load drafts: ${response.statusText}`);
-      }
-      const draftsData = await response.json();
+      const draftsData = await apiClient.fetchDrafts();
       // Sort drafts by ID descending (newest first) - same as TaskList
       const sortedDrafts = [...draftsData].sort((a, b) => {
         // Extract numeric part from task IDs (task-1, task-2, etc.)
@@ -54,14 +52,8 @@ const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
 
   const handlePromoteDraft = async (draftId: string) => {
     try {
-      const response = await fetch(`/api/drafts/${draftId}/promote`, {
-        method: 'POST',
-      });
-      
-      if (!response.ok) {
-        throw new Error(`Failed to promote draft: ${response.statusText}`);
-      }
-      
+      await apiClient.promoteDraft(draftId);
+
       // Reload drafts after successful promotion
       await loadDrafts();
     } catch (err) {
