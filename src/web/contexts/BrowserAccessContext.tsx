@@ -38,3 +38,8 @@ export function BrowserAccessProvider({
 export function useBrowserAccess() {
 	return useContext(BrowserAccessContext);
 }
+
+/** In a workspace, Project names the checkout; the configured task field is its Subproject. */
+export function useTaskProjectLabel() {
+	return useBrowserAccess().projectId ? "Subproject" : "Project";
+}

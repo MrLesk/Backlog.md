@@ -1,0 +1,121 @@
+.overview-content {
+	display: flex;
+	flex-direction: column;
+	gap: 22px;
+	padding: 18px 20px 28px;
+	font-size: 13px;
+}
+
+.overview-content .section-caption {
+	line-height: 1;
+}
+
+.overview-card {
+	container-type: inline-size;
+	overflow: hidden;
+	border: 1px solid var(--color-line);
+	border-radius: 10px;
+}
+
+.overview-card :focus-visible {
+	outline-offset: -2px;
+}
+
+.overview-waiting {
+	display: grid;
+	grid-template-columns: 14px 92px minmax(0, 1fr) 130px 150px 74px;
+	align-items: center;
+	column-gap: 10px;
+	min-height: 42px;
+	padding: 0 10px 0 14px;
+}
+
+.overview-waiting + .overview-waiting,
+.overview-columns {
+	border-top: 1px solid var(--color-line-soft);
+}
+
+.overview-decision {
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
+	margin: 2px;
+	transform: rotate(45deg);
+	border: 1.5px solid var(--color-you);
+	border-radius: 2px;
+}
+
+.overview-columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.overview-task-column + .overview-task-column {
+	border-left: 1px solid var(--color-line-soft);
+}
+
+.overview-task {
+	display: grid;
+	grid-template-columns: 14px 78px minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 8px;
+	min-height: 30px;
+	padding-inline: 14px;
+}
+
+.overview-waiting:hover,
+.overview-task:hover {
+	background: var(--color-hover);
+}
+
+.overview-counts {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+	margin-left: auto;
+	color: var(--color-ink-2);
+	font: 400 12px/1.4 var(--font-mono);
+}
+
+@container (width < 840px) {
+	.overview-waiting {
+		grid-template-columns: 14px 92px minmax(0, 1fr) 120px 58px;
+	}
+	.overview-date {
+		display: none;
+	}
+}
+
+@container (width < 720px) {
+	.overview-columns {
+		grid-template-columns: 1fr;
+	}
+	.overview-task-column + .overview-task-column {
+		border-left: none;
+		border-top: 1px solid var(--color-line-soft);
+	}
+	.overview-counts {
+		width: 100%;
+		margin: 0;
+	}
+}
+
+@container (width < 550px) {
+	.overview-waiting {
+		grid-template-columns: 14px minmax(0, 1fr) auto;
+		grid-template-areas: "mark id action" ". title title" ". project project";
+		row-gap: 3px;
+		padding-block: 7px;
+	}
+	.overview-id { grid-area: id; }
+	.overview-title { grid-area: title; white-space: normal; }
+	.overview-attribution { grid-area: project; }
+	.overview-action { grid-area: action; }
+	.overview-task { grid-template-columns: 14px auto minmax(0,1fr) auto; }
+}
+
+@media (width < 64rem) {
+	.overview-content { padding-inline: 12px; }
+	.overview-task { min-height: 44px; }
+}

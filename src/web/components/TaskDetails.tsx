@@ -5,7 +5,7 @@ import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/
 import Modal, { isExpandedCombobox } from "./Modal";
 import { ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
-import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useBrowserAccess, useTaskProjectLabel } from "../contexts/BrowserAccessContext";
 import MDEditor from "@uiw/react-md-editor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
@@ -196,6 +196,7 @@ export default function TaskDetails({
   dateFormat,
 }: Props) {
   const { theme } = useTheme();
+  const taskProjectLabel = useTaskProjectLabel();
   const { apiClient, canWrite } = useBrowserAccess();
   const isCreateMode = !task;
   const isReadOnlyRecord = Boolean(task && isReadOnlyTask(task));
@@ -1468,7 +1469,7 @@ export default function TaskDetails({
     ...typeOptions.map((value) => ({ value, label: value })),
   ];
   const projectChoices = [
-    { value: "", label: "No Project" },
+    { value: "", label: `No ${taskProjectLabel}` },
     ...(!canonicalProjectSelection && project.trim() ? [{ value: project, label: `${project} (not configured)` }] : []),
     ...projectOptions.map((value) => ({ value, label: value })),
   ];
@@ -1590,10 +1591,10 @@ export default function TaskDetails({
           </PropertyRow>
 
           {projectOptions.length > 0 && (
-            <PropertyRow label="Project">
+            <PropertyRow label={taskProjectLabel}>
               {canChangeProperties ? (
                 <PropertySelect
-                  label="Task project"
+                  label={`Task ${taskProjectLabel.toLowerCase()}`}
                   value={projectSelectionValue}
                   choices={projectChoices}
                   onChange={(value) => void handleInlineMetaUpdate({ project: value })}

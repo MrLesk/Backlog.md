@@ -1,3 +1,5 @@
+import { useWorkspace } from '../contexts/WorkspaceContext';
+import WorkspaceNavigation from './WorkspaceNavigation';
 import { useState, useEffect, useMemo, useCallback, useRef, memo, type ComponentType, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
@@ -186,27 +188,29 @@ const navItemClass = (isActive: boolean) =>
 	}`;
 
 interface SideNavigationProps {
-	taskCount: number;
-	docs: Document[];
-	decisions: Decision[];
-	isLoading: boolean;
+	taskCount?: number;
+	docs?: Document[];
+	decisions?: Decision[];
+	isLoading?: boolean;
 	error?: Error | null;
 	onRetry?: () => void;
-	onRefreshData: () => Promise<void>;
 	onOpenDrawer?: () => void;
 	onCloseDrawer?: () => void;
 }
 
 const SideNavigation = memo(function SideNavigation({ 
-	taskCount,
-	docs, 
-	decisions, 
-	isLoading,
+	taskCount = 0,
+	docs = [],
+	decisions = [],
+	isLoading = false,
 	error,
 	onRetry,
 	onOpenDrawer,
 	onCloseDrawer,
 }: SideNavigationProps) {
+	const workspace = useWorkspace();
+	const inWorkspace = workspace !== null;
+	const overview = inWorkspace && !workspace.selectedId;
 	const { apiClient, canWrite, sections } = useBrowserAccess();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
@@ -233,8 +237,9 @@ const SideNavigation = memo(function SideNavigation({
 
 	// Fetch version on mount
 	useEffect(() => {
+		if (inWorkspace) return;
 		getWebVersion().then(setVersion).catch(() => setVersion(''));
-	}, []);
+	}, [inWorkspace]);
 
 	// Add keyboard shortcut for search
 	useEffect(() => {
@@ -266,7 +271,7 @@ const SideNavigation = memo(function SideNavigation({
 	// Perform unified search via centralized API (debounced)
 	useEffect(() => {
 		const query = searchQuery.trim();
-		if (query === '') {
+		if (overview || query === '') {
 			setSearchResults([]);
 			setSearchError(null);
 			setIsSearching(false);
@@ -302,7 +307,7 @@ const SideNavigation = memo(function SideNavigation({
 			cancelled = true;
 			clearTimeout(timeout);
 		};
-	}, [searchQuery]);
+	}, [apiClient, searchQuery, overview]);
 
 	const unifiedSearchResults = useMemo(() => {
 		if (!searchQuery.trim()) {
@@ -392,8 +397,8 @@ const SideNavigation = memo(function SideNavigation({
 						<input
 							ref={setSearchInputRef}
 							type="text"
-							aria-label="Search project"
-							placeholder={onCloseDrawer ? "Search" : "Search (⌘K)..."}
+							aria-label={overview ? "Find project" : "Search project"}
+							placeholder={overview ? "Find project" : onCloseDrawer ? "Search" : "Search (⌘K)..."}
 							value={searchQuery}
 							onChange={(e) => setSearchQuery(e.target.value)}
 							className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
@@ -424,7 +429,7 @@ const SideNavigation = memo(function SideNavigation({
 			))}
 
 			{/* Unified Search Results */}
-			{!isCollapsed && searchQuery.trim() && unifiedSearchResults.length > 0 && (
+			{!overview && !isCollapsed && searchQuery.trim() && unifiedSearchResults.length > 0 && (
 				<div className="mx-4 py-4 border-b border-line">
 					<div className="flex items-center justify-between mb-3">
 						<h3 className="section-caption px-3">Search Results</h3>
@@ -481,20 +486,20 @@ const SideNavigation = memo(function SideNavigation({
 				</div>
 			)}
 
-			{!isCollapsed && searchQuery.trim() && unifiedSearchResults.length === 0 && !isSearching && !searchError && (
+			{!overview && !isCollapsed && searchQuery.trim() && unifiedSearchResults.length === 0 && !isSearching && !searchError && (
 				<div className="mx-4 px-3 py-2 text-sm text-ink-2 border-b border-line">
 					No matching results
 				</div>
 			)}
 
-			{!isCollapsed && searchQuery.trim() && searchError && (
+			{!overview && !isCollapsed && searchQuery.trim() && searchError && (
 				<div className="mx-4 px-3 py-2 text-sm text-blocked border-b border-line">
 					{searchError}
 				</div>
 			)}
 
 
-			<nav className="flex-1 overflow-y-auto">
+			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} /> : <><nav className="flex-1 overflow-y-auto">
 				{/* Error State */}
 				{error && isCollapsed && onRetry && (
 					<div className="px-2 py-3" role="alert">
@@ -587,6 +592,7 @@ const SideNavigation = memo(function SideNavigation({
 				)}
 			</div>
 			
+			</>}
 			{/* The labels of the collapsed sidebar; z-20 keeps them above the content panel. */}
 			<Tooltip id="sidebar-tooltip" place="right" className="z-20" />
 			</div>
