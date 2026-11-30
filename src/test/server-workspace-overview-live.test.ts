@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { WorkspaceProjectData } from "../core/workspace.ts";
+import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
 import { createTestDirOutsideRepository, safeCleanup, withTimeout } from "./test-utils.ts";
 
@@ -15,16 +16,14 @@ const libConfig = "project_name: Library\nbacklog_directory: tracker\nfilesystem
 
 beforeEach(async () => {
 	root = await createTestDirOutsideRepository("overview-subscription");
-	appBacklog = join(root, "app", "backlog");
 	libRoot = join(root, "lib");
+	appBacklog = join(libRoot, "app", "backlog");
 	await mkdir(appBacklog, { recursive: true });
-	await mkdir(libRoot);
 	await writeFile(join(appBacklog, "config.yml"), appConfig);
 	await writeFile(join(libRoot, "backlog.config.yml"), libConfig);
-	server = new BacklogServer([
-		{ id: "app", path: join(root, "app") },
-		{ id: "lib", path: libRoot },
-	]);
+	const manifest = join(root, DEFAULT_WORKSPACE_FILE);
+	await writeFile(manifest, "projects:\n  app: {path: lib/app}\n  lib: {path: lib}\n");
+	server = new BacklogServer(await readWorkspaceProjects(manifest));
 	await server.start(0, false);
 });
 
@@ -93,7 +92,7 @@ it("opens the Overview read-only and reports the first externally created draft 
 	expect(lib.events).not.toContain("lib:tasks-updated");
 	expect(lib.events.some((entry) => entry.startsWith("app:"))).toBe(false);
 	expect(app.events.some((entry) => entry.startsWith("lib:"))).toBe(false);
-	expect(await readdir(libRoot)).toEqual(["backlog.config.yml"]);
+	expect((await readdir(libRoot)).sort()).toEqual(["app", "backlog.config.yml"]);
 
 	const draftEdited = app.next("tasks-updated");
 	await writeFile(
@@ -111,6 +110,77 @@ it("opens the Overview read-only and reports the first externally created draft 
 	await rename(newTracker, join(libRoot, "tracker"));
 	await trackerCreated;
 	expect((await readOverview("lib")).tasks.map((task) => task.title)).toEqual(["Plan"]);
+});
+
+it("keeps the nested checkout's records private to its key after a live data directory change", async () => {
+	function request(id: string, path: string, init?: RequestInit): Promise<Response> {
+		return fetch(`http://127.0.0.1:${server.getPort()}/projects/${id}/api/${path}`, init);
+	}
+	const changeStatus = {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ status: "Done" }),
+	};
+	const task = (title: string) => `---\nid: TASK-1\ntitle: ${title}\nstatus: To Do\n---\n`;
+	const appFile = join(appBacklog, "tasks", "task-1 - Application.md");
+	const libFile = join(libRoot, "tracker", "tasks", "task-1 - Library.md");
+	for (const [file, title] of [
+		[appFile, "Application"],
+		[libFile, "Library"],
+	] as const) {
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, task(title));
+	}
+
+	const lib = subscribe("lib");
+	const app = subscribe("app");
+	await Promise.all([lib.loaded, app.loaded]);
+	const config = join(libRoot, "backlog.config.yml");
+	const reconfigured = lib.next("config-updated");
+	await writeFile(config, libConfig.replace("tracker", "app/backlog"));
+	await reconfigured;
+
+	for (const response of [
+		await request("lib", "overview?records=true"),
+		await request("lib", "tasks/TASK-1", changeStatus),
+	]) {
+		expect(response.status).toBe(409);
+		expect((await response.json()).error).toMatch(/restart/i);
+	}
+	expect(await readFile(appFile, "utf8")).toBe(task("Application"));
+	const newSocket = new WebSocket(`ws://127.0.0.1:${server.getPort()}/projects/lib/ws?view=overview`);
+	sockets.push(newSocket);
+	const opened = await withTimeout(
+		new Promise<boolean>((resolve) => {
+			newSocket.onopen = () => resolve(true);
+			newSocket.onerror = () => resolve(false);
+		}),
+		"changed project socket upgrade",
+		3000,
+	);
+	expect(opened).toBe(false);
+
+	const priorLibEvents = lib.events.length;
+	const appUpdated = app.next("tasks-updated");
+	expect((await request("app", "tasks/TASK-1", changeStatus)).status).toBe(200);
+	await appUpdated;
+	const appOverview: WorkspaceProjectData = await (await request("app", "overview?records=true")).json();
+	expect(appOverview.tasks.map(({ title, status }) => [title, status])).toEqual([["Application", "Done"]]);
+	expect(lib.events.slice(priorLibEvents)).not.toContain("lib:tasks-updated");
+	expect(await readFile(libFile, "utf8")).toBe(task("Library"));
+
+	const restored = lib.next("config-updated");
+	await writeFile(config, libConfig);
+	await restored;
+	const original: WorkspaceProjectData = await (await request("lib", "overview?records=true")).json();
+	expect(original.tasks.map(({ title, status }) => [title, status])).toEqual([["Library", "To Do"]]);
+
+	await server.stop();
+	await rename(join(libRoot, "tracker"), join(libRoot, "new-tracker"));
+	await writeFile(config, libConfig.replace("tracker", "new-tracker"));
+	await server.start(0, false);
+	const restarted: WorkspaceProjectData = await (await request("lib", "overview?records=true")).json();
+	expect(restarted.tasks.map(({ title, status }) => [title, status])).toEqual([["Library", "To Do"]]);
 });
 
 it.each([
