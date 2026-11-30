@@ -64,11 +64,11 @@ function serveStatuses(): void {
 	serveJson(() => ["To Do", "In Progress", "Done"]);
 }
 
-let currentLocation: { pathname: string; state: unknown } = { pathname: "", state: null };
+let currentAddress = "";
 
 function LocationProbe() {
 	const location = useLocation();
-	currentLocation = { pathname: location.pathname, state: location.state };
+	currentAddress = location.pathname + location.search;
 	return null;
 }
 
@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("Web drafts list", () => {
-	it("opens the clicked draft through its task route, returning to Drafts when it closes", async () => {
+	it("opens the clicked draft in a panel on the Drafts page", async () => {
 		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
 		const container = await renderDrafts();
 
@@ -111,10 +111,7 @@ describe("Web drafts list", () => {
 			await Promise.resolve();
 		});
 
-		expect(currentLocation).toEqual({
-			pathname: "/board/DRAFT-2/second-draft",
-			state: { background: { pathname: "/drafts", search: "" } },
-		});
+		expect(currentAddress).toBe("/drafts?task=DRAFT-2");
 	});
 
 	// App.refreshData fires this event after every save, so a draft edit shows up without a reload.

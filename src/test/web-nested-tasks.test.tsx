@@ -255,7 +255,7 @@ describe("Nested tasks in the List", () => {
 		const parentLink = doingGroup.querySelector("a[aria-label^='Parent task TASK-2:']");
 		expect(parentLink?.getAttribute("href")).toBe("/tasks/TASK-2/orbit-root");
 		await click(parentLink as Element);
-		expect(window.location.pathname).toBe("/tasks/TASK-2/orbit-root");
+		expect(window.location.pathname + window.location.search).toBe("/tasks?task=TASK-2");
 		expect(opened).toEqual([]);
 
 		await click(markerOf(container, "TASK-2"));
@@ -353,7 +353,7 @@ describe("Nested tasks on the Board", () => {
 		expect(cardIds(container)).toEqual(expect.arrayContaining(["TASK-2.1", "TASK-2.2", "TASK-2.3"]));
 		const subtaskCard = cardOf(container, "TASK-2.2");
 		await click(subtaskCard.querySelector("a[aria-label^='Parent task TASK-2:']") as Element);
-		expect(window.location.pathname).toBe("/board/TASK-2/orbit-root");
+		expect(window.location.pathname + window.location.search).toBe("/board?task=TASK-2");
 		expect(opened).toEqual([]);
 	});
 
@@ -370,13 +370,13 @@ describe("Nested tasks on the Board", () => {
 		await click(titleOf(parent, "TASK-2.3").closest("li")?.firstElementChild as Element);
 		expect(opened).toEqual(["TASK-2.3"]);
 
-		// The parent link is a link: it opens the parent through its own route, and the card does not open.
+		// The parent link opens the parent's panel without opening the subtask card.
 		await click(cardOf(container, "TASK-2.2").querySelector("a[aria-label^='Parent task TASK-2:']") as Element);
-		expect(window.location.pathname).toBe("/board/TASK-2/orbit-root");
+		expect(window.location.pathname + window.location.search).toBe("/board?task=TASK-2");
 		expect(opened).toEqual(["TASK-2.3"]);
 	});
 
-	it("selects a card on a Ctrl-click anywhere on it, also on its bar, a subtask row or its parent link", async () => {
+	it("selects a card from its bar and subtask row, and lets Ctrl/Cmd-click open links in a new tab", async () => {
 		const opened: string[] = [];
 		const container = renderPage("/board", { onOpenTask: (task) => opened.push(task.id) });
 		const parent = cardOf(container, "TASK-2");
@@ -386,10 +386,24 @@ describe("Nested tasks on the Board", () => {
 		expect(parent.getAttribute("aria-selected")).toBe("true");
 		expect(bar.getAttribute("aria-expanded")).toBe("false");
 
-		await click(cardOf(container, "TASK-2.2").querySelector("a[aria-label^='Parent task']") as Element, {
-			ctrlKey: true,
-		});
-		expect(cardOf(container, "TASK-2.2").getAttribute("aria-selected")).toBe("true");
+		const subtask = cardOf(container, "TASK-2.2");
+		const parentLink = subtask.querySelector("a[aria-label^='Parent task']") as HTMLAnchorElement;
+		const titleLink = titleOf(subtask, "TASK-2.2");
+		const preventedByApp: boolean[] = [];
+		// Observe native navigation after React handles the event, then suppress jsdom's own navigation.
+		const observeClick = (event: MouseEvent) => {
+			preventedByApp.push(event.defaultPrevented);
+			event.preventDefault();
+		};
+		window.addEventListener("click", observeClick);
+		try {
+			await click(parentLink, { ctrlKey: true });
+			await click(titleLink, { metaKey: true });
+		} finally {
+			window.removeEventListener("click", observeClick);
+		}
+		expect(preventedByApp).toEqual([false, false]);
+		expect(subtask.getAttribute("aria-selected")).toBe("false");
 
 		// The card is selected, so a Ctrl-click on one of its subtask rows deselects it instead of opening the subtask.
 		await click(bar);

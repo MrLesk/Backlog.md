@@ -99,7 +99,7 @@ export default function TasksPage({
 	// While a task is open over this page, the address bar belongs to the task: setSearchParams here acts on this page's
 	// own location, so a write would replace the task's address and close it. The page tidies its query once it is the
 	// page again.
-	const isBeneathTask = taskRouteOf(useAddressBarLocation().pathname) !== null;
+	const isBeneathTask = taskRouteOf(useAddressBarLocation()) !== null;
 	const choices = useMemo(
 		() => ({ statuses, types: availableTypes, projects: availableProjects, priorities: availablePriorities }),
 		[statuses, availableTypes, availableProjects, availablePriorities],
