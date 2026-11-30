@@ -1005,6 +1005,33 @@ export default function TaskDetails({
     }
   };
 
+  /** Saves one Markdown field after a task-list checkbox in it was clicked outside edit mode. */
+  const saveMarkdownCheckbox = async (
+    previous: string,
+    next: string,
+    setValue: (value: string) => void,
+    updates: TaskUpdatePayload,
+  ) => {
+    if (demoting) return;
+    if (!task || isReadOnly) return;
+    setValue(next);
+    try {
+      await persistTaskUpdates(updates);
+      if (onSaved) await onSaved();
+    } catch (err) {
+      setValue(previous);
+      console.error("Failed to update checkbox", err);
+    }
+  };
+  const toggleIn = canEditPreview
+    ? {
+        description: (next: string) => void saveMarkdownCheckbox(description, next, setDescription, { description: next }),
+        plan: (next: string) => void saveMarkdownCheckbox(plan, next, setPlan, { implementationPlan: next }),
+        notes: (next: string) => void saveMarkdownCheckbox(notes, next, setNotes, { implementationNotes: next }),
+        finalSummary: (next: string) => void saveMarkdownCheckbox(finalSummary, next, setFinalSummary, { finalSummary: next }),
+      }
+    : undefined;
+
   const handleToggleDefinitionOfDone = async (index: number, checked: boolean) => {
     if (demoting) return;
     if (!task) return; // Can't toggle in create mode
@@ -1249,6 +1276,7 @@ export default function TaskDetails({
         <MarkdownField
           value={description}
           onChange={setDescription}
+          onToggleCheckbox={toggleIn?.description}
           isEditing={isEditing}
           emptyText="No description"
           editorHeight={320}
@@ -1350,6 +1378,7 @@ export default function TaskDetails({
         <MarkdownField
           value={plan}
           onChange={setPlan}
+          onToggleCheckbox={toggleIn?.plan}
           isEditing={isEditing}
           emptyText="No plan"
           editorHeight={280}
@@ -1361,6 +1390,7 @@ export default function TaskDetails({
         <MarkdownField
           value={notes}
           onChange={setNotes}
+          onToggleCheckbox={toggleIn?.notes}
           isEditing={isEditing}
           emptyText="No notes"
           editorHeight={280}
@@ -1427,6 +1457,7 @@ export default function TaskDetails({
           <MarkdownField
             value={finalSummary}
             onChange={setFinalSummary}
+            onToggleCheckbox={toggleIn?.finalSummary}
             isEditing={isEditing}
             emptyText=""
             editorHeight={220}
@@ -1950,10 +1981,18 @@ function Checklist({
 }
 
 /** Markdown as the page shows it, in the reading column's type and the shared colors. */
-function MarkdownText({ source, theme }: { source: string; theme: "light" | "dark" }) {
+function MarkdownText({
+  source,
+  theme,
+  onSourceChange,
+}: {
+  source: string;
+  theme: "light" | "dark";
+  onSourceChange?: (source: string) => void;
+}) {
   return (
     <div className="task-markdown" data-color-mode={theme}>
-      <MermaidMarkdown source={source} />
+      <MermaidMarkdown source={source} onSourceChange={onSourceChange} />
     </div>
   );
 }
@@ -1967,6 +2006,7 @@ function MarkdownField({
   editorHeight,
   theme,
   placeholder,
+  onToggleCheckbox,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -1975,9 +2015,15 @@ function MarkdownField({
   editorHeight: number;
   theme: "light" | "dark";
   placeholder?: string;
+  /** Saves the field when a task-list checkbox is clicked outside edit mode; without it the checkboxes are disabled. */
+  onToggleCheckbox?: (value: string) => void;
 }) {
   if (!isEditing) {
-    return value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{emptyText}</p>;
+    return value ? (
+      <MarkdownText source={value} theme={theme} onSourceChange={onToggleCheckbox} />
+    ) : (
+      <p className="text-sm text-ink-3">{emptyText}</p>
+    );
   }
   return (
     <div className="task-markdown overflow-hidden rounded-control border border-line">

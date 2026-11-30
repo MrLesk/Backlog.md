@@ -56,6 +56,9 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	const [savingMilestoneKey, setSavingMilestoneKey] = useState<string | null>(null);
 	const [removingMilestoneKey, setRemovingMilestoneKey] = useState<string | null>(null);
 	const [viewingBucket, setViewingBucket] = useState<MilestoneBucket | null>(null);
+	// The details dialog's description while a checkbox click in it is saving, so the box shows its new state at once.
+	const [savingDescription, setSavingDescription] = useState<string | null>(null);
+	const [descriptionError, setDescriptionError] = useState<string | null>(null);
 	const [editingBucket, setEditingBucket] = useState<MilestoneBucket | null>(null);
 	const [editMilestoneName, setEditMilestoneName] = useState("");
 	const [editMilestoneDueDate, setEditMilestoneDueDate] = useState("");
@@ -346,6 +349,27 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 		}
 	};
 
+	const showDetails = (bucket: MilestoneBucket | null) => {
+		setViewingBucket(bucket);
+		setDescriptionError(null);
+	};
+
+	const saveDescriptionCheckbox = async (milestone: Milestone, description: string) => {
+		// One save at a time: a second click would be computed from a description the server has not stored yet.
+		if (savingDescription !== null) return;
+		setSavingDescription(description);
+		setDescriptionError(null);
+		try {
+			await apiClient.updateMilestone(milestone.id, milestone.title, undefined, description);
+			if (onRefreshData) await onRefreshData();
+		} catch (err) {
+			console.error("Failed to update milestone description:", err);
+			setDescriptionError(err instanceof Error ? err.message : "Failed to update milestone.");
+		} finally {
+			setSavingDescription(null);
+		}
+	};
+
 	const openRemoveModal = (bucket: MilestoneBucket) => {
 		if (!bucket.milestone) return;
 		const fallbackMilestone = milestoneEntities.find(
@@ -539,7 +563,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							<h3 className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
 								<button
 									type="button"
-									onClick={() => setViewingBucket(bucket)}
+									onClick={() => showDetails(bucket)}
 									className="max-w-full truncate text-left hover:text-blue-600 dark:hover:text-blue-400 hover:underline"
 								>
 									{bucket.label}
@@ -957,11 +981,11 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 				const milestone = allMilestoneEntities.find(
 					(candidate) => milestoneKey(candidate.id) === milestoneKey(viewingBucket.milestone ?? ""),
 				);
-				const description = ownDescription(milestone);
+				const description = savingDescription ?? ownDescription(milestone);
 				return (
 					<Modal
 						isOpen
-						onClose={() => setViewingBucket(null)}
+						onClose={() => showDetails(null)}
 						title={viewingBucket.label || viewingBucket.milestone || ""}
 						maxWidthClass="max-w-3xl"
 						actions={
@@ -969,7 +993,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 								<button
 									type="button"
 									onClick={() => {
-										setViewingBucket(null);
+										showDetails(null);
 										openEditModal(viewingBucket);
 									}}
 									className="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
@@ -987,11 +1011,19 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 							)}
 							{description ? (
 								<div className="task-markdown" data-color-mode={theme}>
-									<MermaidMarkdown source={description} />
+									<MermaidMarkdown
+										source={description}
+										onSourceChange={
+											canWrite && milestone
+												? (next) => void saveDescriptionCheckbox(milestone, next)
+												: undefined
+										}
+									/>
 								</div>
 							) : (
 								<p className="text-sm text-gray-500 dark:text-gray-400">No description</p>
 							)}
+							{descriptionError && <p className="text-xs text-red-600 dark:text-red-400">{descriptionError}</p>}
 						</div>
 					</Modal>
 				);
