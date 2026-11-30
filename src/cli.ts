@@ -5138,7 +5138,11 @@ addDecisionSectionOptions(
 	addHelpSchema(decisionCmd.command("create <title>"), {
 		required: [{ name: "title", type: "String", description: "Decision title" }],
 		optional: [
-			{ name: "status", type: decisionStatusType, description: "Initial decision status" },
+			{
+				name: "status",
+				type: decisionStatusType,
+				description: "Defaults to proposed if configured, otherwise the first status",
+			},
 			...decisionSectionHelpFields,
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
