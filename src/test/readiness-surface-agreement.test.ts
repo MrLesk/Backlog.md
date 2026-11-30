@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../core/task-detail.ts";
+import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { searchJson } from "../formatters/json-output.ts";
 import { McpServer } from "../mcp/server.ts";
 import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
@@ -34,8 +35,8 @@ describe("readiness agreement across surfaces", () => {
 	const expectedReadiness: Record<string, boolean> = {
 		// Its only dependency was completed and moved into backlog/completed.
 		"TASK-2": true,
-		// Unfinished with no dependencies at all.
-		"TASK-3": true,
+		// Already started, with no dependencies at all.
+		"TASK-3": false,
 		// Waits on unfinished TASK-3.
 		"TASK-4": false,
 		// Names a dependency nothing claims.
@@ -181,6 +182,9 @@ describe("readiness agreement across surfaces", () => {
 		const results = (await page.json()) as Array<{ type: string; task?: { id: string; isReady: boolean } }>;
 		const pageVerdicts = Object.fromEntries(results.flatMap(({ task }) => (task ? [[task.id, task.isReady]] : [])));
 		expect(pageVerdicts).toMatchObject(expectedReadiness);
+
+		const overview = await readWorkspaceProjectData(core);
+		expect(Object.fromEntries(overview.tasks.map((task) => [task.id, task.isReady]))).toMatchObject(expectedReadiness);
 
 		const corpus = await tuiCorpus();
 		const interactiveVerdicts = Object.fromEntries(

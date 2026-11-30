@@ -42,7 +42,6 @@ import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { collectAvailableLabels } from '../utils/label-filter';
 import { isValidTaskId } from '../utils/task-id';
-import { isTerminalStatus } from '../utils/terminal-status';
 import { useBrowserConnection } from './hooks/useBrowserConnection';
 import { getWebVersion } from './utils/version';
 import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from './utils/milestones';
@@ -479,23 +478,22 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     const current = tasksRef.current;
     if (current.find((task) => task.id === requestTask.id) !== requestTask) return;
     const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
-    let completionChanged = false;
+    let statusChanged = false;
     const next = current.map((task) => {
       const update = updatesById.get(task.id);
       if (!update) return task;
-      if (isTerminalStatus(update.status, statuses) !== isTerminalStatus(task.status, statuses)) {
-        completionChanged = true;
+      if (update.status !== task.status) {
+        statusChanged = true;
         return update;
       }
-      // Reordering a task or moving it between unfinished statuses preserves its Core verdict.
+      // Reordering a task in the same column preserves its Core verdict.
       return 'isReady' in task ? { ...update, isReady: task.isReady } : update;
     });
     tasksRef.current = next;
     setTasks(next);
-    // Completing or reopening a task can change other cards' readiness. Read their verdicts
-    // in the background even if the socket missed the change during this move.
-    if (completionChanged) void refreshTasksData(false);
-  }, [refreshTasksData, statuses]);
+    // Starting a task changes its readiness; completing or reopening one can also affect its dependents.
+    if (statusChanged) void refreshTasksData(false);
+  }, [refreshTasksData]);
 
   /**
    * A detail read that could not be shown. A page that has nothing on screen yet cannot stay open,

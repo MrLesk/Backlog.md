@@ -2,7 +2,7 @@ import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
-import { createReadinessGraph, getTaskReadiness } from "../utils/readiness.ts";
+import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
 
@@ -12,13 +12,14 @@ export interface WorkspaceProjectCounts {
 	draftCount?: number;
 }
 
+export type WorkspaceOverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
+
 export interface WorkspaceProjectData {
 	config: BacklogConfig;
 	openTasks: number;
 	/** Pairs retain the configured order, including for numeric column names. */
 	statusCounts: Array<[string, number]>;
-	tasks: Task[];
-	blockedTaskIds: string[];
+	tasks: WorkspaceOverviewTask[];
 	branch: string | null;
 	decisions: Decision[];
 	drafts: Task[];
@@ -56,13 +57,14 @@ export async function readWorkspaceProjectData(core: Core): Promise<WorkspacePro
 		core.filesystem.listArchivedTasks(),
 	]);
 	const graph = createReadinessGraph({ tasks, archivedTasks, statuses: config.statuses });
-	const blockedTaskIds = tasks.filter((task) => getTaskReadiness(task, graph).isBlocked).map((task) => task.id);
 	return {
 		config,
-		tasks,
+		tasks: tasks.map((task) => {
+			const { isReady, isBlocked } = getTaskReadiness(task, graph);
+			return { ...task, isReady, isBlocked };
+		}),
 		openTasks,
 		statusCounts: [...statusCounts],
-		blockedTaskIds,
 		branch: branch || null,
 		decisions,
 		drafts,

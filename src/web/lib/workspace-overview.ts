@@ -1,8 +1,9 @@
+import type { WorkspaceOverviewTask } from "../../core/workspace";
 import type { WorkspaceProject } from "../../file-system/workspace";
 import { type Decision, EntityType, type Task } from "../../types";
 import { getPrefixForType } from "../../utils/prefix-config";
 import { sortTasks } from "../../utils/task-sorting";
-import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status";
+import { createStatusResolver } from "../../utils/terminal-status";
 import { ApiClient } from "./api";
 
 export interface ProjectOverview {
@@ -10,9 +11,8 @@ export interface ProjectOverview {
 	taskPrefix: string;
 	workflow: string[];
 	statusCounts: Map<string, number>;
-	blockedTaskIds: Set<string>;
-	inProgress: Task[];
-	upNext: Task[];
+	inProgress: WorkspaceOverviewTask[];
+	upNext: WorkspaceOverviewTask[];
 	proposed: Decision[];
 	drafts: { count: number; oldest: Task } | null;
 }
@@ -50,9 +50,7 @@ export async function readWorkspaceProject(
 		const { projectName, openTasks, draftCount } = await client.fetchProjectCounts(mode === "selected");
 		return { ...project, name: project.name ?? projectName, openTasks, draftCount };
 	}
-	const { config, tasks, openTasks, statusCounts, blockedTaskIds, branch, decisions, drafts } =
-		await client.fetchProjectOverview();
-	const [first] = config.statuses;
+	const { config, tasks, openTasks, statusCounts, branch, decisions, drafts } = await client.fetchProjectOverview();
 	const intermediate = config.statuses.slice(1, -1);
 	const resolveStatus = createStatusResolver(config.statuses);
 	const ordered = sortTasks(tasks, undefined, config.priorities);
@@ -65,12 +63,9 @@ export async function readWorkspaceProject(
 			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
 			workflow: config.statuses,
-			blockedTaskIds: new Set(blockedTaskIds),
 			statusCounts: new Map(statusCounts),
 			inProgress: ordered.filter((task) => intermediate.includes(resolveStatus(task.status))),
-			upNext: ordered
-				.filter((task) => resolveStatus(task.status) === first && !isTerminalStatus(task.status, config.statuses))
-				.slice(0, 3),
+			upNext: ordered.filter((task) => task.isReady).slice(0, 3),
 			proposed: decisions.filter(
 				(decision) => !decision.archived && decision.status.trim().toLowerCase() === "proposed",
 			),

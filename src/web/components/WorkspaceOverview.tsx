@@ -1,4 +1,4 @@
-import type { Task } from "../../types";
+import type { WorkspaceOverviewTask } from "../../core/workspace";
 import { APP_PAGES } from "../lib/app-pages";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS } from "../lib/task-view";
 import { projectPageBase } from "../lib/workspace";
@@ -16,7 +16,7 @@ function TaskColumn({
 	workflow,
 }: {
 	heading: string;
-	tasks: Task[];
+	tasks: WorkspaceOverviewTask[];
 	project: WorkspaceProjectView;
 	workflow: string[];
 }) {
@@ -37,7 +37,7 @@ function TaskColumn({
 					</span>
 					<span className="flex min-w-0 items-center gap-2.5">
 						<AcceptanceCriteriaProgress task={task} density="list" />
-						{project.overview?.blockedTaskIds.has(task.id) && (
+						{task.isBlocked && (
 							<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-[11.5px] font-medium text-blocked">
 								Blocked
 							</span>
