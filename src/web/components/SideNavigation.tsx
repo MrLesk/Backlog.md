@@ -30,15 +30,6 @@ const hasTaskSearchFilters = (parsedQuery: ReturnType<typeof parseSearchCommandQ
 	);
 };
 
-const LoadingPhase = ({ className }: { className: string }) => (
-	<p className={className} role="status">
-		<span
-			className="inline-block h-3 w-32 animate-pulse rounded bg-line"
-			aria-label="Loading content"
-		/>
-	</p>
-);
-
 const NavigationCount = ({
 	count,
 	isLoading,
@@ -149,11 +140,6 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
 		</svg>
 	),
-	ChevronDown: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-		</svg>
-	),
 	Statistics: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
@@ -192,34 +178,12 @@ const BrandMark = () => (
 );
 
 // The look of a sidebar row: its shape, its keyboard focus ring and whether it is the current page, which
-// is the only row in medium weight. Page links, decisions and Settings all use it, so a
+// is the only row in medium weight. Page links and Settings all use it, so a
 // row cannot miss the focus ring; call sites add only their layout.
 const navItemClass = (isActive: boolean) =>
 	`rounded-control transition-colors duration-200 focus-ring ${
 		isActive ? 'bg-surface font-medium text-ink ring-1 ring-line' : 'text-ink-2 hover:bg-hover hover:text-ink'
 	}`;
-
-// The Decisions caption links to its page: a full row in the drawer, a caption on wide screens.
-const SECTION_LINK_CLASS =
-	'flex min-h-11 flex-1 items-center gap-3 whitespace-nowrap px-3 text-sm text-ink-2 hover:text-ink hover:underline focus-ring lg:min-h-0 lg:pr-0 lg:section-caption';
-
-// The chevron after the Decisions caption shows or hides its list.
-const SECTION_TOGGLE_CLASS =
-	'inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring lg:size-auto lg:p-1';
-
-// The drawer starts with destinations. The desktop tree remembers the reader's choice.
-function useSectionCollapse(key: string, count: number, inDrawer: boolean) {
-	const [preference, setPreference] = useState<boolean | null>(() => {
-		const saved = inDrawer ? null : localStorage.getItem(key);
-		return saved === null ? null : JSON.parse(saved);
-	});
-	const collapsed = preference ?? (inDrawer || count > 6);
-	const setCollapsed = (next: boolean) => {
-		setPreference(next);
-		if (!inDrawer) localStorage.setItem(key, JSON.stringify(next));
-	};
-	return [collapsed, setCollapsed] as const;
-}
 
 interface SideNavigationProps {
 	taskCount: number;
@@ -260,7 +224,6 @@ const SideNavigation = memo(function SideNavigation({
 		focusSearchOnExpandRef.current = true;
 		setDesktopCollapsed(false);
 	}, []);
-	const [isDecisionsCollapsed, setIsDecisionsCollapsed] = useSectionCollapse('decisionsCollapsed', decisions.length, Boolean(onCloseDrawer));
 	const [version, setVersion] = useState<string>('');
 	const location = useLocation();
 
@@ -382,10 +345,14 @@ const SideNavigation = memo(function SideNavigation({
 			...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs,
 			count: <NavigationCount count={docs.length} isLoading={isLoading} error={error} label="document" />,
 		},
+		{
+			...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions,
+			count: <NavigationCount count={decisions.length} isLoading={isLoading} error={error} label="decision" />,
+		},
 		{ ...APP_PAGES.statistics, Icon: Icons.Statistics, visible: sections.tasks },
 	].filter(({ visible }) => visible);
 
-	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-80 min-w-80';
+	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-56 shrink-0';
 	const sidebarSize = onCloseDrawer ? 'h-full w-full' : `min-h-full transition-all duration-300 ${desktopSidebarSize}`;
 
 	return (
@@ -417,7 +384,7 @@ const SideNavigation = memo(function SideNavigation({
 
 			{/* Search Bar */}
 			{canSearch && (!isCollapsed ? (
-				<div className="shrink-0 px-4 pb-3">
+				<div className="shrink-0 px-4 pb-3 lg:pl-1.5 lg:pr-0.5">
 					<div className="relative">
 						<div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-ink-3">
 							<Icons.Search />
@@ -429,7 +396,7 @@ const SideNavigation = memo(function SideNavigation({
 							placeholder={onCloseDrawer ? "Search" : "Search (⌘K)..."}
 							value={searchQuery}
 							onChange={(e) => setSearchQuery(e.target.value)}
-							className="w-full pl-10 pr-8 py-2 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
+							className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
 						/>
 						{searchQuery && (
 							<button
@@ -558,7 +525,7 @@ const SideNavigation = memo(function SideNavigation({
 					</div>
 				)}
 				
-				<div className={isCollapsed ? 'px-2 py-2 space-y-2' : 'px-4 space-y-1'}>
+				<div className={isCollapsed ? 'px-2 py-2 space-y-2' : 'space-y-1 px-4 lg:space-y-px lg:pl-1.5 lg:pr-0.5'}>
 					{pageLinks.map(({ path, label, Icon, count }) => (
 						<NavLink
 							key={path}
@@ -568,7 +535,7 @@ const SideNavigation = memo(function SideNavigation({
 							data-tooltip-content={isCollapsed ? label : undefined}
 							className={({ isActive }) => [
 								'flex items-center',
-								isCollapsed ? 'justify-center p-3' : 'min-h-11 px-3 py-2 lg:min-h-0',
+								isCollapsed ? 'justify-center p-3' : 'min-h-11 px-3 py-2 lg:h-[30px] lg:min-h-0 lg:px-2 lg:py-0',
 								navItemClass(isActive),
 							].join(' ')}
 						>
@@ -577,7 +544,7 @@ const SideNavigation = memo(function SideNavigation({
 							) : (
 								<>
 									<Icon />
-									<span className="ml-3 text-sm">{label}</span>
+									<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
 									{count && <span className="ml-auto text-xs text-ink-3">{count}</span>}
 								</>
 							)}
@@ -585,95 +552,19 @@ const SideNavigation = memo(function SideNavigation({
 					))}
 				</div>
 
-				{!isCollapsed && sections.decisions && (
-					<>
-						{pageLinks.length > 0 && (
-							<div className="mx-4 my-2 border-t border-line" />
-						)}
-
-						{/* Decisions Section */}
-						<div className="px-4 pt-1">
-							<div className="flex items-center justify-between lg:mb-1">
-								<div className="flex flex-1 items-center gap-2 lg:flex-initial lg:gap-3">
-									<NavLink
-										to={APP_PAGES.decisions.path}
-										end
-										className={SECTION_LINK_CLASS}
-									>
-										<span className="text-ink-3"><Icons.Decision /></span>
-										<span>{APP_PAGES.decisions.label} (<NavigationCount count={decisions.length} isLoading={isLoading} error={error} label="decision" />)</span>
-									</NavLink>
-									<button
-										onClick={() => setIsDecisionsCollapsed(!isDecisionsCollapsed)}
-										className={SECTION_TOGGLE_CLASS}
-										aria-expanded={!isDecisionsCollapsed}
-										title={isDecisionsCollapsed ? "Expand decisions" : "Collapse decisions"}
-									>
-										{isDecisionsCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronDown />}
-									</button>
-								</div>
-							</div>
-							
-							{/* Decision List */}
-							{!isDecisionsCollapsed && (
-								<div className="space-y-1">
-									{isLoading ? (
-										<LoadingPhase className="px-3 py-2 text-sm text-ink-3" />
-									) : error ? (
-										<p className="px-3 py-2 text-sm text-ink-3">Decisions unavailable</p>
-									) : decisions.length === 0 ? (
-										<p className="px-3 py-2 text-sm text-ink-3">No decisions</p>
-									) : (
-										decisions.map((decision) => (
-											<NavLink
-												key={decision.id}
-												to={createRecordUrlPath('/decisions', decision)}
-												className={({ isActive }) =>
-													`flex items-center space-x-3 px-3 py-2 text-sm ${navItemClass(isActive)}`
-												}
-											>
-												<span className="text-ink-3"><Icons.DecisionPage /></span>
-												<span className="truncate">{decision.title}</span>
-											</NavLink>
-										))
-									)}
-								</div>
-							)}
-						</div>
-					</>
-				)}
-
-				{isCollapsed && sections.decisions && (
-					<div className="px-2 space-y-2">
-						<button
-							onClick={() => {
-								setDesktopCollapsed(false);
-								setIsDecisionsCollapsed(false);
-							}}
-								data-tooltip-id="sidebar-tooltip"
-								aria-label={APP_PAGES.decisions.label}
-							data-tooltip-content={APP_PAGES.decisions.label}
-								className={`flex w-full items-center justify-center p-3 ${navItemClass(location.pathname.startsWith(APP_PAGES.decisions.path))}`}
-						>
-							<div className="w-6 h-6 flex items-center justify-center">
-								<Icons.Decision />
-							</div>
-						</button>
-					</div>
-				)}
 			</nav>
 			
 			{/* Settings Button - Bottom Left */}
-			<div className={`border-t border-line py-2 ${isCollapsed ? 'mx-2' : 'mx-4'}`}>
+			<div className={`border-t border-line py-2 ${isCollapsed ? 'mx-2' : 'mx-4 lg:ml-1.5 lg:mr-0.5'}`}>
 				{!isCollapsed ? (
 					<NavLink
 						to={APP_PAGES.settings.path}
 						className={({ isActive }) =>
-							`flex min-h-11 items-center px-3 py-2 lg:min-h-0 ${navItemClass(isActive)}`
+							`flex min-h-11 items-center px-3 py-2 lg:h-[30px] lg:min-h-0 lg:px-2 lg:py-0 ${navItemClass(isActive)}`
 						}
 					>
 						<Icons.DocumentSettings />
-						<span className="ml-3 text-sm">{APP_PAGES.settings.label}</span>
+						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{APP_PAGES.settings.label}</span>
 						{version && (
 							<span className="ml-auto font-mono text-xs text-ink-3">v{version}</span>
 						)}

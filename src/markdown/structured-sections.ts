@@ -1549,10 +1549,8 @@ export class AmbiguousDecisionSectionError extends Error {
 	}
 }
 
-interface DecisionSectionRange {
+interface DecisionSectionRange extends SentinelBlock {
 	key: DecisionSectionKey;
-	bodyStart: number;
-	bodyEnd: number;
 	marked: boolean;
 }
 
@@ -1581,10 +1579,13 @@ function decisionSectionRanges(content: string): DecisionSectionRange[] {
 		if (!key) continue;
 		const block = blocks.find((block) => block.start === heading.start && block.key === key);
 		const newline = content.indexOf("\n", heading.end);
+		const end = headings[index + 1]?.start ?? content.length;
 		ranges.push({
 			key,
+			start: heading.start,
+			end: block?.end ?? end,
 			bodyStart: block?.bodyStart ?? (newline < 0 ? content.length : newline + 1),
-			bodyEnd: block?.bodyEnd ?? headings[index + 1]?.start ?? content.length,
+			bodyEnd: block?.bodyEnd ?? end,
 			marked: block !== undefined,
 		});
 	}
@@ -1606,6 +1607,22 @@ export function getDecisionSections(content: string): Partial<Record<DecisionSec
 		sections[range.key] ??= content.slice(range.bodyStart, range.bodyEnd).replace(/\r\n/g, "\n").trim();
 	}
 	return sections;
+}
+
+/** Keep free text, custom sections and repeated headings when a reader displays the four managed fields separately. */
+export function getAdditionalDecisionMarkdown(content: string): string {
+	const parts: string[] = [];
+	const seen = new Set<DecisionSectionKey>();
+	let previousEnd = 0;
+	for (const { key, start, end } of decisionSectionRanges(content)) {
+		// getDecisionSections selects the first section for each field. Later occurrences still belong to the reader.
+		if (seen.has(key)) continue;
+		parts.push(content.slice(previousEnd, start));
+		seen.add(key);
+		previousEnd = end;
+	}
+	parts.push(content.slice(previousEnd));
+	return stripDecisionSectionMarkers(parts.join("\n\n")).trim();
 }
 
 /** Hide only structural marker lines when displaying the complete decision body. */

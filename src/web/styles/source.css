@@ -512,7 +512,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 }
 
 .record-markdown .wmde-markdown :is(ul, ol) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
     padding-inline-start: 20px;
+}
+
+.record-markdown .wmde-markdown li + li {
+    margin-block-start: 0;
 }
 
 .record-markdown .wmde-markdown :is(h1, h2, h3, h4, h5, h6) {
@@ -720,15 +728,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* Restore list styles inside markdown preview (Tailwind preflight resets list-style) */
     .wmde-markdown ul {
         list-style: disc !important;
-        padding-left: 1.5rem !important;
-        margin: 0 0 1rem !important;
     }
     .wmde-markdown ol {
         list-style: decimal !important;
+    }
+    /* Record readers define their own list spacing above. Other Markdown previews keep this layout. */
+    .wmde-markdown:not(.record-markdown *) :is(ul, ol) {
         padding-left: 1.5rem !important;
         margin: 0 0 1rem !important;
     }
-    .wmde-markdown li {
+    .wmde-markdown:not(.record-markdown *) li {
         margin: 0.25rem 0 !important;
     }
     .wmde-markdown ul ul {
