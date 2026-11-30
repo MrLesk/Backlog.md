@@ -408,7 +408,16 @@ export class DraftIdentityError extends Error {
 	}
 }
 
+export class BacklogDirectoryChangedError extends Error {
+	constructor() {
+		super(
+			"The configured Backlog directory changed. Restore its original value or restart the workspace browser to use the new directory.",
+		);
+	}
+}
+
 export class FileSystem {
+	private pinnedBacklogDirectory?: string;
 	private resolvedBacklogDir: string;
 	private resolvedBacklogDirName: string;
 	private resolvedConfigPath: string;
@@ -430,6 +439,20 @@ export class FileSystem {
 		this.resolvedBacklogDir = resolution.backlogPath ?? join(projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
 		this.resolvedConfigPath = resolution.configPath ?? join(this.resolvedBacklogDir, DEFAULT_FILES.CONFIG);
 		this.configSource = resolution.configSource ?? "folder";
+	}
+
+	/** A workspace project key owns one data directory for the lifetime of its Core. */
+	pinBacklogDirectory(): void {
+		this.pinnedBacklogDirectory = this.resolvedBacklogDir;
+	}
+
+	assertBacklogDirectoryBinding(candidate?: string): void {
+		if (this.pinnedBacklogDirectory === undefined) return;
+		const current =
+			candidate ??
+			resolveBacklogDirectory(this.projectRoot).backlogPath ??
+			join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
+		if (resolve(current) !== resolve(this.pinnedBacklogDirectory)) throw new BacklogDirectoryChangedError();
 	}
 
 	private async getBacklogDir(): Promise<string> {
@@ -482,9 +505,9 @@ export class FileSystem {
 	}
 
 	invalidateConfigCache(): void {
+		this.refreshConfigResolution();
 		this.cachedConfig = null;
 		this.cachedConfigSnapshot = null;
-		this.refreshConfigResolution();
 	}
 
 	getCachedConfigContent(sourceConfigPath: string): string | null {
@@ -517,6 +540,7 @@ export class FileSystem {
 	private applyConfigResolution(resolution: ReturnType<typeof resolveBacklogDirectory>): void {
 		const backlogDirName = resolution.backlogDir ?? DEFAULT_DIRECTORIES.BACKLOG;
 		const backlogDir = resolution.backlogPath ?? join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
+		this.assertBacklogDirectoryBinding(backlogDir);
 		if (resolve(backlogDir) !== resolve(this.resolvedBacklogDir)) {
 			this.invalidateTaskParseCache();
 		}
@@ -532,6 +556,7 @@ export class FileSystem {
 			throw new Error("Backlog directory must be a project-relative path.");
 		}
 		const nextBacklogDir = join(this.projectRoot, normalized);
+		this.assertBacklogDirectoryBinding(nextBacklogDir);
 		if (resolve(nextBacklogDir) !== resolve(this.resolvedBacklogDir)) {
 			this.invalidateTaskParseCache();
 		}
@@ -2333,6 +2358,10 @@ ${description || `Milestone: ${title}`}`,
 		// A value Backlog cannot read is reported, not swallowed: callers must not silently
 		// fall back to defaults while the config file says something else.
 		const config = this.parseConfig(content);
+		if (this.pinnedBacklogDirectory !== undefined && this.configSource === "root") {
+			const resolution = resolveBacklogDirectoryFromRootConfig(this.projectRoot, config.backlogDirectory);
+			this.assertBacklogDirectoryBinding(resolution.backlogPath ?? join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG));
+		}
 		if (useCache) {
 			this.cachedConfig = config;
 			this.cachedConfigSnapshot = { path: configPath, content };
@@ -2360,6 +2389,7 @@ ${description || `Milestone: ${title}`}`,
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 		const content = serializeConfig(normalizedConfig, original, configPath);
+		this.assertBacklogDirectoryBinding();
 		await Bun.write(configPath, content);
 		this.cachedConfig = normalizedConfig;
 		this.cachedConfigSnapshot = { path: configPath, content };

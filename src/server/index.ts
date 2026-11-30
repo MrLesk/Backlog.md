@@ -85,7 +85,16 @@ export async function findNextAvailablePort(
 type RouteHandler = (req: Request & { params: { id: string } }) => Response | Promise<Response>;
 type Routes = Record<string, Bun.HTMLBundle | Record<string, RouteHandler>>;
 
+function directoryConflict(project: BrowserProject): Response | undefined {
+	try {
+		project.core.filesystem.assertBacklogDirectoryBinding();
+	} catch (error) {
+		return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 });
+	}
+}
+
 async function readProjectName(project: BrowserProject): Promise<string> {
+	project.core.filesystem.assertBacklogDirectoryBinding();
 	const config = await project.core.filesystem.loadConfig({ useCache: false });
 	if (!config) throw new Error(`No Backlog project configuration at ${project.core.filesystem.rootDir}.`);
 	return config.projectName;
@@ -152,23 +161,30 @@ export class BacklogServer {
 		return { mode: "workspace", projects };
 	}
 
-	private routes(): Routes {
-		const routes: Routes = {
-			"/": spaIndexHtml,
-			"/api/workspace": { GET: async () => Response.json(await this.describeWorkspace()) },
-			"/api/version": { GET: async () => Response.json({ version: await getVersion() }) },
-		};
+	private routes(rejectUntrustedBrowserRequest: (req: Request) => Response | undefined): Routes {
+		const routes: Routes = { "/": spaIndexHtml };
+		// Bun serves these handlers without going through fetch. Only the static shell contains no project data.
+		function addHandlers(path: string, methods: Record<string, RouteHandler>, project?: BrowserProject) {
+			for (const [method, handler] of Object.entries(methods)) {
+				methods[method] = (req) =>
+					rejectUntrustedBrowserRequest(req) ?? (project && directoryConflict(project)) ?? handler(req);
+			}
+			routes[path] = methods;
+		}
+
+		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
+		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
 		const projects = this.standaloneProject ? [this.standaloneProject] : this.projects.values();
 		for (const project of projects) {
 			const base = project.basePath;
 			if (base) {
 				routes[base] = spaIndexHtml;
 				routes[`${base}/`] = spaIndexHtml;
-				routes[`${base}/api/open`] = { POST: () => project.open() };
-				routes[`${base}/api/overview`] = { GET: (req) => project.overview(req) };
+				addHandlers(`${base}/api/open`, { POST: () => project.open() }, project);
+				addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
-			for (const [path, methods] of Object.entries(project.routes())) routes[base + path] = methods;
+			for (const [path, methods] of Object.entries(project.routes())) addHandlers(base + path, methods, project);
 		}
 		return routes;
 	}
@@ -231,7 +247,7 @@ export class BacklogServer {
 				port: finalPort,
 				hostname: address,
 				development: process.env.NODE_ENV === "development",
-				routes: this.routes(),
+				routes: this.routes(rejectUntrustedBrowserRequest),
 				fetch: async (req: Request, server: Server<ProjectSocketData>) => {
 					const rejected = rejectUntrustedBrowserRequest(req);
 					if (rejected) return rejected;
@@ -256,15 +272,6 @@ export class BacklogServer {
 				/* biome-ignore format: keep cast on single line below for type narrowing */
 			};
 			const bundleAssetDirectory = process.env[BUNDLE_ASSET_DIR_ENV]?.trim();
-			// Bun answers these routes without calling `fetch`, so each handler gets the request guard
-			// here. Only the app shell is skipped: it is static and holds no project data.
-			for (const methods of Object.values(serveOptions.routes)) {
-				if (methods === spaIndexHtml) continue;
-				const route = methods as Record<string, RouteHandler>;
-				for (const [method, handler] of Object.entries(route)) {
-					route[method] = (req) => rejectUntrustedBrowserRequest(req) ?? handler(req);
-				}
-			}
 			if (bundleAssetDirectory) {
 				this.runtimeWorkingDirectory = process.cwd();
 				process.chdir(bundleAssetDirectory);
@@ -366,6 +373,8 @@ export class BacklogServer {
 			req.headers.get("upgrade")?.toLowerCase() === "websocket" &&
 			(!this.workspace || path === `${project.basePath}/ws`)
 		) {
+			const conflict = directoryConflict(project);
+			if (conflict) return conflict;
 			const overview = Boolean(this.workspace) && url.searchParams.get("view") === "overview";
 			if (server.upgrade(req, { data: { project, overview } })) return undefined;
 			return new Response("WebSocket upgrade failed", { status: 400 });

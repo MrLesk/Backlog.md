@@ -148,6 +148,30 @@ describe("workspace list", () => {
 		expect(app.error).toMatch(/same.*parent/i);
 	});
 
+	it("lists projects with a config and no data directory, while detecting a shared future data directory", async () => {
+		const child = join(root, "parent/app");
+		await mkdir(child, { recursive: true });
+		await writeFile(
+			join(child, "backlog.config.yml"),
+			"project_name: New app\nbacklog_directory: tracker\nstatuses: [Open]\n",
+		);
+		const workspace = join(root, "backlog-workspace.yml");
+		await writeFile(workspace, "projects:\n  app: {path: parent/app}\n");
+		const listed = await list(root, "--json");
+		expect(listed.exitCode).toBe(0);
+		expect(listed.json().projects[0]).toMatchObject({ name: "New app", statusCounts: { Open: 0 } });
+		expect(existsSync(join(child, "tracker"))).toBe(false);
+
+		await writeFile(join(root, "parent/backlog.config.yml"), "project_name: Parent\nbacklog_directory: app/tracker\n");
+		await writeFile(workspace, "projects:\n  app: {path: parent/app}\n  parent: {path: parent}\n");
+		const duplicate = await list(root, "--json");
+		expect(duplicate.exitCode).toBe(0);
+		const [app, parent] = duplicate.json().projects;
+		expect(app.error).toMatch(/same.*parent/i);
+		expect(parent.error).toMatch(/same.*app/i);
+		expect(existsSync(join(child, "tracker"))).toBe(false);
+	});
+
 	it("reports alternate letter casing as a duplicate only when both paths point to one directory", async () => {
 		await createProject("Client", ["Open"]);
 		const sameDirectory = existsSync(join(root, "client"));

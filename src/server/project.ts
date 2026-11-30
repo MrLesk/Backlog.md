@@ -225,6 +225,7 @@ export class BrowserProject {
 		readonly id?: string,
 	) {
 		this.core = new Core(projectPath, { enableWatchers: true });
+		if (id) this.core.filesystem.pinBacklogDirectory();
 		this.basePath = id ? `/projects/${id}` : "";
 	}
 
