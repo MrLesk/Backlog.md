@@ -14,7 +14,7 @@ import { launchBrowser } from "../utils/browser-launch.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
 import type { BrowserWorkspace } from "../web/lib/workspace.ts";
-import { BrowserProject } from "./project.ts";
+import { BrowserProject, type ProjectSocketData } from "./project.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -84,6 +84,13 @@ export async function findNextAvailablePort(
 
 type RouteHandler = (req: Request & { params: { id: string } }) => Response | Promise<Response>;
 type Routes = Record<string, Bun.HTMLBundle | Record<string, RouteHandler>>;
+
+async function readProjectName(project: BrowserProject): Promise<string> {
+	const config = await project.core.filesystem.loadConfig({ useCache: false });
+	if (!config) throw new Error(`No Backlog project configuration at ${project.core.filesystem.rootDir}.`);
+	return config.projectName;
+}
+
 const projectPagePaths = [
 	"/tasks",
 	"/tasks/*",
@@ -103,9 +110,9 @@ export class BacklogServer {
 	readonly standaloneProject?: BrowserProject;
 	private readonly workspace?: WorkspaceProject[];
 	private readonly projects = new Map<string, BrowserProject>();
-	private server: Server<BrowserProject> | null = null;
+	private server: Server<ProjectSocketData> | null = null;
 	private runtimeWorkingDirectory: string | null = null;
-	private _stopping = false;
+	private stopping?: Promise<void>;
 
 	constructor(project: string | WorkspaceProject[]) {
 		if (typeof project === "string") this.standaloneProject = new BrowserProject(project);
@@ -121,12 +128,7 @@ export class BacklogServer {
 			if (entry.error) continue;
 			try {
 				const project = new BrowserProject(entry.path, entry.id);
-				const config = await project.core.filesystem.loadConfig();
-				if (!config) {
-					entry.error = `No Backlog project configuration at ${entry.path}.`;
-					continue;
-				}
-				entry.name ??= config.projectName;
+				await readProjectName(project);
 				this.projects.set(entry.id, project);
 			} catch (error) {
 				entry.error = error instanceof Error ? error.message : String(error);
@@ -134,13 +136,26 @@ export class BacklogServer {
 		}
 	}
 
+	private async describeWorkspace(): Promise<BrowserWorkspace> {
+		if (!this.workspace) return { mode: "single" };
+		const projects = await Promise.all(
+			this.workspace.map(async (entry) => {
+				const project = this.projects.get(entry.id);
+				if (!project) return entry;
+				try {
+					return { ...entry, projectName: await readProjectName(project) };
+				} catch (error) {
+					return { ...entry, error: error instanceof Error ? error.message : String(error) };
+				}
+			}),
+		);
+		return { mode: "workspace", projects };
+	}
+
 	private routes(): Routes {
-		const descriptor: BrowserWorkspace = this.workspace
-			? { mode: "workspace", projects: this.workspace }
-			: { mode: "single" };
 		const routes: Routes = {
 			"/": spaIndexHtml,
-			"/api/workspace": { GET: () => Response.json(descriptor) },
+			"/api/workspace": { GET: async () => Response.json(await this.describeWorkspace()) },
 			"/api/version": { GET: async () => Response.json({ version: await getVersion() }) },
 		};
 		const projects = this.standaloneProject ? [this.standaloneProject] : this.projects.values();
@@ -149,6 +164,8 @@ export class BacklogServer {
 			if (base) {
 				routes[base] = spaIndexHtml;
 				routes[`${base}/`] = spaIndexHtml;
+				routes[`${base}/api/open`] = { POST: () => project.open() };
+				routes[`${base}/api/overview`] = { GET: (req) => project.overview(req) };
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
 			for (const [path, methods] of Object.entries(project.routes())) routes[base + path] = methods;
@@ -162,7 +179,6 @@ export class BacklogServer {
 			console.log("Server already running");
 			return;
 		}
-		this._stopping = false;
 		// Load config (migration is handled globally by CLI)
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
 		if (this.workspace) await this.loadWorkspaceProjects(this.workspace);
@@ -216,7 +232,7 @@ export class BacklogServer {
 				hostname: address,
 				development: process.env.NODE_ENV === "development",
 				routes: this.routes(),
-				fetch: async (req: Request, server: Server<BrowserProject>) => {
+				fetch: async (req: Request, server: Server<ProjectSocketData>) => {
 					const rejected = rejectUntrustedBrowserRequest(req);
 					if (rejected) return rejected;
 					const res = this.handleRequest(req, server);
@@ -233,9 +249,9 @@ export class BacklogServer {
 					return new Response("Internal Server Error", { status: 500 });
 				},
 				websocket: {
-					open(ws: ServerWebSocket<BrowserProject>) { ws.data.connect(ws); },
-					message(ws: ServerWebSocket<BrowserProject>) { ws.send("pong"); },
-					close(ws: ServerWebSocket<BrowserProject>) { ws.data.disconnect(ws); },
+					open(ws: ServerWebSocket<ProjectSocketData>) { ws.data.project.connect(ws); },
+					message(ws: ServerWebSocket<ProjectSocketData>) { ws.send("pong"); },
+					close(ws: ServerWebSocket<ProjectSocketData>) { ws.data.project.disconnect(ws); },
 				},
 				/* biome-ignore format: keep cast on single line below for type narrowing */
 			};
@@ -255,7 +271,9 @@ export class BacklogServer {
 			}
 
 			try {
-				this.server = Bun.serve(serveOptions as unknown as Parameters<typeof Bun.serve>[0]) as Server<BrowserProject>;
+				this.server = Bun.serve(
+					serveOptions as unknown as Parameters<typeof Bun.serve>[0],
+				) as Server<ProjectSocketData>;
 			} catch (error) {
 				this.restoreRuntimeWorkingDirectory();
 				throw error;
@@ -297,30 +315,27 @@ export class BacklogServer {
 		this.runtimeWorkingDirectory = null;
 	}
 
-	async stop(): Promise<void> {
-		if (this._stopping) return;
-		this._stopping = true;
+	stop(): Promise<void> {
+		this.stopping ??= this.stopServer().finally(() => {
+			this.stopping = undefined;
+		});
+		return this.stopping;
+	}
 
-		this.standaloneProject?.stop();
-		for (const project of this.projects.values()) project.stop();
-		this.projects.clear();
-		this.restoreRuntimeWorkingDirectory();
-
-		// Attempt to stop the server but don't hang forever
-		if (this.server) {
-			const serverRef = this.server;
-			const stopPromise = (async () => {
-				try {
-					await serverRef.stop();
-				} catch {}
-			})();
-			const timeout = new Promise<void>((resolve) => setTimeout(resolve, 1500));
-			await Promise.race([stopPromise, timeout]);
+	private async stopServer(): Promise<void> {
+		// Stop accepting new requests, then let the accepted handlers finish with their Core.
+		const drained = this.server?.stop();
+		const projects = this.standaloneProject ? [this.standaloneProject] : Array.from(this.projects.values());
+		for (const project of projects) project.closeSockets();
+		try {
+			await drained;
+		} finally {
+			await Promise.all(projects.map((project) => project.stop()));
+			this.projects.clear();
+			this.restoreRuntimeWorkingDirectory();
+			if (this.server) console.log("Server stopped");
 			this.server = null;
-			console.log("Server stopped");
 		}
-
-		this._stopping = false;
 	}
 
 	private async openBrowser(url: string): Promise<void> {
@@ -332,8 +347,9 @@ export class BacklogServer {
 		}
 	}
 
-	private handleRequest(req: Request, server: Server<BrowserProject>): Response | undefined {
-		const path = new URL(req.url).pathname;
+	private handleRequest(req: Request, server: Server<ProjectSocketData>): Response | undefined {
+		const url = new URL(req.url);
+		const path = url.pathname;
 		let project = this.standaloneProject;
 		if (this.workspace) {
 			const match = /^\/projects\/([^/]+)(?:\/|$)/.exec(path);
@@ -350,7 +366,8 @@ export class BacklogServer {
 			req.headers.get("upgrade")?.toLowerCase() === "websocket" &&
 			(!this.workspace || path === `${project.basePath}/ws`)
 		) {
-			if (server.upgrade(req, { data: project })) return undefined;
+			const overview = Boolean(this.workspace) && url.searchParams.get("view") === "overview";
+			if (server.upgrade(req, { data: { project, overview } })) return undefined;
 			return new Response("WebSocket upgrade failed", { status: 400 });
 		}
 		return new Response("Not Found", { status: 404 });

@@ -2311,9 +2311,9 @@ ${description || `Milestone: ${title}`}`,
 	}
 
 	// Config operations
-	async loadConfig(): Promise<BacklogConfig | null> {
-		// Return cached config if available
-		if (this.cachedConfig !== null) {
+	/** Uncached reads see the file on disk and leave the config published by the running Core untouched. */
+	async loadConfig({ useCache = true }: { useCache?: boolean } = {}): Promise<BacklogConfig | null> {
+		if (useCache && this.cachedConfig !== null) {
 			return this.cachedConfig;
 		}
 
@@ -2333,8 +2333,10 @@ ${description || `Milestone: ${title}`}`,
 		// A value Backlog cannot read is reported, not swallowed: callers must not silently
 		// fall back to defaults while the config file says something else.
 		const config = this.parseConfig(content);
-		this.cachedConfig = config;
-		this.cachedConfigSnapshot = { path: configPath, content };
+		if (useCache) {
+			this.cachedConfig = config;
+			this.cachedConfigSnapshot = { path: configPath, content };
+		}
 		return config;
 	}
 
