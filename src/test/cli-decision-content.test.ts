@@ -169,9 +169,15 @@ describe("decision CLI content and view", () => {
 	it("writes the same file through CLI flags and the JSON update endpoint", async () => {
 		const first = await seed();
 		await appendFile(core.fs.configFilePath, '\ndecision_statuses: ["proposed", "Under Review"]\n');
+		// Both edits should change updated_date, even when one happens in the same second as the seed.
+		const original = (await readFile(first, "utf8")).replace(
+			/^updated_date:.*$/m,
+			"updated_date: '2000-01-01T00:00:00Z'",
+		);
+		await Bun.write(first, original);
 		await Bun.write(
 			join(core.fs.decisionsDir, "decision-2 - Original.md"),
-			(await readFile(first, "utf8")).replace("id: decision-1", "id: decision-2"),
+			original.replace("id: decision-1", "id: decision-2"),
 		);
 		const input = {
 			...sections,
