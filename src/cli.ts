@@ -6,6 +6,7 @@ import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, type OptionValues } from "commander";
+import blessed from "neo-neo-bblessed";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
@@ -91,6 +92,7 @@ import { launchBrowser } from "./utils/browser-launch.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
 import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
+import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
 	type DraftIdentityFindings,
@@ -110,6 +112,7 @@ import {
 	parseListWindow,
 	parsePositiveIntegerOption,
 	printListWindow,
+	quoteShellArgument,
 	selectListWindow,
 } from "./utils/list-window.ts";
 import {
@@ -2555,8 +2558,8 @@ function formatSearchResultRow(result: SearchResult): string {
 		const priorityText = task.priority ? ` [${task.priority.toUpperCase()}]` : "";
 		return `  ${task.id} - ${task.title}${statusText}${priorityText}${scoreText}`;
 	}
-	const { id, title } = result.type === "document" ? result.document : result.decision;
-	return `  ${id} - ${title}${scoreText}`;
+	if (result.type === "document") return `  ${documentListRow(result.document)}${scoreText}`;
+	return `  ${result.decision.id} - ${result.decision.title}${scoreText}`;
 }
 
 /** Prints search results given in plain printed order, under one heading per result type. */
@@ -2593,6 +2596,10 @@ function parseDocumentSearchLimit(value: unknown): number | undefined | null {
 	return parsed;
 }
 
+function documentListRow(document: DocType): string {
+	return `${documentSelector(document)} - ${document.title}`;
+}
+
 function formatDocumentSearchTags(document: DocType): string {
 	return document.tags && document.tags.length > 0 ? document.tags.join(", ") : "(none)";
 }
@@ -2607,12 +2614,14 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 	for (const result of results) {
 		const { document } = result;
 		const scoreText = formatScore(result.score);
-		const pathText = document.path ?? "(unknown)";
-		const tagsText = formatDocumentSearchTags(document);
-		console.log(
-			`  ${document.id} - ${document.title} (path: ${pathText}, type: ${document.type}, tags: ${tagsText})${scoreText}`,
-		);
-		console.log(`    View: backlog doc view ${document.id}`);
+		const selector = documentSelector(document);
+		const metadata =
+			document.kind === "file"
+				? ""
+				: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${formatDocumentSearchTags(document)})`;
+		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
+		const endOfOptions = selector.startsWith("-") ? "-- " : "";
+		console.log(`    View: backlog doc view ${endOfOptions}${quoteShellArgument(selector)}`);
 	}
 }
 
@@ -4868,7 +4877,13 @@ addHelpSchema(docCmd.command("create <title>"), {
 	});
 
 addHelpSchema(docCmd.command("update <docId>"), {
-	required: [{ name: "docId", type: "Document ID", description: "Document to update" }],
+	required: [
+		{
+			name: "docId",
+			type: "Document ID or docs-relative Markdown path",
+			description: "For ordinary Markdown files, prefix the exact docs-relative path with ./",
+		},
+	],
 	optional: [
 		{ name: "title", type: "String", description: "Replacement title" },
 		{ name: "content", type: "Markdown", description: "Replacement document body" },
@@ -4876,9 +4891,14 @@ addHelpSchema(docCmd.command("update <docId>"), {
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 		{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
 	],
-	writes: "Updates document content, metadata, or docs-relative path",
-	output: "Updated document ID and path",
-	examples: ['backlog doc update doc-1 --content "Updated markdown"', "backlog doc update doc-1 -p guides"],
+	writes:
+		"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
+	output: "Updated document ID or docs-relative filename, and path",
+	examples: [
+		'backlog doc update doc-1 --content "Updated markdown"',
+		'backlog doc update ./guides/README.md --title "Guide"',
+		"backlog doc update doc-1 -p guides",
+	],
 })
 	.description("update a document")
 	.option("--title <title>", "update document title")
@@ -4898,7 +4918,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 			...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
 		});
 
-		console.log(`Updated document ${document.id}`);
+		console.log(`Updated document ${documentSelector(document)}`);
 		if (document.path) {
 			console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
 		}
@@ -4971,7 +4991,7 @@ const docListCommand = addHelpSchema(docCmd.command("list"), {
 		...LIST_WINDOW_HELP_FIELDS,
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
 	],
-	output: `Document list with IDs, titles, types, paths, and tags, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
+	output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
 	examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
 });
 addListWindowOptions(docListCommand)
@@ -4982,26 +5002,25 @@ addListWindowOptions(docListCommand)
 		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const docs = await core.filesystem.listDocuments();
+		const docs = await core.listDocuments();
 
 		// Plain text output for non-interactive environments
 		if (outputMode !== "interactive" || docs.length === 0) {
 			printListWindow(docs, listWindow, (windowDocs) => {
 				if (windowDocs.length === 0) console.log("No docs found.");
 				for (const d of windowDocs) {
-					console.log(`${d.id} - ${d.title}`);
+					console.log(documentListRow(d));
 				}
 			});
 			return;
 		}
 
 		// Interactive UI
-		const selected = await genericSelectList("Select a document", docs);
+		const selected = await genericSelectList("Select a document", docs, {
+			itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
+		});
 		if (selected) {
-			// Resolve through the same reader as `doc view`. Matching filenames against the id
-			// only found `<id> - <title>.md` at the top level, so documents written under the
-			// older title-only filenames, or in a subdirectory, opened as nothing.
-			const content = await core.getDocumentViewText(selected.id);
+			const content = await core.getDocumentViewText(documentSelector(selected));
 			if (content !== null) {
 				await scrollableViewer(content);
 			}
@@ -5020,7 +5039,7 @@ const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
 		},
 		...LIST_WINDOW_HELP_FIELDS,
 	],
-	output: `Plain text Documents list with id, title, path, type, tags, score, and a follow-up doc view command. ${LIST_WINDOW_OUTPUT_HELP}`,
+	output: `Plain text Documents list with selector, title, score, and a follow-up doc view command. Managed documents also show path, type and tags. ${LIST_WINDOW_OUTPUT_HELP}`,
 	examples: [
 		'backlog doc search "architecture"',
 		'backlog doc search "runbook" --limit 5',
@@ -5075,10 +5094,16 @@ addListWindowOptions(docSearchCommand)
 // Document view command
 addHelpSchema(docCmd.command("view <docId>"), {
 	reads: "Document metadata and markdown body",
-	required: [{ name: "docId", type: "Document ID", description: "Document to display" }],
+	required: [
+		{
+			name: "docId",
+			type: "Document ID or docs-relative Markdown path",
+			description: "Use a managed ID or prefix the exact docs-relative file path with ./",
+		},
+	],
 	optional: [{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" }],
 	output: "Document metadata and markdown content",
-	examples: ["backlog doc view doc-1", "backlog doc view doc-1 --plain"],
+	examples: ["backlog doc view doc-1", "backlog doc view ./guides/README.md --plain"],
 })
 	.description("view a document")
 	.option("--plain", "use plain text output instead of interactive UI")

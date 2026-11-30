@@ -9,6 +9,7 @@ import type {
 	TaskSearchResult,
 } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
+import { documentSelector } from "../utils/document-id.ts";
 import type { ListPage } from "../utils/list-window.ts";
 import type { TaskReadiness } from "../utils/readiness.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
@@ -87,15 +88,23 @@ type TaskDetailsJson = TaskSummaryJson & {
 	finalSummary: string | null;
 };
 
-type DocumentSummaryJson = {
-	id: string;
-	title: string;
-	type: Document["type"];
-	path: string | null;
-	tags: string[];
-	createdAt: string | null;
-	updatedAt: string | null;
-};
+type DocumentSummaryJson =
+	| {
+			kind: "file";
+			id: null;
+			selector: string;
+			title: string;
+			path: string | null;
+	  }
+	| {
+			id: string;
+			title: string;
+			type: Document["type"];
+			path: string | null;
+			tags: string[];
+			createdAt: string | null;
+			updatedAt: string | null;
+	  };
 
 type DecisionSummaryJson = {
 	id: string;
@@ -207,11 +216,14 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 }
 
 function toDocumentSummaryJson(document: Document, projectRoot: string, docsDir: string): DocumentSummaryJson {
+	const path = document.path ? toProjectRelativePath(projectRoot, join(docsDir, document.path)) : null;
+	if (document.kind === "file")
+		return { kind: "file", id: null, selector: documentSelector(document), title: document.title, path };
 	return {
 		id: document.id,
 		title: document.title,
 		type: document.type,
-		path: document.path ? toProjectRelativePath(projectRoot, join(docsDir, document.path)) : null,
+		path,
 		tags: document.tags ?? [],
 		createdAt: normalizePublicDate(document.createdDate),
 		updatedAt: normalizePublicDate(document.updatedDate),

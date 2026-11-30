@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -52,6 +53,28 @@ describe("CLI doc view command", () => {
 		const stdout = result.stdout.toString();
 		expect(stdout).toContain("Architecture Overview");
 		expect(stdout).toContain("Service topology and indexing architecture details.");
+	});
+
+	it.skipIf(!HAS_PSEUDO_TERMINAL)("opens the chosen README among equal document titles", async () => {
+		const docs = new Core(TEST_DIR).filesystem.docsDir;
+		for (const folder of ["clients", "services/{bold}"]) {
+			await mkdir(join(docs, folder), { recursive: true });
+			await Bun.write(join(docs, folder, "README.md"), `---\ntitle: API\n---\n\nhttps://example.org/${folder}\n`);
+		}
+
+		const viewer = await runCliInPseudoTerminal(
+			cliPath,
+			["doc", "list"],
+			TEST_DIR,
+			{ question: "Select", keys: "j\r" },
+			{ question: "title:", keys: "q" },
+		);
+
+		expect(viewer.output).toContain("clients/README.md");
+		expect(viewer.output).toContain("services/{bold}/README.md");
+		expect(viewer.output).toContain("https://example.org/services");
+		expect(viewer.timedOut).toBe(false);
+		expect(viewer.exitCode).toBe(0);
 	});
 
 	it.skipIf(!HAS_PSEUDO_TERMINAL).each([

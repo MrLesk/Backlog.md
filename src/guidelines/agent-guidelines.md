@@ -760,6 +760,10 @@ backlog doc list
 # View a specific doc
 backlog doc view doc-1
 
+# Open ordinary Markdown by its exact path relative to the configured docs folder
+backlog doc view ./guides/README.md
+backlog doc update ./guides/README.md --title "Guide"
+
 # Archive a doc that is no longer needed (its file moves to backlog/archive/docs/)
 backlog doc archive doc-1
 
@@ -773,7 +777,7 @@ backlog doc delete doc-1
 #### MCP / API Usage
 
 - Use `document_create` to create documents with title, content, optional type/tags, and optional docs-directory-relative path.
-- Use `document_update` to update document content, title, type, tags, or path while preserving document metadata.
+- Use `document_update` to update a managed document by ID. For an ordinary Markdown file, prefix the exact docs-relative path with `./` and pass it as `id` and supply `title`, `content`, or both. Its filename and other front matter are preserved. Archive, restore, and delete apply to managed records.
 - Use `document_archive` to archive a document by ID. It follows the same rules as `backlog doc archive`.
 - Use `document_restore` and `document_delete` to restore or delete an archived document by ID. They follow the same rules as `backlog doc restore` and `backlog doc delete`.
 - Document responses include the persisted docs-relative file path so agents can reference the created file without scanning source internals.

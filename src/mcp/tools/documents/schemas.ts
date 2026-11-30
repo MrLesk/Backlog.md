@@ -15,22 +15,25 @@ export const documentListSchema: JsonSchema = {
 	additionalProperties: false,
 };
 
+const documentSelector: JsonSchema = {
+	type: "string",
+	minLength: 1,
+	preserveWhitespace: true,
+	description:
+		"A managed document ID or a file selector such as ./guides/README.md, relative to the docs directory. A bare value resolves to a managed ID first.",
+};
+
 export const documentViewSchema: JsonSchema = {
 	type: "object",
 	properties: {
-		id: {
-			type: "string",
-			minLength: 1,
-			maxLength: 100,
-		},
+		id: documentSelector,
 	},
 	required: ["id"],
 	additionalProperties: false,
 };
 
 /**
- * Archive, restore and delete take the same input as view: the ID of one document. Unknown fields
- * are rejected, so there is no confirmation field.
+ * The tools share a selector. Core allows archive, restore and delete only for managed documents.
  */
 export const documentArchiveSchema: JsonSchema = documentViewSchema;
 export const documentRestoreSchema: JsonSchema = documentViewSchema;
@@ -69,19 +72,13 @@ export const documentCreateSchema: JsonSchema = {
 export const documentUpdateSchema: JsonSchema = {
 	type: "object",
 	properties: {
-		id: {
-			type: "string",
-			minLength: 1,
-			maxLength: 100,
-		},
+		id: documentSelector,
 		title: {
 			type: "string",
 			minLength: 1,
 			maxLength: 200,
 		},
-		content: {
-			type: "string",
-		},
+		content: { type: "string", preserveWhitespace: true },
 		type: {
 			type: "string",
 			maxLength: 50,
@@ -97,7 +94,7 @@ export const documentUpdateSchema: JsonSchema = {
 			maxItems: 50,
 		},
 	},
-	required: ["id", "content"],
+	required: ["id"],
 	additionalProperties: false,
 };
 

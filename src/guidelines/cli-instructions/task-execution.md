@@ -83,7 +83,7 @@ Use CLI commands for Backlog changes:
 - List with task filters: `backlog task list --status "<active status>" --assignee @your-name --labels backend --search "auth" --limit 20 --plain`
 - Update: `backlog task edit {{TASK_ID:123}} ...`
 - Create docs: `backlog doc create "Title"`
-- Update docs: `backlog doc update doc-1 --content "Markdown"`
+- Update managed docs by ID: `backlog doc update doc-1 --content "Markdown"`. For ordinary Markdown in the configured docs folder, use its exact relative path: `backlog doc view ./guides/README.md --plain` or `backlog doc update ./guides/README.md --title "Guide"`. A file supports title and body edits, keeps its filename and other front matter, and has no managed ID.
 - Archive docs: `backlog doc archive doc-1` moves the file to `backlog/archive/docs/`. The ID stays reserved. The document stays viewable with `backlog doc view` and is read-only. Tasks and drafts whose documentation names the file are printed, not changed.
 - Restore docs: `backlog doc restore doc-1` moves an archived document back to `backlog/docs/` with the same ID.
 - Delete docs: archive first, then `backlog doc delete doc-1`. Delete asks no question, removes the file and releases the ID. Tasks and drafts whose documentation names the file are printed, not changed.

@@ -27,7 +27,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 	const listDocumentsTool: McpToolHandler = createSimpleValidatedTool(
 		{
 			name: "document_list",
-			description: "List Backlog.md documents with optional substring filtering",
+			description: "List documents by managed ID or ordinary Markdown path, with optional substring filtering",
 			inputSchema: documentListSchema,
 			annotations: { title: "List Documents", readOnlyHint: true, destructiveHint: false },
 		},
@@ -38,7 +38,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 	const viewDocumentTool: McpToolHandler = createSimpleValidatedTool(
 		{
 			name: "document_view",
-			description: "View a Backlog.md document including metadata and markdown content",
+			description: "View a document by managed ID or by a file selector such as ./guides/README.md",
 			inputSchema: documentViewSchema,
 			annotations: { title: "View Document", readOnlyHint: true, destructiveHint: false },
 		},
@@ -62,7 +62,7 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		{
 			name: "document_update",
 			description:
-				"Update an existing Backlog.md document's content, optional title, metadata, and optional docs subdirectory path",
+				"Use a file selector such as ./guides/README.md to update its title or content. Managed documents require content and also support title, type, tags, and subdirectory changes.",
 			inputSchema: documentUpdateSchema,
 			annotations: { title: "Update Document", destructiveHint: false },
 		},

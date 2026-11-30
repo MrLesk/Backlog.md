@@ -82,6 +82,16 @@ describe("Docs recursive listing and ID generation", () => {
 		}
 	});
 
+	it("keeps a pasted Markdown body containing a YAML example separate from document metadata", async () => {
+		const core = new Core(TEST_DIR);
+		await writeFile(join(core.filesystem.docsDir, "example.md"), "# Example\n");
+		const body = "---\nid: doc-9\n---\nExample\n";
+		const saved = await core.updateDocumentFromInput({ id: "./example.md", content: body }, false);
+		expect(saved.kind).toBe("file");
+		expect((await core.getDocument("./example.md"))?.rawContent).toBe(body);
+		expect(await core.getDocument("doc-9")).toBeNull();
+	});
+
 	it("keeps a managed ID addressable when it is also another document's filename", async () => {
 		const core = new Core(TEST_DIR);
 		const docs = core.filesystem.docsDir;
