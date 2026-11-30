@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { EventEmitter } from "node:events";
 import * as nodeFs from "node:fs";
-import { rename, stat, unlink } from "node:fs/promises";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { ContentStore, type ContentStoreEvent, type TaskCorpusSnapshot } from "../core/content-store.ts";
@@ -2455,6 +2455,23 @@ describe("ContentStore", () => {
 		expect(store.getTasks()[0]?.title).toBe("Collection retry");
 		expect(store.getDocuments()[0]?.title).toBe("Document retry");
 		expect(store.getDecisions()[0]?.title).toBe("Decision collection retry");
+	});
+
+	it("uses the same visible paths for ordinary Markdown in scans and live updates", async () => {
+		store.dispose();
+		store = new ContentStore(filesystem, undefined, true);
+		const visible = " guides/doc-check.md";
+		await mkdir(join(filesystem.docsDir, ".hidden"));
+		await mkdir(join(filesystem.docsDir, " guides"));
+		await store.ensureInitialized();
+		await writeFile(join(filesystem.docsDir, ".hidden", "doc-note.md"), "# Hidden");
+		await writeFile(join(filesystem.docsDir, visible), "# Visible");
+		await waitForContentState(
+			store,
+			(content) => content.documents.some((doc) => doc.title === "Visible"),
+			"file addition",
+		);
+		expect(store.getDocuments().map((doc) => doc.path)).toEqual([visible]);
 	});
 
 	it("updates documents when new files are added", async () => {
