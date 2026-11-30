@@ -6,7 +6,7 @@ import { documentIdKey, documentNotFoundMessage } from "../../utils/document-id"
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { apiClient, ApiError, isAmbiguousIdConflict } from "../lib/api";
+import { ApiError, isAmbiguousIdConflict } from "../lib/api";
 import { APP_PAGES } from "../lib/app-pages";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import RecordReadActions from "./RecordReadActions";
@@ -80,7 +80,7 @@ function DocumentSession({
 	dateFormat,
 	onRefreshData,
 }: DocumentSessionProps) {
-	const { canWrite } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const { theme } = useTheme();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -141,7 +141,7 @@ function DocumentSession({
 		return () => {
 			active = false;
 		};
-	}, [identity, creating, refreshVersion, retry, onLoaded]);
+	}, [apiClient, identity, creating, refreshVersion, retry, onLoaded]);
 
 	useEffect(() => {
 		if (!savedTitle) return;

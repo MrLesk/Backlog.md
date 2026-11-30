@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { type Task } from '../../types';
-import { apiClient } from '../lib/api';
+import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import StoredDate from './StoredDate';
 import TaskLink from './TaskLink';
 import { formatPriorityLabel } from '../../utils/priority-config';
@@ -11,6 +11,7 @@ interface DraftsListProps {
 }
 
 const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
+  const { apiClient } = useBrowserAccess();
   const [drafts, setDrafts] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

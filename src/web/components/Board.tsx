@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type Milestone, type Task } from '../../types';
-import { apiClient, type ReorderTaskPayload } from '../lib/api';
+import { type ReorderTaskPayload } from '../lib/api';
 import {
   buildLanes,
   createLaneMilestoneResolver,
@@ -65,7 +65,7 @@ const Board: React.FC<BoardProps> = ({
   dateFormat,
   onCleanup,
 }) => {
-  const { canWrite } = useBrowserAccess();
+  const { apiClient, canWrite } = useBrowserAccess();
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);

@@ -1,30 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { Task } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup, withTimeout } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf, withTimeout } from "./test-utils.ts";
 
 let testDir: string;
 let server: BacklogServer | null = null;
 const sockets: WebSocket[] = [];
 
-type ServerInternals = {
-	core: {
-		getContentStore: () => Promise<{ refreshTasks: () => Promise<void> }>;
-		loadTasks: (
-			progressCallback?: (message: string) => void,
-			abortSignal?: AbortSignal,
-			options?: { includeArchived?: boolean },
-		) => Promise<Task[]>;
-	};
-};
-
 type LoadingState =
 	| { type: "loading"; message: string | null }
 	| { type: "loaded" }
 	| { type: "error"; message: string };
-
-const internals = (instance: BacklogServer): ServerInternals => instance as unknown as ServerInternals;
 
 const openSocket = async (port: number): Promise<{ socket: WebSocket; states: LoadingState[] }> => {
 	const states: LoadingState[] = [];
@@ -90,7 +76,7 @@ describe("browser corpus loading progress", () => {
 		const phase = "Loading tasks from 7 local branches...";
 
 		server = new BacklogServer(testDir);
-		internals(server).core.loadTasks = async (progressCallback) => {
+		standaloneProjectOf(server).core.loadTasks = async (progressCallback) => {
 			loadCalls += 1;
 			await phaseReady;
 			progressCallback?.(phase);
@@ -118,7 +104,7 @@ describe("browser corpus loading progress", () => {
 		await waitForState(late.states, { type: "loaded" });
 		expect(loadCalls).toBe(1);
 
-		await (await internals(server).core.getContentStore()).refreshTasks();
+		await (await standaloneProjectOf(server).core.getContentStore()).refreshTasks();
 		expect(first.states.filter((state) => state.type === "loading" && state.message === phase)).toHaveLength(1);
 		expect(loadCalls).toBe(2);
 	});
@@ -135,7 +121,7 @@ describe("browser corpus loading progress", () => {
 			releaseFirstFailure = resolve;
 		});
 		server = new BacklogServer(testDir);
-		internals(server).core.loadTasks = async (progressCallback) => {
+		standaloneProjectOf(server).core.loadTasks = async (progressCallback) => {
 			loadCalls += 1;
 			if (failFirstLoad) {
 				failFirstLoad = false;

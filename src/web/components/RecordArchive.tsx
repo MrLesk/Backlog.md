@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiClient, readMovedFailureState } from '../lib/api';
+import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { readMovedFailureState } from '../lib/api';
 
 /**
  * The Archive button of the document page and the decision page, and what it does. It extends the
@@ -17,13 +18,13 @@ const ARCHIVABLE_PAGES = {
 		noun: 'document',
 		listPath: '/documentation',
 		restoreCommand: 'backlog doc restore',
-		archive: (id: string) => apiClient.archiveDoc(id),
+		archive: 'archiveDoc',
 	},
 	decision: {
 		noun: 'decision',
 		listPath: '/decisions',
 		restoreCommand: 'backlog decision restore',
-		archive: (id: string) => apiClient.archiveDecision(id),
+		archive: 'archiveDecision',
 	},
 } as const;
 
@@ -42,6 +43,7 @@ export function useRecordArchive(
 	routeIdentity: string | null,
 	onRefreshData: () => Promise<void>,
 ) {
+	const { apiClient } = useBrowserAccess();
 	const navigate = useNavigate();
 	const [isArchiving, setIsArchiving] = useState(false);
 	const route = useMemo(() => ({ identity: routeIdentity }), [routeIdentity]);
@@ -69,7 +71,7 @@ export function useRecordArchive(
 		setRefusal(null);
 		try {
 			try {
-				await page.archive(record.id);
+				await apiClient[page.archive](record.id);
 			} catch (error) {
 				if (!readMovedFailureState(error, 'archiveState')) {
 					// Refused: the record is where it was, and the server's message is the answer.
@@ -97,7 +99,7 @@ export function useRecordArchive(
 			requestRunning.current = false;
 			setIsArchiving(false);
 		}
-	}, [kind, record, route, onRefreshData, navigate]);
+	}, [apiClient, kind, record, route, onRefreshData, navigate]);
 
 	return {
 		archive,

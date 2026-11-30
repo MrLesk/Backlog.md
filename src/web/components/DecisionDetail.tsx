@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import type { Decision } from "../../types";
 import { decisionIdKey } from "../../utils/decision-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { ApiError, apiClient, isAmbiguousIdConflict } from "../lib/api";
+import { ApiError, isAmbiguousIdConflict } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import RecordReadActions from "./RecordReadActions";
 import AmbiguousIdNotice from "./AmbiguousIdNotice";
@@ -58,7 +58,7 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [search, setSearch] = useSearchParams();
-	const { canWrite } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const [read, setRead] = useState<{ id: string; decision?: Decision; error?: Error } | null>(null);
 	const current = read?.id === id ? read : null;
 	const decision = current?.decision;
@@ -103,7 +103,7 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 			active = false;
 		};
 		// A live change to this record in the project list also refreshes the reading page.
-	}, [id, listedDecision, readVersion]);
+	}, [apiClient, id, listedDecision, readVersion]);
 
 	useEffect(() => {
 		setEditId(null);

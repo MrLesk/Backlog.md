@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
 
 let TEST_DIR: string;
@@ -32,7 +32,7 @@ describe("BacklogServer init endpoint", () => {
 	});
 
 	it("parses string false filesystemOnly without enabling filesystem-only mode", async () => {
-		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(initRequest({ filesystemOnly: "false" }));
 
 		expect(response.status).toBe(200);
@@ -44,7 +44,7 @@ describe("BacklogServer init endpoint", () => {
 	});
 
 	it("writes the local hostname default without accepting an init hostname override", async () => {
-		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(
 			initRequest({
 				filesystemOnly: true,
@@ -58,7 +58,7 @@ describe("BacklogServer init endpoint", () => {
 
 	it("does not save an editor command sent by the browser", async () => {
 		// Open in editor runs defaultEditor, so only backlog config sets it, as in Settings.
-		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(initRequest({ advancedConfig: { defaultEditor: "code --wait" } }));
 		expect(response.status).toBe(200);
 		const config = await new Core(TEST_DIR).filesystem.loadConfig();
@@ -66,7 +66,7 @@ describe("BacklogServer init endpoint", () => {
 	});
 
 	it("rejects reserved task prefixes before writing config", async () => {
-		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(
 			initRequest({
 				advancedConfig: { taskPrefix: "draft" },
@@ -80,7 +80,7 @@ describe("BacklogServer init endpoint", () => {
 	});
 
 	it("accepts string true filesystemOnly for loose init callers", async () => {
-		const server = new BacklogServer(TEST_DIR) as unknown as InitHandler;
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(initRequest({ filesystemOnly: "true" }));
 
 		expect(response.status).toBe(200);

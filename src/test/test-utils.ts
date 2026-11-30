@@ -15,7 +15,13 @@ import { initializeProject as initializeProjectShared } from "../core/init.ts";
 import type { FileSystem } from "../file-system/operations.ts";
 import type { GitTreeBlob } from "../git/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
+import type { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
+
+export function standaloneProjectOf(server: BacklogServer | null) {
+	if (!server?.standaloneProject) throw new Error("Expected a single-project test server.");
+	return server.standaloneProject;
+}
 
 /**
  * Creates a unique test directory name to avoid conflicts in parallel execution
