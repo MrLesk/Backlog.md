@@ -78,6 +78,24 @@ describe("Docs recursive listing and ID generation", () => {
 		expect(document?.rawContent).toBe(body);
 	});
 
+	it("keeps Markdown between thematic breaks in the body when reading, editing and adding a title", async () => {
+		const core = new Core(TEST_DIR);
+		const file = join(core.filesystem.docsDir, "rules.md");
+		const selector = "./rules.md";
+		const body = "---\n# Notes\n\nTwo paragraphs.\n\n---\nMore.\n";
+		await writeFile(file, body);
+		const document = await core.getDocument(selector);
+		expect(document?.title).toBe("Notes");
+		expect(document?.rawContent).toBe(body);
+
+		const edited = body.replace("More.", "Last paragraph.");
+		await core.updateDocumentFromInput({ id: selector, content: edited }, false);
+		expect(await readFile(file, "utf8")).toBe(edited);
+		await core.updateDocumentFromInput({ id: selector, title: "Meeting notes" }, false);
+		expect(await readFile(file, "utf8")).toBe(`---\ntitle: Meeting notes\n---\n${edited}`);
+		expect((await core.getDocument(selector))?.rawContent).toBe(edited);
+	});
+
 	it("adds only a title header to an ordinary file and keeps its path searchable", async () => {
 		const core = new Core(TEST_DIR);
 		const file = join(core.filesystem.docsDir, "Migration guide.md");

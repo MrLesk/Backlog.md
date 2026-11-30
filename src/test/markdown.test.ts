@@ -388,6 +388,15 @@ Document body.`;
 });
 
 describe("Markdown file titles", () => {
+	it("preserves a pasted body with a different front matter language as literal Markdown", () => {
+		const body = "---toml\ntitle = 'Excerpt'\n---\nBody";
+		expect(parseDocument(updateMarkdownFile("old", { content: body }), "notes.md").rawContent).toBe(body);
+	});
+
+	it("reports an invalid YAML field instead of treating its block as Markdown", () => {
+		expect(() => parseDocument("---\nowner: [unfinished\n---\nBody", "notes.md")).toThrow();
+	});
+
 	it("edits a title inside a flow mapping without changing neighboring fields or comments", () => {
 		const before = "\uFEFF--- yaml\r\n# header\r\n{owner: 'Team A', \"title\" : ";
 		const after = ", tags: [ a, b ]} # keep this\r\n---\r\n\r\nBody.  \r\n";

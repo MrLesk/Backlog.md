@@ -5,23 +5,27 @@ import { CST, isMap, isNode, isScalar, parseDocument as parseYaml } from "yaml";
 import type { MarkdownDocumentFile } from "../types/index.ts";
 import {
 	FrontmatterReferenceError,
+	normalizeYamlOpeningLine,
 	parseFrontmatter,
 	preprocessFrontmatter,
 	stringifyFrontmatter,
 } from "./frontmatter.ts";
 
-/** The complete YAML header, including its original delimiters and final newline. */
+/** Two thematic breaks delimit metadata only when they enclose YAML fields or an empty header. */
 export function markdownHeader(source: string): string {
-	return (
-		source.match(
-			/^\uFEFF?---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[^\n]*\n)*?---(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)/i,
-		)?.[0] ?? ""
+	normalizeYamlOpeningLine(source);
+	const match = source.match(
+		/^\uFEFF?---(?:[ \t]*(ya?ml))?[ \t]*\r?\n((?:[^\n]*\n)*?)---(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)/i,
 	);
+	if (!match) return "";
+	const [header, language, fields] = match;
+	if (language) return header;
+	const root = parseYaml(fields ?? "").contents;
+	// A malformed mapping is still metadata: the normal document parser must report its error.
+	return root === null || isMap(root) ? header : "";
 }
 
-export function readMarkdownFile(source: string, path: string, frontmatterTitle: string): MarkdownDocumentFile {
-	const prefix = markdownHeader(source) || (source.startsWith("\uFEFF") ? "\uFEFF" : "");
-	const body = source.slice(prefix.length);
+export function readMarkdownFile(body: string, path: string, frontmatterTitle: string): MarkdownDocumentFile {
 	const heading =
 		!frontmatterTitle && fromMarkdown(body).children.find((node) => node.type === "heading" && node.depth === 1);
 	const filename = path.slice(path.lastIndexOf("/") + 1);
@@ -89,6 +93,15 @@ function updateTitleHeader(header: string, title: string): string {
 	);
 }
 
+/** A body can begin with front matter, even with a language the document reader would refuse. */
+function needsBodyDelimiter(body: string): boolean {
+	try {
+		return Boolean(markdownHeader(body));
+	} catch {
+		return true;
+	}
+}
+
 /** Changes only requested fields in the existing file, retaining unrelated YAML and untouched body bytes. */
 export function updateMarkdownFile(source: string, changes: { title?: string; content?: string }): string {
 	const header = markdownHeader(source);
@@ -102,7 +115,7 @@ export function updateMarkdownFile(source: string, changes: { title?: string; co
 			: bom + markdownHeader(stringifyFrontmatter("", { title: changes.title })).replace(/\r?\n/g, newline);
 	}
 	// A user can paste another Markdown file as the body. Keep its leading YAML in the body.
-	if (!header && changes.title === undefined && changes.content !== undefined && /^\uFEFF?---(?!-)/.test(body)) {
+	if (!header && changes.title === undefined && changes.content !== undefined && needsBodyDelimiter(body)) {
 		prefix += `---${newline}---${newline}`;
 	}
 	if (header && body && !prefix.endsWith("\n")) prefix += newline;

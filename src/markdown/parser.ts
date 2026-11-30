@@ -156,14 +156,13 @@ export function parseDecision(content: string): Decision {
 }
 
 export function parseDocument(content: string, path?: string): Document {
-	if (path !== undefined && !markdownHeader(content)) {
-		// A leading horizontal rule is Markdown. Only a complete YAML header owns file metadata.
-		normalizeYamlOpeningLine(content);
-		return readMarkdownFile(content, path, "");
+	const header = path === undefined ? "" : markdownHeader(content);
+	if (path !== undefined && !header) {
+		return readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "");
 	}
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
-		return readMarkdownFile(content, path, String(frontmatter.title || ""));
+		return readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || ""));
 	}
 	return {
 		...(path !== undefined && { path }),
