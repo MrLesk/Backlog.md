@@ -30,6 +30,10 @@ export function updateMarkdownFile(source: string, changes: { title?: string; co
 			? updateRecordFrontmatter(header, { title: changes.title })
 			: bom + markdownHeader(stringifyFrontmatter("", { title: changes.title })).replace(/\r?\n/g, newline);
 	}
+	// A user can paste another Markdown file as the body. Keep its leading YAML in the body.
+	if (!header && changes.title === undefined && changes.content !== undefined && /^\uFEFF?---(?!-)/.test(body)) {
+		prefix += `---${newline}---${newline}`;
+	}
 	if (header && body && !prefix.endsWith("\n")) prefix += newline;
 	return prefix + body;
 }
