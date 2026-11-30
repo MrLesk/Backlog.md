@@ -15,6 +15,8 @@ When two projects both have `TASK-1`, the key selects the project to read or upd
 
 Use `backlog workspace doc` and `backlog workspace decision` to manage shared records. Their create, read and edit commands work the same way as the project's commands. Use `backlog workspace decision promote api decision-1` to move a decision out of project `api` and into the workspace. The command prints its workspace ID. IDs belong to one scope, so a matching number in another project means a different record.
 
+A replacement decision must belong to the same owner as the decision it supersedes. Before promoting either decision, clear the link in the project with `backlog decision edit <id> --superseded-by ""`. Restore an archived decision before editing it. If you move both decisions, use `backlog workspace decision edit <old-id> --superseded-by <replacement-id>` with their new workspace IDs.
+
 When working in a project from this workspace, follow its project-specific decision if it differs from shared guidance. A session opened directly in the project sees only its own records. The workspace stores shared records in `backlog/` next to its manifest. Set `backlog_directory` in the workspace file to `.backlog` or another relative folder to use a different location.
 
 ### Workspace file

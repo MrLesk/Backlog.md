@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30T21:15:00Z'
-updated_date: '2026-11-30T21:32:00Z'
+updated_date: '2026-11-30T21:38:00Z'
 labels: []
 dependencies: []
 references:
@@ -62,4 +62,6 @@ Read the records folder from the workspace manifest and bind existing record ope
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Workspace doc and decision commands use their own Markdown store, and opening a project directly shows only its records. Moving a decision preserves the original body and metadata, assigns a workspace ID, and removes the project copy. CLI tests covered fresh launches, explicit manifests, storage collisions, and interrupted moves. Type checking, Biome, focused tests and both independent reviews passed.
+
+A replacement link belongs to one project or workspace. Promotion refuses either end of a project replacement link until it is cleared. Both decisions can then move and be linked again with their workspace IDs. Verified from two workspaces listing the same checkout, including an archived referring decision and later reuse of project IDs.
 <!-- SECTION:FINAL_SUMMARY:END -->

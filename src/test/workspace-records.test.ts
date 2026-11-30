@@ -207,9 +207,23 @@ describe("workspace-owned records", () => {
 			`Project decision ${older.id} names ${newer.id}`,
 		);
 		expect(await project.getDecision(newer.id)).toMatchObject({ title: "Replacement" });
-		// Moving the other end preserves its project-local outgoing relationship, even if the workspace reuses its number.
-		expect(await promoteWorkspaceDecision(manifest, "api", older.id)).toMatchObject({
-			supersededBy: `api/${newer.id}`,
+		const otherFolder = join(root, "client");
+		const otherManifest = join(otherFolder, "backlog-workspace.yml");
+		await mkdir(otherFolder);
+		await writeFile(otherManifest, "projects:\n  api: {path: ../api}\n");
+		await expect(promoteWorkspaceDecision(manifest, "api", older.id)).rejects.toThrow("superseded-by");
+		await project.archiveContentRecord("decision", older.id);
+		await expect(promoteWorkspaceDecision(otherManifest, "api", "DECISION-0002")).rejects.toThrow("Restore");
+		expect(await (await openWorkspaceRecords(manifest)).listDecisions()).toHaveLength(0);
+		expect(await (await openWorkspaceRecords(otherManifest)).listDecisions()).toHaveLength(0);
+
+		await run(project.filesystem.rootDir, "decision", "restore", older.id);
+		await run(project.filesystem.rootDir, "decision", "edit", older.id, "--superseded-by", "");
+		const moved = await promoteWorkspaceDecision(manifest, "api", older.id);
+		const replacement = await promoteWorkspaceDecision(manifest, "api", newer.id);
+		await run(folder, "workspace", "decision", "edit", moved.id, "--superseded-by", replacement.id);
+		expect(await (await openWorkspaceRecords(manifest)).getDecision(moved.id)).toMatchObject({
+			supersededBy: replacement.id,
 		});
 	});
 });
