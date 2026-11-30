@@ -1,4 +1,5 @@
 import type { AcceptanceCriterion, Decision, Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
+import { parseSourceQuestion } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
@@ -143,6 +144,7 @@ export function parseDecision(content: string): Decision {
 		title: String(frontmatter.title || ""),
 		date: normalizeDate(frontmatter.date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
+		sourceQuestion: parseSourceQuestion(frontmatter.source_question),
 		supersededBy: frontmatter.superseded_by ? String(frontmatter.superseded_by) : undefined,
 		status: String(frontmatter.status || "proposed"),
 		context: sections.context ?? "",

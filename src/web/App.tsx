@@ -48,7 +48,7 @@ import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from 
 import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
-import { pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
+import { isQuestionFragment, pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
 import { documentStoreKey } from '../utils/document-id';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
@@ -750,8 +750,8 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   // but no previous history entry, so Close must replace the full page with that origin.
   const expandTask = taskRoute?.presentation === 'panel' ? () => {
     const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location, overviewProject);
-    const fileHash = viewedFileOf(location) ? location.hash : '';
-    navigate(target.href + fileHash, {
+    const sectionHash = viewedFileOf(location) || isQuestionFragment(location.hash) ? location.hash : '';
+    navigate(target.href + sectionHash, {
       replace: true,
       state: target.state ?? { background: pageBeneath(location, overviewProject), replaceOnClose: true, ...(overviewTask ? { fromOverview: true } : {}) } satisfies TaskRouteState,
     });

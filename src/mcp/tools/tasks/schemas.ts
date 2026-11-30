@@ -70,3 +70,24 @@ export const taskDemoteSchema: JsonSchema = {
 	required: ["id"],
 	additionalProperties: false,
 };
+
+export const taskPromoteAnswerSchema: JsonSchema = {
+	type: "object",
+	properties: {
+		id: { type: "string", minLength: 1, description: "ID of the task containing the answered question." },
+		number: { type: "integer", minimum: 1, description: "Question number from task_view." },
+		title: {
+			type: "string",
+			minLength: 1,
+			description: "Optional decision title, defaulting to the first line of the question.",
+		},
+		decision: {
+			type: "string",
+			minLength: 1,
+			preserveWhitespace: true,
+			description: "Optional decision text, defaulting to the answer.",
+		},
+	},
+	required: ["id", "number"],
+	additionalProperties: false,
+};

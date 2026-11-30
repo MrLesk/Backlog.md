@@ -8,15 +8,16 @@ import { pageBeneath, readTaskRouteState, taskLinkTarget } from "../lib/task-lin
 type TaskLinkProps = Omit<ComponentProps<"a">, "href"> & {
 	task: Pick<Task, "id" | "title">;
 	overviewProject?: string;
+	questionIndex?: number;
 };
 
 /**
  * A link to a task, built by taskLinkTarget. It is a real link: a plain click opens the task in the app, and
  * Ctrl/Cmd-click, middle-click and the context menu open it in a new tab.
  */
-export default function TaskLink({ task, overviewProject, onClick, target, ...linkProps }: TaskLinkProps) {
+export default function TaskLink({ task, overviewProject, questionIndex, onClick, target, ...linkProps }: TaskLinkProps) {
 	const editorProject = useOverviewTaskProject();
-	const { href, to, state, replace } = taskLinkTarget(task, useAddressBarLocation(), overviewProject ?? editorProject);
+	const { href, to, state, replace } = taskLinkTarget(task, useAddressBarLocation(), overviewProject ?? editorProject, questionIndex);
 	const openInApp = useLinkClickHandler(to, { state, replace, target });
 	return (
 		<a

@@ -3,8 +3,9 @@ import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { parseDecision } from "../markdown/parser.ts";
+import { parseDecision, parseTask } from "../markdown/parser.ts";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
+import { QuestionDecision } from "../web/components/QuestionDecision.tsx";
 import DecisionLog from "../web/components/DecisionLog.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { setNativeInputValue } from "./react-dom-input.ts";
@@ -188,4 +189,51 @@ it("shows a missing decision with a link back to the log", async () => {
 	await openReader("/decisions/999", Response.json({ error: "Decision not found" }, { status: 404 }));
 	expect(container.textContent).toMatch(/not found|does not exist/i);
 	expect(container.querySelector('a[href="/decisions"]')).not.toBeNull();
+});
+
+it("reviews an answer before creating its project decision and replaces the action with the link", async () => {
+	const question = { index: 2, body: "Which storage?", createdDate: "2026-11-30", answer: { body: "Markdown.", createdDate: "2026-11-30" } };
+	const record = { ...replacement, sourceQuestion: { taskId: "BACK-7", index: 2 } };
+	const request = spyOn(globalThis, "fetch").mockResolvedValue(Response.json(record));
+	try {
+		await render("/tasks/BACK-7", "/tasks/:id", <QuestionDecision taskId="BACK-7" question={question} canWrite />);
+		const press = async (label: string) => {
+			const control = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+			expect(control).toBeDefined();
+			await act(async () => control!.click());
+		};
+		await press("Promote to project decision");
+		expect(container.querySelector("input")?.value).toBe(question.body);
+		expect(container.querySelector("textarea")?.value).toBe(question.answer.body);
+		await press("Cancel");
+		expect(request).not.toHaveBeenCalled();
+		await press("Promote to project decision");
+		await act(async () => setNativeInputValue(container.querySelector("input")!, "Use Markdown"));
+		await press("Create project decision");
+		const [url, options] = request.mock.calls[0]!;
+		expect(url).toBe("/api/tasks/BACK-7/promote-answer");
+		expect(JSON.parse(String(options?.body))).toEqual({ index: 2, title: "Use Markdown", decision: "Markdown." });
+		expect(container.querySelector("a")?.getAttribute("href")).toContain("fromQuestion=BACK-7%23q2");
+		expect(container.querySelector("button")).toBeNull();
+	} finally {
+		request.mockRestore();
+	}
+});
+
+it("follows a decision back to its numbered question and refuses the same decision ID if its source changes", async () => {
+	const url = "/decisions/4?fromQuestion=BACK-7%23q2";
+	const sourceTask = parseTask("---\nid: BACK-7\ntitle: Source task\nstatus: To Do\n---\n");
+	sourceTask.questions = [{ index: 2, body: "Which storage?", createdDate: "2026-11-30", decisionId: replacement.id }];
+	const stored = spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(Response.json({ ...replacement, sourceQuestion: { taskId: "BACK-7", index: 2 } }))
+		.mockResolvedValueOnce(Response.json({ ...sourceTask, source: "archived" }));
+	try {
+		await render(url, "/decisions/:id", <DecisionDetail decisions={[]} onRefreshData={async () => {}} />);
+		expect(stored.mock.calls[1]?.[0]).toBe("/api/task/BACK-7");
+	} finally { stored.mockRestore(); }
+	expect(container.querySelector('a[href$="#q2"]')?.getAttribute("href")).toContain("/BACK-7");
+	await act(async () => root.render(null));
+	await openReader(url, Response.json({ ...replacement, sourceQuestion: { taskId: "BACK-9", index: 2 } }));
+	expect(container.textContent).not.toContain(replacement.title);
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("no longer available");
 });

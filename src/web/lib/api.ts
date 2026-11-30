@@ -672,6 +672,14 @@ export class ApiClient {
 		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
 	}
 
+	async promoteTaskAnswer(id: string, question: number, edits: { title: string; decision: string }): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/promote-answer`, {
+			method: "POST",
+			body: JSON.stringify({ index: question, ...edits }),
+		});
+		return response.json();
+	}
+
 	async createDecision(input: DecisionCreateInput): Promise<Decision> {
 		const response = await this.fetchLive(`${API_BASE}/decisions`, {
 			method: "POST",
