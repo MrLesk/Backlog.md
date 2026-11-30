@@ -786,6 +786,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
                 projectName={projectName}
                 pagePath={pageLocation.pathname}
                 tasks={tasks}
+                milestoneCount={milestoneEntities.length}
                 docs={docs}
                 decisions={decisions}
                 isLoading={isLoading}

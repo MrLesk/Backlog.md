@@ -12,6 +12,7 @@ interface LayoutProps {
 	projectName: string;
 	pagePath: string;
 	tasks: Task[];
+	milestoneCount: number;
 	docs: Document[];
 	decisions: Decision[];
 	isLoading: boolean;
@@ -44,6 +45,7 @@ export default function Layout({
 	projectName,
 	pagePath,
 	tasks,
+	milestoneCount,
 	docs,
 	decisions,
 	isLoading,
@@ -64,6 +66,7 @@ export default function Layout({
 	return (
 		<BrowserFrame navigation={drawer => <SideNavigation
 			taskCount={tasks.length}
+			milestoneCount={milestoneCount}
 			docs={docs}
 			decisions={decisions}
 			isLoading={isLoading}

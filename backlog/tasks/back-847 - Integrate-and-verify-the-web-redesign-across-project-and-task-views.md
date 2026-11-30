@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30T00:58:00Z'
-updated_date: '2026-11-30T00:59:00Z'
+updated_date: '2026-11-30T01:12:00Z'
 labels:
   - web
 dependencies: []
@@ -13,6 +13,12 @@ references:
   - src/web/App.tsx
   - src/web/components/TaskPageLayout.tsx
   - src/server/project.ts
+modified_files:
+  - src/test/web-side-navigation-loading.test.tsx
+  - src/web/components/SideNavigation.tsx
+  - src/web/components/WorkspaceNavigation.tsx
+  - src/web/components/Layout.tsx
+  - src/web/App.tsx
 type: task
 ordinal: 440000
 ---
@@ -48,4 +54,6 @@ Combine scoped PRs, resolve changes at shared entry points, and test a real two-
 
 <!-- SECTION:NOTES:BEGIN -->
 Checked the actual browser across two workspace projects that both contain TASK-2 and preview.yml. Opening a file in the filtered task panel, sharing its URL, reloading, expanding, and closing stayed in the right project and restored the filtered board. Ready used the selected project's client. The Chrome run observed zero unscoped project requests. The combined server, readiness and task navigation checks passed (74 tests).
+
+The selected workspace project now uses the shared sidebar icons and active-page styles. Its seven links stay available after collapsing the sidebar. Chrome verified expanding, collapsing, keyboard navigation, switching projects, and the mobile drawer at 390px. The selected project showed accurate totals for tasks, milestones, drafts, documents and decisions. Creating a draft through the CLI updated its badge in the open browser, and opening Drafts showed the new record. The other project summaries returned only their names and open task counts.
 <!-- SECTION:NOTES:END -->
