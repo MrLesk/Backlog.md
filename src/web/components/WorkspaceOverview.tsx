@@ -1,3 +1,5 @@
+import type { AnchorHTMLAttributes } from "react";
+import { useLinkClickHandler } from "react-router-dom";
 import type { Task } from "../../types";
 import { APP_PAGES } from "../lib/app-pages";
 import { taskLinkTarget } from "../lib/task-links";
@@ -8,6 +10,22 @@ import { createRecordUrlPath } from "../utils/urlHelpers";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import StatusMark from "./StatusMark";
 import { ProjectMark } from "./WorkspaceNavigation";
+
+/** A normal click carries the Overview origin into the project's router. New tabs use the plain project URL. */
+function WorkspaceTaskLink({ href, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+	const follow = useLinkClickHandler<HTMLAnchorElement>(href, { state: { fromOverview: true } });
+	return (
+		<a
+			{...props}
+			href={href}
+			onClick={(event) => {
+				follow(event);
+				// The workspace and selected project have separate routers. Mount the project at the new history entry.
+				if (event.defaultPrevented) window.location.reload();
+			}}
+		/>
+	);
+}
 
 function TaskColumn({
 	heading,
@@ -24,7 +42,7 @@ function TaskColumn({
 		<div className="overview-task-column min-w-0 py-2.5">
 			<h3 className="section-caption px-3.5 pb-1.5">{heading}</h3>
 			{tasks.map((task) => (
-				<a
+				<WorkspaceTaskLink
 					key={task.id}
 					className="overview-task focus-ring"
 					href={projectPageBase(project.id) + taskLinkTarget(task, { pathname: "/", search: "" }).to}
@@ -42,7 +60,7 @@ function TaskColumn({
 							</span>
 						)}
 					</span>
-				</a>
+				</WorkspaceTaskLink>
 			))}
 			{!tasks.length && <p className="px-3.5 py-1.5 text-ink-3">None</p>}
 		</div>

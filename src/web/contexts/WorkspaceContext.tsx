@@ -24,6 +24,7 @@ function ProjectSubscription({
 	useBrowserConnection({
 		enabled: true,
 		projectId: project.id,
+		overview: true,
 		onMessage: (event) => {
 			if (typeof event === "string" && event.endsWith("-updated")) refresh();
 		},

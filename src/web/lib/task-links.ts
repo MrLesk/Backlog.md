@@ -17,6 +17,8 @@ export interface PageAddress {
 
 /** What a task route carries in browser history. */
 export interface TaskRouteState {
+	/** A same-tab task link crossed from the workspace root into this project. */
+	fromOverview?: boolean;
 	/**
 	 * The page the task was opened from. It stays on screen beneath the task, out of reach until the task closes, and
 	 * closing the task goes back to it. Absent for a task opened from outside the app (a typed or shared link, a new tab).
@@ -83,12 +85,11 @@ export function taskLinkTarget(
 	const layout = taskLayoutOfPath(location.pathname);
 	const tasksPath = TASK_LAYOUT_PATHS[layout ?? readRememberedTaskLayout()];
 	const isTaskOpen = taskRouteOf(location.pathname) !== null;
-	const background = isTaskOpen
-		? readTaskRouteState(location.state).background
-		: { pathname: location.pathname, search: location.search };
+	const previous = readTaskRouteState(location.state);
+	const background = isTaskOpen ? previous.background : { pathname: location.pathname, search: location.search };
 	return {
 		to: `${createUrlPath(tasksPath, task.id, task.title)}${layout ? location.search : ""}`,
-		state: background ? { background } : undefined,
+		state: isTaskOpen && previous.fromOverview ? { fromOverview: true } : background ? { background } : undefined,
 		replace: isTaskOpen,
 	};
 }

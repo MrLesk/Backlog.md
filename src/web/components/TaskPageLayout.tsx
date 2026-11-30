@@ -2,7 +2,7 @@ import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useRef } f
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { pageLabelOf } from "../lib/app-pages.ts";
-import { pageBeneath } from "../lib/task-links.ts";
+import { pageBeneath, readTaskRouteState } from "../lib/task-links.ts";
 
 interface TaskPageLayoutProps {
 	taskId: string;
@@ -138,18 +138,22 @@ export default function TaskPageLayout({
 
 /** The way back to the page beneath the task, by its name, followed by the open task's ID. */
 function TaskBreadcrumb({ taskId }: { taskId: string }) {
-	const page = pageBeneath(useAddressBarLocation());
+	const location = useAddressBarLocation();
+	const page = pageBeneath(location);
+	const fromOverview = readTaskRouteState(location.state).fromOverview;
+	const linkClass = "rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring";
 
 	return (
 		<nav aria-label="Breadcrumb" className="min-w-0">
 			<ol className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink-2">
 				<li>
-					<Link
-						to={`${page.pathname}${page.search}`}
-						className="rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring"
-					>
-						{pageLabelOf(page.pathname) ?? "Back"}
-					</Link>
+					{fromOverview ? (
+						<a href="/" className={linkClass}>Overview</a>
+					) : (
+						<Link to={`${page.pathname}${page.search}`} className={linkClass}>
+							{pageLabelOf(page.pathname) ?? "Back"}
+						</Link>
+					)}
 				</li>
 				<li aria-hidden="true" className="flex text-ink-3">
 					<svg viewBox="0 0 16 16" className="size-3.5">

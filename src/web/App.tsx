@@ -511,7 +511,7 @@ function AppContent() {
   // from outside the app, to the Tasks page beneath it in place of the task.
   const closeTaskPage = () => {
     clearTaskView();
-    if (routeState.background) {
+    if (routeState.fromOverview || routeState.background) {
       navigate(-1);
     } else {
       navigate(pageBeneath(location), { replace: true });
