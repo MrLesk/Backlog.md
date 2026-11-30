@@ -11,6 +11,12 @@ Run project commands with the selected key:
 
 When two projects both have `TASK-1`, the key selects the project to read or update. If the intended project is unclear, ask the person who requested the work. To hand a task to someone starting inside a project, start them in the checkout path printed by `workspace list`; they can use the usual project commands there.
 
+### Workspace documents and decisions
+
+Use `backlog workspace doc` and `backlog workspace decision` to manage shared records. Their create, read and edit commands work the same way as the project's commands. Use `backlog workspace decision promote api decision-1` to move a decision out of project `api` and into the workspace. The command prints its workspace ID. IDs belong to one scope, so a matching number in another project means a different record.
+
+When working in a project from this workspace, follow its project-specific decision if it differs from shared guidance. A session opened directly in the project sees only its own records. The workspace stores shared records in `backlog/` next to its manifest. Set `backlog_directory` in the workspace file to `.backlog` or another relative folder to use a different location.
+
 ### Workspace file
 
 Run `backlog workspace list` in the directory containing `backlog-workspace.yml`, or use `backlog workspace list --file <path>` to select a file. Add or remove projects by editing the file:

@@ -138,6 +138,16 @@ export function parseTask(content: string): Task {
 export function parseDecision(content: string): Decision {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["date", "updated_date"]);
 	const sections = getDecisionSections(rawContent);
+	const receipt = frontmatter.promotion_pending;
+	const pendingPromotion =
+		typeof receipt === "object" &&
+		receipt &&
+		"sourceHash" in receipt &&
+		typeof receipt.sourceHash === "string" &&
+		"sourceFile" in receipt &&
+		typeof receipt.sourceFile === "string"
+			? { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile }
+			: undefined;
 
 	return {
 		id: String(frontmatter.id || ""),
@@ -145,6 +155,9 @@ export function parseDecision(content: string): Decision {
 		date: normalizeDate(frontmatter.date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		sourceQuestion: parseSourceQuestion(frontmatter.source_question),
+		...(typeof frontmatter.source_project === "string" && { sourceProject: frontmatter.source_project }),
+		...(typeof frontmatter.source_decision === "string" && { sourceDecisionId: frontmatter.source_decision }),
+		...(pendingPromotion && { pendingPromotion }),
 		supersededBy: frontmatter.superseded_by ? String(frontmatter.superseded_by) : undefined,
 		status: String(frontmatter.status || "proposed"),
 		context: sections.context ?? "",

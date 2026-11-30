@@ -729,8 +729,17 @@ export class Core {
 	private remoteRefRefreshPromise: Promise<void> | null = null;
 	private lastRemoteRefRefreshAt = 0;
 
-	constructor(projectRoot: string, options?: { enableWatchers?: boolean }) {
-		this.fs = new FileSystem(projectRoot);
+	constructor(projectRoot: string, options?: { enableWatchers?: boolean; workspaceRecordsDirectory?: string }) {
+		const recordsDirectory = options?.workspaceRecordsDirectory;
+		this.fs = new FileSystem(
+			projectRoot,
+			recordsDirectory
+				? {
+						directory: recordsDirectory,
+						config: migrateConfig({ projectName: "Workspace", filesystemOnly: true, remoteOperations: false }),
+					}
+				: undefined,
+		);
 		this.git = new GitOperations(projectRoot, null, () => this.fs.loadConfig());
 		this.branchTaskLoader = new BranchTaskLoader(this.git);
 		// Disable watchers by default for CLI commands (non-interactive)
@@ -1663,6 +1672,10 @@ export class Core {
 		const filePath = task?.filePath ?? null;
 		if (!filePath) return null;
 		return await Bun.file(filePath).text();
+	}
+
+	listDecisions(): Promise<Decision[]> {
+		return this.fs.listDecisions();
 	}
 
 	listDocuments(): Promise<Document[]> {
@@ -4629,7 +4642,7 @@ export class Core {
 		autoCommit?: boolean,
 	): Promise<Decision> {
 		assertDecisionInput(input, "update");
-		return await this.fs.withContentRecordLock("decision", decisionId, async () => {
+		const update = async () => {
 			const existing = await this.getDecision(decisionId);
 			if (!existing) throw new Error(`Decision ${decisionId} not found`);
 			if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
@@ -4661,7 +4674,11 @@ export class Core {
 			}
 			await this.createDecision(updated, autoCommit);
 			return (await this.getDecision(updated.id)) ?? updated;
-		});
+		};
+		// A replacement must remain in this project until the referencing edit is saved.
+		return await this.fs.withContentRecordLock("decision", decisionId, () =>
+			input.supersededBy === undefined ? update() : this.withCreateLock(update),
+		);
 	}
 
 	/** Called under the project allocation lock. */
