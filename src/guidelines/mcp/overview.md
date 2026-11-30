@@ -27,10 +27,10 @@ Mark finished work Done (or the configured final status) and leave it on the boa
 - `task_view` — read full task context (description, plan, notes, comments, final summary, acceptance criteria, Definition of Done)
 - `definition_of_done_defaults_get` — read project-level Definition of Done defaults from config
 - `definition_of_done_defaults_upsert` — replace project-level Definition of Done defaults in config
-- `document_list` — list documents, including type, path, timestamps, and tags
-- `document_view` — view document metadata and markdown content
+- `document_list` — list managed documents by ID and ordinary Markdown files by their selectors, such as `./guides/README.md`
+- `document_view` — use the listed ID or exact path as `id`, for example `doc-1` or `guides/README.md`
 - `document_create` — create a document with title, content, optional type/tags, and optional docs-directory-relative path
-- `document_update` — update document content, optional title/type/tags, and optional docs-directory-relative path
+- `document_update` — for ordinary Markdown, pass the listed `./path` selector as `id` and supply `title`, `content`, or both. For managed documents, supply `content` and optionally title, type, tags or a new subdirectory. Archive, restore and delete apply only to managed documents.
 - `document_archive` moves a document's file unchanged to the same relative path under `backlog/archive/docs/`. The ID stays reserved. An archived document leaves `document_list` and `document_search`, stays viewable with `document_view`, and is read-only: `document_update` on it fails until it is restored. No task is changed; the result names the tasks and drafts whose documentation list names the moved file.
 - `document_restore` moves an archived document's file back, unchanged, to the same relative path under `backlog/docs/`. The document keeps its ID and can be updated again. A file already at that path is never replaced.
 - `document_delete` permanently removes an archived document's file and releases its ID once no other file and no committed file on any branch uses the number. Removing a document takes two steps: `document_archive`, then `document_delete`. Delete works only on an archived document and asks no question. No task is changed; the result names the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
