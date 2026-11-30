@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -226,6 +226,16 @@ assert(versionOutput === expectedVersion, `Expected compiled version ${expectedV
 const smokeRoot = await mkdtemp(join(tmpdir(), "backlog-compiled-smoke-"));
 let smokeFailure: CapturedFailure | undefined;
 try {
+	// Bun source strips the first "--"; the packaged executable passes it to Commander.
+	const workspaceRoot = join(smokeRoot, "workspace");
+	await mkdir(join(workspaceRoot, "backlog"), { recursive: true });
+	const legacyConfig = join(workspaceRoot, "backlog/config.yml");
+	const configBefore = 'project_name: Workspace caller\nmilestones: ["Legacy release"]\n';
+	await writeFile(legacyConfig, configBefore);
+	await writeFile(join(workspaceRoot, "backlog-workspace.yml"), "projects: {}\n");
+	await run([executable, "--", "workspace", "list"], workspaceRoot);
+	assert((await readFile(legacyConfig, "utf8")) === configBefore, "Listing the workspace migrated its caller.");
+
 	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git", "--integration-mode", "none"], smokeRoot);
 	await run(
 		[executable, "task", "create", "Packaged task", "--description", "Persisted", "--priority", "high"],
