@@ -1,7 +1,5 @@
-import { NavLink, useLocation } from "react-router-dom";
+import type { ReactNode } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { APP_PAGES } from "../lib/app-pages";
-import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from "../lib/task-view";
 import { projectPageBase } from "../lib/workspace";
 import { workspaceProjectColor } from "../lib/workspace-overview";
 
@@ -15,29 +13,25 @@ export function ProjectMark({ id }: { id: string }) {
 	);
 }
 
-const row = "flex min-h-11 items-center gap-2 rounded-control px-2 text-sm hover:bg-hover focus-ring lg:min-h-8";
-export default function WorkspaceNavigation({ collapsed, filter }: { collapsed: boolean; filter: string }) {
+interface WorkspaceNavigationProps {
+	collapsed: boolean;
+	filter: string;
+	tasksPath: string;
+	children: ReactNode;
+}
+
+export default function WorkspaceNavigation({ collapsed, filter, tasksPath, children }: WorkspaceNavigationProps) {
 	const workspace = useWorkspace()!;
-	const location = useLocation();
-	const tasksPath = TASK_LAYOUT_PATHS[taskLayoutOfPath(location.pathname) ?? readRememberedTaskLayout()];
-	const pages = [
-		{ ...APP_PAGES.tasks, path: tasksPath },
-		APP_PAGES.milestones,
-		APP_PAGES.drafts,
-		{ ...APP_PAGES.documents, label: "Docs" },
-		APP_PAGES.decisions,
-		APP_PAGES.statistics,
-		APP_PAGES.settings,
-	];
+	const row = `flex items-center gap-[9px] rounded-control px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink focus-ring lg:text-[13px] ${collapsed ? "min-h-11 justify-center" : "min-h-11 lg:min-h-[30px]"}`;
 	const query = filter.trim().toLowerCase();
 	const projects = workspace.projects.filter((project) => (project.name ?? project.id).toLowerCase().includes(query));
 	return (
-		<nav aria-label="Workspace" className="flex-1 overflow-y-auto px-2">
+		<nav aria-label="Workspace" className={`flex-1 overflow-y-auto ${collapsed ? "px-2" : "px-4 lg:pl-1.5 lg:pr-0.5"}`}>
 			<a
 				href="/"
 				aria-current={!workspace.selectedId ? "page" : undefined}
 				title="Overview"
-				className={row + (!workspace.selectedId ? " bg-surface-2 font-semibold" : "")}
+				className={row + (!workspace.selectedId ? " bg-surface font-medium text-ink ring-1 ring-inset ring-line" : "")}
 			>
 				<svg
 					aria-hidden="true"
@@ -61,7 +55,7 @@ export default function WorkspaceNavigation({ collapsed, filter }: { collapsed: 
 						<ProjectMark id={project.id} />
 						<span className={collapsed ? "sr-only" : "truncate"}>{name}</span>
 						{!collapsed && project.openTasks !== undefined && (
-							<span className="ml-auto font-mono text-xs text-ink-3" aria-label={project.openTasks + " open tasks"}>
+							<span className="ml-auto font-mono text-[11.5px] text-ink-3" aria-label={project.openTasks + " open tasks"}>
 								{project.openTasks}
 							</span>
 						)}
@@ -82,20 +76,9 @@ export default function WorkspaceNavigation({ collapsed, filter }: { collapsed: 
 								{contents}
 							</a>
 						)}
-						{selected && !collapsed && (
-							<ul aria-label={name + " pages"} className="ml-4 border-l border-line pl-2">
-								{pages.map((page) => (
-									<li key={page.path}>
-										<NavLink
-											to={page.path}
-											className={({ isActive }) =>
-												row + (isActive ? " bg-surface-2 font-semibold text-ink" : " text-ink-2")
-											}
-										>
-											{page.label}
-										</NavLink>
-									</li>
-								))}
+						{selected && (
+							<ul aria-label={name + " pages"} className={collapsed ? "mb-1" : "mb-1.5 mt-0.5 ml-[15px] space-y-px border-l border-line pl-2"}>
+								{children}
 							</ul>
 						)}
 					</div>

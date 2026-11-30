@@ -189,6 +189,7 @@ const navItemClass = (isActive: boolean) =>
 
 interface SideNavigationProps {
 	taskCount?: number;
+	milestoneCount?: number;
 	docs?: Document[];
 	decisions?: Decision[];
 	isLoading?: boolean;
@@ -200,6 +201,7 @@ interface SideNavigationProps {
 
 const SideNavigation = memo(function SideNavigation({ 
 	taskCount = 0,
+	milestoneCount,
 	docs = [],
 	decisions = [],
 	isLoading = false,
@@ -211,6 +213,7 @@ const SideNavigation = memo(function SideNavigation({
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
 	const overview = inWorkspace && !workspace.selectedId;
+	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
 	const { apiClient, canWrite, sections } = useBrowserAccess();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
@@ -337,25 +340,50 @@ const SideNavigation = memo(function SideNavigation({
 		setDesktopCollapsed(true);
 	}, [expandAndFocusSearch, isCollapsed]);
 
-	const milestoneLink = { ...APP_PAGES.milestones, Icon: Icons.Milestone, visible: sections.milestones };
-	const draftLink = { ...APP_PAGES.drafts, Icon: Icons.Draft, visible: canWrite };
-	// On the Tasks page the entry keeps the layout on screen; elsewhere it opens the layout this browser used last.
-	// Its count is the only part that waits for the tasks to load, so the entry itself never moves.
+	// The Tasks entry follows the layout on screen, or the layout last used in this browser.
 	const tasksPath = TASK_LAYOUT_PATHS[taskLayoutOfPath(location.pathname) ?? readRememberedTaskLayout()];
-	const taskCountBadge = <NavigationCount count={taskCount} isLoading={isLoading} error={error} label="task" />;
+	const countBadge = (value: number | undefined, label: string) =>
+		value !== undefined || isLoading || error
+			? <NavigationCount count={value ?? 0} isLoading={isLoading} error={error} label={label} />
+			: null;
+	const milestoneLink = {
+		...APP_PAGES.milestones, Icon: Icons.Milestone, visible: sections.milestones,
+		count: inWorkspace ? countBadge(milestoneCount, 'milestone') : null,
+	};
+	const draftLink = {
+		...APP_PAGES.drafts, Icon: Icons.Draft, visible: canWrite,
+		count: inWorkspace ? countBadge(selectedProject?.draftCount, 'draft') : null,
+	};
 	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; count?: ReactNode }> = [
-		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: taskCountBadge },
-		...(isCollapsed ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
-		{
-			...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs,
-			count: <NavigationCount count={docs.length} isLoading={isLoading} error={error} label="document" />,
-		},
-		{
-			...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions,
-			count: <NavigationCount count={decisions.length} isLoading={isLoading} error={error} label="decision" />,
-		},
+		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, 'task') },
+		...(isCollapsed && !inWorkspace ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
+		{ ...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, 'document') },
+		{ ...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, 'decision') },
 		{ ...APP_PAGES.statistics, Icon: Icons.Statistics, visible: sections.tasks },
+		{ ...APP_PAGES.settings, Icon: Icons.DocumentSettings, visible: inWorkspace },
 	].filter(({ visible }) => visible);
+
+	const expandedRowSize = inWorkspace ? 'px-2 lg:h-7' : 'px-3 py-2 lg:h-[30px] lg:px-2 lg:py-0';
+	const rowSize = isCollapsed ? 'justify-center min-h-12' : `min-h-11 lg:min-h-0 ${expandedRowSize}`;
+	const pageItems = pageLinks.map(({ path, label, Icon, count }) => (
+		<li key={path}>
+			<NavLink
+				to={path}
+				aria-label={isCollapsed ? label : undefined}
+				data-tooltip-id={isCollapsed ? 'sidebar-tooltip' : undefined}
+				data-tooltip-content={isCollapsed ? label : undefined}
+				className={({ isActive }) => `flex items-center ${rowSize} ${navItemClass(isActive)}`}
+			>
+				<Icon />
+				{!isCollapsed && (
+					<>
+						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
+						{count && <span className="ml-auto text-xs text-ink-3">{count}</span>}
+					</>
+				)}
+			</NavLink>
+		</li>
+	));
 
 	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-56 shrink-0';
 	const sidebarSize = onCloseDrawer ? 'h-full w-full' : `min-h-full transition-all duration-300 ${desktopSidebarSize}`;
@@ -499,7 +527,9 @@ const SideNavigation = memo(function SideNavigation({
 			)}
 
 
-			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} /> : <><nav className="flex-1 overflow-y-auto">
+			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} tasksPath={tasksPath}>
+				{pageItems}
+			</WorkspaceNavigation> : <><nav className="flex-1 overflow-y-auto">
 				{/* Error State */}
 				{error && isCollapsed && onRetry && (
 					<div className="px-2 py-3" role="alert">
@@ -531,32 +561,9 @@ const SideNavigation = memo(function SideNavigation({
 					</div>
 				)}
 				
-				<div className={isCollapsed ? 'px-2 py-2 space-y-2' : 'space-y-1 px-4 lg:space-y-px lg:pl-1.5 lg:pr-0.5'}>
-					{pageLinks.map(({ path, label, Icon, count }) => (
-						<NavLink
-							key={path}
-							to={path}
-							aria-label={isCollapsed ? label : undefined}
-							data-tooltip-id={isCollapsed ? 'sidebar-tooltip' : undefined}
-							data-tooltip-content={isCollapsed ? label : undefined}
-							className={({ isActive }) => [
-								'flex items-center',
-								isCollapsed ? 'justify-center p-3' : 'min-h-11 px-3 py-2 lg:h-[30px] lg:min-h-0 lg:px-2 lg:py-0',
-								navItemClass(isActive),
-							].join(' ')}
-						>
-							{isCollapsed ? (
-								<div className="w-6 h-6 flex items-center justify-center"><Icon /></div>
-							) : (
-								<>
-									<Icon />
-									<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
-									{count && <span className="ml-auto text-xs text-ink-3">{count}</span>}
-								</>
-							)}
-						</NavLink>
-					))}
-				</div>
+				<ul className={isCollapsed ? 'px-2 py-2 space-y-2' : 'space-y-1 px-4 lg:space-y-px lg:pl-1.5 lg:pr-0.5'}>
+					{pageItems}
+				</ul>
 
 			</nav>
 			

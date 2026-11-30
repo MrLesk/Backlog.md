@@ -807,6 +807,7 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
                 projectName={projectName}
                 pagePath={pageLocation.pathname}
                 tasks={tasks}
+                milestoneCount={milestoneEntities.length}
                 docs={docs}
                 decisions={decisions}
                 isLoading={isLoading}

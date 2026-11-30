@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { JSDOM } from "jsdom";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import SideNavigation from "../web/components/SideNavigation";
 import TasksPage from "../web/components/TasksPage";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 
 const storage = new Map<string, string>();
 globalThis.localStorage = {
@@ -84,6 +86,47 @@ const renderBoard = (isLoading: boolean, error?: Error): string =>
 			/>
 		</MemoryRouter>,
 	);
+
+describe("selected workspace project navigation", () => {
+	it.each([false, true])("keeps all selected project pages accessible when collapsed is %s", (collapsed) => {
+		const base = "/projects/beta";
+		const projects = [{ id: "alpha", path: "/alpha", draftCount: 9 }, { id: "beta", path: "/beta", draftCount: 5 }];
+		storage.set("sideNavCollapsed", String(collapsed));
+		try {
+			const html = renderToString(
+				<WorkspaceProvider projects={projects} selectedId="beta">
+					<MemoryRouter basename={base} initialEntries={[`${base}/documentation`]}>
+						<SideNavigation
+							taskCount={3}
+							milestoneCount={4}
+							docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", type: "guide", rawContent: "" }]}
+							decisions={["Queues", "Storage"].map((title, index) => ({
+								id: `decision-${index + 1}`, title, date: "2026-11-30", status: "accepted",
+								context: "", decision: "", consequences: "", rawContent: "",
+							}))}
+						/>
+					</MemoryRouter>
+				</WorkspaceProvider>,
+			);
+			const pages = JSDOM.fragment(html).querySelector('[aria-label="beta pages"]');
+			expect(pages).toBeTruthy();
+			const expected = [
+				["/board", "Tasks", "3"], ["/milestones", "Milestones", "4"], ["/drafts", "Drafts", "5"],
+				["/documentation", "Docs", "1"], ["/decisions", "Decisions", "2"], ["/statistics", "Statistics", ""],
+				["/settings", "Settings", ""],
+			];
+			for (const [path, label, count] of expected) {
+				const link = pages?.querySelector(`a[href="${base}${path}"]`);
+				expect(link?.querySelector("svg")).toBeTruthy();
+				expect(link?.getAttribute("aria-current")).toBe(path === "/documentation" ? "page" : null);
+				if (collapsed) expect(link?.getAttribute("aria-label") || link?.textContent?.trim() || link?.getAttribute("title")).toBe(label);
+				else expect(link?.textContent?.replace(/\s/g, "")).toBe(`${label}${count}`);
+			}
+		} finally {
+			storage.delete("sideNavCollapsed");
+		}
+	});
+});
 
 describe("SideNavigation task loading", () => {
 	it("keeps navigation mounted while only the task count is loading", () => {
