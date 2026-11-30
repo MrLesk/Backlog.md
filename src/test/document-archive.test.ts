@@ -335,7 +335,7 @@ describe("archived documents in core and storage", () => {
 			const content = await readFile(docsPath(listed), "utf8");
 			const variant = (id: string) => content.replace("id: doc-1", `id: ${id}`);
 			// A link to a file is a document. These are not: hidden names, another extension, an extension
-			// in upper case, a link whose target is missing, and a README.
+			// in upper case, and a link whose target is missing. A README is a document.
 			await symlink(docsPath(listed), docsPath("doc-2 - Link-to-a-file.md"));
 			await writeFile(docsPath(".doc-3 - Hidden-file.md"), variant("doc-3"));
 			await mkdir(docsPath(".hidden"));
@@ -348,7 +348,11 @@ describe("archived documents in core and storage", () => {
 
 			const documents = await core.filesystem.listDocuments(unreadable);
 
-			expect(documents.map((document) => document.path).sort()).toEqual(["doc-2 - Link-to-a-file.md", listed]);
+			expect(documents.map((document) => document.path).sort()).toEqual([
+				"doc-2 - Link-to-a-file.md",
+				"guides/README.md",
+				listed,
+			]);
 			expect(unreadable).toEqual([]);
 		},
 	);

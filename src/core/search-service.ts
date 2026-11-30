@@ -8,6 +8,7 @@ import type {
 	SearchResultType,
 	Task,
 } from "../types/index.ts";
+import { documentKey } from "../utils/document-id.ts";
 import {
 	buildTaskSearchFields,
 	createTaskFilterMatcher,
@@ -71,7 +72,7 @@ export class SearchIndex {
 			...documents.map(
 				(document): DocumentSearchEntity => ({
 					...EMPTY_TASK_SEARCH_FIELDS,
-					id: document.id,
+					id: documentKey(document),
 					type: "document",
 					title: document.title,
 					bodyText: document.rawContent ?? "",

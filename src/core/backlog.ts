@@ -36,6 +36,7 @@ import {
 	DOCUMENT_TYPE_VALUES,
 	type Document,
 	type DocumentCreateInput,
+	type DocumentSelectorKind,
 	type DocumentType,
 	type DocumentUpdateInput,
 	EntityType,
@@ -52,7 +53,13 @@ import {
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
-import { documentIdKey, documentNotFoundMessage, findDocumentById, normalizeDocumentId } from "../utils/document-id.ts";
+import {
+	documentIdKey,
+	documentNotFoundMessage,
+	findDocumentBySelector,
+	isDocumentFileSelector,
+	normalizeDocumentId,
+} from "../utils/document-id.ts";
 import { getDocumentSubPathFromRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import {
@@ -696,7 +703,10 @@ export class TaskHasSubtasksError extends RecordRefusedError {
 /** Delete removed the file, but a later step failed. Every interface must report the applied deletion. */
 export class TaskDeletionAppliedError extends Error {}
 
-export type EditorFile = { kind: "project"; path: string } | { kind: ContentRecordKind; id: string };
+export type EditorFile =
+	| { kind: "project"; path: string }
+	| { kind: "decision"; id: string }
+	| { kind: "document"; id: string; selectorKind?: DocumentSelectorKind };
 
 export class Core {
 	public fs: FileSystem;
@@ -830,7 +840,9 @@ export class Core {
 		return {
 			documents: detectContentIdentityIssues(
 				[
-					...documents.map((document) => ({ id: document.id, path: describe(DEFAULT_DIRECTORIES.DOCS, document) })),
+					...documents
+						.filter((document) => document.kind !== "file")
+						.map((document) => ({ id: document.id, path: describe(DEFAULT_DIRECTORIES.DOCS, document) })),
 					...archivedDocuments.map((document) => ({
 						id: document.id,
 						path: describe(DEFAULT_DIRECTORIES.ARCHIVE_DOCS, document),
@@ -1649,19 +1661,26 @@ export class Core {
 		return await Bun.file(filePath).text();
 	}
 
+	listDocuments(): Promise<Document[]> {
+		return this.fs.listDocuments();
+	}
+
 	/**
-	 * The document an ID names, from the docs folder or from the archive (`archived` is then set).
+	 * An ordinary file by exact docs-relative path, or a managed document by ID, including its archive.
 	 * Every interface resolves a document ID here. The two folders are searched together, so an ID
 	 * that more than one file claims fails closed with `AmbiguousIdError` wherever the files are, and
 	 * the message names each file by its path from the project root.
 	 */
-	async getDocument(documentId: string): Promise<Document | null> {
+	async getDocument(documentId: string, kind?: DocumentSelectorKind): Promise<Document | null> {
 		const [documents, archivedDocuments] = await Promise.all([
 			this.fs.listDocuments(),
 			this.fs.listArchivedDocuments(),
 		]);
-		return findDocumentById([...documents, ...archivedDocuments], documentId, (document) =>
-			this.fs.contentRecordProjectPath("document", document),
+		return findDocumentBySelector(
+			[...documents, ...archivedDocuments],
+			documentId,
+			(document) => this.fs.contentRecordProjectPath("document", document),
+			kind,
 		);
 	}
 
@@ -1692,7 +1711,7 @@ export class Core {
 
 		let content: string;
 		try {
-			content = await Bun.file(this.fs.contentRecordFilePath("document", document)).text();
+			content = await this.fs.readDocumentSource(document);
 		} catch {
 			return null;
 		}
@@ -4621,6 +4640,10 @@ export class Core {
 	}
 
 	async updateDocument(existingDoc: Document, content: string, autoCommit?: boolean): Promise<void> {
+		if (existingDoc.kind === "file") {
+			await this.updateDocumentFromInput({ id: existingDoc.path, selectorKind: "file", content }, autoCommit);
+			return;
+		}
 		await this.updateDocumentFromInput(
 			{
 				id: existingDoc.id,
@@ -4670,40 +4693,91 @@ export class Core {
 	 * with `ContentRecordArchivedError` and no file is written. The CLI, MCP and the web save all update
 	 * through this method, so they refuse with that one message.
 	 */
-	async updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
-		return await this.fs.withContentRecordLock("document", input.id, async () => {
-			const existingDoc = await this.getDocument(input.id);
-			if (!existingDoc) {
-				throw new DocumentNotFoundError(documentNotFoundMessage(input.id));
-			}
-			if (existingDoc.archived) {
-				throw new ContentRecordArchivedError("document", existingDoc.id);
-			}
+	updateDocumentFromInput(input: DocumentUpdateInput, autoCommit?: boolean): Promise<Document> {
+		return this.editDocument(input.id, () => input, autoCommit, input.selectorKind);
+	}
 
-			const normalizedTitle = input.title?.trim();
-			if (input.title !== undefined && !normalizedTitle) {
-				throw new Error("Document title cannot be empty.");
+	/** Apply changes to the current file under its lock, including changes that depend on its stored kind or content. */
+	async editDocument(
+		identifier: string,
+		changesFor: (document: Document) => Omit<DocumentUpdateInput, "id" | "selectorKind">,
+		autoCommit?: boolean,
+		selectorKind?: DocumentSelectorKind,
+	): Promise<Document> {
+		let selector = identifier;
+		let kind = selectorKind;
+		if (!kind && selector.startsWith("./")) {
+			selector = selector.slice(2);
+			kind = "file";
+		} else if (!kind && isDocumentFileSelector(selector)) {
+			// An old managed ID can also look like a filename. Choose its lock before rereading under it.
+			kind = (await this.getDocument(selector))?.kind === "file" ? "file" : "managed";
+		}
+		return await this.fs.withContentRecordLock(
+			"document",
+			selector,
+			async () => {
+				const existingDoc = await this.getDocument(selector, kind);
+				if (!existingDoc) {
+					throw new DocumentNotFoundError(documentNotFoundMessage(selector));
+				}
+				if (existingDoc.archived) {
+					throw new ContentRecordArchivedError("document", existingDoc.id);
+				}
+
+				return this.applyDocumentChanges(existingDoc, changesFor(existingDoc), autoCommit);
+			},
+			kind === "file" ? selector : undefined,
+		);
+	}
+
+	private async applyDocumentChanges(
+		existingDoc: Document,
+		input: Omit<DocumentUpdateInput, "id" | "selectorKind">,
+		autoCommit?: boolean,
+	): Promise<Document> {
+		const normalizedTitle = input.title?.trim();
+		if (input.title !== undefined && !normalizedTitle) {
+			throw new Error("Document title cannot be empty.");
+		}
+
+		if (existingDoc.kind === "file") {
+			if (input.tags !== undefined || input.type !== undefined || input.path !== undefined) {
+				throw new Error("Only the title and body of a Markdown file can be edited.");
 			}
+			if (input.title === undefined && input.content === undefined) return existingDoc;
+			const commit = await this.shouldAutoCommit(autoCommit);
+			const updated = await this.fs
+				.updateDocumentFile(existingDoc, { title: normalizedTitle, content: input.content })
+				.catch(refuseBrokenFrontmatterReference);
+			this.contentStore?.addDocument(updated);
+			if (commit) {
+				await this.commitWrittenFile(
+					`backlog: Update document ${existingDoc.path}`,
+					[],
+					this.fs.contentRecordFilePath("document", existingDoc),
+				);
+			}
+			return updated;
+		}
+		const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
+		const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
+		const subPath =
+			input.path === undefined
+				? getDocumentSubPathFromRelativePath(existingDoc.path)
+				: normalizeDocumentSubPath(input.path);
+		const updatedDoc: Document = {
+			...existingDoc,
+			id: normalizeDocumentId(existingDoc.id),
+			title: normalizedTitle ?? existingDoc.title,
+			type,
+			rawContent: input.content ?? existingDoc.rawContent,
+			updatedDate: formatUtcTimestamp(),
+			tags: tags && tags.length > 0 ? tags : undefined,
+		};
 
-			const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
-			const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
-			const subPath =
-				input.path === undefined
-					? getDocumentSubPathFromRelativePath(existingDoc.path)
-					: normalizeDocumentSubPath(input.path);
-			const updatedDoc: Document = {
-				...existingDoc,
-				id: normalizeDocumentId(existingDoc.id),
-				title: normalizedTitle ?? existingDoc.title,
-				type,
-				rawContent: input.content ?? existingDoc.rawContent,
-				updatedDate: formatUtcTimestamp(),
-				tags: tags && tags.length > 0 ? tags : undefined,
-			};
-
-			await this.createDocument(updatedDoc, autoCommit, subPath);
-			return (await this.getDocument(existingDoc.id)) ?? updatedDoc;
-		});
+		await this.createDocument(updatedDoc, autoCommit, subPath);
+		return (await this.getDocument(existingDoc.id, "managed")) ?? updatedDoc;
 	}
 
 	/**
@@ -4860,7 +4934,7 @@ export class Core {
 		operation: ContentRecordOperation,
 	): Promise<ContentRecord | null> {
 		const record = await this.contentRecords(kind).find(id);
-		if (!record) return null;
+		if (!record || ("kind" in record && record.kind === "file")) return null;
 		if (operation === "archive" && record.archived) throw new ContentRecordArchivedError(kind, record.id);
 		if (operation !== "archive" && !record.archived) {
 			throw new ContentRecordNotArchivedError(kind, record.id, operation);
@@ -5160,7 +5234,10 @@ export class Core {
 			projectPath = target.path;
 		} else {
 			// Managed records may live in a configured or linked Backlog directory.
-			const record = await this.contentRecords(target.kind).find(target.id);
+			const record =
+				target.kind === "document"
+					? await this.getDocument(target.id, target.selectorKind)
+					: await this.getDecision(target.id);
 			if (!record) throw new ProjectFileError("missing", CONTENT_RECORD_WORDS[target.kind].notFound(target.id));
 			filePath = fs.contentRecordFilePath(target.kind, record);
 			projectPath = fs.contentRecordProjectPath(target.kind, record);

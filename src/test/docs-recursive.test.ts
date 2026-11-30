@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../index.ts";
 import { initializeTestProject, isWindows } from "./test-utils.ts";
@@ -28,6 +28,88 @@ describe("Docs recursive listing and ID generation", () => {
 
 	afterEach(async () => {
 		await rm(TEST_DIR, { recursive: true, force: true });
+	});
+
+	it("opens equal Markdown filenames in different folders and edits only the requested file", async () => {
+		const core = new Core(TEST_DIR);
+		const docs = core.filesystem.docsDir;
+		await mkdir(join(docs, "guides"), { recursive: true });
+		const root = join(docs, "README.md");
+		const nested = join(docs, "guides", "README.md");
+		const header = "---\r\nowner: 'Team #1' # keep this comment\r\n---\r\n";
+		const body = "\r\n# Setup\r\n\r\nText.  \r\n";
+		await writeFile(root, "# Root readme\n");
+		await writeFile(nested, header + body);
+
+		expect((await core.getDocument("README.md"))?.title).toBe("Root readme");
+		expect((await core.getDocument("guides/README.md"))?.title).toBe("Setup");
+		await core.updateDocumentFromInput({ id: "guides/README.md", title: "Installation" }, false);
+		const retitled = await readFile(nested, "utf8");
+		expect(retitled).toContain("owner: 'Team #1' # keep this comment\r\n");
+		expect(retitled.endsWith(body)).toBe(true);
+		expect(retitled).not.toContain("id:");
+		expect((await core.getDocument("guides/README.md"))?.title).toBe("Installation");
+
+		await core.updateDocumentFromInput({ id: "guides/README.md", content: "New body.\n" }, false);
+		expect(await readFile(nested, "utf8")).toBe(`${retitled.slice(0, -body.length)}New body.\n`);
+		expect(await readdir(join(docs, "guides"))).toEqual(["README.md"]);
+		expect(await readFile(root, "utf8")).toBe("# Root readme\n");
+		await expect(core.updateDocumentFromInput({ id: "guides/README.md", tags: ["tag"] })).rejects.toThrow(
+			"title and body",
+		);
+	});
+
+	it("adds only a title header to an ordinary file and keeps its path searchable", async () => {
+		const core = new Core(TEST_DIR);
+		const file = join(core.filesystem.docsDir, "Migration guide.md");
+		const body = "\r\nNo heading.  \r\n";
+		await writeFile(file, body);
+		try {
+			const search = await core.getSearchService();
+			const paths = () =>
+				search
+					.search({ query: "Migration guide.md", types: ["document"] })
+					.map((result) => (result.type === "document" ? result.document.path : undefined));
+			expect(paths()).toContain("Migration guide.md");
+			expect((await core.getDocument("Migration guide.md"))?.title).toBe("Migration guide");
+			await core.updateDocumentFromInput({ id: "Migration guide.md", title: "Rollout" }, false);
+			expect(await readFile(file, "utf8")).toBe(`---\r\ntitle: Rollout\r\n---\r\n${body}`);
+			expect(paths()).toContain("Migration guide.md");
+			expect((await core.diagnoseContentIdentity()).documents.missingIds).toEqual([]);
+		} finally {
+			core.disposeSearchService();
+			core.disposeContentStore();
+		}
+	});
+
+	it("keeps a managed ID addressable when it is also another document's filename", async () => {
+		const core = new Core(TEST_DIR);
+		const docs = core.filesystem.docsDir;
+		await writeFile(join(docs, "managed.md"), "---\nid: doc-release.md\ntitle: Managed\n---\nManaged body\n");
+		await writeFile(join(docs, "doc-release.md"), "# Ordinary\n");
+		try {
+			const store = await core.getContentStore();
+			expect(
+				store
+					.getDocuments()
+					.map((doc) => doc.title)
+					.sort(),
+			).toEqual(["Managed", "Ordinary"]);
+			expect((await core.getDocument("doc-release.md"))?.title).toBe("Managed");
+			expect((await core.getDocument("doc-release.md", "managed"))?.title).toBe("Managed");
+			expect((await core.getDocument("doc-release.md", "file"))?.title).toBe("Ordinary");
+			await core.updateDocumentFromInput({ id: "./doc-release.md", content: "Edited file" }, false);
+			expect(await readFile(join(docs, "doc-release.md"), "utf8")).toBe("Edited file");
+			expect((await core.getDocument("doc-release.md"))?.rawContent).toBe("Managed body");
+			expect(
+				store
+					.getDocuments()
+					.map((doc) => doc.rawContent)
+					.sort(),
+			).toEqual(["Edited file", "Managed body"]);
+		} finally {
+			core.disposeContentStore();
+		}
 	});
 
 	it("lists and views documents from subdirectories and generates unique IDs", async () => {

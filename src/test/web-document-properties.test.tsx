@@ -3,12 +3,12 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { Document } from "../types";
+import type { ManagedDocument } from "../types";
 import DocumentationDetail from "../web/components/DocumentationDetail";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
 import { apiClient, ApiError } from "../web/lib/api";
 
-const initial: Document = {
+const initial: ManagedDocument = {
 	id: "doc-1",
 	title: "Service guide",
 	type: "guide",
@@ -21,7 +21,7 @@ const initial: Document = {
 let dom: JSDOM;
 let root: Root;
 let main: HTMLElement;
-let record: Document;
+let record: ManagedDocument;
 const globals = [
 	"window",
 	"document",
