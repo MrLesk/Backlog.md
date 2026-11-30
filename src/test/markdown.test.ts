@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { updateMarkdownFile } from "../markdown/document-file.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { parseDecision, parseDocument, parseMarkdown, parseTask } from "../markdown/parser.ts";
 import { serializeDecision, serializeDocument, serializeTask } from "../markdown/serializer.ts";
@@ -383,6 +384,30 @@ Document body.`;
 			expect(doc.tags).toEqual(["api"]);
 			expect(doc.rawContent).toBe("Document body.");
 		});
+	});
+});
+
+describe("Markdown file titles", () => {
+	it("edits a title inside a flow mapping without changing neighboring fields or comments", () => {
+		const before = "\uFEFF--- yaml\r\n# header\r\n{owner: 'Team A', \"title\" : ";
+		const after = ", tags: [ a, b ]} # keep this\r\n---\r\n\r\nBody.  \r\n";
+		const source = `${before}Old${after}`;
+		const saved = updateMarkdownFile(source, { title: "false" });
+		expect(parseFrontmatter(saved).data.title).toBe("false");
+		expect(saved.startsWith(before)).toBe(true);
+		expect(saved.endsWith(after)).toBe(true);
+	});
+
+	it("adds a title to comment-only metadata without erasing the comments", () => {
+		const source = "---\r\n# team notes\r\n\r\n---\r\nBody";
+		const saved = updateMarkdownFile(source, { title: "Team notes" });
+		expect(parseDocument(saved, "notes.md").title).toBe("Team notes");
+		expect(saved.replace(/^title:[^\r\n]*\r\n/m, "")).toBe(source);
+	});
+
+	it("refuses to change the meaning of another field that refers to the title", () => {
+		const source = "---\ntitle: &name Old\nowner: *name\n---\nBody";
+		expect(() => updateMarkdownFile(source, { title: "New" })).toThrow(/reference/);
 	});
 });
 

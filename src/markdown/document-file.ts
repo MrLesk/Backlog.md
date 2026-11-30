@@ -1,11 +1,22 @@
+import { isDeepStrictEqual } from "node:util";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as markdownText } from "mdast-util-to-string";
+import { CST, isMap, isNode, isScalar, parseDocument as parseYaml } from "yaml";
 import type { MarkdownDocumentFile } from "../types/index.ts";
-import { stringifyFrontmatter, updateRecordFrontmatter } from "./frontmatter.ts";
+import {
+	FrontmatterReferenceError,
+	parseFrontmatter,
+	preprocessFrontmatter,
+	stringifyFrontmatter,
+} from "./frontmatter.ts";
 
 /** The complete YAML header, including its original delimiters and final newline. */
 export function markdownHeader(source: string): string {
-	return source.match(/^\uFEFF?---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[^\n]*\n)*?---(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)/i)?.[0] ?? "";
+	return (
+		source.match(
+			/^\uFEFF?---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[^\n]*\n)*?---(?:[ \t]+#[^\r\n]*)?[ \t]*(?:\r?\n|$)/i,
+		)?.[0] ?? ""
+	);
 }
 
 export function readMarkdownFile(source: string, path: string, frontmatterTitle: string): MarkdownDocumentFile {
@@ -18,6 +29,66 @@ export function readMarkdownFile(source: string, path: string, frontmatterTitle:
 	return { kind: "file", id: "", path, title, rawContent: body, type: "other", createdDate: "" };
 }
 
+/** Edit the original YAML at its parsed offsets so adjacent fields keep their exact source. */
+function writeTitleField(source: string, title: string, newline: string): string {
+	const root = parseYaml(source, { keepSourceTokens: true }).contents;
+	const mapping = isMap(root) ? root : undefined;
+	const indent = " ".repeat(mapping?.srcToken?.indent ?? 0);
+	const pair = mapping?.items.find((entry) => isScalar(entry.key) && entry.key.value === "title");
+	const node = pair?.value;
+	const value = JSON.stringify(title);
+	if (isNode(node) && node.range) {
+		const [start, end] = node.range;
+		const token = node.srcToken;
+		let replacement = value;
+		if (token?.type === "block-scalar") {
+			// Keep the comment and line ending after the | or > indicator.
+			replacement += token.props.slice(1).map(CST.stringify).join("");
+		} else if (start === end) {
+			// A colon with no value, possibly followed by a comment.
+			const before = /\s/.test(source[start - 1] ?? "") ? "" : " ";
+			const after = source[start] === "#" ? " " : "";
+			replacement = before + value + after;
+		} else if (source[end - 1] === "\n") {
+			// A block collection's value range includes its final line ending.
+			replacement += source[end - 2] === "\r" ? "\r\n" : "\n";
+		}
+		return source.slice(0, start) + replacement + source.slice(end);
+	}
+	if (isScalar(pair?.key) && pair.key.range) {
+		// A key without a colon, such as `{title, tags: []}`.
+		const at = pair.key.range[1];
+		const separator = mapping?.flow ? ": " : `${newline}${indent}: `;
+		return source.slice(0, at) + separator + value + source.slice(at);
+	}
+	if (mapping?.flow && mapping.range) {
+		const at = mapping.range[0] + 1;
+		const comma = mapping.items.length ? ", " : "";
+		return `${source.slice(0, at)}title: ${value}${comma}${source.slice(at)}`;
+	}
+	return `${source}${indent}title: ${value}${newline}`;
+}
+
+function updateTitleHeader(header: string, title: string): string {
+	const original = parseFrontmatter(preprocessFrontmatter(header)).data;
+	if (original.title === title) return header;
+	const start = header.indexOf("\n") + 1;
+	const end = header.lastIndexOf("\n---") + 1;
+	const newline = header[start - 2] === "\r" ? "\r\n" : "\n";
+	const fields = writeTitleField(header.slice(start, end), title, newline);
+	const updated = header.slice(0, start) + fields + header.slice(end);
+	try {
+		if (isDeepStrictEqual(parseFrontmatter(preprocessFrontmatter(updated)).data, { ...original, title }))
+			return updated;
+	} catch {
+		// Changing a title with an anchor can also invalidate a reference in another field.
+	}
+	throw new FrontmatterReferenceError(
+		"document title",
+		"the change would alter other metadata or break a YAML reference",
+	);
+}
+
 /** Changes only requested fields in the existing file, retaining unrelated YAML and untouched body bytes. */
 export function updateMarkdownFile(source: string, changes: { title?: string; content?: string }): string {
 	const header = markdownHeader(source);
@@ -27,7 +98,7 @@ export function updateMarkdownFile(source: string, changes: { title?: string; co
 	let prefix = header || bom;
 	if (changes.title !== undefined) {
 		prefix = header
-			? updateRecordFrontmatter(header, { title: changes.title })
+			? updateTitleHeader(header, changes.title)
 			: bom + markdownHeader(stringifyFrontmatter("", { title: changes.title })).replace(/\r?\n/g, newline);
 	}
 	// A user can paste another Markdown file as the body. Keep its leading YAML in the body.
