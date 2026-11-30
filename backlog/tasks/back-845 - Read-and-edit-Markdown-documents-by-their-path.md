@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30T00:49:00Z'
-updated_date: '2026-11-30T01:09:00Z'
+updated_date: '2026-11-30T01:16:00Z'
 labels:
   - core
   - web
@@ -106,6 +106,8 @@ Managed document IDs keep their existing meaning, including IDs that end in .md.
 Verified the compiled CLI, four interactive terminal sessions, registered MCP tools and live Chrome. Chrome opened equal filenames in different folders, followed the correct editor target, refreshed after a disk edit, and rendered a selected offline Docs snapshot without a live request. An export without Docs omitted the files. Tested exact paths, Markdown rules and byte-preserving title edits in the shared store.
 
 The complete CI test profile passed locally with the pinned Bun runtime: 3,189 parallel tests and 473 serial browser DOM tests passed, 13 skipped. The final HTTP validation change was verified again against the combined worktree. Type checking, Biome and the production build also passed.
+
+Two Markdown thematic breaks can surround ordinary prose. The reader and body editor now preserve that prose and both rules. Only YAML mappings, empty or comment-only headers, and explicitly labeled YAML blocks count as metadata. Confirmed with the packaged CLI and the shared parser, identity and recursive Docs suites.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
