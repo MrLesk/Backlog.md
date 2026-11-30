@@ -2,7 +2,12 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useR
 import type { WorkspaceProject } from "../../file-system/workspace";
 import { useBrowserAccess } from "./BrowserAccessContext";
 import { useBrowserConnection } from "../hooks/useBrowserConnection";
-import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../lib/workspace-overview";
+import {
+	labelWorkspaceProjects,
+	readWorkspaceProject,
+	type WorkspaceProjectView,
+	type WorkspaceViewMode,
+} from "../lib/workspace-overview";
 
 interface WorkspaceState {
 	projects: WorkspaceProjectView[];
@@ -22,11 +27,11 @@ export function useOverviewTaskProject() {
 /** A notification from one project only reloads that project's data. */
 function ProjectSubscription({
 	project,
-	withOverview,
+	mode,
 	publish,
 }: {
 	project: WorkspaceProject;
-	withOverview: boolean;
+	mode: WorkspaceViewMode;
 	publish: (view: WorkspaceProjectView) => void;
 }) {
 	const [revision, refresh] = useReducer((value) => value + 1, 0);
@@ -42,7 +47,7 @@ function ProjectSubscription({
 	});
 	useEffect(() => {
 		let current = true;
-		readWorkspaceProject(project, withOverview).then(
+		readWorkspaceProject(project, mode).then(
 			(view) => {
 				if (current) publish(view);
 			},
@@ -53,7 +58,7 @@ function ProjectSubscription({
 		return () => {
 			current = false;
 		};
-	}, [project, withOverview, publish, revision]);
+	}, [project, mode, publish, revision]);
 	return null;
 }
 
@@ -72,12 +77,20 @@ export function WorkspaceProvider({
 	}, []);
 	return (
 		<WorkspaceContext.Provider
-			value={{ selectedId, projects: labelWorkspaceProjects(projects.map((project) => views.get(project.id) ?? project)) }}
+			value={{
+				selectedId,
+				projects: labelWorkspaceProjects(projects.map((project) => views.get(project.id) ?? project)),
+			}}
 		>
 			{projects
 				.filter((project) => !project.error)
 				.map((project) => (
-					<ProjectSubscription key={project.id} project={project} withOverview={!selectedId} publish={publish} />
+					<ProjectSubscription
+						key={project.id}
+						project={project}
+						mode={selectedId === undefined ? "overview" : project.id === selectedId ? "selected" : "sidebar"}
+						publish={publish}
+					/>
 				))}
 			{children}
 		</WorkspaceContext.Provider>

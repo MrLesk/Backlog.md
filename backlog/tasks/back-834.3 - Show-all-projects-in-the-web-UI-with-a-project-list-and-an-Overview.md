@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-23T20:53:00Z'
-updated_date: '2026-11-30T01:08:00Z'
+updated_date: '2026-11-30T01:11:00Z'
 labels:
   - web
 dependencies:
@@ -16,6 +16,8 @@ references:
   - src/web/App.tsx
 modified_files:
   - src/core/workspace.ts
+  - src/server/project.ts
+  - src/test/server-workspace.test.ts
   - src/test/web-side-navigation-loading.test.tsx
   - src/test/web-workspace-overview.test.tsx
   - src/web/App.tsx
@@ -31,6 +33,7 @@ modified_files:
   - src/web/components/WorkspacePage.tsx
   - src/web/contexts/BrowserAccessContext.tsx
   - src/web/contexts/WorkspaceContext.tsx
+  - src/web/lib/api.ts
   - src/web/lib/task-links.ts
   - src/web/lib/workspace-overview.ts
   - src/web/main.tsx
@@ -91,6 +94,8 @@ To settle with the maintainer at plan review: the label for the monorepo project
 The approved monorepo field label in workspace mode is Subproject. Colors follow each manifest key. Two checkouts that share a name show their keys. The browser walk-through covered all seven selected-project destinations, overlapping IDs, standalone mode and export.
 
 Compared the running four-project replica to the author’s light and dark Overview frames. At 1440×960 the waiting rows are 42 px, task rows 30 px and all four project headers 44 px; long paths yield to the counts. At 390×844 the task groups stack, attribution stays visible and the drawer works with Tab, Enter and Escape. Opened and reloaded all seven pages under each of two projects with overlapping task, draft and decision IDs. Verified isolated live edits, an externally created first draft, duplicate names, closed-task return and the direct-link fallback. A checkout containing only a config file with legacy milestone names kept its exact directory and file contents when opening the Overview, subscribing and reading its summaries. Standalone and exported Tasks kept their normal start page.
+
+The project sidebar receives only the configured display name and open-task count from each checkout. The selected project also requests its draft count. Both numbers come from Core, and project status counts follow the same calculation as the CLI. An HTTP regression exposed full task bodies before the change and now confirms the exact compact response. A real browser session confirmed a CLI-created draft refreshes only the selected draft count.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

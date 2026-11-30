@@ -2,7 +2,7 @@ import type { WorkspaceProject } from "../../file-system/workspace";
 import { type Decision, EntityType, type Task } from "../../types";
 import { getPrefixForType } from "../../utils/prefix-config";
 import { sortTasks } from "../../utils/task-sorting";
-import { countTasksByStatus, createStatusResolver, isTerminalStatus } from "../../utils/terminal-status";
+import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status";
 import { ApiClient } from "./api";
 
 export interface ProjectOverview {
@@ -20,6 +20,7 @@ export interface ProjectOverview {
 export interface WorkspaceProjectView extends WorkspaceProject {
 	projectName?: string;
 	openTasks?: number;
+	draftCount?: number;
 	overview?: ProjectOverview;
 }
 
@@ -37,32 +38,35 @@ export function labelWorkspaceProjects(projects: WorkspaceProjectView[]): Worksp
 	);
 }
 
+export type WorkspaceViewMode = "overview" | "selected" | "sidebar";
+
 /** The sidebar reads names and counts. Only the Overview also loads the records on its cards. */
 export async function readWorkspaceProject(
 	project: WorkspaceProject,
-	withOverview: boolean,
+	mode: WorkspaceViewMode,
 ): Promise<WorkspaceProjectView> {
 	const client = new ApiClient({ projectId: project.id });
-	const { config, tasks, blockedTaskIds, branch, decisions, drafts } = await client.fetchProjectOverview(withOverview);
-	const statusCounts = countTasksByStatus(tasks, config.statuses);
-	const finalStatus = config.statuses.at(-1);
-	const openTasks = tasks.length - (finalStatus ? (statusCounts.get(finalStatus) ?? 0) : 0);
-	const summary = { ...project, name: project.name ?? config.projectName, openTasks };
-	if (!withOverview) return summary;
-
+	if (mode !== "overview") {
+		const { projectName, openTasks, draftCount } = await client.fetchProjectCounts(mode === "selected");
+		return { ...project, name: project.name ?? projectName, openTasks, draftCount };
+	}
+	const { config, tasks, openTasks, statusCounts, blockedTaskIds, branch, decisions, drafts } =
+		await client.fetchProjectOverview();
 	const [first] = config.statuses;
 	const intermediate = config.statuses.slice(1, -1);
 	const resolveStatus = createStatusResolver(config.statuses);
 	const ordered = sortTasks(tasks, undefined, config.priorities);
 	const oldest = drafts.toSorted((a, b) => a.createdDate.localeCompare(b.createdDate) || a.id.localeCompare(b.id))[0];
 	return {
-		...summary,
+		...project,
+		name: project.name ?? config.projectName,
+		openTasks,
 		overview: {
 			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
 			workflow: config.statuses,
 			blockedTaskIds: new Set(blockedTaskIds),
-			statusCounts,
+			statusCounts: new Map(statusCounts),
 			inProgress: ordered.filter((task) => intermediate.includes(resolveStatus(task.status))),
 			upNext: ordered
 				.filter((task) => resolveStatus(task.status) === first && !isTerminalStatus(task.status, config.statuses))
