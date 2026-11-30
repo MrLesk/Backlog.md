@@ -231,7 +231,7 @@ describe("readiness agreement across surfaces", () => {
 		// A second file claiming TASK-7. Its copy is finished, so a read that picked a winner would
 		// call the dependent ready.
 		const contested = join(testDir, "backlog", "tasks", "task-7 - Contested-identity.md");
-		await writeFile(join(testDir, "backlog", "tasks", "task-07 - Contested-copy.md"), await readFile(contested));
+		await writeFile(join(testDir, "backlog", "tasks", "task-07 - Contested-identity.md"), await readFile(contested));
 
 		const unresolved = {
 			isReady: false,
@@ -239,6 +239,9 @@ describe("readiness agreement across surfaces", () => {
 			blockingDependencies: [],
 			missingDependencies: ["task-7"],
 		};
+
+		const overview = await readWorkspaceProjectData(core);
+		expect(overview.tasks.find((row) => row.id === "TASK-8")).toMatchObject({ isReady: false, isBlocked: true });
 
 		const viewResult = await runCli(["task", "view", "8", "--json"]);
 		expect(viewResult.exitCode).toBe(0);

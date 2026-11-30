@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30T21:15:00Z'
-updated_date: '2026-11-30T21:18:00Z'
+updated_date: '2026-11-30T21:23:00Z'
 labels: []
 dependencies: []
 references:
@@ -32,6 +32,7 @@ modified_files:
   - src/guidelines/mcp/overview.md
   - src/test/web-task-detail-deeplink.test.tsx
   - src/test/web-tasks-page.test.tsx
+  - src/core/backlog.ts
 ordinal: 442000
 ---
 
@@ -66,6 +67,8 @@ People and agents need a reliable list of work to pick up, including in projects
 
 <!-- SECTION:NOTES:BEGIN -->
 Regression tests first reproduced started tasks appearing in Ready and the workspace Overview using a separate rule. The checked surfaces cover custom statuses, unresolved and archived dependencies, equal task IDs in different projects, and board moves with a disconnected socket.
+
+The Overview uses the working-copy identity index for both counts and dependency collisions. A regression reproduced an ambiguous completed prerequisite appearing Ready before the fix. All 46 readiness, workspace, and branch-loader checks passed after the change.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

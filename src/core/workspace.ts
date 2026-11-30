@@ -29,12 +29,13 @@ export interface WorkspaceProjectData {
 async function readCheckoutTasks(core: Core) {
 	const config = await core.filesystem.loadConfig({ useCache: false });
 	if (!config) throw new Error("No readable Backlog project configuration found.");
-	const tasks = await core.loadWorkingCopyTasks();
+	const index = await core.loadWorkingCopyTaskIndex();
+	const tasks = index.getTasks();
 	const statuses = config.statuses ?? DEFAULT_STATUSES;
 	const statusCounts = countTasksByStatus(tasks, statuses);
 	const terminal = getTerminalStatus(statuses);
 	const openTasks = tasks.length - (terminal ? (statusCounts.get(terminal) ?? 0) : 0);
-	return { config, tasks, statusCounts, openTasks };
+	return { config, index, tasks, statusCounts, openTasks };
 }
 
 /** Project pages only need a display name and a count for each sidebar entry. */
@@ -49,14 +50,19 @@ export async function readWorkspaceProjectCounts(
 }
 
 export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
-	const { config, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
-	const [branch, decisions, drafts, archivedTasks] = await Promise.all([
+	const { config, index, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
+	const [branch, decisions, drafts] = await Promise.all([
 		config.filesystemOnly ? null : core.git.getCurrentBranch(),
 		core.filesystem.listDecisions(),
 		core.filesystem.listDrafts(),
-		core.filesystem.listArchivedTasks(),
 	]);
-	const graph = createReadinessGraph({ tasks, archivedTasks, statuses: config.statuses });
+	const archivedTasks = index.getTasks(true).filter((task) => task.source === "archived");
+	const graph = createReadinessGraph({
+		tasks,
+		archivedTasks,
+		statuses: config.statuses,
+		ambiguousIds: index.getContestedIds(),
+	});
 	return {
 		config,
 		tasks: tasks.map((task) => {
