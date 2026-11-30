@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { BacklogServer } from "../server/index.ts";
@@ -36,8 +36,8 @@ describe("workspace browser server", () => {
 		root = await createTestDirOutsideRepository("backlog-server-workspace");
 		[app, lib] = await Promise.all([createProject(root, "app", "App"), createProject(root, "lib", "Library")]);
 		server = new BacklogServer([
-			app.entry,
-			lib.entry,
+			{ id: app.entry.id, path: app.entry.path },
+			{ ...lib.entry, name: "Documentation" },
 			{ id: "removed", path: join(root, "removed"), error: "Project directory is missing" },
 		]);
 		await server.start(0, false);
@@ -68,6 +68,32 @@ describe("workspace browser server", () => {
 		sockets.push(socket);
 		return socket;
 	}
+
+	it("uses the current project name and keeps explicit workspace aliases when Settings renames a project", async () => {
+		expect((await put("/projects/app/api/config", { projectName: "Product" })).status).toBe(200);
+		expect((await put("/projects/lib/api/config", { projectName: "Shared library" })).status).toBe(200);
+		const { projects } = await (await fetch(`${origin}/api/workspace`)).json();
+		expect(projects[0]).toEqual({ id: "app", path: app.entry.path, projectName: "Product" });
+		expect(projects[1]).toEqual({
+			id: "lib",
+			path: lib.entry.path,
+			name: "Documentation",
+			projectName: "Shared library",
+		});
+		expect(projects[2].error).toContain("missing");
+	});
+
+	it("reports external changes to an unvisited project's configuration without hiding its neighbors", async () => {
+		const appConfig = await app.core.filesystem.loadConfig();
+		if (!appConfig) throw new Error("Expected the workspace fixture's configuration");
+		await app.core.filesystem.saveConfig({ ...appConfig, projectName: "External rename" });
+		await unlink(lib.core.filesystem.configFilePath);
+
+		const { projects } = await (await fetch(`${origin}/api/workspace`)).json();
+		expect(projects[0].projectName).toBe("External rename");
+		expect(projects[1].name).toBe("Documentation");
+		expect(projects[1].error).toContain("No Backlog project configuration");
+	});
 
 	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {
 		const descriptor = await (await fetch(`${origin}/api/workspace`)).json();
@@ -120,6 +146,23 @@ describe("workspace browser server", () => {
 			(await put("/projects/app/api/tasks/TASK-1", { status: "Done" }, { Origin: "https://other.example" })).status,
 		).toBe(403);
 		expect(await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()))).toEqual(before);
+	});
+
+	it("migrates legacy milestones only when their project page is opened", async () => {
+		const legacy = "milestones:\n  - Release\n";
+		for (const project of [app, lib]) {
+			const config = Bun.file(project.core.filesystem.configFilePath);
+			await Bun.write(config, `${await config.text()}\n${legacy}`);
+		}
+		const untouched = await Bun.file(lib.core.filesystem.configFilePath).text();
+		expect((await fetch(`${origin}/api/workspace`)).status).toBe(200);
+		const open = () => fetch(`${origin}/projects/app/api/open`, { method: "POST" });
+		const responses = await Promise.all([open(), open()]);
+		expect(responses.map((response) => response.status)).toEqual([204, 204]);
+		const milestones = await (await fetch(`${origin}/projects/app/api/milestones`)).json();
+		expect(milestones.map((m: { id: string; title: string }) => [m.id, m.title])).toEqual([["m-0", "Release"]]);
+		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouched);
+		expect(await lib.core.filesystem.listMilestones()).toEqual([]);
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

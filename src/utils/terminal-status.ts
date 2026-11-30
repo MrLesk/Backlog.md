@@ -1,3 +1,5 @@
+import type { Task } from "../types/index.ts";
+
 export function getTerminalStatus(statuses: readonly string[]): string | null {
 	if (statuses.length === 0) return null;
 	const terminalStatus = statuses[statuses.length - 1];
@@ -12,6 +14,20 @@ function normalizeStatusForComparison(status: string | null | undefined): string
 export function createStatusResolver(statuses: readonly string[]): (status: string) => string {
 	const names = new Map(statuses.map((status) => [normalizeStatusForComparison(status), status]));
 	return (status) => names.get(normalizeStatusForComparison(status)) ?? status;
+}
+
+/** Count the supplied tasks under the project's configured column names and in their configured order. */
+export function countTasksByStatus(
+	tasks: readonly Pick<Task, "status">[],
+	statuses: readonly string[],
+): Map<string, number> {
+	const resolveStatus = createStatusResolver(statuses);
+	const counts = new Map<string, number>(statuses.map((status) => [status, 0]));
+	for (const task of tasks) {
+		const status = resolveStatus(task.status);
+		counts.set(status, (counts.get(status) ?? 0) + 1);
+	}
+	return counts;
 }
 
 export function isTerminalStatus(status: string | null | undefined, statuses: readonly string[]): boolean {

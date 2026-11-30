@@ -14,7 +14,9 @@ import { initializeProject } from "../core/init.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
+import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
+import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import { AmbiguousDecisionSectionError } from "../markdown/structured-sections.ts";
 import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
 import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
@@ -201,11 +203,19 @@ function parseOptionalBoolean(value: unknown): boolean | undefined {
 	return undefined;
 }
 
+export interface ProjectSocketData {
+	project: BrowserProject;
+	overview: boolean;
+}
+
 /** Owns one checkout's requests, services and live updates for the life of the browser server. */
 export class BrowserProject {
 	readonly core: Core;
 	readonly basePath: string;
-	private sockets = new Set<ServerWebSocket<BrowserProject>>();
+	private migration?: Promise<void>;
+	private readonly projectSockets = new Set<ServerWebSocket<ProjectSocketData>>();
+	private readonly overviewSockets = new Set<ServerWebSocket<ProjectSocketData>>();
+	private stopOverviewWatcher?: () => void;
 	private contentStore: ContentStore | null = null;
 	private searchService: SearchService | null = null;
 	private servicesReadyPromise: Promise<void> | null = null;
@@ -327,23 +337,75 @@ export class BrowserProject {
 		return typeof event === "string" ? event : JSON.stringify(event);
 	}
 
-	private broadcast(event: string | BrowserLoadingState) {
+	private broadcast(event: string | BrowserLoadingState, sockets = this.projectSockets) {
 		const message = this.socketMessage(event);
-		for (const ws of this.sockets) {
+		for (const ws of sockets) {
 			try {
 				ws.send(message);
 			} catch {}
 		}
 	}
 
-	connect(ws: ServerWebSocket<BrowserProject>): void {
-		this.sockets.add(ws);
+	connect(ws: ServerWebSocket<ProjectSocketData>): void {
+		if (ws.data.overview) {
+			this.overviewSockets.add(ws);
+			try {
+				this.stopOverviewWatcher ??= watchProjectRecords(
+					this.core.filesystem,
+					(change) => this.broadcast(change === "config" ? "config-updated" : "tasks-updated", this.overviewSockets),
+					(error) => this.overviewWatchFailed(error),
+				);
+			} catch (error) {
+				this.overviewWatchFailed(error);
+				return;
+			}
+			ws.send(this.socketMessage({ type: "loaded" }));
+			return;
+		}
+		this.projectSockets.add(ws);
 		ws.send(this.socketMessage(this.browserLoadingState));
 		if (this.browserLoadingState.type === "loading") void this.ensureServicesReady().catch(() => {});
 	}
 
-	disconnect(ws: ServerWebSocket<BrowserProject>): void {
-		this.sockets.delete(ws);
+	disconnect(ws: ServerWebSocket<ProjectSocketData>): void {
+		this.projectSockets.delete(ws);
+		if (this.overviewSockets.delete(ws) && this.overviewSockets.size === 0) {
+			this.stopOverviewWatcher?.();
+			this.stopOverviewWatcher = undefined;
+		}
+	}
+
+	private overviewWatchFailed(error: unknown): void {
+		this.broadcast(
+			{ type: "error", message: error instanceof Error ? error.message : String(error) },
+			this.overviewSockets,
+		);
+		for (const ws of this.overviewSockets) {
+			ws.close(1011, "Workspace Overview updates are unavailable");
+			this.disconnect(ws);
+		}
+	}
+
+	// Opening a project page runs the same migration as opening its standalone browser.
+	// Workspace discovery, Overview reads and subscriptions leave the project on disk as they found it.
+	async open(): Promise<Response> {
+		this.migration ??= this.core.ensureConfigMigrated();
+		try {
+			await this.migration;
+			return new Response(null, { status: 204 });
+		} catch (error) {
+			this.migration = undefined;
+			throw error;
+		}
+	}
+
+	async overview(req: Request): Promise<Response> {
+		try {
+			const withRecords = new URL(req.url).searchParams.get("records") === "true";
+			return Response.json(await readWorkspaceProjectData(this.core, withRecords));
+		} catch (error) {
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+		}
 	}
 
 	routes() {
@@ -477,8 +539,21 @@ export class BrowserProject {
 		};
 	}
 
-	stop(): void {
+	closeSockets(): void {
+		for (const ws of [...this.projectSockets, ...this.overviewSockets]) {
+			try {
+				ws.close();
+			} catch {}
+			this.disconnect(ws);
+		}
+	}
+
+	async stop(): Promise<void> {
+		// A socket can start Core indexing without an HTTP request keeping the server open.
+		// Let it finish before releasing its services, including when initialization failed.
+		await this.servicesReadyPromise?.catch(() => {});
 		if (this.taskBroadcastTimer) clearTimeout(this.taskBroadcastTimer);
+		this.taskBroadcastTimer = undefined;
 		// Stop filesystem watcher first to reduce churn
 		try {
 			this.unsubscribeContentStore?.();
@@ -493,14 +568,7 @@ export class BrowserProject {
 		this.servicesInitialized = false;
 		this.browserLoadingState = { type: "loading", message: null };
 		this.storeReadyBroadcasted = false;
-
-		// Proactively close WebSocket connections
-		for (const ws of this.sockets) {
-			try {
-				ws.close();
-			} catch {}
-		}
-		this.sockets.clear();
+		this.pendingDataBroadcastScope = "tasks";
 	}
 
 	private async handleAssetRequest(req: Request): Promise<Response> {
@@ -1924,9 +1992,6 @@ export class BrowserProject {
 			const backlogResolution = this.core.filesystem.resolveBacklogDirectoryInfo();
 			return Response.json({
 				initialized: !!config,
-				...(this.id
-					? { branch: config?.filesystemOnly ? null : (await this.core.git.getCurrentBranch()) || null }
-					: {}),
 				projectPath: this.core.filesystem.rootDir,
 				backlogDirectory: backlogResolution.backlogDir,
 				backlogDirectorySource: backlogResolution.source,

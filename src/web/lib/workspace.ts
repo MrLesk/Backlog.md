@@ -1,6 +1,8 @@
 import type { WorkspaceProject } from "../../file-system/workspace.ts";
 
-export type BrowserWorkspace = { mode: "single" } | { mode: "workspace"; projects: WorkspaceProject[] };
+export type BrowserWorkspace =
+	| { mode: "single" }
+	| { mode: "workspace"; projects: Array<WorkspaceProject & { projectName?: string }> };
 
 export function projectPageBase(projectId: string): string {
 	return `/projects/${encodeURIComponent(projectId)}`;

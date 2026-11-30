@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -48,11 +49,11 @@ afterEach(async () => {
 describe("workspace list", () => {
 	it("counts active tasks separately in each checkout and leaves the invoking project and listed projects untouched", async () => {
 		const web = await createProject("Web", ["Queued", "Review", "Shipped"], "tracker");
-		const api = await createProject("API", ["New", "Done"]);
+		const api = await createProject("API", ["2", "1"]);
 		const webTask = await web.createTaskFromInput({ title: "Review page", status: "Review" });
-		const apiTask = await api.createTaskFromInput({ title: "Release API", status: "Done" });
+		const apiTask = await api.createTaskFromInput({ title: "Release API", status: "2" });
 		expect(webTask.task.id).toBe(apiTask.task.id);
-		const archived = await api.createTaskFromInput({ title: "Old release", status: "Done" });
+		const archived = await api.createTaskFromInput({ title: "Old release", status: "1" });
 		await api.archiveTask(archived.task.id);
 
 		const invoking = join(root, "manager");
@@ -78,13 +79,14 @@ describe("workspace list", () => {
 					taskPrefix: "wk",
 					statusCounts: { Queued: 0, Review: 1, Shipped: 0 },
 				},
-				{ id: "api", name: "Public API", path: join(root, "API"), taskPrefix: "wk", statusCounts: { New: 0, Done: 1 } },
+				{ id: "api", name: "Public API", path: join(root, "API"), taskPrefix: "wk", statusCounts: { "2": 1, "1": 0 } },
 			],
 		});
 		const plain = await list(root, "--file", "manager/backlog-workspace.yml", "--plain");
 		expect(plain.exitCode).toBe(0);
 		expect(plain.text()).toContain("Public API");
 		expect(plain.text()).toMatch(/Review\D+1/);
+		expect(plain.text()).toMatch(/\b2: 1\s+1: 0\b/);
 		expect(await snapshotWorkspace()).toEqual(before);
 	});
 
@@ -121,6 +123,49 @@ describe("workspace list", () => {
 			expect(duplicate.error).toMatch(/duplicate|same (project|checkout|path|directory)/i);
 		}
 		expect(projects[4].statusCounts).toEqual({ Open: 0 });
+	});
+
+	it("reads bare numeric and boolean-looking project keys as written in the workspace", async () => {
+		await writeFile(join(root, "backlog-workspace.yml"), "projects:\n  123: {path: one}\n  true: {path: two}\n");
+		const result = await list(root, "--json");
+		expect(result.exitCode).toBe(0);
+		expect(result.json().projects.map((project: { id: string }) => project.id)).toEqual(["123", "true"]);
+	});
+
+	it("rejects different checkout roots that configure the same Backlog data folder", async () => {
+		await mkdir(join(root, "parent"));
+		const nested = await createProject("parent/app", ["Open"]);
+		await nested.createTaskFromInput({ title: "Shared task", status: "Open" });
+		await writeFile(join(root, "parent/backlog.config.yml"), "project_name: Parent\nbacklog_directory: app/backlog\n");
+		await writeFile(
+			join(root, "backlog-workspace.yml"),
+			"projects:\n  parent: {path: parent}\n  app: {path: parent/app}\n",
+		);
+		const result = await list(root, "--json");
+		expect(result.exitCode).toBe(0);
+		const [parent, app] = result.json().projects;
+		expect(parent.error).toMatch(/same.*app/i);
+		expect(app.error).toMatch(/same.*parent/i);
+	});
+
+	it("reports alternate letter casing as a duplicate only when both paths point to one directory", async () => {
+		await createProject("Client", ["Open"]);
+		const sameDirectory = existsSync(join(root, "client"));
+		if (!sameDirectory) await createProject("client", ["Waiting"]);
+		await writeFile(
+			join(root, "backlog-workspace.yml"),
+			"projects:\n  first: {path: Client}\n  second: {path: client}\n",
+		);
+		const result = await list(root, "--json");
+		expect(result.exitCode).toBe(0);
+		const [first, second] = result.json().projects;
+		if (sameDirectory) {
+			expect(first.error).toMatch(/duplicate|same (project|checkout|path|directory)/i);
+			expect(second.error).toMatch(/duplicate|same (project|checkout|path|directory)/i);
+		} else {
+			expect(first.statusCounts).toEqual({ Open: 0 });
+			expect(second.statusCounts).toEqual({ Waiting: 0 });
+		}
 	});
 
 	it("refuses an ambiguous project key in the workspace file", async () => {

@@ -34,7 +34,13 @@ export function registerWorkspaceCommand(program: Command): void {
 			}
 
 			if (mode === "json") {
-				printJson({ schemaVersion: 1, kind: "workspace-list", projects });
+				printJson({
+					schemaVersion: 1,
+					kind: "workspace-list",
+					projects: projects.map((project) =>
+						project.statusCounts ? { ...project, statusCounts: Object.fromEntries(project.statusCounts) } : project,
+					),
+				});
 				return;
 			}
 			if (projects.length === 0) console.log("No projects in this workspace.");
@@ -43,7 +49,7 @@ export function registerWorkspaceCommand(program: Command): void {
 				if (project.error !== undefined) {
 					console.log(`  ${project.error}`);
 				} else {
-					const counts = Object.entries(project.statusCounts).map(([status, count]) => `${status}: ${count}`);
+					const counts = Array.from(project.statusCounts).map(([status, count]) => `${status}: ${count}`);
 					console.log(`  Prefix: ${project.taskPrefix}   ${counts.join("  ")}`);
 				}
 			}

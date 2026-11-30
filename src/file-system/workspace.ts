@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parse } from "yaml";
+import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 
 export const DEFAULT_WORKSPACE_FILE = "backlog-workspace.yml";
 
@@ -16,7 +17,8 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 	const contents = await readFile(filePath, "utf8");
 	let document: unknown;
 	try {
-		document = parse(contents, { mapAsMap: true });
+		// The workspace has only text keys and values. Keep plain keys like 123 and true as written.
+		document = parse(contents, { mapAsMap: true, schema: "failsafe" });
 	} catch (error) {
 		throw new Error(`Invalid workspace file ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
 	}
@@ -26,7 +28,7 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 	}
 
 	const projects: WorkspaceProject[] = [];
-	const roots = new Map<string, WorkspaceProject>();
+	const projectDirectories = new Map<string, WorkspaceProject>();
 	for (const [id, entry] of entries) {
 		if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) {
 			throw new Error(
@@ -45,23 +47,29 @@ export async function readWorkspaceProjects(filePath: string): Promise<Workspace
 		if (typeof name === "string") project.name = name;
 		projects.push(project);
 
+		let identity: string;
 		try {
 			project.path = await realpath(project.path);
-			if (!(await stat(project.path)).isDirectory()) {
-				project.error = "The project path is not a directory.";
+			// Two different checkout roots may configure the same Backlog folder. That is one set of records.
+			const dataDirectory = resolveBacklogDirectory(project.path).backlogPath ?? project.path;
+			const directory = await stat(dataDirectory, { bigint: true });
+			if (!directory.isDirectory()) {
+				project.error = `Not a project directory: ${dataDirectory}`;
 				continue;
 			}
+			// On a case-insensitive volume realpath can preserve two spellings of the same directory.
+			identity = `${directory.dev}:${directory.ino}`;
 		} catch (error) {
 			project.error = error instanceof Error ? error.message : String(error);
 			continue;
 		}
 
-		const first = roots.get(project.path);
+		const first = projectDirectories.get(identity);
 		if (first) {
-			first.error ??= `Same project directory as "${id}".`;
-			project.error = `Same project directory as "${first.id}".`;
+			first.error ??= `Same project data directory as "${id}".`;
+			project.error = `Same project data directory as "${first.id}".`;
 		} else {
-			roots.set(project.path, project);
+			projectDirectories.set(identity, project);
 		}
 	}
 	return projects;
