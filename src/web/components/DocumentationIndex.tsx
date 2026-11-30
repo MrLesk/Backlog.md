@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { DOCUMENT_TYPE_VALUES, type Document, type DocumentType } from "../../types";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
+import { parseStoredUtcDate } from "../../utils/utc-timestamp";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { APP_PAGES } from "../lib/app-pages";
 import { createRecordUrlPath } from "../utils/urlHelpers";
@@ -22,6 +23,10 @@ const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_84px_110px_220px_84px]";
 const chip =
 	"inline-block max-w-full truncate rounded-chip px-1.5 py-1 text-[11.5px] font-medium leading-none text-ink-2";
 
+function lastUpdateTime(doc: Document) {
+	return parseStoredUtcDate(doc.updatedDate ?? doc.createdDate)?.getTime() ?? Number.NEGATIVE_INFINITY;
+}
+
 function groupByFolder(docs: Document[]) {
 	const folders = new Map<string, Document[]>();
 	for (const doc of docs) {
@@ -29,6 +34,9 @@ function groupByFolder(docs: Document[]) {
 		const group = folders.get(folder);
 		if (group) group.push(doc);
 		else folders.set(folder, [doc]);
+	}
+	for (const records of folders.values()) {
+		records.sort((left, right) => lastUpdateTime(right) - lastUpdateTime(left));
 	}
 	return [...folders].sort(([first], [second]) => first.localeCompare(second));
 }
