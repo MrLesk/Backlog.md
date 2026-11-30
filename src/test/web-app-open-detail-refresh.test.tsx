@@ -228,6 +228,7 @@ describe("tasks opened from the workspace Overview", () => {
 
 	async function openOverview(address: string) {
 		const { container } = setupDom(address);
+		document.title = "Backlog.md - Task Management";
 		activeRoot = createRoot(container);
 		await act(async () => {
 			activeRoot?.render(<StrictMode><WorkspaceProvider projects={projects}><WorkspacePage /></WorkspaceProvider></StrictMode>);
@@ -252,6 +253,7 @@ describe("tasks opened from the workspace Overview", () => {
 		await waitFor("Second's task detail", () => task()?.getAttribute("aria-label") === "TASK-1: Second title");
 		const openSecond = "POST /projects/Second/api/open";
 		expect(writes).toEqual([openSecond]);
+		expect(document.title).toBe("Second - Task Management");
 		const shared = new URL(window.location.href);
 		expect(shared.pathname).toBe("/");
 		expect(shared.searchParams.get("project")).toBe("Second");
@@ -274,10 +276,22 @@ describe("tasks opened from the workspace Overview", () => {
 		await click(task()!.querySelector<HTMLButtonElement>('[aria-label="Close task"]')!);
 		await waitFor("Close returning to the Overview", () => !task() && !!overviewLink());
 		expect(window.location.pathname + window.location.search).toBe("/");
+		expect(document.title).toBe("Backlog.md - Task Management");
 		expect(new Set(detailReads)).toEqual(new Set(["/projects/Second/api/task/TASK-1"]));
 		expect(writes).toEqual([openSecond, openSecond, "PUT /projects/Second/api/tasks/TASK-1"]);
 		expect(await Promise.all(cores.map(async (core) => (await core.filesystem.loadTask("TASK-1"))?.title)))
 			.toEqual(["First title", "Updated in Second"]);
+	});
+
+	it("shows the dependency cleanup result on Overview after demoting its task", async () => {
+		await cores[1]!.createTaskFromInput({ title: "Dependent", dependencies: ["TASK-1"] });
+		const view = await openOverview(origin + "/?project=Second&task=TASK-1");
+		await waitFor("Second's task", () => taskOf(view)?.getAttribute("aria-label") === "TASK-1: Second title");
+		window.confirm = () => true;
+		await click(taskOf(view)!.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!);
+		await click(action(view, "Demote to draft"));
+		await waitFor("demotion returning to Overview", () => !taskOf(view) && window.location.search === "");
+		expect(view.textContent).toContain("Removed references to TASK-1 from TASK-2");
 	});
 
 	it("keeps the other project's editor when an earlier archive response arrives", async () => {

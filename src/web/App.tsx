@@ -35,7 +35,7 @@ import {
 	type Task,
 	type TaskSearchResult,
 } from '../types';
-import { formatDependencyCleanupMessage } from '../utils/dependency-graph';
+import { type ReportDependencyCleanup, useDependencyCleanupNotice } from './hooks/useDependencyCleanupNotice';
 import { ApiError, readMovedFailureState } from './lib/api';
 import { projectIdFromPath, projectPageBase } from './lib/workspace';
 import type { TaskDetail } from '../core/task-detail';
@@ -75,7 +75,7 @@ type TaskViewState =
       value: Task | TaskDetail | null;
     };
 
-export function AppContent({ overviewTask = false }: { overviewTask?: boolean }) {
+export function AppContent({ overviewTask = false, onDependencyCleanup }: { overviewTask?: boolean; onDependencyCleanup: ReportDependencyCleanup }) {
   const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
   const overviewProject = overviewTask ? projectId : undefined;
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
@@ -119,8 +119,6 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
   const [archivedMilestones, setArchivedMilestones] = useState<Milestone[]>([]);
   const [showReconnectToast, setShowReconnectToast] = useState(false);
   const [taskConfirmation, setTaskConfirmation] = useState<{task: Task, isDraft: boolean} | null>(null);
-  const [dependencyCleanupNotice, setDependencyCleanupNotice] = useState<string | null>(null);
-  const dependencyCleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Initialization state
   const [isInitialized, setIsInitialized] = useState<boolean | null>(canWrite ? null : true);
@@ -310,9 +308,10 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
 
   // Update document title when project name changes
   React.useEffect(() => {
-    if (projectName) {
-      document.title = `${projectName} - Task Management`;
-    }
+    if (!projectName) return;
+    const previousTitle = document.title;
+    document.title = `${projectName} - Task Management`;
+    return () => { document.title = previousTitle; };
   }, [projectName]);
 
   // Mark that we've been running after initial load
@@ -384,7 +383,6 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
     }
     openTaskPage(routeTaskId);
   }, [clearTaskView, isInitialized, location, navigate, openTaskPage, overviewProject, routeTaskId, sections.tasks]);
-
 
   // Incremental refresh: the single-card reorder path's surgical store update,
   // generalized. Refetches only the search corpus (plus milestone entities when
@@ -619,23 +617,6 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
     await refreshData();
   };
 
-  // Archiving and demoting vacate the task ID, so any dependent that referenced it was changed
-  // too. Report that the same way a created task is confirmed instead of changing files silently.
-  // The ID list arrives over the wire, so a response that omits it reports nothing rather than
-  // throwing in the middle of the flow that was about to close the task page.
-  const reportDependencyCleanup = (taskId: string, cleanedTaskIds: string[] | undefined) => {
-    const message = formatDependencyCleanupMessage(taskId, cleanedTaskIds ?? []);
-    if (!message) return;
-    // A second cleanup within the display window must not inherit the first one's expiry, or the
-    // pending timeout clears a notice the reader has only just been shown.
-    if (dependencyCleanupTimer.current) clearTimeout(dependencyCleanupTimer.current);
-    setDependencyCleanupNotice(message);
-    dependencyCleanupTimer.current = setTimeout(() => {
-      dependencyCleanupTimer.current = null;
-      setDependencyCleanupNotice(null);
-    }, 4000);
-  };
-
   const handleArchiveTask = async (taskId: string, session: number) => {
     try {
       await apiClient.archiveTask(taskId);
@@ -661,18 +642,16 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
       return <TaskPageLayout taskId={taskRoute.taskId} presentation={taskRoute.presentation} onClose={closeTaskPage} />;
     }
     return (
-        <div className="min-h-screen flex items-center justify-center" role="status">
-          <LoadingSpinner size="md" text="" />
-          <span className="sr-only">Loading</span>
-        </div>
+      <div className="min-h-screen flex items-center justify-center" role="status">
+        <LoadingSpinner size="md" text="" />
+        <span className="sr-only">Loading</span>
+      </div>
     );
   }
 
   // Show initialization screen if not initialized
   if (isInitialized === false) {
-    return (
-        <InitializationScreen onInitialized={handleInitialized} />
-    );
+    return <InitializationScreen onInitialized={handleInitialized} />;
   }
 
   const tasksPage = (layout: TaskLayout) => (
@@ -753,7 +732,7 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
   const taskDetailsProps = {
     onSaved: refreshData,
     onTaskUpdated: acknowledgeTaskUpdate,
-    onDependencyCleanup: reportDependencyCleanup,
+    onDependencyCleanup,
     availableLabels,
     availableTasks: tasks,
     availablePriorities: config?.priorities,
@@ -852,13 +831,6 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
         <SuccessToast message="Connection restored!" onDismiss={() => setShowReconnectToast(false)} />
       )}
 
-      {dependencyCleanupNotice && (
-        <SuccessToast
-          message={dependencyCleanupNotice}
-          onDismiss={() => setDependencyCleanupNotice(null)}
-        />
-      )}
-
       {/* Task Creation Confirmation Toast */}
       {taskConfirmation && (
         <SuccessToast
@@ -876,6 +848,7 @@ export function AppContent({ overviewTask = false }: { overviewTask?: boolean })
 }
 
 function App() {
+  const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
   const projectId = browserSnapshot ? undefined : projectIdFromPath(window.location.pathname);
   const Router = browserSnapshot ? HashRouter : BrowserRouter;
   return (
@@ -883,7 +856,10 @@ function App() {
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
       <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
-          <ThemeProvider><AppContent /></ThemeProvider>
+          <ThemeProvider>
+            <AppContent onDependencyCleanup={onDependencyCleanup} />
+            {toast}
+          </ThemeProvider>
         </AddressBarLocationProvider>
       </Router>
     </BrowserAccessProvider>

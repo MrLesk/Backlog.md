@@ -3,6 +3,7 @@ import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { AppContent } from "../App";
 import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { ThemeProvider } from "../contexts/ThemeContext";
+import { type ReportDependencyCleanup, useDependencyCleanupNotice } from "../hooks/useDependencyCleanupNotice";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { overviewTaskProject, readTaskRouteState, type TaskPresentation, taskRouteOf } from "../lib/task-links";
 import { TaskPageLayer } from "./Layout";
@@ -23,7 +24,12 @@ export default function WorkspacePage() {
 }
 
 /** Preparing a checkout is an explicit open, separate from the Overview's read-only subscriptions. */
-function OverviewTask({ id, presentation, onClose }: { id: string; presentation: TaskPresentation; onClose: () => void }) {
+function OverviewTask({ id, presentation, onClose, onDependencyCleanup }: {
+	id: string;
+	presentation: TaskPresentation;
+	onClose: () => void;
+	onDependencyCleanup: ReportDependencyCleanup;
+}) {
 	const { apiClient } = useBrowserAccess();
 	const opening = useRef<Promise<void> | null>(null);
 	const [ready, setReady] = useState(false);
@@ -39,10 +45,11 @@ function OverviewTask({ id, presentation, onClose }: { id: string; presentation:
 	}, [apiClient]);
 	if (error) return <TaskRouteNotice message={error} onDismiss={onClose} />;
 	if (!ready) return <TaskPageLayout taskId={id} presentation={presentation} onClose={onClose} />;
-	return <AppContent overviewTask />;
+	return <AppContent overviewTask onDependencyCleanup={onDependencyCleanup} />;
 }
 
 function OverviewScreen() {
+	const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
 	const { projects } = useWorkspace()!;
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -98,12 +105,13 @@ function OverviewScreen() {
 				{project && route && (
 					<TaskPageLayer presentation={route.presentation}>
 						<BrowserAccessProvider key={project.id} projectId={project.id}>
-							<OverviewTask id={route.taskId} presentation={route.presentation} onClose={closeSelection} />
+							<OverviewTask id={route.taskId} presentation={route.presentation} onClose={closeSelection} onDependencyCleanup={onDependencyCleanup} />
 						</BrowserAccessProvider>
 					</TaskPageLayer>
 				)}
 			</main>
 			{error && <TaskRouteNotice message={error} onDismiss={dismissNotice} />}
+			{toast}
 		</BrowserFrame>
 	);
 }
