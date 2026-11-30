@@ -1,6 +1,6 @@
 import type { AcceptanceCriterion, Decision, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { stringifyFrontmatter, updateRecordFrontmatter } from "./frontmatter.ts";
+import { stringifyFrontmatter, updateDecisionFrontmatter } from "./frontmatter.ts";
 import { parseDecision } from "./parser.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -163,7 +163,7 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 	for (const [key, field] of Object.entries(metadataFields)) {
 		if (decision[field] !== previous[field]) metadataUpdates[key] = decision[field];
 	}
-	const updatedHeader = updateRecordFrontmatter(header, metadataUpdates);
+	const updatedHeader = updateDecisionFrontmatter(header, metadataUpdates);
 	return updatedHeader + body;
 }
 
