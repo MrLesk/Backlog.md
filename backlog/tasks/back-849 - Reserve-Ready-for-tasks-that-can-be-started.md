@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30T21:15:00Z'
-updated_date: '2026-11-30T21:23:00Z'
+updated_date: '2026-11-30T21:32:00Z'
 labels: []
 dependencies: []
 references:
@@ -33,6 +33,7 @@ modified_files:
   - src/test/web-task-detail-deeplink.test.tsx
   - src/test/web-tasks-page.test.tsx
   - src/core/backlog.ts
+  - src/test/web-app-open-detail-refresh.test.tsx
 ordinal: 442000
 ---
 

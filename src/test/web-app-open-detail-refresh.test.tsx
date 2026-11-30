@@ -739,7 +739,10 @@ describe("open task detail across refreshes", () => {
 			for (const socket of sockets) socket.onmessage?.({ data: "tasks-updated" });
 			await Promise.resolve();
 		});
-		await waitForText(container, "Ready to start");
+		await waitFor("the draft’s dependency to show Completed", () =>
+			container.querySelector('section[aria-label="Depends on (1)"]')?.textContent?.includes("Completed") === true,
+		);
+		expect(container.textContent).not.toContain("Ready to start");
 		expect(container.textContent).not.toContain("Blocked by TASK-1");
 	});
 });
