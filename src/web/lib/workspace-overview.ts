@@ -9,6 +9,7 @@ import { ApiClient } from "./api";
 
 export interface ProjectOverview {
 	branch: string | null;
+	/** As configured; TaskPrefix shows it in capitals. */
 	taskPrefix: string;
 	/** The project's configured format for the dates the Overview shows. */
 	dateFormat: string;
@@ -66,7 +67,7 @@ export async function readWorkspaceProject(
 		openTasks,
 		overview: {
 			branch,
-			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
+			taskPrefix: getPrefixForType(EntityType.Task, config),
 			dateFormat: config.dateFormat,
 			workflow: config.statuses,
 			statusCounts: new Map(statusCounts),

@@ -1,17 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, type To } from "react-router-dom";
-import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { type PageProject, useProject } from "../contexts/ProjectContext";
+import { type PageProject, usePageOwner } from "../contexts/ProjectContext";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
-
-/**
- * What a page belongs to, as its header names it: a project ("loading" while its name loads), the workspace on the
- * workspace's own documents and decisions, or nothing on the Overview.
- */
-function usePageOwner(): PageProject | "loading" | "workspace" | null {
-	const project = useProject();
-	return useBrowserAccess().workspaceRecords ? "workspace" : project;
-}
 
 interface PageHeaderProps {
 	title: string;
@@ -81,8 +71,10 @@ interface BreadcrumbProps {
  *
  * Width rule, to keep when entries change: the breadcrumb takes at least 12rem of the head's row, room for the
  * project's mark, the separators and a task ID, and the head's buttons wrap below it when less is left, so their place
- * never depends on the names in the trail. Inside the breadcrumb the project's name truncates first, down to its mark,
- * then the page's label and a file's name; a record ID never truncates.
+ * never depends on the names in the trail. Inside the breadcrumb the project's name takes only the room the other
+ * entries leave, so it truncates first, down to its mark. Then the page's own entry, a record ID or a file's name, wraps
+ * onto more lines, as a long file path does on a phone. The page's label and a task ID that leads back from a file keep
+ * their full width, so no link becomes too narrow to see.
  */
 export function Breadcrumb({ page, recordId, file }: BreadcrumbProps) {
 	const owner = usePageOwner();
@@ -98,8 +90,8 @@ export function Breadcrumb({ page, recordId, file }: BreadcrumbProps) {
 					)}
 					{page && (
 						<>
-							<li className="min-w-0">
-								<Link to={page.to} className={`block truncate ${CRUMB_LINK}`}>
+							<li className="shrink-0 whitespace-nowrap">
+								<Link to={page.to} className={CRUMB_LINK}>
 									{page.label}
 								</Link>
 							</li>
@@ -119,12 +111,12 @@ export function Breadcrumb({ page, recordId, file }: BreadcrumbProps) {
 								</Link>
 							</li>
 							<CrumbSeparator />
-							<li aria-current="page" className="min-w-0 truncate font-mono text-xs text-ink">
+							<li aria-current="page" className="min-w-0 font-mono text-xs text-ink wrap-anywhere">
 								{file.name}
 							</li>
 						</>
 					) : (
-						<li aria-current="page" className="shrink-0 whitespace-nowrap font-mono text-xs text-ink">
+						<li aria-current="page" className="min-w-0 font-mono text-xs text-ink wrap-anywhere">
 							{recordId}
 						</li>
 					)}
@@ -147,8 +139,9 @@ function OwnerCrumb({ owner }: { owner: PageProject | "workspace" }) {
 		);
 	}
 	return (
-		// Shrinks a hundred times faster than the page's label, so the project's name is the first entry to truncate.
-		<li className="flex min-w-4 shrink-[100]">
+		// Starts from no width and grows into the room left by the other entries, up to its full name, so it is the first
+		// entry to give way; its mark always stays.
+		<li className="flex min-w-4 max-w-max flex-1">
 			<Link
 				to={owner.startPage.to}
 				reloadDocument={owner.startPage.reloadDocument}

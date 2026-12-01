@@ -111,7 +111,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   const isCreatingDraft = taskView.kind === 'create' && taskView.isDraft;
   const [statuses, setStatuses] = useState<string[]>([]);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
-  const [projectName, setProjectName] = useState<string>('');
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
   const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
@@ -263,7 +262,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       }
 
       setStatuses(statusesData);
-      setProjectName(configData.projectName);
       setAvailableLabels(collectAvailableLabels([], configData.labels || []));
       setConfig(configData);
       setMilestoneEntities(milestonesData);
@@ -307,6 +305,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   }, [loadAllData, isInitialized]);
 
   // Update document title when project name changes
+  const projectName = config?.projectName;
   React.useEffect(() => {
     if (!projectName) return;
     const previousTitle = document.title;

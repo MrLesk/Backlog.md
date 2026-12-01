@@ -10,7 +10,7 @@ export interface PageProject {
 	/** Its key in the workspace file, which picks the color of its mark; none without a workspace file. */
 	id?: string;
 	name: string;
-	/** Empty until the project's configuration has loaded. */
+	/** As configured, empty until the project's configuration has loaded. */
 	taskPrefix: string;
 	/** Where the project's name leads: its start page, in this page's router, or from the Overview a page of its own. */
 	startPage: { to: string; reloadDocument: boolean };
@@ -23,21 +23,24 @@ const ConfiguredProjectContext = createContext<ConfiguredProject | null>(null);
 /** The pages of a project (AppContent) share the name and the task prefix of the configuration they loaded. */
 export function ProjectProvider({ config, children }: { config: BacklogConfig | null; children: ReactNode }) {
 	const configured = useMemo<ConfiguredProject>(
-		() =>
-			config
-				? { name: config.projectName, taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase() }
-				: "loading",
+		() => (config ? { name: config.projectName, taskPrefix: getPrefixForType(EntityType.Task, config) } : "loading"),
 		[config],
 	);
 	return <ConfiguredProjectContext.Provider value={configured}>{children}</ConfiguredProjectContext.Provider>;
 }
 
 /**
- * The project the page belongs to, or "loading" while the name of a project without a workspace file is still on its
- * way with the configuration. Null outside a project: in a workspace, the Overview and the workspace's own documents
- * and decisions belong to no project.
+ * What the page belongs to, as its header names it: a project, "loading" while the name of a project without a
+ * workspace file is still on its way with the configuration, the workspace on the workspace's own documents and
+ * decisions, or null on the Overview, which belongs to no project.
  */
-export function useProject(): PageProject | "loading" | null {
+export function usePageOwner(): PageProject | "loading" | "workspace" | null {
+	const project = useProject();
+	return useBrowserAccess().workspaceRecords ? "workspace" : project;
+}
+
+/** The project the page belongs to, or null outside one: in a workspace, the Overview and the workspace's records. */
+function useProject(): PageProject | "loading" | null {
 	const { projectId } = useBrowserAccess();
 	const workspace = useWorkspace();
 	const overviewProject = useOverviewTaskProject();

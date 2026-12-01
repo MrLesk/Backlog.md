@@ -75,18 +75,14 @@ function OverviewScreen() {
 			{/* Focusable like the main of a project page: closing a task returns focus here when the entry that opened it
 			    has gone, as answering the last open question of a Waiting for you entry does. */}
 			<main tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus-ring">
-				<div inert={Boolean(project && route)} className="min-h-0 flex-1 overflow-auto">
-					{workspaceRecords ? (
-						<WorkspaceRecords />
-					) : (
-						<>
-							<PageHeader
-								title="Overview"
-								count={`${projects.length} ${projects.length === 1 ? "project" : "projects"}`}
-							/>
-							<WorkspaceOverview projects={projects} />
-						</>
+				<div inert={Boolean(project && route)} className="flex min-h-0 flex-1 flex-col">
+					{/* The Overview's header stays in place while the Overview scrolls below it. */}
+					{!workspaceRecords && (
+						<PageHeader title="Overview" count={`${projects.length} ${projects.length === 1 ? "project" : "projects"}`} />
 					)}
+					<div className="min-h-0 flex-1 overflow-auto">
+						{workspaceRecords ? <WorkspaceRecords /> : <WorkspaceOverview projects={projects} />}
+					</div>
 				</div>
 				{project && route && (
 					<TaskPageLayer presentation={route.presentation}>
