@@ -1,10 +1,11 @@
 ---
 id: BACK-866
 title: Rebuild the Settings page on the redesigned page patterns
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:04Z'
+updated_date: '2026-12-01T23:49:03Z'
 labels:
   - web
 dependencies:
@@ -42,3 +43,41 @@ The Settings page kept the layout it had before the redesign and only took the n
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Rebuild `src/web/components/Settings.tsx` on the redesigned page patterns. The settings, how they save, their validation and their messages stay as they are; the layout, the controls and the wording change. No shared file changes and no new shared component.
+
+1. Page frame. Every state of the page (loading, load failure, read-only values, the form) renders in one frame inside Settings.tsx: `PageHeader` with the title Settings, then the content on `panel-gutter` in one column at the left, at most about 36rem wide. From md up the header stays in place and only the content scrolls, as on the Tasks and Docs pages, so Save and Cancel in the header stay in reach. Loading and load failure are one line below the header, as on the Docs page, with today's texts ("Loading settings…", "Failed to load configuration").
+
+2. Sections and rows. `SettingsSection` draws a `section-caption` heading and its content. Sections are separated by hairlines (`divide-line-soft`), with no cards, shadows or centering. `SettingRows` is the grid of a section (a label column and a control column, as the Properties of a task) and `SettingRow` is one setting: its label and its control. Groups and order stay: Project (Project name, Date format), Workflow (Auto commit, Remote operations, Default status), Definition of Done defaults (the items), Web UI (Default port, Auto open browser, Hide empty columns), Advanced (Max column width, Zero-padded IDs, Task prefix). Captions and labels use sentence case; captions drop the word Settings, which the page title already says.
+
+3. Controls, each matching an existing one. The form carries `data-framed-fields`, so every field shows its frame, as in the dialog that creates a task.
+   - Project name: text input with `property-field` (26 px), as the fields of that dialog's Properties.
+   - Date format: `PropertySelect` with the format drawn in mono, as the Type and Milestone properties of a task.
+   - Default status: `PropertySelect` with `StatusMark` and the name, as the Status property of a task.
+   - Both selects offer a stored value that is not among their choices as it is, as TaskDetails does for a status, so the drawn value and the select agree.
+   - Auto commit, Remote operations, Auto open browser, Hide empty columns: the shared `checkbox` utility, as the checklists of the task page and the first-run setup; the label toggles it. It replaces the switch, which no other page uses.
+   - Default port, Max column width, Zero-padded IDs: narrow number inputs with `property-field` in mono, as the Due date field of a task, with today's min and max.
+   - Definition of Done items: a `property-field` text input and a quiet Remove per item, and Add item as `SECONDARY_BUTTON`, as the checklist editor of the task page in edit mode. Add item still appends an empty field.
+   - Task prefix: `TaskPrefix` from ProjectMark.tsx, as the page header shows it, instead of a disabled field.
+   - Cancel and Save: `SECONDARY_BUTTON` and `PRIMARY_BUTTON` in the header's toolbar, as the task page in edit mode and the decision editor. "Save Changes" becomes "Save", and "Saving…" while saving, as on the task page.
+
+4. Supporting text stays only where it prevents an error.
+   - Task prefix: "(read-only)" goes, because the value is no longer a field. "Set during initialization. Cannot be changed to avoid breaking existing task IDs." stays: it prevents changing the prefix by hand in config.yml, which breaks existing task IDs. The CLI refuses the change for the same reason.
+   - Zero-padded IDs: "Number of digits for ID padding (0 = disabled, 3 = task-001, 4 = task-0001)" becomes the unit "digits" after the field. The number is the digit count of every new ID and file name, and "3" alone could be read as three zeros. The first-run setup and the CLI also say digits.
+   - Goes, because it restates the label or caption: Auto commit ("Automatically commit changes to Git after task operations"), Default status ("Default status for new tasks"), Definition of Done defaults ("These checklist items are added to new tasks by default."), Auto open browser ("Automatically open browser when starting web UI").
+   - Goes, because it explains without preventing an error: Date format ("Controls how dates are displayed in the web UI and TUI. Dates in markdown files are always stored as yyyy-mm-dd."; a new format never changes a file), Remote operations ("Fetch tasks information from remote branches"), Hide empty columns ("Hide board columns whose status has no tasks. Columns reappear while dragging a task so they remain valid drop targets.").
+   - Goes, because it is no longer true: Max column width ("Maximum width for text columns in CLI output"). No code reads maxColumnWidth today.
+
+5. Behavior kept. Same config state and `validateConfig`: "Project name is required" and "Port must be between 1 and 65535" show under their field with a blocked frame, now tied to the field with aria-invalid and aria-describedby, as the error of the Type property. The save error shows above the sections (role alert, as in the decision editor), the toast is unchanged, and Save and Cancel stay disabled until something changed and while saving. One deviation, for the rule that a web mutation sends no request unless the final state differs: Save and Cancel compare the config as Save sends it (Definition of Done items trimmed, empty ones left out), so adding an empty item or only changing spaces no longer rewrites config.yml with the same values. If utilities cannot draw the blocked frame over a framed field, ask before changing source.css.
+
+6. Read-only browser. `PublishedSettings` shows the same sections and labels with the values as text: no toolbar, fields or buttons, and only the settings a published site carries, as today. An empty value reads None, as in Properties, instead of a dash. Statuses come from `apiClient.fetchStatuses()` in both modes (it reads the snapshot on a published site), for the status mark.
+
+7. Remove what becomes obsolete: `switchTrackClass` and the switch markup, the cards, the `max-w-4xl` centering and `page-shell` on this page, the Title Case labels and the disabled task prefix field.
+
+8. Tests in `src/test/web-settings-save.test.tsx`: the existing test finds the save button by its new name "Save". A new test renders a published snapshot and expects its values and no input, select or button. A regression test expects Save to stay disabled after adding an empty Definition of Done item, shown failing on the current code first.
+
+9. Checks: check:types, check ., the focused test, then the full suite compared with the known failures. Build, serve a scratch project and an exported read-only site, and check light and dark and 390 px. Then the codehygiene review of Settings.tsx.
+<!-- SECTION:PLAN:END -->
