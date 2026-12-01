@@ -43,10 +43,19 @@ const MERMAID_VARIABLES_BY_TOKEN: Record<string, readonly string[]> = {
 	"--color-surface": ["background", "clusterBkg", "edgeLabelBackground", "noteBkgColor"],
 	// Boxes: flowchart nodes, sequence participants, activation bars and the label of a loop or alt frame.
 	"--color-surface-2": ["mainBkg", "actorBkg", "activationBkgColor", "labelBoxBkgColor"],
-	// Hairlines: the outlines of subgraphs, notes and loop or alt frames, and the lifelines.
-	"--color-line": ["clusterBorder", "noteBorderColor", "labelBoxBorderColor", "actorLineColor"],
-	// The outlines of boxes, and the edges and messages with their arrowheads and number circles.
-	"--color-ink-3": ["nodeBorder", "actorBorder", "activationBorderColor", "lineColor", "arrowheadColor", "signalColor"],
+	// Hairlines: the outlines of subgraphs and notes, and the lifelines.
+	"--color-line": ["clusterBorder", "noteBorderColor", "actorLineColor"],
+	// The outlines of boxes and of loop or alt frames, and the edges and messages with their arrowheads and number
+	// circles.
+	"--color-ink-3": [
+		"nodeBorder",
+		"actorBorder",
+		"activationBorderColor",
+		"labelBoxBorderColor",
+		"lineColor",
+		"arrowheadColor",
+		"signalColor",
+	],
 	// Text.
 	"--color-ink": [
 		"textColor",
@@ -78,10 +87,10 @@ export async function ensureMermaid(): Promise<MermaidModule> {
 }
 
 /** Mermaid's theme variables, each in the value its token has in the theme on the page. */
-function themeVariablesFromTokens(tokens: CSSStyleDeclaration): Record<string, string> {
+function themeVariablesFromTokens(rootStyle: CSSStyleDeclaration): Record<string, string> {
 	return Object.fromEntries(
 		Object.entries(MERMAID_VARIABLES_BY_TOKEN).flatMap(([token, variables]) => {
-			const color = tokens.getPropertyValue(token).trim();
+			const color = rootStyle.getPropertyValue(token).trim();
 			return variables.map((variable) => [variable, color]);
 		}),
 	);
@@ -90,7 +99,7 @@ function themeVariablesFromTokens(tokens: CSSStyleDeclaration): Record<string, s
 function initializeMermaid(mermaid: MermaidAPI, theme: "default" | "dark"): void {
 	if (initializedApi === mermaid && initializedTheme === theme) return;
 	// The dark class on <html> switches the tokens, so they are read again whenever the theme changes.
-	const tokens = window.getComputedStyle(document.documentElement);
+	const rootStyle = window.getComputedStyle(document.documentElement);
 	mermaid.initialize({
 		startOnLoad: false,
 		securityLevel: "strict",
@@ -99,10 +108,10 @@ function initializeMermaid(mermaid: MermaidAPI, theme: "default" | "dark"): void
 		// themeVariables on top of a stock theme, as each theme's calculate() does in Mermaid 12.3.0. If diagrams turn
 		// lavender again after a Mermaid upgrade, check that first.
 		theme,
-		themeVariables: themeVariablesFromTokens(tokens),
+		themeVariables: themeVariablesFromTokens(rootStyle),
 		// Set at the top level, which Mermaid copies into the theme: only this setting also reaches the text of
 		// sequence diagrams.
-		fontFamily: tokens.getPropertyValue("--font-sans").trim(),
+		fontFamily: rootStyle.getPropertyValue("--font-sans").trim(),
 		layout: "dagre",
 		look: "classic",
 	});

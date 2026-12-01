@@ -131,6 +131,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    (bg-paper, bg-surface, text-ink-2, border-line, rounded-panel, font-mono) without dark: variants.
    When you change a color, keep every text color at a contrast of 4.5:1 or more on paper, surface,
    surface-2 and hover in both themes, and status or focus marks at 3:1 or more.
+   Write colors as hex, rgb() or hsl(): diagrams take their colors from these tokens (src/web/utils/mermaid.ts), and
+   Mermaid cannot read oklch() or color-mix().
    "static" keeps every token in the built stylesheet even while no utility uses it. Without it, Tailwind drops
    the light value of an unused token, while its dark value below is plain CSS and stays. */
 @theme static {
@@ -151,8 +153,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #FDF1DA;
     --color-blocked: #B3261E;       /* blocked */
     --color-blocked-bg: #FBE6E3;
-    --color-syntax-keyword: #2461E6; /* the file viewer's syntax coloring: Groma's colors, a shade darker */
-    --color-syntax-string: #0E7B54; /* so they keep 4.5:1 on the hover of a line */
+    --color-syntax-keyword: #2461E6; /* syntax coloring of the file viewer and of code in rendered Markdown: */
+    --color-syntax-string: #0E7B54; /* Groma's colors, a shade darker so they keep 4.5:1 on the hover of a line */
     --color-syntax-number: #C0400C;
 
     --radius-panel: 12px;           /* the content panel */
@@ -448,11 +450,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     /* Code blocks in rendered Markdown take the file viewer's syntax colors (TOKEN_CLASS in TaskFileViewer.tsx)
-       instead of the library's: keywords, strings, numbers and comments are colored, and every other kind of token
-       keeps the text color. YAML and TOML field names count as keywords, as the viewer colors YAML fields.
-       !important, as above: the library's token colors are not in a layer. */
+       instead of the library's: keywords, strings, numbers and comments are colored, every other kind of token keeps
+       the text color, and no token is bold. YAML and TOML field names count as keywords, as the viewer colors YAML
+       fields. !important, as above: the library's token rules are not in a layer. */
     .wmde-markdown .token {
         color: inherit !important;
+        font-weight: inherit !important;
     }
 
     .wmde-markdown .token:is(.keyword, .boolean, .rule, .key) {
