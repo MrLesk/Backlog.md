@@ -14,11 +14,14 @@ export function ProjectMark({ id }: { id?: string }) {
 	);
 }
 
-/** A project's task prefix in a small frame, as its Overview card and the header of its list pages show it. */
+/**
+ * A project's task prefix, as configured, in a small frame and in capitals, as its Overview card and the header of its
+ * list pages show it.
+ */
 export function TaskPrefix({ prefix }: { prefix: string }) {
 	return (
 		<span className="rounded-[5px] border border-line px-[5px] py-[3px] font-mono text-[11px] font-medium leading-none text-ink-2">
-			{prefix}
+			{prefix.toUpperCase()}
 		</span>
 	);
 }

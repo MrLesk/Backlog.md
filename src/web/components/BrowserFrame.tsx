@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
-import { BrandMark } from "./SideNavigation";
+import BrandMark from "./BrandMark";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
 

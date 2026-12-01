@@ -10,8 +10,9 @@ interface BranchIndexingIndicatorProps {
 
 /**
  * Shell-level indicator for cross-branch indexing, drawn over the page area (Layout's main): a compact status chip at its
- * bottom left, clear of the task side panel on the right and of the notices at the top of the window, and a hairline
- * sweep bar along its top edge. Neither takes space, so the page does not move when they come and go.
+ * bottom left, away from the notices at the top of the window and, from 640px up, from the task side panel on the right,
+ * and a hairline sweep bar along its top edge. Neither takes space, so the page does not move when they come and go, and
+ * clicks pass through the chip to whatever it covers, such as a full-width side panel on a phone.
  * Appears only after the indexing state persists (no flash on fast completion)
  * and fades out cleanly when indexing finishes.
  */
@@ -49,8 +50,7 @@ export function BranchIndexingIndicator({
 		<>
 			<div
 				role="status"
-				title={detail}
-				className={`absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-chip border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-accent-text shadow-sm transition-all duration-200 ${
+				className={`pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-chip border border-line bg-surface-2 px-2.5 py-1 text-xs font-medium text-accent-text shadow-sm transition-all duration-200 ${
 					active ? "translate-y-0 opacity-100" : "translate-y-0.5 opacity-0"
 				}`}
 			>
