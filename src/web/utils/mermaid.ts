@@ -32,6 +32,35 @@ type MermaidGlobal = typeof globalThis & {
 	__MERMAID_MOCK__?: MermaidModule;
 };
 
+/**
+ * The colors of flowcharts and sequence diagrams: each color token of src/web/styles/source.css, with the Mermaid theme
+ * variables drawn in it. labelTextColor, the word "loop" or "alt" on a sequence frame, keeps Mermaid's value on purpose:
+ * Mermaid's light theme also derives the labels of mindmap, timeline and kanban sections from it, and setting it would
+ * make two of those harder to read.
+ */
+const MERMAID_VARIABLES_BY_TOKEN: Record<string, readonly string[]> = {
+	// The page under a diagram, and what lies flat on it: subgraphs, edge labels and notes.
+	"--color-surface": ["background", "clusterBkg", "edgeLabelBackground", "noteBkgColor"],
+	// Boxes: flowchart nodes, sequence participants, activation bars and the label of a loop or alt frame.
+	"--color-surface-2": ["mainBkg", "actorBkg", "activationBkgColor", "labelBoxBkgColor"],
+	// Hairlines: the outlines of subgraphs, notes and loop or alt frames, and the lifelines.
+	"--color-line": ["clusterBorder", "noteBorderColor", "labelBoxBorderColor", "actorLineColor"],
+	// The outlines of boxes, and the edges and messages with their arrowheads and number circles.
+	"--color-ink-3": ["nodeBorder", "actorBorder", "activationBorderColor", "lineColor", "arrowheadColor", "signalColor"],
+	// Text.
+	"--color-ink": [
+		"textColor",
+		"nodeTextColor",
+		"titleColor",
+		"actorTextColor",
+		"signalTextColor",
+		"loopTextColor",
+		"noteTextColor",
+	],
+	// The number on the circle of an autonumbered message.
+	"--color-on-ink": ["sequenceNumberColor"],
+};
+
 let mermaidModule: MermaidModule | null = null;
 let initializedApi: MermaidAPI | undefined;
 let initializedTheme: "default" | "dark" | undefined;
@@ -48,12 +77,32 @@ export async function ensureMermaid(): Promise<MermaidModule> {
 	return mermaidModule;
 }
 
+/** Mermaid's theme variables, each in the value its token has in the theme on the page. */
+function themeVariablesFromTokens(tokens: CSSStyleDeclaration): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(MERMAID_VARIABLES_BY_TOKEN).flatMap(([token, variables]) => {
+			const color = tokens.getPropertyValue(token).trim();
+			return variables.map((variable) => [variable, color]);
+		}),
+	);
+}
+
 function initializeMermaid(mermaid: MermaidAPI, theme: "default" | "dark"): void {
 	if (initializedApi === mermaid && initializedTheme === theme) return;
+	// The dark class on <html> switches the tokens, so they are read again whenever the theme changes.
+	const tokens = window.getComputedStyle(document.documentElement);
 	mermaid.initialize({
 		startOnLoad: false,
 		securityLevel: "strict",
+		// Mermaid's stock theme for the mode stays underneath, so the diagram kinds the tokens leave out, such as pie
+		// charts, gantt charts and git graphs, keep legible colors of their own. This relies on Mermaid applying
+		// themeVariables on top of a stock theme, as each theme's calculate() does in Mermaid 12.3.0. If diagrams turn
+		// lavender again after a Mermaid upgrade, check that first.
 		theme,
+		themeVariables: themeVariablesFromTokens(tokens),
+		// Set at the top level, which Mermaid copies into the theme: only this setting also reaches the text of
+		// sequence diagrams.
+		fontFamily: tokens.getPropertyValue("--font-sans").trim(),
 		layout: "dagre",
 		look: "classic",
 	});
