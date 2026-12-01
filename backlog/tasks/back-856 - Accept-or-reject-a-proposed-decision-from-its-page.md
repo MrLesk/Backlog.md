@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:49:07Z'
-updated_date: '2026-12-01T22:11:09Z'
+updated_date: '2026-12-01T23:47:15Z'
 labels:
   - web
 dependencies:
@@ -77,4 +77,6 @@ DecisionDetail shares refreshAfterSave (reread plus onRefreshData) between finis
 Tests: web-decision-save.test.tsx gained the status cases (its helper became openDecision). web-record-archive.test.tsx: its fake server now answers /api/decision-statuses like the real server; its catch-all 404 showed as a status list alert on the decision page. Temporary mutations (no focus move, no guard, no unchanged check, disabled instead of aria-disabled, unlisted choice dropped, wrong failure place, controls when not editable, no list refresh) each failed the intended test.
 Browser check on a scratch workspace (headless Chrome, light and dark, 1440 and 375 wide): keyboard Accept, mouse Reject, saving state, refusals at the bar and at the control, narrow wrap without overflow, workspace decision, decision log and Overview update without a reload, archived decision and static export show today's plain status. Going Back to the Overview loaded a fresh page; no stale back/forward cache page was seen.
 Full suite: the failures are unrelated to this change. update-nix.test.cjs needs Node 26.12.1 (this machine has v24.13.0) and fails the same on base 2bf84003. cli-decision-archive and cli-create-preserves-existing-files fail only after offline-mode.test.ts in the same process: it restores DEBUG with process.env.DEBUG = undefined, which Bun stores as the string "undefined", so later CLI runs print debug lines; reproduced the same on base, and both files pass alone. server-project-files and server-hostname timed out under machine load and pass alone.
+
+Review round: the bar is pl-3.5 pr-2.5, so its button group sits 10px from the border at the top, right and bottom, also in the corner where the buttons wrap on a phone. The Status control dims while a save runs: PropertySelect takes saving, which sets aria-disabled on the select and dims the field with the same opacity as disabled, so focus stays. The current status is the configured status matched without regard to letter case; it is the select value and the unchanged check, so a file holding proposed in a project configured with Proposed lists it once and never writes a case-only change. Hover gap: as the control's face the caret badge is 20px tall, like the other property faces, so the 26px frame keeps 2px around it. One pixel of padding inside PropertySelect was the alternative: it kept the 24px badge but made the Status row 28px and set the badge 1px below its label. Task property fields measured 26px before and after. The comment of the shared buttons names task, document and decision pages.
 <!-- SECTION:NOTES:END -->

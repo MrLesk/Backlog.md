@@ -83,9 +83,18 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 		};
 	}, [apiClient, canChangeStatus]);
 
+	// Projects configure their own statuses, and the CLI matches them without regard to letter case. A button saves
+	// only a status the project has, in its configured spelling, and the control lists the stored status once.
+	const accepted = statuses.find((status) => status.toLowerCase() === "accepted");
+	const rejected = statuses.find((status) => status.toLowerCase() === "rejected");
+	const currentStatus = statuses.find((status) => status.toLowerCase() === record.status.toLowerCase()) ?? record.status;
+	// A decision can hold a status the configuration does not list. It stays visible as the current choice.
+	const choiceValues = statuses.includes(currentStatus) ? statuses : [currentStatus, ...statuses];
+	const statusChoices = choiceValues.map((status) => ({ value: status, label: decisionStatusLabel(status) }));
+
 	/** Accept, Reject and the Status control all save here, with the update the decision editor sends for a status. */
 	async function saveStatus(status: string, place: StatusPlace) {
-		if (!onStatusSaved || status === record.status || saveInFlight.current) return;
+		if (!onStatusSaved || status === currentStatus || saveInFlight.current) return;
 		saveInFlight.current = true;
 		setSaving(true);
 		setSaveFailure(null);
@@ -102,12 +111,6 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 		}
 	}
 
-	// Projects configure their own statuses: a button saves only a status the project has, in its configured spelling.
-	const accepted = statuses.find((status) => status.toLowerCase() === "accepted");
-	const rejected = statuses.find((status) => status.toLowerCase() === "rejected");
-	// A decision can hold a status the configuration does not list. It stays visible as the current choice.
-	const choiceValues = statuses.includes(record.status) ? statuses : [record.status, ...statuses];
-	const statusChoices = choiceValues.map((status) => ({ value: status, label: decisionStatusLabel(status) }));
 	const barFailure = saveFailure?.place === "bar" ? saveFailure.message : "";
 	const propertyFailure = saveFailure?.place === "property" ? saveFailure.message : "";
 	return (
@@ -127,9 +130,10 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 								<PropertySelect
 									ref={statusControl}
 									label="Decision status"
-									value={record.status}
+									value={currentStatus}
 									choices={statusChoices}
 									onChange={(status) => void saveStatus(status, "property")}
+									saving={saving}
 									describedBy={propertyFailure ? propertyFailureId : undefined}
 									invalid={Boolean(propertyFailure)}
 								>
@@ -192,7 +196,7 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 			{notice}
 			{record.status.toLowerCase() === "proposed" && (
 				<>
-					<div className="flex min-h-12 flex-wrap items-center gap-2.5 rounded-[10px] border border-you/30 bg-you-bg px-3.5 py-2.5 text-sm font-medium text-you">
+					<div className="flex min-h-12 flex-wrap items-center gap-2.5 rounded-[10px] border border-you/30 bg-you-bg py-2.5 pr-2.5 pl-3.5 text-sm font-medium text-you">
 						<DecisionStatusMark status={record.status} /> Proposed, not decided yet
 						{(accepted || rejected) && (
 							<div className="ml-auto flex gap-1.5">

@@ -7,6 +7,8 @@ interface PropertySelectProps {
 	choices: Array<{ value: string; label: string }>;
 	onChange: (value: string) => void;
 	disabled?: boolean;
+	/** While the chosen value is being saved: the field dims as when disabled, but the select keeps keyboard focus. */
+	saving?: boolean;
 	describedBy?: string;
 	invalid?: boolean;
 	/** The select itself, for a page that moves keyboard focus to it. */
@@ -26,19 +28,21 @@ export default function PropertySelect({
 	choices,
 	onChange,
 	disabled,
+	saving,
 	describedBy,
 	invalid,
 	ref,
 	children,
 }: PropertySelectProps) {
 	return (
-		<span className="relative inline-flex property-field min-w-0 items-center gap-[7px] hover:bg-hover has-[select:disabled]:opacity-60">
+		<span className="relative inline-flex property-field min-w-0 items-center gap-[7px] hover:bg-hover has-[select:disabled]:opacity-60 has-[select[aria-disabled=true]]:opacity-60">
 			<span aria-hidden="true" className="flex min-w-0 items-center gap-[7px]">
 				{children}
 			</span>
 			<select
 				ref={ref}
 				aria-label={label}
+				aria-disabled={saving || undefined}
 				aria-describedby={describedBy}
 				aria-invalid={invalid || undefined}
 				value={value}

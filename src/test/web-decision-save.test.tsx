@@ -205,8 +205,9 @@ it.each([
 	const { container, writes, onRefreshData } = await openDecision(decisionPath, { stored: proposed, statuses: standardStatuses, writesWait });
 	button(name).focus();
 	await act(async () => button(name).click());
-	// While the save runs, both buttons are marked unavailable but stay focusable, and another activation is ignored.
-	for (const pending of [button("Accept"), button("Reject")]) {
+	// While the save runs, both buttons and the Status control are marked unavailable but stay focusable, and another
+	// activation is ignored.
+	for (const pending of [button("Accept"), button("Reject"), statusControl()]) {
 		expect(pending.getAttribute("aria-disabled")).toBe("true");
 		expect(pending.disabled).toBe(false);
 	}
@@ -239,6 +240,17 @@ it("offers Accept and Reject only for statuses the project configures", async ()
 	await openDecision(decisionPath, { stored: proposed, statuses: ["proposed", "accepted", "reviewing"] });
 	expect(buttonNames()).toContain("Accept");
 	expect(buttonNames()).not.toContain("Reject");
+});
+
+it("matches the stored status to the configured statuses without regard to letter case", async () => {
+	const { writes } = await openDecision(decisionPath, { stored: proposed, statuses: ["Proposed", "Accepted", "Rejected"] });
+	expect(buttonNames()).toEqual(expect.arrayContaining(["Accept", "Reject"]));
+	expect(Array.from(statusControl().options, option => option.value)).toEqual(["Proposed", "Accepted", "Rejected"]);
+	expect(statusControl().value).toBe("Proposed");
+	await act(async () => choose(statusControl(), "Proposed"));
+	expect(writes).toHaveLength(0);
+	await act(async () => button("Accept").click());
+	expect(bodies(writes)).toEqual([{ status: "Accepted" }]);
 });
 
 it("keeps a stored status the configuration does not list as the current choice", async () => {
