@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:45Z'
-updated_date: '2026-12-01T22:50:25Z'
+updated_date: '2026-12-01T23:58:16Z'
 labels:
   - web
 dependencies:
@@ -22,6 +22,8 @@ modified_files:
   - src/web/components/DecisionLog.tsx
   - src/web/components/WorkspaceOverview.tsx
   - src/web/components/TaskCard.tsx
+  - src/web/components/TaskLastChange.tsx
+  - src/web/components/TaskList.tsx
 type: enhancement
 ordinal: 454000
 ---
