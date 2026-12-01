@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { APP_PAGES } from '../lib/app-pages';
 import type { TaskStatistics } from '../../core/statistics';
 import type { Task } from '../../types';
 import { isTerminalStatus } from '../../utils/terminal-status';
 import { formatPriorityLabel } from '../../utils/priority-config';
 import LoadingSpinner from './LoadingSpinner';
+import { PageHeader } from './PageHeader';
 import StoredDate from './StoredDate';
 import TaskLink from './TaskLink';
 
@@ -17,7 +19,6 @@ interface StatisticsProps {
 	statuses: string[];
 	tasks?: Task[];
 	isLoading?: boolean;
-	projectName?: string;
 	dateFormat?: string;
 }
 
@@ -106,7 +107,6 @@ const Statistics: React.FC<StatisticsProps> = ({
 	statuses,
 	tasks: _tasks,
 	isLoading: externalLoading,
-	projectName,
 	dateFormat,
 }) => {
 	const { apiClient } = useBrowserAccess();
@@ -241,17 +241,9 @@ const Statistics: React.FC<StatisticsProps> = ({
 	].filter(({ count }) => count > 0);
 
 	return (
+		<>
+		<PageHeader title={APP_PAGES.statistics.label} />
 		<div className="max-w-7xl mx-auto p-6 space-y-8">
-			{/* Header */}
-			<div className="text-center">
-				<h1 className="text-3xl font-bold text-ink mb-2">
-					{projectName ? `${projectName} Statistics` : 'Project Statistics'}
-				</h1>
-				<p className="text-ink-2">
-					Overview of your project's task metrics and activity
-				</p>
-			</div>
-
 			{/* Key Metrics Cards */}
 			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
 				{/* Total Tasks */}
@@ -515,6 +507,7 @@ const Statistics: React.FC<StatisticsProps> = ({
 			</div>
 
 		</div>
+		</>
 	);
 };
 

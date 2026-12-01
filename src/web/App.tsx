@@ -22,6 +22,7 @@ import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAcces
 import { browserSnapshot } from './lib/browser-snapshot';
 import TaskRouteNotice from './components/TaskRouteNotice';
 import { ThemeProvider } from './contexts/ThemeContext';
+import { ProjectProvider } from './contexts/ProjectContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
 import { AddressBarLocationProvider } from './contexts/AddressBarLocationContext';
 import {
@@ -690,7 +691,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       <Route path="board/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
-      <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} projectName={projectName} dateFormat={config?.dateFormat} />} />
+      <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
     </>
   );
 
@@ -775,13 +776,13 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     : undefined;
 
   return (
+    <ProjectProvider config={config}>
       <TaskIdIndexProvider tasks={tasks}>
         {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
             element={
               <Layout
-                projectName={projectName}
                 pagePath={pageLocation.pathname}
                 tasks={tasks}
                 milestoneCount={milestoneEntities.length}
@@ -843,6 +844,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
         />
       )}
       </TaskIdIndexProvider>
+    </ProjectProvider>
   );
 }
 

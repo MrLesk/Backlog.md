@@ -254,6 +254,11 @@ describe("tasks opened from the workspace Overview", () => {
 		const openSecond = "POST /projects/Second/api/open";
 		expect(writes).toEqual([openSecond]);
 		expect(document.title).toBe("Second - Task Management");
+		// Over the Overview the breadcrumb leads from the task's project, whose name opens the project's own pages.
+		const breadcrumb = task()?.querySelector("nav[aria-label='Breadcrumb']");
+		expect(Array.from(breadcrumb?.querySelectorAll("li:not([aria-hidden])") ?? [], (entry) => entry.textContent))
+			.toEqual(["Second", "TASK-1"]);
+		expect(breadcrumb?.querySelector("a")?.getAttribute("href")).toBe("/projects/Second");
 		const shared = new URL(window.location.href);
 		expect(shared.pathname).toBe("/");
 		expect(shared.searchParams.get("project")).toBe("Second");
@@ -272,7 +277,7 @@ describe("tasks opened from the workspace Overview", () => {
 		expect(window.location.pathname).toBe(fullPagePath);
 		expect(titleField()?.value).toBe("Updated in Second");
 		await click(action(view, "Save"));
-		await waitFor("Second's saved task", () => !!task()?.querySelector("h2") && !titleField());
+		await waitFor("Second's saved task", () => !!task()?.querySelector("h1") && !titleField());
 		await click(task()!.querySelector<HTMLButtonElement>('[aria-label="Close task"]')!);
 		await waitFor("Close returning to the Overview", () => !task() && !!overviewLink());
 		expect(window.location.pathname + window.location.search).toBe("/");
