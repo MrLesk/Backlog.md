@@ -1,10 +1,11 @@
 ---
 id: BACK-865
 title: Rebuild the Statistics page on the redesigned page patterns
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:00Z'
+updated_date: '2026-12-01T23:48:27Z'
 labels:
   - web
 dependencies:
@@ -14,6 +15,7 @@ references:
   - src/web/components/StatusMark.tsx
   - src/web/components/PriorityBars.tsx
   - src/web/components/TaskList.tsx
+  - src/web/App.tsx
 type: enhancement
 ordinal: 458000
 ---
@@ -43,3 +45,56 @@ The Statistics page kept the layout it had before the redesign and only took the
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Phase 1 plan, waiting for review before any product code.
+
+**Approach.** Rebuild `src/web/components/Statistics.tsx` in place from the pieces the redesigned pages already share. No new shared component, no change to shared components or CSS. Every number keeps its source: `getTaskStatistics` (`src/core/statistics.ts`), served by `/api/statistics`, or run in the browser for a static export. The page keeps computing what it computes today, with the same formulas: Remaining (`totalTasks - completedTasks`), each status and priority share (`Math.round(count / totalTasks * 100)`), which breakdown rows it lists (count above 0; the priorities, then No priority), and the stale and blocked lists cut to their first 3 rows with "N more".
+
+**Structure after the change** (all in Statistics.tsx, small components defined at module level)
+1. `Statistics`: `PageHeader` titled Statistics in every state (today it shows only once data is there). Below it: while loading, `LoadingSpinner` with the cycling message (same messages and timer; their three dots become an ellipsis, as on the other pages); on error one line, Failed to load statistics; without data, No statistics available; otherwise the content in a `@container`.
+2. Totals: a wrapping row of `Figure`s, a mono number over its label: Total tasks, Completed, Remaining, Completion, Drafts. Under them the completion bar (`completionPercentage`), 6px high, ink on surface-2, hidden from screen readers because the figures carry the numbers. No cards, no icons.
+3. Two pairs of sections, side by side from a 56rem page width (`@4xl`), stacked below it, the right one behind a line-soft divider: Status distribution | Priority distribution, then Recently created | Recently updated. Section titles are h2 in the `section-caption` style.
+4. Breakdown rows (`ShareRow`): mark, name, count (mono), share (mono, ink-3), a small share bar; hairline rows (`border-line-soft`) on `panel-gutter`, as the Tasks list. Status rows: `StatusMark` (decorative, the name is printed), in workflow order: the configured statuses, then any status a task has that the configuration does not list, the order `sectionTasks` gives the Tasks list. Today the order is the key order of the JSON object, which puts number-like status names first. Priority rows: `PriorityBars` with the configured priorities and the configured spelling of each label, in the order of the response (configured, highest first, as today), then No priority. Share bars are ink, not teal: teal means work in motion, and these bars show the share of every status. A breakdown without rows (a project without tasks) says No tasks instead of leaving an empty section.
+5. Task rows (`TaskRows`, `TaskRow`), in the look of a top-level Tasks list row (`TaskList.tsx`): `PriorityBars`, the ID in mono at the width of the list's longest ID, `StatusMark`, the title as a `TaskLink` (name from `taskLinkLabel`, full title as tooltip, cut with an ellipsis) followed by `OpenQuestionsMark`, and the compact `StoredDate` at the right with a screen-reader word (Created or Updated). A plain click elsewhere on the row opens the task with `useOpenTask`, guarded by `isTaskOpeningClick`; hover `bg-hover`. Module level, so a render keeps the link elements and focus returns to the link when the task closes. Recently created shows the created date, Recently updated the updated date (or the created one), as today. An empty list says None in the last 7 days.
+6. Project health (h2): `Figure`s Average age (Nd), Stale (amber when above 0), Blocked (red when above 0). Below, as today only when there are any: Stale tasks (>30 days) (amber caption) | Blocked tasks (red caption), each with its first 3 `TaskRow`s and "N more". Stale rows show the updated date, blocked rows the created date, as today.
+
+**Information and actions today, and where they go**
+- Tiles Total Tasks, Completed, Completion, Drafts: figures with the same numbers.
+- Overall progress bar: the completion bar under the figures. Its "N completed": the Completed figure, shown once. "N remaining": the Remaining figure.
+- Status distribution (icon, pill, count, %, bar): status rows (mark, name, count, %, bar).
+- Priority distribution (star icon, pill, count, %, bar, No Priority row): priority rows (priority bars, label, count, %, bar, No priority row).
+- Recently created and Recently updated (a card per task: icon, title, ID, full date): task rows with the compact date; the full date stays on hover.
+- "No recently created tasks" and "No recently updated tasks": None in the last 7 days (no longer repeats the heading).
+- Project health "Avg age", "N stale", "N blocked": the Average age, Stale and Blocked figures. "All good!": shown by Stale 0 and Blocked 0.
+- Stale and blocked lists with "+N more ... tasks": the same lists with "N more".
+- Opening a task (the whole card was a TaskLink): the title link and the row click.
+- Removed copy: the helper texts under the stale and blocked headings (they restate the headings), "This might take a while...", the line "Error loading statistics" that restated "Failed to load statistics", and the heading "Overall progress" (the bar sits with its figures).
+
+**Files**
+- `src/web/components/Statistics.tsx`: rebuilt as above.
+- `src/web/App.tsx` (shared): the Statistics route passes `priorities={config?.priorities}`, which the priority bars and labels need for custom priorities, and drops the `tasks` prop the page never read.
+- `src/test/web-statistics-task-links.test.tsx`: the existing test stays as it is (its link selector still holds). Added: a plain click elsewhere on a recent row opens the task; status rows follow the workflow when the response lists them in another order.
+
+**Interactions**
+- Title link: extends the Tasks list row title (`TaskLink`): a plain click opens the task over the page, Ctrl/Cmd-click and middle-click open a new tab.
+- Row click: extends the Tasks list row click (`isTaskOpeningClick` with `useOpenTask`, the function App gives the Tasks list as `onOpenTask`). Difference from today: the whole card was the link, so a Ctrl-click anywhere opened a tab; now the title does, as on the Tasks list.
+- The page changes no data, so it sends no mutation.
+
+**Overview pattern for the totals: not followed.** The Overview line ("3 in progress · 57 to do · 138 done" with the segmented bar) summarizes each project in its card header. Here the status breakdown right below lists every status with its mark, count and share, so that line would print the same numbers twice; the totals are numbers the line does not have (total, completed, remaining, completion, drafts) and are the page's headline, so they read as figures rather than a 12px caption; and the segmented bar would mean taking the Overview's bar out of `WorkspaceOverview.tsx` into a shared component for a drawing the breakdown already gives. The completion bar takes the Overview bar's height and corners only.
+
+**Acceptance criteria and evidence**
+1. `PageHeader` in every state, on `panel-gutter`, no subtitle: rendered check.
+2. `Figure`: mono numbers, no icons: rendered check.
+3. `StatusMark` rows in workflow order (new test) and `PriorityBars` rows: rendered check.
+4. `TaskRow`: existing link test, new row-click test, compact date: rendered check.
+5. Same sources and formulas; the built app before and after on one scratch project (archived done work, stale and blocked tasks, custom priorities, a draft), every number compared.
+6. Sentence case captions: Status distribution, Priority distribution, Recently created, Recently updated, Project health, Stale tasks (>30 days), Blocked tasks; no text restates a heading.
+7. 390 px: figures wrap, names and titles cut with an ellipsis, pairs stack; checked at 390 px.
+8. Shared tokens only (ink, ink-2, ink-3, line-soft, surface-2, hover, you, blocked; the marks bring accent-strong); checked in light and dark.
+9. Existing Statistics tests pass unchanged.
+
+**Checks**: `bun run check:types`, `bun run check .`, the focused test, the full `bun run test` compared with the known failures, then the built app in light, dark and at 390 px.
+<!-- SECTION:PLAN:END -->
