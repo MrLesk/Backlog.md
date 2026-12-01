@@ -50,15 +50,14 @@ const renderCard = (task: Task, dateFormat?: string): Element => {
 };
 
 /**
- * The dates the card shows, in order, each with the full value its hover reveals.
- * They lead the footer, which is the last row of the card.
+ * The text of the footer, the last row of the card, with the full value its hover reveals. These tasks have no due
+ * date, branch or assignee, so the footer holds only the date of the task's last change. Its label "Updated" is read
+ * by screen readers only, as in a row of the Tasks list.
  */
-const getCardDates = (card: Element): { text: string; hover: string | null }[] =>
-	Array.from(card.lastElementChild?.firstElementChild?.children ?? [], (date) => ({
-		text: date.textContent ?? "",
-		// The created date carries its own hover; the updated date's hover sits on the value after its label.
-		hover: (date.querySelector("[title]") ?? date).getAttribute("title"),
-	}));
+const getCardFooter = (card: Element): { text: string; hover: string | null } => {
+	const footer = card.lastElementChild;
+	return { text: footer?.textContent ?? "", hover: footer?.querySelector("[title]")?.getAttribute("title") ?? null };
+};
 
 describe("web board card dates", () => {
 	// The card renders stored timestamps in the viewer's timezone, so pin one.
@@ -68,10 +67,10 @@ describe("web board card dates", () => {
 		const createdDate = toStoredDate(localMoment(0, 0, 0));
 		const updatedDate = toStoredDate(localMoment(0, 0, 1));
 
-		expect(getCardDates(renderCard(createTask({ createdDate, updatedDate })))).toEqual([
-			{ text: "today", hover: `${createdDate} (UTC)` },
-			{ text: "Updated: today", hover: `${updatedDate} (UTC)` },
-		]);
+		expect(getCardFooter(renderCard(createTask({ createdDate, updatedDate })))).toEqual({
+			text: "Updated today",
+			hover: `${updatedDate} (UTC)`,
+		});
 	});
 
 	it("reads dates from late last night as yesterday, by local calendar day", () => {
@@ -79,20 +78,20 @@ describe("web board card dates", () => {
 		const createdDate = toStoredDate(localMoment(1, 23, 58));
 		const updatedDate = toStoredDate(localMoment(1, 23, 59));
 
-		expect(getCardDates(renderCard(createTask({ createdDate, updatedDate })))).toEqual([
-			{ text: "yesterday", hover: `${createdDate} (UTC)` },
-			{ text: "Updated: yesterday", hover: `${updatedDate} (UTC)` },
-		]);
+		expect(getCardFooter(renderCard(createTask({ createdDate, updatedDate })))).toEqual({
+			text: "Updated yesterday",
+			hover: `${updatedDate} (UTC)`,
+		});
 	});
 
 	it("counts dates from the past week in local calendar days", () => {
 		const createdDate = toStoredDate(localMoment(3, 23, 58));
 		const updatedDate = toStoredDate(localMoment(2, 23, 59));
 
-		expect(getCardDates(renderCard(createTask({ createdDate, updatedDate })))).toEqual([
-			{ text: "3d ago", hover: `${createdDate} (UTC)` },
-			{ text: "Updated: 2d ago", hover: `${updatedDate} (UTC)` },
-		]);
+		expect(getCardFooter(renderCard(createTask({ createdDate, updatedDate })))).toEqual({
+			text: "Updated 2d ago",
+			hover: `${updatedDate} (UTC)`,
+		});
 	});
 
 	it("shows dates older than a week as the local day in the configured date format", () => {
@@ -102,20 +101,18 @@ describe("web board card dates", () => {
 		const updated = localMoment(8, 8, 0);
 		const task = createTask({ createdDate: toStoredDate(created), updatedDate: toStoredDate(updated) });
 
-		expect(getCardDates(renderCard(task, "dd/mm/yyyy"))).toEqual([
-			{ text: toDayMonthYear(created, TIME_ZONE), hover: `${toDayMonthYear(created, "UTC")} 23:00 (UTC)` },
-			{
-				text: `Updated: ${toDayMonthYear(updated, TIME_ZONE)}`,
-				hover: `${toDayMonthYear(updated, "UTC")} 23:00 (UTC)`,
-			},
-		]);
+		expect(getCardFooter(renderCard(task, "dd/mm/yyyy"))).toEqual({
+			text: `Updated ${toDayMonthYear(updated, TIME_ZONE)}`,
+			hover: `${toDayMonthYear(updated, "UTC")} 23:00 (UTC)`,
+		});
 	});
 
-	it("shows only the created date for a task without an updated date", () => {
+	it("shows the created date for a task without an updated date", () => {
 		const createdDate = toStoredDate(localMoment(3, 23, 58));
-		const card = renderCard(createTask({ createdDate }));
 
-		expect(getCardDates(card)).toEqual([{ text: "3d ago", hover: `${createdDate} (UTC)` }]);
-		expect(card.textContent).not.toContain("Updated");
+		expect(getCardFooter(renderCard(createTask({ createdDate })))).toEqual({
+			text: "Updated 3d ago",
+			hover: `${createdDate} (UTC)`,
+		});
 	});
 });

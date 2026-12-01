@@ -260,12 +260,10 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
           {/* Footer with dates, branch and assignee */}
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-soft pt-1.5 text-[11px] text-ink-3">
-            {/* Grouped so the updated date sits beside the created date on every card, whatever else the footer shows.
-                The group uses the same gaps as the footer row (gap-x-2 gap-y-1), so change the two together.
-                A new labelled date in the compact style belongs inside this group. */}
-            <span className="flex flex-wrap gap-x-2 gap-y-1">
-              <StoredDate value={task.createdDate} dateFormat={dateFormat} compact />
-              {task.updatedDate && <span>Updated: <StoredDate value={task.updatedDate} dateFormat={dateFormat} compact /></span>}
+            {/* The task's last change, the same date as the last column of a Tasks list row. */}
+            <span>
+              <span className="sr-only">Updated </span>
+              <StoredDate value={task.updatedDate || task.createdDate} dateFormat={dateFormat} compact />
             </span>
             {task.dueDate && <span>Due: <StoredDate value={task.dueDate} dateFormat={dateFormat} /></span>}
             {task.branch && <TaskBranch branch={task.branch} />}

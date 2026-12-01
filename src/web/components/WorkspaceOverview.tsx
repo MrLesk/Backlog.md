@@ -175,6 +175,7 @@ function WaitingCells({
 	title,
 	more,
 	project,
+	dateLabel,
 	date,
 	action,
 }: {
@@ -184,7 +185,10 @@ function WaitingCells({
 	/** How many more records of the same kind the row stands for, if any. */
 	more?: number;
 	project: WorkspaceProjectView;
-	date: ReactNode;
+	/** The word before the date that says what it marks, such as "asked". */
+	dateLabel: string;
+	/** A stored date, shown in the compact form of a list and in the project's date format. */
+	date: string;
 	action: string;
 }) {
 	return (
@@ -206,7 +210,9 @@ function WaitingCells({
 				<ProjectMark id={project.id} />
 				<span className="truncate">{project.name ?? project.id}</span>
 			</span>
-			<span className="overview-date font-mono text-xs text-ink-3">{date}</span>
+			<span className="overview-date font-mono text-xs text-ink-3">
+				{dateLabel} <StoredDate value={date} dateFormat={project.overview?.dateFormat} compact />
+			</span>
 			<span className="overview-action justify-self-end rounded-control border border-line px-2 py-1 text-xs font-medium">
 				{action}
 			</span>
@@ -241,11 +247,8 @@ function waitingRows(project: WorkspaceProjectView) {
 				title={question.body}
 				more={more}
 				project={project}
-				date={
-					<>
-						asked <StoredDate value={question.createdDate} dateFormat={overview.dateFormat} compact />
-					</>
-				}
+				dateLabel="asked"
+				date={question.createdDate}
 				action="Answer"
 			/>
 		</TaskLink>
@@ -259,7 +262,8 @@ function waitingRows(project: WorkspaceProjectView) {
 					id={decision.id}
 					title={decision.title}
 					project={project}
-					date={"proposed " + decision.date.slice(0, 10)}
+					dateLabel="proposed"
+					date={decision.date}
 					action="Review"
 				/>
 			</a>,
@@ -282,7 +286,8 @@ function waitingRows(project: WorkspaceProjectView) {
 					title={oldest.title}
 					more={count - 1}
 					project={project}
-					date={"oldest " + oldest.createdDate.slice(0, 10)}
+					dateLabel="oldest"
+					date={oldest.createdDate}
 					action="Open"
 				/>
 			</a>,
