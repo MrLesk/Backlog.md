@@ -1364,6 +1364,8 @@ describe("task detail routes", () => {
 			opener.focus();
 			await click(opener, [expectFetch("opened task", "/api/task/BACK-101")]);
 			expect(document.activeElement?.id).toBe("q1");
+			// The open task shows the open-questions mark beside its title, in the wording of the rows and cards.
+			expect(taskPageOf(container)?.querySelector("h2 + button")?.textContent).toBe("1 open question");
 			searchResults[0] = { type: "task", task: { ...task, questions: [{ ...question, answer: { body: "Today", createdDate: "2026-03-02" } }] }, score: 1 };
 			await runOperation("refreshed feedback", [expectFetch("search", "/api/search")], () => getAppDataWebSocket().deliver("tasks-updated"));
 			expect(opener.isConnected).toBe(false);

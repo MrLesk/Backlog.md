@@ -296,6 +296,7 @@ export default function TasksPage({
 									finalGroupOpenByDefault={filters.statuses.some((status) => isTerminalStatus(status, statuses))}
 									isLoading={isLoading}
 									dateFormat={dateFormat}
+									showNewestOpenQuestion={filters.needsFeedback}
 									onOpenTask={onOpenTask}
 									onCleanup={openCleanup}
 								/>

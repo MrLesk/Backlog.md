@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { WorkspaceProjectData } from "../core/workspace.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
+import type { TaskUpdateInput } from "../types/index.ts";
 import { createTestDirOutsideRepository, safeCleanup, withTimeout } from "./test-utils.ts";
 
 let root: string;
@@ -181,6 +182,31 @@ it("keeps the nested checkout's records private to its key after a live data dir
 	await server.start(0, false);
 	const restarted: WorkspaceProjectData = await (await request("lib", "overview?records=true")).json();
 	expect(restarted.tasks.map(({ title, status }) => [title, status])).toEqual([["Library", "To Do"]]);
+});
+
+it("carries a task's questions to the Overview and tells it when the last one is answered", async () => {
+	const taskFile = join(appBacklog, "tasks", "task-1 - Plan.md");
+	await mkdir(dirname(taskFile), { recursive: true });
+	await writeFile(taskFile, "---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---\n");
+	const app = subscribe("app");
+	await app.loaded;
+	const api = `http://127.0.0.1:${server.getPort()}/projects/app/api`;
+	// Asks or answers through the project's own task route, then reads the questions the Overview receives.
+	async function update(change: Pick<TaskUpdateInput, "askQuestion" | "answerQuestion">) {
+		const changed = app.next("tasks-updated");
+		const response = await fetch(`${api}/tasks/TASK-1`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(change),
+		});
+		expect(response.status).toBe(200);
+		await changed;
+		const overview: WorkspaceProjectData = await (await fetch(`${api}/overview?records=true`)).json();
+		return overview.tasks[0]?.questions?.map((question) => [question.body, question.answer?.body]);
+	}
+
+	expect(await update({ askQuestion: { body: "Which storage?" } })).toEqual([["Which storage?", undefined]]);
+	expect(await update({ answerQuestion: { index: 1, body: "Markdown." } })).toEqual([["Which storage?", "Markdown."]]);
 });
 
 it.each([

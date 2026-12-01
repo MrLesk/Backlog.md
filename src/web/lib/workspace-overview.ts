@@ -1,7 +1,8 @@
 import type { WorkspaceOverviewTask } from "../../core/workspace";
 import type { WorkspaceProject } from "../../file-system/workspace";
-import { type Decision, EntityType, type Task } from "../../types";
+import { type Decision, EntityType, type Task, type TaskQuestion } from "../../types";
 import { getPrefixForType } from "../../utils/prefix-config";
+import { unansweredQuestions } from "../../utils/task-questions";
 import { sortTasks } from "../../utils/task-sorting";
 import { createStatusResolver } from "../../utils/terminal-status";
 import { ApiClient } from "./api";
@@ -9,10 +10,17 @@ import { ApiClient } from "./api";
 export interface ProjectOverview {
 	branch: string | null;
 	taskPrefix: string;
+	/** The project's configured format for the dates the Overview shows. */
+	dateFormat: string;
 	workflow: string[];
 	statusCounts: Map<string, number>;
 	inProgress: WorkspaceOverviewTask[];
 	upNext: WorkspaceOverviewTask[];
+	/**
+	 * The tasks waiting for an answer, in task-list order, each with its newest open question (the one the task lists
+	 * first) and how many more are open.
+	 */
+	questions: Array<{ task: WorkspaceOverviewTask; newest: TaskQuestion; more: number }>;
 	proposed: Decision[];
 	drafts: { count: number; oldest: Task } | null;
 }
@@ -62,10 +70,15 @@ export async function readWorkspaceProject(
 		overview: {
 			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config).toUpperCase(),
+			dateFormat: config.dateFormat,
 			workflow: config.statuses,
 			statusCounts: new Map(statusCounts),
 			inProgress: ordered.filter((task) => intermediate.includes(resolveStatus(task.status))),
 			upNext: ordered.filter((task) => task.isReady).slice(0, 3),
+			questions: ordered.flatMap((task) => {
+				const [newest, ...older] = unansweredQuestions(task);
+				return newest ? [{ task, newest, more: older.length }] : [];
+			}),
 			proposed: decisions.filter(
 				(decision) => !decision.archived && decision.status.trim().toLowerCase() === "proposed",
 			),

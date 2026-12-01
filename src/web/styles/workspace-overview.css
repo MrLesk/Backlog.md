@@ -35,6 +35,24 @@
 	border-top: 1px solid var(--color-line-soft);
 }
 
+/* A row's title is cut with an ellipsis on one line, and the count of further records after it stays in view. */
+.overview-title {
+	display: flex;
+	gap: 6px;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.overview-title-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.overview-more {
+	flex-shrink: 0;
+}
+
 .overview-decision {
 	box-sizing: border-box;
 	width: 10px;
@@ -116,7 +134,8 @@
 		padding-block: 7px;
 	}
 	.overview-id { grid-area: id; }
-	.overview-title { grid-area: title; white-space: normal; }
+	/* A narrow card wraps the title and its count as one text. */
+	.overview-title { grid-area: title; display: block; white-space: normal; }
 	.overview-attribution { grid-area: project; }
 	.overview-action { grid-area: action; }
 	.overview-task { grid-template-columns: 14px auto minmax(0,1fr) auto; }

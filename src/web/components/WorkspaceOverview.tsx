@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
 import { APP_PAGES } from "../lib/app-pages";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS } from "../lib/task-view";
@@ -5,8 +6,10 @@ import { projectPageBase } from "../lib/workspace";
 import type { ProjectOverview, WorkspaceProjectView } from "../lib/workspace-overview";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
+import { OpenQuestionIcon } from "./OpenQuestionsMark";
 import TaskLink from "./TaskLink";
 import StatusMark from "./StatusMark";
+import StoredDate from "./StoredDate";
 import { ProjectMark } from "./WorkspaceNavigation";
 
 function TaskColumn({
@@ -162,28 +165,127 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 	);
 }
 
+/**
+ * The cells of a row under Waiting for you, the same for every kind of record; the link around them decides what the
+ * row opens. On a wide card a long title is cut, and the count of further records after it stays in view.
+ */
+function WaitingCells({
+	mark,
+	id,
+	title,
+	more,
+	project,
+	date,
+	action,
+}: {
+	mark: ReactNode;
+	id: string;
+	title: string;
+	/** How many more records of the same kind the row stands for. */
+	more: number;
+	project: WorkspaceProjectView;
+	date: ReactNode;
+	action: string;
+}) {
+	return (
+		<>
+			{mark}
+			<span className="overview-id truncate font-mono text-xs font-medium text-ink-3">{id}</span>
+			<span className="overview-title font-medium" title={title}>
+				<span className="overview-title-text">{title}</span>
+				{more > 0 && (
+					<>
+						{" "}
+						<span className="overview-more font-normal text-ink-2">and {more} more</span>
+					</>
+				)}
+			</span>
+			<span className="overview-attribution flex min-w-0 items-center gap-1.5 text-ink-2">
+				<ProjectMark id={project.id} />
+				<span className="truncate">{project.name ?? project.id}</span>
+			</span>
+			<span className="overview-date font-mono text-xs text-ink-3">{date}</span>
+			<span className="overview-action justify-self-end rounded-control border border-line px-2 py-1 text-xs font-medium">
+				{action}
+			</span>
+		</>
+	);
+}
+
+/**
+ * One project's rows under Waiting for you: its open questions first, because they block work in progress, then its
+ * proposed decisions, then its drafts.
+ */
 function waitingRows(project: WorkspaceProjectView) {
 	const overview = project.overview;
 	if (!overview) return [];
 	const base = projectPageBase(project.id);
-	const rows = overview.proposed.map((decision) => ({
-		project,
-		id: decision.id,
-		title: decision.title,
-		date: "proposed " + decision.date.slice(0, 10),
-		href: base + createRecordUrlPath(APP_PAGES.decisions.path, decision),
-		decision: true,
-	}));
+	const rows = overview.questions.map(({ task, newest, more }) => (
+		// Opens the task in the Overview's side panel, as an Up next entry does, with this question in view.
+		<TaskLink
+			key={`${project.id}/${task.id}`}
+			task={task}
+			overviewProject={project.id}
+			questionIndex={newest.index}
+			className="overview-waiting focus-ring"
+		>
+			<WaitingCells
+				mark={
+					<span aria-label="Open question" role="img" className="flex text-you">
+						<OpenQuestionIcon className="size-3.5" />
+					</span>
+				}
+				id={task.id}
+				title={newest.body}
+				more={more}
+				project={project}
+				date={
+					<>
+						asked <StoredDate value={newest.createdDate} dateFormat={overview.dateFormat} compact />
+					</>
+				}
+				action="Answer"
+			/>
+		</TaskLink>
+	));
+	for (const decision of overview.proposed) {
+		const href = base + createRecordUrlPath(APP_PAGES.decisions.path, decision);
+		rows.push(
+			<a key={href} className="overview-waiting focus-ring" href={href}>
+				<WaitingCells
+					mark={<span aria-label="Proposed decision" role="img" className="overview-decision" />}
+					id={decision.id}
+					title={decision.title}
+					more={0}
+					project={project}
+					date={"proposed " + decision.date.slice(0, 10)}
+					action="Review"
+				/>
+			</a>,
+		);
+	}
 	if (overview.drafts) {
 		const { count, oldest } = overview.drafts;
-		rows.push({
-			project,
-			id: count + (count === 1 ? " draft" : " drafts"),
-			title: oldest.title + (count > 1 ? ", and " + (count - 1) + " more" : ""),
-			date: "oldest " + oldest.createdDate.slice(0, 10),
-			href: base + APP_PAGES.drafts.path,
-			decision: false,
-		});
+		const href = base + APP_PAGES.drafts.path;
+		rows.push(
+			<a key={href} className="overview-waiting focus-ring" href={href}>
+				<WaitingCells
+					mark={
+						<span
+							aria-label="Drafts"
+							role="img"
+							className="size-3.5 rounded-circle border-[1.5px] border-dashed border-ink-3"
+						/>
+					}
+					id={count + (count === 1 ? " draft" : " drafts")}
+					title={oldest.title}
+					more={count - 1}
+					project={project}
+					date={"oldest " + oldest.createdDate.slice(0, 10)}
+					action="Open"
+				/>
+			</a>,
+		);
 	}
 	return rows;
 }
@@ -198,35 +300,9 @@ export default function WorkspaceOverview({ projects }: { projects: WorkspacePro
 					Waiting for you <span>{waiting.length}</span>
 				</h2>
 				{waiting.length ? (
-					<div className="overview-card">
-						{waiting.map((row) => (
-							<a key={row.href} className="overview-waiting focus-ring" href={row.href}>
-								<span
-									aria-label={row.decision ? "Proposed decision" : "Drafts"}
-									role="img"
-									className={
-										row.decision
-											? "overview-decision"
-											: "size-3.5 rounded-circle border-[1.5px] border-dashed border-ink-3"
-									}
-								/>
-								<span className="overview-id truncate font-mono text-xs font-medium text-ink-3">{row.id}</span>
-								<span className="overview-title truncate font-medium" title={row.title}>
-									{row.title}
-								</span>
-								<span className="overview-attribution flex min-w-0 items-center gap-1.5 text-ink-2">
-									<ProjectMark id={row.project.id} />
-									<span className="truncate">{row.project.name ?? row.project.id}</span>
-								</span>
-								<span className="overview-date font-mono text-xs text-ink-3">{row.date}</span>
-								<span className="overview-action justify-self-end rounded-control border border-line px-2 py-1 text-xs font-medium">
-									{row.decision ? "Review" : "Open"}
-								</span>
-							</a>
-						))}
-					</div>
+					<div className="overview-card">{waiting}</div>
 				) : (
-					<p className="text-ink-3">{loading ? "Loading…" : "No proposed decisions or drafts"}</p>
+					<p className="text-ink-3">{loading ? "Loading…" : "No open questions, proposed decisions or drafts"}</p>
 				)}
 			</section>
 			<section className="flex flex-col gap-2">

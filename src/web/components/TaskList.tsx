@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { Task } from "../../types";
 import { sectionTasks, sortTasks } from "../../utils/task-sorting.ts";
+import { unansweredQuestions } from "../../utils/task-questions.ts";
 import { findTopLevelTasks } from "../../utils/task-subtasks.ts";
 import { getTerminalStatus } from "../../utils/terminal-status.ts";
 import {
@@ -13,6 +14,7 @@ import {
 import { taskLinkLabel } from "../lib/task-links.ts";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import CleanupButton from "./CleanupButton";
+import OpenQuestionsMark from "./OpenQuestionsMark";
 import PriorityBars from "./PriorityBars";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
@@ -36,6 +38,11 @@ interface TaskListProps {
 	finalGroupOpenByDefault: boolean;
 	isLoading: boolean;
 	dateFormat?: string;
+	/**
+	 * The Needs feedback view: each row also shows the newest open question of its task, the one the open task lists
+	 * first, and how many more are open.
+	 */
+	showNewestOpenQuestion: boolean;
 	/** Opens a task on a click elsewhere on its row; the row's title is a link that opens it by itself. */
 	onOpenTask: (task: Task) => void;
 	/** Opens the cleanup dialog; absent without write access. */
@@ -57,6 +64,7 @@ export default function TaskList({
 	finalGroupOpenByDefault,
 	isLoading,
 	dateFormat,
+	showNewestOpenQuestion,
 	onOpenTask,
 	onCleanup,
 }: TaskListProps) {
@@ -136,6 +144,7 @@ export default function TaskList({
 										projects={projects}
 										idWidth={idWidth}
 										dateFormat={dateFormat}
+										showNewestOpenQuestion={showNewestOpenQuestion}
 										onOpenTask={onOpenTask}
 									/>
 								))}
@@ -161,6 +170,7 @@ interface TaskRowProps {
 	projects?: string[];
 	idWidth: string;
 	dateFormat?: string;
+	showNewestOpenQuestion: boolean;
 	onOpenTask: (task: Task) => void;
 }
 
@@ -192,39 +202,63 @@ const ROW_LAYOUTS = {
  * line and wraps the title.
  */
 function TaskRow(props: TaskRowProps) {
-	const { task, path, depth, nesting, levels, statuses, priorities, projects, idWidth, dateFormat, onOpenTask } = props;
+	const {
+		task,
+		path,
+		depth,
+		nesting,
+		levels,
+		statuses,
+		priorities,
+		projects,
+		idWidth,
+		dateFormat,
+		showNewestOpenQuestion,
+		onOpenTask,
+	} = props;
 	const subtasksId = useId();
 	const { progress, isOpen } = readSubtaskLevel(task, path, nesting, levels, statuses);
 	const isTopLevel = depth === 0;
 	const layout = isTopLevel ? ROW_LAYOUTS.topLevel : ROW_LAYOUTS.subtask;
 	const visibleSubtasks = nesting.visible.subtasksOf(task);
+	// A row of 64rem or more centers its cells on its one line. Under a title with the question line, they stay at the
+	// top, beside the title line.
+	const rowAlignment = showNewestOpenQuestion ? "" : "@5xl:items-center";
 
-	// The title with the marker after it. A subtask at the top of its group is listed apart from its parent, so its
-	// title starts with a link to the parent. Below 64rem the title moves under that link when less than 10rem is left.
+	// The title with the open-questions mark and the subtask marker after it, and in the Needs feedback view the
+	// question line under it. A subtask at the top of its group is listed apart from its parent, so its title starts
+	// with a link to the parent. Below 64rem the title moves under that link when less than 10rem is left.
 	const titleCell = (
-		<div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 @5xl:flex-nowrap">
-			{isTopLevel && task.parentTaskId && (
-				// As tall as the title's first line, so the shorter link lines up with it.
-				<span className="flex h-5 shrink-0 items-center">
-					<ParentTaskLink task={task} parent={nesting.all.parentOf(task)} />
+		<div className="min-w-0">
+			<div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 @5xl:flex-nowrap">
+				{isTopLevel && task.parentTaskId && (
+					// As tall as the title's first line, so the shorter link lines up with it.
+					<span className="flex h-5 shrink-0 items-center">
+						<ParentTaskLink task={task} parent={nesting.all.parentOf(task)} />
+					</span>
+				)}
+				<TaskLink
+					task={task}
+					title={task.title}
+					aria-label={taskLinkLabel(task)}
+					className="min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:grow-0 @5xl:basis-auto @5xl:truncate"
+				>
+					{task.title}
+				</TaskLink>
+				{/* As tall as the title's first line too; hidden while the task has no open question. */}
+				<span className="flex h-5 shrink-0 items-center empty:hidden">
+					<OpenQuestionsMark task={task} />
 				</span>
-			)}
-			<TaskLink
-				task={task}
-				title={task.title}
-				aria-label={taskLinkLabel(task)}
-				className="min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:grow-0 @5xl:basis-auto @5xl:truncate"
-			>
-				{task.title}
-			</TaskLink>
-			{progress && (
-				<SubtaskMarker
-					progress={progress}
-					isOpen={isOpen}
-					onToggle={() => levels.setOpen(path, !isOpen)}
-					controls={subtasksId}
-				/>
-			)}
+				{progress && (
+					<SubtaskMarker
+						progress={progress}
+						isOpen={isOpen}
+						onToggle={() => levels.setOpen(path, !isOpen)}
+						controls={subtasksId}
+					/>
+				)}
+			</div>
+			{showNewestOpenQuestion && <NewestOpenQuestion task={task} />}
 		</div>
 	);
 
@@ -237,7 +271,7 @@ function TaskRow(props: TaskRowProps) {
 				onClick={(event) => {
 					if (isTaskOpeningClick(event)) onOpenTask(task);
 				}}
-				className={`grid cursor-pointer items-start gap-x-2.5 gap-y-1 border-t border-line-soft panel-gutter transition-colors duration-200 hover:bg-hover @5xl:items-center ${ROW_PADDING} ${layout.grid}`}
+				className={`grid cursor-pointer items-start gap-x-2.5 gap-y-1 border-t border-line-soft panel-gutter transition-colors duration-200 hover:bg-hover ${rowAlignment} ${ROW_PADDING} ${layout.grid}`}
 			>
 				{/* The marks and the ID are one title line tall, so they stay beside the first line of a title that wraps. */}
 				<span className="flex h-5 items-center">
@@ -292,6 +326,28 @@ function TaskRow(props: TaskRowProps) {
 					</div>
 				))}
 		</li>
+	);
+}
+
+/**
+ * The question line of a row in the Needs feedback view: the newest open question, the one the open task lists first,
+ * cut on one line, then how many more are open, which stays in view.
+ */
+function NewestOpenQuestion({ task }: { task: Task }) {
+	const [newest, ...older] = unansweredQuestions(task);
+	if (!newest) return null;
+	return (
+		<p className="mt-1 flex min-w-0 gap-1.5 text-xs leading-4 text-ink-2">
+			<span className="truncate">
+				<span className="font-mono">Q{newest.index}</span> {newest.body}
+			</span>
+			{older.length > 0 && (
+				<>
+					{" "}
+					<span className="shrink-0">and {older.length} more</span>
+				</>
+			)}
+		</p>
 	);
 }
 
