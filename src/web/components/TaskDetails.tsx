@@ -1858,7 +1858,7 @@ export default function TaskDetails({
             {!isOpenDraft && (
               <OpenQuestionsMark
                 task={task}
-                onShowQuestions={() => {
+                onClick={() => {
                   const first = questionSection.current?.querySelector<HTMLElement>("[data-open-question]");
                   first?.focus({ preventScroll: true });
                   first?.scrollIntoView?.({ block: "nearest" });

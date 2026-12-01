@@ -6,7 +6,7 @@ import { projectPageBase } from "../lib/workspace";
 import type { ProjectOverview, WorkspaceProjectView } from "../lib/workspace-overview";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
-import { OpenQuestionIcon } from "./OpenQuestionsMark";
+import { OpenQuestionsIcon } from "./OpenQuestionsMark";
 import TaskLink from "./TaskLink";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
@@ -181,8 +181,8 @@ function WaitingCells({
 	mark: ReactNode;
 	id: string;
 	title: string;
-	/** How many more records of the same kind the row stands for. */
-	more: number;
+	/** How many more records of the same kind the row stands for, if any. */
+	more?: number;
 	project: WorkspaceProjectView;
 	date: ReactNode;
 	action: string;
@@ -193,12 +193,14 @@ function WaitingCells({
 			<span className="overview-id truncate font-mono text-xs font-medium text-ink-3">{id}</span>
 			<span className="overview-title font-medium" title={title}>
 				<span className="overview-title-text">{title}</span>
-				{more > 0 && (
+				{more ? (
 					<>
+						{/* The gap spaces the two parts on a wide card; the space does on a narrow card, where they wrap as one
+						    text, and it keeps them apart in the text a screen reader reads. */}
 						{" "}
 						<span className="overview-more font-normal text-ink-2">and {more} more</span>
 					</>
-				)}
+				) : null}
 			</span>
 			<span className="overview-attribution flex min-w-0 items-center gap-1.5 text-ink-2">
 				<ProjectMark id={project.id} />
@@ -220,28 +222,28 @@ function waitingRows(project: WorkspaceProjectView) {
 	const overview = project.overview;
 	if (!overview) return [];
 	const base = projectPageBase(project.id);
-	const rows = overview.questions.map(({ task, newest, more }) => (
+	const rows = overview.questionEntries.map(({ task, question, more }) => (
 		// Opens the task in the Overview's side panel, as an Up next entry does, with this question in view.
 		<TaskLink
 			key={`${project.id}/${task.id}`}
 			task={task}
 			overviewProject={project.id}
-			questionIndex={newest.index}
+			questionIndex={question.index}
 			className="overview-waiting focus-ring"
 		>
 			<WaitingCells
 				mark={
 					<span aria-label="Open question" role="img" className="flex text-you">
-						<OpenQuestionIcon className="size-3.5" />
+						<OpenQuestionsIcon className="size-3.5" />
 					</span>
 				}
 				id={task.id}
-				title={newest.body}
+				title={question.body}
 				more={more}
 				project={project}
 				date={
 					<>
-						asked <StoredDate value={newest.createdDate} dateFormat={overview.dateFormat} compact />
+						asked <StoredDate value={question.createdDate} dateFormat={overview.dateFormat} compact />
 					</>
 				}
 				action="Answer"
@@ -256,7 +258,6 @@ function waitingRows(project: WorkspaceProjectView) {
 					mark={<span aria-label="Proposed decision" role="img" className="overview-decision" />}
 					id={decision.id}
 					title={decision.title}
-					more={0}
 					project={project}
 					date={"proposed " + decision.date.slice(0, 10)}
 					action="Review"

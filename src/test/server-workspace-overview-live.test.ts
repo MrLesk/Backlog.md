@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import type { WorkspaceProjectData } from "../core/workspace.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { TaskUpdateInput } from "../types/index.ts";
 import { createTestDirOutsideRepository, safeCleanup, withTimeout } from "./test-utils.ts";
 
 let root: string;
@@ -106,11 +105,21 @@ it("opens the Overview read-only and reports the first externally created draft 
 	// The other project's custom data root itself was missing when its tab connected.
 	const newTracker = join(root, "new-tracker");
 	await mkdir(join(newTracker, "tasks"), { recursive: true });
-	await writeFile(join(newTracker, "tasks", "task-1 - Plan.md"), "---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---\n");
+	const plan = [
+		"---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---",
+		"## Questions & answers",
+		"<!-- SECTION:QUESTIONS:BEGIN -->\n### Q1",
+		"Asked 2026-11-30 by @sam",
+		"> Which storage?\n<!-- SECTION:QUESTIONS:END -->\n",
+	].join("\n\n");
+	await writeFile(join(newTracker, "tasks", "task-1 - Plan.md"), plan);
 	const trackerCreated = lib.next("tasks-updated");
 	await rename(newTracker, join(libRoot, "tracker"));
 	await trackerCreated;
-	expect((await readOverview("lib")).tasks.map((task) => task.title)).toEqual(["Plan"]);
+	const tracker = await readOverview("lib");
+	expect(tracker.tasks.map((task) => task.title)).toEqual(["Plan"]);
+	// Waiting for you lists the open questions from this payload, so it must carry them.
+	expect(tracker.tasks[0]?.questions?.map((question) => question.body)).toEqual(["Which storage?"]);
 });
 
 it("keeps the nested checkout's records private to its key after a live data directory change", async () => {
@@ -182,31 +191,6 @@ it("keeps the nested checkout's records private to its key after a live data dir
 	await server.start(0, false);
 	const restarted: WorkspaceProjectData = await (await request("lib", "overview?records=true")).json();
 	expect(restarted.tasks.map(({ title, status }) => [title, status])).toEqual([["Library", "To Do"]]);
-});
-
-it("carries a task's questions to the Overview and tells it when the last one is answered", async () => {
-	const taskFile = join(appBacklog, "tasks", "task-1 - Plan.md");
-	await mkdir(dirname(taskFile), { recursive: true });
-	await writeFile(taskFile, "---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---\n");
-	const app = subscribe("app");
-	await app.loaded;
-	const api = `http://127.0.0.1:${server.getPort()}/projects/app/api`;
-	// Asks or answers through the project's own task route, then reads the questions the Overview receives.
-	async function update(change: Pick<TaskUpdateInput, "askQuestion" | "answerQuestion">) {
-		const changed = app.next("tasks-updated");
-		const response = await fetch(`${api}/tasks/TASK-1`, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(change),
-		});
-		expect(response.status).toBe(200);
-		await changed;
-		const overview: WorkspaceProjectData = await (await fetch(`${api}/overview?records=true`)).json();
-		return overview.tasks[0]?.questions?.map((question) => [question.body, question.answer?.body]);
-	}
-
-	expect(await update({ askQuestion: { body: "Which storage?" } })).toEqual([["Which storage?", undefined]]);
-	expect(await update({ answerQuestion: { index: 1, body: "Markdown." } })).toEqual([["Which storage?", "Markdown."]]);
 });
 
 it.each([

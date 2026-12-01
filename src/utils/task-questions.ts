@@ -1,12 +1,23 @@
 import type { Task, TaskQuestion } from "../types/index.ts";
 
 /**
- * The questions of a task that wait for an answer, in the order the task lists them: newest first. Questions are
- * numbered as they are asked, so the highest number is the newest. A view that names one open question, such as the
- * Needs feedback line or the Overview, names the first, so it is the question the open task shows first.
+ * The questions of a task that wait for an answer, newest first: the order in which the open task lists them. The
+ * Markdown file keeps every question oldest first. Questions are numbered as they are asked, so the highest number
+ * is the newest.
  */
 export function unansweredQuestions(task: Pick<Task, "questions">): TaskQuestion[] {
 	return (task.questions ?? []).filter((question) => !question.answer).sort((a, b) => b.index - a.index);
+}
+
+/**
+ * The one open question a view names for a task, such as the Needs feedback line or the Overview: the newest, which
+ * the open task lists first, and how many more are open. Nothing once every question has its answer.
+ */
+export function newestOpenQuestion(
+	task: Pick<Task, "questions">,
+): { question: TaskQuestion; more: number } | undefined {
+	const [question, ...older] = unansweredQuestions(task);
+	return question && { question, more: older.length };
 }
 
 /** A task needs feedback until its last open question receives an answer. */

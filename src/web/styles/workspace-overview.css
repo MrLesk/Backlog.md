@@ -134,8 +134,8 @@
 		padding-block: 7px;
 	}
 	.overview-id { grid-area: id; }
-	/* A narrow card wraps the title and its count as one text. */
-	.overview-title { grid-area: title; display: block; white-space: normal; }
+	/* A narrow card wraps the title and its count as one text, a long URL or path in it too. */
+	.overview-title { grid-area: title; display: block; white-space: normal; overflow-wrap: anywhere; }
 	.overview-attribution { grid-area: project; }
 	.overview-action { grid-area: action; }
 	.overview-task { grid-template-columns: 14px auto minmax(0,1fr) auto; }

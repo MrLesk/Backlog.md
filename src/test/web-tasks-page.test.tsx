@@ -470,7 +470,6 @@ describe("Tasks page layouts", () => {
 			"2 open questions",
 			undefined,
 		]);
-		expect(openQuestionsMark(rows[0])?.getAttribute("title")).toBe("2 open questions");
 		expect(tabStops(rows[0])).toBe(tabStops(rows[1]));
 
 		await click(layoutLink(container, "Board"));

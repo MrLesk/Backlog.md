@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:49:27Z'
-updated_date: '2026-12-01T22:10:06Z'
+updated_date: '2026-12-01T23:49:00Z'
 labels:
   - web
 dependencies:
@@ -38,6 +38,7 @@ modified_files:
   - src/test/web-workspace-overview.test.tsx
   - src/test/server-workspace-overview-live.test.ts
   - src/test/web-task-detail-deeplink.test.tsx
+  - src/web/components/SideNavigation.tsx
 type: enhancement
 ordinal: 450000
 ---
@@ -101,4 +102,12 @@ Implemented as planned, with the decisions recorded in the plan:
 - In the Needs feedback view each List row shows "Q<n>" and the newest open question on one line, then "and N more"; those rows keep their cells beside the title line.
 - The Overview builds its question entries from the existing payload (task-list order, newest open question, count, project date format). Waiting for you lists per project questions, proposed decisions, drafts through one shared cell layout; the title cell keeps "and N more" in view on a wide card (drafts too) and wraps on a narrow one. A question entry opens the task in the side panel at `#qN`, shows "asked" with the compact date and "Answer". The Overview's main is focusable so focus returns to the page when an answered entry disappears.
 - Browser check of the Overview, List, Needs feedback, Board, task panel and a static export at 1440, 1024 and 390 px in light and dark: detail columns line up with and without marks (measured), card headers keep their height, answering in the Overview panel moves the entry to the next question and removes it after the last one without a reload, and closing the panel returns focus to the page.
+
+Review round 1, applied:
+- One chip: the mark has the shape of the label chips (rounded-chip, `you-bg` fill, `you` text, mono) everywhere. Rows and cards show the speech bubble and the count; beside the task title the same chip is a button (`onClick`) that spells out the wording after the icon, with the focus ring, and still moves focus to the first open question. Card headers with the mark are 20 px tall instead of 16 px, the height of a label chip.
+- One glyph: `OpenQuestionsIcon` in OpenQuestionsMark.tsx is the sidebar's speech bubble with a 1.33 px line at every size (non-scaling stroke, the weight of the sidebar's other icons); the sidebar's Needs feedback item, the mark and the Overview's question entries draw it.
+- List rows: every row aligns its cells at the top, and the details are at least one title line tall from 64rem; measured at 1440 px, rows with and without tags keep every visible part in place.
+- Needs feedback line: the full question as its tooltip, "and N more" in `ink-3`.
+- `newestOpenQuestion(task)` beside `unansweredQuestions` names the question for the List line and the Overview (`questionEntries`); the file keeps questions oldest first, the task view lists the open ones newest first.
+- The Overview payload check moved into the existing Overview server test (one fixture, one assertion); narrow Overview titles wrap anywhere, so a long URL or path stays inside the card.
 <!-- SECTION:NOTES:END -->
