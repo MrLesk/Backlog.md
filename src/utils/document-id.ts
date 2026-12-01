@@ -28,6 +28,11 @@ export function documentSelector(document: Document): string {
 	return document.kind === "file" ? documentFileSelector(document.path) : document.id;
 }
 
+/** A document as plain lists and search results show it: its selector and its title. */
+export function documentListRow(document: Document): string {
+	return `${documentSelector(document)} - ${document.title}`;
+}
+
 /** Distinct keys for a managed ID and an ordinary path that happen to be identical. */
 export function documentStoreKey(document: { kind?: "managed"; id: string } | { kind: "file"; path: string }): string {
 	return document.kind === "file" ? `file:${document.path}` : `managed:${document.id}`;

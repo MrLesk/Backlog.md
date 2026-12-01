@@ -9,7 +9,7 @@ export function parseSearchTypeOption(values: string[]): SearchResultType[] {
 		.map((value) => value.toLowerCase())
 		.filter((value): value is SearchResultType => {
 			if (SEARCH_RESULT_TYPES.includes(value as SearchResultType)) return true;
-			console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
+			console.warn(`Ignoring unsupported type '${value}'. Supported: ${SEARCH_RESULT_TYPES.join(", ")}`);
 			return false;
 		});
 }

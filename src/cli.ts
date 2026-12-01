@@ -31,7 +31,7 @@ import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult 
 import { type DuplicateRepairPlan, findLocalDuplicateTaskIds } from "./core/duplicate-task-repair.ts";
 import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
-import type { SearchResultWithReadiness } from "./core/search-service.ts";
+import { loadSearchResultsWithReadiness } from "./core/search-service.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import { openWorkspaceRecords, promoteWorkspaceDecision } from "./core/workspace-records.ts";
@@ -49,7 +49,7 @@ import {
 	taskListJson,
 	taskViewJson,
 } from "./formatters/json-output.ts";
-import { documentListRow, formatScore, formatSearchPlainText } from "./formatters/search-plain-text.ts";
+import { formatScore, formatSearchPlainText } from "./formatters/search-plain-text.ts";
 import { formatTaskPlainText } from "./formatters/task-plain-text.ts";
 import {
 	type AgentInstructionFile,
@@ -98,7 +98,7 @@ import { launchBrowser } from "./utils/browser-launch.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
 import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
-import { documentSelector } from "./utils/document-id.ts";
+import { documentListRow, documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
 	type DraftIdentityFindings,
@@ -2223,7 +2223,7 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		{ name: "query", type: "String", description: "Fuzzy search text" },
 		{
 			name: "type",
-			type: choiceType(["task", "document", "decision"], { multiple: true }),
+			type: choiceType(SEARCH_RESULT_TYPES, { multiple: true }),
 			description: "Result types",
 		},
 		{
@@ -2267,7 +2267,7 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 	],
 })
 	.description("search tasks, documents, and decisions using the shared index")
-	.option("--type <type>", "limit results to type (task, document, decision)", createMultiValueAccumulator())
+	.option("--type <type>", `limit results to type (${SEARCH_RESULT_TYPES.join(", ")})`, createMultiValueAccumulator())
 	.option(
 		"--task-type <type>",
 		"filter task results by configured task type (repeatable or comma-separated)",
@@ -2320,12 +2320,11 @@ addListWindowOptions(searchCommand)
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
 		const rawSearchProjects = parseDelimitedStringList(options.project) ?? [];
 		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
-		const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
 		const types: SearchResultType[] = rawTypes
 			? parseSearchTypeOption(rawTypes)
 			: modifiedFileFilters?.length || rawTaskTypes.length > 0 || rawSearchProjects.length > 0
 				? ["task"]
-				: allowedTypes;
+				: [...SEARCH_RESULT_TYPES];
 		if (rawTaskTypes.length > 0 && rawTypes && !types.includes("task")) {
 			console.error("--task-type filters task results. Include --type task or omit --type.");
 			cleanup();
@@ -2412,7 +2411,7 @@ addListWindowOptions(searchCommand)
 				return;
 			}
 			const page = selectListWindow(printed, listWindow);
-			printJson(searchJson(await projectSearchTaskRows(core, page.items), cwd, core.filesystem.docsDir, page));
+			printJson(searchJson(await loadSearchResultsWithReadiness(core, page.items), cwd, core.filesystem.docsDir, page));
 			cleanup();
 			return;
 		}
@@ -2475,32 +2474,6 @@ addListWindowOptions(searchCommand)
 		});
 		cleanup();
 	});
-
-/**
- * Gives task results the same readiness verdict `task list --json` publishes, derived in one pass
- * over the corpus for the results being printed. The projected rows are consumed in result order
- * rather than looked up by ID, so two files claiming one ID keep the verdict derived for their own
- * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
- * there is nothing for a verdict to describe. Callers pass local results only.
- */
-async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promise<SearchResultWithReadiness[]> {
-	const searchedTasks = results.flatMap((result) => (isTaskSearchResult(result) ? [result.task] : []));
-	const projectedTaskRows = (searchedTasks.length > 0 ? await loadTaskListItems(core, searchedTasks) : [])[
-		Symbol.iterator
-	]();
-	const projectedResults: SearchResultWithReadiness[] = [];
-	for (const result of results) {
-		if (!isTaskSearchResult(result)) {
-			projectedResults.push(result);
-			continue;
-		}
-		const projected = projectedTaskRows.next();
-		// One row per task result, in order, so this never runs out.
-		if (projected.done) break;
-		projectedResults.push({ ...result, task: projected.value });
-	}
-	return projectedResults;
-}
 
 function buildSearchFilterDescription(filters: {
 	status?: string | string[];

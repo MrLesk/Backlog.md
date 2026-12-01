@@ -92,10 +92,11 @@ export type WorkspaceCheckout = { id: string; name: string; path: string; core: 
 >;
 
 /**
- * Opens one project of the workspace file the way every workspace command does. Its name is the one in
- * the workspace file, else the configured project name, else its key. A project the workspace file
- * already marks, or one without a readable configuration, comes back with the reason instead of
- * throwing, so the caller can report it and go on with the other projects.
+ * Opens one project of the workspace file and reads its working copy. `workspace list` and
+ * `workspace search` both read projects through it, so they name and report a project alike. Its
+ * name is the one in the workspace file, else the configured project name, else its key. A project
+ * the workspace file already marks, or one without a readable configuration, comes back with the
+ * reason instead of throwing, so the caller can report it and go on with the other projects.
  */
 export async function readWorkspaceCheckout(
 	project: WorkspaceProject,
@@ -111,7 +112,7 @@ export async function readWorkspaceCheckout(
 	}
 }
 
-/** Count the active tasks in the named checkout. Loading other branches can fetch remote refs. */
+/** The task prefix and active task counts by status that `workspace list` shows, or why the project could not be read. */
 export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	const checkout = await readWorkspaceCheckout(project);
 	if ("error" in checkout) return checkout;

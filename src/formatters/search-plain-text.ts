@@ -1,5 +1,5 @@
-import { type Document, SEARCH_RESULT_TYPES, type SearchResult, type SearchResultType } from "../types/index.ts";
-import { documentSelector } from "../utils/document-id.ts";
+import { SEARCH_RESULT_TYPES, type SearchResult, type SearchResultType } from "../types/index.ts";
+import { documentListRow } from "../utils/document-id.ts";
 
 const SEARCH_RESULT_HEADINGS: Record<SearchResultType, string> = {
 	task: "Tasks:",
@@ -16,10 +16,6 @@ export function formatScore(score: number | null): string {
 	return ` [score ${invertedScore.toFixed(3)}]`;
 }
 
-export function documentListRow(document: Document): string {
-	return `${documentSelector(document)} - ${document.title}`;
-}
-
 function formatSearchResultRow(result: SearchResult): string {
 	const scoreText = formatScore(result.score);
 	if (result.type === "task") {
@@ -32,7 +28,10 @@ function formatSearchResultRow(result: SearchResult): string {
 	return `  ${result.decision.id} - ${result.decision.title}${scoreText}`;
 }
 
-/** The `backlog search --plain` text for results given in plain printed order: one heading per result type. */
+/**
+ * The text `backlog search --plain` prints: the results grouped under one heading per result type, in
+ * the order of `SEARCH_RESULT_TYPES`. Inside a group the results keep the order they were given in.
+ */
 export function formatSearchPlainText(results: SearchResult[]): string {
 	const sections = SEARCH_RESULT_TYPES.flatMap((type) => {
 		const group = results.filter((result) => result.type === type);

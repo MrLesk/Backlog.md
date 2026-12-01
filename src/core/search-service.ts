@@ -1,15 +1,16 @@
 import Fuse, { type FuseResult, type FuseResultMatch } from "fuse.js";
-import type {
-	Decision,
-	DecisionSearchResult,
-	Document,
-	DocumentSearchResult,
-	SearchMatch,
-	SearchOptions,
-	SearchResult,
-	SearchResultType,
-	Task,
-	TaskSearchResult,
+import {
+	type Decision,
+	type DecisionSearchResult,
+	type Document,
+	type DocumentSearchResult,
+	SEARCH_RESULT_TYPES,
+	type SearchMatch,
+	type SearchOptions,
+	type SearchResult,
+	type SearchResultType,
+	type Task,
+	type TaskSearchResult,
 } from "../types/index.ts";
 import { documentKey } from "../utils/document-id.ts";
 import { createReadinessGraph } from "../utils/readiness.ts";
@@ -19,8 +20,9 @@ import {
 	TASK_SEARCH_FUSE_OPTIONS,
 	type TaskSearchFields,
 } from "../utils/task-search.ts";
+import type { Core } from "./backlog.ts";
 import type { ContentStore, ContentStoreEvent } from "./content-store.ts";
-import { type TaskListItem, taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
+import { loadTaskListItems, type TaskListItem, taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
 
 /**
  * A search result whose task record already carries readiness, as list output prints it.
@@ -34,6 +36,35 @@ export type SearchResultWithReadiness =
 	| (Omit<TaskSearchResult, "task"> & {
 			task: TaskListItem;
 	  });
+
+/**
+ * Gives task results the same readiness verdict `task list --json` publishes, derived in one pass
+ * over the corpus for the results being printed. The projected rows are consumed in result order
+ * rather than looked up by ID, so two files claiming one ID keep the verdict derived for their own
+ * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
+ * there is nothing for a verdict to describe. Callers pass local results only.
+ */
+export async function loadSearchResultsWithReadiness(
+	core: Core,
+	results: SearchResult[],
+): Promise<SearchResultWithReadiness[]> {
+	const searchedTasks = results.flatMap((result) => (result.type === "task" ? [result.task] : []));
+	const projectedTaskRows = (searchedTasks.length > 0 ? await loadTaskListItems(core, searchedTasks) : [])[
+		Symbol.iterator
+	]();
+	const projectedResults: SearchResultWithReadiness[] = [];
+	for (const result of results) {
+		if (result.type !== "task") {
+			projectedResults.push(result);
+			continue;
+		}
+		const projected = projectedTaskRows.next();
+		// One row per task result, in order, so this never runs out.
+		if (projected.done) break;
+		projectedResults.push({ ...result, task: projected.value });
+	}
+	return projectedResults;
+}
 
 /**
  * Documents and decisions are indexed with the same Fuse keys as tasks, so they expose the task
@@ -114,9 +145,7 @@ export class SearchIndex {
 	}
 
 	search({ query = "", limit, types, filters }: SearchOptions = {}): SearchResult[] {
-		const allowedTypes = new Set<SearchResultType>(
-			types && types.length > 0 ? types : ["task", "document", "decision"],
-		);
+		const allowedTypes = new Set<SearchResultType>(types && types.length > 0 ? types : SEARCH_RESULT_TYPES);
 		const matchesTaskFilters = createTaskFilterMatcher(filters ?? {});
 		const results: SearchResult[] = [];
 

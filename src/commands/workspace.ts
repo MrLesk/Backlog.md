@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import { readWorkspaceProjectSummary } from "../core/workspace.ts";
-import { type StoreMatches, searchWorkspace, type WorkspaceSearch } from "../core/workspace-search.ts";
+import { type FolderMatches, searchWorkspace, type WorkspaceSearch } from "../core/workspace-search.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
 import { printJson, workspaceSearchJson } from "../formatters/json-output.ts";
 import { formatSearchPlainText } from "../formatters/search-plain-text.ts";
@@ -34,9 +34,9 @@ function formatWorkspaceSearch({ workspace, projects }: WorkspaceSearch): string
 	return groups.join("\n\n");
 }
 
-function formatSearchGroup(heading: string, store: StoreMatches | { error: string }): string {
-	if ("error" in store) return `${heading}\n  ${store.error}`;
-	const lines = formatSearchPlainText(store.results).split("\n");
+function formatSearchGroup(heading: string, matches: FolderMatches | { error: string }): string {
+	if ("error" in matches) return `${heading}\n  ${matches.error}`;
+	const lines = formatSearchPlainText(matches.results).split("\n");
 	return [heading, ...lines.map((line) => (line ? `  ${line}` : line))].join("\n");
 }
 
@@ -109,14 +109,14 @@ export function registerWorkspaceCommand(program: Command): Command {
 			{
 				name: "limit",
 				type: "Integer",
-				description: "Maximum number of results from each project and from the workspace's own records",
+				description: "Cap the results of each project and of the workspace's own records",
 			},
 			{ name: "file", type: "Path", description: "Workspace YAML file in the current directory or at the given path" },
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
 		output:
-			"The workspace's own documents and decisions, then each project in file order under its name and key. Each group lists the results backlog --workspace-project <key> search --plain prints for the working copy of that project; results are not ranked across projects. A project that cannot be read shows the reason. --json prints the same groups; each result has the form backlog search --json gives it.",
+			"The workspace's own documents and decisions, then each project in file order under its name and key. Each project lists the results backlog --workspace-project <key> search --plain prints for its working copy; results are not ranked across projects. A project that cannot be read shows the reason. --limit caps the results of each project and of the workspace's own records. --json prints the same groups; each result has the form backlog search --json gives it.",
 		examples: [
 			'backlog workspace search "invoice" --plain',
 			'backlog workspace search "invoice" --type task --limit 5 --plain',
@@ -127,10 +127,10 @@ export function registerWorkspaceCommand(program: Command): Command {
 		.option("--file <path>", "workspace YAML file in the current directory or at the given path")
 		.option(
 			"--type <type>",
-			"limit results to type (task, document, decision)",
+			`limit results to type (${SEARCH_RESULT_TYPES.join(", ")})`,
 			(value: string, previous: string[] = []) => [...previous, value],
 		)
-		.option("--limit <number>", "limit the results of each group")
+		.option("--limit <number>", "cap the results of each project and of the workspace's own records")
 		.option("--plain", "print plain text output")
 		.option("--json", "print versioned machine-readable JSON output")
 		.action(

@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative } from "node:path";
 import type { SearchResultWithReadiness } from "../core/search-service.ts";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
-import type { StoreMatches, WorkspaceSearch } from "../core/workspace-search.ts";
+import type { FolderMatches, WorkspaceSearch } from "../core/workspace-search.ts";
 import type { Decision, Document, Task } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import { documentSelector } from "../utils/document-id.ts";
@@ -323,8 +323,8 @@ export function searchJson(
  * named as `workspace list --json` names it. Each result has the form `backlog search --json` gives it.
  */
 export function workspaceSearchJson({ workspace, projects }: WorkspaceSearch) {
-	const resultsJson = (store: StoreMatches & { path: string }) =>
-		store.results.map((result) => toSearchResultJson(result, store.path, store.docsDirectory));
+	const resultsJson = (folder: FolderMatches & { path: string }) =>
+		folder.results.map((result) => toSearchResultJson(result, folder.path, folder.docsDir));
 	return {
 		schemaVersion: 1,
 		kind: "workspace-search" as const,
