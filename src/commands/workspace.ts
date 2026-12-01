@@ -1,18 +1,43 @@
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import { readWorkspaceProjectSummary } from "../core/workspace.ts";
+import { type StoreMatches, searchWorkspace, type WorkspaceSearch } from "../core/workspace-search.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
-import { printJson } from "../formatters/json-output.ts";
+import { printJson, workspaceSearchJson } from "../formatters/json-output.ts";
+import { formatSearchPlainText } from "../formatters/search-plain-text.ts";
+import { SEARCH_RESULT_TYPES } from "../types/index.ts";
 import { findBacklogContext } from "../utils/find-backlog-root.ts";
+import { parsePositiveIntegerOption } from "../utils/list-window.ts";
 import { type ReadOutputOptions, resolveReadOutputMode } from "../utils/read-output-mode.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
-import { addHelpSchema } from "./help-schema.ts";
+import { parseSearchTypeOption } from "../utils/search-type-option.ts";
+import { addHelpSchema, choiceType } from "./help-schema.ts";
 
 export async function resolveWorkspaceFile(file?: string): Promise<string> {
 	const { cwd } = await resolveRuntimeCwd();
 	if (file) return resolve(cwd, file);
 	const context = await findBacklogContext(cwd);
 	return context?.kind === "workspace" ? context.file : resolve(cwd, DEFAULT_WORKSPACE_FILE);
+}
+
+/** The workspace commands name a project by its name, its key and its checkout. */
+function projectHeading(project: { id: string; name: string; path: string }): string {
+	return `${project.name} (${project.id}) — ${project.path}`;
+}
+
+/** The workspace's own records, then each project: the reason it could not be read, or its results indented. */
+function formatWorkspaceSearch({ workspace, projects }: WorkspaceSearch): string {
+	const groups = [
+		formatSearchGroup(`Workspace — ${workspace.path}`, workspace),
+		...projects.map((project) => formatSearchGroup(projectHeading(project), project)),
+	];
+	return groups.join("\n\n");
+}
+
+function formatSearchGroup(heading: string, store: StoreMatches | { error: string }): string {
+	if ("error" in store) return `${heading}\n  ${store.error}`;
+	const lines = formatSearchPlainText(store.results).split("\n");
+	return [heading, ...lines.map((line) => (line ? `  ${line}` : line))].join("\n");
 }
 
 export function registerWorkspaceCommand(program: Command): Command {
@@ -57,15 +82,15 @@ export function registerWorkspaceCommand(program: Command): Command {
 					schemaVersion: 1,
 					kind: "workspace-list",
 					projects: projects.map((project) =>
-						project.statusCounts ? { ...project, statusCounts: Object.fromEntries(project.statusCounts) } : project,
+						"error" in project ? project : { ...project, statusCounts: Object.fromEntries(project.statusCounts) },
 					),
 				});
 				return;
 			}
 			if (projects.length === 0) console.log("No projects in this workspace.");
 			for (const project of projects) {
-				console.log(`${project.name} (${project.id}) — ${project.path}`);
-				if (project.error !== undefined) {
+				console.log(projectHeading(project));
+				if ("error" in project) {
 					console.log(`  ${project.error}`);
 				} else {
 					const counts = Array.from(project.statusCounts).map(([status, count]) => `${status}: ${count}`);
@@ -73,5 +98,59 @@ export function registerWorkspaceCommand(program: Command): Command {
 				}
 			}
 		});
+
+	addHelpSchema(workspace.command("search <query>"), {
+		reads:
+			"The working copy of every project in the workspace file, and the documents and decisions of the workspace itself",
+		writes: "None; this is a read-only command",
+		required: [{ name: "query", type: "String", description: "Fuzzy search text" }],
+		optional: [
+			{ name: "type", type: choiceType(SEARCH_RESULT_TYPES, { multiple: true }), description: "Result types" },
+			{
+				name: "limit",
+				type: "Integer",
+				description: "Maximum number of results from each project and from the workspace's own records",
+			},
+			{ name: "file", type: "Path", description: "Workspace YAML file in the current directory or at the given path" },
+			{ name: "plain", type: "Boolean", description: "Use plain text output" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		],
+		output:
+			"The workspace's own documents and decisions, then each project in file order under its name and key. Each group lists the results backlog --workspace-project <key> search --plain prints for the working copy of that project; results are not ranked across projects. A project that cannot be read shows the reason. --json prints the same groups; each result has the form backlog search --json gives it.",
+		examples: [
+			'backlog workspace search "invoice" --plain',
+			'backlog workspace search "invoice" --type task --limit 5 --plain',
+			'backlog workspace search "invoice" --file ../team.yml --json',
+		],
+	})
+		.description("search every project and the workspace's own documents and decisions")
+		.option("--file <path>", "workspace YAML file in the current directory or at the given path")
+		.option(
+			"--type <type>",
+			"limit results to type (task, document, decision)",
+			(value: string, previous: string[] = []) => [...previous, value],
+		)
+		.option("--limit <number>", "limit the results of each group")
+		.option("--plain", "print plain text output")
+		.option("--json", "print versioned machine-readable JSON output")
+		.action(
+			async (
+				query: string,
+				options: ReadOutputOptions & { file?: string; type?: string[]; limit?: string },
+				command: Command,
+			) => {
+				const mode = resolveReadOutputMode(options, false);
+				const types = options.type ? parseSearchTypeOption(options.type) : undefined;
+				const limit =
+					options.limit === undefined
+						? undefined
+						: parsePositiveIntegerOption(options.limit, "--limit", "backlog workspace search --help");
+				if (limit === null) return;
+				const file = await resolveWorkspaceFile(options.file ?? command.optsWithGlobals().workspaceFile);
+				const search = await searchWorkspace(file, { query, types, limit });
+				if (mode === "json") printJson(workspaceSearchJson(search));
+				else console.log(formatWorkspaceSearch(search));
+			},
+		);
 	return workspace;
 }

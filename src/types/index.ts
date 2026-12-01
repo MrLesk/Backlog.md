@@ -360,7 +360,9 @@ export interface DocumentUpdateInput {
 	tags?: string[];
 }
 
-export type SearchResultType = "task" | "document" | "decision";
+/** The kinds of search result, in the order plain search output lists them. */
+export const SEARCH_RESULT_TYPES = ["task", "document", "decision"] as const;
+export type SearchResultType = (typeof SEARCH_RESULT_TYPES)[number];
 
 export type SearchPriorityFilter = string;
 

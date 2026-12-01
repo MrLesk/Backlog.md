@@ -1,12 +1,15 @@
 import Fuse, { type FuseResult, type FuseResultMatch } from "fuse.js";
 import type {
 	Decision,
+	DecisionSearchResult,
 	Document,
+	DocumentSearchResult,
 	SearchMatch,
 	SearchOptions,
 	SearchResult,
 	SearchResultType,
 	Task,
+	TaskSearchResult,
 } from "../types/index.ts";
 import { documentKey } from "../utils/document-id.ts";
 import { createReadinessGraph } from "../utils/readiness.ts";
@@ -17,7 +20,20 @@ import {
 	type TaskSearchFields,
 } from "../utils/task-search.ts";
 import type { ContentStore, ContentStoreEvent } from "./content-store.ts";
-import { taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
+import { type TaskListItem, taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
+
+/**
+ * A search result whose task record already carries readiness, as list output prints it.
+ *
+ * The verdict travels on the record inside each result rather than being looked up by ID: two files
+ * can claim one ID with different dependencies, and each claimant has to keep its own answer.
+ */
+export type SearchResultWithReadiness =
+	| DocumentSearchResult
+	| DecisionSearchResult
+	| (Omit<TaskSearchResult, "task"> & {
+			task: TaskListItem;
+	  });
 
 /**
  * Documents and decisions are indexed with the same Fuse keys as tasks, so they expose the task

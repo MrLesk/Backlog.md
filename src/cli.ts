@@ -31,6 +31,7 @@ import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult 
 import { type DuplicateRepairPlan, findLocalDuplicateTaskIds } from "./core/duplicate-task-repair.ts";
 import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
+import type { SearchResultWithReadiness } from "./core/search-service.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import { openWorkspaceRecords, promoteWorkspaceDecision } from "./core/workspace-records.ts";
@@ -44,11 +45,11 @@ import {
 	draftListJson,
 	formatJson,
 	printJson,
-	type SearchResultInput,
 	searchJson,
 	taskListJson,
 	taskViewJson,
 } from "./formatters/json-output.ts";
+import { documentListRow, formatScore, formatSearchPlainText } from "./formatters/search-plain-text.ts";
 import { formatTaskPlainText } from "./formatters/task-plain-text.ts";
 import {
 	type AgentInstructionFile,
@@ -74,6 +75,7 @@ import {
 	type DocumentSearchResult,
 	isWorkingCopyTask,
 	type Milestone,
+	SEARCH_RESULT_TYPES,
 	type SearchPriorityFilter,
 	type SearchResult,
 	type SearchResultType,
@@ -143,6 +145,7 @@ import {
 } from "./utils/project-config.ts";
 import { type ReadOutputMode, type ReadOutputOptions, resolveReadOutputMode } from "./utils/read-output-mode.ts";
 import { BACKLOG_CWD_ENV, resolveRuntimeCwd } from "./utils/runtime-cwd.ts";
+import { parseSearchTypeOption } from "./utils/search-type-option.ts";
 import { formatValidStatuses, getCanonicalStatus, getCanonicalStatuses, getValidStatuses } from "./utils/status.ts";
 import {
 	type DependencyDefects,
@@ -2318,16 +2321,8 @@ addListWindowOptions(searchCommand)
 		const rawSearchProjects = parseDelimitedStringList(options.project) ?? [];
 		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
 		const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
-		const types = rawTypes
-			? rawTypes
-					.map((value: string) => value.toLowerCase())
-					.filter((value: string): value is SearchResultType => {
-						if (!allowedTypes.includes(value as SearchResultType)) {
-							console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
-							return false;
-						}
-						return true;
-					})
+		const types: SearchResultType[] = rawTypes
+			? parseSearchTypeOption(rawTypes)
 			: modifiedFileFilters?.length || rawTaskTypes.length > 0 || rawSearchProjects.length > 0
 				? ["task"]
 				: allowedTypes;
@@ -2488,12 +2483,12 @@ addListWindowOptions(searchCommand)
  * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
  * there is nothing for a verdict to describe. Callers pass local results only.
  */
-async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promise<SearchResultInput[]> {
+async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promise<SearchResultWithReadiness[]> {
 	const searchedTasks = results.flatMap((result) => (isTaskSearchResult(result) ? [result.task] : []));
 	const projectedTaskRows = (searchedTasks.length > 0 ? await loadTaskListItems(core, searchedTasks) : [])[
 		Symbol.iterator
 	]();
-	const projectedResults: SearchResultInput[] = [];
+	const projectedResults: SearchResultWithReadiness[] = [];
 	for (const result of results) {
 		if (!isTaskSearchResult(result)) {
 			projectedResults.push(result);
@@ -2542,14 +2537,6 @@ function buildSearchFilterDescription(filters: {
 	return parts.join(" • ");
 }
 
-/** Plain search output groups results by type, in this order and under these headings. */
-const SEARCH_RESULT_TYPES = ["task", "document", "decision"] as const;
-const SEARCH_RESULT_HEADINGS: Record<SearchResultType, string> = {
-	task: "Tasks:",
-	document: "Documents:",
-	decision: "Decisions:",
-};
-
 /**
  * Search results as the output lists them: tasks from other branches are left out, plain text groups
  * the results by type, and JSON keeps relevance order.
@@ -2560,34 +2547,9 @@ function searchResultsInPrintedOrder(results: SearchResult[], outputMode: "plain
 	return SEARCH_RESULT_TYPES.flatMap((type) => printable.filter((result) => result.type === type));
 }
 
-function formatSearchResultRow(result: SearchResult): string {
-	const scoreText = formatScore(result.score);
-	if (result.type === "task") {
-		const { task } = result;
-		const statusText = task.status ? ` (${task.status})` : "";
-		const priorityText = task.priority ? ` [${task.priority.toUpperCase()}]` : "";
-		return `  ${task.id} - ${task.title}${statusText}${priorityText}${scoreText}`;
-	}
-	if (result.type === "document") return `  ${documentListRow(result.document)}${scoreText}`;
-	return `  ${result.decision.id} - ${result.decision.title}${scoreText}`;
-}
-
 /** Prints search results given in plain printed order, under one heading per result type. */
 function printSearchResults(results: SearchResult[]): void {
-	const sections = SEARCH_RESULT_TYPES.flatMap((type) => {
-		const group = results.filter((result) => result.type === type);
-		return group.length > 0 ? [[SEARCH_RESULT_HEADINGS[type], ...group.map(formatSearchResultRow)].join("\n")] : [];
-	});
-	console.log(sections.length > 0 ? sections.join("\n\n") : "No results found.");
-}
-
-function formatScore(score: number | null): string {
-	if (score === null || score === undefined) {
-		return "";
-	}
-	// Invert score so higher is better (Fuse.js uses 0=perfect match, 1=no match)
-	const invertedScore = 1 - score;
-	return ` [score ${invertedScore.toFixed(3)}]`;
+	console.log(formatSearchPlainText(results));
 }
 
 function parseDocumentSearchLimit(value: unknown): number | undefined | null {
@@ -2604,10 +2566,6 @@ function parseDocumentSearchLimit(value: unknown): number | undefined | null {
 		return null;
 	}
 	return parsed;
-}
-
-function documentListRow(document: DocType): string {
-	return `${documentSelector(document)} - ${document.title}`;
 }
 
 function formatDocumentSearchTags(document: DocType): string {

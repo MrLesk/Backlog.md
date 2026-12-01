@@ -78,26 +78,45 @@ export async function readWorkspaceProjectData(core: Core): Promise<WorkspacePro
 	};
 }
 
+/** A project of the workspace file that could not be read, and why. */
+export interface UnreadableWorkspaceProject {
+	id: string;
+	name: string;
+	path: string;
+	error: string;
+}
+
+/** A project of the workspace file with the working copy read from its checkout. */
+export type WorkspaceCheckout = { id: string; name: string; path: string; core: Core } & Awaited<
+	ReturnType<typeof readCheckoutTasks>
+>;
+
+/**
+ * Opens one project of the workspace file the way every workspace command does. Its name is the one in
+ * the workspace file, else the configured project name, else its key. A project the workspace file
+ * already marks, or one without a readable configuration, comes back with the reason instead of
+ * throwing, so the caller can report it and go on with the other projects.
+ */
+export async function readWorkspaceCheckout(
+	project: WorkspaceProject,
+): Promise<WorkspaceCheckout | UnreadableWorkspaceProject> {
+	const { id, path } = project;
+	if (project.error) return { id, name: project.name ?? id, path, error: project.error };
+	try {
+		const core = new Core(path);
+		const checkout = await readCheckoutTasks(core);
+		return { id, name: project.name ?? checkout.config.projectName ?? id, path, core, ...checkout };
+	} catch (error) {
+		return { id, name: project.name ?? id, path, error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 /** Count the active tasks in the named checkout. Loading other branches can fetch remote refs. */
 export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
-	const { id, path } = project;
-	let name = project.name ?? id;
-	if (project.error) return { id, name, path, error: project.error };
-
-	try {
-		const { config, statusCounts } = await readCheckoutTasks(new Core(path));
-		name = project.name ?? config.projectName ?? id;
-
-		return {
-			id,
-			name,
-			path,
-			taskPrefix: getPrefixForType(EntityType.Task, config),
-			statusCounts,
-		};
-	} catch (error) {
-		return { id, name, path, error: error instanceof Error ? error.message : String(error) };
-	}
+	const checkout = await readWorkspaceCheckout(project);
+	if ("error" in checkout) return checkout;
+	const { id, name, path, config, statusCounts } = checkout;
+	return { id, name, path, taskPrefix: getPrefixForType(EntityType.Task, config), statusCounts };
 }
 
 /** A workspace key selects exactly the checkout named in the manifest, never an ancestor or a display name. */

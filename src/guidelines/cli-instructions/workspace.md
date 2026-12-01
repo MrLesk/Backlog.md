@@ -19,6 +19,10 @@ A replacement decision must belong to the same owner as the decision it supersed
 
 When working in a project from this workspace, follow its project-specific decision if it differs from shared guidance. A session opened directly in the project sees only its own records. The workspace stores shared records in `backlog/` next to its manifest. Set `backlog_directory` in the workspace file to `.backlog` or another relative folder to use a different location.
 
+### Search the workspace
+
+Run `backlog workspace search "invoice" --plain` to search every project and the workspace's own documents and decisions. The workspace's records come first, then each project under its name and key in the order of the workspace file. A project lists the results that `backlog --workspace-project <key> search "invoice" --plain` prints for its working copy; results are not ranked across projects. A project that cannot be read is listed with the reason. Use `--type task`, `--type document` or `--type decision` to choose result types, `--limit <n>` to cap the results of each project, and `--json` for versioned output grouped the same way. Open a project result with its key, for example `backlog --workspace-project api task view TASK-1 --plain`, and a workspace record with `backlog workspace doc view doc-1 --plain` or `backlog workspace decision view decision-1 --plain`. Searching leaves the workspace and its checkouts unchanged.
+
 ### Workspace file
 
 Run `backlog workspace list` in the directory containing `backlog-workspace.yml`, or use `backlog workspace list --file <path>` to select a file. Add or remove projects by editing the file:

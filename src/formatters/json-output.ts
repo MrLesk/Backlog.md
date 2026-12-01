@@ -1,13 +1,8 @@
 import { isAbsolute, join, relative } from "node:path";
+import type { SearchResultWithReadiness } from "../core/search-service.ts";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
-import type {
-	Decision,
-	DecisionSearchResult,
-	Document,
-	DocumentSearchResult,
-	Task,
-	TaskSearchResult,
-} from "../types/index.ts";
+import type { StoreMatches, WorkspaceSearch } from "../core/workspace-search.ts";
+import type { Decision, Document, Task } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import type { ListPage } from "../utils/list-window.ts";
@@ -300,39 +295,49 @@ export function decisionListJson(decisions: Decision[], page?: ListPage<unknown>
 	};
 }
 
-/**
- * A search result set whose task records already carry readiness.
- *
- * The verdict travels on the record inside each result rather than being looked up by ID: two files
- * can claim one ID with different dependencies, and each claimant has to keep its own answer.
- */
-export type SearchResultInput =
-	| DocumentSearchResult
-	| DecisionSearchResult
-	| (Omit<TaskSearchResult, "task"> & {
-			task: TaskListItem;
-	  });
+function toSearchResultJson(result: SearchResultWithReadiness, projectRoot: string, docsDir: string): SearchResultJson {
+	if (result.type === "task") return { type: "task", data: toTaskSummaryJson(result.task) };
+	if (result.type === "document") {
+		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
+	}
+	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
+}
 
 /** The search envelope for results the CLI already narrowed to printable ones, without tasks from other branches. */
 export function searchJson(
-	results: SearchResultInput[],
+	results: SearchResultWithReadiness[],
 	projectRoot: string,
 	docsDir: string,
 	page?: ListPage<unknown>,
 ) {
-	const publicResults: SearchResultJson[] = [];
-	for (const result of results) {
-		if (result.type === "task") {
-			publicResults.push({ type: "task", data: toTaskSummaryJson(result.task) });
-			continue;
-		}
-		if (result.type === "document") {
-			publicResults.push({ type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) });
-			continue;
-		}
-		publicResults.push({ type: "decision", data: toDecisionSummaryJson(result.decision) });
-	}
-	return { schemaVersion: 1, kind: "search" as const, results: publicResults, ...cutListJson(page) };
+	return {
+		schemaVersion: 1,
+		kind: "search" as const,
+		results: results.map((result) => toSearchResultJson(result, projectRoot, docsDir)),
+		...cutListJson(page),
+	};
+}
+
+/**
+ * The workspace search grouped like its text output: the workspace's own records, then each project
+ * named as `workspace list --json` names it. Each result has the form `backlog search --json` gives it.
+ */
+export function workspaceSearchJson({ workspace, projects }: WorkspaceSearch) {
+	const resultsJson = (store: StoreMatches & { path: string }) =>
+		store.results.map((result) => toSearchResultJson(result, store.path, store.docsDirectory));
+	return {
+		schemaVersion: 1,
+		kind: "workspace-search" as const,
+		workspace:
+			"error" in workspace
+				? { path: workspace.path, error: workspace.error }
+				: { path: workspace.path, results: resultsJson(workspace) },
+		projects: projects.map((project) =>
+			"error" in project
+				? { id: project.id, name: project.name, path: project.path, error: project.error }
+				: { id: project.id, name: project.name, path: project.path, results: resultsJson(project) },
+		),
+	};
 }
 
 export function formatJson(value: unknown): string {
