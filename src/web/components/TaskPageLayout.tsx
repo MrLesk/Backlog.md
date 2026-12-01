@@ -345,9 +345,10 @@ function fileNameOf(path: string): string {
 
 /**
  * The two kinds of buttons of a task page's head, its file viewer and the dialog that creates a task, as drawn:
- * outlined, and ink for the main action.
+ * outlined, and ink for the main action. A button that must keep keyboard focus while it waits is marked aria-disabled
+ * instead of disabled, and dims the same way.
  */
 export const SECONDARY_BUTTON =
-	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50";
+	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50 aria-disabled:opacity-50";
 export const PRIMARY_BUTTON =
-	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50";
+	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50 aria-disabled:opacity-50";

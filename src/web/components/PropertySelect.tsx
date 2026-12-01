@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 interface PropertySelectProps {
 	/** The accessible name of the select, such as "Task status". */
@@ -9,7 +9,9 @@ interface PropertySelectProps {
 	disabled?: boolean;
 	describedBy?: string;
 	invalid?: boolean;
-	/** The value as drawn: a status mark, priority bars, a chip or text. */
+	/** The select itself, for a page that moves keyboard focus to it. */
+	ref?: Ref<HTMLSelectElement>;
+	/** The value as drawn: a status mark or badge, priority bars, a chip or text. */
 	children: ReactNode;
 }
 
@@ -26,6 +28,7 @@ export default function PropertySelect({
 	disabled,
 	describedBy,
 	invalid,
+	ref,
 	children,
 }: PropertySelectProps) {
 	return (
@@ -34,6 +37,7 @@ export default function PropertySelect({
 				{children}
 			</span>
 			<select
+				ref={ref}
 				aria-label={label}
 				aria-describedby={describedBy}
 				aria-invalid={invalid || undefined}

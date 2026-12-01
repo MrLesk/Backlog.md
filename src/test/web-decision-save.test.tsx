@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, mock } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { Decision } from "../types/index.ts";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
+import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
@@ -47,30 +48,52 @@ const record: Decision = {
 	context: "Old context", decision: "Keep this choice", consequences: "",
 	rawContent: "## Context\n\nOld context\n\n## Revisit trigger\nReview next year.\n\n## Decision\nKeep this choice",
 };
+const proposed: Decision = { ...record, status: "proposed" };
+const standardStatuses = ["proposed", "accepted", "rejected", "superseded"];
+const decisionPath = "/decisions/1/database";
 
-async function openEditor(path: string, refusal?: number, reload?: Promise<void>) {
-	let savedRecord = record;
+interface DecisionServer {
+	/** The decision the server stores. Every write it accepts changes it. */
+	stored?: Decision;
+	statuses?: string[];
+	/** The server refuses writes with this HTTP status while it is set. */
+	refusal?: number;
+	/** Writes are answered once this settles. */
+	writesWait?: Promise<void>;
+	/** Reads after a write are answered once this settles. */
+	reload?: Promise<void>;
+	/** A static export: the page reads the stored decision and cannot write. */
+	readOnly?: boolean;
+}
+
+async function openDecision(path: string, options: DecisionServer = {}) {
+	const server = { refusal: options.refusal };
+	let saved = options.stored ?? record;
 	const writes: RequestInit[] = [];
 	globalThis.fetch = (async (input, init) => {
-		if (String(input).endsWith("/decision-statuses")) return Response.json(["proposed", "accepted", "reviewing"]);
+		if (String(input).endsWith("/decision-statuses")) return Response.json(options.statuses ?? ["proposed", "accepted", "reviewing"]);
 		if (init?.method === "PUT" || init?.method === "POST") {
 			writes.push(init);
-			if (refusal) return Response.json({ error: "Server refused this write." }, { status: refusal });
+			await options.writesWait;
+			if (server.refusal) return Response.json({ error: "Server refused this write." }, { status: server.refusal });
 			const patch = JSON.parse(String(init.body));
-			savedRecord = { ...record, ...patch, rawContent: record.rawContent.replace("Old context", patch.context ?? "Old context") };
-			return Response.json(init.method === "POST" ? savedRecord : { success: true });
+			saved = { ...saved, ...patch, rawContent: saved.rawContent.replace("Old context", patch.context ?? "Old context") };
+			return Response.json(init.method === "POST" ? saved : { success: true });
 		}
-		if (writes.length && reload) await reload;
-		return Response.json(savedRecord);
+		if (writes.length && options.reload) await options.reload;
+		return Response.json(saved);
 	}) as typeof fetch;
+	const onRefreshData = mock(async () => {});
+	const page = <ThemeProvider><MemoryRouter initialEntries={[path]}><Routes>
+		<Route path="/decisions/:id/:title?" element={<DecisionDetail decisions={[]} onRefreshData={onRefreshData} />} />
+	</Routes></MemoryRouter></ThemeProvider>;
+	const exported = { version: "1.0.0", config: { projectName: "Export", statuses: ["To Do"], labels: [], dateFormat: "yyyy-mm-dd" }, decisions: [saved] };
 	const container = document.getElementById("root")!;
 	root = createRoot(container);
 	await act(async () => {
-		root?.render(<ThemeProvider><MemoryRouter initialEntries={[path]}><Routes>
-			<Route path="/decisions/:id/:title?" element={<DecisionDetail decisions={[]} onRefreshData={async () => {}} />} />
-		</Routes></MemoryRouter></ThemeProvider>);
+		root?.render(options.readOnly ? <BrowserAccessProvider snapshot={exported}>{page}</BrowserAccessProvider> : page);
 	});
-	return { container, writes };
+	return { container, writes, server, onRefreshData };
 }
 
 function button(name: string) {
@@ -79,14 +102,39 @@ function button(name: string) {
 	return result;
 }
 
+function buttonNames() {
+	return Array.from(document.querySelectorAll("button"), item => item.textContent?.trim());
+}
+
 function field(name: string) {
 	const result = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`);
 	if (!result) throw new Error("Missing field: " + name);
 	return result;
 }
 
+function statusControl() {
+	const result = document.querySelector<HTMLSelectElement>('select[aria-label="Decision status"]');
+	if (!result) throw new Error("Missing Status control");
+	return result;
+}
+
+function choose(select: HTMLSelectElement, value: string) {
+	select.value = value;
+	select.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+function properties() {
+	const result = document.querySelector('section[aria-label="Properties"]');
+	if (!result) throw new Error("Missing Properties");
+	return result;
+}
+
+function bodies(writes: RequestInit[]) {
+	return writes.map(write => JSON.parse(String(write.body)));
+}
+
 it("saves changed decision fields only, then reads the complete saved Markdown", async () => {
-	const { container, writes } = await openEditor("/decisions/1/database");
+	const { container, writes } = await openDecision(decisionPath);
 	await act(async () => button("Edit").click());
 	const status = document.querySelector("select")!;
 	expect(Array.from(status.options).map(option => option.value)).toEqual(["proposed", "accepted", "reviewing"]);
@@ -109,7 +157,7 @@ it("saves changed decision fields only, then reads the complete saved Markdown",
 it("waits for the saved decision before offering another edit", async () => {
 	let release!: () => void;
 	const reload = new Promise<void>(resolve => { release = resolve; });
-	const { container } = await openEditor("/decisions/1/database?edit=true", undefined, reload);
+	const { container } = await openDecision("/decisions/1/database?edit=true", { reload });
 	await act(async () => setNativeInputValue(field("context"), "Already saved context"));
 	await act(async () => button("Save").click());
 	expect(Array.from(container.querySelectorAll("button")).some(item => item.textContent === "Edit")).toBe(false);
@@ -119,7 +167,7 @@ it("waits for the saved decision before offering another edit", async () => {
 });
 
 it("sends nothing when an edit is reverted or canceled", async () => {
-	const { writes } = await openEditor("/decisions/1/database?edit=true");
+	const { writes } = await openDecision("/decisions/1/database?edit=true");
 	expect(button("Save").disabled).toBe(true);
 	await act(async () => setNativeInputValue(field("decision"), "Replace it"));
 	await act(async () => setNativeInputValue(field("decision"), "Keep this choice"));
@@ -129,7 +177,7 @@ it("sends nothing when an edit is reverted or canceled", async () => {
 });
 
 it.each([400, 404, 409, 500])("keeps the edit and reports a %i refusal", async status => {
-	const { container, writes } = await openEditor("/decisions/1/database?edit=true", status);
+	const { container, writes } = await openDecision("/decisions/1/database?edit=true", { refusal: status });
 	await act(async () => setNativeInputValue(field("consequences"), "Keep my input"));
 	await act(async () => button("Save").click());
 	expect(writes).toHaveLength(1);
@@ -138,7 +186,7 @@ it.each([400, 404, 409, 500])("keeps the edit and reports a %i refusal", async s
 });
 
 it("sends a new decision's entered fields together and keeps them when creation fails", async () => {
-	const { container, writes } = await openEditor("/decisions/new", 400);
+	const { container, writes } = await openDecision("/decisions/new", { refusal: 400 });
 	await act(async () => setNativeInputValue(field("title"), "New decision"));
 	await act(async () => setNativeInputValue(field("alternatives"), "Try both."));
 	await act(async () => button("Save").click());
@@ -146,4 +194,90 @@ it("sends a new decision's entered fields together and keeps them when creation 
 	expect(JSON.parse(String(writes[0]?.body))).toEqual({ title: "New decision", alternatives: "Try both." });
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Server refused this write.");
 	expect(field("title").value).toBe("New decision");
+});
+
+it.each([
+	["Accept", "accepted"],
+	["Reject", "rejected"],
+])("%s saves the status once, then shows it without the bar and keeps focus on the Status control", async (name, status) => {
+	let answer!: () => void;
+	const writesWait = new Promise<void>(resolve => { answer = resolve; });
+	const { container, writes, onRefreshData } = await openDecision(decisionPath, { stored: proposed, statuses: standardStatuses, writesWait });
+	button(name).focus();
+	await act(async () => button(name).click());
+	// While the save runs, both buttons are marked unavailable but stay focusable, and another activation is ignored.
+	for (const pending of [button("Accept"), button("Reject")]) {
+		expect(pending.getAttribute("aria-disabled")).toBe("true");
+		expect(pending.disabled).toBe(false);
+	}
+	await act(async () => button("Accept").click());
+	await act(async () => answer());
+	expect(bodies(writes)).toEqual([{ status }]);
+	expect(container.textContent).not.toContain("Proposed, not decided yet");
+	expect(statusControl().value).toBe(status);
+	expect(document.activeElement).toBe(statusControl());
+	expect(onRefreshData).toHaveBeenCalledTimes(1);
+});
+
+it("lists the configured statuses by label in the Status control and saves another one, but not the current one", async () => {
+	const { container, writes } = await openDecision(decisionPath, { stored: proposed, statuses: standardStatuses });
+	expect(Array.from(statusControl().options, option => [option.value, option.text])).toEqual([
+		["proposed", "Proposed"],
+		["accepted", "Accepted"],
+		["rejected", "Rejected"],
+		["superseded", "Superseded"],
+	]);
+	await act(async () => choose(statusControl(), "proposed"));
+	expect(writes).toHaveLength(0);
+	await act(async () => choose(statusControl(), "superseded"));
+	expect(bodies(writes)).toEqual([{ status: "superseded" }]);
+	expect(statusControl().value).toBe("superseded");
+	expect(container.textContent).not.toContain("Proposed, not decided yet");
+});
+
+it("offers Accept and Reject only for statuses the project configures", async () => {
+	await openDecision(decisionPath, { stored: proposed, statuses: ["proposed", "accepted", "reviewing"] });
+	expect(buttonNames()).toContain("Accept");
+	expect(buttonNames()).not.toContain("Reject");
+});
+
+it("keeps a stored status the configuration does not list as the current choice", async () => {
+	await openDecision(decisionPath, { stored: { ...record, status: "Needs counsel" }, statuses: standardStatuses });
+	expect(statusControl().value).toBe("Needs counsel");
+	expect(Array.from(statusControl().options, option => option.value)).toEqual(["Needs counsel", ...standardStatuses]);
+});
+
+it("shows a refused status change at the control that made it and keeps the stored status", async () => {
+	const { container, writes, server } = await openDecision(decisionPath, { stored: proposed, statuses: standardStatuses, refusal: 409 });
+	await act(async () => button("Accept").click());
+	let alerts = container.querySelectorAll('[role="alert"]');
+	expect(alerts).toHaveLength(1);
+	expect(alerts[0]?.textContent).toBe("Server refused this write.");
+	expect(alerts[0]?.previousElementSibling?.textContent).toContain("Proposed, not decided yet");
+	expect(statusControl().value).toBe("proposed");
+
+	await act(async () => choose(statusControl(), "superseded"));
+	alerts = container.querySelectorAll('[role="alert"]');
+	expect(alerts).toHaveLength(1);
+	expect(properties().contains(alerts[0] ?? null)).toBe(true);
+	expect(statusControl().getAttribute("aria-describedby")).toBe(alerts[0]?.id ?? "");
+	expect(statusControl().value).toBe("proposed");
+	expect(container.textContent).toContain("Proposed, not decided yet");
+
+	server.refusal = undefined;
+	await act(async () => button("Reject").click());
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+	expect(statusControl().value).toBe("rejected");
+	expect(writes).toHaveLength(3);
+});
+
+it.each([
+	["in a read-only browser", { stored: proposed, readOnly: true }],
+	["on an archived decision", { stored: { ...proposed, archived: true } }],
+])("shows the status as plain text, without Accept, Reject or a Status control, %s", async (_, options) => {
+	const { container } = await openDecision(decisionPath, { statuses: standardStatuses, ...options });
+	expect(container.textContent).toContain("Proposed, not decided yet");
+	expect(properties().textContent).toContain("Proposed");
+	expect(container.querySelector("select")).toBeNull();
+	expect(buttonNames().filter(name => name === "Accept" || name === "Reject")).toEqual([]);
 });
