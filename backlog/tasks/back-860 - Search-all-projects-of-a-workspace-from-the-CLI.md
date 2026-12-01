@@ -1,11 +1,11 @@
 ---
 id: BACK-860
 title: Search all projects of a workspace from the CLI
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:41Z'
-updated_date: '2026-12-01T23:55:48Z'
+updated_date: '2026-12-01T23:56:17Z'
 labels:
   - cli
 dependencies:
@@ -46,23 +46,23 @@ Searching all projects starts in the CLI, so the search dialog of the browser ca
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `backlog workspace search <query>` prints the matching tasks, documents and decisions of every project in the workspace file, and the documents and decisions owned by the workspace, grouped by project and named by workspace key and project name
-- [ ] #2 Inside a project the matches and their order are the ones `backlog --workspace-project <key> search <query>` prints for the working copy of that project
-- [ ] #3 `--type` limits the results to tasks, documents or decisions, and `--limit` caps the results of each project
-- [ ] #4 `--plain` prints text for people and agents, and `--json` prints the versioned JSON form, grouped like the text, in which each group names its workspace key and each result has the form `backlog search --json` gives it
-- [ ] #5 A project that cannot be read is named with the reason and does not hide the results of the other projects, in the way `backlog workspace list` reports such a project
-- [ ] #6 The command only reads: it changes no file in any project
-- [ ] #7 It finds the workspace file like the other workspace commands, including `--workspace-file`
-- [ ] #8 `backlog workspace search --help` and the workspace CLI instructions describe the command with an example
-- [ ] #9 The search across projects is one core function that takes the workspace and the query, so another interface can call it without going through the CLI
-- [ ] #10 Tests cover results from two projects and from the workspace records, the type filter, the limit per project, the JSON form and a project that cannot be read
+- [x] #1 `backlog workspace search <query>` prints the matching tasks, documents and decisions of every project in the workspace file, and the documents and decisions owned by the workspace, grouped by project and named by workspace key and project name
+- [x] #2 Inside a project the matches and their order are the ones `backlog --workspace-project <key> search <query>` prints for the working copy of that project
+- [x] #3 `--type` limits the results to tasks, documents or decisions, and `--limit` caps the results of each project
+- [x] #4 `--plain` prints text for people and agents, and `--json` prints the versioned JSON form, grouped like the text, in which each group names its workspace key and each result has the form `backlog search --json` gives it
+- [x] #5 A project that cannot be read is named with the reason and does not hide the results of the other projects, in the way `backlog workspace list` reports such a project
+- [x] #6 The command only reads: it changes no file in any project
+- [x] #7 It finds the workspace file like the other workspace commands, including `--workspace-file`
+- [x] #8 `backlog workspace search --help` and the workspace CLI instructions describe the command with an example
+- [x] #9 The search across projects is one core function that takes the workspace and the query, so another interface can call it without going through the CLI
+- [x] #10 Tests cover results from two projects and from the workspace records, the type filter, the limit per project, the JSON form and a project that cannot be read
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -124,3 +124,15 @@ Verification of this round:
 - Hand run: the workspace search JSON is identical to the first round's; no file changed and no Git command ran.
 - `check:types` and `check .` pass; codehygiene finds nothing in the changed lines. Focused tests: 122 pass in 12 files. Full `bun run test`: 3773 pass, 13 skip, 25 fail: the 24 known failures plus one watcher timeout in `src/test/content-store.test.ts`. `content-store`, `server-hostname`, `server-project-files`, `cli-decision-archive` and `cli-create-preserves-existing-files` pass when run without the rest of the suite (168 tests); `scripts/update-nix.test.cjs` fails the same way on the base commit.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added `backlog workspace search <query>`. It searches every project in the workspace file and the workspace's own documents and decisions, and groups the results: the workspace records first, then each project under `Name (key) — path` in file order. Inside a project the matches and their order are those `backlog --workspace-project <key> search` prints for its working copy, because each Backlog folder is searched with the same `SearchIndex`. A project that cannot be read is listed with the reason, as `workspace list` lists it. Options: `--type`, `--limit` (per project and for the workspace records), `--plain`, `--json` (`kind: "workspace-search"`, each result in the `backlog search --json` form) and `--file`/`--workspace-file`.
+
+The search across projects is one core function, `searchWorkspace` in `src/core/workspace-search.ts`, which the browser can call later. It reads each checkout as it is on disk and never uses the ContentStore or Git. `backlog search` with default settings runs `git fetch`, can hide a working-copy task whose copy on another branch is further along, and creates data folders in a config-only project; this search does none of that. To share code with `backlog search`, its plain row format, `--type` parsing, result readiness and the list of result types moved out of `cli.ts`; its output stayed byte-identical in every case compared before and after.
+
+Verification: 5 new tests in `src/test/workspace-search.test.ts` (grouping, parity with the per-project search, unreadable projects, `--type`, `--limit`, JSON with `--workspace-file`, help and instructions, an unchanged file snapshot including a Git checkout with a remote). A hand run on a temporary workspace showed no Git command and no file change. `check:types` and `check .` pass. The full suite's 25 failures are outside this change: they fail the same way on the base commit or when another test runs first, or they are timeouts that pass alone.
+
+Follow-ups reported, not done here: `backlog search` fetches and reads other branches; it creates folders in a config-only project; `workspace doc search` creates a folder tree in the records folder although it is documented as read-only; `src/test/offline-mode.test.ts` leaves `process.env.DEBUG` set to "undefined", which breaks later stdout assertions in a single-process test run.
+<!-- SECTION:FINAL_SUMMARY:END -->
