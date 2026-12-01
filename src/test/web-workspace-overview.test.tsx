@@ -36,6 +36,8 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 		// Every question has its answer, so nothing waits.
 		"TASK-3": [{ index: 1, body: "Who owns it?", createdDate: localDaysAgo(5), answer: { body: "We do", createdDate: localDaysAgo(4) } }],
 	};
+	// Older than a week, so its row shows the date itself, in the configured dd/mm/yyyy.
+	const oldestDraftDate = localDaysAgo(40);
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input), "http://localhost");
 		const [, , id, , endpoint] = url.pathname.split("/");
@@ -61,7 +63,7 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 		expect(endpoint).toBe("overview");
 		expect(url.searchParams.get("records")).toBe("true");
 		return Response.json({
-			config: { projectName: id, statuses },
+			config: { projectName: id, statuses, dateFormat: "dd/mm/yyyy" },
 			tasks: records,
 			openTasks: id === "First" ? 3 : 4,
 			statusCounts: statuses.map((status) => [
@@ -73,11 +75,11 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 				id: "decision-" + (index + 1),
 				title: id + " proposal",
 				status,
-				date: "2026-11-01",
+				date: localDaysAgo(1),
 			})),
 			drafts: [
-				{ id: "DRAFT-2", title: "Later", createdDate: "2026-11-02" },
-				{ id: "DRAFT-1", title: id + " draft", createdDate: "2026-10-01" },
+				{ id: "DRAFT-2", title: "Later", createdDate: localDaysAgo(20) },
+				{ id: "DRAFT-1", title: id + " draft", createdDate: oldestDraftDate },
 			],
 		});
 	}) as typeof fetch;
@@ -111,7 +113,11 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 			name + " proposal",
 			name + " draft and 1 more",
 		]);
-		expect(waiting[0]?.querySelector(".overview-date")?.textContent).toBe("asked 3d ago");
+		expect(waiting.map((link) => link.querySelector(".overview-date")?.textContent)).toEqual([
+			"asked 3d ago",
+			"proposed yesterday",
+			"oldest " + oldestDraftDate.split("-").reverse().join("/"),
+		]);
 		expect(waiting.map((link) => link.querySelector(".overview-attribution")?.textContent)).toEqual([name, name, name]);
 	}
 	expect(dom.querySelector('[role="alert"]')?.textContent).toBe("Directory missing");
