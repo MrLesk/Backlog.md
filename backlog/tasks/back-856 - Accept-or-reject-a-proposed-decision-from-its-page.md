@@ -1,11 +1,11 @@
 ---
 id: BACK-856
 title: Accept or reject a proposed decision from its page
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T20:49:07Z'
-updated_date: '2026-12-01T23:47:15Z'
+updated_date: '2026-12-01T23:48:01Z'
 labels:
   - web
 dependencies:
@@ -37,23 +37,23 @@ The change is browser only. `backlog decision edit <id> -s <status>` already cha
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On a proposed decision the bar offers Accept and Reject; choosing one saves the status accepted or rejected, the page shows the new status and the bar is gone, without a reload
-- [ ] #2 The Status property is a control that lists the configured decision statuses and saves the one chosen; choosing the current status sends no request
-- [ ] #3 Accept and Reject are offered only when the configured decision statuses contain accepted and rejected, so no button saves a status the project does not have
-- [ ] #4 A decision that cannot be changed shows its status as plain text and no buttons: an archived decision, and any decision in a read-only browser
-- [ ] #5 When a save fails, the page keeps showing the stored status and reports the error, and the controls work again afterwards
-- [ ] #6 The controls behave the same on a project decision and on a workspace decision
-- [ ] #7 After a decision is accepted or rejected it leaves the Waiting for you list on the Overview, and the decision log shows the new status, without a reload
-- [ ] #8 The buttons and the status control work by keyboard, and keyboard focus stays on the page after the bar disappears
-- [ ] #9 The bar, the buttons and the control use the shared color tokens and read correctly in light and dark
-- [ ] #10 Tests cover accepting, rejecting, changing the status through the control, the unchanged-status case and the read-only case
+- [x] #1 On a proposed decision the bar offers Accept and Reject; choosing one saves the status accepted or rejected, the page shows the new status and the bar is gone, without a reload
+- [x] #2 The Status property is a control that lists the configured decision statuses and saves the one chosen; choosing the current status sends no request
+- [x] #3 Accept and Reject are offered only when the configured decision statuses contain accepted and rejected, so no button saves a status the project does not have
+- [x] #4 A decision that cannot be changed shows its status as plain text and no buttons: an archived decision, and any decision in a read-only browser
+- [x] #5 When a save fails, the page keeps showing the stored status and reports the error, and the controls work again afterwards
+- [x] #6 The controls behave the same on a project decision and on a workspace decision
+- [x] #7 After a decision is accepted or rejected it leaves the Waiting for you list on the Overview, and the decision log shows the new status, without a reload
+- [x] #8 The buttons and the status control work by keyboard, and keyboard focus stays on the page after the bar disappears
+- [x] #9 The bar, the buttons and the control use the shared color tokens and read correctly in light and dark
+- [x] #10 Tests cover accepting, rejecting, changing the status through the control, the unchanged-status case and the read-only case
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -67,6 +67,8 @@ The change is browser only. `backlog decision edit <id> -s <status>` already cha
 6. Freshness: the reread shows the new status and removes the bar; onRefreshData reloads the decision log (project App and WorkspaceRecords alike). The Overview needs no change: it reads on page load and its record watcher reloads it when the decision file changes. To verify in the browser.
 7. Tests, extending src/test/web-decision-save.test.tsx (its server helper becomes openDecision with the stored decision, the statuses, a refusal switch, held writes and a read-only mode): Accept and Reject (aria-disabled while saving without disabled, one PUT despite another activation, new status shown, bar gone, focus on the Status control, onRefreshData called); Status control (labels, the current status sends nothing, another status saves); no Reject when the project has no rejected status; an unlisted stored status stays the current choice; refused saves (alert below the bar for Accept, under the control for the control, one alert each time, stored status kept, a retry works); read-only browser and archived decision (plain badge, no buttons, no control). No separate workspace test: the coordinator checks workspace decisions in the browser.
 8. Checks: bun run check:types, bun run check ., focused tests, bun run test; codehygiene on changed files; browser check in light and dark, desktop and narrow, on a project and a workspace decision, and the Overview's Waiting for you after a decision.
+
+9. Review round: the bar's button group sits 10px from the border (pl-3.5 pr-2.5). The Status control also dims while a save runs (PropertySelect saving: aria-disabled on the select, the same opacity as disabled). The current status is the configured status matched without regard to letter case, used as the select value and in the unchanged check. As the control's face the caret badge is 20px tall, like the other property faces, so the hovered frame keeps a gap around it. The shared buttons' comment names the pages that use them.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -80,3 +82,17 @@ Full suite: the failures are unrelated to this change. update-nix.test.cjs needs
 
 Review round: the bar is pl-3.5 pr-2.5, so its button group sits 10px from the border at the top, right and bottom, also in the corner where the buttons wrap on a phone. The Status control dims while a save runs: PropertySelect takes saving, which sets aria-disabled on the select and dims the field with the same opacity as disabled, so focus stays. The current status is the configured status matched without regard to letter case; it is the select value and the unchanged check, so a file holding proposed in a project configured with Proposed lists it once and never writes a case-only change. Hover gap: as the control's face the caret badge is 20px tall, like the other property faces, so the 26px frame keeps 2px around it. One pixel of padding inside PropertySelect was the alternative: it kept the 24px badge but made the Status row 28px and set the badge 1px below its label. Task property fields measured 26px before and after. The comment of the shared buttons names task, document and decision pages.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A proposed decision can now be decided where it is read. The amber bar offers Accept and Reject, and the Status property is a control listing the configured decision statuses by their badge labels.
+
+- One save path in DecisionReader serves the bar and the control. It sends the editor's update (`updateDecision(id, { status })`), ignores an unchanged status and a second activation while a save runs, and marks the bar buttons and the control as busy without disabling them, so keyboard focus stays. After a save, focus moves to the Status control, and the page rereads the decision and refreshes its lists the same way as after an edit.
+- A refused save is reported next to the control that made it: below the bar, or under the Status control. The page keeps showing the stored status.
+- Accept and Reject appear only when the project configures those statuses. Statuses are matched without regard to letter case, as in the CLI. An archived decision, or any decision in a read-only browser, renders as before.
+
+Verified with tests in web-decision-save.test.tsx (Accept, Reject, the control, unchanged status, letter case, unlisted status, refusals, read-only and archived), deliberate mutations that each failed the intended test, all 46 web test files, and a headless Chrome check of project and workspace decisions in light and dark at desktop and phone width. The check covered the decision log and the Overview updating without a reload.
+
+Risks and follow-ups: the full suite's failures here are unrelated and reproduce on the base commit (update-nix needs Node 26.12.1; offline-mode.test.ts leaks DEBUG="undefined" into later CLI tests run in the same process). The decision editor still loads the status list itself; BACK-867 is expected to reuse the reader's loading.
+<!-- SECTION:FINAL_SUMMARY:END -->
