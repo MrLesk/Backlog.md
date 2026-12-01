@@ -1,10 +1,11 @@
 ---
 id: BACK-864
 title: Rebuild the Drafts page on the redesigned page patterns
-status: To Do
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:56Z'
+updated_date: '2026-12-01T23:50:42Z'
 labels:
   - web
 dependencies:
@@ -13,6 +14,8 @@ references:
   - src/web/components/DraftsList.tsx
   - src/web/components/TaskList.tsx
   - src/web/components/RecordPage.tsx
+  - src/web/App.tsx
+  - src/web/components/TaskDetails.tsx
 type: enhancement
 ordinal: 457000
 ---
@@ -42,3 +45,31 @@ The Drafts page kept the layout it had before the redesign and only took the new
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Page (src/web/components/DraftsList.tsx, rewritten in the style of the redesigned components: tabs, double quotes). PageHeader with the title Drafts, the number of drafts in mono once they have loaded, and a toolbar with New draft at its right end, where New task, New doc and New decision sit: PRIMARY_BUTTON with the plus icon, calling onNewDraft as today. Below the header, on panel-gutter, one of: the error with Retry (role alert), "Loading drafts…" until the first read lands (role status), "No drafts" in one line, or the list. The page-shell wrapper, the "1 draft" text, the empty-state icon and its helper sentence go.
+
+2. Rows (DraftRow, local to DraftsList.tsx, as DocumentRow is local to DocumentationIndex.tsx). Each draft is a row in the grid of a top-level Tasks list row, built from the same shared parts: PriorityBars; the ID in mono, as wide as the longest ID so the IDs line up; StatusMark of the draft's status as the draft mark (Draft is not a workflow status, so StatusMark draws the dashed ring that the draft's own page shows, the look the Overview's Waiting for you row uses for drafts); the title as a TaskLink named by taskLinkLabel; then the details: TaskTags (type, project, labels), the first assignee and +N, the compact StoredDate (updated, else created, "Updated" for screen readers) and Promote to task. From 64rem of list width a row is one line; below that the details wrap onto a second line under the ID, and Promote to task ends that line. Hairline separators, hover bg-hover, panel-gutter, and a relative @container list, as in TaskList. TaskList.tsx does not change: its TaskRow carries status groups, subtask nesting and rails, the parent link and the question line, none of which a draft has, and it has no place for a row action.
+
+3. Opening a draft. A plain click on the title opens the draft over the Drafts page (/drafts?task=ID); Ctrl or Cmd-click and middle-click open its own page in a new tab (TaskLink). A plain click elsewhere on the row opens it too (isTaskOpeningClick and useOpenTask, as on a Tasks row).
+
+4. Promoting. Promote to task (SECONDARY_BUTTON) sends the request it sends today (apiClient.promoteDraft) and then reloads the list, so the draft leaves it; there is no confirmation, as today. The button stops its click so the row does not open the draft (as SubtaskMarker does). While a promotion runs, every Promote to task button is disabled, so a second click sends no request. A failed load or promotion shows its message with Retry, which reloads the list as today, below the header instead of in place of the whole page.
+
+5. Loading and live updates. drafts is null until the first read lands, which replaces the loading flag. A reload (the drafts-updated event App sends after every data refresh, and the reload after a promotion) keeps the rows on screen and swaps them when the read lands, instead of blinking to the loading line. The client sort goes: its comparator is NaN for DRAFT- IDs, so it never reordered anything and the page shows the server's order, by ID. Order of the rows: see Q1.
+
+6. App.tsx: the drafts route also passes statuses (for the mark), the configured priorities (for the bars) and the configured projects (for the project chip), as the Tasks page gets them.
+
+7. TaskDetails.tsx, the dialog title only: "Create new task" and "Create new draft".
+
+8. Tests, src/test/web-draft-editing.test.tsx (Web drafts list). The opening test clicks the title link instead of the old h3 heading, and its render passes statuses; it also checks that the link's address is the draft's own page (what a new tab opens) and that a click elsewhere on the row opens the draft. New: Promote to task on a row sends one request even when clicked twice while it runs, keeps the address at /drafts and removes the row after the reload. New: with no drafts the page says No drafts and New draft calls onNewDraft.
+
+9. Checks: bun run check:types, bun run check ., the focused tests, then bun run test. Build, serve a scratch project, and look at the page with drafts, without drafts and with a failed request, at desktop width and 390 px, light and dark. codehygiene on the changed files.
+
+Decisions asked before implementation:
+Q1. Order. backlog draft list and the terminal's drafts list order drafts by priority, then ID; the page shows them by ID. Recommended: sortTasks(drafts, "priority", priorities), as backlog draft list does, with a test. Otherwise the server's order by ID stays.
+Q2. The create dialog's Priority choices start with "No Priority" (TaskDetails.tsx), which AC #6 covers but the brief keeps out of scope. Recommended: "No priority", the spelling PriorityBars uses.
+Q3. New draft as PRIMARY_BUTTON is 26 px with 12 px text; New task is 32 px and New doc and New decision are 30 px. Recommended as written, since PRIMARY_BUTTON is the shared compact primary button; the alternative is the look of the record pages' New.
+Q4. BACK-863 also needs flat rows in the Tasks look. This plan needs no shared row; if one is wanted for both pages, decide it before either page builds its row.
+<!-- SECTION:PLAN:END -->
