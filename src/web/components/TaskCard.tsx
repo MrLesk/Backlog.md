@@ -9,6 +9,7 @@ import StoredDate from './StoredDate';
 import { ParentTaskLink, SubtaskBar } from './SubtaskControls';
 import SubtaskTree from './SubtaskTree';
 import TaskBranch from './TaskBranch';
+import TaskLastChange from './TaskLastChange';
 import { taskLinkLabel } from '../lib/task-links';
 import TaskLink, { isTaskOpeningClick } from './TaskLink';
 import TaskTags from './TaskTags';
@@ -260,10 +261,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
           {/* Footer with dates, branch and assignee */}
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-soft pt-1.5 text-[11px] text-ink-3">
-            {/* The task's last change, the same date as the last column of a Tasks list row. */}
             <span>
-              <span className="sr-only">Updated </span>
-              <StoredDate value={task.updatedDate || task.createdDate} dateFormat={dateFormat} compact />
+              <TaskLastChange task={task} dateFormat={dateFormat} />
             </span>
             {task.dueDate && <span>Due: <StoredDate value={task.dueDate} dateFormat={dateFormat} /></span>}
             {task.branch && <TaskBranch branch={task.branch} />}
