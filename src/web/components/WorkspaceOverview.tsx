@@ -7,10 +7,10 @@ import type { ProjectOverview, WorkspaceProjectView } from "../lib/workspace-ove
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";
+import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import TaskLink from "./TaskLink";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
-import { ProjectMark } from "./WorkspaceNavigation";
 
 function TaskColumn({
 	heading,
@@ -119,11 +119,7 @@ function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 						</a>
 					)}
 				</h3>
-				{overview && (
-					<span className="rounded-[5px] border border-line px-[5px] py-[3px] font-mono text-[11px] font-medium leading-none text-ink-2">
-						{overview.taskPrefix}
-					</span>
-				)}
+				{overview && <TaskPrefix prefix={overview.taskPrefix} />}
 				<span className="overview-project-path min-w-0 truncate font-mono text-xs text-ink-3" title={project.path}>
 					{project.path}
 				</span>

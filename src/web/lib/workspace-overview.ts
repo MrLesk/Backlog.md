@@ -84,9 +84,11 @@ export async function readWorkspaceProject(
 	};
 }
 
-// A color follows the manifest key when a project is renamed, moved or reordered.
+// A color follows the manifest key when a project is renamed, moved or reordered. A project served without a workspace
+// file has no key and takes the first color, the teal of the logo.
 const PROJECT_COLORS = ["var(--color-accent-strong)", "#1D9E75", "#7C5CD6", "#E0782A"] as const;
-export function workspaceProjectColor(id: string): string {
+export function projectColor(id: string | undefined): string {
+	if (id === undefined) return PROJECT_COLORS[0];
 	let hash = 0;
 	for (const char of id) hash = (31 * hash + char.charCodeAt(0)) >>> 0;
 	return PROJECT_COLORS[hash % PROJECT_COLORS.length] ?? PROJECT_COLORS[0];

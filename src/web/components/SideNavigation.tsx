@@ -18,6 +18,7 @@ import { OpenQuestionsIcon } from './OpenQuestionsMark';
 import { documentKey } from '../../utils/document-id';
 import { createRecordUrlPath, documentUrlPath } from '../utils/urlHelpers';
 import TaskLink from './TaskLink';
+import ThemeToggle from './ThemeToggle';
 import { getWebVersion } from '../utils/version';
 import { parseSearchCommandQuery } from '../utils/search-command-query';
 import { APP_PAGES } from '../lib/app-pages';
@@ -165,8 +166,9 @@ const SEARCH_RESULT_ICONS = {
 	decision: Icons.DecisionPage,
 } satisfies Record<SearchResultType, ComponentType>;
 
-// The Backlog.md logo: the document outline takes the text color, the three bars the logo teal.
-const BrandMark = () => (
+// The Backlog.md logo: the document outline takes the text color, the three bars the logo teal. While the sidebar is in
+// the drawer, BrowserFrame shows it in the bar above the page.
+export const BrandMark = () => (
 	<div className="flex min-w-0 flex-1 items-center gap-2 text-[15px] font-semibold tracking-tight text-ink">
 		<svg className="size-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
 			<path d="M5.5 3.5h8.6L18.5 8v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -244,9 +246,8 @@ const SideNavigation = memo(function SideNavigation({
 
 	// Fetch version on mount
 	useEffect(() => {
-		if (inWorkspace) return;
 		getWebVersion().then(setVersion).catch(() => setVersion(''));
-	}, [inWorkspace]);
+	}, []);
 
 	// Add keyboard shortcut for search
 	useEffect(() => {
@@ -540,7 +541,7 @@ const SideNavigation = memo(function SideNavigation({
 
 			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} tasksPath={tasksPath}>
 				{pageItems}
-			</WorkspaceNavigation> : <><nav className="flex-1 overflow-y-auto">
+			</WorkspaceNavigation> : <nav className="flex-1 overflow-y-auto">
 				{/* Error State */}
 				{error && isCollapsed && onRetry && (
 					<div className="px-2 py-3" role="alert">
@@ -576,11 +577,12 @@ const SideNavigation = memo(function SideNavigation({
 					{pageItems}
 				</ul>
 
-			</nav>
-			
-			{/* Settings Button - Bottom Left */}
-			<div className={`border-t border-line py-2 ${isCollapsed ? 'mx-2' : 'mx-4 lg:ml-1.5 lg:mr-0.5'}`}>
-				{!isCollapsed ? (
+			</nav>}
+
+			{/* The foot, in the project and the workspace view: Settings without a workspace file (in a workspace each project
+			    lists its own Settings), then the theme switch and the version. */}
+			<div className={`shrink-0 border-t border-line py-2 ${isCollapsed ? 'mx-2' : 'mx-4 lg:ml-1.5 lg:mr-0.5'}`}>
+				{!workspace && (!isCollapsed ? (
 					<NavLink
 						to={APP_PAGES.settings.path}
 						className={({ isActive }) =>
@@ -589,9 +591,6 @@ const SideNavigation = memo(function SideNavigation({
 					>
 						<Icons.DocumentSettings />
 						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{APP_PAGES.settings.label}</span>
-						{version && (
-							<span className="ml-auto font-mono text-xs text-ink-3">v{version}</span>
-						)}
 					</NavLink>
 				) : (
 					<NavLink
@@ -607,10 +606,16 @@ const SideNavigation = memo(function SideNavigation({
 							<Icons.DocumentSettings />
 						</div>
 					</NavLink>
-				)}
+				))}
+				<div className={isCollapsed ? 'flex flex-col items-center gap-0.5' : 'flex items-center justify-between'}>
+					<ThemeToggle />
+					{version && (
+						<span className={`font-mono text-ink-3 ${isCollapsed ? 'text-[10px] wrap-anywhere text-center' : 'pr-1 text-xs'}`}>
+							v{version}
+						</span>
+					)}
+				</div>
 			</div>
-			
-			</>}
 			{/* The labels of the collapsed sidebar; z-20 keeps them above the content panel. */}
 			<Tooltip id="sidebar-tooltip" place="right" className="z-20" />
 			</div>

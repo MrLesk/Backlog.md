@@ -224,8 +224,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     @apply font-mono text-[11px] leading-4 font-medium uppercase tracking-[0.08em] text-ink-3;
 }
 
-/* The side padding of the content panel's header row. Page content that lines up with the header row, such as the
-   Tasks page, uses the same utility, so the two edges cannot drift apart. */
+/* The side padding of page headers. Page content that lines up with its header, such as the rows of the Tasks page,
+   uses the same utility, so the two edges cannot drift apart. */
 @utility panel-gutter {
     @apply px-2 lg:px-5;
 }
@@ -689,7 +689,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         animation: slide-in-down 0.3s ease-out;
     }
 
-    /* Branch indexing indicator: hairline segment sweeping along the header border */
+    /* Branch indexing indicator: hairline segment sweeping along the top edge of the page */
     @keyframes indexing-sweep {
         from {
             transform: translateX(-100%);

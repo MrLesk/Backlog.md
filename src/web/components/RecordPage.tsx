@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { Breadcrumb, PageHeader } from "./PageHeader";
 
 interface FilterOption {
 	value: string;
@@ -42,14 +43,11 @@ interface RecordIndexHeaderProps {
 	create?: { to: string; label: string };
 }
 
+/** The header of a record index: PageHeader with the index's toolbar, its filter, its search field and New. */
 export function RecordIndexHeader({ title, count, filter, search, create }: RecordIndexHeaderProps) {
 	return (
-		<header className="border-b border-line-soft panel-gutter pt-3 pb-3">
-			<h2 className="flex items-baseline gap-2.5 text-[22px] leading-tight font-semibold tracking-tight text-ink">
-				{title}
-				<span className="font-mono text-[13px] font-normal tracking-normal text-ink-3">{count}</span>
-			</h2>
-			<div className="mt-2 flex flex-wrap items-center gap-2">
+		<PageHeader title={title} count={count}>
+			<div className="flex flex-wrap items-center gap-2">
 				{filter}
 				<label className="flex h-[30px] min-w-32 flex-1 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-accent-strong sm:ml-auto sm:max-w-60">
 					<svg
@@ -84,7 +82,7 @@ export function RecordIndexHeader({ title, count, filter, search, create }: Reco
 					</Link>
 				)}
 			</div>
-		</header>
+		</PageHeader>
 	);
 }
 
@@ -158,24 +156,7 @@ export function RecordReader({
 			className="@container flex h-full min-h-0 flex-col text-ink outline-none"
 		>
 			<header className="z-10 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-surface panel-gutter py-2">
-				<nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
-					<Link to={indexAddress} className="text-ink-2 hover:text-ink hover:underline focus-ring">
-						{index.label}
-					</Link>
-					<svg
-						className="size-3.5 text-ink-3"
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-						aria-hidden="true"
-					>
-						<path d="m6 4 4 4-4 4" />
-					</svg>
-					<span aria-current="page" className="min-w-0 font-mono text-xs font-medium wrap-anywhere">
-						{id}
-					</span>
-				</nav>
+				<Breadcrumb page={{ label: index.label, to: indexAddress }} recordId={id} />
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{actions}
 					<Link

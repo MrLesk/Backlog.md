@@ -136,7 +136,7 @@ const fileLink = (container: HTMLElement, panelTitle: string, path: string) =>
 	) as HTMLAnchorElement;
 
 const viewer = (container: HTMLElement) => container.querySelector('section[aria-label="File viewer"]');
-const taskTitle = (container: HTMLElement) => container.querySelector("h2");
+const taskTitle = (container: HTMLElement) => container.querySelector("h1");
 const isShown = (element: Element | null) => Boolean(element) && !element?.closest(".hidden");
 
 afterEach(() => {

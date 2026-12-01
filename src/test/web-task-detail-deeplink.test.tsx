@@ -1663,8 +1663,9 @@ describe("task detail routes", () => {
 			);
 			expect(search.isConnected).toBe(true);
 			expect(search.closest("[inert]")).toBeTruthy();
-			const breadcrumb = container.querySelector<HTMLAnchorElement>("nav[aria-label='Breadcrumb'] a");
-			expect(breadcrumb?.textContent).toBe("Milestones");
+			const breadcrumb = Array.from(container.querySelectorAll<HTMLAnchorElement>("nav[aria-label='Breadcrumb'] a")).find(
+				(link) => link.textContent === "Milestones",
+			);
 			expect(breadcrumb?.getAttribute("href")).toBe("/milestones");
 
 			const returnedToMilestones = nextHistoryChange("/milestones");
@@ -1829,14 +1830,27 @@ describe("task detail routes", () => {
 		expect(taskPageOf(container)?.getAttribute("aria-label")).toContain("Padded subtask");
 	});
 
-	it("leads back to the filtered Tasks page through the breadcrumb", async () => {
+	it("names the project first in the breadcrumb and leads back to the filtered Tasks page", async () => {
 		const container = await renderApp("/tasks/BACK-101/fix-labels-caf-docs?status=To%20Do");
-		const breadcrumb = container.querySelector<HTMLAnchorElement>("nav[aria-label='Breadcrumb'] a");
-		expect(breadcrumb?.getAttribute("href")).toBe("/tasks?status=To%20Do");
+		const breadcrumb = container.querySelector("nav[aria-label='Breadcrumb']");
+		const entries = Array.from(breadcrumb?.querySelectorAll("li:not([aria-hidden])") ?? [], (entry) => entry.textContent);
+		expect(entries).toEqual(["Route QA", "Tasks", "BACK-101"]);
+		const [project, tasksPage] = Array.from(breadcrumb?.querySelectorAll<HTMLAnchorElement>("a") ?? []);
+		// The project's name leads to its start page; the page beneath the task keeps its filters.
+		expect(project?.getAttribute("href")).toBe("/");
+		expect(tasksPage?.getAttribute("href")).toBe("/tasks?status=To%20Do");
 
-		await click(breadcrumb as HTMLAnchorElement);
+		await click(tasksPage as HTMLAnchorElement);
 		expect(`${window.location.pathname}${window.location.search}`).toBe("/tasks?status=To%20Do");
 		expect(taskPageOf(container)).toBeNull();
+	});
+
+	it("names the project and its task prefix above the title of the Tasks page", async () => {
+		const container = await renderApp("/tasks");
+		const title = container.querySelector("main header h1");
+		expect(title?.textContent).toBe("Tasks");
+		// The line above the title: the project's name, then its task prefix.
+		expect(title?.parentElement?.previousElementSibling?.textContent).toBe("Route QABACK");
 	});
 
 	it("ignores a stale duplicate repair plan when a newer data load wins", async () => {

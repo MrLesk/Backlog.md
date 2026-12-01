@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:48Z'
-updated_date: '2026-12-01T22:18:54Z'
+updated_date: '2026-12-01T22:50:55Z'
 labels:
   - web
 dependencies:
@@ -33,6 +33,35 @@ references:
   - src/web/lib/workspace-overview.ts
   - src/web/components/DecisionEditor.tsx
   - src/web/components/TaskDetails.tsx
+modified_files:
+  - src/web/lib/workspace-overview.ts
+  - src/web/components/ProjectMark.tsx
+  - src/web/components/WorkspaceNavigation.tsx
+  - src/web/components/WorkspaceOverview.tsx
+  - src/web/contexts/ProjectContext.tsx
+  - src/web/components/PageHeader.tsx
+  - src/web/components/SideNavigation.tsx
+  - src/web/components/BrowserFrame.tsx
+  - src/web/components/BranchIndexingIndicator.tsx
+  - src/web/components/Layout.tsx
+  - src/web/components/Navigation.tsx
+  - src/web/components/WorkspacePage.tsx
+  - src/web/App.tsx
+  - src/web/components/TasksPage.tsx
+  - src/web/components/RecordPage.tsx
+  - src/web/components/TaskPageLayout.tsx
+  - src/web/components/TaskDetails.tsx
+  - src/web/components/MilestonesPage.tsx
+  - src/web/components/DraftsList.tsx
+  - src/web/components/Statistics.tsx
+  - src/web/components/Settings.tsx
+  - src/web/components/DecisionEditor.tsx
+  - src/web/styles/source.css
+  - src/test/web-task-file-viewer.test.tsx
+  - src/test/web-task-details-keyboard-shortcuts.test.tsx
+  - src/test/web-app-open-detail-refresh.test.tsx
+  - src/test/web-side-navigation-loading.test.tsx
+  - src/test/web-task-detail-deeplink.test.tsx
 type: enhancement
 ordinal: 455000
 ---
@@ -69,8 +98,8 @@ Every project page starts with a row that only says "<Project> powered by Backlo
 <!-- SECTION:PLAN:BEGIN -->
 1. Frame (BrowserFrame.tsx). Drop the `header` render prop and delete Navigation.tsx. While the navigation drawer is in use (narrower than 64rem), BrowserFrame draws a slim bar above the content panel, on the page background: the button that opens the drawer and the Backlog.md logo (BrandMark, exported from SideNavigation). On every screen the content panel starts with the page's own header.
 2. Sidebar foot (SideNavigation.tsx). One foot in the project view and the workspace view, expanded and collapsed: the Settings link as today without a workspace file, then the theme switch with the version beside it (under it when collapsed). The version loads in both views. On narrow screens the theme switch is reached inside the drawer.
-3. Project identity (new src/web/contexts/ProjectContext.tsx). AppContent shares the configured project name and task prefix through ProjectProvider. useProject() returns only what the headers need: the name (in a workspace the one the sidebar shows, without one the configured name), the task prefix, the color, and the link to the project's start page (the router path "/" on the project's own pages, a full page link to /projects/<id> from the Overview). One line documents why it is null outside a project: in a workspace the Overview and the workspace's own docs and decisions belong to no project. Without a workspace file the name arrives with the configuration, and useProject says it is still loading until then. Without a workspace file the color is the first project color, the logo teal (workspaceProjectColor becomes projectColor(id | undefined)).
-4. Marks (new src/web/components/ProjectMark.tsx). ProjectMark (now drawn from a color) moves out of WorkspaceNavigation.tsx, and the task prefix chip of the Overview card becomes TaskPrefix, so the sidebar, the Overview and the page headers draw both from one place.
+3. Project identity (new src/web/contexts/ProjectContext.tsx). AppContent shares the configured project name and task prefix through ProjectProvider. useProject() returns only what the headers need: the name (in a workspace the one the sidebar shows, without one the configured name), the task prefix, the workspace key that picks the color of its mark, and the link to the project's start page (the router path "/" on the project's own pages, a full page link to /projects/<id> from the Overview). One line documents why it is null outside a project: in a workspace the Overview and the workspace's own docs and decisions belong to no project. Without a workspace file the name arrives with the configuration, and useProject says it is still loading until then. Without a workspace file the color is the first project color, the logo teal (workspaceProjectColor becomes projectColor(id | undefined)).
+4. Marks (new src/web/components/ProjectMark.tsx). ProjectMark moves out of WorkspaceNavigation.tsx (it keeps taking the workspace key, as the Waiting for you rows pass it), and the task prefix chip of the Overview card becomes TaskPrefix, so the sidebar, the Overview and the page headers draw both from one place.
 5. Page header (new src/web/components/PageHeader.tsx, PageHeader). The single owner of the title row: one h1 per page, the count in mono, the toolbar as children. Above the title, the owner line: the project's mark, name and task prefix; "Workspace" without a dot on the workspace's own records (a dot means a project); none on the Overview. The owner line keeps its height while the name loads. Users:
    - TasksPage; RecordIndexHeader, which passes its title and count to PageHeader and adds only the record toolbar (filter, search, New)
    - the Overview: its header moves into main, inside the part that turns inert under an open task, without the drawer button and the theme switch
@@ -87,3 +116,14 @@ Every project page starts with a row that only says "<Project> powered by Backlo
 9. Cleanup. Layout loses projectName; App passes the config to ProjectProvider and no projectName to Layout or Statistics; the source.css comments that name the removed row are updated.
 10. Tests. The task breadcrumb names the project first and the project line sits above the Tasks title (web-task-detail-deeplink; its Milestones and Tasks crumbs are found by name). The Overview panel breadcrumb names its project (web-app-open-detail-refresh). The sidebar tests render inside ThemeProvider and check the theme switch in the workspace foot. The tests that query the task title as h2 are updated. Then check:types, check ., the focused tests and the full suite.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- useProject() carries the workspace key that picks the mark's color rather than a computed color: ProjectMark keeps its id prop, which the Waiting for you rows pass.
+- A project's name is missing only without a workspace file, until the configuration loads. Meanwhile the owner line keeps its height and the breadcrumb shows no entry, then its whole trail at once. If the configuration fails to load, the breadcrumb stays empty while the page shows the error. The breadcrumb takes `flex: 1 1 12rem` in its head, so the head's buttons wrap below it by width alone, never because a name arrived.
+- The Overview's PageHeader sits at the top of the Overview's scroll area and scrolls with it, as the record indexes do; the old row stayed fixed.
+- The four old pages and the decision editor take PageHeader at the top of the page, outside their padded containers. Titles come from APP_PAGES ("Drafts" instead of "Draft Tasks", "Statistics" instead of "<Project> Statistics"); Statistics' subtitle and projectName prop went with its heading.
+- Indexing chip: inside main, absolute bottom-3 left-3, z-20, text shown at every width; the sweep runs along main's top edge. Notices: SuccessToast (including the dependency cleanup notice) is fixed at the top right of the window, the task link notice at the top center, the disconnected bar across the top.
+- codehygiene: the new files are clean. In edited files the flags sit on unchanged lines, except DecisionEditor's field block, whose depth comes from the wrapper the PageHeader swap needs (BACK-867 rebuilds the editor).
+<!-- SECTION:NOTES:END -->

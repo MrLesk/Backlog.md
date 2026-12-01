@@ -417,7 +417,7 @@ describe("Task page keyboard shortcuts", () => {
 		);
 		try {
 			const container = await mountPage();
-			expect(container.querySelector("article h2")?.textContent).toBe(task.title);
+			expect(container.querySelector("article h1")?.textContent).toBe(task.title);
 			expect(container.querySelector("input[aria-label='Title']")).toBeNull();
 
 			await press(taskPageOf(container), "e");
@@ -429,7 +429,7 @@ describe("Task page keyboard shortcuts", () => {
 
 			expect(update).toHaveBeenCalledTimes(1);
 			expect(update.mock.lastCall?.[1].title).toBe("Renamed in edit mode");
-			expect(container.querySelector("article h2")?.textContent).toBe("Renamed in edit mode");
+			expect(container.querySelector("article h1")?.textContent).toBe("Renamed in edit mode");
 		} finally {
 			update.mockRestore();
 		}
