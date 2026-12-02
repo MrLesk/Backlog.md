@@ -12,7 +12,7 @@ interface PageHeaderProps {
 }
 
 /**
- * The header of a page with a title: the list pages, the Overview and the decision editor. It is the one place that
+ * The header of a page with a title: the list pages and the Overview. It is the one place that
  * draws a title row, so every such page has one h1, its title, with the count beside it in mono and the page's toolbar
  * below. The line above the title names what the page belongs to.
  */
