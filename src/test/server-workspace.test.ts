@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, unlink } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
+import { openWorkspaceRecords } from "../core/workspace-records.ts";
+import { searchWorkspace, type WorkspaceSearch } from "../core/workspace-search.ts";
 import { BacklogServer } from "../server/index.ts";
+import type { SearchResult } from "../types/index.ts";
 import {
 	createTestDirOutsideRepository,
 	initializeFilesystemTestProject,
@@ -22,6 +25,13 @@ async function createProject(root: string, id: string, name: string) {
 }
 
 type Project = Awaited<ReturnType<typeof createProject>>;
+
+/** The title of the task, document or decision a search result holds. */
+function titleOf(result: SearchResult): string {
+	if (result.type === "task") return result.task.title;
+	if (result.type === "document") return result.document.title;
+	return result.decision.title;
+}
 type Message = { projectId: string; event: string | { type: string } };
 
 describe("workspace browser server", () => {
@@ -195,6 +205,52 @@ describe("workspace browser server", () => {
 		expect(milestones.map((m: { id: string; title: string }) => [m.id, m.title])).toEqual([["m-0", "Release"]]);
 		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouched);
 		expect(await lib.core.filesystem.listMilestones()).toEqual([]);
+	});
+
+	it("searches every project and the workspace's own records in one request, as `backlog workspace search` does", async () => {
+		const file = join(root, "backlog-workspace.yml");
+		await writeFile(
+			file,
+			"projects:\n  app: {path: ./app}\n  lib: {path: ./lib, name: Documentation}\n  removed: {path: ./removed}\n",
+		);
+		const libConfig = await lib.core.filesystem.loadConfig();
+		if (!libConfig) throw new Error("Expected the fixture config");
+		await lib.core.filesystem.saveConfig({ ...libConfig, statuses: ["Queued", "Doing", "Shipped"] });
+		await app.core.createTaskFromInput({ title: "Export invoices", status: "Done" });
+		await app.core.createTaskFromInput({ title: "Invoice totals", status: "To Do" });
+		await lib.core.createTaskFromInput({ title: "Invoice page", status: "Shipped" });
+		await lib.core.createTaskFromInput({ title: "Invoice reminders", status: "Queued" });
+		const records = await openWorkspaceRecords(file);
+		await records.createDocumentFromInput({ title: "Invoice process", content: "Who sends invoices" });
+		const search = async (params: string): Promise<WorkspaceSearch> =>
+			(await fetch(`${origin}/api/workspace/search?${params}`)).json();
+		// The titles of the workspace's results, then of each project's, or the reason a project could not be read.
+		const titles = ({ workspace, projects }: WorkspaceSearch) =>
+			[workspace, ...projects].map((group) => ("error" in group ? group.error : group.results.map(titleOf)));
+
+		// The answer of the core function `backlog workspace search` prints, for every project and the workspace itself.
+		const answer = await search("query=invoice&limit=15");
+		expect(answer).toEqual(JSON.parse(JSON.stringify(await searchWorkspace(file, { query: "invoice", limit: 15 }))));
+		const [workspaceTitles, appTitles, libTitles, removedReason] = titles(answer);
+		expect(workspaceTitles).toEqual(["Invoice process"]);
+		expect(appTitles).toEqual(expect.arrayContaining(["Export invoices", "Invoice totals"]));
+		expect(libTitles).toEqual(expect.arrayContaining(["Invoice page", "Invoice reminders"]));
+		expect(removedReason).toEqual(expect.any(String));
+		expect(answer.projects[1]).toMatchObject({ name: "Documentation", statuses: ["Queued", "Doing", "Shipped"] });
+
+		// A task filter applies in every project, by each project's own statuses.
+		const finished = await search("query=invoice&type=task&status=Done&status=Shipped");
+		expect(titles(finished)).toEqual([[], ["Export invoices"], ["Invoice page"], expect.any(String)]);
+		const open = await search("query=invoice&type=task&excludeStatus=Done,Shipped");
+		expect(titles(open)).toEqual([[], ["Invoice totals"], ["Invoice reminders"], expect.any(String)]);
+
+		// Both search routes read a request alike and refuse a bad one with the same answer.
+		for (const refused of ["query=invoice&type=note", "query=invoice&limit=0"]) {
+			const fromWorkspace = await fetch(`${origin}/api/workspace/search?${refused}`);
+			const fromProject = await fetch(`${origin}/projects/app/api/search?${refused}`);
+			expect(fromWorkspace.status).toBe(400);
+			expect(await fromWorkspace.json()).toEqual(await fromProject.json());
+		}
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

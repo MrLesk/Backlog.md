@@ -4,6 +4,7 @@ import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
+import type { WorkspaceSearch } from "../../core/workspace-search.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -205,6 +206,34 @@ function appendSearchValues(params: URLSearchParams, name: string, values: strin
 	}
 }
 
+/** The parameters of a search request: the project search route and the workspace search route read the same names. */
+function searchParams({ query, types, limit, includeReadiness, ...filters }: BrowserSearchOptions): URLSearchParams {
+	const params = new URLSearchParams();
+	if (includeReadiness) params.set("includeReadiness", "true");
+	if (query) params.set("query", query);
+	appendSearchValues(params, "type", types ?? []);
+	appendSearchValues(params, "status", searchValues(filters.status));
+	appendSearchValues(params, "excludeStatus", trimmedSearchValues(filters.excludeStatus));
+	appendSearchValues(params, "priority", searchValues(filters.priority));
+	appendSearchValues(params, "assignee", trimmedSearchValues(filters.assignee));
+	appendSearchValues(params, "label", trimmedSearchValues(filters.labels));
+	appendSearchValues(params, "modifiedFile", trimmedSearchValues(filters.modifiedFiles));
+	if (limit !== undefined) params.set("limit", String(limit));
+	return params;
+}
+
+/**
+ * Searches every project of the workspace and the workspace's own documents and decisions in one request; the server
+ * answers with the core function behind `backlog workspace search`. The route reads the request as the project search
+ * route does and applies every task filter in every project; task results always carry their readiness. Only a browser
+ * serving a workspace file has the route. A failed request is not repeated, so one search is one request.
+ */
+export async function fetchWorkspaceSearch(options: BrowserSearchOptions): Promise<WorkspaceSearch> {
+	const response = await fetch(`/api/workspace/search?${searchParams(options)}`);
+	if (!response.ok) throw await toApiError(response, "Workspace search failed");
+	return response.json();
+}
+
 function publishedStatuses(config: BacklogConfig): string[] {
 	return config.statuses.length ? config.statuses : [...DEFAULT_STATUSES];
 }
@@ -400,18 +429,7 @@ export class ApiClient {
 			});
 		}
 
-		const params = new URLSearchParams();
-		if (includeReadiness) params.set("includeReadiness", "true");
-		if (query) params.set("query", query);
-		appendSearchValues(params, "type", types ?? []);
-		appendSearchValues(params, "status", searchValues(filters.status));
-		appendSearchValues(params, "excludeStatus", trimmedSearchValues(filters.excludeStatus));
-		appendSearchValues(params, "priority", searchValues(filters.priority));
-		appendSearchValues(params, "assignee", trimmedSearchValues(filters.assignee));
-		appendSearchValues(params, "label", trimmedSearchValues(filters.labels));
-		appendSearchValues(params, "modifiedFile", trimmedSearchValues(filters.modifiedFiles));
-		if (limit !== undefined) params.set("limit", String(limit));
-
+		const params = searchParams({ query, types, limit, includeReadiness, ...filters });
 		return this.fetchJson<SearchResult[]>(`${API_BASE}/search${params.size ? `?${params}` : ""}`);
 	}
 

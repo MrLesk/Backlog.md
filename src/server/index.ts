@@ -4,6 +4,7 @@ import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
 import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import { searchWorkspace } from "../core/workspace-search.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
 import {
@@ -21,6 +22,7 @@ import type { BrowserWorkspace } from "../web/lib/workspace.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { readSearchRequest } from "./search-request.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -183,6 +185,17 @@ export class BacklogServer {
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
 		const workspaceFile = this.workspace?.file;
 		if (workspaceFile) {
+			// The search dialog's search of every project and of the workspace's own records: the answer of
+			// `backlog workspace search`, from the same core function. It reads the request as `/api/search` does and applies
+			// each task filter as given in every project. It only reads files and starts no project's services.
+			addHandlers("/api/workspace/search", {
+				GET: async (req) => {
+					const request = readSearchRequest(new URL(req.url));
+					if ("error" in request) return Response.json({ error: request.error }, { status: 400 });
+					const { query = "", types, limit, ...filters } = request;
+					return Response.json(await searchWorkspace(workspaceFile, { query, types, limit, filters }));
+				},
+			});
 			const getCore = () => openWorkspaceRecords(workspaceFile);
 			addHandlers("/workspace/api/record-events", {
 				GET: (req) => {
