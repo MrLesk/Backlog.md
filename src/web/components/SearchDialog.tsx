@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { SEARCH_RESULT_TYPES, type SearchResult, type SearchResultType } from "../../types";
+import type { SearchResult, SearchResultType } from "../../types";
 import { documentSelector } from "../../utils/document-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { APP_PAGES } from "../lib/app-pages";
@@ -19,6 +19,9 @@ const RESULT_LIMIT = 15;
 const TYPING_PAUSE_MS = 200;
 
 /** The caption of each kind of result: the name of the page that lists that kind. */
+/** The order of the kind groups: tasks, then documents, then decisions. */
+const RESULT_KIND_ORDER: SearchResultType[] = ["task", "document", "decision"];
+
 const GROUP_CAPTIONS: Record<SearchResultType, string> = {
 	task: APP_PAGES.tasks.label,
 	document: APP_PAGES.documents.label,
@@ -232,7 +235,7 @@ function recordIdOf(result: SearchResult): string {
  */
 function groupByKind(results: SearchResult[]) {
 	let position = 0;
-	return SEARCH_RESULT_TYPES.flatMap((type) => {
+	return RESULT_KIND_ORDER.flatMap((type) => {
 		const entries = results
 			.filter((result) => result.type === type)
 			.map((result) => ({ result, position: position++ }));
