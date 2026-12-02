@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import type { Milestone, Task } from "../types/index.ts";
 import { createTaskSearchIndex } from "../utils/task-search.ts";
 import MilestonesPage from "../web/components/MilestonesPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
+import { taskLinkTarget } from "../web/lib/task-links.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
@@ -47,6 +48,14 @@ const baseTasks: Task[] = [
 let activeRoot: Root | null = null;
 const originalUpdateMilestone = apiClient.updateMilestone.bind(apiClient);
 const originalRemoveMilestone = apiClient.removeMilestone.bind(apiClient);
+const originalArchiveMilestone = apiClient.archiveMilestone.bind(apiClient);
+const originalUpdateTask = apiClient.updateTask.bind(apiClient);
+
+/** Shows where the page navigated, for the rows that open a task. */
+const LocationProbe = () => {
+	const location = useLocation();
+	return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+};
 
 const setupDom = () => {
 	const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://localhost" });
@@ -87,6 +96,7 @@ const renderPage = (
 	options: {
 		onRefreshData?: () => Promise<void>;
 		dateFormat?: string;
+		showLocation?: boolean;
 	} = {},
 ): HTMLElement => {
 	setupDom();
@@ -104,6 +114,7 @@ const renderPage = (
 					onRefreshData={options.onRefreshData}
 					dateFormat={options.dateFormat}
 				/>
+				{options.showLocation && <LocationProbe />}
 			</MemoryRouter>,
 		);
 	});
@@ -111,9 +122,46 @@ const renderPage = (
 };
 
 const getSearchInput = (container: HTMLElement): HTMLInputElement => {
-	const input = container.querySelector("input[aria-label='Search milestones']");
+	const input = container.querySelector("input[aria-label='Search tasks']");
 	expect(input).toBeTruthy();
 	return input as HTMLInputElement;
+};
+
+/** The row of a task: the element that drags, around the task's title link. */
+const rowOf = (container: HTMLElement, title: string): HTMLElement => {
+	const link = Array.from(container.querySelectorAll("a")).find((element) => element.textContent === title);
+	expect(link).toBeTruthy();
+	return link?.closest("li")?.firstElementChild as HTMLElement;
+};
+
+const dispatchDragEvent = (target: Element, type: string, data: Record<string, string>) => {
+	const event = new window.Event(type, { bubbles: true, cancelable: true });
+	Object.defineProperty(event, "dataTransfer", {
+		value: {
+			setData: (key: string, value: string) => {
+				data[key] = value;
+			},
+			getData: (key: string) => data[key] ?? "",
+			effectAllowed: "",
+			dropEffect: "",
+		},
+	});
+	target.dispatchEvent(event);
+};
+
+/** Drags a task's row onto a milestone's group, by the group's List link, and drops it there. */
+const dragRowOnto = async (container: HTMLElement, title: string, milestoneId: string) => {
+	const row = rowOf(container, title);
+	const group = container.querySelector(`a[href='/tasks?milestone=${milestoneId}']`);
+	expect(group).toBeTruthy();
+	const data: Record<string, string> = {};
+	act(() => dispatchDragEvent(row, "dragstart", data));
+	act(() => dispatchDragEvent(group as Element, "dragover", data));
+	await act(async () => {
+		dispatchDragEvent(group as Element, "drop", data);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+	act(() => dispatchDragEvent(row, "dragend", data));
 };
 
 const setSearchValue = (container: HTMLElement, value: string) => {
@@ -149,6 +197,18 @@ const clickElementAsync = async (element: Element) => {
 	});
 };
 
+/** Opens the More actions menu of the first milestone and chooses an action in it. */
+const chooseMilestoneAction = async (container: HTMLElement, action: "Edit" | "Archive" | "Remove") => {
+	const menuButton = container.querySelector("button[aria-label='More actions']");
+	expect(menuButton).toBeTruthy();
+	clickElement(menuButton as HTMLButtonElement);
+	const item = Array.from(container.querySelectorAll("[role='menuitem']")).find(
+		(element) => element.textContent === action,
+	);
+	expect(item).toBeTruthy();
+	await clickElementAsync(item as HTMLButtonElement);
+};
+
 afterEach(() => {
 	if (activeRoot) {
 		act(() => {
@@ -158,17 +218,23 @@ afterEach(() => {
 	}
 	apiClient.updateMilestone = originalUpdateMilestone;
 	apiClient.removeMilestone = originalRemoveMilestone;
+	apiClient.archiveMilestone = originalArchiveMilestone;
+	apiClient.updateTask = originalUpdateTask;
 });
 
 describe("Web milestones page search", () => {
 	// The browser renders stored timestamps in the viewer's timezone, so pin one.
 	pinTimeZone("Asia/Tokyo");
 
-	it("renders a keyboard-focusable search input near the header", () => {
+	it("puts a keyboard-focusable search input and the number of milestones in the page header", () => {
 		const container = renderPage();
-		expect(container.textContent).toContain("Milestones");
+		const header = container.querySelector("header");
+		const title = header?.querySelector("h1");
+		expect(title?.textContent).toBe("Milestones");
+		expect(title?.nextElementSibling?.textContent).toBe("2");
 
 		const input = getSearchInput(container);
+		expect(input.closest("header")).toBe(header);
 		expect(input.disabled).toBe(false);
 
 		input.focus();
@@ -215,18 +281,16 @@ describe("Web milestones page search", () => {
 		expect(filteredText).toContain("No tasks");
 	});
 
-	it("keeps unassigned section visible during search even when no unassigned tasks match", () => {
+	it("keeps the group without a milestone visible during search even when none of its tasks match", () => {
 		const container = renderPage();
 
 		setSearchValue(container, "docs");
 		const filteredText = container.textContent ?? "";
-		expect(filteredText).toContain("Unassigned tasks");
-		expect(filteredText).toContain("No matching unassigned tasks.");
+		expect(filteredText).toContain("No milestone");
+		expect(filteredText).toContain("No matching tasks");
 		expect(filteredText).not.toContain("Draft release notes");
 
-		const clearSearchButton = container.querySelector("button[aria-label='Clear milestone search']");
-		expect(clearSearchButton).toBeTruthy();
-		clickElement(clearSearchButton as HTMLButtonElement);
+		setSearchValue(container, "");
 
 		const restoredText = container.textContent ?? "";
 		expect(restoredText).toContain("Setup authentication flow");
@@ -259,20 +323,26 @@ describe("Web milestones page search", () => {
 
 		setSearchValue(container, "zzzz-no-match");
 		const noMatchText = container.textContent ?? "";
-		expect(noMatchText).toContain('No milestones or tasks match "zzzz-no-match".');
+		expect(noMatchText).toContain('No tasks match "zzzz-no-match"');
 		expect(noMatchText).toContain("Release 1");
 		expect(noMatchText).toContain("Release 2");
-		expect(noMatchText).toContain("Unassigned tasks");
+		expect(noMatchText).toContain("No milestone");
+
+		// Clear search empties the field and lists every task again.
+		const clearSearch = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent === "Clear search",
+		);
+		expect(clearSearch).toBeTruthy();
+		clickElement(clearSearch as HTMLButtonElement);
+		expect(getSearchInput(container).value).toBe("");
+		expect(container.textContent).toContain("Draft release notes");
 	});
 
-	it("opens an edit modal from each milestone card", () => {
+	it("opens an edit modal from the More actions menu of each milestone", async () => {
 		const container = renderPage();
-		const editButtons = Array.from(container.querySelectorAll("button")).filter((button) =>
-			button.textContent?.includes("Edit"),
-		);
-		expect(editButtons.length).toBeGreaterThanOrEqual(2);
+		expect(container.querySelectorAll("button[aria-label='More actions']").length).toBeGreaterThanOrEqual(2);
 
-		clickElement(editButtons[0] as HTMLButtonElement);
+		await chooseMilestoneAction(container, "Edit");
 
 		expect(container.textContent).toContain("Edit milestone");
 		const input = container.querySelector("#edit-milestone-name") as HTMLInputElement | null;
@@ -280,18 +350,14 @@ describe("Web milestones page search", () => {
 		expect(input?.value).toBe("Release 1");
 	});
 
-	it("opens a remove confirmation with clear and reassign choices", () => {
+	it("opens a remove confirmation with clear and reassign choices", async () => {
 		const container = renderPage();
-		const removeButtons = Array.from(container.querySelectorAll("button")).filter((button) =>
-			button.textContent?.includes("Remove"),
-		);
-		expect(removeButtons.length).toBeGreaterThanOrEqual(2);
 
-		clickElement(removeButtons[0] as HTMLButtonElement);
+		await chooseMilestoneAction(container, "Remove");
 
 		const text = container.textContent ?? "";
 		expect(text).toContain("Remove milestone");
-		expect(text).toContain("Leave tasks unassigned");
+		expect(text).toContain("Leave tasks without a milestone");
 		expect(text).toContain("Reassign tasks");
 
 		const select = container.querySelector("select") as HTMLSelectElement | null;
@@ -312,10 +378,7 @@ describe("Web milestones page search", () => {
 				refreshCount += 1;
 			},
 		});
-		const editButtons = Array.from(container.querySelectorAll("button")).filter((button) =>
-			button.textContent?.includes("Edit"),
-		);
-		clickElement(editButtons[0] as HTMLButtonElement);
+		await chooseMilestoneAction(container, "Edit");
 
 		const input = container.querySelector("#edit-milestone-name") as HTMLInputElement | null;
 		expect(input).toBeTruthy();
@@ -348,10 +411,7 @@ describe("Web milestones page search", () => {
 				refreshCount += 1;
 			},
 		});
-		const removeButtons = Array.from(container.querySelectorAll("button")).filter((button) =>
-			button.textContent?.includes("Remove"),
-		);
-		clickElement(removeButtons[0] as HTMLButtonElement);
+		await chooseMilestoneAction(container, "Remove");
 
 		const reassignRadio = container.querySelector("input[value='reassign']") as HTMLInputElement | null;
 		expect(reassignRadio).toBeTruthy();
@@ -375,11 +435,92 @@ describe("Web milestones page search", () => {
 		expect(refreshCount).toBe(1);
 	});
 
-	it("keeps milestone archive available as a separate action", () => {
-		const container = renderPage();
-		const archiveButtons = Array.from(container.querySelectorAll("button")).filter((button) =>
-			button.textContent?.includes("Archive"),
-		);
-		expect(archiveButtons.length).toBeGreaterThanOrEqual(2);
+	it("archives a milestone from its More actions menu once the person confirms", async () => {
+		const archivedIds: string[] = [];
+		let refreshCount = 0;
+		apiClient.archiveMilestone = async (id: string) => {
+			archivedIds.push(id);
+			return { success: true };
+		};
+		const container = renderPage(baseTasks, {
+			onRefreshData: async () => {
+				refreshCount += 1;
+			},
+		});
+
+		window.confirm = () => false;
+		await chooseMilestoneAction(container, "Archive");
+		expect(archivedIds).toEqual([]);
+
+		window.confirm = () => true;
+		await chooseMilestoneAction(container, "Archive");
+		expect(archivedIds).toEqual(["m-1"]);
+		expect(refreshCount).toBe(1);
+	});
+
+	it("moves a task dragged onto another milestone and sends nothing for a drop on its own milestone", async () => {
+		const updates: Array<[string, unknown]> = [];
+		let refreshCount = 0;
+		apiClient.updateTask = async (id, changes) => {
+			updates.push([id, changes]);
+			return baseTasks[1] as Task;
+		};
+		const container = renderPage(baseTasks, {
+			onRefreshData: async () => {
+				refreshCount += 1;
+			},
+		});
+
+		await dragRowOnto(container, "Deploy pipeline", "m-1");
+		expect(updates).toEqual([]);
+
+		await dragRowOnto(container, "Deploy pipeline", "m-2");
+		expect(updates).toEqual([["task-202", { milestone: "m-2" }]]);
+		expect(refreshCount).toBe(1);
+	});
+
+	it("does not drag the row of a task that cannot change here, and names the branch of a task from another branch", () => {
+		const container = renderPage([
+			...baseTasks,
+			createTask({ id: "task-505", title: "Login on another branch", milestone: "m-1", branch: "feature/login" }),
+			createTask({ id: "task-606", title: "Archived setup", status: "Done", milestone: "m-1", source: "archived" }),
+		]);
+
+		expect(rowOf(container, "Deploy pipeline").getAttribute("draggable")).toBe("true");
+		expect(rowOf(container, "Login on another branch").getAttribute("draggable")).toBe("false");
+		expect(rowOf(container, "Archived setup").getAttribute("draggable")).toBe("false");
+		expect(
+			rowOf(container, "Login on another branch").querySelector("[title='Read-only task from the feature/login branch']"),
+		).toBeTruthy();
+	});
+
+	it("draws a task row like a Tasks list row and opens the task the same way", () => {
+		const task: Task = {
+			...(baseTasks[0] as Task),
+			priority: "high",
+			questions: [{ index: 1, body: "Which identity provider?", createdDate: "2026-01-02" }],
+		};
+		const container = renderPage([task, ...baseTasks.slice(1)], { showLocation: true });
+		const location = () => container.querySelector("[data-testid='location']")?.textContent;
+		const link = container.querySelector(`a[aria-label='Open ${task.id}: ${task.title}']`);
+		expect(link).toBeTruthy();
+		const row = rowOf(container, task.title);
+
+		// The marks of a Tasks list row, each named for screen readers.
+		expect(row.querySelector("[aria-label='High priority']")).toBeTruthy();
+		expect(row.querySelector("[aria-label='In Progress']")).toBeTruthy();
+		expect(row.querySelector("[aria-label='1 open question']")).toBeTruthy();
+		// The title is a real link to the task's own address, which opens in a new tab.
+		expect(link?.getAttribute("href")).toBe(taskLinkTarget(task, { pathname: "/", search: "" }).href);
+
+		// A plain click elsewhere on the row opens the task over the page; a click with Ctrl is left to the browser.
+		const idCell = Array.from(row.querySelectorAll("span")).find((span) => span.textContent === task.id);
+		expect(idCell).toBeTruthy();
+		act(() => {
+			idCell?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, ctrlKey: true }));
+		});
+		expect(location()).toBe("/");
+		clickElement(idCell as HTMLElement);
+		expect(location()).toBe(`/?task=${task.id}`);
 	});
 });
