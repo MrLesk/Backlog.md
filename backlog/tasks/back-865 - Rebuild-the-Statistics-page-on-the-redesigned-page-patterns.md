@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:00Z'
-updated_date: '2026-12-01T23:48:27Z'
+updated_date: '2026-12-02T00:16:04Z'
 labels:
   - web
 dependencies:
@@ -16,6 +16,10 @@ references:
   - src/web/components/PriorityBars.tsx
   - src/web/components/TaskList.tsx
   - src/web/App.tsx
+modified_files:
+  - src/web/components/Statistics.tsx
+  - src/web/App.tsx
+  - src/test/web-statistics-task-links.test.tsx
 type: enhancement
 ordinal: 458000
 ---
@@ -98,3 +102,23 @@ Phase 1 plan, waiting for review before any product code.
 
 **Checks**: `bun run check:types`, `bun run check .`, the focused test, the full `bun run test` compared with the known failures, then the built app in light, dark and at 390 px.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Phase 2, implemented as planned, with these review answers applied:
+- Project health shows its counts on one line, "31d average age · 5 stale · 4 blocked", the way the old health row did, not as figures. getTaskStatistics keeps at most five stale and five blocked tasks, so those counts stop at five and must not read as totals; the code says so where they are drawn. Stale and blocked lists still appear only when they have tasks.
+- Priority bars and the open-questions mark on the task rows, and priority labels in their configured spelling: done.
+
+Details settled while building:
+- The totals band closes with a hairline, so the column divider of the section pairs starts on a line instead of under the completion bar.
+- The report container is `relative`, as in TaskList, so the rows' screen-reader-only date words stay inside it.
+- The loading effect keeps its messages and 800ms timer; it now also stops the timer when the request fails.
+- The error line keeps the header above it and has role="alert", as on Docs and Decisions.
+
+Evidence:
+- Every number compared on one scratch project (archived done work, an unlisted status, five priorities, stale, blocked and recent tasks, an open question, drafts), with builds from before and after the change: 24 of 24 values equal (totals, remaining, completion, every status and priority count and share, average age, stale and blocked counts, "+N more", and the task IDs of every list).
+- New test: status rows follow the workflow when the response lists them in another order; against the old page a markup-neutral copy of it fails on the order. New test: a plain click elsewhere on a row opens the task. The existing link test passes unchanged.
+- Headless Chrome on the built app: nothing scrolls sideways at 1440 and 390 px in light and dark; rows hover with the hover token; the title link shows the focus ring; a row click and a link click open the task over the page; closing it returns focus to the link; loading and error states keep the header; an empty project and a project with only a blocked task render their one-line empty states and a single list without a divider.
+- Checks: `bun run check:types` and tsc pass; `bun run check .` passes; the focused tests (page, core statistics, statistics endpoint) pass, 21 of 21. Full `bun run test`: 3778 pass, 13 skip, 24 fail, 3 errors. The 24 are the known failures of a single-process run on this machine (3 in update-nix, 18 in the decision archive and create-preserves files after offline-mode leaks DEBUG, 3 server tests timing out under load); the 3 errors are socket hang-ups from those server tests. The failing server and CLI files pass on their own (28 and 70 tests).
+<!-- SECTION:NOTES:END -->

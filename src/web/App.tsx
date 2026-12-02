@@ -690,7 +690,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       <Route path="board/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
-      <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
+      <Route path="statistics" element={<Statistics statuses={statuses} priorities={config?.priorities} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
     </>
   );
 
