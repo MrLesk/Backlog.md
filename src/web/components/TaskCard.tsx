@@ -1,7 +1,9 @@
 import React from 'react';
 import { type Task } from '../../types';
+import { unansweredQuestions } from '../../utils/task-questions';
 import { readSubtaskLevel, type SubtaskLevels, type TaskNesting } from '../lib/task-nesting';
 import AcceptanceCriteriaProgress, { getAcceptanceCriteriaProgressCounts } from './AcceptanceCriteriaProgress';
+import OpenQuestionsMark, { describeOpenQuestions } from './OpenQuestionsMark';
 import PriorityBars from './PriorityBars';
 import StoredDate from './StoredDate';
 import { ParentTaskLink, SubtaskBar } from './SubtaskControls';
@@ -97,10 +99,18 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
   // Check if task is from another branch (read-only)
   const isFromOtherBranch = Boolean(task.branch);
+  const openQuestionCount = unansweredQuestions(task).length;
   const acceptanceCriteriaProgress = getAcceptanceCriteriaProgressCounts(task);
-  const accessibleLabel = acceptanceCriteriaProgress
-    ? `${taskLinkLabel(task)}. Acceptance criteria progress: ${acceptanceCriteriaProgress.checked} of ${acceptanceCriteriaProgress.total}`
-    : taskLinkLabel(task);
+  // The title link is how the keyboard and screen readers reach the card, so its name also says what the marks of the
+  // header show.
+  const accessibleLabel = [
+    taskLinkLabel(task),
+    openQuestionCount > 0 && describeOpenQuestions(openQuestionCount),
+    acceptanceCriteriaProgress &&
+      `Acceptance criteria progress: ${acceptanceCriteriaProgress.checked} of ${acceptanceCriteriaProgress.total}`,
+  ]
+    .filter(Boolean)
+    .join('. ');
 
   const handleDragStart = (e: React.DragEvent) => {
     // Prevent dragging cross-branch tasks
@@ -212,15 +222,17 @@ const TaskCard: React.FC<TaskCardProps> = ({
         }}
       >
         <div className="p-3">
-          {/* Header row: the same priority and ID as a row of the list, and the acceptance-criteria ring. A subtask's
-              card names its parent before its ID; in a narrow card the ID then moves to a line of its own. */}
+          {/* Header row: the same priority and ID as a row of the list, then the open-questions mark and the
+              acceptance-criteria ring. A subtask's card names its parent before its ID; in a narrow card the ID then
+              moves to a line of its own. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <PriorityBars priority={task.priority} priorities={priorities} />
             {task.parentTaskId && (
               <ParentTaskLink task={task} parent={nesting.all.parentOf(task)} />
             )}
             <span className="min-w-0 font-mono text-xs font-medium text-ink-3 wrap-anywhere">{task.id}</span>
-            <span className="ml-auto flex shrink-0">
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              <OpenQuestionsMark task={task} />
               <AcceptanceCriteriaProgress task={task} density="card" />
             </span>
           </div>

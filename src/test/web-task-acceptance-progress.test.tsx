@@ -81,6 +81,7 @@ const renderList = (...tasks: Task[]): HTMLElement => {
 					statuses={STATUSES}
 					finalGroupOpenByDefault
 					isLoading={false}
+					showNewestOpenQuestion={false}
 					onOpenTask={() => {}}
 				/>
 			</MemoryRouter>,
