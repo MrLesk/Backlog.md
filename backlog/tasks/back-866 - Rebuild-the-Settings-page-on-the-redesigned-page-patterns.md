@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:04Z'
-updated_date: '2026-12-01T23:49:03Z'
+updated_date: '2026-12-02T00:19:03Z'
 labels:
   - web
 dependencies:
@@ -14,6 +14,9 @@ references:
   - src/web/components/Settings.tsx
   - src/web/components/PropertySelect.tsx
   - src/web/components/RecordPage.tsx
+modified_files:
+  - src/test/web-settings-save.test.tsx
+  - src/web/components/Settings.tsx
 type: enhancement
 ordinal: 459000
 ---
@@ -81,3 +84,21 @@ Rebuild `src/web/components/Settings.tsx` on the redesigned page patterns. The s
 
 9. Checks: check:types, check ., the focused test, then the full suite compared with the known failures. Build, serve a scratch project and an exported read-only site, and check light and dark and 390 px. Then the codehygiene review of Settings.tsx.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Rebuilt `src/web/components/Settings.tsx` on the redesigned patterns. `SettingsPage` is the frame of every state: `PageHeader` (Cancel and Save on the form only), then one column at the left whose sections are separated by hairlines; from md up the header stays in place and only the column scrolls. `SettingsSection`, `SettingRows` and `SettingRow` draw the captions and the label and control rows; `CheckboxSetting` and `NumberField` hold the two repeated controls; `PublishedSettings` shows the same sections as text on a read-only site. The load, validation and save logic is today's, except `configToSave` below.
+
+Confirmed in plan review on 2026-12-02: Cancel and Save in the header; Save compares the config as it would be sent (`configToSave`: Definition of Done items trimmed, empty ones left out), so an empty item or a change of spaces alone sends nothing; hairlines between sections only; the read-only page grouped into the same sections; the labels "Date display format" and "Save" ("Saving…" while saving); the unit "digits" after Zero-padded IDs; the date format note dropped.
+
+Differences from the plan, found while checking the built page: the Definition of Done item fields use the framed field of the checklist editor in compact size instead of `property-field`, whose negative margin pushed their frames out of the column; labels are ink-2 at 13px rather than the Properties' ink-3, because on this page the label is read first and a checkbox has no text of its own; the task prefix note uses text-balance. No `source.css` change: `aria-invalid:border-blocked` already outranks the framed-field border (checked in the built CSS and in the browser).
+
+Tests (`src/test/web-settings-save.test.tsx`): the existing test keeps its steps and assertions, with the save button now named Save; its DOM setup and fetch stub moved into helpers shared with two new tests. "keeps Save disabled while the only change is an empty Definition of Done item" failed on the old page (Save was enabled) and passes now; "shows a published site's settings as text, without controls that cannot save" renders a snapshot and finds its values and no input, select or button.
+
+Checks: check:types and check . pass; the Settings test and the four suites that import App.tsx pass, also with --isolate as in the CI DOM pass. Full `bun run test`: 3778 pass, 13 skip, 24 fail, all in the known list (3 update-nix, 18 from the DEBUG leak in cli-decision-archive and cli-create-preserves-existing-files, 3 server tests timing out under load, whose socket hang-ups are the 3 reported errors). codehygiene: wrapped one dense line and added the two helpers; the remaining deep_nesting flags are the JSX tree of the form and were left.
+
+Checked in a built browser with a scratch project: saving (toast, config.yml written), Cancel, both validation messages with blocked frames, a refused save showing "Failed to update config", keyboard focus rings, light and dark, 390 px without sideways scrolling, and a site exported with `backlog browser export` that shows the values with no controls.
+
+Out of scope and unchanged: nothing reads maxColumnWidth; unset remote operations and auto open browser show as off; the save error stays after Cancel, as before.
+<!-- SECTION:NOTES:END -->
