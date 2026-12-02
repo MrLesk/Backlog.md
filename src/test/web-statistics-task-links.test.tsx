@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import type { Task } from "../types/index.ts";
 import Statistics from "../web/components/Statistics.tsx";
-import { apiClient } from "../web/lib/api.ts";
+import { apiClient, type BrowserStatistics } from "../web/lib/api.ts";
 
 const task: Task = {
 	id: "TASK-7",
@@ -74,9 +74,7 @@ describe("Statistics task links", () => {
 	});
 });
 
-type StatisticsResponse = Awaited<ReturnType<typeof apiClient.fetchStatistics>>;
-
-const oneTaskStatistics: StatisticsResponse = {
+const oneTaskStatistics: BrowserStatistics = {
 	statusCounts: { "To Do": 1 },
 	priorityCounts: {},
 	noPriorityCount: 1,
