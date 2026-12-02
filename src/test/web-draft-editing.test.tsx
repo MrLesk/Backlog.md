@@ -8,9 +8,11 @@ import DraftsList from "../web/components/DraftsList.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import { taskRouteOf } from "../web/lib/task-links.ts";
 
 let activeRoot: Root | null = null;
 const originalFetch = globalThis.fetch;
+const STATUSES = ["To Do", "In Progress", "Done"];
 
 function draft(id: string, title: string): Task {
 	return {
@@ -61,7 +63,7 @@ function serveDrafts(current: () => Task[]): void {
 }
 
 function serveStatuses(): void {
-	serveJson(() => ["To Do", "In Progress", "Done"]);
+	serveJson(() => STATUSES);
 }
 
 let currentAddress = "";
@@ -72,7 +74,7 @@ function LocationProbe() {
 	return null;
 }
 
-async function renderDrafts(): Promise<HTMLElement> {
+async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void } = {}): Promise<HTMLElement> {
 	const container = setupDom();
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -80,13 +82,45 @@ async function renderDrafts(): Promise<HTMLElement> {
 			<MemoryRouter initialEntries={["/drafts"]}>
 				<LocationProbe />
 				<ThemeProvider>
-					<DraftsList onNewDraft={() => {}} />
+					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} />
 				</ThemeProvider>
 			</MemoryRouter>,
 		);
 		await Promise.resolve();
 	});
 	return container;
+}
+
+/** The row of a draft, found by the link its title is. */
+function draftRow(container: HTMLElement, id: string): HTMLElement {
+	const row = container.querySelector(`li a[aria-label^='Open ${id}:']`)?.closest("li");
+	if (!row) throw new Error(`No row for ${id}`);
+	return row as HTMLElement;
+}
+
+/** The cell of a row that shows its draft's ID. */
+function idCellOf(row: HTMLElement): HTMLElement | undefined {
+	return Array.from(row.querySelectorAll("span")).find((cell) => /^DRAFT-\d+$/.test(cell.textContent ?? ""));
+}
+
+function buttonNamed(scope: HTMLElement, name: string): HTMLButtonElement | undefined {
+	return Array.from(scope.querySelectorAll("button")).find((button) => button.textContent === name);
+}
+
+async function click(element: Element | null | undefined): Promise<void> {
+	await act(async () => {
+		element?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+		await Promise.resolve();
+	});
+}
+
+/** Lets pending reads land, a few event-loop turns at most, until `condition` holds. */
+async function waitFor(condition: () => boolean): Promise<void> {
+	for (let turn = 0; turn < 20 && !condition(); turn++) {
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	}
 }
 
 afterEach(() => {
@@ -98,20 +132,22 @@ afterEach(() => {
 });
 
 describe("Web drafts list", () => {
-	it("opens the clicked draft in a panel on the Drafts page", async () => {
+	it("opens the clicked draft in a panel on the Drafts page, from its title or anywhere else on its row", async () => {
 		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
 		const container = await renderDrafts();
 
-		const headings = Array.from(container.querySelectorAll("h3"));
-		const target = headings.find((heading) => heading.textContent === "Second draft");
-		expect(target).toBeTruthy();
-
-		await act(async () => {
-			target?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
-			await Promise.resolve();
+		// Ctrl or Cmd-click and middle-click follow the title's address: the draft's own page, not the panel.
+		const title = draftRow(container, "DRAFT-2").querySelector("a");
+		expect(taskRouteOf({ pathname: title?.getAttribute("href") ?? "", search: "" })).toEqual({
+			presentation: "page",
+			taskId: "DRAFT-2",
 		});
 
+		await click(title);
 		expect(currentAddress).toBe("/drafts?task=DRAFT-2");
+
+		await click(idCellOf(draftRow(container, "DRAFT-1")));
+		expect(currentAddress).toBe("/drafts?task=DRAFT-1");
 	});
 
 	// App.refreshData fires this event after every save, so a draft edit shows up without a reload.
@@ -129,6 +165,109 @@ describe("Web drafts list", () => {
 
 		expect(container.textContent).toContain("Reviewed scope");
 		expect(container.textContent).not.toContain("First draft");
+	});
+
+	it("promotes a draft from its row without opening it, and sends one request while the promotion runs", async () => {
+		let drafts = [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")];
+		const promotions: string[] = [];
+		let answerPromotion = () => {};
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "POST") {
+				promotions.push(String(input));
+				await new Promise<void>((resolve) => {
+					answerPromotion = resolve;
+				});
+				drafts = drafts.filter((item) => item.id !== "DRAFT-2");
+				return Response.json({ success: true });
+			}
+			return Response.json(drafts);
+		}) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		// Screen readers hear the label, then the ID of the draft it promotes.
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
+
+		expect(promotions).toEqual(["/api/drafts/DRAFT-2/promote"]);
+		expect(currentAddress).toBe("/drafts");
+
+		answerPromotion();
+		await waitFor(() => !container.textContent?.includes("Second draft"));
+
+		expect(container.textContent).not.toContain("Second draft");
+		expect(container.textContent).toContain("First draft");
+		// The promoted row was the last, so keyboard focus moves to the row before it.
+		expect(document.activeElement).toBe(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1") ?? null);
+	});
+
+	it("keeps the rows when a promotion fails, and says why above them", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+			init?.method === "POST"
+				? new Response(JSON.stringify({ error: "Draft is locked" }), { status: 409, statusText: "Conflict" })
+				: Response.json([draft("DRAFT-1", "First draft")])) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		await click(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1"));
+		await waitFor(() => container.querySelector("[role='alert']") !== null);
+
+		expect(container.querySelector("[role='alert']")?.textContent).toContain("Conflict");
+		expect(container.textContent).toContain("First draft");
+		// Retry reloads the list, which a failed promotion does not need.
+		expect(buttonNamed(container, "Retry")).toBeUndefined();
+	});
+
+	it("keeps the newest read when an older read lands after it", async () => {
+		const pendingReads: Array<(drafts: Task[]) => void> = [];
+		let isFirstRead = true;
+		globalThis.fetch = (async () => {
+			if (isFirstRead) {
+				isFirstRead = false;
+				return Response.json([draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
+			}
+			return Response.json(await new Promise<Task[]>((answer) => pendingReads.push(answer)));
+		}) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		await act(async () => {
+			window.dispatchEvent(new window.Event("drafts-updated"));
+			window.dispatchEvent(new window.Event("drafts-updated"));
+			await Promise.resolve();
+		});
+		const [olderRead, newerRead] = pendingReads;
+		newerRead?.([draft("DRAFT-1", "First draft")]);
+		await waitFor(() => !container.textContent?.includes("Second draft"));
+		// The older read still lists DRAFT-2, promoted since it started; it must not bring the draft back.
+		olderRead?.([draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
+		await waitFor(() => container.textContent?.includes("Second draft") ?? false);
+
+		expect(container.textContent).not.toContain("Second draft");
+	});
+
+	it("says there are no drafts and still offers New draft", async () => {
+		serveDrafts(() => []);
+		let newDraftClicks = 0;
+		const container = await renderDrafts({
+			onNewDraft: () => {
+				newDraftClicks += 1;
+			},
+		});
+
+		expect(container.textContent).toContain("No drafts");
+		await click(buttonNamed(container, "New draft"));
+		expect(newDraftClicks).toBe(1);
+	});
+
+	it("lists the drafts in the order of `backlog draft list`: priority, then ID", async () => {
+		serveDrafts(() => [
+			{ ...draft("DRAFT-1", "Someday"), priority: "low" },
+			{ ...draft("DRAFT-2", "Urgent"), priority: "high" },
+			draft("DRAFT-3", "Unranked"),
+			{ ...draft("DRAFT-10", "Also urgent"), priority: "high" },
+		]);
+		const container = await renderDrafts();
+
+		const listedIds = Array.from(container.querySelectorAll("li"), (row) => idCellOf(row as HTMLElement)?.textContent);
+		expect(listedIds).toEqual(["DRAFT-2", "DRAFT-10", "DRAFT-1", "DRAFT-3"]);
 	});
 });
 
@@ -165,7 +304,7 @@ describe("Task view status field", () => {
 		serveStatuses();
 		const container = await renderPage(draft("DRAFT-1", "Draft under review"));
 
-		// Promotion stays on the Drafts page action, which is the only place that reports the new ID.
+		// A draft is promoted with Promote to task on the Drafts page, so its status here is shown, not a second way to promote.
 		expect(container.querySelector("select[aria-label='Task status']")).toBeNull();
 		const statusRow = Array.from(container.querySelectorAll("dt")).find((term) => term.textContent === "Status");
 		expect(statusRow?.nextElementSibling?.textContent).toBe("Draft");

@@ -387,7 +387,7 @@ describe("Task view Final summary and comments", () => {
 			};
 			await renderTask(task);
 			await act(async () => { clickElement(findButton(container, "Edit")!); });
-			const priority = Array.from(container.querySelectorAll("select")).find((select) => select.textContent?.includes("No Priority"))!;
+			const priority = container.querySelector<HTMLSelectElement>("select[aria-label='Task priority']")!;
 			const changePriority = async (value: string) => {
 				await act(async () => {
 					priority.value = value;

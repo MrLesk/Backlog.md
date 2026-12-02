@@ -384,8 +384,7 @@ describe("open task detail across refreshes", () => {
 		const button = (text: string) => Array.from(container.querySelectorAll("button"))
 			.find((candidate) => candidate.textContent?.trim() === text)!;
 		await act(async () => { button("Edit").click(); });
-		const priority = Array.from(container.querySelectorAll("select"))
-			.find((select) => select.textContent?.includes("No Priority"))!;
+		const priority = container.querySelector<HTMLSelectElement>("select[aria-label='Task priority']")!;
 		const changePriority = async (value: string) => {
 			await act(async () => {
 				priority.value = value;
