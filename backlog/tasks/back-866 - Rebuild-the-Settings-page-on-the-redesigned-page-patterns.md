@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:04Z'
-updated_date: '2026-12-02T00:19:03Z'
+updated_date: '2026-12-02T00:49:05Z'
 labels:
   - web
 dependencies:
@@ -83,6 +83,8 @@ Rebuild `src/web/components/Settings.tsx` on the redesigned page patterns. The s
 8. Tests in `src/test/web-settings-save.test.tsx`: the existing test finds the save button by its new name "Save". A new test renders a published snapshot and expects its values and no input, select or button. A regression test expects Save to stay disabled after adding an empty Definition of Done item, shown failing on the current code first.
 
 9. Checks: check:types, check ., the focused test, then the full suite compared with the known failures. Build, serve a scratch project and an exported read-only site, and check light and dark and 390 px. Then the codehygiene review of Settings.tsx.
+
+10. Review round (2026-12-02): the save error moved from above the sections to the header row, left of Cancel and Save; Save moves focus to the first invalid field; Cancel clears the save error; Default status offers None when nothing is stored; Add item focuses the new field and every item field and Remove button has an item-specific name; the read-only list numbers items #n; Cancel and Save show, disabled, while loading; the label column is 8.5rem; the task prefix note reads "Changing it in config.yml breaks existing task IDs."; the Definition of Done item fields use the checklist editor's framed field instead of property-field.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,4 +103,14 @@ Checks: check:types and check . pass; the Settings test and the four suites that
 Checked in a built browser with a scratch project: saving (toast, config.yml written), Cancel, both validation messages with blocked frames, a refused save showing "Failed to update config", keyboard focus rings, light and dark, 390 px without sideways scrolling, and a site exported with `backlog browser export` that shows the values with no controls.
 
 Out of scope and unchanged: nothing reads maxColumnWidth; unset remote operations and auto open browser show as off; the save error stays after Cancel, as before.
+
+Review round on 2026-12-02, on the base with BACK-856 to BACK-862 finished.
+
+- Default status with nothing stored: `choicesIncluding` offers an empty stored value as None, and choosing None stores nothing again, so choosing it after another status leaves nothing to save. Before, the select read "To Do" while the field drew None, and To Do could not be chosen.
+- A failed save shows where Save is: a refused save gives its message in the header row, left of Cancel and Save, and a save that fails validation moves focus to the first invalid field (`validationErrorsOf` keeps the page order), which scrolls it into view. Cancel clears the message. `error` became `saveError`; a failed load only shows its own line.
+- `CheckboxSetting` draws a setting that is not stored as unchecked (`checked ?? false`), so a box toggled and canceled is unchecked again and React no longer switches it between controlled and uncontrolled.
+- Definition of Done: Add item focuses the new field; fields and Remove buttons are named "Definition of Done item n" and "Remove Definition of Done item n", as the checklist editor names its fields; the read-only list numbers items #n as a task's checklist does.
+- A writable browser shows Cancel and Save, disabled, while the settings load. The label column is 8.5rem. Read-only values follow the Properties box: text in medium weight, mono values in ink-2. The task prefix note reads "Changing it in config.yml breaks existing task IDs." `taskPrefixOf` no longer uppercases, because `TaskPrefix` does. The `PublishedSettings` comment names `handleUpdateConfig` and `publishedConfig` as the other places a new setting needs.
+- Tests: four tests failed on the old page first (no named field after Add item, Default status "To Do", the box still checked after Cancel, focus not moved) and pass now. All six pass, also with --isolate, and the four suites that import App.tsx pass (84 tests). check:types and check . pass. The reviewer's probes now report a select value "" with a None option, no message after Cancel, and an unchecked box after Cancel without a React warning.
+- Browser, headless Chrome on a scratch project and its export: None drawn and chosen with nothing stored, and To Do then None returns Save to disabled; the save error in the header in light, dark and at 390 px, where it stays on the buttons' row; Save from the bottom of the page scrolls to and focuses Project name; Add item focuses item 4; no label wraps at 8.5rem; nothing scrolls sideways at 390 px; the export numbers #1 to #3 and has no controls. A DOM probe shows the disabled Cancel and Save while the settings load.
 <!-- SECTION:NOTES:END -->
