@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { Decision } from "../types/index.ts";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
+import DecisionReader from "../web/components/DecisionReader.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { setNativeInputValue } from "./react-dom-input.ts";
@@ -291,5 +292,18 @@ it.each([
 	expect(container.textContent).toContain("Proposed, not decided yet");
 	expect(properties().textContent).toContain("Proposed");
 	expect(container.querySelector("select")).toBeNull();
+	expect(buttonNames().filter(name => name === "Accept" || name === "Reject")).toEqual([]);
+});
+
+it("drops Accept and Reject when an open decision is archived elsewhere", async () => {
+	globalThis.fetch = (async (_input) => Response.json(standardStatuses)) as typeof fetch;
+	const reader = (record: Decision, onStatusSaved?: () => void) => <ThemeProvider><MemoryRouter initialEntries={[decisionPath]}>
+		<DecisionReader record={record} onStatusSaved={onStatusSaved} />
+	</MemoryRouter></ThemeProvider>;
+	root = createRoot(document.getElementById("root")!);
+	await act(async () => root?.render(reader(proposed, () => {})));
+	expect(buttonNames()).toEqual(expect.arrayContaining(["Accept", "Reject"]));
+	// The live refresh rereads the archived decision into the same reader, which then gets no onStatusSaved.
+	await act(async () => root?.render(reader({ ...proposed, archived: true })));
 	expect(buttonNames().filter(name => name === "Accept" || name === "Reject")).toEqual([]);
 });

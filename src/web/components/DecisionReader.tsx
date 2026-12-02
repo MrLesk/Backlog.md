@@ -198,7 +198,8 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 				<>
 					<div className="flex min-h-12 flex-wrap items-center gap-2.5 rounded-[10px] border border-you/30 bg-you-bg py-2.5 pr-2.5 pl-3.5 text-sm font-medium text-you">
 						<DecisionStatusMark status={record.status} /> Proposed, not decided yet
-						{(accepted || rejected) && (
+						{/* The statuses stay loaded when the decision is archived while open, so check canChangeStatus too. */}
+						{canChangeStatus && (accepted || rejected) && (
 							<div className="ml-auto flex gap-1.5">
 								{/* aria-disabled, not disabled: the pressed button keeps keyboard focus while the save runs. */}
 								{accepted && (
