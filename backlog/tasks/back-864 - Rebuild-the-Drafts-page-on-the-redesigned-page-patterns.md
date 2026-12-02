@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:56Z'
-updated_date: '2026-12-02T00:24:56Z'
+updated_date: '2026-12-02T00:53:28Z'
 labels:
   - web
 dependencies:
@@ -25,6 +25,8 @@ modified_files:
   - src/test/web-draft-editing.test.tsx
   - src/test/web-task-details-final-summary.test.tsx
   - src/test/web-app-open-detail-refresh.test.tsx
+  - src/web/components/PageHeader.tsx
+  - src/web/components/TaskList.tsx
 type: enhancement
 ordinal: 457000
 ---
@@ -81,6 +83,14 @@ Q1. Order. backlog draft list and the terminal's drafts list order drafts by pri
 Q2. The create dialog's Priority choices start with "No Priority" (TaskDetails.tsx), which AC #6 covers but the brief keeps out of scope. Recommended: "No priority", the spelling PriorityBars uses.
 Q3. New draft as PRIMARY_BUTTON is 26 px with 12 px text; New task is 32 px and New doc and New decision are 30 px. Recommended as written, since PRIMARY_BUTTON is the shared compact primary button; the alternative is the look of the record pages' New.
 Q4. BACK-863 also needs flat rows in the Tasks look. This plan needs no shared row; if one is wanted for both pages, decide it before either page builds its row.
+
+Revised after review, replacing the matching parts above:
+- New draft and New task are one NewButton component (label, onClick, ref) in PageHeader.tsx.
+- Promote to task is a quiet text button, one title line tall, named after its draft for screen readers.
+- A failed promotion keeps the rows and shows its message above them; Retry belongs to a failed read only.
+- After a promotion, keyboard focus moves to the next row's Promote to task, the previous row's when the promoted row was the last, or New draft when no draft is left.
+- loadDrafts applies only its newest read.
+- The draft row uses ROW_LAYOUTS and ROW_PADDING from TaskList.tsx, and TaskLastChange for its date.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -103,4 +113,15 @@ Observed, not changed: the dialog that creates a draft shows Draft with the empt
 Checks: bun run check:types and bun run check . pass. Focused web tests: 99 pass. bun run test: 3780 pass, 13 skip, 24 fail, the known list (3 update-nix for the Node version, 18 in cli-decision-archive and cli-create-preserves-existing-files after offline-mode leaks DEBUG, 3 server tests timing out under load). CI-style run (run-ci-tests --profile=full --parallel=4 --isolate): DOM pass 529 pass; parallel pass 3264 pass, 4 fail, all 5 s timeouts in commit-failure-after-change and cli-pipe-output, whose 24 tests pass when run alone. codehygiene flagged deep nesting in the row's details, resolved by DraftRowDetails; no findings on the other changed lines.
 
 Rendered in a built binary with headless Chrome at 1440 px and 390 px, light and dark: drafts, no drafts, loading, a failed read, the create dialog, the Tasks header, a draft opened by a row click, and a promotion. At 390 px nothing is wider than the window and no control is cut off.
+
+Review round:
+- The row's date is TaskLastChange, as on Tasks rows and Board cards.
+- Promote to task is quiet: no frame, ink-2 text, a bg-line hover fill that differs from the row's bg-hover in both themes, 20 px tall. Draft rows measure 37 px, as Tasks rows do. Screen readers hear "Promote to task DRAFT-n": the visible label, then the ID in an sr-only span.
+- A failed promotion keeps the rows and shows its message as an alert above them. A failed read still replaces the rows with its message and Retry.
+- After a promotion, keyboard focus moves to the next row's Promote to task, to the previous row's when the promoted row was the last, or to New draft when no draft is left, as the decision page moves focus when Accept and Reject go away.
+- loadDrafts numbers its reads and applies only the newest, as App does with loadAllDataRequestRef, so an older read landing late cannot bring back a promoted draft.
+- NewButton (label, onClick, ref) in PageHeader.tsx replaces NEW_BUTTON and NewButtonIcon, used by the Tasks toolbar and the Drafts header. The small-button comment in TaskPageLayout.tsx no longer lists the pages that use them.
+- TaskList.tsx exports ROW_LAYOUTS and ROW_PADDING, and its comments say the Drafts rows use them; the draft row takes its grid, details placement and padding from them.
+- Tests: the first Drafts test absorbed the row test; the order test reads the ID cells; the promote test also checks the button's name and where focus goes. New: a failed promotion keeps the rows, shows an alert and offers no Retry; an older read landing after a newer one changes nothing. Removing the read guard or the focus move makes the matching test fail.
+- Checks: check:types and check . pass; all 48 web test files pass (485 tests); codehygiene reports nothing on the changed lines. In headless Chrome at 1440 and 390 px, light and dark: no sideways overflow and no cut control; a keyboard promotion moved focus DRAFT-2 to DRAFT-4, the last row to the one before it, and the only draft to New draft.
 <!-- SECTION:NOTES:END -->

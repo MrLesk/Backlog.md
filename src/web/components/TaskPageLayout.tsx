@@ -307,9 +307,8 @@ function fileNameOf(path: string): string {
 }
 
 /**
- * The two kinds of small buttons of the task, document and decision pages and of the dialog that creates a task, as
- * drawn: outlined, and ink for the main action. A button that must keep keyboard focus while it waits is marked
- * aria-disabled instead of disabled, and dims the same way.
+ * The two kinds of small buttons: outlined, and ink for the main action. A button that must keep keyboard focus while
+ * it waits is marked aria-disabled instead of disabled, and dims the same way.
  */
 export const SECONDARY_BUTTON =
 	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50 aria-disabled:opacity-50";
@@ -318,19 +317,3 @@ export const QUIET_CONTROL =
 	"inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50";
 export const PRIMARY_BUTTON =
 	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50 aria-disabled:opacity-50";
-
-/**
- * The ink button that adds a task or a draft from the toolbar of a list page (New task, New draft), as tall as the
- * toolbar's other controls, with NewButtonIcon before its label.
- */
-export const NEW_BUTTON =
-	"inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control bg-ink px-3 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring";
-
-/** The plus at the start of a NEW_BUTTON's label. */
-export function NewButtonIcon() {
-	return (
-		<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
-			<path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-		</svg>
-	);
-}
