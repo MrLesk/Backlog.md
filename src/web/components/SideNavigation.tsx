@@ -1,6 +1,6 @@
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import WorkspaceNavigation from './WorkspaceNavigation';
-import { useState, useEffect, useCallback, useRef, memo, type ComponentType, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, memo, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
@@ -149,12 +149,11 @@ interface SideNavigationProps {
 	milestoneCount?: number;
 	docs?: Document[];
 	decisions?: Decision[];
-	/** The project's statuses in workflow order, for the status marks of task results in search. */
+	/** The project's statuses in workflow order, for the status marks of task results in search without a workspace. */
 	statuses?: string[];
 	isLoading?: boolean;
 	error?: Error | null;
 	onRetry?: () => void;
-	onOpenDrawer?: () => void;
 	onCloseDrawer?: () => void;
 }
 
@@ -168,12 +167,10 @@ const SideNavigation = memo(function SideNavigation({
 	isLoading = false,
 	error,
 	onRetry,
-	onOpenDrawer,
 	onCloseDrawer,
 }: SideNavigationProps) {
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
-	const overview = inWorkspace && !workspace.selectedId;
 	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
 	const { canWrite, sections } = useBrowserAccess();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
@@ -182,19 +179,9 @@ const SideNavigation = memo(function SideNavigation({
 		return saved ? JSON.parse(saved) : false;
 	});
 	const isCollapsed = !onCloseDrawer && desktopCollapsed;
-	// In a project: the search dialog and its text, kept while the dialog is closed so search opens again on the last
-	// search.
+	// The search dialog and its text, kept while the dialog is closed so search opens again on the last search.
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState('');
-	// In the workspace view: Find project, the field that filters the list of projects. Its search icon in the collapsed
-	// sidebar and Ctrl or Cmd+K expand the sidebar and put focus in it.
-	const [projectFilter, setProjectFilter] = useState('');
-	const [findProjectField, setFindProjectField] = useState<HTMLInputElement | null>(null);
-	const focusFindProjectOnExpandRef = useRef(false);
-	const expandAndFocusFindProject = useCallback(() => {
-		focusFindProjectOnExpandRef.current = true;
-		setDesktopCollapsed(false);
-	}, []);
 	const [version, setVersion] = useState<string>('');
 	const location = useLocation();
 
@@ -214,36 +201,18 @@ const SideNavigation = memo(function SideNavigation({
 		setSearchOpen(true);
 	}, [onCloseDrawer]);
 
-	// Ctrl or Cmd+K opens search in a project. In the workspace view it puts focus in Find project, opening the drawer or
-	// expanding the sidebar first.
+	// Ctrl or Cmd+K opens search, in a project and in the workspace view.
 	useEffect(() => {
 		if (!canSearch) return;
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (!((e.metaKey || e.ctrlKey) && e.key === 'k')) return;
 			e.preventDefault();
-			if (!overview) {
-				openSearch();
-				return;
-			}
-			onOpenDrawer?.();
-			if (isCollapsed) {
-				expandAndFocusFindProject();
-			} else {
-				findProjectField?.focus();
-			}
+			openSearch();
 		};
 
 		document.addEventListener('keydown', handleKeyDown);
 		return () => document.removeEventListener('keydown', handleKeyDown);
-	}, [canSearch, overview, openSearch, expandAndFocusFindProject, findProjectField, isCollapsed, onOpenDrawer]);
-
-	// Find project gets focus once the sidebar has expanded to show it, when its search icon or the shortcut asked for it.
-	useEffect(() => {
-		if (!isCollapsed && findProjectField && focusFindProjectOnExpandRef.current) {
-			focusFindProjectOnExpandRef.current = false;
-			findProjectField.focus();
-		}
-	}, [isCollapsed, findProjectField]);
+	}, [canSearch, openSearch]);
 
 	const toggleCollapse = useCallback(() => setDesktopCollapsed(!isCollapsed), [isCollapsed]);
 
@@ -329,14 +298,14 @@ const SideNavigation = memo(function SideNavigation({
 				)}
 			</div>
 
-			{/* Search. In a project the field is a button that opens the search dialog; in the workspace view it is Find
-			    project, which filters the list of projects. The collapsed sidebar shows only the icon. */}
+			{/* Search: a button drawn as a field, which opens the search dialog, in a project and in the workspace view. The
+			    collapsed sidebar shows only the icon. */}
 			{canSearch && (isCollapsed ? (
 				<div className="flex shrink-0 justify-center px-2 pb-2">
 					<button
 						type="button"
-						onClick={overview ? expandAndFocusFindProject : openSearch}
-						aria-haspopup={overview ? undefined : 'dialog'}
+						onClick={openSearch}
+						aria-haspopup="dialog"
 						className="flex items-center justify-center p-2 text-ink-2 hover:bg-hover hover:text-ink rounded-control transition-colors duration-200 focus-ring"
 						title="Search (⌘K)"
 					>
@@ -345,53 +314,25 @@ const SideNavigation = memo(function SideNavigation({
 				</div>
 			) : (
 				<div className="shrink-0 px-4 pb-3 lg:pl-1.5 lg:pr-0.5">
-					{overview ? (
-						<div className="relative">
-							<div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-ink-3">
-								<Icons.Search />
-							</div>
-							<input
-								ref={setFindProjectField}
-								type="text"
-								aria-label="Find project"
-								placeholder="Find project"
-								value={projectFilter}
-								onChange={(e) => setProjectFilter(e.target.value)}
-								className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
-							/>
-							{projectFilter && (
-								<button
-									onClick={() => setProjectFilter('')}
-									aria-label="Clear search"
-									className="absolute inset-y-0 right-0 pr-3 flex items-center rounded-control text-ink-3 hover:text-ink transition-colors duration-200 focus-ring"
-								>
-									<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-									</svg>
-								</button>
-							)}
-						</div>
-					) : (
-						<button
-							type="button"
-							onClick={openSearch}
-							aria-haspopup="dialog"
-							className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-sm text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-[13px]"
-						>
-							<SearchIcon />
-							<span className="min-w-0 flex-1 truncate">Search or jump to</span>
-							{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
-							{!onCloseDrawer && (
-								<kbd className="rounded-[4px] border border-line px-1 py-[3px] font-mono text-[11px] leading-none font-medium text-ink-3">
-									⌘K
-								</kbd>
-							)}
-						</button>
-					)}
+					<button
+						type="button"
+						onClick={openSearch}
+						aria-haspopup="dialog"
+						className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-sm text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-[13px]"
+					>
+						<SearchIcon />
+						<span className="min-w-0 flex-1 truncate">Search or jump to</span>
+						{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
+						{!onCloseDrawer && (
+							<kbd className="rounded-[4px] border border-line px-1 py-[3px] font-mono text-[11px] leading-none font-medium text-ink-3">
+								⌘K
+							</kbd>
+						)}
+					</button>
 				</div>
 			))}
 
-			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={projectFilter} tasksPath={tasksPath}>
+			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} tasksPath={tasksPath}>
 				{pageItems}
 			</WorkspaceNavigation> : <nav className="flex-1 overflow-y-auto">
 				{/* Error State */}
@@ -478,6 +419,7 @@ const SideNavigation = memo(function SideNavigation({
 						query={searchQuery}
 						onQueryChange={setSearchQuery}
 						statuses={statuses}
+						tasksPath={tasksPath}
 						onClose={() => setSearchOpen(false)}
 					/>,
 					document.body,

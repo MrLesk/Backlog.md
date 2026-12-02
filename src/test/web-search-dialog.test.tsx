@@ -3,10 +3,12 @@ import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import type { WorkspaceSearch } from "../core/workspace-search.ts";
 import type { Decision, Document, SearchResult, Task } from "../types/index.ts";
 import SideNavigation from "../web/components/SideNavigation";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { apiClient } from "../web/lib/api";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
@@ -54,7 +56,16 @@ const originalGlobals = {
 	HTMLElement: globalThis.HTMLElement,
 	Node: globalThis.Node,
 	fetch: globalThis.fetch,
+	WebSocket: globalThis.WebSocket,
 };
+
+/** A connection that never opens: a workspace's sidebar listens to each project's changes, and these tests make none. */
+class QuietSocket {
+	onopen = null;
+	onmessage = null;
+	onclose = null;
+	close() {}
+}
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
 afterEach(async () => {
@@ -73,8 +84,22 @@ function Address() {
 	return <output aria-label="Address">{location.pathname + location.search}</output>;
 }
 
-const render = async (sidebar: ReactNode = <SideNavigation statuses={STATUSES} />) => {
-	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://localhost/" });
+interface RenderOptions {
+	/** The router's base, as a project page of a workspace has it: /projects/<key>. */
+	basename?: string;
+	/** The page's path under the base. */
+	path?: string;
+	/** Answers the requests it knows; every other request gets an empty answer. */
+	answer?: (url: URL) => Response | undefined;
+}
+
+const render = async (
+	sidebar: ReactNode = <SideNavigation statuses={STATUSES} />,
+	{ basename = "", path = "/tasks", answer }: RenderOptions = {},
+) => {
+	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+		url: `http://localhost${basename}${path}`,
+	});
 	globalThis.window = dom.window as unknown as Window & typeof globalThis;
 	globalThis.document = dom.window.document;
 	globalThis.navigator = dom.window.navigator;
@@ -85,14 +110,17 @@ const render = async (sidebar: ReactNode = <SideNavigation statuses={STATUSES} /
 	globalThis.HTMLElement = dom.window.HTMLElement;
 	globalThis.Node = dom.window.Node;
 	globalThis.localStorage = dom.window.localStorage;
-	// The sidebar's foot asks for the version; every other request would come from search.
-	globalThis.fetch = mock(async () => Response.json({})) as unknown as typeof fetch;
+	// The sidebar's foot asks for the version, and in a workspace its list asks each project for its counts.
+	globalThis.fetch = mock(
+		async (input: RequestInfo | URL) => answer?.(new URL(String(input), "http://localhost")) ?? Response.json({}),
+	) as unknown as typeof fetch;
+	globalThis.WebSocket = QuietSocket as unknown as typeof WebSocket;
 	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 	root = createRoot(document.getElementById("root") as HTMLElement);
 	await act(async () => {
 		root?.render(
 			<ThemeProvider>
-				<MemoryRouter initialEntries={["/tasks"]}>
+				<MemoryRouter basename={basename || undefined} initialEntries={[basename + path]}>
 					{sidebar}
 					<Address />
 				</MemoryRouter>
@@ -315,19 +343,17 @@ describe("search dialog", () => {
 	});
 
 	it("closes the navigation drawer when search opens from it", async () => {
-		const onOpenDrawer = mock(() => {});
 		const onCloseDrawer = mock(() => {});
-		await render(<SideNavigation statuses={STATUSES} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} />);
+		await render(<SideNavigation statuses={STATUSES} onCloseDrawer={onCloseDrawer} />);
 
 		await openSearch();
 		expect(onCloseDrawer).toHaveBeenCalledTimes(1);
 		expect(document.activeElement).toBe(field());
 		await press(field(), "Escape");
 
-		// The shortcut opens search too, and never the drawer.
+		// The shortcut opens search too.
 		await press(document.body, "k", { ctrlKey: true });
 		expect(onCloseDrawer).toHaveBeenCalledTimes(2);
-		expect(onOpenDrawer).not.toHaveBeenCalled();
 		expect(dialog()).not.toBeNull();
 	});
 
@@ -351,5 +377,171 @@ describe("search dialog", () => {
 		expect(options().map(resultIdOf)).toEqual(["BACK-2"]);
 		const requests = (globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls.map(([url]) => String(url));
 		expect(requests.some((url) => url.includes("/api/search"))).toBe(false);
+	});
+});
+
+describe("search dialog in a workspace", () => {
+	const exportTask = { ...task("ORCH-1", "Export invoices as CSV", "In Progress"), isReady: false };
+	const invoicePage = { ...task("PEAR-1", "Invoice page", "Doing"), isReady: false };
+	const utc: Decision = { ...oauth, id: "decision-1", title: "Send invoices in UTC", status: "accepted" };
+	// The workspace file as the server describes it: Ledger's folder is missing.
+	const PROJECTS = [
+		{ id: "orchard", path: "/orchard", name: "Orchard" },
+		{ id: "pear", path: "/pear", name: "Pear Store" },
+		{ id: "ledger", path: "/ledger", name: "Ledger", error: "Project directory is missing" },
+	];
+	// The answer of the workspace search, in the order of the workspace file. Pear Store's task is the best match of all.
+	const ANSWER: WorkspaceSearch = {
+		workspace: {
+			path: "/team",
+			docsDir: "/team/backlog/docs",
+			results: [{ type: "decision", decision: utc, score: 0.25 }],
+		},
+		projects: [
+			{
+				...PROJECTS[0]!,
+				statuses: STATUSES,
+				docsDir: "/orchard/backlog/docs",
+				results: [{ type: "task", task: exportTask, score: 0.3 }],
+			},
+			{
+				...PROJECTS[1]!,
+				statuses: ["Queued", "Doing", "Shipped"],
+				docsDir: "/pear/backlog/docs",
+				results: [{ type: "task", task: invoicePage, score: 0.1 }],
+			},
+			{ ...PROJECTS[2]!, error: "Project directory is missing" },
+		],
+	};
+	// The workspace search, and what the sidebar reads of each project: its counts, or on the Overview its records.
+	const answerWorkspace = (url: URL) => {
+		if (url.pathname === "/api/workspace/search") return Response.json(ANSWER);
+		if (url.pathname.endsWith("/api/overview")) {
+			const config = { projectName: "", statuses: STATUSES };
+			return Response.json({ config, tasks: [], openTasks: 0, statusCounts: [], branch: null, decisions: [], drafts: [] });
+		}
+	};
+
+	/** The sidebar of a workspace on a project's Tasks page, or on the Overview when no project is open. */
+	const renderWorkspace = (openProject?: string) =>
+		render(
+			<WorkspaceProvider projects={PROJECTS} selectedId={openProject}>
+				<SideNavigation statuses={STATUSES} />
+			</WorkspaceProvider>,
+			openProject
+				? { basename: `/projects/${openProject}`, answer: answerWorkspace }
+				: { path: "/", answer: answerWorkspace },
+		);
+
+	const searchRequests = () =>
+		(globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls
+			.map(([url]) => String(url))
+			.filter((url) => url.includes("search"));
+	// Each group of the list is named by its project and its kind.
+	const groupNames = () =>
+		Array.from(dialog()?.querySelectorAll("[role='listbox'] > [role='group']") ?? [], (group) =>
+			(group.getAttribute("aria-labelledby") ?? "")
+				.split(" ")
+				.map((id) => document.getElementById(id)?.textContent)
+				.join(" "),
+		);
+	const WORKSPACE_IDS = ["ORCH-1", "PEAR-1", "decision-1"];
+	const workspaceIdOf = (option: Element | null | undefined) =>
+		WORKSPACE_IDS.find((id) => option?.textContent?.includes(id));
+	const optionWithId = (id: string) => options().find((option) => workspaceIdOf(option) === id);
+	const notSearched = () =>
+		Array.from(dialog()?.querySelectorAll("section") ?? []).find(
+			(section) => section.querySelector("h3")?.textContent === "Not searched",
+		);
+
+	/**
+	 * The pages that clicked links load as pages of their own: the browser loads a link's page when the app leaves the
+	 * click to it, and the app opens its own links in place. The app's handlers run where React listens for the dialog,
+	 * on the body, which the dialog's frame lets no click leave. So the check joins the body's listeners while the click
+	 * is on its way down, runs after the app's, and then holds the click back, because JSDOM loads no other page.
+	 */
+	const recordPageLoads = () => {
+		const loads: string[] = [];
+		const onClick = (event: MouseEvent) => {
+			const link = (event.target as Element | null)?.closest?.("a");
+			if (!link) return;
+			const afterTheApp = () => {
+				if (!event.defaultPrevented) loads.push(new URL(link.href).pathname);
+				event.preventDefault();
+			};
+			document.body.addEventListener("click", afterTheApp, { once: true });
+		};
+		document.addEventListener("click", onClick, true);
+		return loads;
+	};
+
+	it("searches every project and the workspace's records with one request, the open project's results first", async () => {
+		await renderWorkspace("orchard");
+		await openSearch();
+		await typeQuery("invoice");
+
+		expect(searchRequests()).toEqual(["/api/workspace/search?query=invoice&limit=15"]);
+		expect(groupNames()).toEqual(["Orchard Tasks", "Workspace Decisions", "Pear Store Tasks"]);
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "decision-1", "PEAR-1"]);
+		// The project that could not be read is named with the reason, after the results of the others.
+		expect(notSearched()?.textContent).toContain("Ledger");
+		expect(notSearched()?.textContent).toContain("Project directory is missing");
+	});
+
+	it("opens the best match of all projects, and a result of another project or of the workspace as a page of its own", async () => {
+		await renderWorkspace("orchard");
+		const pageLoads = recordPageLoads();
+		await openSearch();
+		await typeQuery("invoice");
+
+		// The best match is chosen first, though its project is listed last, and Enter loads the task's page there.
+		expect(workspaceIdOf(chosen())).toBe("PEAR-1");
+		await press(field(), "Enter");
+		expect(dialog()).toBeNull();
+		expect(pageLoads).toEqual(["/projects/pear/tasks/PEAR-1/invoice-page"]);
+		expect(address()).toBe("/tasks");
+
+		// A result of the open project opens in the app, as its row in the Tasks list does.
+		await openSearch();
+		await waitForSearch();
+		await act(async () => optionWithId("ORCH-1")?.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true })));
+		await press(field(), "Enter");
+		expect(address()).toBe("/tasks?task=ORCH-1");
+		expect(pageLoads).toHaveLength(1);
+
+		// A decision of the workspace itself is a page of the workspace.
+		await openSearch();
+		await waitForSearch();
+		expect(optionWithId("decision-1")?.getAttribute("href")).toBe("/workspace/decisions/1/send-invoices-in-utc");
+	});
+
+	it("chooses a project whose name matches first, and Enter opens it at once while the search runs", async () => {
+		await renderWorkspace("orchard");
+		const pageLoads = recordPageLoads();
+		await openSearch();
+		await type("pear");
+
+		expect(statusLine()).toBe("Searching…");
+		expect(chosen()?.textContent).toBe("Pear Store");
+		await press(field(), "Enter");
+		expect(dialog()).toBeNull();
+		expect(pageLoads).toEqual(["/projects/pear/tasks"]);
+		expect(searchRequests()).toEqual([]);
+	});
+
+	it("opens the same dialog from the workspace view, where a project is found by its name", async () => {
+		await renderWorkspace();
+		// The sidebar has the search button of a project, and no field that filters the projects.
+		expect(sidebarSearch()).toBeTruthy();
+		expect(document.querySelector("#root input")).toBeNull();
+
+		await press(document.body, "k", { ctrlKey: true });
+		await typeQuery("orch");
+		expect(chosen()?.textContent).toBe("Orchard");
+		expect(chosen()?.getAttribute("href")).toBe("/projects/orchard/board");
+		// No project is open: after the matching projects the groups keep the order `backlog workspace search` prints, and
+		// each result loads its page.
+		expect(groupNames()).toEqual(["Projects", "Workspace Decisions", "Orchard Tasks", "Pear Store Tasks"]);
+		expect(optionWithId("ORCH-1")?.getAttribute("href")).toBe("/projects/orchard/board/ORCH-1/export-invoices-as-csv");
 	});
 });

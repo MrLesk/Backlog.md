@@ -13,7 +13,7 @@ export default function BrowserFrame({
 	navigation,
 	children,
 }: {
-	navigation: (drawer: { onOpenDrawer?: () => void; onCloseDrawer?: () => void }) => ReactNode;
+	navigation: (drawer: { onCloseDrawer?: () => void }) => ReactNode;
 	children: ReactNode;
 }) {
 	// The address bar, not the page on screen: opening a task from the drawer, or another task from an open one, closes it.
@@ -45,7 +45,7 @@ export default function BrowserFrame({
 		closeDrawer();
 	}, [addressBarLocation.key, closeDrawer]);
 
-	const sidebar = navigation(useDrawer ? { onOpenDrawer: openDrawer, onCloseDrawer: closeDrawer } : {});
+	const sidebar = navigation(useDrawer ? { onCloseDrawer: closeDrawer } : {});
 	return (
 		<div className={`h-dvh flex gap-2 overflow-hidden p-2 ${useDrawer ? "flex-col" : ""}`}>
 			{useDrawer ? (
