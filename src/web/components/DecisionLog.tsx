@@ -139,7 +139,7 @@ export default function DecisionLog({ decisions, statuses, dateFormat }: Decisio
 								role="cell"
 								className="col-start-3 row-start-1 text-xs text-ink-3 sm:col-start-4 min-[73.8125rem]:col-start-5"
 							>
-								<StoredDate value={item.date} dateFormat={dateFormat} />
+								<StoredDate value={item.date} dateFormat={dateFormat} compact />
 							</span>
 						</div>
 					))}

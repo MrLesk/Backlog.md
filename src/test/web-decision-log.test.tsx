@@ -94,6 +94,21 @@ it("orders the log by date and links a superseded decision to its replacement", 
 	expect(row?.querySelector('a[href^="/decisions/4"]')?.textContent).toContain("decision-4");
 });
 
+it("shows the date of a decision in the compact form with the stored value on hover", async () => {
+	// The moment the test runs, as a stored UTC date to the minute, so the decision is always from today.
+	const date = new Date().toISOString().slice(0, 16).replace("T", " ");
+	await render(
+		"/decisions",
+		"/decisions",
+		<DecisionLog decisions={[decision(5, "Fresh decision", date, "proposed")]} statuses={["proposed"]} />,
+	);
+	const cell = container.querySelector('[role="row"]:last-child > [role="cell"]:last-child');
+	expect({ text: cell?.textContent, hover: cell?.querySelector("[title]")?.getAttribute("title") }).toEqual({
+		text: "today",
+		hover: `${date} (UTC)`,
+	});
+});
+
 it("filters by a configured status and searches titles and IDs", async () => {
 	await openLog();
 	const controls = Array.from(container.querySelectorAll("button"));

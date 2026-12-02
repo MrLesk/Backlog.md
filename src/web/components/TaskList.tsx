@@ -20,6 +20,7 @@ import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import { NO_MATCHING_SUBTASKS, ParentTaskLink, SubtaskMarker, SubtaskRails } from "./SubtaskControls";
 import TaskBranch from "./TaskBranch";
+import TaskLastChange from "./TaskLastChange";
 import TaskLink, { isTaskOpeningClick } from "./TaskLink";
 import TaskTags from "./TaskTags";
 
@@ -381,8 +382,7 @@ function TaskRowDetails({
 				{otherAssignees.length > 0 && <span className="text-ink-3"> +{otherAssignees.length}</span>}
 			</span>
 			<span className="whitespace-nowrap text-xs text-ink-3 @5xl:w-20 @5xl:text-right">
-				<span className="sr-only">Updated </span>
-				<StoredDate value={task.updatedDate || task.createdDate} dateFormat={dateFormat} compact />
+				<TaskLastChange task={task} dateFormat={dateFormat} />
 			</span>
 		</div>
 	);
