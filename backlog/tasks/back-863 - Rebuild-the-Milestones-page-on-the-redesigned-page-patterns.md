@@ -1,11 +1,11 @@
 ---
 id: BACK-863
 title: Rebuild the Milestones page on the redesigned page patterns
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:52Z'
-updated_date: '2026-12-02T00:52:58Z'
+updated_date: '2026-12-02T00:53:27Z'
 labels:
   - web
 dependencies:
@@ -46,22 +46,22 @@ The page keeps everything it does. It gets the patterns that the redesigned Task
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The page header matches the redesigned list pages: the title with the number of milestones, the field that filters the tasks on this page, and a compact primary button that adds a milestone, on the shared page gutters
-- [ ] #2 Each milestone, and the tasks without a milestone, is a group in the look of the Tasks list groups: a header with the name, the number of tasks and the progress, and task rows with the status mark, ID, title and priority bars
-- [ ] #3 A task row opens the task the way a Tasks list row does, including opening it in a new tab
-- [ ] #4 Edit, Archive and Remove of a milestone are in a More actions menu like the one on the task page, Remove asks for confirmation as it does today, and the links to the Board and the List of the milestone stay one click away
-- [ ] #5 Every action the page offers today is still available and behaves the same, including dragging a task to another milestone; the plan lists them
-- [ ] #6 Labels use sentence case and no text repeats a heading
-- [ ] #7 At 390 px nothing scrolls sideways and no control is cut off
-- [ ] #8 The page reads correctly in light and dark with the shared tokens only
-- [ ] #9 The existing Milestones tests pass, changed only where they named the old markup
+- [x] #1 The page header matches the redesigned list pages: the title with the number of milestones, the field that filters the tasks on this page, and a compact primary button that adds a milestone, on the shared page gutters
+- [x] #2 Each milestone, and the tasks without a milestone, is a group in the look of the Tasks list groups: a header with the name, the number of tasks and the progress, and task rows with the status mark, ID, title and priority bars
+- [x] #3 A task row opens the task the way a Tasks list row does, including opening it in a new tab
+- [x] #4 Edit, Archive and Remove of a milestone are in a More actions menu like the one on the task page, Remove asks for confirmation as it does today, and the links to the Board and the List of the milestone stay one click away
+- [x] #5 Every action the page offers today is still available and behaves the same, including dragging a task to another milestone; the plan lists them
+- [x] #6 Labels use sentence case and no text repeats a heading
+- [x] #7 At 390 px nothing scrolls sideways and no control is cut off
+- [x] #8 The page reads correctly in light and dark with the shared tokens only
+- [x] #9 The existing Milestones tests pass, changed only where they named the old markup
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -148,3 +148,19 @@ Review round:
 - Shared values: NO_MILESTONE_FILTER_LABEL names the group, and the Board's lane too (lanes.ts uses it; Board.tsx shows each lane's label); TASK_ROW_TITLE_LINK from TaskList.tsx; QUIET_CONTROL from TaskPageLayout.tsx (Expand uses it). The note under the rows draws its ID spacer in the mono face, so its text starts where the titles start. One milestone lookup (milestoneOf); the summary is passed only when there is something to show.
 - Checks: types, Biome, the 514 web tests, the reviewer's focus probe. Screenshots at 1440, 680 and 390 px in light and dark, including a drag over a closed milestone, a search with matches in one group, both dialogs, the completed bar and dark read-only exports.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Rebuilt the Milestones page on the patterns of the redesigned Tasks, Docs and Decisions pages, keeping what it does.
+
+- Header: RecordIndexHeader with the title and the number of milestones, "Search tasks" and a compact New milestone button.
+- Groups: each milestone, and the tasks without one ("No milestone"), is a group in the Tasks list look. A milestone's bar shows its progress, a status mark with a count per status and its due date, then List and Board (the Tasks page's milestone filter and lanes, same addresses) and More actions with Edit, Archive (native confirmation) and Remove (dialog, red confirm). Completed milestones sit in a closed group bar.
+- Rows: priority bars, ID, status mark, title link, open-questions mark and the branch of a task from another branch. A row opens its task as a Tasks list row does, including a new tab from the title link, and drags onto another milestone, which shows the Board's teal dashed drop outline even when closed. Tasks that cannot change here do not drag; a failed move or archive shows under the header until dismissed or the next success.
+- Search lists only the groups with matches, open, or one no-match line with Clear search. New and Edit share one dialog that focuses the name field and returns focus to the control that opened it; saving without a change sends nothing.
+- Shared: MilestoneProgress (with the Board's lane header), TaskLayoutIcon, TASK_ROW_TITLE_LINK, QUIET_CONTROL, RecordIndexHeader's dialog button, and "No milestone" for the Board's lane as well.
+
+Verified: types, Biome, the Milestones, deeplink and Board tests, all 514 web tests, and the reviewer's focus probe. The full suite showed only the known 24 failures, and those files pass alone. Headless Chrome screenshots at 1440, 680 and 390 px in light and dark, writable and as read-only exports, show no sideways scrolling.
+
+Follow-ups, not done: App passes archived and other-branch tasks to the page; a group for a milestone without a file sends its raw name to Edit, Archive and Remove; ActionsMenu has no destructive item style; the remove dialog could become its own component like MilestoneDialog.
+<!-- SECTION:FINAL_SUMMARY:END -->
