@@ -1,11 +1,11 @@
 ---
 id: BACK-864
 title: Rebuild the Drafts page on the redesigned page patterns
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:56Z'
-updated_date: '2026-12-02T00:53:28Z'
+updated_date: '2026-12-02T00:54:34Z'
 labels:
   - web
 dependencies:
@@ -39,22 +39,22 @@ The Drafts page kept the layout it had before the redesign and only took the new
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The page header matches the redesigned list pages: the title Drafts with the number of drafts and a compact primary button that adds a draft, on the shared page gutters
-- [ ] #2 Each draft is a row in the look of a Tasks list row, with the draft mark, ID, title, labels and the compact date
-- [ ] #3 A row opens the draft as a card does today, including opening it in a new tab
-- [ ] #4 Promoting a draft to a task is available on its row without opening the draft and behaves as it does today
-- [ ] #5 With no drafts the page says so in one line and still offers the button that adds a draft
-- [ ] #6 Labels use sentence case on the page and in the dialog that creates a task or a draft
-- [ ] #7 At 390 px nothing scrolls sideways and no control is cut off
-- [ ] #8 The page reads correctly in light and dark with the shared tokens only
-- [ ] #9 The existing Drafts tests pass, changed only where they named the old markup
+- [x] #1 The page header matches the redesigned list pages: the title Drafts with the number of drafts and a compact primary button that adds a draft, on the shared page gutters
+- [x] #2 Each draft is a row in the look of a Tasks list row, with the draft mark, ID, title, labels and the compact date
+- [x] #3 A row opens the draft as a card does today, including opening it in a new tab
+- [x] #4 Promoting a draft to a task is available on its row without opening the draft and behaves as it does today
+- [x] #5 With no drafts the page says so in one line and still offers the button that adds a draft
+- [x] #6 Labels use sentence case on the page and in the dialog that creates a task or a draft
+- [x] #7 At 390 px nothing scrolls sideways and no control is cut off
+- [x] #8 The page reads correctly in light and dark with the shared tokens only
+- [x] #9 The existing Drafts tests pass, changed only where they named the old markup
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -125,3 +125,30 @@ Review round:
 - Tests: the first Drafts test absorbed the row test; the order test reads the ID cells; the promote test also checks the button's name and where focus goes. New: a failed promotion keeps the rows, shows an alert and offers no Retry; an older read landing after a newer one changes nothing. Removing the read guard or the focus move makes the matching test fail.
 - Checks: check:types and check . pass; all 48 web test files pass (485 tests); codehygiene reports nothing on the changed lines. In headless Chrome at 1440 and 390 px, light and dark: no sideways overflow and no cut control; a keyboard promotion moved focus DRAFT-2 to DRAFT-4, the last row to the one before it, and the only draft to New draft.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The Drafts page now reads as the Tasks list.
+- The header shows Drafts, the count and New draft, a NewButton that New task shares.
+- Each draft is a row in the Tasks row grid (ROW_LAYOUTS and ROW_PADDING from TaskList). It shows priority bars, the ID, the dashed ring of the Draft status, the title link, tags, the first assignee, the last change (TaskLastChange), and a quiet Promote to task that screen readers name after its draft.
+- Rows follow `backlog draft list` (priority, then ID). A row opens its draft in the panel; the title opens the draft's own page in a new tab.
+- Promotion sends the same request as before, one at a time. When it fails, the rows stay and an alert shows the reason. Afterwards keyboard focus moves to the next row's Promote to task, or to New draft when no draft is left.
+- The page applies only its newest read, so a late read cannot bring a promoted draft back.
+- Empty, loading and failed-read states keep the header and New draft.
+- The create dialog's title and its No priority choice are in sentence case.
+
+Verified:
+- bun run check:types and bun run check . pass.
+- The 48 web test files pass (485 tests), including new tests for promotion, a failed promotion, out-of-order reads, the empty page and the order.
+- Headless Chrome at 1440 and 390 px, light and dark: no sideways overflow and no cut control; rows are 37 px, as on Tasks; focus moves as described after keyboard promotions; the dialogs show their sentence-case titles and No priority.
+- Before the review round, bun run test failed only the 24 tests known to fail on the base.
+
+The reviewer asked for the first Drafts test to absorb the row test. Two tests elsewhere now find the priority select by its name, because its first choice is now spelled No priority.
+
+Follow-ups, not in scope:
+- A toast naming the new task ID (the promote API returns no task).
+- The create dialog shows Draft with the empty ring of a first status.
+- Error styles differ across list pages.
+- TaskList's empty tags cell indents tag-less rows by 12 px at narrow widths.
+<!-- SECTION:FINAL_SUMMARY:END -->
