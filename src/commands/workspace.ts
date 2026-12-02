@@ -35,9 +35,8 @@ function formatWorkspaceSearch({ workspace, projects }: WorkspaceSearch): string
 }
 
 function formatSearchGroup(heading: string, matches: FolderMatches | { error: string }): string {
-	if ("error" in matches) return `${heading}\n  ${matches.error}`;
-	const lines = formatSearchPlainText(matches.results).split("\n");
-	return [heading, ...lines.map((line) => (line ? `  ${line}` : line))].join("\n");
+	const body = "error" in matches ? matches.error : formatSearchPlainText(matches.results);
+	return [heading, ...body.split("\n").map((line) => (line ? `  ${line}` : line))].join("\n");
 }
 
 export function registerWorkspaceCommand(program: Command): Command {
@@ -116,7 +115,7 @@ export function registerWorkspaceCommand(program: Command): Command {
 			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
 		output:
-			"The workspace's own documents and decisions, then each project in file order under its name and key. Each project lists the results backlog --workspace-project <key> search --plain prints for its working copy; results are not ranked across projects. A project that cannot be read shows the reason. --limit caps the results of each project and of the workspace's own records. --json prints the same groups; each result has the form backlog search --json gives it.",
+			"The workspace's own documents and decisions, then each project in file order under its name and key. Each project lists the results backlog --workspace-project <key> search --plain prints for its working copy; results are not ranked across projects. A project that cannot be read, or whose task files claim one ID twice, shows the reason instead of results. --limit caps the results of each project and of the workspace's own records. --json prints the same groups; each result has the form backlog search --json gives it.",
 		examples: [
 			'backlog workspace search "invoice" --plain',
 			'backlog workspace search "invoice" --type task --limit 5 --plain',

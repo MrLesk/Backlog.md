@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:41Z'
-updated_date: '2026-12-01T23:56:17Z'
+updated_date: '2026-12-02T01:37:12Z'
 labels:
   - cli
 dependencies:
@@ -123,6 +123,8 @@ Verification of this round:
 - `backlog search` (24 cases: the 19 earlier ones plus `search --help`, the task-only default of `--modified-file` in plain and JSON, mixed-case `--type` values and an unsupported-only `--type`) and `backlog workspace list` (3 cases) printed byte-identical stdout, stderr and exit codes before and after this round; the 19 cases also still match the baseline taken before the feature.
 - Hand run: the workspace search JSON is identical to the first round's; no file changed and no Git command ran.
 - `check:types` and `check .` pass; codehygiene finds nothing in the changed lines. Focused tests: 122 pass in 12 files. Full `bun run test`: 3773 pass, 13 skip, 25 fail: the 24 known failures plus one watcher timeout in `src/test/content-store.test.ts`. `content-store`, `server-hostname`, `server-project-files`, `cli-decision-archive` and `cli-create-preserves-existing-files` pass when run without the rest of the suite (168 tests); `scripts/update-nix.test.cjs` fails the same way on the base commit.
+
+PR review (Codex, PR #1307): a project whose task files claim one ID twice is now reported like an unreadable project, with the duplicate warning `backlog search` prints (`findLocalDuplicateTaskIds` and `formatDuplicateTaskIdWarning`), and the other projects keep their results; new test shown failing before the fix, `backlog search` output unchanged (27 cases byte-identical).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

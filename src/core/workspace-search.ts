@@ -1,7 +1,9 @@
 import { dirname, resolve } from "node:path";
 import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { SearchResultType, Task } from "../types/index.ts";
+import { formatDuplicateTaskIdWarning } from "../utils/duplicate-detection.ts";
 import type { Core } from "./backlog.ts";
+import { findLocalDuplicateTaskIds } from "./duplicate-task-repair.ts";
 import { loadSearchResultsWithReadiness, SearchIndex, type SearchResultWithReadiness } from "./search-service.ts";
 import { readWorkspaceCheckout, type UnreadableWorkspaceProject } from "./workspace.ts";
 import { openWorkspaceRecords } from "./workspace-records.ts";
@@ -40,7 +42,8 @@ export interface WorkspaceSearch {
 /**
  * Searches every project of the workspace file and the documents and decisions of the workspace
  * itself. Each one is read as its files are on disk, without writing, creating folders, running Git
- * or reading other branches. One that cannot be read is returned with the reason.
+ * or reading other branches. A project that cannot be read, or whose task files claim one ID twice,
+ * is returned with the reason instead of results.
  */
 export async function searchWorkspace(
 	workspaceFile: string,
@@ -74,6 +77,10 @@ async function searchProject(
 	const checkout = await readWorkspaceCheckout(project);
 	if ("error" in checkout) return checkout;
 	const { id, name, path, core, tasks } = checkout;
+	// Results hand out task IDs. While two files claim one ID, the project gets the warning
+	// `backlog search` prints instead, so no caller passes on an ID the next command refuses.
+	const duplicates = await findLocalDuplicateTaskIds(core);
+	if (duplicates.length > 0) return { id, name, path, error: formatDuplicateTaskIdWarning(duplicates) };
 	return { id, name, path, ...(await searchFolder(core, tasks, options)) };
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -207,6 +207,25 @@ describe("workspace search", () => {
 				error: expect.any(String),
 			});
 		}
+	});
+
+	it("refuses a project whose task files claim one ID twice, with the warning of `backlog search`, and lists the others", async () => {
+		const tasksDir = web.filesystem.tasksDir;
+		const [original] = await readdir(tasksDir);
+		if (!original) throw new Error("Expected the web task file");
+		await copyFile(join(tasksDir, original), join(tasksDir, original.replace(/\.md$/, " copy.md")));
+
+		const plain = await search("invoice", "--plain");
+		expect(plain.exitCode).toBe(0);
+		const groups = plainGroups(plain.stdout.toString());
+		const warning = (await cli(team, "--workspace-project", "web", "search", "invoice", "--plain")).stderr.toString();
+		expect(groups.get(`Web (web) — ${join(root, "web")}`)).toBe(warning.trim());
+		expect(groups.get(`Platform API (api) — ${join(root, "api")}`)).toContain("Export invoices as CSV");
+
+		const json = (await search("invoice", "--json")).json();
+		const [apiGroup, webGroup] = json.projects;
+		expect(webGroup).toEqual({ id: "web", name: "Web", path: join(root, "web"), error: warning.trim() });
+		expect(apiGroup.results.length).toBeGreaterThan(0);
 	});
 
 	it("is described with an example in its help and in the workspace instructions", async () => {
