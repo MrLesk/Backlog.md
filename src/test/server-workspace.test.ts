@@ -241,7 +241,16 @@ describe("workspace browser server", () => {
 		// A task filter applies in every project, by each project's own statuses.
 		const finished = await search("query=invoice&type=task&status=Done&status=Shipped");
 		expect(titles(finished)).toEqual([[], ["Export invoices"], ["Invoice page"], expect.any(String)]);
-		expect((await fetch(`${origin}/api/workspace/search?query=invoice&type=note`)).status).toBe(400);
+		const open = await search("query=invoice&type=task&excludeStatus=Done,Shipped");
+		expect(titles(open)).toEqual([[], ["Invoice totals"], ["Invoice reminders"], expect.any(String)]);
+
+		// Both search routes read a request alike and refuse a bad one with the same answer.
+		for (const refused of ["query=invoice&type=note", "query=invoice&limit=0"]) {
+			const fromWorkspace = await fetch(`${origin}/api/workspace/search?${refused}`);
+			const fromProject = await fetch(`${origin}/projects/app/api/search?${refused}`);
+			expect(fromWorkspace.status).toBe(400);
+			expect(await fromWorkspace.json()).toEqual(await fromProject.json());
+		}
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

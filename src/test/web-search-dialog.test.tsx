@@ -389,8 +389,16 @@ describe("search dialog in a workspace", () => {
 		{ id: "orchard", path: "/orchard", name: "Orchard" },
 		{ id: "pear", path: "/pear", name: "Pear Store" },
 		{ id: "ledger", path: "/ledger", name: "Ledger", error: "Project directory is missing" },
+		{ id: "dupe", path: "/dupe", name: "Dupe" },
 	];
+	const DUPLICATES_WARNING = [
+		"WARNING: 1 duplicate task ID group affects 2 files.",
+		"  DUPE-1:",
+		"    - /dupe/backlog/tasks/dupe-1 - Invoice import.md",
+		"    - /dupe/backlog/tasks/dupe-1 - Invoice import copy.md",
+	].join("\n");
 	// The answer of the workspace search, in the order of the workspace file. Pear Store's task is the best match of all.
+	// Dupe's task files claim one ID twice, and Fig came into the workspace file after the browser started.
 	const ANSWER: WorkspaceSearch = {
 		workspace: {
 			path: "/team",
@@ -411,6 +419,15 @@ describe("search dialog in a workspace", () => {
 				results: [{ type: "task", task: invoicePage, score: 0.1 }],
 			},
 			{ ...PROJECTS[2]!, error: "Project directory is missing" },
+			{ ...PROJECTS[3]!, error: DUPLICATES_WARNING },
+			{
+				id: "fig",
+				name: "Fig",
+				path: "/fig",
+				statuses: STATUSES,
+				docsDir: "/fig/backlog/docs",
+				results: [{ type: "task", task: { ...task("FIG-1", "Invoice archive", "To Do"), isReady: false }, score: 0.05 }],
+			},
 		],
 	};
 	// The workspace search, and what the sidebar reads of each project: its counts, or on the Overview its records.
@@ -437,22 +454,26 @@ describe("search dialog in a workspace", () => {
 		(globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls
 			.map(([url]) => String(url))
 			.filter((url) => url.includes("search"));
-	// Each group of the list is named by its project and its kind.
+	// The name of each group of the list: a project and a kind, or the caption of the matching projects.
 	const groupNames = () =>
-		Array.from(dialog()?.querySelectorAll("[role='listbox'] > [role='group']") ?? [], (group) =>
-			(group.getAttribute("aria-labelledby") ?? "")
-				.split(" ")
-				.map((id) => document.getElementById(id)?.textContent)
-				.join(" "),
+		Array.from(
+			dialog()?.querySelectorAll("[role='listbox'] > [role='group']") ?? [],
+			(group) =>
+				group.getAttribute("aria-label") ??
+				document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
 		);
-	const WORKSPACE_IDS = ["ORCH-1", "PEAR-1", "decision-1"];
+	const WORKSPACE_IDS = ["ORCH-1", "PEAR-1", "decision-1", "FIG-1"];
 	const workspaceIdOf = (option: Element | null | undefined) =>
 		WORKSPACE_IDS.find((id) => option?.textContent?.includes(id));
 	const optionWithId = (id: string) => options().find((option) => workspaceIdOf(option) === id);
+	// The entries of "Not searched", each a button that opens the whole reason below it.
 	const notSearched = () =>
-		Array.from(dialog()?.querySelectorAll("section") ?? []).find(
-			(section) => section.querySelector("h3")?.textContent === "Not searched",
+		Array.from(
+			Array.from(dialog()?.querySelectorAll("section") ?? [])
+				.find((section) => section.querySelector("h3")?.textContent === "Not searched")
+				?.querySelectorAll<HTMLButtonElement>("li > button") ?? [],
 		);
+	const reasonOf = (entry: HTMLButtonElement) => document.getElementById(entry.getAttribute("aria-controls") ?? "");
 
 	/**
 	 * The pages that clicked links load as pages of their own: the browser loads a link's page when the app leaves the
@@ -483,9 +504,27 @@ describe("search dialog in a workspace", () => {
 		expect(searchRequests()).toEqual(["/api/workspace/search?query=invoice&limit=15"]);
 		expect(groupNames()).toEqual(["Orchard Tasks", "Workspace Decisions", "Pear Store Tasks"]);
 		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "decision-1", "PEAR-1"]);
-		// The project that could not be read is named with the reason, after the results of the others.
-		expect(notSearched()?.textContent).toContain("Ledger");
-		expect(notSearched()?.textContent).toContain("Project directory is missing");
+	});
+
+	it("names each project it does not list after the results, with its reason cut to a line that opens whole", async () => {
+		await renderWorkspace("orchard");
+		await openSearch();
+		await typeQuery("invoice");
+
+		// Fig's results would link to pages the browser does not serve, so the dialog names Fig instead.
+		expect(options().map(workspaceIdOf)).not.toContain("FIG-1");
+		expect(notSearched().map((entry) => entry.textContent)).toEqual([
+			"LedgerProject directory is missing",
+			"DupeWARNING: 1 duplicate task ID group affects 2 files.",
+			"FigRestart backlog browser to open this project.",
+		]);
+		const dupe = notSearched()[1] as HTMLButtonElement;
+		expect(dupe.getAttribute("aria-expanded")).toBe("false");
+		expect(reasonOf(dupe)?.hidden).toBe(true);
+		await act(async () => dupe.click());
+		expect(dupe.getAttribute("aria-expanded")).toBe("true");
+		expect(reasonOf(dupe)?.hidden).toBe(false);
+		expect(reasonOf(dupe)?.textContent).toBe(DUPLICATES_WARNING);
 	});
 
 	it("opens the best match of all projects, and a result of another project or of the workspace as a page of its own", async () => {
@@ -515,18 +554,20 @@ describe("search dialog in a workspace", () => {
 		expect(optionWithId("decision-1")?.getAttribute("href")).toBe("/workspace/decisions/1/send-invoices-in-utc");
 	});
 
-	it("chooses a project whose name matches first, and Enter opens it at once while the search runs", async () => {
+	it("chooses another project whose name matches first, and Enter opens it at once while the search runs", async () => {
 		await renderWorkspace("orchard");
 		const pageLoads = recordPageLoads();
 		await openSearch();
-		await type("pear");
+		// The open project is not offered: opening it would only load this page again.
+		await type("orch");
+		expect(options().map((option) => option.textContent)).toEqual([]);
 
+		await type("pear");
 		expect(statusLine()).toBe("Searching…");
 		expect(chosen()?.textContent).toBe("Pear Store");
 		await press(field(), "Enter");
 		expect(dialog()).toBeNull();
 		expect(pageLoads).toEqual(["/projects/pear/tasks"]);
-		expect(searchRequests()).toEqual([]);
 	});
 
 	it("opens the same dialog from the workspace view, where a project is found by its name", async () => {

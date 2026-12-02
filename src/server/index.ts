@@ -4,10 +4,9 @@ import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
 import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
-import { searchWorkspace, type WorkspaceSearchOptions } from "../core/workspace-search.ts";
+import { searchWorkspace } from "../core/workspace-search.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
-import { SEARCH_RESULT_TYPES, type SearchResultType } from "../types/index.ts";
 import {
 	browserUrl,
 	DEFAULT_BROWSER_HOSTNAME,
@@ -23,6 +22,7 @@ import type { BrowserWorkspace } from "../web/lib/workspace.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { readSearchRequest } from "./search-request.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -108,33 +108,6 @@ async function readProjectName(project: BrowserProject): Promise<string> {
 	return config.projectName;
 }
 
-/**
- * The workspace search a request asks for, in the parameters the project search route `/api/search` takes for the same
- * things, checked as that route checks them. Each task filter applies in every project.
- */
-function readWorkspaceSearchOptions(params: URLSearchParams): WorkspaceSearchOptions | { error: string } {
-	const typeParams = params.getAll("type").map((type) => type.toLowerCase());
-	const types = typeParams.filter((type): type is SearchResultType =>
-		SEARCH_RESULT_TYPES.includes(type as SearchResultType),
-	);
-	if (typeParams.length > 0 && types.length === 0) return { error: "type must be task, document, or decision" };
-	const limitParam = params.get("limit");
-	const limit = limitParam ? Number.parseInt(limitParam, 10) : undefined;
-	if (limit !== undefined && (Number.isNaN(limit) || limit <= 0)) return { error: "limit must be a positive integer" };
-	return {
-		query: params.get("query") ?? "",
-		types: types.length > 0 ? types : undefined,
-		limit,
-		filters: {
-			status: params.getAll("status"),
-			priority: params.getAll("priority"),
-			assignee: params.getAll("assignee"),
-			labels: params.getAll("label"),
-			modifiedFiles: params.getAll("modifiedFile"),
-		},
-	};
-}
-
 const projectPagePaths = [
 	"/tasks",
 	"/tasks/*",
@@ -213,12 +186,14 @@ export class BacklogServer {
 		const workspaceFile = this.workspace?.file;
 		if (workspaceFile) {
 			// The search dialog's search of every project and of the workspace's own records: the answer of
-			// `backlog workspace search`, from the same core function. It only reads files and starts no project's services.
+			// `backlog workspace search`, from the same core function. It reads the request as `/api/search` does and applies
+			// each task filter as given in every project. It only reads files and starts no project's services.
 			addHandlers("/api/workspace/search", {
 				GET: async (req) => {
-					const options = readWorkspaceSearchOptions(new URL(req.url).searchParams);
-					if ("error" in options) return Response.json({ error: options.error }, { status: 400 });
-					return Response.json(await searchWorkspace(workspaceFile, options));
+					const request = readSearchRequest(new URL(req.url));
+					if ("error" in request) return Response.json({ error: request.error }, { status: 400 });
+					const { query = "", types, limit, ...filters } = request;
+					return Response.json(await searchWorkspace(workspaceFile, { query, types, limit, filters }));
 				},
 			});
 			const getCore = () => openWorkspaceRecords(workspaceFile);

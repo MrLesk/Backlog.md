@@ -224,12 +224,11 @@ function searchParams({ query, types, limit, includeReadiness, ...filters }: Bro
 
 /**
  * Searches every project of the workspace and the workspace's own documents and decisions in one request; the server
- * answers with the core function behind `backlog workspace search`. Only a browser serving a workspace file has the
- * route. A failed request is not repeated, so one search is one request.
+ * answers with the core function behind `backlog workspace search`. The route reads the request as the project search
+ * route does and applies every task filter in every project; task results always carry their readiness. Only a browser
+ * serving a workspace file has the route. A failed request is not repeated, so one search is one request.
  */
-export async function fetchWorkspaceSearch(
-	options: Omit<BrowserSearchOptions, "includeReadiness" | "excludeStatus">,
-): Promise<WorkspaceSearch> {
+export async function fetchWorkspaceSearch(options: BrowserSearchOptions): Promise<WorkspaceSearch> {
 	const response = await fetch(`/api/workspace/search?${searchParams(options)}`);
 	if (!response.ok) throw await toApiError(response, "Workspace search failed");
 	return response.json();

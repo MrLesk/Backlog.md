@@ -12,7 +12,7 @@ import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-sy
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
 import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
-import type { SearchPriorityFilter, SearchResultType, Task, TaskUpdateInput } from "../types/index.ts";
+import type { SearchPriorityFilter, Task, TaskUpdateInput } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
@@ -31,6 +31,7 @@ import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } f
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { collectDelimitedSearchParams, readSearchRequest } from "./search-request.ts";
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -76,14 +77,6 @@ function parseDueDatePayload(value: unknown, clearable: boolean): DueDatePayload
 	} catch (error) {
 		return { ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
-}
-
-function collectDelimitedSearchParams(url: URL, names: string[]): string[] {
-	const values = names.flatMap((name) => url.searchParams.getAll(name));
-	return values
-		.flatMap((value) => value.split(","))
-		.map((value) => value.trim())
-		.filter((value) => value.length > 0);
 }
 
 /**
@@ -608,59 +601,9 @@ export class BrowserProject {
 	private async handleSearch(req: Request): Promise<Response> {
 		try {
 			const url = new URL(req.url);
-			const query = url.searchParams.get("query") ?? undefined;
-			const limitParam = url.searchParams.get("limit");
-			const typeParams = [...url.searchParams.getAll("type"), ...url.searchParams.getAll("types")];
-			const statusParams = url.searchParams.getAll("status");
-			const excludeStatusParams = collectDelimitedSearchParams(url, [
-				"excludeStatus",
-				"exclude-status",
-				"excludeStatuses",
-				"exclude-statuses",
-			]);
-			const priorityParamsRaw = url.searchParams.getAll("priority");
-			const projectParamsRaw = url.searchParams.getAll("project");
-			const assigneeParamsRaw = [...url.searchParams.getAll("assignee"), ...url.searchParams.getAll("assignees")];
-			const labelParamsRaw = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-			const modifiedFileParamsRaw = [
-				...url.searchParams.getAll("modifiedFile"),
-				...url.searchParams.getAll("modifiedFiles"),
-			];
-			const assigneesCsv = url.searchParams.get("assignees");
-			if (assigneesCsv) {
-				assigneeParamsRaw.push(...assigneesCsv.split(","));
-			}
-			const labelsCsv = url.searchParams.get("labels");
-			if (labelsCsv) {
-				labelParamsRaw.push(...labelsCsv.split(","));
-			}
-			const modifiedFilesCsv = url.searchParams.get("modifiedFiles");
-			if (modifiedFilesCsv) {
-				modifiedFileParamsRaw.push(...modifiedFilesCsv.split(","));
-			}
-
-			let limit: number | undefined;
-			if (limitParam) {
-				const parsed = Number.parseInt(limitParam, 10);
-				if (Number.isNaN(parsed) || parsed <= 0) {
-					return Response.json({ error: "limit must be a positive integer" }, { status: 400 });
-				}
-				limit = parsed;
-			}
-
-			let types: SearchResultType[] | undefined;
-			if (typeParams.length > 0) {
-				const allowed: SearchResultType[] = ["task", "document", "decision"];
-				const normalizedTypes = typeParams
-					.map((value) => value.toLowerCase())
-					.filter((value): value is SearchResultType => {
-						return allowed.includes(value as SearchResultType);
-					});
-				if (normalizedTypes.length === 0) {
-					return Response.json({ error: "type must be task, document, or decision" }, { status: 400 });
-				}
-				types = normalizedTypes;
-			}
+			const request = readSearchRequest(url);
+			if ("error" in request) return Response.json({ error: request.error }, { status: 400 });
+			const { query, limit, types } = request;
 
 			const filters: {
 				status?: string | string[];
@@ -672,14 +615,14 @@ export class BrowserProject {
 				modifiedFiles?: string | string[];
 			} = {};
 
-			if (statusParams.length === 1) {
-				filters.status = statusParams[0];
-			} else if (statusParams.length > 1) {
-				filters.status = statusParams;
+			if (request.status.length === 1) {
+				filters.status = request.status[0];
+			} else if (request.status.length > 1) {
+				filters.status = request.status;
 			}
 
-			if (excludeStatusParams.length > 0) {
-				const { values, invalid, validStatuses } = await getCanonicalStatuses(excludeStatusParams, this.core);
+			if (request.excludeStatus.length > 0) {
+				const { values, invalid, validStatuses } = await getCanonicalStatuses(request.excludeStatus, this.core);
 				if (invalid.length > 0) {
 					return Response.json(
 						{
@@ -691,10 +634,10 @@ export class BrowserProject {
 				filters.excludeStatus = values.length === 1 ? values[0] : values;
 			}
 
-			if (priorityParamsRaw.length > 0) {
+			if (request.priority.length > 0) {
 				const config = await this.core.filesystem.loadConfig();
-				const normalizedPriorities = priorityParamsRaw.map((value) => resolvePriorityValue(value, config));
-				const invalidPriority = priorityParamsRaw[normalizedPriorities.findIndex((value) => !value)];
+				const normalizedPriorities = request.priority.map((value) => resolvePriorityValue(value, config));
+				const invalidPriority = request.priority[normalizedPriorities.findIndex((value) => !value)];
 				if (invalidPriority) {
 					return Response.json(
 						{
@@ -707,7 +650,7 @@ export class BrowserProject {
 				filters.priority = casted.length === 1 ? casted[0] : casted;
 			}
 
-			if (projectParamsRaw.length > 0) {
+			if (request.project.length > 0) {
 				const config = await this.core.filesystem.loadConfig();
 				if (getProjectValues(config).length === 0) {
 					return Response.json(
@@ -715,7 +658,7 @@ export class BrowserProject {
 						{ status: 400 },
 					);
 				}
-				const { values: canonicalProjects, invalid } = resolveProjectValues(projectParamsRaw, config);
+				const { values: canonicalProjects, invalid } = resolveProjectValues(request.project, config);
 				if (invalid.length > 0) {
 					return Response.json(
 						{
@@ -727,28 +670,16 @@ export class BrowserProject {
 				filters.project = canonicalProjects.length === 1 ? canonicalProjects[0] : canonicalProjects;
 			}
 
-			if (assigneeParamsRaw.length > 0) {
-				const normalizedAssignees = assigneeParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
-				if (normalizedAssignees.length > 0) {
-					filters.assignee = normalizedAssignees.length === 1 ? normalizedAssignees[0] : normalizedAssignees;
-				}
+			if (request.assignee.length > 0) {
+				filters.assignee = request.assignee.length === 1 ? request.assignee[0] : request.assignee;
 			}
 
-			if (labelParamsRaw.length > 0) {
-				const normalizedLabels = labelParamsRaw.map((value) => value.trim()).filter((value) => value.length > 0);
-				if (normalizedLabels.length > 0) {
-					filters.labels = normalizedLabels.length === 1 ? normalizedLabels[0] : normalizedLabels;
-				}
+			if (request.labels.length > 0) {
+				filters.labels = request.labels.length === 1 ? request.labels[0] : request.labels;
 			}
 
-			if (modifiedFileParamsRaw.length > 0) {
-				const normalizedModifiedFiles = modifiedFileParamsRaw
-					.map((value) => value.trim())
-					.filter((value) => value.length > 0);
-				if (normalizedModifiedFiles.length > 0) {
-					filters.modifiedFiles =
-						normalizedModifiedFiles.length === 1 ? normalizedModifiedFiles[0] : normalizedModifiedFiles;
-				}
+			if (request.modifiedFiles.length > 0) {
+				filters.modifiedFiles = request.modifiedFiles.length === 1 ? request.modifiedFiles[0] : request.modifiedFiles;
 			}
 
 			const servicesWereReady = this.servicesInitialized;

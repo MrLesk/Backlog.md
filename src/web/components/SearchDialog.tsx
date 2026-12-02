@@ -1,4 +1,5 @@
 import {
+	type ComponentProps,
 	Fragment,
 	type KeyboardEvent,
 	type MouseEvent,
@@ -10,7 +11,7 @@ import {
 	useState,
 } from "react";
 import { Link } from "react-router-dom";
-import type { WorkspaceSearch } from "../../core/workspace-search";
+import type { WorkspaceProjectSearch, WorkspaceSearch } from "../../core/workspace-search";
 import { SEARCH_RESULT_TYPES, type SearchResult, type SearchResultType } from "../../types";
 import { documentSelector } from "../../utils/document-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -37,12 +38,25 @@ const RESULT_LIMIT = 15;
 /** How long typing pauses before the search runs. */
 const TYPING_PAUSE_MS = 200;
 
+/**
+ * The widest the ID column grows, in characters. Every ID gets the width of the longest one, so the titles line up, but
+ * no wider than this, so one long document path does not push every title in. A longer ID is cut and shows whole on
+ * hover.
+ */
+const ID_WIDTH_LIMIT = 12;
+
 /** The caption of each kind of result: the name of the page that lists that kind. */
 const GROUP_CAPTIONS: Record<SearchResultType, string> = {
 	task: APP_PAGES.tasks.label,
 	document: APP_PAGES.documents.label,
 	decision: APP_PAGES.decisions.label,
 };
+
+/**
+ * Why the results of a project the browser does not serve are not listed: the workspace file gained it after the
+ * browser started, so its pages would not open.
+ */
+const RESTART_TO_OPEN = "Restart backlog browser to open this project.";
 
 /**
  * The search a query asks for: its words and filters (search-command-query.ts), and at most RESULT_LIMIT results. A
@@ -67,8 +81,17 @@ interface FinishedSearch {
 	answer: SearchAnswer | "failed";
 }
 
-/** Whose results a group holds in a workspace: a project, with the name the sidebar gives it, or the workspace. */
-type GroupOwner = { id: string; name: string } | "workspace";
+/**
+ * Whose results a group holds in a workspace, named as a page's header names its owner: a project, by its key and the
+ * name the sidebar gives it, or the workspace itself, which has no key and no mark.
+ */
+interface GroupOwner {
+	/** The project's key in the workspace file, which picks the color of its mark. */
+	id?: string;
+	name: string;
+}
+
+const WORKSPACE_OWNER: GroupOwner = { name: "Workspace" };
 
 /** The results of one Backlog folder: the one project's, or in a workspace a project's or the workspace's own. */
 interface ResultGroup {
@@ -77,14 +100,15 @@ interface ResultGroup {
 	/** The statuses of the results' project in workflow order, for the status marks of its tasks. */
 	statuses: string[];
 	/**
-	 * The address the results' pages are under when a result opens as a page of its own: another project's, or the
-	 * workspace's. None when the results open in this page's app, as the open project's do.
+	 * Set when the results belong to another project or to the workspace itself: they open as pages of their own, which
+	 * a plain link loads, under `base` ("/projects/<key>" or "/workspace"). Not set for the results of the open project,
+	 * which open in this page's app, as all results do without a workspace.
 	 */
-	pageBase?: string;
+	opensInAnotherPage?: { base: string };
 	results: SearchResult[];
 }
 
-/** A project, or the workspace's own records, that the search could not read, and why. */
+/** A project, or the workspace's own records, whose results the dialog does not list, and why. */
 interface NotSearched {
 	owner: GroupOwner;
 	reason: string;
@@ -128,8 +152,8 @@ interface SearchDialogProps {
  * or Cmd-click or a middle click opens it in a new tab.
  *
  * Without a workspace it searches the one project, and the results are grouped by kind. In a workspace one request
- * searches every project and the workspace's own documents and decisions: the projects whose names match come first,
- * then the results grouped by project, the open project first, and last the projects the search could not read.
+ * searches every project and the workspace's own documents and decisions: the other projects whose names match come
+ * first, then the results grouped by project, the open project first, and last the projects the search could not read.
  */
 export default function SearchDialog({ query, onQueryChange, statuses, tasksPath, onClose }: SearchDialogProps) {
 	const { apiClient } = useBrowserAccess();
@@ -191,7 +215,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	const answer = text && lastSearch && lastSearch.answer !== "failed" ? lastSearch.answer : null;
 	const { groups, notSearched } = answer ? groupsOf(answer, statuses, workspace) : { groups: [], notSearched: [] };
 	// The projects match the text on screen at once, so a project is found without waiting for the search.
-	const list = arrangeList(workspace ? projectsNamed(workspace.projects, text) : [], groups);
+	const list = arrangeList(workspace ? projectsNamed(workspace.projects, text, workspace.selectedId) : [], groups);
 	const failed = !searching && text !== "" && lastSearch?.answer === "failed";
 	const message = searching
 		? "Searching…"
@@ -311,65 +335,92 @@ function groupsOf(
 	return workspaceGroups(answer.workspace, workspace?.projects ?? [], workspace?.selectedId);
 }
 
+/** A Backlog folder of a workspace search with what its group needs: its results, or why it has none to list. */
+type Folder = Omit<ResultGroup, "results"> & {
+	owner: GroupOwner;
+	search: { results: SearchResult[] } | { error: string };
+};
+
 /**
  * The groups of a workspace search in the list's order: the open project first, then the order `backlog workspace
  * search` prints, which is the workspace's own records and then the projects in the order of the workspace file. One
- * that found nothing has no group, and one the search could not read is named apart, with the reason. Each project
- * keeps the name the sidebar gives it in `sidebarProjects`.
+ * that found nothing has no group, and one the dialog cannot list is named apart, with the reason.
  */
 function workspaceGroups(
-	{ workspace, projects }: WorkspaceSearch,
-	sidebarProjects: WorkspaceProjectView[],
+	search: WorkspaceSearch,
+	browserProjects: WorkspaceProjectView[],
 	openProjectId: string | undefined,
 ): { groups: ResultGroup[]; notSearched: NotSearched[] } {
-	const folders = [
-		{ owner: "workspace" as GroupOwner, statuses: [] as string[], pageBase: "/workspace", search: workspace },
-		...projects.map((project) => ({
-			owner: { id: project.id, name: sidebarProjects.find(({ id }) => id === project.id)?.name ?? project.name },
-			statuses: "error" in project ? [] : project.statuses,
-			// The open project's results open in this page; another project's pages are pages of their own.
-			pageBase: project.id === openProjectId ? undefined : projectPageBase(project.id),
-			search: project,
-		})),
+	const folders: Folder[] = [
+		{ owner: WORKSPACE_OWNER, statuses: [], opensInAnotherPage: { base: "/workspace" }, search: search.workspace },
+		...search.projects.map((project) => projectFolder(project, browserProjects, openProjectId)),
 	];
-	const isOpenProject = ({ owner }: { owner: GroupOwner }) => owner !== "workspace" && owner.id === openProjectId;
+	const isOpenProject = ({ owner }: Folder) => owner.id !== undefined && owner.id === openProjectId;
 	const ordered = [...folders.filter(isOpenProject), ...folders.filter((folder) => !isOpenProject(folder))];
 	const groups: ResultGroup[] = [];
 	const notSearched: NotSearched[] = [];
-	for (const { search, ...group } of ordered) {
-		if ("error" in search) notSearched.push({ owner: group.owner, reason: search.error });
-		else if (search.results.length > 0) groups.push({ ...group, results: search.results });
+	for (const { search: folderSearch, ...group } of ordered) {
+		if ("error" in folderSearch) notSearched.push({ owner: group.owner, reason: folderSearch.error });
+		else if (folderSearch.results.length > 0) groups.push({ ...group, results: folderSearch.results });
 	}
 	return { groups, notSearched };
 }
 
 /**
- * The projects of the workspace whose names contain the text, as Find project matched them, in the sidebar's order. A
- * project the browser could not open is left out, as the sidebar does not link it either.
+ * A project of a workspace search as the dialog lists it, under the name the browser's list of projects gives it. The
+ * open project's results open in this page, another project's as pages of their own. A project missing from that list
+ * came into the workspace file after the browser started, so the browser does not serve its pages, and its results are
+ * not listed.
  */
-function projectsNamed(projects: WorkspaceProjectView[], text: string): WorkspaceProjectView[] {
+function projectFolder(
+	project: WorkspaceProjectSearch,
+	browserProjects: WorkspaceProjectView[],
+	openProjectId: string | undefined,
+): Folder {
+	const listed = browserProjects.find(({ id }) => id === project.id);
+	return {
+		owner: { id: project.id, name: listed?.name ?? project.name },
+		statuses: "error" in project ? [] : project.statuses,
+		opensInAnotherPage: project.id === openProjectId ? undefined : { base: projectPageBase(project.id) },
+		search: listed ? project : { error: RESTART_TO_OPEN },
+	};
+}
+
+/**
+ * The projects of the workspace, other than the open one, whose names contain the text, ignoring case, in the sidebar's
+ * order. A project the browser could not open is left out, as the sidebar does not link it either.
+ */
+function projectsNamed(projects: WorkspaceProjectView[], text: string, openProjectId?: string): WorkspaceProjectView[] {
 	const wanted = text.toLowerCase();
 	if (!wanted) return [];
-	return projects.filter((project) => !project.error && (project.name ?? project.id).toLowerCase().includes(wanted));
+	return projects.filter(
+		(project) =>
+			project.id !== openProjectId && !project.error && (project.name ?? project.id).toLowerCase().includes(wanted),
+	);
 }
 
 /**
  * The options of the list in the order it shows them, which the arrow keys follow: the projects whose names match, then
  * each group's results by kind, in the order `backlog search --plain` prints the kinds and in the search's order within
- * a kind. `position` is an option's place in that order, and `size` the number of options.
+ * a kind. `position` is an option's place in that order, and `size` the number of options. Each group also names its
+ * best match, the first result of its search, by its position and its score.
  */
 function arrangeList(projects: WorkspaceProjectView[], groups: ResultGroup[]) {
 	let position = 0;
 	const projectOptions = projects.map((project) => ({ project, position: position++ }));
-	const groupOptions = groups.map((group) => ({
-		group,
-		kinds: SEARCH_RESULT_TYPES.flatMap((type) => {
+	const groupOptions = groups.map((group) => {
+		const bestMatch = group.results[0];
+		let bestPosition = position;
+		const kinds = SEARCH_RESULT_TYPES.flatMap((type) => {
+			// The best match is the first result of its kind.
+			if (type === bestMatch?.type) bestPosition = position;
 			const entries = group.results
 				.filter((result) => result.type === type)
 				.map((result) => ({ result, position: position++ }));
 			return entries.length > 0 ? [{ type, entries }] : [];
-		}),
-	}));
+		});
+		return { group, kinds, best: { position: bestPosition, score: bestMatch?.score ?? Number.POSITIVE_INFINITY } };
+	});
 	return { projects: projectOptions, groups: groupOptions, size: position };
 }
 
@@ -377,17 +428,14 @@ type ArrangedList = ReturnType<typeof arrangeList>;
 
 /**
  * The option chosen first: the first project whose name matches, so typing a project's name and Enter open it.
- * Otherwise the best match of the search. A group's first result is the best match of its project's search, and the
- * best of those has the lowest score, which the search of every project computes the same way. A text of filters alone
- * gives no scores, so then the first group's first result is the best match.
+ * Otherwise the search's best match: the best of the groups' best matches has the lowest score, which the search of
+ * every project computes the same way. A text of filters alone gives no scores, so then the first group's counts.
  */
 function firstChoicePosition(list: ArrangedList): number {
 	if (list.projects.length > 0) return 0;
 	let best: { position: number; score: number } | undefined;
-	for (const { group, kinds } of list.groups) {
-		const bestOfGroup = kinds.flatMap(({ entries }) => entries).find(({ result }) => result === group.results[0]);
-		const score = group.results[0]?.score ?? Number.POSITIVE_INFINITY;
-		if (bestOfGroup && (!best || score < best.score)) best = { position: bestOfGroup.position, score };
+	for (const group of list.groups) {
+		if (!best || group.best.score < best.score) best = group.best;
 	}
 	return best?.position ?? 0;
 }
@@ -424,6 +472,18 @@ function pagePathOf(result: SearchResult, tasksPath: string): string {
 	return createRecordUrlPath("/decisions", result.decision);
 }
 
+/** A key for a group or an entry of an owner, unique in the dialog. */
+function ownerKey(owner: GroupOwner): string {
+	return owner.id === undefined ? "workspace" : `project-${owner.id}`;
+}
+
+/** The attributes of an option's link, which SearchResultList builds once for each place in the list. */
+type OptionLinkProps = Omit<ComponentProps<"a">, "href">;
+
+/** The look of an option. The chosen one has the hover background and a bar in the focus color at its start. */
+const OPTION_CLASS =
+	"flex min-h-11 items-start gap-2.5 px-2.5 py-1.5 text-[13px] leading-5 text-ink aria-selected:bg-hover aria-selected:shadow-[inset_2px_0_0_var(--color-accent-strong)] lg:min-h-8";
+
 interface SearchResultListProps {
 	list: ArrangedList;
 	tasksPath: string;
@@ -436,8 +496,9 @@ interface SearchResultListProps {
 }
 
 /**
- * The listbox of results. All it shows follows from `list`; the dialog says only which option is chosen. In a workspace
- * each group of kinds is named by its project and its kind, such as "Orchard Tasks", for screen readers.
+ * The listbox of results. All it shows follows from `list`; the dialog says only which option is chosen. Without a
+ * workspace each kind has a caption. In a workspace a heading names each project and the marks tell the kinds apart,
+ * so the kinds have no caption; each group of a kind keeps a name for screen readers, such as "Orchard Tasks".
  */
 function SearchResultList({
 	list,
@@ -449,14 +510,19 @@ function SearchResultList({
 	onOpen,
 }: SearchResultListProps) {
 	const results = list.groups.flatMap(({ group }) => group.results);
-	// IDs are drawn in mono, so a width in ch of the longest ID lines up every title, as in the Tasks list.
-	const idWidth = `${Math.max(0, ...results.map((result) => recordIdOf(result).length))}ch`;
-	const choice = (position: number): OptionChoice => ({
+	const idWidth = `${Math.min(ID_WIDTH_LIMIT, Math.max(0, ...results.map((result) => recordIdOf(result).length)))}ch`;
+	const linkPropsAt = (position: number): OptionLinkProps => ({
 		id: optionId(listboxId, position),
-		chosen: position === chosenPosition,
-		chosenRef,
+		role: "option",
+		"aria-selected": position === chosenPosition,
+		ref: position === chosenPosition ? chosenRef : undefined,
+		// Out of the tab order: focus stays in the field, and the arrow keys or the pointer choose an option.
+		tabIndex: -1,
 		onMouseMove: () => onChoose(position),
-		onOpen,
+		onClick: onOpen,
+		// A press leaves focus in the field, as on the suggestions of ChipInput.
+		onMouseDown: (event) => event.preventDefault(),
+		className: OPTION_CLASS,
 	});
 	const projectsCaptionId = `${listboxId}-projects`;
 	return (
@@ -471,34 +537,37 @@ function SearchResultList({
 							key={project.id}
 							project={project}
 							href={projectPageBase(project.id) + tasksPath}
-							idWidth={idWidth}
-							{...choice(position)}
+							linkProps={linkPropsAt(position)}
 						/>
 					))}
 				</div>
 			)}
-			{list.groups.map(({ group, kinds }, index) => {
-				const headingId = `${listboxId}-group-${index}`;
-				const owner = group.owner;
+			{list.groups.map(({ group, kinds }) => {
+				const { owner } = group;
 				return (
-					<Fragment key={owner === undefined ? "results" : owner === "workspace" ? owner : `project-${owner.id}`}>
-						{owner && <GroupHeading id={headingId} owner={owner} />}
+					<Fragment key={owner ? ownerKey(owner) : "results"}>
+						{owner && <GroupHeading owner={owner} />}
 						{kinds.map(({ type, entries }) => {
-							const captionId = `${headingId}-${type}`;
+							const captionId = `${listboxId}-${type}`;
+							const groupName = owner
+								? { "aria-label": `${owner.name} ${GROUP_CAPTIONS[type]}` }
+								: { "aria-labelledby": captionId };
 							return (
-								<div key={type} role="group" aria-labelledby={owner ? `${headingId} ${captionId}` : captionId}>
-									<div role="presentation" id={captionId} className="section-caption px-2.5 pt-2 pb-1.5">
-										{GROUP_CAPTIONS[type]}
-									</div>
+								<div key={type} role="group" {...groupName}>
+									{!owner && (
+										<div role="presentation" id={captionId} className="section-caption px-2.5 pt-2 pb-1.5">
+											{GROUP_CAPTIONS[type]}
+										</div>
+									)}
 									{entries.map(({ result, position }) => (
 										<ResultOption
 											key={position}
 											result={result}
 											statuses={group.statuses}
-											pageBase={group.pageBase}
+											opensInAnotherPage={group.opensInAnotherPage}
 											tasksPath={tasksPath}
 											idWidth={idWidth}
-											{...choice(position)}
+											linkProps={linkPropsAt(position)}
 										/>
 									))}
 								</div>
@@ -511,165 +580,107 @@ function SearchResultList({
 	);
 }
 
+/** The 16 px slot at the start of a row, one title line tall: a mark, or nothing where the row has none. */
+function MarkSlot({ children }: { children?: ReactNode }) {
+	return <span className="flex h-5 w-4 shrink-0 items-center justify-center">{children}</span>;
+}
+
 /**
- * The name above a group's results in a workspace, as a page's header names what the page belongs to: a project's mark
- * and name, or Workspace without a mark, because a mark means a project. A line separates it from the group above.
+ * The name above a group's results in a workspace, as a page's header names its owner: a project's mark and name, or
+ * Workspace with its mark slot empty, because a mark means a project. The name lines up with the rows below it, and a
+ * line separates the group from the one above.
  */
-function GroupHeading({ id, owner }: { id: string; owner: GroupOwner }) {
+function GroupHeading({ owner }: { owner: GroupOwner }) {
 	return (
 		<div
 			role="presentation"
-			id={id}
-			className="mt-2 flex min-w-0 items-center gap-1.5 border-t border-line-soft px-2.5 pt-3 text-[13px] font-medium text-ink-2 first:mt-0 first:border-t-0 first:pt-2"
+			className="mt-2 flex min-w-0 items-start gap-2.5 border-t border-line-soft px-2.5 pt-3 pb-1 text-[13px] leading-5 font-medium text-ink first:mt-0 first:border-t-0 first:pt-2"
 		>
-			{owner === "workspace" ? (
-				"Workspace"
-			) : (
-				<>
-					<ProjectMark id={owner.id} />
-					<span className="truncate">{owner.name}</span>
-				</>
-			)}
+			<MarkSlot>{owner.id !== undefined && <ProjectMark id={owner.id} />}</MarkSlot>
+			<span className="min-w-0 truncate">{owner.name}</span>
 		</div>
 	);
 }
 
-/** How an option is chosen and opened, the same for a project and for a result. */
-interface OptionChoice {
-	id: string;
-	chosen: boolean;
-	chosenRef: Ref<HTMLAnchorElement>;
-	onMouseMove: () => void;
-	onOpen: (event: MouseEvent) => void;
-}
-
-/**
- * The attributes of an option's link: its role, its place out of the tab order and its look. The chosen option has the
- * hover background and a bar in the focus color at its start.
- */
-function optionProps({ id, chosen, chosenRef, onMouseMove, onOpen }: OptionChoice) {
-	return {
-		id,
-		role: "option",
-		"aria-selected": chosen,
-		ref: chosen ? chosenRef : undefined,
-		// Out of the tab order: focus stays in the field, and the arrow keys or the pointer choose an option.
-		tabIndex: -1,
-		onMouseMove,
-		onClick: onOpen,
-		// A press leaves focus in the field, as on the suggestions of ChipInput.
-		onMouseDown: (event: MouseEvent) => event.preventDefault(),
-		className:
-			"flex min-h-11 items-start gap-2.5 px-2.5 py-1.5 text-[13px] leading-5 text-ink aria-selected:bg-hover aria-selected:shadow-[inset_2px_0_0_var(--color-accent-strong)] lg:min-h-8",
-	};
-}
-
-/**
- * What an option shows: a mark, an ID in mono and a title. The mark and the ID are one title line tall, so they stay
- * beside the first line of a title that wraps.
- */
-function OptionContent({
-	mark,
-	recordId,
-	idWidth,
-	title,
-}: {
-	mark: ReactNode;
-	recordId: string;
-	idWidth: string;
-	title: string;
-}) {
-	return (
-		<>
-			<span className="flex h-5 w-4 shrink-0 items-center justify-center">{mark}</span>
-			<span
-				className="max-w-[40%] shrink-0 truncate font-mono text-xs leading-5 text-ink-3"
-				style={{ width: idWidth }}
-				title={recordId || undefined}
-			>
-				{recordId}
-			</span>
-			<span className="min-w-0 flex-1 wrap-anywhere">{title}</span>
-		</>
-	);
-}
-
-/**
- * A project whose name matches: a link to its Tasks page, as its row in the sidebar opens it, with its mark and name.
- * The ID stays empty, so the name lines up with the titles of the results.
- */
+/** A project whose name matches: a link to its Tasks page, as its row in the sidebar opens it, with its mark and name. */
 function ProjectOption({
 	project,
 	href,
-	idWidth,
-	...choice
-}: OptionChoice & { project: WorkspaceProjectView; href: string; idWidth: string }) {
+	linkProps,
+}: {
+	project: WorkspaceProjectView;
+	href: string;
+	linkProps: OptionLinkProps;
+}) {
 	return (
-		<a href={href} {...optionProps(choice)}>
-			<OptionContent
-				mark={<ProjectMark id={project.id} />}
-				recordId=""
-				idWidth={idWidth}
-				title={project.name ?? project.id}
-			/>
+		<a href={href} {...linkProps}>
+			<MarkSlot>
+				<ProjectMark id={project.id} />
+			</MarkSlot>
+			<span className="min-w-0 flex-1 truncate">{project.name ?? project.id}</span>
 		</a>
 	);
 }
 
-interface ResultOptionProps extends OptionChoice {
+interface ResultOptionProps {
 	result: SearchResult;
 	/** The statuses of the result's project, for the status mark of a task. */
 	statuses: string[];
-	/** Where the result's page is when it opens as a page of its own; none when it opens in this page's app. */
-	pageBase?: string;
+	/** Set when the result opens as a page of its own, under `base`; see ResultGroup. */
+	opensInAnotherPage?: { base: string };
 	tasksPath: string;
-	/** The width of the ID, the same for every option, so the titles line up. */
+	/** The width of the ID, the same for every result, so the titles line up. */
 	idWidth: string;
+	linkProps: OptionLinkProps;
 }
 
 /**
- * One result, drawn as the mark of its kind, its ID and its title; the mark of a task or a decision is its status. A
- * result of the open project opens in the app: a task through TaskLink, as a list row opens it, a document or a
- * decision through a Link to its page. A result of another project, or of the workspace's own records, is a plain link
- * that loads its page, as the sidebar's rows for other projects and for the workspace's records do: those pages have a
- * router of their own.
+ * One result, drawn as the mark of its kind, its ID and its title; the mark of a task or a decision is its status. The
+ * mark and the ID are one title line tall, so they stay beside the first line of a title that wraps. A result of the
+ * open project opens in the app: a task through TaskLink, as a list row opens it, a document or a decision through a
+ * Link to its page. A result of another project, or of the workspace's own records, is a plain link that loads its
+ * page, as the sidebar's rows for other projects and for the workspace's records do: those pages have a router of
+ * their own.
  */
-function ResultOption({ result, statuses, pageBase, tasksPath, idWidth, ...choice }: ResultOptionProps) {
-	const props = optionProps(choice);
+function ResultOption({ result, statuses, opensInAnotherPage, tasksPath, idWidth, linkProps }: ResultOptionProps) {
+	const recordId = recordIdOf(result);
 	const content = (
-		<OptionContent
-			mark={markOf(result, statuses)}
-			recordId={recordIdOf(result)}
-			idWidth={idWidth}
-			title={titleOf(result)}
-		/>
+		<>
+			<MarkSlot>{markOf(result, statuses)}</MarkSlot>
+			<span
+				className="shrink-0 truncate font-mono text-xs leading-5 text-ink-3"
+				style={{ width: idWidth }}
+				title={recordId}
+			>
+				{recordId}
+			</span>
+			<span className="min-w-0 flex-1 wrap-anywhere">{titleOf(result)}</span>
+		</>
 	);
-	if (pageBase !== undefined) {
+	if (opensInAnotherPage) {
 		return (
-			<a href={pageBase + pagePathOf(result, tasksPath)} {...props}>
+			<a href={opensInAnotherPage.base + pagePathOf(result, tasksPath)} {...linkProps}>
 				{content}
 			</a>
 		);
 	}
 	if (result.type === "task") {
 		return (
-			<TaskLink task={result.task} {...props}>
+			<TaskLink task={result.task} {...linkProps}>
 				{content}
 			</TaskLink>
 		);
 	}
 	return (
-		<Link to={pagePathOf(result, tasksPath)} {...props}>
+		<Link to={pagePathOf(result, tasksPath)} {...linkProps}>
 			{content}
 		</Link>
 	);
 }
 
 /**
- * The projects, and the workspace's own records, that the search could not read, after the results and outside the
- * listbox: each with its name and, below it, the reason, so the results of the others stay listed above. A reason can
- * run over several lines, such as the warning that names duplicate task IDs and their files, so its line breaks and
- * indents stay as written.
+ * The projects, and the workspace's own records, whose results the dialog does not list, after the results and outside
+ * the listbox, so the results of the others stay listed above.
  */
 function NotSearchedList({ entries, captionId }: { entries: NotSearched[]; captionId: string }) {
 	return (
@@ -678,21 +689,53 @@ function NotSearchedList({ entries, captionId }: { entries: NotSearched[]; capti
 				Not searched
 			</h3>
 			<ul>
-				{entries.map(({ owner, reason }) => (
-					<li
-						key={owner === "workspace" ? owner : `project-${owner.id}`}
-						className="flex items-start gap-2.5 px-2.5 py-1 text-[13px] leading-5"
-					>
-						<span className="flex h-5 w-4 shrink-0 items-center justify-center">
-							{owner !== "workspace" && <ProjectMark id={owner.id} />}
-						</span>
-						<div className="min-w-0 flex-1">
-							<p className="font-medium text-ink-2">{owner === "workspace" ? "Workspace" : owner.name}</p>
-							<p className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-ink-3">{reason}</p>
-						</div>
-					</li>
+				{entries.map((entry) => (
+					<NotSearchedEntry key={ownerKey(entry.owner)} {...entry} />
 				))}
 			</ul>
 		</section>
+	);
+}
+
+/**
+ * One project, or the workspace's records, that is not searched: its name and the first line of the reason, cut on one
+ * line. The whole reason, which can run over several lines, such as the warning that lists duplicate task IDs and their
+ * files, opens below it with its line breaks and indents, as a status group of the Tasks list opens: a button with the
+ * same chevron. Here the chevron sits at the end, so the mark and the name line up with the results above.
+ */
+function NotSearchedEntry({ owner, reason }: NotSearched) {
+	const [open, setOpen] = useState(false);
+	const reasonId = useId();
+	return (
+		<li>
+			<button
+				type="button"
+				aria-expanded={open}
+				aria-controls={reasonId}
+				onClick={() => setOpen(!open)}
+				className="flex w-full min-w-0 items-start gap-2.5 rounded-control px-2.5 py-1 text-left text-[13px] leading-5 hover:bg-hover focus-ring"
+			>
+				<MarkSlot>{owner.id !== undefined && <ProjectMark id={owner.id} />}</MarkSlot>
+				<span className="min-w-0 truncate font-medium text-ink-2">{owner.name}</span>
+				<span className="min-w-0 flex-1 truncate text-xs text-ink-3">{open ? "" : reason.split("\n")[0]}</span>
+				<svg
+					viewBox="0 0 16 16"
+					className={`mt-[3px] size-3.5 shrink-0 text-ink-3 transition-transform ${open ? "" : "-rotate-90"}`}
+					aria-hidden="true"
+				>
+					<path
+						d="m4 6 4 4 4-4"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="1.5"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+					/>
+				</svg>
+			</button>
+			<p id={reasonId} hidden={!open} className="whitespace-pre-wrap wrap-anywhere pr-2.5 pb-1 pl-9 text-xs leading-5 text-ink-3">
+				{reason}
+			</p>
+		</li>
 	);
 }

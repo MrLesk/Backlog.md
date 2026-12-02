@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:16Z'
-updated_date: '2026-12-02T01:41:36Z'
+updated_date: '2026-12-02T02:16:54Z'
 labels:
   - web
 dependencies:
@@ -30,6 +30,8 @@ modified_files:
   - src/web/components/BrowserFrame.tsx
   - src/test/web-search-dialog.test.tsx
   - src/test/server-workspace.test.ts
+  - src/server/search-request.ts
+  - src/server/project.ts
 type: feature
 ordinal: 462000
 ---
@@ -86,6 +88,16 @@ Plan approved in review (2026-12-02), built on the finished BACK-868. Answers of
 6. WorkspaceNavigation.tsx: the `filter` prop, its filtering and "No matching projects" go. BrowserFrame.tsx: the drawer callbacks lose `onOpenDrawer`.
 7. Tests. src/test/server-workspace.test.ts: with a written workspace file, two projects with matches, workspace records and a missing project, the route equals `searchWorkspace` for the same options (after a JSON round trip), with results in both projects and the workspace records, the missing project's reason, each project's statuses, and `type=` and `status=` narrowing every project. src/test/web-search-dialog.test.tsx: in a workspace project page one query is one request to `/api/workspace/search`; groups in order with their names; Enter opens the overall best match in another project as a page of its own; a result of the open project opens in the app; a workspace decision loads its page; a project that cannot be read is named with its reason while the others stay listed; a matching project is chosen first and Enter opens it at once while the search runs. In the workspace view the sidebar shows the search button, Ctrl or Cmd+K opens the dialog, and a project's name lists it under Projects. The drawer case drops `onOpenDrawer`; the cases without a workspace stay and keep proving criterion #5.
 8. Checks: check:types, check ., focused and full tests, `backlog workspace search` byte-identical before and after (plain and JSON variants), codehygiene on the changed files; screenshots in a built browser on a scratch workspace in light, dark and at 390 px.
+
+Review round (2026-12-02), taken as asked:
+9. A project in the workspace search that the browser's list of projects does not have (the workspace file gained it after the browser started) goes under "Not searched" with "Restart backlog browser to open this project." instead of results whose links would answer 404.
+10. One ID width for the list, capped at 12ch; a longer ID is cut and shows whole in its tooltip.
+11. Projects rows show the mark and the name, without an ID cell; the open project is not offered there.
+12. In a workspace the kinds have no captions: each project's heading (mark and name in ink, Workspace with an empty 16 px mark slot, names lined up with the rows) names the group, and each kind group keeps an accessible name such as "Orchard Tasks". Without a workspace the kind captions stay.
+13. "Not searched": each entry is a button with the name and the first line of the reason cut on one line; it opens the whole reason below, with its line breaks, as a status group of the Tasks list opens (aria-expanded, same chevron, at the end of the row).
+14. One parser for both search routes: `readSearchRequest` in src/server/search-request.ts reads the query, types, limit and every filter value as `/api/search` did (same checks and messages); the project route keeps its configuration checks, the workspace route applies every filter as given in every project. `fetchWorkspaceSearch` takes every option, so nothing is sent and ignored.
+15. Code: `GroupOwner` is `{ id?, name }`; `opensInAnotherPage?: { base }` says where a result opens; `arrangeList` records each group's best match; SearchResultList builds each option's link attributes once.
+16. The sidebar's row for a project that cannot be opened gets the rows' text size.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -108,4 +120,11 @@ Verification:
 After the heads-up that a project with duplicate task IDs comes back unreadable with the multi-line duplicate warning as its reason: each "Not searched" entry shows the name, and below it the reason with its line breaks and indents kept (whitespace-pre-wrap). The results and "Not searched" now share one scroll area under the field, so a long reason cannot squeeze the results out. Checked in the built browser with that warning injected into the page's answer for one project: light, dark, 390 px, no sideways scroll.
 
 Full `bun run test`: 3812 pass, 13 skip, 24 fail, which is the known set: 3 server timeouts (server-hostname, server-project-files), 18 from the DEBUG leak (cli-decision-archive, cli-create-preserves-existing-files), 3 update-nix (Node version). Those files pass when run alone (28, 36 and 34 tests). Focused rerun after the last change: 520 pass in 49 files (all web-*.test.tsx, server-workspace, workspace-search).
+
+Review round (2026-12-02), on the rebased branch (345156e5, with BACK-860's duplicate task ID check):
+- Tests: src/test/web-search-dialog.test.tsx has 15 cases. The workspace cases now cover a project with duplicate task IDs (its reason opens whole from its first line), a project the browser does not serve (named with the restart reason, its results not listed), and the open project left out of Projects. The "opens at once" case asserts the page load and the status line instead of the request count. All five workspace cases fail on the dialog of the previous commit and pass now. src/test/server-workspace.test.ts adds excludeStatus applied in every project, and the same 400 answers from both routes for an unknown type and a limit of 0.
+- The project route `/api/search` gives identical status and body for 24 requests (limits, types, plural and comma-separated filters, refused values) before and after the parser moved, compared between the previous binary and the new source on one project.
+- `backlog workspace search` and `workspace list`: 18 variants byte-identical between the base (b8a9bb08) and this branch, on a fixture with a duplicate-ID project and a missing one.
+- Focused tests: 798 pass in 84 files (all web-*.test.tsx and server-*.test.ts, workspace-search, readiness-surface-agreement, search-service, search-command-query). check:types and check . pass. Codehygiene finds nothing on the changed lines.
+- Built browser, scratch workspace with a long document path, a duplicate-ID project, a missing project and a project added to the workspace file after start: light, dark and 390 px, no sideways scroll; the sidebar's row of the missing project at 13 px (14 px in the drawer), as the other rows.
 <!-- SECTION:NOTES:END -->

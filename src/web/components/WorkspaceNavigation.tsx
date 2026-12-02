@@ -78,7 +78,7 @@ export default function WorkspaceNavigation({ collapsed, tasksPath, children }: 
 				return (
 					<div key={project.id}>
 						{project.error ? (
-							<span title={project.error} className="flex min-h-8 items-center gap-2 px-2 text-ink-3">
+							<span title={project.error} className="flex min-h-8 items-center gap-2 px-2 text-sm text-ink-3 lg:text-[13px]">
 								{contents}
 							</span>
 						) : (
