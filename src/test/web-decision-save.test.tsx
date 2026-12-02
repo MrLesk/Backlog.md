@@ -107,10 +107,21 @@ function buttonNames() {
 	return Array.from(document.querySelectorAll("button"), item => item.textContent?.trim());
 }
 
-function field(name: string) {
-	const result = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`);
-	if (!result) throw new Error("Missing field: " + name);
+function titleField() {
+	const result = document.querySelector<HTMLInputElement>('input[placeholder="Decision title"]');
+	if (!result) throw new Error("Missing title field");
 	return result;
+}
+
+/** The Markdown editor of a section, by its accessible name, such as "Context". */
+function sectionField(name: string) {
+	const result = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${name}"]`);
+	if (!result) throw new Error("Missing section field: " + name);
+	return result;
+}
+
+function press(target: Element, init: KeyboardEventInit) {
+	target.dispatchEvent(new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 }
 
 function statusControl() {
@@ -137,13 +148,17 @@ function bodies(writes: RequestInit[]) {
 it("saves changed decision fields only, then reads the complete saved Markdown", async () => {
 	const { container, writes } = await openDecision(decisionPath);
 	await act(async () => button("Edit").click());
-	const status = document.querySelector("select")!;
-	expect(Array.from(status.options).map(option => option.value)).toEqual(["proposed", "accepted", "reviewing"]);
-	expect(field("context").value).toBe("Old context");
+	// The status is chosen in Properties, with the labels of the reading page.
+	expect(properties().contains(statusControl())).toBe(true);
+	expect(Array.from(statusControl().options, option => [option.value, option.text])).toEqual([
+		["proposed", "Proposed"],
+		["accepted", "Accepted"],
+		["reviewing", "reviewing"],
+	]);
+	expect(sectionField("Context").value).toBe("Old context");
 	await act(async () => {
-		setNativeInputValue(field("context"), "New context");
-		status.value = "reviewing";
-		status.dispatchEvent(new window.Event("change", { bubbles: true }));
+		setNativeInputValue(sectionField("Context"), "New context");
+		choose(statusControl(), "reviewing");
 	});
 	await act(async () => button("Save").click());
 	expect(writes).toHaveLength(1);
@@ -159,42 +174,70 @@ it("waits for the saved decision before offering another edit", async () => {
 	let release!: () => void;
 	const reload = new Promise<void>(resolve => { release = resolve; });
 	const { container } = await openDecision("/decisions/1/database?edit=true", { reload });
-	await act(async () => setNativeInputValue(field("context"), "Already saved context"));
+	await act(async () => setNativeInputValue(sectionField("Context"), "Already saved context"));
 	await act(async () => button("Save").click());
 	expect(Array.from(container.querySelectorAll("button")).some(item => item.textContent === "Edit")).toBe(false);
 	await act(async () => release());
 	await act(async () => button("Edit").click());
-	expect(field("context").value).toBe("Already saved context");
+	expect(sectionField("Context").value).toBe("Already saved context");
 });
 
 it("sends nothing when an edit is reverted or canceled", async () => {
 	const { writes } = await openDecision("/decisions/1/database?edit=true");
 	expect(button("Save").disabled).toBe(true);
-	await act(async () => setNativeInputValue(field("decision"), "Replace it"));
-	await act(async () => setNativeInputValue(field("decision"), "Keep this choice"));
+	await act(async () => setNativeInputValue(sectionField("Decision"), "Replace it"));
+	await act(async () => setNativeInputValue(sectionField("Decision"), "Keep this choice"));
 	expect(button("Save").disabled).toBe(true);
+	// While editing, the Status control changes the edit, not the stored decision.
+	await act(async () => choose(statusControl(), "reviewing"));
+	expect(button("Save").disabled).toBe(false);
 	await act(async () => button("Cancel").click());
 	expect(writes).toHaveLength(0);
 });
 
+it("treats the stored status in another letter case as unchanged while editing", async () => {
+	await openDecision(`${decisionPath}?edit=true`, { stored: proposed, statuses: ["Proposed", "Accepted"] });
+	expect(statusControl().value).toBe("Proposed");
+	await act(async () => choose(statusControl(), "Accepted"));
+	expect(button("Save").disabled).toBe(false);
+	await act(async () => choose(statusControl(), "Proposed"));
+	expect(button("Save").disabled).toBe(true);
+});
+
+it("saves with Ctrl+S and cancels with Escape typed in a section editor", async () => {
+	const { container, writes } = await openDecision(`${decisionPath}?edit=true`);
+	await act(async () => setNativeInputValue(sectionField("Context"), "Saved by keyboard"));
+	await act(async () => press(sectionField("Context"), { key: "s", code: "KeyS", ctrlKey: true }));
+	expect(bodies(writes)).toEqual([{ context: "Saved by keyboard" }]);
+	await act(async () => button("Edit").click());
+	await act(async () => setNativeInputValue(sectionField("Context"), "Dropped by Escape"));
+	await act(async () => press(sectionField("Context"), { key: "Escape", code: "Escape" }));
+	expect(writes).toHaveLength(1);
+	expect(container.querySelector("textarea")).toBeNull();
+	expect(container.textContent).toContain("Saved by keyboard");
+});
+
 it.each([400, 404, 409, 500])("keeps the edit and reports a %i refusal", async status => {
 	const { container, writes } = await openDecision("/decisions/1/database?edit=true", { refusal: status });
-	await act(async () => setNativeInputValue(field("consequences"), "Keep my input"));
+	await act(async () => setNativeInputValue(sectionField("Consequences"), "Keep my input"));
 	await act(async () => button("Save").click());
 	expect(writes).toHaveLength(1);
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Server refused this write.");
-	expect(field("consequences").value).toBe("Keep my input");
+	expect(sectionField("Consequences").value).toBe("Keep my input");
 });
 
 it("sends a new decision's entered fields together and keeps them when creation fails", async () => {
 	const { container, writes } = await openDecision("/decisions/new", { refusal: 400 });
-	await act(async () => setNativeInputValue(field("title"), "New decision"));
-	await act(async () => setNativeInputValue(field("alternatives"), "Try both."));
-	await act(async () => button("Save").click());
+	// Until a status is chosen, Core gives the decision the project's default status.
+	const [defaultChoice] = statusControl().options;
+	expect([defaultChoice?.value, defaultChoice?.text]).toEqual(["", "Project default"]);
+	await act(async () => setNativeInputValue(titleField(), "New decision"));
+	await act(async () => setNativeInputValue(sectionField("Alternatives"), "Try both."));
+	await act(async () => button("Create").click());
 	expect(writes[0]?.method).toBe("POST");
 	expect(JSON.parse(String(writes[0]?.body))).toEqual({ title: "New decision", alternatives: "Try both." });
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Server refused this write.");
-	expect(field("title").value).toBe("New decision");
+	expect(titleField().value).toBe("New decision");
 });
 
 it.each([

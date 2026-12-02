@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { DECISION_SECTION_KEYS, decisionSectionTitle } from "../../markdown/structured-sections";
 import type { Decision, DecisionUpdateInput } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { PageHeader } from "./PageHeader";
-
-const FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
+import DecisionPageLayout from "./DecisionPageLayout";
+import { configuredDecisionStatus, DecisionStatusSelect, useDecisionStatuses } from "./DecisionStatus";
+import MarkdownEditor from "./MarkdownEditor";
+import { RecordTitleField } from "./RecordPage";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
 
 function decisionFields(record?: Decision) {
 	return {
@@ -18,34 +20,41 @@ function decisionFields(record?: Decision) {
 }
 
 interface DecisionEditorProps {
+	/** The decision to edit, or none to create one. */
 	record?: Decision;
+	dateFormat?: string;
 	onCancel: () => void;
 	onSaved: (record: Pick<Decision, "id" | "title">) => void;
 }
 
-/** One edit session. Only the fields changed since opening it belong in an update. */
-export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEditorProps) {
-	const { apiClient, workspaceRecords } = useBrowserAccess();
+/**
+ * The decision page while a decision is edited or created: one edit session in the page's frame. DecisionReader is the
+ * same page while it is read. Only the fields changed since opening the session belong in an update.
+ */
+export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }: DecisionEditorProps) {
+	const { apiClient } = useBrowserAccess();
+	const { statuses, error: statusListError } = useDecisionStatuses();
 	const [initial] = useState(() => decisionFields(record));
 	const [fields, setFields] = useState(initial);
-	const [statuses, setStatuses] = useState<string[]>([]);
-	const [statusError, setStatusError] = useState("");
 	const [saveError, setSaveError] = useState("");
 	const [saving, setSaving] = useState(false);
 	const active = useRef(false);
 	const saveInFlight = useRef(false);
+	const statusControl = useRef<HTMLSelectElement>(null);
 	useEffect(() => {
 		active.current = true;
-		let current = true;
-		apiClient.getDecisionStatuses().then(
-			values => { if (current) setStatuses(values); },
-			error => { if (current) setStatusError(error instanceof Error ? error.message : "Could not load decision statuses."); },
-		);
-		return () => { active.current = false; current = false; };
-	}, [apiClient]);
+		return () => {
+			active.current = false;
+		};
+	}, []);
 
 	const changes: DecisionUpdateInput = {};
-	for (const key of ["title", "status", ...DECISION_SECTION_KEYS] as const) {
+	if (fields.title !== initial.title) changes.title = fields.title;
+	// The stored status in another letter case is the same status, as on the reading page.
+	if (configuredDecisionStatus(fields.status, statuses) !== configuredDecisionStatus(initial.status, statuses)) {
+		changes.status = fields.status;
+	}
+	for (const key of DECISION_SECTION_KEYS) {
 		if (fields[key] !== initial[key]) changes[key] = fields[key];
 	}
 	const canSave = Boolean(fields.title.trim()) && Object.keys(changes).length > 0 && !saving;
@@ -74,15 +83,43 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 	}
 
 	function change(key: keyof typeof fields, value: string) {
-		setFields(previous => ({ ...previous, [key]: value }));
+		setFields((previous) => ({ ...previous, [key]: value }));
 	}
+
+	// The button that creates a decision says Create, as on the document and task pages.
+	const submitLabel = record ? "Save" : "Create";
+	const actions = (
+		<>
+			<button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
+				Cancel
+			</button>
+			<button type="submit" className={PRIMARY_BUTTON} disabled={!canSave}>
+				{saving ? "Saving..." : submitLabel}
+			</button>
+		</>
+	);
+	const titleField = (
+		<RecordTitleField value={fields.title} placeholder="Decision title" onChange={(value) => change("title", value)} />
+	);
+	const statusField = (
+		<DecisionStatusSelect
+			ref={statusControl}
+			stored={initial.status}
+			value={fields.status}
+			statuses={statuses}
+			loadError={statusListError}
+			onChange={(status) => change("status", status)}
+		/>
+	);
 
 	return (
 		<form
 			aria-label={record ? "Edit decision" : "New decision"}
+			className="h-full"
 			onSubmit={save}
-			onKeyDown={event => {
-				if (record && event.key === "Escape" && !saving && event.target !== event.currentTarget.elements.namedItem("status")) {
+			onKeyDown={(event) => {
+				// Escape on the Status control belongs to its list of choices, not to the edit.
+				if (record && event.key === "Escape" && !saving && event.target !== statusControl.current) {
 					event.preventDefault();
 					onCancel();
 				} else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -91,60 +128,32 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 				}
 			}}
 		>
-			<PageHeader title={record ? "Edit decision" : "New decision"}>
-				<div className="flex justify-end gap-2">
-					<button type="button" className="compact-control border border-line bg-surface px-3 text-sm text-ink hover:bg-hover focus-ring" disabled={saving} onClick={onCancel}>Cancel</button>
-					<button type="submit" className="compact-control bg-ink px-3 text-sm text-on-ink focus-ring disabled:opacity-50" disabled={!canSave}>{saving ? "Saving..." : "Save"}</button>
-				</div>
-			</PageHeader>
-			<div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 sm:px-8 sm:py-6">
-				{saveError && <p role="alert" className="text-sm text-blocked">{saveError}</p>}
-				<fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
-					<div className="flex flex-col gap-1">
-						<label className="text-sm font-medium text-ink" htmlFor="decision-title">Title</label>
-						<input
-							autoFocus
-							id="decision-title"
-							type="text"
-							name="title"
-							className={FIELD}
-							value={fields.title}
-							placeholder="Decision title"
-							required
-							onChange={event => change("title", event.target.value)}
-						/>
-					</div>
-					<div className="flex flex-col gap-1">
-						<label className="text-sm font-medium text-ink" htmlFor="decision-status">Status</label>
-						<select
-							id="decision-status"
-							name="status"
-							className={FIELD}
-							aria-busy={!statuses.length && !statusError}
-							value={fields.status}
-							onChange={event => change("status", event.target.value)}
-						>
-							{!record && <option value="">{workspaceRecords ? "Workspace default" : "Project default"}</option>}
-							{record && !statuses.includes(initial.status) && <option value={initial.status} disabled>{initial.status}</option>}
-							{statuses.map(status => <option key={status} value={status}>{status}</option>)}
-						</select>
-						{statusError && <p role="alert" className="text-sm text-blocked">{statusError}</p>}
-					</div>
-					{DECISION_SECTION_KEYS.map(key => (
-						<div key={key} className="flex flex-col gap-1">
-							<label className="text-sm font-medium text-ink" htmlFor={`decision-${key}`}>{decisionSectionTitle(key)}</label>
-							<textarea
-								id={`decision-${key}`}
-								rows={4}
-								className={FIELD}
-								name={key}
+			{/* While the save runs, every control of the page is disabled: the fields, Cancel and Save. */}
+			<fieldset disabled={saving} className="contents">
+				<DecisionPageLayout
+					record={record}
+					dateFormat={dateFormat}
+					actions={actions}
+					title={titleField}
+					status={statusField}
+				>
+					{saveError && (
+						<p role="alert" className="text-sm text-blocked">
+							{saveError}
+						</p>
+					)}
+					{DECISION_SECTION_KEYS.map((key) => (
+						<TaskSection key={key} title={decisionSectionTitle(key)}>
+							<MarkdownEditor
 								value={fields[key]}
-								onChange={event => change(key, event.target.value)}
+								onChange={(value) => change(key, value)}
+								height={220}
+								label={decisionSectionTitle(key)}
 							/>
-						</div>
+						</TaskSection>
 					))}
-				</fieldset>
-			</div>
+				</DecisionPageLayout>
+			</fieldset>
 		</form>
 	);
 }
