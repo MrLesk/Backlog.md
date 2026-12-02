@@ -43,6 +43,23 @@ function groupByFolder(docs: Document[]) {
 	return [...folders].sort(([first], [second]) => first.localeCompare(second));
 }
 
+/** The mark of a document in a list of records: the Docs list and the results of search. */
+export function DocumentMark() {
+	return (
+		<svg
+			viewBox="0 0 16 16"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.4"
+			strokeLinejoin="round"
+			className="size-4 shrink-0 text-ink-3"
+			aria-hidden="true"
+		>
+			<path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 9h4M6 11.2h4" />
+		</svg>
+	);
+}
+
 function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSearch: string; dateFormat?: string }) {
 	const tags = doc.tags ?? [];
 	return (
@@ -53,17 +70,7 @@ function DocumentRow({ doc, indexSearch, dateFormat }: { doc: Document; indexSea
 			className={`grid min-h-[42px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-1 border-t border-line-soft panel-gutter py-2 text-[13px] text-ink hover:bg-hover focus-ring @4xl:py-0 ${desktopColumns}`}
 		>
 			<span className="flex min-w-0 items-center gap-[9px] font-medium">
-				<svg
-					viewBox="0 0 16 16"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.4"
-					strokeLinejoin="round"
-					className="size-4 shrink-0 text-ink-3"
-					aria-hidden="true"
-				>
-					<path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 9h4M6 11.2h4" />
-				</svg>
+				<DocumentMark />
 				<span className="min-w-0 wrap-anywhere @4xl:truncate" title={doc.title}>
 					{doc.title}
 				</span>
