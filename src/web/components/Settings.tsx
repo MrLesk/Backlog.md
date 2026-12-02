@@ -34,12 +34,13 @@ function configToSave(config: BacklogConfig): BacklogConfig {
 }
 
 /**
- * The choices of a select that shows a stored setting. A stored value the choices do not list, such as a custom date
- * format, is offered as it is, as a task's status is, and a setting with nothing stored is offered as None.
+ * The choices of a select for a setting. A stored value the choices do not list, such as a custom date format, is
+ * offered as it is, as a task's status is, and a setting with nothing stored is offered as None. Pass the stored value,
+ * not the edited one, so that choice stays offered while the setting is edited.
  */
-function choicesIncluding(value: string | undefined, values: string[]) {
-	const stored = value ?? "";
-	const listed = values.includes(stored) ? values : [stored, ...values];
+function choicesIncluding(stored: string | undefined, values: string[]) {
+	const storedChoice = stored ?? "";
+	const listed = values.includes(storedChoice) ? values : [storedChoice, ...values];
 	return listed.map((item) => ({ value: item, label: item || "None" }));
 }
 
@@ -209,6 +210,8 @@ const Settings = () => {
 	}
 
 	const definitionOfDone = config.definitionOfDone ?? [];
+	// What is stored: a select keeps offering its stored value, None included, while the setting is edited.
+	const storedConfig = originalConfig ?? config;
 
 	return (
 		<>
@@ -231,7 +234,7 @@ const Settings = () => {
 							<PropertySelect
 								label="Date display format"
 								value={config.dateFormat}
-								choices={choicesIncluding(config.dateFormat, DATE_FORMATS)}
+								choices={choicesIncluding(storedConfig.dateFormat, DATE_FORMATS)}
 								onChange={(value) => handleInputChange("dateFormat", value)}
 							>
 								<span className="truncate font-mono text-xs">{config.dateFormat}</span>
@@ -258,7 +261,7 @@ const Settings = () => {
 							<PropertySelect
 								label="Default status"
 								value={config.defaultStatus ?? ""}
-								choices={choicesIncluding(config.defaultStatus, statuses)}
+								choices={choicesIncluding(storedConfig.defaultStatus, statuses)}
 								// None is the empty choice: back to nothing stored, so choosing it again leaves nothing to save.
 								onChange={(value) => handleInputChange("defaultStatus", value || undefined)}
 							>

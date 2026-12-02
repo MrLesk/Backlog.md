@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:04Z'
-updated_date: '2026-12-02T00:49:25Z'
+updated_date: '2026-12-02T01:35:41Z'
 labels:
   - web
 dependencies:
@@ -113,6 +113,8 @@ Review round on 2026-12-02, on the base with BACK-856 to BACK-862 finished.
 - A writable browser shows Cancel and Save, disabled, while the settings load. The label column is 8.5rem. Read-only values follow the Properties box: text in medium weight, mono values in ink-2. The task prefix note reads "Changing it in config.yml breaks existing task IDs." `taskPrefixOf` no longer uppercases, because `TaskPrefix` does. The `PublishedSettings` comment names `handleUpdateConfig` and `publishedConfig` as the other places a new setting needs.
 - Tests: four tests failed on the old page first (no named field after Add item, Default status "To Do", the box still checked after Cancel, focus not moved) and pass now. All six pass, also with --isolate, and the four suites that import App.tsx pass (84 tests). check:types and check . pass. The reviewer's probes now report a select value "" with a None option, no message after Cancel, and an unchecked box after Cancel without a React warning.
 - Browser, headless Chrome on a scratch project and its export: None drawn and chosen with nothing stored, and To Do then None returns Save to disabled; the save error in the header in light, dark and at 390 px, where it stays on the buttons' row; Save from the bottom of the page scrolls to and focuses Project name; Add item focuses item 4; no label wraps at 8.5rem; nothing scrolls sideways at 390 px; the export numbers #1 to #3 and has no controls. A DOM probe shows the disabled Cancel and Save while the settings load.
+
+PR review (Codex): choosing a status removed None, because the selects took their extra option from the edited value; they now take it from the stored config, and the test's chooseOption refuses an option the select does not offer, which made the test fail first.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
