@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:12Z'
-updated_date: '2026-12-02T00:17:15Z'
+updated_date: '2026-12-02T01:05:42Z'
 labels:
   - web
 dependencies:
@@ -82,4 +82,6 @@ Implemented as planned. One change from the reviewed plan: the dialog closes wit
 Checked by tests failing without the change: the focus trap case of web-search-dialog.test.tsx fails without the Modal Tab fix (Shift+Tab from Close lands on a result link).
 
 Verified in a built browser (headless Chrome, scratch copy of a sample project): button, Ctrl and Cmd+K, arrow keys round the ends, Tab and Shift+Tab inside the dialog, Enter opening a task over the Tasks page with focus on the task, Escape closing the task with focus back on the search button, reopening on the last search with its text selected, a click on a decision opening its page, the three states, the drawer closing at 390 px, no sideways scroll at 390 px. In a scratch workspace the Overview keeps Find project (Ctrl or Cmd+K focuses it, typing filters the projects) and a selected project's sidebar opens the dialog.
+
+Review round: an Enter pressed while the text is still being searched waits for that text's answer and opens its best match, or nothing when the search finds nothing; typing again drops that Enter. The test for it failed before the fix (Enter opened the best match of the previous text). The search's best match, its first result, is chosen first wherever its kind is listed. The pointer chooses the row it moves over; the chosen row has the hover background and a 2 px accent-strong bar, and rows have no hover look of their own. One ID width for the whole list. Reopening searches the kept text at once. The field has the placeholder "Search or jump to" and the toolbar search field's look; the sidebar button has a 13 px label and the dialog's magnifier (SearchIcon). Modal's top placement makes the body a column that shrinks to the height left, so the list takes the height below the field and scrolls on its own. In the sidebar, projectFilter (Find project) and searchQuery (the dialog) are separate states, the chevron leaves focus where it is, and the focus helper serves Find project only.
 <!-- SECTION:NOTES:END -->
