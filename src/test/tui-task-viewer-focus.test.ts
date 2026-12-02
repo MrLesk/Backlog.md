@@ -168,4 +168,21 @@ describe("task viewer keeps keyboard focus when it rebuilds its panes", () => {
 			expect(selectedId()).toBe("TASK-2");
 		});
 	});
+
+	it("releases replaced list rows after repeated task updates", async () => {
+		await withTaskViewer({}, async ({ screen, selectedId, publishTasks }) => {
+			const registries = screen as ScreenInterface & { clickable: unknown[]; keyable: unknown[] };
+			const initialMouseWidgets = registries.clickable.length;
+			const initialKeyboardWidgets = registries.keyable.length;
+
+			for (let revision = 1; revision <= 20; revision++) {
+				await publishTasks(TASKS.map((item) => ({ ...item, title: `${item.title} revision ${revision}` })));
+			}
+
+			expect(registries.clickable.length).toBe(initialMouseWidgets);
+			expect(registries.keyable.length).toBe(initialKeyboardWidgets);
+			await pressKeys(screen, "j", "j", "k");
+			expect(selectedId()).toBe("TASK-2");
+		});
+	});
 });
