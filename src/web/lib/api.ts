@@ -183,7 +183,8 @@ interface BrowserSearchOptions {
 	limit?: number;
 }
 
-type BrowserStatistics = Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
+/** What fetchStatistics returns: getTaskStatistics, with its two maps turned into objects for JSON. */
+export type BrowserStatistics = Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
 	statusCounts: Record<string, number>;
 	priorityCounts: Record<string, number>;
 };

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:00Z'
-updated_date: '2026-12-02T00:16:04Z'
+updated_date: '2026-12-02T00:35:34Z'
 labels:
   - web
 dependencies:
@@ -20,6 +20,7 @@ modified_files:
   - src/web/components/Statistics.tsx
   - src/web/App.tsx
   - src/test/web-statistics-task-links.test.tsx
+  - src/web/lib/api.ts
 type: enhancement
 ordinal: 458000
 ---
@@ -121,4 +122,16 @@ Evidence:
 - New test: status rows follow the workflow when the response lists them in another order; against the old page a markup-neutral copy of it fails on the order. New test: a plain click elsewhere on a row opens the task. The existing link test passes unchanged.
 - Headless Chrome on the built app: nothing scrolls sideways at 1440 and 390 px in light and dark; rows hover with the hover token; the title link shows the focus ring; a row click and a link click open the task over the page; closing it returns focus to the link; loading and error states keep the header; an empty project and a project with only a blocked task render their one-line empty states and a single list without a divider.
 - Checks: `bun run check:types` and tsc pass; `bun run check .` passes; the focused tests (page, core statistics, statistics endpoint) pass, 21 of 21. Full `bun run test`: 3778 pass, 13 skip, 24 fail, 3 errors. The 24 are the known failures of a single-process run on this machine (3 in update-nix, 18 in the decision archive and create-preserves files after offline-mode leaks DEBUG, 3 server tests timing out under load); the 3 errors are socket hang-ups from those server tests. The failing server and CLI files pass on their own (28 and 70 tests).
+
+Review round 1, applied:
+- Recently updated, stale and blocked rows show when the task last changed through TaskLastChange, as the Tasks list does; Recently created keeps the created date its heading names.
+- One ID column width, from every task shown on the page, for all task lists, so their titles line up.
+- Loading is one static "Loading statistics…" line with role="status"; the timed messages, their state and their timer are gone. The error line offers Retry, as Docs does; it requests the statistics again without leaving the page.
+- Stale counts and the stale heading are neutral (ink-2); blocked stays red.
+- The completion bar is as wide as the figures row, and the figures are 18 px.
+- Project health: the stale and blocked lists keep their columns, stale left and blocked right, also when only one has tasks; their headings are plain labels under the Project health caption, as the fields of a Properties box are.
+- The priority marks of the breakdown are hidden from screen readers, as the status marks are.
+- The isLoading and top comments are corrected; the unreachable "No statistics available" branch is removed; BrowserStatistics is exported from src/web/lib/api.ts and used by the page and its test.
+
+Evidence: `bun run check:types`, tsc, `bun run check .` and the focused tests (21) pass. In headless Chrome on the built app: the loading line has role="status"; the error offers Retry, which loads the page; rows hover; the title link shows its focus ring; a row click and a link click open the task, and closing it returns focus to the link; nothing scrolls sideways at 1440 and 390 px in light and dark on the three scratch projects; the 24 compared values are still equal to the old page's.
 <!-- SECTION:NOTES:END -->

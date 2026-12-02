@@ -1,73 +1,49 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { TaskStatistics } from "../../core/statistics";
 import type { Task } from "../../types";
 import { formatPriorityLabel } from "../../utils/priority-config";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import type { BrowserStatistics } from "../lib/api.ts";
 import { APP_PAGES } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
-import LoadingSpinner from "./LoadingSpinner";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
 import PriorityBars from "./PriorityBars";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
+import TaskLastChange from "./TaskLastChange";
 import TaskLink, { isTaskOpeningClick, useOpenTask } from "./TaskLink";
-
-/** The statistics as the API sends them: getTaskStatistics, with its two maps turned into objects for JSON. */
-interface StatisticsData extends Omit<TaskStatistics, "statusCounts" | "priorityCounts"> {
-	statusCounts: Record<string, number>;
-	priorityCounts: Record<string, number>;
-}
 
 interface StatisticsProps {
 	/** The configured statuses in workflow order. */
 	statuses: string[];
 	/** The configured priorities, highest first. */
 	priorities?: string[];
-	/** Whether the app is still loading its tasks. */
+	/** Whether the app's first load still runs: until it ends, the configured statuses and priorities are not known. */
 	isLoading?: boolean;
 	dateFormat?: string;
 }
 
-// Shown one after another while the statistics load, so a slow load does not look stuck. A timer moves them on; they do
-// not follow the server's actual steps.
-const LOADING_MESSAGES = [
-	"Building statistics…",
-	"Loading local tasks…",
-	"Loading archived tasks…",
-	"Merging tasks…",
-	"Checking task states across branches…",
-	"Loading drafts…",
-	"Calculating statistics…",
-] as const;
-
 /** Two sections side by side on a wide page, with a hairline between them, and one under the other on a narrow page. */
 const SECTION_PAIR = "grid @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-line-soft";
 
+/** How many stale and how many blocked tasks Project health lists before "+N more". */
+const HEALTH_LIST_LENGTH = 3;
+
 /**
  * The Statistics page of a project: its totals, its tasks by status and by priority, the tasks created and changed in
- * the last 7 days, and its health. Every number comes from getTaskStatistics (src/core/statistics.ts), which the server
- * runs for /api/statistics; the page only adds the remaining count and the share of all tasks in each breakdown row.
+ * the last 7 days, and its health. Every number comes from getTaskStatistics (src/core/statistics.ts): the server runs
+ * it for /api/statistics, and in a static export fetchStatistics (src/web/lib/api.ts) runs it in the browser. The page
+ * only adds the remaining count and the share of all tasks in each breakdown row.
  */
 export default function Statistics({ statuses, priorities, isLoading, dateFormat }: StatisticsProps) {
 	const { apiClient } = useBrowserAccess();
-	const [statistics, setStatistics] = useState<StatisticsData | null>(null);
-	const [loading, setLoading] = useState(true);
+	const [statistics, setStatistics] = useState<BrowserStatistics | null>(null);
 	const [failed, setFailed] = useState(false);
-	const [loadingMessage, setLoadingMessage] = useState<string>(LOADING_MESSAGES[0]);
+	// One request when the page opens, and one more for each Retry.
+	const [request, setRequest] = useState(0);
 
-	// Loads once, when the page opens.
 	useEffect(() => {
 		let isMounted = true;
-		let messageIndex = 0;
-		// 800ms, so a person can read each message. The last one stays until the statistics arrive.
-		const messageTimer = setInterval(() => {
-			messageIndex += 1;
-			const message = LOADING_MESSAGES[messageIndex];
-			if (message) setLoadingMessage(message);
-			else clearInterval(messageTimer);
-		}, 800);
-
 		apiClient
 			.fetchStatistics()
 			.then((data) => {
@@ -77,38 +53,44 @@ export default function Statistics({ statuses, priorities, isLoading, dateFormat
 				if (!isMounted) return;
 				console.error("Failed to fetch statistics:", error);
 				setFailed(true);
-			})
-			.finally(() => {
-				clearInterval(messageTimer);
-				if (isMounted) setLoading(false);
 			});
-
 		return () => {
 			isMounted = false;
-			clearInterval(messageTimer);
 		};
-	}, []);
+	}, [apiClient, request]);
+
+	const retry = () => {
+		setFailed(false);
+		setRequest((count) => count + 1);
+	};
 
 	return (
 		<>
 			<PageHeader title={APP_PAGES.statistics.label} />
-			{loading || isLoading ? (
-				<LoadingSpinner text={loading ? loadingMessage : "Loading statistics…"} className="panel-gutter py-16" />
-			) : failed ? (
-				<p role="alert" className="panel-gutter py-10 text-center text-sm text-blocked">
-					Failed to load statistics
-				</p>
-			) : statistics ? (
+			{failed ? (
+				<div role="alert" className="panel-gutter py-10 text-center text-sm text-ink-2">
+					<p>Failed to load statistics</p>
+					<button
+						type="button"
+						onClick={retry}
+						className="mt-3 rounded-control border border-line px-3 py-1.5 text-ink hover:bg-hover focus-ring"
+					>
+						Retry
+					</button>
+				</div>
+			) : statistics && !isLoading ? (
 				<StatisticsReport statistics={statistics} statuses={statuses} priorities={priorities} dateFormat={dateFormat} />
 			) : (
-				<p className="panel-gutter py-10 text-center text-sm text-ink-2">No statistics available</p>
+				<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">
+					Loading statistics…
+				</p>
 			)}
 		</>
 	);
 }
 
 interface StatisticsReportProps {
-	statistics: StatisticsData;
+	statistics: BrowserStatistics;
 	statuses: string[];
 	priorities?: string[];
 	dateFormat?: string;
@@ -121,22 +103,31 @@ interface StatisticsReportProps {
  */
 function StatisticsReport({ statistics, statuses, priorities, dateFormat }: StatisticsReportProps) {
 	const { totalTasks, completedTasks, completionPercentage, recentActivity, projectHealth } = statistics;
-	const { staleTasks, blockedTasks } = projectHealth;
-	const rowContext = { statuses, priorities, dateFormat };
+	const { averageTaskAge, staleTasks, blockedTasks } = projectHealth;
+	const shownStale = staleTasks.slice(0, HEALTH_LIST_LENGTH);
+	const shownBlocked = blockedTasks.slice(0, HEALTH_LIST_LENGTH);
+	// IDs are drawn in the mono face, so one width in ch, that of the longest ID on the page, lines up the titles of every
+	// list, as TaskList lines up its groups.
+	const shownTasks = [...recentActivity.created, ...recentActivity.updated, ...shownStale, ...shownBlocked];
+	const idWidth = `${Math.max(0, ...shownTasks.map((task) => task.id.length))}ch`;
+	const rowContext = { idWidth, statuses, priorities, dateFormat };
 
 	// relative keeps the rows' screen-reader-only labels inside the report. Without it they are placed against the page
 	// and stretch it, which gives the window a second scroll bar.
 	return (
 		<div className="relative @container pb-8">
 			<div className="border-b border-line-soft panel-gutter py-5">
-				<div className="flex flex-wrap gap-x-10 gap-y-4">
-					<Figure value={totalTasks} label="Total tasks" />
-					<Figure value={completedTasks} label="Completed" />
-					<Figure value={totalTasks - completedTasks} label="Remaining" />
-					<Figure value={`${completionPercentage}%`} label="Completion" />
-					<Figure value={statistics.draftCount} label="Drafts" />
+				{/* As wide as the figures, so the completion bar reads as theirs. */}
+				<div className="w-fit">
+					<div className="flex flex-wrap gap-x-10 gap-y-4">
+						<Figure value={totalTasks} label="Total tasks" />
+						<Figure value={completedTasks} label="Completed" />
+						<Figure value={totalTasks - completedTasks} label="Remaining" />
+						<Figure value={`${completionPercentage}%`} label="Completion" />
+						<Figure value={statistics.draftCount} label="Drafts" />
+					</div>
+					<ShareBar percent={completionPercentage} className="mt-4" />
 				</div>
-				<ShareBar percent={completionPercentage} className="mt-4" />
 			</div>
 
 			<div className={SECTION_PAIR}>
@@ -158,7 +149,7 @@ function StatisticsReport({ statistics, statuses, priorities, dateFormat }: Stat
 				</Section>
 				<Section title="Recently updated">
 					{recentActivity.updated.length > 0 ? (
-						<TaskRows tasks={recentActivity.updated} date="updated" {...rowContext} />
+						<TaskRows tasks={recentActivity.updated} date="lastChange" {...rowContext} />
 					) : (
 						<EmptyLine text="None in the last 7 days" />
 					)}
@@ -169,21 +160,24 @@ function StatisticsReport({ statistics, statuses, priorities, dateFormat }: Stat
 				{/* getTaskStatistics keeps at most five stale and five blocked tasks, so these counts stop at five: never
 				    present them as totals. */}
 				<p className="panel-gutter font-mono text-xs text-ink-2">
-					{projectHealth.averageTaskAge}d average age ·{" "}
-					<span className={staleTasks.length > 0 ? "text-you" : undefined}>{staleTasks.length} stale</span> ·{" "}
+					{averageTaskAge}d average age · {staleTasks.length} stale ·{" "}
 					<span className={blockedTasks.length > 0 ? "text-blocked" : undefined}>{blockedTasks.length} blocked</span>
 				</p>
 				<div className={SECTION_PAIR}>
-					{staleTasks.length > 0 && (
-						<Section title="Stale tasks (>30 days)" level={3} titleColor="text-you">
-							<TaskRows tasks={staleTasks} limit={3} date="updated" {...rowContext} />
-						</Section>
-					)}
-					{blockedTasks.length > 0 && (
-						<Section title="Blocked tasks" level={3} titleColor="text-blocked">
-							<TaskRows tasks={blockedTasks} limit={3} date="created" {...rowContext} />
-						</Section>
-					)}
+					<HealthList
+						title="Stale tasks (>30 days)"
+						titleColor="text-ink-2"
+						tasks={shownStale}
+						more={staleTasks.length - shownStale.length}
+						{...rowContext}
+					/>
+					<HealthList
+						title="Blocked tasks"
+						titleColor="text-blocked"
+						tasks={shownBlocked}
+						more={blockedTasks.length - shownBlocked.length}
+						{...rowContext}
+					/>
 				</div>
 			</Section>
 		</div>
@@ -194,7 +188,7 @@ function StatisticsReport({ statistics, statuses, priorities, dateFormat }: Stat
 function Figure({ value, label }: { value: number | string; label: string }) {
 	return (
 		<div>
-			<p className="font-mono text-xl font-semibold leading-7 text-ink">{value}</p>
+			<p className="font-mono text-lg font-semibold text-ink">{value}</p>
 			<p className="text-[12.5px] text-ink-2">{label}</p>
 		</div>
 	);
@@ -209,21 +203,11 @@ function ShareBar({ percent, className }: { percent: number; className: string }
 	);
 }
 
-interface SectionProps {
-	title: string;
-	/** 2 for a part of the page, 3 for a list inside Project health. */
-	level?: 2 | 3;
-	/** The color of the title, where it is not the gray of a caption. */
-	titleColor?: "text-you" | "text-blocked";
-	children: ReactNode;
-}
-
 /** A part of the page: its title in the small caption style of the Overview, then its rows on the page gutters. */
-function Section({ title, level = 2, titleColor, children }: SectionProps) {
-	const Heading = level === 2 ? "h2" : "h3";
+function Section({ title, children }: { title: string; children: ReactNode }) {
 	return (
 		<section className="min-w-0 pt-6">
-			<Heading className={`section-caption panel-gutter pb-2 ${titleColor ?? ""}`}>{title}</Heading>
+			<h2 className="section-caption panel-gutter pb-2">{title}</h2>
 			{children}
 		</section>
 	);
@@ -259,15 +243,21 @@ function statusRows(statusCounts: Record<string, number>, statuses: string[]): S
 }
 
 /** The priority rows in the order of the statistics, highest first, then the tasks without a priority. */
-function priorityRows({ priorityCounts, noPriorityCount }: StatisticsData, priorities?: string[]): ShareRow[] {
+function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, priorities?: string[]): ShareRow[] {
+	// Hidden from screen readers, as the status mark is: the row prints the priority name beside it.
+	const bars = (priority?: string) => (
+		<span aria-hidden="true" className="inline-flex">
+			<PriorityBars priority={priority} priorities={priorities} />
+		</span>
+	);
 	return [
 		...Object.entries(priorityCounts).map(([priority, count]) => ({
 			key: `priority:${priority}`,
-			mark: <PriorityBars priority={priority} priorities={priorities} />,
+			mark: bars(priority),
 			label: formatPriorityLabel(priority, priorities),
 			count,
 		})),
-		{ key: "no-priority", mark: <PriorityBars priorities={priorities} />, label: "No priority", count: noPriorityCount },
+		{ key: "no-priority", mark: bars(), label: "No priority", count: noPriorityCount },
 	];
 }
 
@@ -299,40 +289,54 @@ function ShareList({ rows, total }: { rows: ShareRow[]; total: number }) {
 	);
 }
 
-interface TaskRowsProps {
+interface HealthListProps extends Omit<TaskRowsProps, "date"> {
+	title: string;
+	titleColor: "text-ink-2" | "text-blocked";
+}
+
+/**
+ * The stale or the blocked tasks under Project health, each with when it last changed. Its title is a plain label under
+ * the section's caption, as the fields of a Properties box are, so it reads as part of Project health rather than as a
+ * section of its own. It keeps its column while it has no task, so stale stays at the left and blocked at the right.
+ */
+function HealthList({ title, titleColor, ...taskRows }: HealthListProps) {
+	return (
+		<div className="min-w-0">
+			{taskRows.tasks.length > 0 && (
+				<section className="pt-4">
+					<h3 className={`panel-gutter pb-2 text-[12.5px] font-medium ${titleColor}`}>{title}</h3>
+					<TaskRows {...taskRows} date="lastChange" />
+				</section>
+			)}
+		</div>
+	);
+}
+
+interface TaskRowsProps extends Omit<TaskRowProps, "task"> {
 	tasks: Task[];
-	/** The date each row shows: when its task was created, or when it last changed. */
-	date: "created" | "updated";
-	/** Shows only the first tasks, then how many more there are. */
-	limit?: number;
-	statuses: string[];
-	priorities?: string[];
-	dateFormat?: string;
+	/** How many more tasks there are after these, written under them as "+N more". */
+	more?: number;
 }
 
 /** Tasks as rows in the look of the Tasks list. */
-function TaskRows({ tasks, date, limit, ...rowContext }: TaskRowsProps) {
-	const shown = limit === undefined ? tasks : tasks.slice(0, limit);
-	// IDs are drawn in the mono face, so a width in ch of the longest ID lines up the titles, as on the Tasks list.
-	const idWidth = `${Math.max(...shown.map((task) => task.id.length))}ch`;
+function TaskRows({ tasks, more = 0, ...rowProps }: TaskRowsProps) {
 	return (
 		<>
 			<ul role="list">
-				{shown.map((task) => (
-					<TaskRow key={task.id} task={task} date={date} idWidth={idWidth} {...rowContext} />
+				{tasks.map((task) => (
+					<TaskRow key={task.id} task={task} {...rowProps} />
 				))}
 			</ul>
-			{tasks.length > shown.length && (
-				<p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">+{tasks.length - shown.length} more</p>
-			)}
+			{more > 0 && <p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">+{more} more</p>}
 		</>
 	);
 }
 
 interface TaskRowProps {
 	task: Task;
-	date: "created" | "updated";
-	/** The width of the ID column: the longest ID of the list, in ch. */
+	/** The date at the right: when the task was created, or, as on the Tasks list, when it last changed. */
+	date: "created" | "lastChange";
+	/** The width of the ID column, the same for every list of the page so their titles line up. */
 	idWidth: string;
 	statuses: string[];
 	priorities?: string[];
@@ -372,12 +376,14 @@ function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: Task
 					<OpenQuestionsMark task={task} />
 				</span>
 				<span className="whitespace-nowrap text-xs text-ink-3">
-					<span className="sr-only">{date === "created" ? "Created " : "Updated "}</span>
-					<StoredDate
-						value={date === "created" ? task.createdDate : task.updatedDate || task.createdDate}
-						dateFormat={dateFormat}
-						compact
-					/>
+					{date === "created" ? (
+						<>
+							<span className="sr-only">Created </span>
+							<StoredDate value={task.createdDate} dateFormat={dateFormat} compact />
+						</>
+					) : (
+						<TaskLastChange task={task} dateFormat={dateFormat} />
+					)}
 				</span>
 			</div>
 		</li>
