@@ -613,6 +613,21 @@ const hasTaskPanelUrl = (pathname: string, id: string) =>
 const sidebarTasksLink = (container: HTMLElement) =>
 	Array.from(container.querySelectorAll("nav a")).find((element) => /^Tasks\d*$/.test(element.textContent?.trim() ?? ""));
 
+// The sidebar's button that opens search, and the search dialog, which is rendered into the body, outside the app's root.
+const sidebarSearchButton = (container: HTMLElement) =>
+	Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Search or jump to"));
+const searchDialog = () => document.querySelector<HTMLElement>("[role='dialog']");
+const searchField = () => searchDialog()?.querySelector<HTMLInputElement>("input[role='combobox']");
+
+/** Opens search from the focused sidebar button, types `text`, waits for the search and returns the result links. */
+const searchFromSidebar = async (container: HTMLElement, text: string) => {
+	const button = sidebarSearchButton(container) as HTMLButtonElement;
+	button.focus();
+	await click(button);
+	await setInputValue(searchField() as HTMLInputElement, text, [expectFetch("dialog search", "/api/search")]);
+	return Array.from(searchDialog()?.querySelectorAll<HTMLAnchorElement>("a[role='option']") ?? []);
+};
+
 const assertState = (predicate: () => boolean, message: string) => {
 	expect(predicate(), message).toBe(true);
 };
@@ -1260,48 +1275,39 @@ describe("task detail routes", () => {
 		expect(Array.from(typeSelect.options).map((option) => option.value)).toContain("Customer Request");
 	});
 
-	it("keeps a filtered board query when a sidebar search result opens and closes", async () => {
+	it("keeps a filtered board query when a search result opens and closes", async () => {
 		const container = await renderApp("/board?type=bug&lane=none");
 		assertState(
 			() =>
 				new URLSearchParams(window.location.search).get("type") === "Bug" &&
 				(container.textContent?.includes(tasks[0]?.title ?? "") ?? false),
-			"filtered board before sidebar search",
+			"filtered board before search",
 		);
 		const filteredSearch = window.location.search;
-		const searchInput = container.querySelector("input[placeholder='Search (⌘K)...']") as HTMLInputElement | null;
-		expect(searchInput).toBeTruthy();
-		await setInputValue(searchInput as HTMLInputElement, "Fix labels", [
-			expectFetch("sidebar search", "/api/search"),
-		]);
-
-		assertState(
-			() =>
-				Array.from(container.querySelectorAll("a")).some(
-					(link) => link.textContent?.includes(tasks[0]?.title ?? "") ?? false,
-				),
-			"sidebar task search result",
-		);
-		const resultLink = Array.from(container.querySelectorAll("a")).find(
+		const resultLink = (await searchFromSidebar(container, "Fix labels")).find(
 			(link) => link.textContent?.includes(tasks[0]?.title ?? "") ?? false,
 		);
 		expect(resultLink?.getAttribute("href")).toContain(filteredSearch);
-		await click(resultLink as HTMLAnchorElement, [expectFetch("opened sidebar task", "/api/task/BACK-101")]);
+		await click(resultLink as HTMLAnchorElement, [expectFetch("opened search result", "/api/task/BACK-101")]);
 
 		assertState(
 			() =>
 				hasTaskPanelUrl("/board", "BACK-101") &&
 				Boolean(taskPageOf(container)),
-			"sidebar filtered task route",
+			"search result over the filtered board",
 		);
+		expect(searchDialog()).toBeNull();
 		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
 
 		await clickWithHistory(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
 		assertState(
 			() => window.location.pathname === "/board" && taskPageOf(container) === null,
-			"sidebar return to filtered board",
+			"return to filtered board after search",
 		);
 		expect(window.location.search).toBe(filteredSearch);
+		// Search closed as the task opened, giving focus back to the button that opened it, so the task gives focus back to
+		// that button when it closes.
+		expect(document.activeElement).toBe(sidebarSearchButton(container) as HTMLButtonElement);
 	});
 
 	// The Tasks page beneath tidies the spelling of its filters, but not while a task is open over it: that would replace
@@ -1385,25 +1391,26 @@ describe("task detail routes", () => {
 		const ownerDocument = container.ownerDocument;
 
 		// The expanded sidebar must not claim focus on mount.
-		const initialSearch = container.querySelector("input[placeholder='Search (⌘K)...']");
-		expect(ownerDocument.activeElement).not.toBe(initialSearch);
+		expect(ownerDocument.activeElement).not.toBe(sidebarSearchButton(container));
 
+		// The collapsed sidebar's search icon opens search, and Escape gives focus back to the icon.
 		const collapseButton = container.querySelector("button[aria-label='Collapse sidebar']");
 		expect(collapseButton).toBeTruthy();
 		await click(collapseButton as HTMLButtonElement);
-		const collapsedSearch = container.querySelector("button[title='Search (⌘K)']");
+		const collapsedSearch = container.querySelector<HTMLButtonElement>("button[title='Search (⌘K)']");
 		expect(collapsedSearch).toBeTruthy();
+		collapsedSearch?.focus();
 		await click(collapsedSearch as HTMLButtonElement);
-		const expandedSearch = container.querySelector("input[placeholder='Search (⌘K)...']");
-		expect(expandedSearch).toBeTruthy();
-		expect(ownerDocument.activeElement).toBe(expandedSearch);
+		expect(ownerDocument.activeElement).toBe(searchField() as HTMLInputElement);
+		await press(searchField() as HTMLInputElement, "Escape");
+		expect(searchDialog()).toBeNull();
+		expect(ownerDocument.activeElement).toBe(collapsedSearch);
 
-		await click(container.querySelector("button[aria-label='Collapse sidebar']") as HTMLButtonElement);
-		expect(container.querySelector("button[aria-label='Expand sidebar']")).toBeTruthy();
+		// Ctrl+K opens it too, and the sidebar stays collapsed.
 		await press(ownerDocument.body, "k", { ctrlKey: true });
-		const shortcutSearch = container.querySelector("input[placeholder='Search (⌘K)...']");
-		expect(shortcutSearch).toBeTruthy();
-		expect(ownerDocument.activeElement).toBe(shortcutSearch);
+		expect(ownerDocument.activeElement).toBe(searchField() as HTMLInputElement);
+		expect(container.querySelector("button[aria-label='Expand sidebar']")).toBeTruthy();
+		await press(searchField() as HTMLInputElement, "Escape");
 
 		const title = Array.from(container.querySelectorAll("a")).find(
 			(element) => element.textContent === tasks[0]?.title,
@@ -1424,9 +1431,13 @@ describe("task detail routes", () => {
 		// The list stays mounted beneath the page, out of reach until the page closes.
 		expect(title?.closest("[inert]")).toBeTruthy();
 
-		// The task is a page of the app, not a dialog, so the search shortcut still reaches the sidebar.
+		// The task is a page of the app, not a dialog, so the search shortcut still opens search over it. Escape closes
+		// search, not the task, and gives focus back to the task.
 		await press(taskPage as HTMLElement, "k", { ctrlKey: true });
-		expect(ownerDocument.activeElement).toBe(shortcutSearch);
+		expect(ownerDocument.activeElement).toBe(searchField() as HTMLInputElement);
+		await press(searchField() as HTMLInputElement, "Escape");
+		expect(taskPageOf(container)).toBe(taskPage);
+		expect(ownerDocument.activeElement).toBe(taskPage);
 
 		await travel("back");
 		assertState(
@@ -1739,10 +1750,8 @@ describe("task detail routes", () => {
 		await click(archiveItem as HTMLButtonElement);
 		archive.finish();
 
-		const search = container.querySelector("input[aria-label='Search project']") as HTMLInputElement;
-		await setInputValue(search, "Padded", [expectFetch("sidebar search", "/api/search")]);
-		const result = Array.from(container.querySelectorAll("a")).find(
-			(link) => link.textContent?.includes("Padded subtask") && !link.closest("[inert]"),
+		const result = (await searchFromSidebar(container, "Padded")).find((link) =>
+			link.textContent?.includes("Padded subtask"),
 		);
 		await click(result as HTMLAnchorElement, [expectFetch("second task", "/api/task/BACK-001.02")]);
 		const edit = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find(
@@ -1804,11 +1813,8 @@ describe("task detail routes", () => {
 	it("keeps the page on screen while a task linked from it loads", async () => {
 		const container = await renderApp("/tasks/BACK-101/fix-labels-caf-docs");
 		assertState(() => taskPageOf(container)?.getAttribute("aria-busy") === "false", "first task read");
-		const searchInput = container.querySelector("input[placeholder='Search (⌘K)...']") as HTMLInputElement | null;
-		await setInputValue(searchInput as HTMLInputElement, "Padded", [expectFetch("sidebar search", "/api/search")]);
-		// The sidebar's search result, not the row of the list beneath the page, which is out of reach while it is open.
-		const resultLink = Array.from(container.querySelectorAll("a")).find(
-			(link) => link.textContent?.includes(tasks[1]?.title ?? "") && !link.closest("[inert]"),
+		const resultLink = (await searchFromSidebar(container, "Padded")).find((link) =>
+			link.textContent?.includes(tasks[1]?.title ?? ""),
 		);
 		expect(resultLink).toBeTruthy();
 
