@@ -200,6 +200,8 @@ async function open(
 			return options.otherLoad === "pending" ? otherLoad.promise : json(200, page.otherRecord());
 		}
 		if (url.pathname === `${page.otherRecordPath}/archive`) return json(200, { success: true });
+		// A decision page reads the configured statuses for its Status control, as from the real server.
+		if (url.pathname === "/api/decision-statuses") return json(200, ["proposed", "accepted", "rejected", "superseded"]);
 		if (url.pathname === `${page.recordPath}/open-in-editor`) {
 			const answer = options.editor ?? { status: 200, body: { success: true } };
 			return json(answer.status, answer.body);
