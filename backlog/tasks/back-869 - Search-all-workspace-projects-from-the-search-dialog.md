@@ -1,11 +1,11 @@
 ---
 id: BACK-869
 title: Search all workspace projects from the search dialog
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:16Z'
-updated_date: '2026-12-02T02:16:54Z'
+updated_date: '2026-12-02T02:17:25Z'
 labels:
   - web
 dependencies:
@@ -44,22 +44,22 @@ With several projects in one workspace, the search of the browser still covers o
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With a workspace, the dialog searches every project and the documents and decisions owned by the workspace, and groups the results by project with the open project first
-- [ ] #2 For the same text the dialog lists the matches that `backlog workspace search` prints, because both call one core function
-- [ ] #3 A result from another project opens in that project: a task as its task page, a document or decision as its page
-- [ ] #4 The field in the workspace view opens the same dialog, and project names match too, so a project can still be found and opened from it
-- [ ] #5 Without a workspace the dialog searches the one project as before
-- [ ] #6 A project that cannot be read is named in the dialog and does not hide the results of the others
-- [ ] #7 One query sends one request to the server, not one per project
-- [ ] #8 The dialog reads correctly in light and dark, and at 390 px
-- [ ] #9 Tests cover results from two projects and the workspace records, opening a result of another project, and a project that cannot be read
+- [x] #1 With a workspace, the dialog searches every project and the documents and decisions owned by the workspace, and groups the results by project with the open project first
+- [x] #2 For the same text the dialog lists the matches that `backlog workspace search` prints, because both call one core function
+- [x] #3 A result from another project opens in that project: a task as its task page, a document or decision as its page
+- [x] #4 The field in the workspace view opens the same dialog, and project names match too, so a project can still be found and opened from it
+- [x] #5 Without a workspace the dialog searches the one project as before
+- [x] #6 A project that cannot be read is named in the dialog and does not hide the results of the others
+- [x] #7 One query sends one request to the server, not one per project
+- [x] #8 The dialog reads correctly in light and dark, and at 390 px
+- [x] #9 Tests cover results from two projects and the workspace records, opening a result of another project, and a project that cannot be read
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -128,3 +128,15 @@ Review round (2026-12-02), on the rebased branch (345156e5, with BACK-860's dupl
 - Focused tests: 798 pass in 84 files (all web-*.test.tsx and server-*.test.ts, workspace-search, readiness-surface-agreement, search-service, search-command-query). check:types and check . pass. Codehygiene finds nothing on the changed lines.
 - Built browser, scratch workspace with a long document path, a duplicate-ID project, a missing project and a project added to the workspace file after start: light, dark and 390 px, no sideways scroll; the sidebar's row of the missing project at 13 px (14 px in the drawer), as the other rows.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The browser's search dialog now searches the whole workspace. With a workspace file, one request to the new `GET /api/workspace/search` runs `searchWorkspace`, the core function behind `backlog workspace search`, over every project and the workspace's own documents and decisions. Each readable project also returns its statuses, and the task filters apply per project; the CLI output is unchanged. The route reads its request with the parser it now shares with `/api/search`.
+
+The dialog lists the other projects whose names match first (Enter opens the first one at once), then the results grouped by project with the open project first, then "Not searched" with each project's reason cut to one line that opens whole. Results of the open project open in the app; the others are links to their pages in their project or under /workspace. The sidebar's search button replaces Find project in the workspace view; without a workspace the dialog searches the one project as before.
+
+Verification: 15 dialog cases and the workspace server cases (the route equals `searchWorkspace`, filters apply per project, both routes refuse a bad request alike); `backlog workspace search` byte-identical in 18 variants; `/api/search` identical for 24 requests across the parser move; 798 focused tests pass; the built browser checked in light, dark and at 390 px.
+
+Known, not changed here: in a workspace the open project's results come from its working copy, as `backlog workspace search` reads it, so tasks from other branches are missing and a project with duplicate task IDs cannot be searched from its own page; this is left to the owner as a decision. The browser reads its list of projects once at start: a project added to the workspace file later is named under "Not searched" with a restart hint, and a removed one stays in the sidebar until a restart.
+<!-- SECTION:FINAL_SUMMARY:END -->
