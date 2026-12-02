@@ -48,8 +48,11 @@ const config: BacklogConfig = {
 	defaultEditor: "vim",
 };
 
-/** Answers the page's requests with `config` and returns the body of every save it receives. */
-function serveConfig(): Record<string, unknown>[] {
+/**
+ * Answers the page's requests with `config` and returns the body of every save it receives. With `refuseSaves` set,
+ * the server answers every save with an error.
+ */
+function serveConfig({ refuseSaves = false } = {}): Record<string, unknown>[] {
 	const writes: Record<string, unknown>[] = [];
 	globalThis.fetch = (async (input, init) => {
 		const path = String(input);
@@ -57,6 +60,7 @@ function serveConfig(): Record<string, unknown>[] {
 		if (init?.method === "PUT") {
 			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
 			writes.push(body);
+			if (refuseSaves) return Response.json({ error: "Refused" }, { status: 500 });
 			return Response.json({ ...config, ...body });
 		}
 		return Response.json(config);
@@ -85,6 +89,18 @@ function button(name: string) {
 	return result;
 }
 
+function field<Field extends HTMLElement = HTMLInputElement>(selector: string) {
+	const result = document.querySelector<Field>(selector);
+	if (!result) throw new Error(`Missing field: ${selector}`);
+	return result;
+}
+
+/** Chooses an option as a person does: React hears a change event. */
+function chooseOption(select: HTMLSelectElement, value: string) {
+	select.value = value;
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 it("offers no editor command field and saves an empty checklist after its last item is removed", async () => {
 	const writes = serveConfig();
 	const container = await renderSettings();
@@ -101,14 +117,53 @@ it("offers no editor command field and saves an empty checklist after its last i
 
 it("keeps Save disabled while the only change is an empty Definition of Done item", async () => {
 	serveConfig();
-	const container = await renderSettings();
+	await renderSettings();
 	await act(async () => button("Add item").click());
+	const added = field('input[aria-label="Definition of Done item 2"]');
+	expect(document.activeElement).toBe(added);
 	// Save leaves out empty items, so saving now would rewrite the config with the values it already holds.
 	expect(button("Save").disabled).toBe(true);
-	const added = container.querySelectorAll<HTMLInputElement>('input[placeholder="Checklist item"]')[1];
-	if (!added) throw new Error("Missing the added Definition of Done item");
 	await act(async () => setNativeInputValue(added, "New item"));
 	expect(button("Save").disabled).toBe(false);
+});
+
+it("offers None for a default status that is not set, and choosing it again leaves nothing to save", async () => {
+	serveConfig();
+	await renderSettings();
+	// The fixture stores no default status.
+	const defaultStatus = field<HTMLSelectElement>('select[aria-label="Default status"]');
+	expect(defaultStatus.value).toBe("");
+	expect(defaultStatus.selectedOptions[0]?.textContent).toBe("None");
+	await act(async () => chooseOption(defaultStatus, "To Do"));
+	expect(button("Save").disabled).toBe(false);
+	await act(async () => chooseOption(defaultStatus, ""));
+	expect(button("Save").disabled).toBe(true);
+});
+
+it("returns to the stored settings on Cancel, after a save the server refused", async () => {
+	serveConfig({ refuseSaves: true });
+	await renderSettings();
+	// The fixture leaves auto commit unset.
+	const autoCommit = field("#autoCommit");
+	await act(async () => autoCommit.click());
+	await act(async () => button("Save").click());
+	expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+	await act(async () => button("Cancel").click());
+	expect(autoCommit.checked).toBe(false);
+	expect(document.querySelectorAll('[role="alert"]')).toHaveLength(0);
+	expect(button("Save").disabled).toBe(true);
+});
+
+it("moves focus to the first field Save finds invalid, and sends nothing", async () => {
+	const writes = serveConfig();
+	await renderSettings();
+	const projectName = field("#projectName");
+	await act(async () => setNativeInputValue(projectName, " "));
+	await act(async () => setNativeInputValue(field("#defaultPort"), "70000"));
+	await act(async () => button("Save").click());
+	// Save sits in the header, so the message under the field can be out of view.
+	expect(document.activeElement).toBe(projectName);
+	expect(writes).toHaveLength(0);
 });
 
 it("shows a published site's settings as text, without controls that cannot save", async () => {

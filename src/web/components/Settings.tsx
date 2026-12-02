@@ -33,14 +33,32 @@ function configToSave(config: BacklogConfig): BacklogConfig {
 	return { ...config, definitionOfDone };
 }
 
-/** A stored value the choices do not list, such as a custom date format, is offered as it is, as a task's status is. */
+/**
+ * The choices of a select that shows a stored setting. A stored value the choices do not list, such as a custom date
+ * format, is offered as it is, as a task's status is, and a setting with nothing stored is offered as None.
+ */
 function choicesIncluding(value: string | undefined, values: string[]) {
-	const listed = !value || values.includes(value) ? values : [value, ...values];
-	return listed.map((item) => ({ value: item, label: item }));
+	const stored = value ?? "";
+	const listed = values.includes(stored) ? values : [stored, ...values];
+	return listed.map((item) => ({ value: item, label: item || "None" }));
 }
 
+/** The project's task prefix; a config without one uses the default, task. */
 function taskPrefixOf(config: BacklogConfig): string {
-	return (config.prefixes?.task || "task").toUpperCase();
+	return config.prefixes?.task || "task";
+}
+
+/**
+ * The messages Save shows under the fields it refuses, keyed by field ID. They follow the order of the page, so the
+ * first key names the first invalid field.
+ */
+function validationErrorsOf(config: BacklogConfig): Record<string, string> {
+	const errors: Record<string, string> = {};
+	if (!config.projectName.trim()) errors.projectName = "Project name is required";
+	if (config.defaultPort && (config.defaultPort < 1 || config.defaultPort > 65535)) {
+		errors.defaultPort = "Port must be between 1 and 65535";
+	}
+	return errors;
 }
 
 const Settings = () => {
@@ -49,25 +67,27 @@ const Settings = () => {
 	const [originalConfig, setOriginalConfig] = useState<BacklogConfig | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [saveError, setSaveError] = useState<string | null>(null);
 	const [showSuccess, setShowSuccess] = useState(false);
 	const [statuses, setStatuses] = useState<string[]>([]);
 	const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+	// The Definition of Done item that Add item appended: its field takes keyboard focus as it appears.
+	const [addedItemIndex, setAddedItemIndex] = useState<number | null>(null);
 
 	useEffect(() => {
 		loadConfig();
 		loadStatuses();
 	}, [apiClient]);
 
+	// A config that cannot be read stays null, and the page says it could not load.
 	const loadConfig = async () => {
 		try {
 			setLoading(true);
 			const data = await apiClient.fetchConfig();
 			setConfig(data);
 			setOriginalConfig(data);
-			setError(null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to load configuration");
+			console.error("Failed to load configuration:", err);
 		} finally {
 			setLoading(false);
 		}
@@ -100,27 +120,16 @@ const Settings = () => {
 		}
 	};
 
-	const validateConfig = (): boolean => {
-		const errors: Record<string, string> = {};
-
-		if (!config) return false;
-
-		// Validate project name
-		if (!config.projectName.trim()) {
-			errors.projectName = "Project name is required";
-		}
-
-		// Validate port number
-		if (config.defaultPort && (config.defaultPort < 1 || config.defaultPort > 65535)) {
-			errors.defaultPort = "Port must be between 1 and 65535";
-		}
-
-		setValidationErrors(errors);
-		return Object.keys(errors).length === 0;
-	};
-
 	const handleSave = async () => {
-		if (!config || !validateConfig()) return;
+		if (!config) return;
+		const errors = validationErrorsOf(config);
+		setValidationErrors(errors);
+		const firstInvalidField = Object.keys(errors)[0];
+		if (firstInvalidField) {
+			// Save sits in the header, so the message under the field can be out of view; focus scrolls the field into it.
+			document.getElementById(firstInvalidField)?.focus();
+			return;
+		}
 
 		try {
 			setSaving(true);
@@ -130,22 +139,50 @@ const Settings = () => {
 			setOriginalConfig(savedConfig);
 			setShowSuccess(true);
 			setTimeout(() => setShowSuccess(false), 3000);
-			setError(null);
+			setSaveError(null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to save configuration");
+			setSaveError(err instanceof Error ? err.message : "Failed to save configuration");
 		} finally {
 			setSaving(false);
 		}
 	};
 
+	// Back to what is stored: the changes, their validation messages and the message of a failed save all go.
 	const handleCancel = () => {
 		setConfig(originalConfig);
 		setValidationErrors({});
+		setSaveError(null);
 	};
+
+	// Compared as Save sends them, so an empty item or a change of spaces alone sends nothing.
+	const hasUnsavedChanges =
+		config !== null &&
+		originalConfig !== null &&
+		JSON.stringify(configToSave(config)) !== JSON.stringify(configToSave(originalConfig));
+
+	// A writable browser shows Cancel and Save from the first paint, disabled until there is a change to save, so the
+	// header keeps its height when the settings arrive. A failed save says why beside them, where Save was clicked.
+	const toolbar = canWrite ? (
+		<div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+			{saveError && (
+				<p role="alert" className="text-[13px] text-blocked">
+					{saveError}
+				</p>
+			)}
+			<div className="flex gap-1.5">
+				<button type="button" onClick={handleCancel} disabled={!hasUnsavedChanges || saving} className={SECONDARY_BUTTON}>
+					Cancel
+				</button>
+				<button type="button" onClick={handleSave} disabled={!hasUnsavedChanges || saving} className={PRIMARY_BUTTON}>
+					{saving ? "Saving…" : "Save"}
+				</button>
+			</div>
+		</div>
+	) : undefined;
 
 	if (loading) {
 		return (
-			<SettingsPage>
+			<SettingsPage toolbar={toolbar}>
 				<p role="status" className="text-sm text-ink-2">
 					Loading settings…
 				</p>
@@ -155,7 +192,7 @@ const Settings = () => {
 
 	if (!config) {
 		return (
-			<SettingsPage>
+			<SettingsPage toolbar={toolbar}>
 				<p role="alert" className="text-sm text-blocked">
 					Failed to load configuration
 				</p>
@@ -171,25 +208,11 @@ const Settings = () => {
 		);
 	}
 
-	// Compared as Save sends them, so an empty item or a change of spaces alone sends nothing.
-	const hasUnsavedChanges =
-		originalConfig !== null && JSON.stringify(configToSave(config)) !== JSON.stringify(configToSave(originalConfig));
 	const definitionOfDone = config.definitionOfDone ?? [];
-
-	const toolbar = (
-		<div className="flex justify-end gap-1.5">
-			<button type="button" onClick={handleCancel} disabled={!hasUnsavedChanges || saving} className={SECONDARY_BUTTON}>
-				Cancel
-			</button>
-			<button type="button" onClick={handleSave} disabled={!hasUnsavedChanges || saving} className={PRIMARY_BUTTON}>
-				{saving ? "Saving…" : "Save"}
-			</button>
-		</div>
-	);
 
 	return (
 		<>
-			<SettingsPage toolbar={toolbar} error={error}>
+			<SettingsPage toolbar={toolbar}>
 				<SettingsSection title="Project">
 					<SettingRows>
 						<SettingRow label="Project name" labelFor="projectName">
@@ -236,7 +259,8 @@ const Settings = () => {
 								label="Default status"
 								value={config.defaultStatus ?? ""}
 								choices={choicesIncluding(config.defaultStatus, statuses)}
-								onChange={(value) => handleInputChange("defaultStatus", value)}
+								// None is the empty choice: back to nothing stored, so choosing it again leaves nothing to save.
+								onChange={(value) => handleInputChange("defaultStatus", value || undefined)}
 							>
 								<DefaultStatus status={config.defaultStatus} statuses={statuses} />
 							</PropertySelect>
@@ -257,6 +281,8 @@ const Settings = () => {
 											next[index] = e.target.value;
 											handleInputChange("definitionOfDone", next);
 										}}
+										aria-label={`Definition of Done item ${index + 1}`}
+										autoFocus={index === addedItemIndex}
 										placeholder="Checklist item"
 										className={ITEM_FIELD}
 									/>
@@ -268,6 +294,7 @@ const Settings = () => {
 												definitionOfDone.filter((_, idx) => idx !== index),
 											)
 										}
+										aria-label={`Remove Definition of Done item ${index + 1}`}
 										className="inline-flex compact-control shrink-0 items-center px-2 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-blocked focus-ring"
 									>
 										Remove
@@ -278,7 +305,10 @@ const Settings = () => {
 					)}
 					<button
 						type="button"
-						onClick={() => handleInputChange("definitionOfDone", [...definitionOfDone, ""])}
+						onClick={() => {
+							setAddedItemIndex(definitionOfDone.length);
+							handleInputChange("definitionOfDone", [...definitionOfDone, ""]);
+						}}
 						className={`${SECONDARY_BUTTON} self-start`}
 					>
 						<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
@@ -311,7 +341,7 @@ const Settings = () => {
 						<CheckboxSetting
 							id="hideEmptyColumns"
 							label="Hide empty columns"
-							checked={config.hideEmptyColumns ?? false}
+							checked={config.hideEmptyColumns}
 							onChange={(checked) => handleInputChange("hideEmptyColumns", checked)}
 						/>
 					</SettingRows>
@@ -341,7 +371,7 @@ const Settings = () => {
 						<SettingRow label="Task prefix">
 							<TaskPrefix prefix={taskPrefixOf(config)} />
 							<p className="basis-full text-xs text-balance text-ink-3">
-								Set during initialization. Cannot be changed to avoid breaking existing task IDs.
+								Changing it in config.yml breaks existing task IDs.
 							</p>
 						</SettingRow>
 					</SettingRows>
@@ -355,7 +385,13 @@ const Settings = () => {
 	);
 };
 
-/** The settings a published site carries, as text: the site is read-only, so it offers no field or button. */
+/**
+ * The settings a published site carries, as text: the site is read-only, so it offers no field or button.
+ *
+ * A new setting takes more than a row of the form above: the server saves only the fields listed in handleUpdateConfig
+ * (src/server/project.ts), and a published site carries only the fields publishedConfig copies
+ * (src/server/browser-export.ts), which this list then shows.
+ */
 function PublishedSettings({ config, statuses }: { config: BacklogConfig; statuses: string[] }) {
 	const definitionOfDone = config.definitionOfDone ?? [];
 	return (
@@ -384,6 +420,8 @@ function PublishedSettings({ config, statuses }: { config: BacklogConfig; status
 					<ul className="flex flex-col gap-1.5 text-sm text-ink">
 						{definitionOfDone.map((item, index) => (
 							<li key={`definition-of-done-${index}`} className="wrap-anywhere">
+								{/* Numbered as a task's checklist is, so long items do not run together. */}
+								<span className="mr-1.5 font-mono text-xs font-medium text-ink-3">#{index + 1}</span>
 								{item}
 							</li>
 						))}
@@ -420,10 +458,8 @@ function PublishedSettings({ config, statuses }: { config: BacklogConfig; status
 }
 
 interface SettingsPageProps {
-	/** Cancel and Save; only the form has them. */
+	/** Cancel and Save, with the message of a failed save; a read-only site has none. */
 	toolbar?: ReactNode;
-	/** Why the last save failed. */
-	error?: string | null;
 	/** The sections of the page, or the line that says it is loading or could not load. */
 	children: ReactNode;
 }
@@ -433,18 +469,13 @@ interface SettingsPageProps {
  * From md up the header stays in place and only the column scrolls, as on the Tasks page, so Cancel and Save stay in
  * reach. The column frames every field of the form, as the dialog that creates a task does (data-framed-fields).
  */
-function SettingsPage({ toolbar, error, children }: SettingsPageProps) {
+function SettingsPage({ toolbar, children }: SettingsPageProps) {
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
 			<PageHeader title={APP_PAGES.settings.label}>{toolbar}</PageHeader>
 			<div className="panel-gutter pt-5 pb-10 md:min-h-0 md:flex-1 md:overflow-y-auto">
-				<div data-framed-fields className="max-w-xl">
-					{error && (
-						<p role="alert" className="mb-5 rounded-control border border-blocked bg-blocked-bg px-3 py-2 text-sm text-blocked">
-							{error}
-						</p>
-					)}
-					<div className="flex flex-col divide-y divide-line-soft">{children}</div>
+				<div data-framed-fields className="flex max-w-xl flex-col divide-y divide-line-soft">
+					{children}
 				</div>
 			</div>
 		</div>
@@ -466,7 +497,7 @@ function SettingsSection({ title, children }: { title: string; children: ReactNo
 
 /** The settings of a group: a column of labels and a column of controls or values, as the Properties of a task. */
 function SettingRows({ children }: { children: ReactNode }) {
-	return <dl className="grid grid-cols-[9.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2">{children}</dl>;
+	return <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2">{children}</dl>;
 }
 
 /**
@@ -485,19 +516,19 @@ function SettingRow({ label, labelFor, children }: { label: string; labelFor?: s
 	);
 }
 
-/** A setting that is on or off: the shared checkbox, which its label toggles too. */
+/** A setting that is on or off: the shared checkbox, which its label toggles too. A setting not stored draws unchecked. */
 function CheckboxSetting({
 	id,
 	label,
 	checked,
 	onChange,
-}: { id: string; label: string; checked?: boolean; onChange: (checked: boolean) => void }) {
+}: { id: string; label: string; checked: boolean | undefined; onChange: (checked: boolean) => void }) {
 	return (
 		<SettingRow label={label} labelFor={id}>
 			<input
 				id={id}
 				type="checkbox"
-				checked={checked}
+				checked={checked ?? false}
 				onChange={(e) => onChange(e.target.checked)}
 				className="checkbox focus-ring"
 			/>
@@ -533,15 +564,18 @@ function DefaultStatus({ status, statuses }: { status?: string; statuses: string
 	return (
 		<>
 			<StatusMark status={status} statuses={statuses} decorative />
-			<span className="truncate">{status}</span>
+			<span className="truncate font-medium">{status}</span>
 		</>
 	);
 }
 
-/** A setting's value as text. An empty one reads None, as in the Properties of a task. */
+/**
+ * A setting's value as text, drawn as the Properties of a task draw a value: text in medium weight, a code-like value in
+ * mono, and an empty value as None.
+ */
 function SettingValue({ value, mono = false }: { value?: string | number; mono?: boolean }) {
 	if (value === undefined || value === "") return <span className="font-mono text-xs text-ink-3">None</span>;
-	return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs" : ""}`}>{value}</span>;
+	return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs text-ink-2" : "font-medium"}`}>{value}</span>;
 }
 
 export default Settings;
