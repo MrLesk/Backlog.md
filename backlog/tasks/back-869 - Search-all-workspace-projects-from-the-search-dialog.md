@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:16Z'
-updated_date: '2026-12-02T06:45:29Z'
+updated_date: '2026-12-02T06:46:06Z'
 labels:
   - web
 dependencies:
@@ -30,15 +30,14 @@ Decided on 2026-12-02: a workspace is searched by running each project's own sea
 <!-- AC:BEGIN -->
 - [ ] #1 With a workspace, the dialog searches every project the browser serves, each through that project's own search, in parallel, and groups the results by project with the open project first
 - [ ] #2 Each project's results are the ones a search on that project's own pages returns, including tasks the browser reads from other branches
-- [ ] #3 The documents and decisions owned by the workspace are searched too and listed as one more group
-- [ ] #4 A result from another project opens in that project: a task as its task page, a document or decision as its page
-- [ ] #5 The search button in the workspace view opens the same dialog, and project names match too, so a project can still be found and opened from it
-- [ ] #6 Without a workspace the dialog searches the one project as before
-- [ ] #7 A project whose search fails is named with the reason and does not hide the results of the others
-- [ ] #8 Each query sends one request per project, all at once, and answers for older text are dropped
-- [ ] #9 The workspace CLI instructions tell agents to search every project with one `backlog --workspace-project <key> search` per project, run in parallel
-- [ ] #10 The dialog reads correctly in light and dark, and at 390 px
-- [ ] #11 Tests cover results from two projects and the workspace records, opening a result of another project, a project whose search fails, and one request per project
+- [ ] #3 A result from another project opens in that project: a task as its task page, a document or decision as its page
+- [ ] #4 The search button in the workspace view opens the same dialog, and project names match too, so a project can still be found and opened from it
+- [ ] #5 Without a workspace the dialog searches the one project as before
+- [ ] #6 A project whose search fails is named with the reason and does not hide the results of the others
+- [ ] #7 Each query sends one request per project, all at once, and answers for older text are dropped
+- [ ] #8 The workspace CLI instructions tell agents to search every project with one project search per project, run in parallel
+- [ ] #9 The dialog reads correctly in light and dark, and at 390 px
+- [ ] #10 Tests cover results from two projects, opening a result of another project, a project whose search fails, and one request per project
 <!-- AC:END -->
 
 ## Definition of Done
@@ -77,3 +76,9 @@ Plan for review (phase 1, 2026-12-02), for the per-project search decided on 202
    The cases without a workspace stay.
 8. Checks: check:types, check ., focused and full tests; screenshots in light, dark and 390 px.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Scope change (2026-12-02): the workspace's own documents and decisions are left out of the search. Reusing a project's search on the records creates folders there, and the owner is reconsidering workspace-owned records. The exact flag in the CLI instructions waits for the owner's decision on naming the workspace project option.
+<!-- SECTION:NOTES:END -->
