@@ -788,6 +788,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
                 milestoneCount={milestoneEntities.length}
                 docs={docs}
                 decisions={decisions}
+                statuses={statuses}
                 isLoading={isLoading}
                 loadingMessage={loadingMessage}
                 error={loadError}

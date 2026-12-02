@@ -1,39 +1,19 @@
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import WorkspaceNavigation from './WorkspaceNavigation';
-import { useState, useEffect, useMemo, useCallback, useRef, memo, type ComponentType, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useRef, memo, type ComponentType, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
-import {
-	type Decision,
-	type DecisionSearchResult,
-	type Document,
-	type DocumentSearchResult,
-	type SearchResult,
-	type SearchResultType,
-	type TaskSearchResult,
-} from '../../types';
+import { type Decision, type Document } from '../../types';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import ErrorBoundary from './ErrorBoundary';
 import { OpenQuestionsIcon } from './OpenQuestionsMark';
-import { documentKey } from '../../utils/document-id';
-import { createRecordUrlPath, documentUrlPath } from '../utils/urlHelpers';
 import BrandMark from './BrandMark';
-import TaskLink from './TaskLink';
+import SearchDialog from './SearchDialog';
 import ThemeToggle from './ThemeToggle';
 import { getWebVersion } from '../utils/version';
-import { parseSearchCommandQuery } from '../utils/search-command-query';
 import { APP_PAGES } from '../lib/app-pages';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from '../lib/task-view';
-
-const hasTaskSearchFilters = (parsedQuery: ReturnType<typeof parseSearchCommandQuery>): boolean => {
-	return Boolean(
-		parsedQuery.status ||
-			parsedQuery.priority ||
-			parsedQuery.assignee ||
-			(parsedQuery.labels && parsedQuery.labels.length > 0) ||
-			(parsedQuery.modifiedFiles && parsedQuery.modifiedFiles.length > 0),
-	);
-};
 
 const NavigationCount = ({
 	count,
@@ -106,11 +86,6 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
 		</svg>
 	),
-	DecisionPage: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-		</svg>
-	),
 	DecisionArchitecture: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
@@ -160,13 +135,6 @@ const Icons = {
 	),
 };
 
-// The icon in front of each sidebar search result.
-const SEARCH_RESULT_ICONS = {
-	task: Icons.Tasks,
-	document: Icons.DocumentPage,
-	decision: Icons.DecisionPage,
-} satisfies Record<SearchResultType, ComponentType>;
-
 // The look of a sidebar row: its shape, its keyboard focus ring and whether it is the current page, which
 // is the only row in medium weight. Page links and Settings all use it, so a
 // row cannot miss the focus ring; call sites add only their layout.
@@ -181,6 +149,8 @@ interface SideNavigationProps {
 	milestoneCount?: number;
 	docs?: Document[];
 	decisions?: Decision[];
+	/** The project's statuses in workflow order, for the status marks of task results in search. */
+	statuses?: string[];
 	isLoading?: boolean;
 	error?: Error | null;
 	onRetry?: () => void;
@@ -194,6 +164,7 @@ const SideNavigation = memo(function SideNavigation({
 	milestoneCount,
 	docs = [],
 	decisions = [],
+	statuses = [],
 	isLoading = false,
 	error,
 	onRetry,
@@ -204,18 +175,20 @@ const SideNavigation = memo(function SideNavigation({
 	const inWorkspace = workspace !== null;
 	const overview = inWorkspace && !workspace.selectedId;
 	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
-	const { apiClient, canWrite, sections } = useBrowserAccess();
+	const { canWrite, sections } = useBrowserAccess();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
 		const saved = localStorage.getItem('sideNavCollapsed');
 		return saved ? JSON.parse(saved) : false;
 	});
 	const isCollapsed = !onCloseDrawer && desktopCollapsed;
+	// The sidebar's search text. In a project it is the search dialog's query, kept while the dialog is closed so search
+	// opens again on the last search; in the workspace view it is Find project, which filters the list of projects.
 	const [searchQuery, setSearchQuery] = useState('');
-	const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-	const [isSearching, setIsSearching] = useState(false);
-	const [searchError, setSearchError] = useState<string | null>(null);
-	const [searchInputRef, setSearchInputRef] = useState<HTMLInputElement | null>(null);
+	const [searchOpen, setSearchOpen] = useState(false);
+	// What gets focus after the sidebar expands: the button that opens search in a project, Find project in the workspace
+	// view.
+	const [searchControl, setSearchControl] = useState<HTMLElement | null>(null);
 	const focusSearchOnExpandRef = useRef(false);
 	const expandAndFocusSearch = useCallback(() => {
 		focusSearchOnExpandRef.current = true;
@@ -233,93 +206,43 @@ const SideNavigation = memo(function SideNavigation({
 		getWebVersion().then(setVersion).catch(() => setVersion(''));
 	}, []);
 
-	// Add keyboard shortcut for search
+	// Search opens in a dialog over the page. From the navigation drawer it closes the drawer first: the drawer is a modal
+	// dialog and would cover it.
+	const openSearch = useCallback(() => {
+		onCloseDrawer?.();
+		setSearchOpen(true);
+	}, [onCloseDrawer]);
+
+	// Ctrl or Cmd+K opens search in a project. In the workspace view it puts focus in Find project, opening the drawer or
+	// expanding the sidebar first.
 	useEffect(() => {
 		if (!canSearch) return;
 		const handleKeyDown = (e: KeyboardEvent) => {
-			if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-				e.preventDefault();
-				onOpenDrawer?.();
-				if (isCollapsed) {
-					expandAndFocusSearch();
-				} else if (searchInputRef) {
-					searchInputRef.focus();
-				}
+			if (!((e.metaKey || e.ctrlKey) && e.key === 'k')) return;
+			e.preventDefault();
+			if (!overview) {
+				openSearch();
+				return;
+			}
+			onOpenDrawer?.();
+			if (isCollapsed) {
+				expandAndFocusSearch();
+			} else {
+				searchControl?.focus();
 			}
 		};
 
 		document.addEventListener('keydown', handleKeyDown);
 		return () => document.removeEventListener('keydown', handleKeyDown);
-	}, [canSearch, expandAndFocusSearch, searchInputRef, isCollapsed, onOpenDrawer]);
+	}, [canSearch, overview, openSearch, expandAndFocusSearch, searchControl, isCollapsed, onOpenDrawer]);
 
 	// Auto-focus search only after an explicit collapsed-to-expanded transition.
 	useEffect(() => {
-		if (!isCollapsed && searchInputRef && focusSearchOnExpandRef.current) {
+		if (!isCollapsed && searchControl && focusSearchOnExpandRef.current) {
 			focusSearchOnExpandRef.current = false;
-			searchInputRef.focus();
+			searchControl.focus();
 		}
-	}, [isCollapsed, searchInputRef]);
-
-	// Perform unified search via centralized API (debounced)
-	useEffect(() => {
-		const query = searchQuery.trim();
-		if (overview || query === '') {
-			setSearchResults([]);
-			setSearchError(null);
-			setIsSearching(false);
-			return;
-		}
-
-		let cancelled = false;
-		setIsSearching(true);
-		setSearchError(null);
-		const timeout = setTimeout(async () => {
-			try {
-				const parsedQuery = parseSearchCommandQuery(query);
-				const types: SearchResultType[] | undefined =
-					parsedQuery.types ?? (hasTaskSearchFilters(parsedQuery) ? ['task'] : undefined);
-				const results = await apiClient.search({ ...parsedQuery, types, limit: 15 });
-				if (!cancelled) {
-					setSearchResults(results);
-				}
-			} catch (err) {
-				console.error('Sidebar search failed:', err);
-				if (!cancelled) {
-					setSearchResults([]);
-					setSearchError('Search failed');
-				}
-			} finally {
-				if (!cancelled) {
-					setIsSearching(false);
-				}
-			}
-		}, 200);
-
-		return () => {
-			cancelled = true;
-			clearTimeout(timeout);
-		};
-	}, [apiClient, searchQuery, overview]);
-
-	const unifiedSearchResults = useMemo(() => {
-		if (!searchQuery.trim()) {
-			return [];
-		}
-		// No extra score cutoff: Fuse blends several weighted keys (title,
-		// bodyText, id, ...) into one score, so a result that matches well on
-		// one key but poorly on others can score well above any small constant
-		// even for an exact substring hit in the title - on a large,
-		// text-heavy project this hid most real matches. The server's own
-		// Fuse threshold already decided these are matches by returning them
-		// at all; sorting + slicing to 5 is enough to keep the dropdown short.
-		const sorted = [...searchResults].sort((a, b) => {
-			const scoreA = a.score ?? Number.POSITIVE_INFINITY;
-			const scoreB = b.score ?? Number.POSITIVE_INFINITY;
-			return scoreA - scoreB;
-		});
-
-		return sorted.slice(0, 5);
-	}, [searchQuery, searchResults]);
+	}, [isCollapsed, searchControl]);
 
 	const toggleCollapse = useCallback(() => {
 		if (isCollapsed) {
@@ -411,117 +334,68 @@ const SideNavigation = memo(function SideNavigation({
 				)}
 			</div>
 
-			{/* Search Bar */}
-			{canSearch && (!isCollapsed ? (
-				<div className="shrink-0 px-4 pb-3 lg:pl-1.5 lg:pr-0.5">
-					<div className="relative">
-						<div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-ink-3">
-							<Icons.Search />
-						</div>
-						<input
-							ref={setSearchInputRef}
-							type="text"
-							aria-label={overview ? "Find project" : "Search project"}
-							placeholder={overview ? "Find project" : onCloseDrawer ? "Search" : "Search (⌘K)..."}
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
-						/>
-						{searchQuery && (
-							<button
-								onClick={() => setSearchQuery('')}
-								aria-label="Clear search"
-								className="absolute inset-y-0 right-0 pr-3 flex items-center rounded-control text-ink-3 hover:text-ink transition-colors duration-200 focus-ring"
-							>
-								<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-									<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-								</svg>
-							</button>
-						)}
-					</div>
-				</div>
-			) : (
+			{/* Search. In a project the field is a button that opens the search dialog; in the workspace view it is Find
+			    project, which filters the list of projects. The collapsed sidebar shows only the icon. */}
+			{canSearch && (isCollapsed ? (
 				<div className="flex shrink-0 justify-center px-2 pb-2">
 					<button
-						onClick={expandAndFocusSearch}
+						type="button"
+						onClick={overview ? expandAndFocusSearch : openSearch}
+						aria-haspopup={overview ? undefined : 'dialog'}
 						className="flex items-center justify-center p-2 text-ink-2 hover:bg-hover hover:text-ink rounded-control transition-colors duration-200 focus-ring"
 						title="Search (⌘K)"
 					>
 						<Icons.Search />
 					</button>
 				</div>
-			))}
-
-			{/* Unified Search Results */}
-			{!overview && !isCollapsed && searchQuery.trim() && unifiedSearchResults.length > 0 && (
-				<div className="mx-4 py-4 border-b border-line">
-					<div className="flex items-center justify-between mb-3">
-						<h3 className="section-caption px-3">Search Results</h3>
-						{isSearching && (
-							<span className="text-xs text-ink-3">Searching…</span>
-						)}
-					</div>
-					<div className="space-y-1">
-						{unifiedSearchResults.map((result, index) => {
-							const item = result.type === 'task'
-								? (result as TaskSearchResult).task
-								: result.type === 'document'
-									? (result as DocumentSearchResult).document
-									: (result as DecisionSearchResult).decision;
-							const identity = result.type === 'document' ? documentKey(result.document) : item.id;
-							const ResultIcon = SEARCH_RESULT_ICONS[result.type];
-							const className = "flex items-center space-x-3 px-3 py-2 text-sm rounded-control transition-colors duration-200 hover:bg-hover text-ink focus-ring";
-							const content = (
-								<>
-									<span className="text-ink-3"><ResultIcon /></span>
-									<div className="flex-1 min-w-0">
-										<div className="font-medium truncate">
-											{item.title}
-										</div>
-										<div className="text-xs text-ink-3 truncate">
-											{result.type === 'document' && result.document.kind === 'file' ? 'Document file' : result.type.charAt(0).toUpperCase() + result.type.slice(1)} • <span className="font-mono">{identity}</span>
-										</div>
-									</div>
-									{result.score !== null && (
-										<div className="font-mono text-xs text-ink-3">
-											{`${Math.round((1 - result.score) * 100)}%`}
-										</div>
-									)}
-								</>
-							);
-							const key = `${result.type}-${identity}-${index}`;
-							// A task result is a task link like any other (taskLinkTarget): it opens the task over the Tasks page, or in
-							// place of the task that is open.
-							return result.type === 'task' ? (
-								<TaskLink key={key} task={item} className={className}>
-									{content}
-								</TaskLink>
-							) : (
-								<NavLink
-									key={key}
-									to={result.type === 'document' ? documentUrlPath(result.document) : createRecordUrlPath('/decisions', result.decision)}
-									className={className}
+			) : (
+				<div className="shrink-0 px-4 pb-3 lg:pl-1.5 lg:pr-0.5">
+					{overview ? (
+						<div className="relative">
+							<div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-ink-3">
+								<Icons.Search />
+							</div>
+							<input
+								ref={setSearchControl}
+								type="text"
+								aria-label="Find project"
+								placeholder="Find project"
+								value={searchQuery}
+								onChange={(e) => setSearchQuery(e.target.value)}
+								className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
+							/>
+							{searchQuery && (
+								<button
+									onClick={() => setSearchQuery('')}
+									aria-label="Clear search"
+									className="absolute inset-y-0 right-0 pr-3 flex items-center rounded-control text-ink-3 hover:text-ink transition-colors duration-200 focus-ring"
 								>
-									{content}
-								</NavLink>
-							);
-						})}
-					</div>
+									<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+										<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+									</svg>
+								</button>
+							)}
+						</div>
+					) : (
+						<button
+							ref={setSearchControl}
+							type="button"
+							onClick={openSearch}
+							aria-haspopup="dialog"
+							className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-base text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-sm"
+						>
+							<Icons.Search />
+							<span className="min-w-0 flex-1 truncate">Search or jump to</span>
+							{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
+							{!onCloseDrawer && (
+								<kbd className="rounded-[4px] border border-line px-1 py-[3px] font-mono text-[11px] leading-none font-medium text-ink-3">
+									⌘K
+								</kbd>
+							)}
+						</button>
+					)}
 				</div>
-			)}
-
-			{!overview && !isCollapsed && searchQuery.trim() && unifiedSearchResults.length === 0 && !isSearching && !searchError && (
-				<div className="mx-4 px-3 py-2 text-sm text-ink-2 border-b border-line">
-					No matching results
-				</div>
-			)}
-
-			{!overview && !isCollapsed && searchQuery.trim() && searchError && (
-				<div className="mx-4 px-3 py-2 text-sm text-blocked border-b border-line">
-					{searchError}
-				</div>
-			)}
-
+			))}
 
 			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} tasksPath={tasksPath}>
 				{pageItems}
@@ -602,6 +476,18 @@ const SideNavigation = memo(function SideNavigation({
 			</div>
 			{/* The labels of the collapsed sidebar; z-20 keeps them above the content panel. */}
 			<Tooltip id="sidebar-tooltip" place="right" className="z-20" />
+			{/* The dialog goes into the body: on a narrow screen the sidebar sits inside the drawer's dialog element, which
+			    hides everything in it once it closes. */}
+			{searchOpen &&
+				createPortal(
+					<SearchDialog
+						query={searchQuery}
+						onQueryChange={setSearchQuery}
+						statuses={statuses}
+						onClose={() => setSearchOpen(false)}
+					/>,
+					document.body,
+				)}
 			</div>
 		</ErrorBoundary>
 	);
