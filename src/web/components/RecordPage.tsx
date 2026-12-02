@@ -260,7 +260,7 @@ export function RecordTitleField({
 			<input
 				type="text"
 				required
-				className="w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-ink focus-ring record-title"
+				className="w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-ink placeholder:text-ink-3 focus-ring record-title"
 				placeholder={placeholder}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}

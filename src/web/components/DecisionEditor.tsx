@@ -6,7 +6,7 @@ import DecisionPageLayout from "./DecisionPageLayout";
 import { configuredDecisionStatus, DecisionStatusSelect, useDecisionStatuses } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
 import { RecordTitleField } from "./RecordPage";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 
 function decisionFields(record?: Decision) {
 	return {
@@ -41,12 +41,17 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 	const active = useRef(false);
 	const saveInFlight = useRef(false);
 	const statusControl = useRef<HTMLSelectElement>(null);
+	const saveErrorAlert = useRef<HTMLParagraphElement>(null);
 	useEffect(() => {
 		active.current = true;
 		return () => {
 			active.current = false;
 		};
 	}, []);
+	// Save and Ctrl or Cmd+S work from anywhere on the page, so a refusal is brought into view where it is drawn.
+	useEffect(() => {
+		if (saveError) saveErrorAlert.current?.scrollIntoView({ block: "nearest" });
+	}, [saveError]);
 
 	const changes: DecisionUpdateInput = {};
 	if (fields.title !== initial.title) changes.title = fields.title;
@@ -86,15 +91,13 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 		setFields((previous) => ({ ...previous, [key]: value }));
 	}
 
-	// The button that creates a decision says Create, as on the document and task pages.
-	const submitLabel = record ? "Save" : "Create";
 	const actions = (
 		<>
 			<button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
 				Cancel
 			</button>
 			<button type="submit" className={PRIMARY_BUTTON} disabled={!canSave}>
-				{saving ? "Saving..." : submitLabel}
+				{saving ? "Saving..." : record ? "Save" : "Create"}
 			</button>
 		</>
 	);
@@ -111,7 +114,23 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 			onChange={(status) => change("status", status)}
 		/>
 	);
+	const sections = (
+		<div className="flex flex-col gap-[22px]">
+			{DECISION_SECTION_KEYS.map((key) => (
+				<section key={key} className="flex flex-col gap-3.5">
+					<h2 className="record-section-heading">{decisionSectionTitle(key)}</h2>
+					<MarkdownEditor
+						value={fields[key]}
+						onChange={(value) => change(key, value)}
+						height={220}
+						label={decisionSectionTitle(key)}
+					/>
+				</section>
+			))}
+		</div>
+	);
 
+	// The form fills the page (h-full), so the frame scrolls inside it and keeps its header, with Cancel and Save, pinned.
 	return (
 		<form
 			aria-label={record ? "Edit decision" : "New decision"}
@@ -128,7 +147,7 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 				}
 			}}
 		>
-			{/* While the save runs, every control of the page is disabled: the fields, Cancel and Save. */}
+			{/* While the save runs, every field and button of the page is disabled. */}
 			<fieldset disabled={saving} className="contents">
 				<DecisionPageLayout
 					record={record}
@@ -138,20 +157,15 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 					status={statusField}
 				>
 					{saveError && (
-						<p role="alert" className="text-sm text-blocked">
+						<p
+							ref={saveErrorAlert}
+							role="alert"
+							className="scroll-mt-4 rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked"
+						>
 							{saveError}
 						</p>
 					)}
-					{DECISION_SECTION_KEYS.map((key) => (
-						<TaskSection key={key} title={decisionSectionTitle(key)}>
-							<MarkdownEditor
-								value={fields[key]}
-								onChange={(value) => change(key, value)}
-								height={220}
-								label={decisionSectionTitle(key)}
-							/>
-						</TaskSection>
-					))}
+					{sections}
 				</DecisionPageLayout>
 			</fieldset>
 		</form>
