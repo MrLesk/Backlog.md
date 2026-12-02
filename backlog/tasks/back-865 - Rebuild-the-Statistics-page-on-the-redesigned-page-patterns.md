@@ -1,11 +1,11 @@
 ---
 id: BACK-865
 title: Rebuild the Statistics page on the redesigned page patterns
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:00Z'
-updated_date: '2026-12-02T00:35:34Z'
+updated_date: '2026-12-02T00:39:36Z'
 labels:
   - web
 dependencies:
@@ -33,22 +33,22 @@ The Statistics page kept the layout it had before the redesign and only took the
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The page header matches the redesigned list pages: the title Statistics at the left on the shared page gutters, with no subtitle
-- [ ] #2 The totals are compact figures with mono numbers and no decorative icons
-- [ ] #3 The status breakdown uses the status marks in workflow order, and the priority breakdown uses the priority bars
-- [ ] #4 The recently created and recently updated lists use the look of a Tasks list row, open the task as a list row does, and show the compact date
-- [ ] #5 Every number equals the number the page shows today for the same project
-- [ ] #6 Headings use sentence case and no text repeats a heading
-- [ ] #7 At 390 px nothing scrolls sideways
-- [ ] #8 The page reads correctly in light and dark with the shared tokens only
-- [ ] #9 The existing Statistics tests pass, changed only where they named the old markup
+- [x] #1 The page header matches the redesigned list pages: the title Statistics at the left on the shared page gutters, with no subtitle
+- [x] #2 The totals are compact figures with mono numbers and no decorative icons
+- [x] #3 The status breakdown uses the status marks in workflow order, and the priority breakdown uses the priority bars
+- [x] #4 The recently created and recently updated lists use the look of a Tasks list row, open the task as a list row does, and show the compact date
+- [x] #5 Every number equals the number the page shows today for the same project
+- [x] #6 Headings use sentence case and no text repeats a heading
+- [x] #7 At 390 px nothing scrolls sideways
+- [x] #8 The page reads correctly in light and dark with the shared tokens only
+- [x] #9 The existing Statistics tests pass, changed only where they named the old markup
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -102,6 +102,8 @@ Phase 1 plan, waiting for review before any product code.
 9. Existing Statistics tests pass unchanged.
 
 **Checks**: `bun run check:types`, `bun run check .`, the focused test, the full `bun run test` compared with the known failures, then the built app in light, dark and at 390 px.
+
+**Superseded in review** (details in the implementation notes): loading is one static status line, and an error offers Retry, instead of the timed messages; Project health shows its counts on one line instead of figures, stale in neutral ink, its two lists in fixed columns under plain-label headings; recently updated, stale and blocked rows show the last change through `TaskLastChange`; one ID column width serves every list; the completion bar is as wide as the figures; `BrowserStatistics` is exported from `src/web/lib/api.ts`.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -135,3 +137,13 @@ Review round 1, applied:
 
 Evidence: `bun run check:types`, tsc, `bun run check .` and the focused tests (21) pass. In headless Chrome on the built app: the loading line has role="status"; the error offers Retry, which loads the page; rows hover; the title link shows its focus ring; a row click and a link click open the task, and closing it returns focus to the link; nothing scrolls sideways at 1440 and 390 px in light and dark on the three scratch projects; the 24 compared values are still equal to the old page's.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Rebuilt the Statistics page on the redesigned page patterns. The shared page header shows the title in every state. Totals are mono figures with a completion bar as wide as them. The status and priority breakdowns use the status marks, in workflow order, and the priority bars. Recent, stale and blocked tasks are rows in the look of the Tasks list that open the task as a list row does, with the compact date: the created date under Recently created, the last change (`TaskLastChange`) elsewhere. Project health keeps its counts and lists. Loading is one status line, and an error offers Retry. App passes the configured priorities instead of the unused tasks, and `BrowserStatistics` is exported from `src/web/lib/api.ts`.
+
+Verification: on one scratch project the builds from before and after the change show the same 24 numbers and task lists. New tests cover the workflow order (it fails on the old page) and opening a task from a row. In headless Chrome at 1440 and 390 px, light and dark: nothing scrolls sideways; hover, the focus ring, opening and closing a task with focus returning to its link, loading, error and Retry, and an empty and a blocked-only project all work. `bun run check:types`, `bun run check .` and the focused tests pass; the full suite shows only the known failures of this machine.
+
+Limitations: getTaskStatistics keeps at most five stale and five blocked tasks, so those counts stop at five (shown as before, never as totals). Statistics counts archived done work, so its done count differs from the Overview's. One shared task row for Statistics, Drafts and Milestones is a possible follow-up.
+<!-- SECTION:FINAL_SUMMARY:END -->
