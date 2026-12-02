@@ -3,17 +3,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import type { ReactNode } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { projectPageBase } from "../lib/workspace";
-import { workspaceProjectColor } from "../lib/workspace-overview";
-
-export function ProjectMark({ id }: { id: string }) {
-	return (
-		<span
-			aria-hidden="true"
-			className="mx-[3.5px] inline-block size-[9px] shrink-0 rounded-[3px]"
-			style={{ backgroundColor: workspaceProjectColor(id) }}
-		/>
-	);
-}
+import { ProjectMark } from "./ProjectMark";
 
 const sharedRecordPages = [
 	{ label: "Workspace docs", path: "/documentation", icon: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8h4 M6 10h4" },

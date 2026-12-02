@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import SideNavigation from './SideNavigation';
-import Navigation from './Navigation';
+import { BranchIndexingIndicator } from './BranchIndexingIndicator';
 import { DuplicateIdWarning } from './DuplicateIdWarning';
 import type { DuplicateRepairPlan } from '../../core/duplicate-task-repair';
 import { type Task, type Document, type Decision } from '../../types';
@@ -10,7 +10,6 @@ import BrowserFrame from './BrowserFrame';
 import { needsFeedback } from '../../utils/task-questions';
 
 interface LayoutProps {
-	projectName: string;
 	pagePath: string;
 	tasks: Task[];
 	milestoneCount: number;
@@ -48,7 +47,6 @@ export function TaskPageLayer({ presentation, children }: { presentation: TaskPr
 }
 
 export default function Layout({
-	projectName,
 	pagePath,
 	tasks,
 	milestoneCount,
@@ -80,13 +78,14 @@ export default function Layout({
 			error={error}
 			onRetry={onRefreshData}
 			{...drawer}
-		/>} header={openMenu => <Navigation projectName={projectName} loadingMessage={loadingMessage} onOpenMenu={openMenu} />}>
+		/>}>
 				<DuplicateIdWarning plan={duplicateRepairPlan} onRepaired={onRefreshData} />
 				<main tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col focus-ring">
 					<div ref={pageScroll} inert={Boolean(taskPage)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
 						<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
 					</div>
 					{taskPage && <TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>}
+					<BranchIndexingIndicator message={loadingMessage} />
 				</main>
 		</BrowserFrame>
 	);

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { type Task } from '../../types';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { APP_PAGES } from '../lib/app-pages';
+import { PageHeader } from './PageHeader';
 import StoredDate from './StoredDate';
 import TaskLink from './TaskLink';
 import { formatPriorityLabel } from '../../utils/priority-config';
@@ -84,9 +86,10 @@ const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
   }
 
   return (
+    <>
+    <PageHeader title={APP_PAGES.drafts.label} />
     <div className="page-shell transition-colors duration-200">
-      <div className="flex items-center justify-between mb-6">
-          <h1 className="text-2xl font-bold text-ink">Draft Tasks</h1>
+      <div className="flex items-center justify-end mb-6">
           <div className="flex items-center space-x-4">
             <div className="text-sm text-ink-2">
               {drafts.length} draft{drafts.length !== 1 ? 's' : ''}
@@ -172,6 +175,7 @@ const DraftsList: React.FC<DraftsListProps> = ({ onNewDraft, dateFormat }) => {
           </div>
         )}
     </div>
+    </>
   );
 };
 

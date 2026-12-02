@@ -1,37 +1,43 @@
 import React from 'react';
 import { useTheme } from '../contexts/ThemeContext';
 
+/**
+ * The theme switch at the foot of the sidebar: an outline icon at the size of the sidebar's other icons, in a button as
+ * tall as a sidebar row (a touch target in the drawer, compact from lg up).
+ */
 const ThemeToggle: React.FC = () => {
 	const { theme, toggleTheme } = useTheme();
+	const label = `Switch to ${theme === 'light' ? 'dark' : 'light'} mode`;
 
-		return (
-			<button
-				onClick={toggleTheme}
-				className="flex size-9 items-center justify-center rounded-control text-ink-2 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring"
-				aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
-				title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+	return (
+		<button
+			type="button"
+			onClick={toggleTheme}
+			className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring lg:size-8"
+			aria-label={label}
+			title={label}
+		>
+			<svg
+				className="size-4"
+				viewBox="0 0 16 16"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.4"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+				aria-hidden="true"
 			>
-			{theme === 'light' ? (
-				// Moon icon - show when in light mode (to switch to dark)
-				<svg
-					className="w-5 h-5"
-					fill="currentColor"
-					viewBox="0 0 24 24"
-					xmlns="http://www.w3.org/2000/svg"
-				>
-					<path d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-				</svg>
-			) : (
-				// Sun icon - show when in dark mode (to switch to light)
-				<svg
-					className="w-5 h-5"
-					fill="currentColor"
-					viewBox="0 0 24 24"
-					xmlns="http://www.w3.org/2000/svg"
-				>
-					<path d="M12 2.25a.75.75 0 01.75.75v2.25a.75.75 0 01-1.5 0V3a.75.75 0 01.75-.75zM7.5 12a4.5 4.5 0 119 0 4.5 4.5 0 01-9 0zM18.894 6.166a.75.75 0 00-1.06-1.06l-1.591 1.59a.75.75 0 101.06 1.061l1.591-1.59zM21.75 12a.75.75 0 01-.75.75h-2.25a.75.75 0 010-1.5H21a.75.75 0 01.75.75zM17.834 18.894a.75.75 0 001.06-1.06l-1.59-1.591a.75.75 0 10-1.061 1.06l1.59 1.591zM12 18a.75.75 0 01.75.75V21a.75.75 0 01-1.5 0v-2.25A.75.75 0 0112 18zM7.758 17.303a.75.75 0 00-1.061-1.06l-1.591 1.59a.75.75 0 001.06 1.061l1.591-1.59zM6 12a.75.75 0 01-.75.75H3a.75.75 0 010-1.5h2.25A.75.75 0 016 12zM6.697 7.757a.75.75 0 001.06-1.06l-1.59-1.591a.75.75 0 00-1.061 1.06l1.59 1.591z" />
-				</svg>
-			)}
+				{theme === 'light' ? (
+					// A moon, to switch to dark.
+					<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z" />
+				) : (
+					// A sun, to switch to light.
+					<>
+						<circle cx="8" cy="8" r="2.75" />
+						<path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05" />
+					</>
+				)}
+			</svg>
 		</button>
 	);
 };

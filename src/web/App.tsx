@@ -22,6 +22,7 @@ import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAcces
 import { browserSnapshot } from './lib/browser-snapshot';
 import TaskRouteNotice from './components/TaskRouteNotice';
 import { ThemeProvider } from './contexts/ThemeContext';
+import { ProjectProvider } from './contexts/ProjectContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
 import { AddressBarLocationProvider } from './contexts/AddressBarLocationContext';
 import {
@@ -110,7 +111,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   const isCreatingDraft = taskView.kind === 'create' && taskView.isDraft;
   const [statuses, setStatuses] = useState<string[]>([]);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
-  const [projectName, setProjectName] = useState<string>('');
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
   const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
@@ -262,7 +262,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       }
 
       setStatuses(statusesData);
-      setProjectName(configData.projectName);
       setAvailableLabels(collectAvailableLabels([], configData.labels || []));
       setConfig(configData);
       setMilestoneEntities(milestonesData);
@@ -306,6 +305,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   }, [loadAllData, isInitialized]);
 
   // Update document title when project name changes
+  const projectName = config?.projectName;
   React.useEffect(() => {
     if (!projectName) return;
     const previousTitle = document.title;
@@ -690,7 +690,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       <Route path="board/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
-      <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} projectName={projectName} dateFormat={config?.dateFormat} />} />
+      <Route path="statistics" element={<Statistics statuses={statuses} tasks={tasks} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
     </>
   );
 
@@ -775,13 +775,13 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     : undefined;
 
   return (
+    <ProjectProvider config={config}>
       <TaskIdIndexProvider tasks={tasks}>
         {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
             element={
               <Layout
-                projectName={projectName}
                 pagePath={pageLocation.pathname}
                 tasks={tasks}
                 milestoneCount={milestoneEntities.length}
@@ -843,6 +843,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
         />
       )}
       </TaskIdIndexProvider>
+    </ProjectProvider>
   );
 }
 
