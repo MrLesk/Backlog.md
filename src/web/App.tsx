@@ -703,6 +703,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
             <MilestonesPage
               tasks={tasks}
               statuses={statuses}
+              priorities={config?.priorities}
               milestoneEntities={milestoneEntities}
               archivedMilestones={archivedMilestones}
               onRefreshData={refreshMilestoneData}

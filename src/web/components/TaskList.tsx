@@ -181,6 +181,13 @@ const ROW_PADDING = "py-2.5 @5xl:py-2";
 const RAILS_CELL = "-my-2.5 flex self-stretch @5xl:-my-2";
 
 /**
+ * The title link of a task row, here and on the Milestones page: it wraps in a list narrower than 64rem and is cut
+ * with an ellipsis from 64rem. The 64rem is the width of the list, the nearest @container around the row.
+ */
+export const TASK_ROW_TITLE_LINK =
+	"min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:grow-0 @5xl:basis-auto @5xl:truncate";
+
+/**
  * The two row grids. A row at the top of its group has priority, ID, status, title and details. A subtask row has
  * priority, one rail per level, then status, ID and title together, and details: the rails take width from the title
  * only, so the details stay in their columns at every depth. Below 64rem the details move to a second line, under
@@ -235,12 +242,7 @@ function TaskRow(props: TaskRowProps) {
 						<ParentTaskLink task={task} parent={nesting.all.parentOf(task)} />
 					</span>
 				)}
-				<TaskLink
-					task={task}
-					title={task.title}
-					aria-label={taskLinkLabel(task)}
-					className="min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:grow-0 @5xl:basis-auto @5xl:truncate"
-				>
+				<TaskLink task={task} title={task.title} aria-label={taskLinkLabel(task)} className={TASK_ROW_TITLE_LINK}>
 					{task.title}
 				</TaskLink>
 				<OpenQuestionsMark task={task} />

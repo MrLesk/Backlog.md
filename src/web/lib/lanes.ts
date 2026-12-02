@@ -1,4 +1,5 @@
 import type { Milestone, Task } from "../../types";
+import { NO_MILESTONE_FILTER_LABEL } from "../../utils/milestone-filter.ts";
 import { createStatusResolver, isTerminalStatus } from "../../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp.ts";
 import {
@@ -18,7 +19,6 @@ export interface LaneDefinition {
 }
 
 export const DEFAULT_LANE_KEY = "lane:none";
-export const NO_MILESTONE_LABEL = "No milestone";
 
 export const laneKeyFromMilestone = (milestone?: string | null): string => {
 	const key = milestoneKey(milestone);
@@ -211,7 +211,7 @@ export function buildLanes(
 	return [
 		{
 			key: laneKeyFromMilestone(undefined),
-			label: NO_MILESTONE_LABEL,
+			label: NO_MILESTONE_FILTER_LABEL,
 			milestone: undefined,
 			isNoMilestone: true,
 		},

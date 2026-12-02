@@ -1,65 +1,119 @@
-import React from "react";
-import type { Task } from "../../types";
-import TaskLink from "./TaskLink";
+import { type DragEvent, type ReactNode, useState } from "react";
+import { isReadOnlyTask, type Task } from "../../types";
+import { taskLinkLabel } from "../lib/task-links.ts";
+import OpenQuestionsMark from "./OpenQuestionsMark";
+import PriorityBars from "./PriorityBars";
+import StatusMark from "./StatusMark";
+import TaskBranch from "./TaskBranch";
+import TaskLink, { isTaskOpeningClick, useOpenTask } from "./TaskLink";
+import { TASK_ROW_TITLE_LINK } from "./TaskList";
+
+/** What the Milestones page does when a row starts and stops being dragged to another milestone. */
+export interface MilestoneTaskDrag {
+	start: (task: Task) => void;
+	end: () => void;
+}
 
 interface MilestoneTaskRowProps {
 	task: Task;
-	isDone: boolean;
-	statusTextClass: string;
-	drag?: {
-		start: (event: React.DragEvent, task: Task) => void;
-		end: (event: React.DragEvent) => void;
-	};
+	/** The configured statuses in workflow order, for the status mark. */
+	statuses: string[];
+	/** The configured priorities, highest first, for the priority bars. */
+	priorities?: string[];
+	/** The width of the ID column: the longest ID on the page in ch, so the titles of every group line up. */
+	idWidth: string;
+	/** Present where the page can move tasks: the row then drags, unless its task cannot change here. */
+	drag?: MilestoneTaskDrag;
 }
 
-const DragHandle = () => (
-	<svg className="w-4 h-4 text-ink-3 cursor-grab active:cursor-grabbing" viewBox="0 0 24 24" fill="currentColor">
-		<circle cx="9" cy="6" r="1.5" />
-		<circle cx="15" cy="6" r="1.5" />
-		<circle cx="9" cy="12" r="1.5" />
-		<circle cx="15" cy="12" r="1.5" />
-		<circle cx="9" cy="18" r="1.5" />
-		<circle cx="15" cy="18" r="1.5" />
-	</svg>
-);
+// The cells of a Tasks list row: priority, ID, status and title. MilestoneRowNote uses the same columns, so its text
+// starts where the titles start.
+const COLUMNS = "grid-cols-[14px_auto_14px_minmax(0,1fr)]";
 
-const MilestoneTaskRow: React.FC<MilestoneTaskRowProps> = ({
-	task,
-	isDone,
-	statusTextClass,
-	drag,
-}) => (
-	// A link to the task. Where the milestone can change, the row is also what drags the task to another milestone, so
-	// it carries the task's ID instead of the link's address.
-	<TaskLink
-		task={task}
-		draggable={Boolean(drag)}
-		onDragStart={drag ? (event) => drag.start(event, task) : undefined}
-		onDragEnd={drag?.end}
-		className="focus-ring group flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left hover:bg-hover md:grid md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] md:gap-3"
-	>
-		<span className="flex w-6 justify-center empty:hidden md:empty:flex">
-			{drag && <DragHandle />}
-		</span>
+/**
+ * One task of a group on the Milestones page, drawn as a row of the Tasks list. A list of 64rem or more shows the row on
+ * one line and cuts a long title with an ellipsis; a narrower list wraps the title.
+ */
+export default function MilestoneTaskRow({ task, statuses, priorities, idWidth, drag }: MilestoneTaskRowProps) {
+	const openTask = useOpenTask();
+	const [isDragging, setIsDragging] = useState(false);
+	// A task from another branch, or an archived one, cannot change here, so its row does not drag, as the Board card of
+	// a task from another branch does not. The branch shows after the title, as on that card.
+	const canDrag = drag !== undefined && !isReadOnlyTask(task);
 
-		<span className="font-mono text-xs text-ink-3 md:w-24">{task.id}</span>
+	const startDrag = (event: DragEvent) => {
+		// Firefox starts a drag only once it carries data.
+		event.dataTransfer.setData("text/plain", task.id);
+		event.dataTransfer.effectAllowed = "move";
+		setIsDragging(true);
+		drag?.start(task);
+	};
+	const endDrag = () => {
+		setIsDragging(false);
+		drag?.end();
+	};
 
-		<span className={`order-first min-w-0 basis-full wrap-anywhere text-sm font-medium md:order-none md:truncate ${isDone ? "text-ink-3 line-through" : "text-ink"}`}>
-			{task.title}
-		</span>
-
-		<span className="flex max-w-full justify-center md:w-24">
-			<span className={`wrap-anywhere rounded-chip bg-surface-2 px-2 py-0.5 text-[11px] font-medium ${statusTextClass}`}>{task.status}</span>
-		</span>
-
-		<span className="flex justify-center md:w-20">
-			{task.priority ? (
-				<span className="rounded-chip bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink-2">{task.priority}</span>
-			) : (
-				<span className="hidden text-xs text-ink-3 md:inline">—</span>
+	// The title with the open-questions mark after it, and the branch of a task from another branch.
+	const titleCell = (
+		<div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 @5xl:flex-nowrap">
+			{/* draggable={false}: a link drags its address by itself; the row is what drags the task. */}
+			<TaskLink
+				task={task}
+				draggable={false}
+				title={task.title}
+				aria-label={taskLinkLabel(task)}
+				className={TASK_ROW_TITLE_LINK}
+			>
+				{task.title}
+			</TaskLink>
+			<OpenQuestionsMark task={task} />
+			{task.branch && (
+				<span className="flex h-5 min-w-0 items-center">
+					<TaskBranch branch={task.branch} />
+				</span>
 			)}
-		</span>
-	</TaskLink>
-);
+		</div>
+	);
 
-export default MilestoneTaskRow;
+	return (
+		<li>
+			{/* The title link is the keyboard and screen reader path to the task, and the way to open it in a new tab; a plain
+			    click anywhere else on the row is a shortcut for the mouse, as on a Tasks list row. Where the task can move,
+			    the whole row drags it, as a Board card does, and shows the grab cursor. */}
+			<div
+				draggable={canDrag}
+				onDragStart={canDrag ? startDrag : undefined}
+				onDragEnd={canDrag ? endDrag : undefined}
+				onClick={(event) => {
+					if (isTaskOpeningClick(event)) openTask(task);
+				}}
+				className={`grid items-start gap-x-2.5 border-t border-line-soft panel-gutter py-2.5 transition-colors duration-200 hover:bg-hover @5xl:py-2 ${COLUMNS} ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${isDragging ? "opacity-50" : ""}`}
+			>
+				{/* The marks and the ID are one title line tall, so they stay beside the first line of a title that wraps. */}
+				<span className="flex h-5 items-center">
+					<PriorityBars priority={task.priority} priorities={priorities} />
+				</span>
+				<span className="font-mono text-xs leading-5 font-medium text-ink-3" style={{ width: idWidth }}>
+					{task.id}
+				</span>
+				<span className="flex h-5 items-center">
+					<StatusMark status={task.status} statuses={statuses} />
+				</span>
+				{titleCell}
+			</div>
+		</li>
+	);
+}
+
+/** A line under the rows of a group, such as "No tasks" or "Show all 14 tasks", starting where the titles start. */
+export function MilestoneRowNote({ idWidth, children }: { idWidth: string; children: ReactNode }) {
+	return (
+		<li className={`grid items-center gap-x-2.5 border-t border-line-soft panel-gutter py-2 text-xs leading-5 text-ink-3 ${COLUMNS}`}>
+			<span />
+			{/* In the IDs' mono face, so the width in ch is the width of the IDs above. */}
+			<span className="font-mono" style={{ width: idWidth }} />
+			<span />
+			<div className="min-w-0">{children}</div>
+		</li>
+	);
+}

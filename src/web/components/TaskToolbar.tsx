@@ -28,10 +28,15 @@ interface TaskToolbarProps {
 const QUIET_BUTTON_CLASS =
 	"inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-sm font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent";
 
-const LAYOUT_LINKS: Array<{ layout: TaskLayout; label: string; icon: string }> = [
-	{ layout: "list", label: "List", icon: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" },
-	{ layout: "board", label: "Board", icon: "M2.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1zM9.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1z" },
+const LAYOUT_LINKS: Array<{ layout: TaskLayout; label: string }> = [
+	{ layout: "list", label: "List" },
+	{ layout: "board", label: "Board" },
 ];
+
+const LAYOUT_ICON_PATHS: Record<TaskLayout, string> = {
+	list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
+	board: "M2.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1zM9.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1z",
+};
 
 function ToolbarIcon({ path }: { path: string }) {
 	return (
@@ -39,6 +44,11 @@ function ToolbarIcon({ path }: { path: string }) {
 			<path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
 	);
+}
+
+/** The icon of a layout of the Tasks page: on the layout switch, and on links that open a layout, such as a milestone's. */
+export function TaskLayoutIcon({ layout }: { layout: TaskLayout }) {
+	return <ToolbarIcon path={LAYOUT_ICON_PATHS[layout]} />;
 }
 
 /**
@@ -88,7 +98,7 @@ export default function TaskToolbar({
 									isCurrent ? "bg-surface text-ink ring-1 ring-line" : "text-ink-2 hover:text-ink"
 								}`}
 							>
-								<ToolbarIcon path={link.icon} />
+								<TaskLayoutIcon layout={link.layout} />
 								{link.label}
 							</Link>
 						);

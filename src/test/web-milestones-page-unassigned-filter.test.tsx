@@ -44,9 +44,10 @@ const renderMilestonesPage = (tasks: Task[]) =>
 		</MemoryRouter>,
 	);
 
+// The count beside the name in the header of the group of tasks without a milestone.
 const getUnassignedCount = (html: string): string | undefined => {
 	const normalizedHtml = html.replaceAll("<!-- -->", "");
-	const match = normalizedHtml.match(/Unassigned tasks[\s\S]*?\((\d+)\)/);
+	const match = normalizedHtml.match(/No milestone<\/span><span[^>]*>(\d+)<\/span>/);
 	return match?.[1];
 };
 
@@ -70,7 +71,7 @@ describe("MilestonesPage unassigned filtering", () => {
 			makeTask({ id: "task-2", title: "Complete unassigned", status: "CLOSED" }),
 		]);
 
-		expect(html).toContain("No active unassigned tasks. Completed tasks are hidden.");
+		expect(html).toContain("No active tasks. Completed tasks are hidden.");
 		expect(html).not.toContain("Done unassigned");
 		expect(html).not.toContain("Complete unassigned");
 		expect(getUnassignedCount(html)).toBe("0");
