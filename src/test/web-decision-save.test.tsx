@@ -15,6 +15,8 @@ const globals = ["window", "document", "navigator", "localStorage", "Element", "
 const originalGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 let root: Root | undefined;
 let dom: JSDOM | undefined;
+/** The elements scrolled into view: JSDOM lays out no page and has no scrollIntoView of its own. */
+let scrolledIntoView: Element[] = [];
 afterEach(() => {
 	act(() => root?.unmount());
 	dom?.window.close();
@@ -39,9 +41,17 @@ beforeEach(() => {
 	globalThis.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
 	globalThis.cancelAnimationFrame = (handle) => window.clearTimeout(handle);
 	window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
-	const prototype = dom.window.HTMLElement.prototype as unknown as { attachEvent: () => void; detachEvent: () => void };
+	const prototype = dom.window.HTMLElement.prototype as unknown as {
+		attachEvent: () => void;
+		detachEvent: () => void;
+		scrollIntoView: (this: Element) => void;
+	};
 	prototype.attachEvent = () => {};
 	prototype.detachEvent = () => {};
+	scrolledIntoView = [];
+	prototype.scrollIntoView = function () {
+		scrolledIntoView.push(this);
+	};
 });
 
 const record: Decision = {
@@ -107,9 +117,11 @@ function buttonNames() {
 	return Array.from(document.querySelectorAll("button"), item => item.textContent?.trim());
 }
 
+/** The title field, by its accessible name: the label around it reads Title. */
 function titleField() {
-	const result = document.querySelector<HTMLInputElement>('input[placeholder="Decision title"]');
-	if (!result) throw new Error("Missing title field");
+	const label = Array.from(document.querySelectorAll("label")).find(item => item.textContent === "Title");
+	const result = label?.control;
+	if (!(result instanceof HTMLInputElement)) throw new Error("Missing title field");
 	return result;
 }
 
@@ -204,12 +216,14 @@ it("treats the stored status in another letter case as unchanged while editing",
 	expect(button("Save").disabled).toBe(true);
 });
 
-it("saves with Ctrl+S and cancels with Escape typed in a section editor", async () => {
+it("saves with Ctrl+S and cancels with Escape typed in a section editor, but not with Escape on the Status control", async () => {
 	const { container, writes } = await openDecision(`${decisionPath}?edit=true`);
 	await act(async () => setNativeInputValue(sectionField("Context"), "Saved by keyboard"));
 	await act(async () => press(sectionField("Context"), { key: "s", code: "KeyS", ctrlKey: true }));
 	expect(bodies(writes)).toEqual([{ context: "Saved by keyboard" }]);
 	await act(async () => button("Edit").click());
+	await act(async () => press(statusControl(), { key: "Escape", code: "Escape" }));
+	expect(container.querySelector("textarea")).not.toBeNull();
 	await act(async () => setNativeInputValue(sectionField("Context"), "Dropped by Escape"));
 	await act(async () => press(sectionField("Context"), { key: "Escape", code: "Escape" }));
 	expect(writes).toHaveLength(1);
@@ -222,7 +236,10 @@ it.each([400, 404, 409, 500])("keeps the edit and reports a %i refusal", async s
 	await act(async () => setNativeInputValue(sectionField("Consequences"), "Keep my input"));
 	await act(async () => button("Save").click());
 	expect(writes).toHaveLength(1);
-	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Server refused this write.");
+	const alert = container.querySelector('[role="alert"]');
+	expect(alert?.textContent).toContain("Server refused this write.");
+	// Save is reachable with the message scrolled out of view, so the refusal is brought into view.
+	expect(alert !== null && scrolledIntoView.includes(alert)).toBe(true);
 	expect(sectionField("Consequences").value).toBe("Keep my input");
 });
 

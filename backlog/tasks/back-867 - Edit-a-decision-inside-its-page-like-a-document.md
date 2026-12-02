@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:08Z'
-updated_date: '2026-12-02T00:34:16Z'
+updated_date: '2026-12-02T01:05:13Z'
 labels:
   - web
 dependencies:
@@ -31,6 +31,7 @@ modified_files:
   - src/web/components/PageHeader.tsx
   - src/test/web-record-archive.test.tsx
   - src/test/web-decision-save.test.tsx
+  - src/web/styles/source.css
 type: enhancement
 ordinal: 460000
 ---
@@ -95,4 +96,6 @@ Browser (built binary, Chrome, light and dark, 1440 and 390 px): edit, create, a
 Observed, not changed: the placeholder of the record title field draws in the full ink color in both themes (measured on the screenshots), so an empty title reads like an entered one. The document page's title field had no placeholder color before, nor did the old decision title field. Suggested follow-up: placeholder:text-ink-3 on RecordTitleField, as the task page's title field has; it changes the document page's look, so it was left out here.
 
 Full suite: bun run test gave 3779 pass, 13 skip, 24 fail, exactly the known 24 of this machine (3 update-nix on the Node version, 18 in cli-decision-archive and cli-create-preserves-existing-files after the DEBUG leak, 3 server timeouts under load). The CI-style run (run-ci-tests --profile=full --parallel=4 --isolate) on the final code: DOM pass 529 pass, 0 fail; parallel pass 3247 pass, 20 fail, all git-heavy commit-failure, linked-record and CLI pipe tests hitting the 5 s timeout under load; their three files pass alone (43 tests). Workspace decisions checked in the browser: Workspace breadcrumb and the Workspace default choice; that label wraps onto two lines inside the badge at the Properties width.
+
+Review round: a refused save shows the document page's boxed alert and is scrolled into view (16 px scroll margin) because Save and Ctrl or Cmd+S work from anywhere; the section names in edit mode use the reading page's section heading style (record-section-heading shares the rule of the Markdown h2 in source.css), in a column with the task page's 22 px gap; RecordTitleField's placeholder is ink-3 (the document page's too); the Create or Save label is inline; comments explain why the form is h-full and that the fieldset disables every field and button. Tests: Escape on the Status control keeps the edit; a refusal is scrolled into view; the title field is found by its accessible name. The new assertions fail when the exclusion or the scroll is removed. Checked in Chrome at 1440 and 390 px, light and dark: editing, creating, and a refused save triggered at the bottom of the page comes into view under the pinned header without moving the app frame; the section headings have the reading page's computed style; the document page's title placeholder is dimmed as well.
 <!-- SECTION:NOTES:END -->
