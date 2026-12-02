@@ -243,3 +243,28 @@ export function RecordProperties({ children }: { children: ReactNode }) {
 		</section>
 	);
 }
+
+/** The title of a document or decision being edited: a field in the title's place, in the title's type (record-title). */
+export function RecordTitleField({
+	value,
+	placeholder,
+	onChange,
+}: {
+	value: string;
+	placeholder: string;
+	onChange: (value: string) => void;
+}) {
+	return (
+		<label className="grid gap-2">
+			<span className="section-caption">Title</span>
+			<input
+				type="text"
+				required
+				className="w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-ink placeholder:text-ink-3 focus-ring record-title"
+				placeholder={placeholder}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+			/>
+		</label>
+	);
+}

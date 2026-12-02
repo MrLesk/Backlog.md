@@ -191,6 +191,7 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 			<DecisionEditor
 				key={id ?? "new"}
 				record={decision}
+				dateFormat={dateFormat}
 				onCancel={() => {
 					if (id) setEditId(null);
 					else navigate("/decisions");
