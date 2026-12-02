@@ -7,6 +7,7 @@ import type { Decision, Document, SearchResult, Task } from "../types/index.ts";
 import SideNavigation from "../web/components/SideNavigation";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { apiClient } from "../web/lib/api";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
@@ -54,7 +55,16 @@ const originalGlobals = {
 	HTMLElement: globalThis.HTMLElement,
 	Node: globalThis.Node,
 	fetch: globalThis.fetch,
+	WebSocket: globalThis.WebSocket,
 };
+
+/** A connection that never opens: a workspace's sidebar listens to each project's changes, and these tests make none. */
+class QuietSocket {
+	onopen = null;
+	onmessage = null;
+	onclose = null;
+	close() {}
+}
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
 afterEach(async () => {
@@ -73,8 +83,22 @@ function Address() {
 	return <output aria-label="Address">{location.pathname + location.search}</output>;
 }
 
-const render = async (sidebar: ReactNode = <SideNavigation statuses={STATUSES} />) => {
-	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://localhost/" });
+interface RenderOptions {
+	/** The router's base, as a project page of a workspace has it: /projects/<key>. */
+	basename?: string;
+	/** The page's path under the base. */
+	path?: string;
+	/** Answers the requests it knows, at once or later; every other request gets an empty answer. */
+	answer?: (url: URL) => Response | Promise<Response> | undefined;
+}
+
+const render = async (
+	sidebar: ReactNode = <SideNavigation statuses={STATUSES} />,
+	{ basename = "", path = "/tasks", answer }: RenderOptions = {},
+) => {
+	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+		url: `http://localhost${basename}${path}`,
+	});
 	globalThis.window = dom.window as unknown as Window & typeof globalThis;
 	globalThis.document = dom.window.document;
 	globalThis.navigator = dom.window.navigator;
@@ -85,14 +109,18 @@ const render = async (sidebar: ReactNode = <SideNavigation statuses={STATUSES} /
 	globalThis.HTMLElement = dom.window.HTMLElement;
 	globalThis.Node = dom.window.Node;
 	globalThis.localStorage = dom.window.localStorage;
-	// The sidebar's foot asks for the version; every other request would come from search.
-	globalThis.fetch = mock(async () => Response.json({})) as unknown as typeof fetch;
+	// The sidebar's foot asks for the version, and in a workspace its list asks each project for its counts.
+	globalThis.fetch = mock(
+		async (input: RequestInfo | URL) =>
+			(await answer?.(new URL(String(input), "http://localhost"))) ?? Response.json({}),
+	) as unknown as typeof fetch;
+	globalThis.WebSocket = QuietSocket as unknown as typeof WebSocket;
 	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 	root = createRoot(document.getElementById("root") as HTMLElement);
 	await act(async () => {
 		root?.render(
 			<ThemeProvider>
-				<MemoryRouter initialEntries={["/tasks"]}>
+				<MemoryRouter basename={basename || undefined} initialEntries={[basename + path]}>
 					{sidebar}
 					<Address />
 				</MemoryRouter>
@@ -315,19 +343,17 @@ describe("search dialog", () => {
 	});
 
 	it("closes the navigation drawer when search opens from it", async () => {
-		const onOpenDrawer = mock(() => {});
 		const onCloseDrawer = mock(() => {});
-		await render(<SideNavigation statuses={STATUSES} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} />);
+		await render(<SideNavigation statuses={STATUSES} onCloseDrawer={onCloseDrawer} />);
 
 		await openSearch();
 		expect(onCloseDrawer).toHaveBeenCalledTimes(1);
 		expect(document.activeElement).toBe(field());
 		await press(field(), "Escape");
 
-		// The shortcut opens search too, and never the drawer.
+		// The shortcut opens search too.
 		await press(document.body, "k", { ctrlKey: true });
 		expect(onCloseDrawer).toHaveBeenCalledTimes(2);
-		expect(onOpenDrawer).not.toHaveBeenCalled();
 		expect(dialog()).not.toBeNull();
 	});
 
@@ -351,5 +377,260 @@ describe("search dialog", () => {
 		expect(options().map(resultIdOf)).toEqual(["BACK-2"]);
 		const requests = (globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls.map(([url]) => String(url));
 		expect(requests.some((url) => url.includes("/api/search"))).toBe(false);
+	});
+});
+
+describe("search dialog in a workspace", () => {
+	const exportTask = task("ORCH-1", "Export invoices as CSV", "In Progress");
+	const numbering: Document = { ...guide, id: "doc-2", title: "Invoice numbering rules" };
+	const invoicePage = task("PEAR-1", "Invoice page", "Doing");
+	const inAccount: Decision = { ...oauth, id: "decision-1", title: "Show invoices in the account", status: "accepted" };
+	// The workspace file as the server describes it: Ledger's folder is missing, so the browser cannot open Ledger.
+	const PROJECTS = [
+		{ id: "orchard", path: "/orchard", name: "Orchard" },
+		{ id: "pear", path: "/pear", name: "Pear Store" },
+		{ id: "ledger", path: "/ledger", name: "Ledger", error: "Project directory is missing" },
+		{ id: "fig", path: "/fig", name: "Fig" },
+	];
+	// What each project's own search finds. Pear Store's task is the best match of all, and Fig's search fails.
+	const SEARCHES: Record<string, SearchResult[]> = {
+		orchard: [
+			{ type: "task", task: exportTask, score: 0.3 },
+			{ type: "document", document: numbering, score: 0.4 },
+		],
+		pear: [
+			{ type: "task", task: invoicePage, score: 0.1 },
+			{ type: "decision", decision: inAccount, score: 0.2 },
+		],
+	};
+	const PROJECT_STATUSES: Record<string, string[]> = {
+		orchard: STATUSES,
+		pear: ["Queued", "Doing", "Shipped"],
+		fig: STATUSES,
+	};
+
+	// Each project's routes: its search, which fails for Fig, its statuses, and the counts or records the sidebar reads.
+	const PROJECT_ROUTES: Record<string, (projectId: string) => Response> = {
+		search: (projectId) =>
+			projectId === "fig"
+				? Response.json({ error: "Search failed" }, { status: 500 })
+				: Response.json(SEARCHES[projectId] ?? []),
+		statuses: (projectId) => Response.json(PROJECT_STATUSES[projectId]),
+		overview: () =>
+			Response.json({
+				config: { projectName: "", statuses: STATUSES },
+				tasks: [],
+				openTasks: 0,
+				statusCounts: [],
+				branch: null,
+				decisions: [],
+				drafts: [],
+			}),
+	};
+	/** Answers a request to a project's route, /projects/<key>/api/<route>. */
+	const answerProjects = (url: URL) => {
+		const [, , projectId = "", , route = ""] = url.pathname.split("/");
+		return PROJECT_ROUTES[route]?.(projectId);
+	};
+
+	/** The sidebar of a workspace on a project's Tasks page, or on the Overview when no project is open. */
+	const renderWorkspace = (openProject?: string, answer: RenderOptions["answer"] = answerProjects) =>
+		render(
+			<WorkspaceProvider projects={PROJECTS} selectedId={openProject}>
+				<SideNavigation statuses={STATUSES} />
+			</WorkspaceProvider>,
+			openProject ? { basename: `/projects/${openProject}`, answer } : { path: "/", answer },
+		);
+
+	const requestsTo = (route: string) =>
+		(globalThis.fetch as unknown as Mock<typeof fetch>).mock.calls
+			.map(([url]) => String(url))
+			.filter((url) => url.includes(`/api/${route}`))
+			.sort();
+	// The name of each group of the list: a project and a kind, or the caption of the matching projects.
+	const groupNames = () =>
+		Array.from(
+			dialog()?.querySelectorAll("[role='listbox'] > [role='group']") ?? [],
+			(group) =>
+				group.getAttribute("aria-label") ??
+				document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+		);
+	const WORKSPACE_IDS = ["ORCH-1", "ORCH-9", "doc-2", "PEAR-1", "decision-1"];
+	const workspaceIdOf = (option: Element | null | undefined) =>
+		WORKSPACE_IDS.find((id) => option?.textContent?.includes(id));
+	const optionWithId = (id: string) => options().find((option) => workspaceIdOf(option) === id);
+	// The entries of "Not searched", each a button that opens the whole reason below it.
+	const notSearched = () =>
+		Array.from(
+			Array.from(dialog()?.querySelectorAll("section") ?? [])
+				.find((section) => section.querySelector("h3")?.textContent === "Not searched")
+				?.querySelectorAll<HTMLButtonElement>("li > button") ?? [],
+		);
+	const reasonOf = (entry: HTMLButtonElement) => document.getElementById(entry.getAttribute("aria-controls") ?? "");
+
+	/**
+	 * The pages that clicked links load as pages of their own: the browser loads a link's page when the app leaves the
+	 * click to it, and the app opens its own links in place. The app's handlers run where React listens for the dialog,
+	 * on the body, which the dialog's frame lets no click leave. So the check joins the body's listeners while the click
+	 * is on its way down, runs after the app's, and then holds the click back, because JSDOM loads no other page.
+	 */
+	const recordPageLoads = () => {
+		const loads: string[] = [];
+		const onClick = (event: MouseEvent) => {
+			const link = (event.target as Element | null)?.closest?.("a");
+			if (!link) return;
+			const afterTheApp = () => {
+				if (!event.defaultPrevented) loads.push(new URL(link.href).pathname);
+				event.preventDefault();
+			};
+			document.body.addEventListener("click", afterTheApp, { once: true });
+		};
+		document.addEventListener("click", onClick, true);
+		return loads;
+	};
+
+	it("searches every project the browser can open at once, each with its own search, and lists them together", async () => {
+		// Orchard answers last.
+		const orchardAnswer = Promise.withResolvers<Response>();
+		await renderWorkspace("orchard", (url) =>
+			url.pathname === "/projects/orchard/api/search" ? orchardAnswer.promise : answerProjects(url),
+		);
+		await openSearch();
+		await typeQuery("invoice");
+
+		// One request to each project's own search, all sent before any answer, and none for Ledger.
+		expect(requestsTo("search")).toEqual([
+			"/projects/fig/api/search?query=invoice&limit=15",
+			"/projects/orchard/api/search?query=invoice&limit=15",
+			"/projects/pear/api/search?query=invoice&limit=15",
+		]);
+		// Nothing is listed until every project has answered.
+		expect(statusLine()).toBe("Searching…");
+		expect(options().map((option) => option.textContent)).toEqual([]);
+
+		await act(async () => orchardAnswer.resolve(Response.json(SEARCHES.orchard)));
+		expect(statusLine()).toBe("");
+		// The open project first, then the others in the order of the workspace file.
+		expect(groupNames()).toEqual(["Orchard Tasks", "Orchard Docs", "Pear Store Tasks", "Pear Store Decisions"]);
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "doc-2", "PEAR-1", "decision-1"]);
+	});
+
+	it("drops the answers for older text, and reads each project's statuses once while it is open", async () => {
+		const olderAnswer = Promise.withResolvers<Response>();
+		await renderWorkspace("orchard", (url) =>
+			url.pathname === "/projects/orchard/api/search" && url.searchParams.get("query") === "inv"
+				? olderAnswer.promise
+				: answerProjects(url),
+		);
+		await openSearch();
+		await typeQuery("inv");
+		await typeQuery("invoice");
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "doc-2", "PEAR-1", "decision-1"]);
+
+		// Orchard's answer for "inv" lands after "invoice" was searched, and is dropped.
+		const older: SearchResult[] = [{ type: "task", task: task("ORCH-9", "Old answer", "To Do"), score: 0.01 }];
+		await act(async () => olderAnswer.resolve(Response.json(older)));
+		expect(options().map(workspaceIdOf)).not.toContain("ORCH-9");
+		expect(requestsTo("statuses")).toEqual([
+			"/projects/fig/api/statuses",
+			"/projects/orchard/api/statuses",
+			"/projects/pear/api/statuses",
+		]);
+	});
+
+	it("opens the best match of all projects, and a result of another project as a page of that project", async () => {
+		await renderWorkspace("orchard");
+		const pageLoads = recordPageLoads();
+		await openSearch();
+		await typeQuery("invoice");
+
+		// The best match is chosen first, though its project is listed second, and Enter loads the task's page there.
+		expect(workspaceIdOf(chosen())).toBe("PEAR-1");
+		await press(field(), "Enter");
+		expect(dialog()).toBeNull();
+		expect(pageLoads).toEqual(["/projects/pear/tasks/PEAR-1/invoice-page"]);
+		expect(address()).toBe("/tasks");
+
+		// A result of the open project opens in the app, as its row in the Tasks list does.
+		await openSearch();
+		await waitForSearch();
+		await act(async () => optionWithId("ORCH-1")?.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true })));
+		await press(field(), "Enter");
+		expect(address()).toBe("/tasks?task=ORCH-1");
+		expect(pageLoads).toHaveLength(1);
+
+		// A decision of another project is a page of that project.
+		await openSearch();
+		await waitForSearch();
+		expect(optionWithId("decision-1")?.getAttribute("href")).toBe("/projects/pear/decisions/1/show-invoices-in-the-account");
+	});
+
+	it("names each project that was not searched after the results, with its reason cut to a line that opens whole", async () => {
+		await renderWorkspace("orchard");
+		await openSearch();
+		await typeQuery("invoice");
+
+		// The others' results stay listed.
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "doc-2", "PEAR-1", "decision-1"]);
+		expect(notSearched().map((entry) => entry.textContent)).toEqual([
+			"LedgerProject directory is missing",
+			"FigSearch failed",
+		]);
+		const fig = notSearched()[1] as HTMLButtonElement;
+		expect(fig.getAttribute("aria-expanded")).toBe("false");
+		expect(reasonOf(fig)?.hidden).toBe(true);
+		await act(async () => fig.click());
+		expect(fig.getAttribute("aria-expanded")).toBe("true");
+		expect(reasonOf(fig)?.hidden).toBe(false);
+		expect(reasonOf(fig)?.textContent).toBe("Search failed");
+	});
+
+	it("says the search failed when no project could be searched", async () => {
+		spyOn(console, "error").mockImplementation(() => {});
+		await renderWorkspace("orchard", (url) =>
+			url.pathname.endsWith("/api/search") ? new Response("Unavailable", { status: 503 }) : answerProjects(url),
+		);
+		await openSearch();
+		await typeQuery("invoice");
+
+		expect(statusLine()).toBe("Search failed");
+		expect(notSearched().map((entry) => entry.textContent?.split(":")[0])).toEqual([
+			"OrchardHTTP 503",
+			"Pear StoreHTTP 503",
+			"LedgerProject directory is missing",
+			"FigHTTP 503",
+		]);
+	});
+
+	it("chooses another project whose name matches first, and Enter opens it at once while the search runs", async () => {
+		await renderWorkspace("orchard");
+		const pageLoads = recordPageLoads();
+		await openSearch();
+		// The open project is not offered: opening it would only load this page again.
+		await type("orch");
+		expect(options().map((option) => option.textContent)).toEqual([]);
+
+		await type("pear");
+		expect(statusLine()).toBe("Searching…");
+		expect(chosen()?.textContent).toBe("Pear Store");
+		await press(field(), "Enter");
+		expect(dialog()).toBeNull();
+		expect(pageLoads).toEqual(["/projects/pear/tasks"]);
+	});
+
+	it("opens the same dialog from the workspace view, where a project is found by its name", async () => {
+		await renderWorkspace();
+		// The sidebar has the search button of a project, and no field that filters the projects.
+		expect(sidebarSearch()).toBeTruthy();
+		expect(document.querySelector("#root input")).toBeNull();
+
+		await press(document.body, "k", { ctrlKey: true });
+		await typeQuery("orch");
+		expect(chosen()?.textContent).toBe("Orchard");
+		expect(chosen()?.getAttribute("href")).toBe("/projects/orchard/board");
+		// No project is open: after the matching projects come the projects in the order of the workspace file, and each
+		// result loads its page.
+		expect(groupNames()).toEqual(["Projects", "Orchard Tasks", "Orchard Docs", "Pear Store Tasks", "Pear Store Decisions"]);
+		expect(optionWithId("ORCH-1")?.getAttribute("href")).toBe("/projects/orchard/board/ORCH-1/export-invoices-as-csv");
 	});
 });

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:16Z'
-updated_date: '2026-12-02T06:46:06Z'
+updated_date: '2026-12-02T06:55:46Z'
 labels:
   - web
 dependencies:
@@ -14,6 +14,12 @@ references:
   - src/web/components/SideNavigation.tsx
   - src/server/index.ts
   - src/core/workspace.ts
+modified_files:
+  - src/web/components/SideNavigation.tsx
+  - src/web/components/WorkspaceNavigation.tsx
+  - src/web/components/BrowserFrame.tsx
+  - src/web/components/SearchDialog.tsx
+  - src/test/web-search-dialog.test.tsx
 type: feature
 ordinal: 462000
 ---
@@ -81,4 +87,20 @@ Plan for review (phase 1, 2026-12-02), for the per-project search decided on 202
 
 <!-- SECTION:NOTES:BEGIN -->
 Scope change (2026-12-02): the workspace's own documents and decisions are left out of the search. Reusing a project's search on the records creates folders there, and the owner is reconsidering workspace-owned records. The exact flag in the CLI instructions waits for the owner's decision on naming the workspace project option.
+
+Implemented as planned (phase 2, 2026-12-02); the CLI instructions section (criterion #8) waits for the owner's decision on the flag name, so src/guidelines/cli-instructions/workspace.md is unchanged.
+
+- SearchDialog.tsx: in a workspace `searchProjects` sends each project's own search, all at once, through `new ApiClient({ projectId, retries: 0 }).search(searchRequestOf(text))`, and waits for every answer with Promise.all over per-project outcomes (a failing project is caught and becomes its own answer, so this is Promise.allSettled in effect). A project the workspace list shows with an error gets no request and is named under "Not searched" with that error. Statuses come from `/projects/<key>/api/statuses` once per opening (a promise kept per project in a ref). The status line says "Search failed" only when no project could be searched; otherwise each failure is named with its reason. The search reads the project list from a ref, so the list's updates (counts arriving) do not search again.
+- Reused from d1dadfe3: Projects group (the open project left out, Enter on a chosen project at once), sections per project, no kind captions in a workspace, the 12ch ID cap, "Not searched" with folded reasons, other projects' results as their own pages, the sidebar button instead of Find project (SideNavigation, WorkspaceNavigation, BrowserFrame unchanged from d1dadfe3).
+
+Verification:
+- src/test/web-search-dialog.test.tsx: 17 cases. The 7 workspace cases fail on BACK-868's dialog and sidebar and pass now: one request per project sent before any answer and listed together, none for a project listed with an error; older text's answers dropped and statuses read once; the best match of another project loads its page, an open-project result opens in the app, another project's decision links to its page; a failed search and a listed error named with reasons that open whole; "Search failed" when no project could be searched; a matching project other than the open one chosen first and opened at once; the workspace view's button, Ctrl+K and a project found by name.
+- check:types, check . and the web and search tests (550 in 50 files) pass; codehygiene finds nothing on the changed lines (one route ladder in the test became a lookup table).
+- Built browser on a scratch workspace (two projects, one missing, one whose search answer was replaced in the page by the route's 500): light, dark and 390 px, no sideways scroll; each query sent one request per project the browser serves; Enter on another project's best match loaded /projects/pear/tasks/PEAR-1/invoice-page, a project name and Enter loaded /projects/pear/tasks before the search answered, an open-project result opened over the Tasks page, another project's decision loaded its page.
+
+Measured cost (scratch workspace: a full copy of this repository with 356 branches, 10 days of cross-branch reading and remote operations, plus two small projects):
+- first search: 2.0 s for the big project, with a `git fetch` (FETCH_HEAD appeared), about 0.02 s for the small ones; the dialog waits about 2.05 s;
+- later searches: 0.50 to 0.57 s for the big project (its search refreshes tasks each time), 1 to 2 ms for the small ones;
+- server memory: 59 MB idle, 648 MB after the first search, 737 MB after another; the content stores stay up for the session.
+- A project's first search also creates its missing data folders: a config-only project got its whole `tracker/` tree from one `/api/search`, as opening its page does; `/api/statuses` writes nothing. Searching from the dialog now does this for every project at once.
 <!-- SECTION:NOTES:END -->
