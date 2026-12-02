@@ -1537,7 +1537,7 @@ export default function TaskDetails({
               <PropertySelect
                 label="Task priority"
                 value={priority}
-                choices={[{ value: "", label: "No Priority" }, ...priorityOptions]}
+                choices={[{ value: "", label: "No priority" }, ...priorityOptions]}
                 onChange={(value) => void handleInlineMetaUpdate({ priority: value as Task["priority"] })}
               >
                 <PriorityBars priority={priority || undefined} priorities={availablePriorities} />
@@ -1764,7 +1764,7 @@ export default function TaskDetails({
       <Modal
         isOpen
         onClose={closeTask}
-        title={isDraftMode ? "Create New Draft" : "Create New Task"}
+        title={isDraftMode ? "Create new draft" : "Create new task"}
         maxWidthClass="max-w-5xl"
         disableEscapeClose
         actions={<div className="flex flex-nowrap items-center justify-end gap-2">{editActions}</div>}

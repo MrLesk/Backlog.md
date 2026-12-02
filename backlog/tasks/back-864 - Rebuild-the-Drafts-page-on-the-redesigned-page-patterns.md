@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:56Z'
-updated_date: '2026-12-01T23:50:42Z'
+updated_date: '2026-12-02T00:24:56Z'
 labels:
   - web
 dependencies:
@@ -16,6 +16,15 @@ references:
   - src/web/components/RecordPage.tsx
   - src/web/App.tsx
   - src/web/components/TaskDetails.tsx
+modified_files:
+  - src/web/components/TaskPageLayout.tsx
+  - src/web/components/TaskToolbar.tsx
+  - src/web/components/DraftsList.tsx
+  - src/web/App.tsx
+  - src/web/components/TaskDetails.tsx
+  - src/test/web-draft-editing.test.tsx
+  - src/test/web-task-details-final-summary.test.tsx
+  - src/test/web-app-open-detail-refresh.test.tsx
 type: enhancement
 ordinal: 457000
 ---
@@ -73,3 +82,25 @@ Q2. The create dialog's Priority choices start with "No Priority" (TaskDetails.t
 Q3. New draft as PRIMARY_BUTTON is 26 px with 12 px text; New task is 32 px and New doc and New decision are 30 px. Recommended as written, since PRIMARY_BUTTON is the shared compact primary button; the alternative is the look of the record pages' New.
 Q4. BACK-863 also needs flat rows in the Tasks look. This plan needs no shared row; if one is wanted for both pages, decide it before either page builds its row.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built as planned, with the answers to Q1 to Q4:
+- Q1. The rows follow `backlog draft list`: sortTasks(drafts, "priority", priorities), so priority, then ID. Test added.
+- Q2. The priority choice without a value reads "No priority" (TaskDetails.tsx). Two tests that found the priority select by its old option text now find it by its name, Task priority (web-task-details-final-summary, web-app-open-detail-refresh).
+- Q3. The look of New task moved out of TaskToolbar into NEW_BUTTON and NewButtonIcon, next to PRIMARY_BUTTON in TaskPageLayout.tsx. New task and New draft use both; the plus is part of that look, so it is defined there too.
+- Q4. No shared row. DraftRow and DraftRowDetails (split as TaskRow and TaskRowDetails are) use only PriorityBars, StatusMark, TaskLink with taskLinkLabel, TaskTags, StoredDate, isTaskOpeningClick and useOpenTask.
+
+Promote guard: as Accept and Reject on the decision page, every Promote to task is aria-disabled while a promotion runs, and a ref turns away a second click before any render. With disabled, React skips the button's handler, but a click still reached the row in the test and opened the draft.
+
+A draft without tags hides the empty tags cell, so its details start under the ID. TaskList's rows keep that empty cell, which indents the details of a task without tags by 12 px at narrow widths; left as it is.
+
+The comment in web-draft-editing.test.tsx that said the Drafts page reports the new ID is corrected: promotion answers { success: true } and no screen shows the new ID.
+
+Observed, not changed: the dialog that creates a draft shows Draft with the empty ring of a first status, because App gives that dialog ['Draft', ...statuses]; the Drafts rows and the draft's own page show the dashed ring.
+
+Checks: bun run check:types and bun run check . pass. Focused web tests: 99 pass. bun run test: 3780 pass, 13 skip, 24 fail, the known list (3 update-nix for the Node version, 18 in cli-decision-archive and cli-create-preserves-existing-files after offline-mode leaks DEBUG, 3 server tests timing out under load). CI-style run (run-ci-tests --profile=full --parallel=4 --isolate): DOM pass 529 pass; parallel pass 3264 pass, 4 fail, all 5 s timeouts in commit-failure-after-change and cli-pipe-output, whose 24 tests pass when run alone. codehygiene flagged deep nesting in the row's details, resolved by DraftRowDetails; no findings on the other changed lines.
+
+Rendered in a built binary with headless Chrome at 1440 px and 390 px, light and dark: drafts, no drafts, loading, a failed read, the create dialog, the Tasks header, a draft opened by a row click, and a promotion. At 390 px nothing is wider than the window and no control is cut off.
+<!-- SECTION:NOTES:END -->

@@ -8,9 +8,11 @@ import DraftsList from "../web/components/DraftsList.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import { taskRouteOf } from "../web/lib/task-links.ts";
 
 let activeRoot: Root | null = null;
 const originalFetch = globalThis.fetch;
+const STATUSES = ["To Do", "In Progress", "Done"];
 
 function draft(id: string, title: string): Task {
 	return {
@@ -61,7 +63,7 @@ function serveDrafts(current: () => Task[]): void {
 }
 
 function serveStatuses(): void {
-	serveJson(() => ["To Do", "In Progress", "Done"]);
+	serveJson(() => STATUSES);
 }
 
 let currentAddress = "";
@@ -72,7 +74,7 @@ function LocationProbe() {
 	return null;
 }
 
-async function renderDrafts(): Promise<HTMLElement> {
+async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void } = {}): Promise<HTMLElement> {
 	const container = setupDom();
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -80,13 +82,40 @@ async function renderDrafts(): Promise<HTMLElement> {
 			<MemoryRouter initialEntries={["/drafts"]}>
 				<LocationProbe />
 				<ThemeProvider>
-					<DraftsList onNewDraft={() => {}} />
+					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} />
 				</ThemeProvider>
 			</MemoryRouter>,
 		);
 		await Promise.resolve();
 	});
 	return container;
+}
+
+/** The row of a draft, found by the link its title is. */
+function draftRow(container: HTMLElement, id: string): HTMLElement {
+	const row = container.querySelector(`li a[aria-label^='Open ${id}:']`)?.closest("li");
+	if (!row) throw new Error(`No row for ${id}`);
+	return row as HTMLElement;
+}
+
+function buttonNamed(scope: HTMLElement, name: string): HTMLButtonElement | undefined {
+	return Array.from(scope.querySelectorAll("button")).find((button) => button.textContent === name);
+}
+
+async function click(element: Element | null | undefined): Promise<void> {
+	await act(async () => {
+		element?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+		await Promise.resolve();
+	});
+}
+
+/** Lets pending reads land, a few event-loop turns at most, until `condition` holds. */
+async function waitFor(condition: () => boolean): Promise<void> {
+	for (let turn = 0; turn < 20 && !condition(); turn++) {
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	}
 }
 
 afterEach(() => {
@@ -102,8 +131,7 @@ describe("Web drafts list", () => {
 		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
 		const container = await renderDrafts();
 
-		const headings = Array.from(container.querySelectorAll("h3"));
-		const target = headings.find((heading) => heading.textContent === "Second draft");
+		const target = container.querySelector("li a[aria-label^='Open DRAFT-2:']");
 		expect(target).toBeTruthy();
 
 		await act(async () => {
@@ -129,6 +157,81 @@ describe("Web drafts list", () => {
 
 		expect(container.textContent).toContain("Reviewed scope");
 		expect(container.textContent).not.toContain("First draft");
+	});
+
+	it("opens a draft from anywhere on its row, and its title links to the draft's own page for a new tab", async () => {
+		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
+		const container = await renderDrafts();
+		const row = draftRow(container, "DRAFT-2");
+
+		// Ctrl or Cmd-click and middle-click follow the link's address: the draft's own page, not the panel.
+		const titleAddress = row.querySelector("a")?.getAttribute("href") ?? "";
+		expect(taskRouteOf({ pathname: titleAddress, search: "" })).toEqual({ presentation: "page", taskId: "DRAFT-2" });
+
+		const idCell = Array.from(row.querySelectorAll("span")).find((cell) => cell.textContent === "DRAFT-2");
+		await click(idCell);
+
+		expect(currentAddress).toBe("/drafts?task=DRAFT-2");
+	});
+
+	it("promotes a draft from its row without opening it, and sends one request while the promotion runs", async () => {
+		let drafts = [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")];
+		const promotions: string[] = [];
+		let answerPromotion = () => {};
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === "POST") {
+				promotions.push(String(input));
+				await new Promise<void>((resolve) => {
+					answerPromotion = resolve;
+				});
+				drafts = drafts.filter((item) => item.id !== "DRAFT-2");
+				return Response.json({ success: true });
+			}
+			return Response.json(drafts);
+		}) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task"));
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task"));
+
+		expect(promotions).toEqual(["/api/drafts/DRAFT-2/promote"]);
+		expect(currentAddress).toBe("/drafts");
+
+		answerPromotion();
+		await waitFor(() => !container.textContent?.includes("Second draft"));
+
+		expect(container.textContent).not.toContain("Second draft");
+		expect(container.textContent).toContain("First draft");
+	});
+
+	it("says there are no drafts and still offers New draft", async () => {
+		serveDrafts(() => []);
+		let newDraftClicks = 0;
+		const container = await renderDrafts({
+			onNewDraft: () => {
+				newDraftClicks += 1;
+			},
+		});
+
+		expect(container.textContent).toContain("No drafts");
+		await click(buttonNamed(container, "New draft"));
+		expect(newDraftClicks).toBe(1);
+	});
+
+	it("lists the drafts in the order of `backlog draft list`: priority, then ID", async () => {
+		serveDrafts(() => [
+			{ ...draft("DRAFT-1", "Someday"), priority: "low" },
+			{ ...draft("DRAFT-2", "Urgent"), priority: "high" },
+			draft("DRAFT-3", "Unranked"),
+			{ ...draft("DRAFT-10", "Also urgent"), priority: "high" },
+		]);
+		const container = await renderDrafts();
+
+		const listedIds = Array.from(
+			container.querySelectorAll("li a[aria-label^='Open ']"),
+			(link) => link.getAttribute("aria-label")?.match(/^Open ([^:]+):/)?.[1],
+		);
+		expect(listedIds).toEqual(["DRAFT-2", "DRAFT-10", "DRAFT-1", "DRAFT-3"]);
 	});
 });
 
@@ -165,7 +268,7 @@ describe("Task view status field", () => {
 		serveStatuses();
 		const container = await renderPage(draft("DRAFT-1", "Draft under review"));
 
-		// Promotion stays on the Drafts page action, which is the only place that reports the new ID.
+		// A draft is promoted with Promote to task on the Drafts page, so its status here is shown, not a second way to promote.
 		expect(container.querySelector("select[aria-label='Task status']")).toBeNull();
 		const statusRow = Array.from(container.querySelectorAll("dt")).find((term) => term.textContent === "Status");
 		expect(statusRow?.nextElementSibling?.textContent).toBe("Draft");

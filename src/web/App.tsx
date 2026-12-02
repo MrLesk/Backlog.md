@@ -804,7 +804,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
             />
             {taskRoutes}
             {canWrite && (
-              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} dateFormat={config?.dateFormat} />} />
+              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} projects={availableProjects} dateFormat={config?.dateFormat} />} />
             )}
             {projectRecordRoutes}
             <Route path="settings" element={<Settings />} />
