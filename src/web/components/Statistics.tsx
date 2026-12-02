@@ -1,514 +1,385 @@
-import React, { useState, useEffect } from 'react';
-import { useBrowserAccess } from '../contexts/BrowserAccessContext';
-import { APP_PAGES } from '../lib/app-pages';
-import type { TaskStatistics } from '../../core/statistics';
-import type { Task } from '../../types';
-import { isTerminalStatus } from '../../utils/terminal-status';
-import { formatPriorityLabel } from '../../utils/priority-config';
-import LoadingSpinner from './LoadingSpinner';
-import { PageHeader } from './PageHeader';
-import StoredDate from './StoredDate';
-import TaskLink from './TaskLink';
+import { type ReactNode, useEffect, useState } from "react";
+import type { TaskStatistics } from "../../core/statistics";
+import type { Task } from "../../types";
+import { formatPriorityLabel } from "../../utils/priority-config";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { APP_PAGES } from "../lib/app-pages";
+import { taskLinkLabel } from "../lib/task-links.ts";
+import LoadingSpinner from "./LoadingSpinner";
+import OpenQuestionsMark from "./OpenQuestionsMark";
+import { PageHeader } from "./PageHeader";
+import PriorityBars from "./PriorityBars";
+import StatusMark from "./StatusMark";
+import StoredDate from "./StoredDate";
+import TaskLink, { isTaskOpeningClick, useOpenTask } from "./TaskLink";
 
-interface StatisticsData extends Omit<TaskStatistics, 'statusCounts' | 'priorityCounts'> {
+/** The statistics as the API sends them: getTaskStatistics, with its two maps turned into objects for JSON. */
+interface StatisticsData extends Omit<TaskStatistics, "statusCounts" | "priorityCounts"> {
 	statusCounts: Record<string, number>;
 	priorityCounts: Record<string, number>;
 }
 
 interface StatisticsProps {
+	/** The configured statuses in workflow order. */
 	statuses: string[];
-	tasks?: Task[];
+	/** The configured priorities, highest first. */
+	priorities?: string[];
+	/** Whether the app is still loading its tasks. */
 	isLoading?: boolean;
 	dateFormat?: string;
 }
 
-// A link to the task, so it opens like a task anywhere else and can open in a new tab. These pieces are defined outside
-// Statistics, so a render of the page keeps their elements: a task opened from one of these links returns focus to it
-// when it closes.
-function TaskPreview({
-	task,
-	showDate,
-	statuses,
-	dateFormat,
-}: {
-	task: Task;
-	showDate: 'created' | 'updated';
-	statuses: string[];
-	dateFormat?: string;
-}) {
-	const displayDate = showDate === 'created' ? task.createdDate : task.updatedDate || task.createdDate;
+// Shown one after another while the statistics load, so a slow load does not look stuck. A timer moves them on; they do
+// not follow the server's actual steps.
+const LOADING_MESSAGES = [
+	"Building statistics…",
+	"Loading local tasks…",
+	"Loading archived tasks…",
+	"Merging tasks…",
+	"Checking task states across branches…",
+	"Loading drafts…",
+	"Calculating statistics…",
+] as const;
 
-	return (
-		<TaskLink
-			task={task}
-			className="flex items-center space-x-3 p-3 bg-surface-2 rounded-control transition-colors duration-200 hover:bg-hover focus-ring"
-		>
-			<StatusIcon status={task.status} statuses={statuses} />
-			<div className="flex-1 min-w-0">
-				<p className="font-medium text-ink truncate">{task.title}</p>
-				<p className="text-sm text-ink-3">
-					<span className="font-mono">{task.id}</span> • {showDate === 'created' ? 'Created' : 'Updated'} <StoredDate value={displayDate} dateFormat={dateFormat} />
-				</p>
-			</div>
-		</TaskLink>
-	);
-}
+/** Two sections side by side on a wide page, with a hairline between them, and one under the other on a narrow page. */
+const SECTION_PAIR = "grid @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-line-soft";
 
-function StatusIcon({ status, statuses }: { status: string; statuses: string[] }) {
-	if (isTerminalStatus(status, statuses)) {
-		return (
-			<svg className="w-4 h-4 text-ink" fill="currentColor" viewBox="0 0 24 24">
-				<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-			</svg>
-		);
-	}
-	switch (status.toLowerCase()) {
-		case 'to do':
-			return (
-				<svg className="w-4 h-4 text-ink-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-				</svg>
-			);
-		case 'in progress':
-			return (
-				<svg className="w-4 h-4 text-accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-				</svg>
-			);
-		default:
-			return (
-				<svg className="w-4 h-4 text-ink-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-				</svg>
-			);
-	}
-}
-
-function PriorityIcon({ priority }: { priority: string }) {
-	switch (priority.toLowerCase()) {
-		case 'high':
-		case 'medium':
-		case 'low':
-			return (
-				<svg className="w-4 h-4 text-ink-2" fill="currentColor" viewBox="0 0 24 24">
-					<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
-				</svg>
-			);
-		default:
-			return (
-				<svg className="w-4 h-4 text-ink-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
-				</svg>
-			);
-	}
-}
-
-const Statistics: React.FC<StatisticsProps> = ({
-	statuses,
-	tasks: _tasks,
-	isLoading: externalLoading,
-	dateFormat,
-}) => {
+/**
+ * The Statistics page of a project: its totals, its tasks by status and by priority, the tasks created and changed in
+ * the last 7 days, and its health. Every number comes from getTaskStatistics (src/core/statistics.ts), which the server
+ * runs for /api/statistics; the page only adds the remaining count and the share of all tasks in each breakdown row.
+ */
+export default function Statistics({ statuses, priorities, isLoading, dateFormat }: StatisticsProps) {
 	const { apiClient } = useBrowserAccess();
 	const [statistics, setStatistics] = useState<StatisticsData | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
-	const [loadingMessage, setLoadingMessage] = useState('Building statistics...');
+	const [failed, setFailed] = useState(false);
+	const [loadingMessage, setLoadingMessage] = useState<string>(LOADING_MESSAGES[0]);
 
+	// Loads once, when the page opens.
 	useEffect(() => {
 		let isMounted = true;
-		let messageInterval: NodeJS.Timeout | undefined;
+		let messageIndex = 0;
+		// 800ms, so a person can read each message. The last one stays until the statistics arrive.
+		const messageTimer = setInterval(() => {
+			messageIndex += 1;
+			const message = LOADING_MESSAGES[messageIndex];
+			if (message) setLoadingMessage(message);
+			else clearInterval(messageTimer);
+		}, 800);
 
-		const fetchStatistics = async () => {
-			if (!isMounted) return;
-			
-			try {
-				setLoading(true);
-				setError(null);
-				
-				// Loading messages that reflect actual backend operations
-				const loadingMessages = [
-					'Building statistics...',
-					'Loading local tasks...',
-					'Loading archived tasks...',
-					'Merging tasks...',
-					'Checking task states across branches...',
-					'Loading drafts...',
-					'Calculating statistics...'
-				];
-
-				// Start with first message
-				if (isMounted) setLoadingMessage(loadingMessages[0] || '');
-
-				// Cycle through loading messages at a readable pace
-				let messageIndex = 0;
-				messageInterval = setInterval(() => {
-					if (!isMounted || messageIndex >= loadingMessages.length - 1) {
-						clearInterval(messageInterval);
-						return;
-					}
-					messageIndex++;
-					setLoadingMessage(loadingMessages[messageIndex] || '');
-				}, 800); // 800ms so users can actually read each message
-
-				// Fetch data (this happens in parallel with message cycling)
-				const data = await apiClient.fetchStatistics();
-				
-				// Stop the message cycling once data arrives
-				if (messageInterval) {
-					clearInterval(messageInterval);
-				}
-				
-				if (isMounted) {
-					setStatistics(data);
-				}
-			} catch (err) {
-				if (isMounted) {
-					console.error('Failed to fetch statistics:', err);
-					setError('Failed to load statistics');
-				}
-			} finally {
-				if (isMounted) {
-					setLoading(false);
-				}
-			}
-		};
-
-		fetchStatistics();
+		apiClient
+			.fetchStatistics()
+			.then((data) => {
+				if (isMounted) setStatistics(data);
+			})
+			.catch((error) => {
+				if (!isMounted) return;
+				console.error("Failed to fetch statistics:", error);
+				setFailed(true);
+			})
+			.finally(() => {
+				clearInterval(messageTimer);
+				if (isMounted) setLoading(false);
+			});
 
 		return () => {
 			isMounted = false;
-			if (messageInterval) {
-				clearInterval(messageInterval);
-			}
+			clearInterval(messageTimer);
 		};
 	}, []);
 
-	if (loading || externalLoading) {
-		return (
-			<div className="flex flex-col justify-center items-center h-64 space-y-4">
-				<LoadingSpinner size="lg" text="" />
-				<div className="text-center">
-					<p className="text-lg font-medium text-ink">
-						{loading ? loadingMessage : 'Loading statistics...'}
-					</p>
-					<p className="text-sm text-ink-2 mt-1">
-						This might take a while...
-					</p>
-				</div>
-			</div>
-		);
-	}
-
-	if (error) {
-		return (
-			<div className="p-8 text-center">
-				<div className="bg-blocked-bg border border-blocked rounded-control p-6">
-					<p className="text-blocked font-medium">Error loading statistics</p>
-					<p className="text-blocked text-sm mt-1">{error}</p>
-				</div>
-			</div>
-		);
-	}
-
-	if (!statistics) {
-		return (
-			<div className="p-8 text-center">
-				<p className="text-ink-3">No statistics available</p>
-			</div>
-		);
-	}
-
-	const getStatusColor = (status: string) => {
-		if (isTerminalStatus(status, statuses)) return 'bg-surface-2 text-ink';
-		if (status.toLowerCase() === 'in progress') return 'bg-surface-2 text-accent-text';
-		return 'bg-surface-2 text-ink';
-	};
-
-	const priorityBreakdown = [
-		...Object.entries(statistics.priorityCounts).map(([priority, count]) => ({
-			key: `priority:${priority}`,
-			priority,
-			label: formatPriorityLabel(priority),
-			count,
-		})),
-		{
-			key: 'no-priority',
-			priority: '',
-			label: 'No Priority',
-			count: statistics.noPriorityCount,
-		},
-	].filter(({ count }) => count > 0);
-
 	return (
 		<>
-		<PageHeader title={APP_PAGES.statistics.label} />
-		<div className="max-w-7xl mx-auto p-6 space-y-8">
-			{/* Key Metrics Cards */}
-			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-				{/* Total Tasks */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<div className="flex items-center">
-						<div className="p-3 bg-surface-2 rounded-control">
-							<svg className="w-6 h-6 text-accent-text" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-							</svg>
-						</div>
-						<div className="ml-4">
-							<p className="font-mono text-2xl font-bold text-ink">{statistics.totalTasks}</p>
-							<p className="text-ink-2 text-sm">Total Tasks</p>
-						</div>
-					</div>
-				</div>
-
-				{/* Completed Tasks */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<div className="flex items-center">
-						<div className="p-3 bg-surface-2 rounded-control">
-							<svg className="w-6 h-6 text-ink" fill="currentColor" viewBox="0 0 24 24">
-								<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-							</svg>
-						</div>
-						<div className="ml-4">
-							<p className="font-mono text-2xl font-bold text-ink">{statistics.completedTasks}</p>
-							<p className="text-ink-2 text-sm">Completed</p>
-						</div>
-					</div>
-				</div>
-
-				{/* Completion Percentage */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<div className="flex items-center">
-						<div className="p-3 bg-surface-2 rounded-control">
-							<svg className="w-6 h-6 text-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-							</svg>
-						</div>
-						<div className="ml-4">
-							<p className="font-mono text-2xl font-bold text-ink">{statistics.completionPercentage}%</p>
-							<p className="text-ink-2 text-sm">Completion</p>
-						</div>
-					</div>
-				</div>
-
-				{/* Drafts */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<div className="flex items-center">
-						<div className="p-3 bg-surface-2 rounded-control">
-							<svg className="w-6 h-6 text-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-							</svg>
-						</div>
-						<div className="ml-4">
-							<p className="font-mono text-2xl font-bold text-ink">{statistics.draftCount}</p>
-							<p className="text-ink-2 text-sm">Drafts</p>
-						</div>
-					</div>
-				</div>
-			</div>
-
-			{/* Progress Bar */}
-			<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-				<h3 className="text-lg font-semibold text-ink mb-4">Overall Progress</h3>
-				<div className="w-full bg-surface-2 rounded-circle h-4 mb-2">
-					<div 
-						className="bg-ink h-4 rounded-circle transition-all duration-300"
-						style={{ width: `${statistics.completionPercentage}%` }}
-					></div>
-				</div>
-				<div className="flex justify-between text-sm text-ink-2">
-					<span>{statistics.completedTasks} completed</span>
-					<span>{statistics.totalTasks - statistics.completedTasks} remaining</span>
-				</div>
-			</div>
-
-			{/* Status and Priority Distribution */}
-			<div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-				{/* Status Distribution */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<h3 className="text-lg font-semibold text-ink mb-4">Status Distribution</h3>
-					<div className="space-y-4">
-						{Object.entries(statistics.statusCounts)
-							.filter(([, count]) => count > 0)
-							.map(([status, count]) => (
-							<div key={status} className="flex items-center justify-between">
-								<div className="flex items-center space-x-3">
-									<StatusIcon status={status} statuses={statuses} />
-									<span className={`px-3 py-1 rounded-chip text-sm font-medium ${getStatusColor(status)}`}>
-										{status}
-									</span>
-								</div>
-								<div className="flex items-center space-x-3">
-									<div className="text-right font-mono">
-										<div className="text-lg font-semibold text-ink">{count}</div>
-										<div className="text-xs text-ink-3">
-											{Math.round((count / statistics.totalTasks) * 100)}%
-										</div>
-									</div>
-									<div className="w-16 bg-surface-2 rounded-circle h-2">
-										<div 
-											className="bg-accent-strong h-2 rounded-circle transition-all duration-300"
-											style={{ width: `${(count / statistics.totalTasks) * 100}%` }}
-										></div>
-									</div>
-								</div>
-							</div>
-						))}
-					</div>
-				</div>
-
-				{/* Priority Distribution */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<h3 className="text-lg font-semibold text-ink mb-4">Priority Distribution</h3>
-					<div className="space-y-4">
-						{priorityBreakdown.map(({ key, priority, label, count }) => (
-							<div key={key} className="flex items-center justify-between">
-								<div className="flex items-center space-x-3">
-									<PriorityIcon priority={priority} />
-									<span className="rounded-chip bg-surface-2 px-3 py-1 text-sm font-medium text-ink-2">
-										{label}
-									</span>
-								</div>
-								<div className="flex items-center space-x-3">
-									<div className="text-right font-mono">
-										<div className="text-lg font-semibold text-ink">{count}</div>
-										<div className="text-xs text-ink-3">
-											{Math.round((count / statistics.totalTasks) * 100)}%
-										</div>
-									</div>
-									<div className="w-16 bg-surface-2 rounded-circle h-2">
-										<div
-											className="bg-ink h-2 rounded-circle transition-all duration-300"
-											style={{ width: `${(count / statistics.totalTasks) * 100}%` }}
-										></div>
-									</div>
-								</div>
-							</div>
-						))}
-					</div>
-				</div>
-			</div>
-
-			{/* Recent Activity */}
-			<div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-				{/* Recently Created */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<h3 className="text-lg font-semibold text-ink mb-4">Recently Created</h3>
-					{statistics.recentActivity.created.length > 0 ? (
-						<div className="space-y-3">
-							{statistics.recentActivity.created.map((task) => (
-								<TaskPreview key={task.id} task={task} showDate="created" statuses={statuses} dateFormat={dateFormat} />
-							))}
-						</div>
-					) : (
-						<p className="text-ink-3 text-sm">No recently created tasks</p>
-					)}
-				</div>
-
-				{/* Recently Updated */}
-				<div className="bg-surface rounded-panel shadow-sm border border-line p-6">
-					<h3 className="text-lg font-semibold text-ink mb-4">Recently Updated</h3>
-					{statistics.recentActivity.updated.length > 0 ? (
-						<div className="space-y-3">
-							{statistics.recentActivity.updated.map((task) => (
-								<TaskPreview key={task.id} task={task} showDate="updated" statuses={statuses} dateFormat={dateFormat} />
-							))}
-						</div>
-					) : (
-						<p className="text-ink-3 text-sm">No recently updated tasks</p>
-					)}
-				</div>
-			</div>
-
-			{/* Project Health - Completely redesigned as a summary row */}
-			<div className="bg-surface rounded-panel shadow-sm border border-line p-4">
-				<div className="flex items-center justify-between">
-					<h3 className="text-lg font-semibold text-ink">Project Health</h3>
-					
-					<div className="flex items-center space-x-4 text-sm">
-						<div className="flex items-center space-x-1">
-							<span className="text-ink-2">Avg age:</span>
-							<span className="font-medium text-ink">{statistics.projectHealth.averageTaskAge}d</span>
-						</div>
-						
-						{statistics.projectHealth.staleTasks.length > 0 && (
-							<div className="flex items-center space-x-1">
-								<div className="w-2 h-2 bg-you rounded-circle"></div>
-								<span className="font-medium text-you">{statistics.projectHealth.staleTasks.length} stale</span>
-							</div>
-						)}
-						
-						{statistics.projectHealth.blockedTasks.length > 0 && (
-							<div className="flex items-center space-x-1">
-								<div className="w-2 h-2 bg-blocked rounded-circle"></div>
-								<span className="font-medium text-blocked">{statistics.projectHealth.blockedTasks.length} blocked</span>
-							</div>
-						)}
-						
-						{statistics.projectHealth.staleTasks.length === 0 && statistics.projectHealth.blockedTasks.length === 0 && (
-							<div className="flex items-center space-x-1">
-								<div className="w-2 h-2 bg-ink rounded-circle"></div>
-								<span className="font-medium text-ink">All good!</span>
-							</div>
-						)}
-					</div>
-				</div>
-				
-				{/* Expandable task lists - only show if there are issues */}
-				{(statistics.projectHealth.staleTasks.length > 0 || statistics.projectHealth.blockedTasks.length > 0) && (
-					<div className="mt-4 pt-4 border-t border-line">
-						<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-							{/* Stale Tasks */}
-							{statistics.projectHealth.staleTasks.length > 0 && (
-								<div>
-									<h4 className="font-medium text-you mb-3 text-sm">
-										Stale Tasks (&gt;30 days)
-									</h4>
-									<p className="text-xs text-ink-2 mb-3">
-										Tasks that haven't been updated in over 30 days and may need attention or archiving
-									</p>
-									<div className="space-y-2">
-										{statistics.projectHealth.staleTasks.slice(0, 3).map((task) => (
-											<TaskPreview key={task.id} task={task} showDate="updated" statuses={statuses} dateFormat={dateFormat} />
-										))}
-										{statistics.projectHealth.staleTasks.length > 3 && (
-											<p className="text-xs text-ink-3 px-3">
-												+{statistics.projectHealth.staleTasks.length - 3} more stale tasks
-											</p>
-										)}
-									</div>
-								</div>
-							)}
-
-							{/* Blocked Tasks */}
-							{statistics.projectHealth.blockedTasks.length > 0 && (
-								<div>
-									<h4 className="font-medium text-blocked mb-3 text-sm">
-										Blocked Tasks
-									</h4>
-									<p className="text-xs text-ink-2 mb-3">
-										Tasks that cannot progress because their dependencies are not yet completed
-									</p>
-									<div className="space-y-2">
-										{statistics.projectHealth.blockedTasks.slice(0, 3).map((task) => (
-											<TaskPreview key={task.id} task={task} showDate="created" statuses={statuses} dateFormat={dateFormat} />
-										))}
-										{statistics.projectHealth.blockedTasks.length > 3 && (
-											<p className="text-xs text-ink-3 px-3">
-												+{statistics.projectHealth.blockedTasks.length - 3} more blocked tasks
-											</p>
-										)}
-									</div>
-								</div>
-							)}
-						</div>
-					</div>
-				)}
-			</div>
-
-		</div>
+			<PageHeader title={APP_PAGES.statistics.label} />
+			{loading || isLoading ? (
+				<LoadingSpinner text={loading ? loadingMessage : "Loading statistics…"} className="panel-gutter py-16" />
+			) : failed ? (
+				<p role="alert" className="panel-gutter py-10 text-center text-sm text-blocked">
+					Failed to load statistics
+				</p>
+			) : statistics ? (
+				<StatisticsReport statistics={statistics} statuses={statuses} priorities={priorities} dateFormat={dateFormat} />
+			) : (
+				<p className="panel-gutter py-10 text-center text-sm text-ink-2">No statistics available</p>
+			)}
 		</>
 	);
-};
+}
 
-export default Statistics;
+interface StatisticsReportProps {
+	statistics: StatisticsData;
+	statuses: string[];
+	priorities?: string[];
+	dateFormat?: string;
+}
+
+/**
+ * The page once its statistics have loaded: the totals, the breakdowns by status and by priority, the recent tasks and
+ * the project's health. The pieces below are defined outside it, so a render of the page keeps their elements: a task
+ * opened from one of its links returns focus to that link when it closes.
+ */
+function StatisticsReport({ statistics, statuses, priorities, dateFormat }: StatisticsReportProps) {
+	const { totalTasks, completedTasks, completionPercentage, recentActivity, projectHealth } = statistics;
+	const { staleTasks, blockedTasks } = projectHealth;
+	const rowContext = { statuses, priorities, dateFormat };
+
+	// relative keeps the rows' screen-reader-only labels inside the report. Without it they are placed against the page
+	// and stretch it, which gives the window a second scroll bar.
+	return (
+		<div className="relative @container pb-8">
+			<div className="border-b border-line-soft panel-gutter py-5">
+				<div className="flex flex-wrap gap-x-10 gap-y-4">
+					<Figure value={totalTasks} label="Total tasks" />
+					<Figure value={completedTasks} label="Completed" />
+					<Figure value={totalTasks - completedTasks} label="Remaining" />
+					<Figure value={`${completionPercentage}%`} label="Completion" />
+					<Figure value={statistics.draftCount} label="Drafts" />
+				</div>
+				<ShareBar percent={completionPercentage} className="mt-4" />
+			</div>
+
+			<div className={SECTION_PAIR}>
+				<Section title="Status distribution">
+					<ShareList rows={statusRows(statistics.statusCounts, statuses)} total={totalTasks} />
+				</Section>
+				<Section title="Priority distribution">
+					<ShareList rows={priorityRows(statistics, priorities)} total={totalTasks} />
+				</Section>
+			</div>
+
+			<div className={SECTION_PAIR}>
+				<Section title="Recently created">
+					{recentActivity.created.length > 0 ? (
+						<TaskRows tasks={recentActivity.created} date="created" {...rowContext} />
+					) : (
+						<EmptyLine text="None in the last 7 days" />
+					)}
+				</Section>
+				<Section title="Recently updated">
+					{recentActivity.updated.length > 0 ? (
+						<TaskRows tasks={recentActivity.updated} date="updated" {...rowContext} />
+					) : (
+						<EmptyLine text="None in the last 7 days" />
+					)}
+				</Section>
+			</div>
+
+			<Section title="Project health">
+				{/* getTaskStatistics keeps at most five stale and five blocked tasks, so these counts stop at five: never
+				    present them as totals. */}
+				<p className="panel-gutter font-mono text-xs text-ink-2">
+					{projectHealth.averageTaskAge}d average age ·{" "}
+					<span className={staleTasks.length > 0 ? "text-you" : undefined}>{staleTasks.length} stale</span> ·{" "}
+					<span className={blockedTasks.length > 0 ? "text-blocked" : undefined}>{blockedTasks.length} blocked</span>
+				</p>
+				<div className={SECTION_PAIR}>
+					{staleTasks.length > 0 && (
+						<Section title="Stale tasks (>30 days)" level={3} titleColor="text-you">
+							<TaskRows tasks={staleTasks} limit={3} date="updated" {...rowContext} />
+						</Section>
+					)}
+					{blockedTasks.length > 0 && (
+						<Section title="Blocked tasks" level={3} titleColor="text-blocked">
+							<TaskRows tasks={blockedTasks} limit={3} date="created" {...rowContext} />
+						</Section>
+					)}
+				</div>
+			</Section>
+		</div>
+	);
+}
+
+/** One of the totals: the number in mono over what it counts. */
+function Figure({ value, label }: { value: number | string; label: string }) {
+	return (
+		<div>
+			<p className="font-mono text-xl font-semibold leading-7 text-ink">{value}</p>
+			<p className="text-[12.5px] text-ink-2">{label}</p>
+		</div>
+	);
+}
+
+/** A share drawn as a bar, `percent` of its width in ink. Hidden from screen readers, which read the number instead. */
+function ShareBar({ percent, className }: { percent: number; className: string }) {
+	return (
+		<span aria-hidden="true" className={`block h-1.5 overflow-hidden rounded-[3px] bg-surface-2 ${className}`}>
+			<span className="block h-full bg-ink" style={{ width: `${percent}%` }} />
+		</span>
+	);
+}
+
+interface SectionProps {
+	title: string;
+	/** 2 for a part of the page, 3 for a list inside Project health. */
+	level?: 2 | 3;
+	/** The color of the title, where it is not the gray of a caption. */
+	titleColor?: "text-you" | "text-blocked";
+	children: ReactNode;
+}
+
+/** A part of the page: its title in the small caption style of the Overview, then its rows on the page gutters. */
+function Section({ title, level = 2, titleColor, children }: SectionProps) {
+	const Heading = level === 2 ? "h2" : "h3";
+	return (
+		<section className="min-w-0 pt-6">
+			<Heading className={`section-caption panel-gutter pb-2 ${titleColor ?? ""}`}>{title}</Heading>
+			{children}
+		</section>
+	);
+}
+
+/** The one line a list shows when it has nothing to list. */
+function EmptyLine({ text }: { text: string }) {
+	return <p className="border-t border-line-soft panel-gutter py-2 text-[13px] text-ink-3">{text}</p>;
+}
+
+/** One row of a breakdown: the tasks with one status, or with one priority. */
+interface ShareRow {
+	key: string;
+	mark: ReactNode;
+	label: string;
+	count: number;
+}
+
+/**
+ * The status rows in workflow order: the configured statuses, then any status a task has that the configuration does
+ * not list, as the Tasks list orders its groups. The order of the object's keys is not used, because JSON puts
+ * number-like keys first.
+ */
+function statusRows(statusCounts: Record<string, number>, statuses: string[]): ShareRow[] {
+	const unconfigured = Object.keys(statusCounts).filter((status) => !statuses.includes(status));
+	return [...statuses, ...unconfigured].map((status) => ({
+		key: status,
+		// Decorative: the row prints the status name beside it.
+		mark: <StatusMark status={status} statuses={statuses} decorative />,
+		label: status,
+		count: statusCounts[status] ?? 0,
+	}));
+}
+
+/** The priority rows in the order of the statistics, highest first, then the tasks without a priority. */
+function priorityRows({ priorityCounts, noPriorityCount }: StatisticsData, priorities?: string[]): ShareRow[] {
+	return [
+		...Object.entries(priorityCounts).map(([priority, count]) => ({
+			key: `priority:${priority}`,
+			mark: <PriorityBars priority={priority} priorities={priorities} />,
+			label: formatPriorityLabel(priority, priorities),
+			count,
+		})),
+		{ key: "no-priority", mark: <PriorityBars priorities={priorities} />, label: "No priority", count: noPriorityCount },
+	];
+}
+
+/**
+ * A breakdown of all tasks: per row its mark, its name, how many tasks it has and their share of all tasks, in numbers
+ * and as a bar. Rows without tasks are left out.
+ */
+function ShareList({ rows, total }: { rows: ShareRow[]; total: number }) {
+	const listed = rows.filter((row) => row.count > 0);
+	if (listed.length === 0) return <EmptyLine text="No tasks" />;
+	// role="list": Safari's VoiceOver drops the list semantics of a list without bullets.
+	return (
+		<ul role="list">
+			{listed.map(({ key, mark, label, count }) => {
+				const percent = Math.round((count / total) * 100);
+				return (
+					<li key={key} className="flex items-center gap-2.5 border-t border-line-soft panel-gutter py-2 text-[13px]">
+						{mark}
+						<span className="min-w-0 flex-1 truncate text-ink" title={label}>
+							{label}
+						</span>
+						<span className="font-mono text-ink">{count}</span>
+						<span className="w-10 text-right font-mono text-xs text-ink-3">{percent}%</span>
+						<ShareBar percent={percent} className="w-16 shrink-0" />
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
+
+interface TaskRowsProps {
+	tasks: Task[];
+	/** The date each row shows: when its task was created, or when it last changed. */
+	date: "created" | "updated";
+	/** Shows only the first tasks, then how many more there are. */
+	limit?: number;
+	statuses: string[];
+	priorities?: string[];
+	dateFormat?: string;
+}
+
+/** Tasks as rows in the look of the Tasks list. */
+function TaskRows({ tasks, date, limit, ...rowContext }: TaskRowsProps) {
+	const shown = limit === undefined ? tasks : tasks.slice(0, limit);
+	// IDs are drawn in the mono face, so a width in ch of the longest ID lines up the titles, as on the Tasks list.
+	const idWidth = `${Math.max(...shown.map((task) => task.id.length))}ch`;
+	return (
+		<>
+			<ul role="list">
+				{shown.map((task) => (
+					<TaskRow key={task.id} task={task} date={date} idWidth={idWidth} {...rowContext} />
+				))}
+			</ul>
+			{tasks.length > shown.length && (
+				<p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">+{tasks.length - shown.length} more</p>
+			)}
+		</>
+	);
+}
+
+interface TaskRowProps {
+	task: Task;
+	date: "created" | "updated";
+	/** The width of the ID column: the longest ID of the list, in ch. */
+	idWidth: string;
+	statuses: string[];
+	priorities?: string[];
+	dateFormat?: string;
+}
+
+/**
+ * One task in the look of a top-level row of the Tasks list (TaskList.tsx): priority bars, ID, status mark, the title as
+ * a link with its open questions, and the compact date. It opens the task as a Tasks list row does.
+ */
+function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: TaskRowProps) {
+	const openTask = useOpenTask();
+	return (
+		<li>
+			{/* The title link is the keyboard and screen reader path to the task, and the way to open it in a new tab; a
+			    plain click anywhere else on the row is a shortcut for the mouse. */}
+			<div
+				onClick={(event) => {
+					if (isTaskOpeningClick(event)) openTask(task);
+				}}
+				className="grid cursor-pointer grid-cols-[14px_auto_14px_minmax(0,1fr)_auto] items-center gap-x-2.5 border-t border-line-soft panel-gutter py-2 transition-colors duration-200 hover:bg-hover"
+			>
+				<PriorityBars priority={task.priority} priorities={priorities} />
+				<span className="font-mono text-xs font-medium text-ink-3" style={{ width: idWidth }}>
+					{task.id}
+				</span>
+				<StatusMark status={task.status} statuses={statuses} />
+				<span className="flex min-w-0 items-center gap-2">
+					<TaskLink
+						task={task}
+						title={task.title}
+						aria-label={taskLinkLabel(task)}
+						className="min-w-0 truncate rounded-[4px] text-sm font-medium text-ink focus-ring lg:text-[0.8125rem]/5"
+					>
+						{task.title}
+					</TaskLink>
+					<OpenQuestionsMark task={task} />
+				</span>
+				<span className="whitespace-nowrap text-xs text-ink-3">
+					<span className="sr-only">{date === "created" ? "Created " : "Updated "}</span>
+					<StoredDate
+						value={date === "created" ? task.createdDate : task.updatedDate || task.createdDate}
+						dateFormat={dateFormat}
+						compact
+					/>
+				</span>
+			</div>
+		</li>
+	);
+}
