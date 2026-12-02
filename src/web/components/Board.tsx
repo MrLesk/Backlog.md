@@ -305,13 +305,6 @@ const Board: React.FC<BoardProps> = ({
   const isLaneCollapsed = (laneKey: string): boolean =>
     shouldShowLaneHeaders && (collapsedLanes[laneKey] ?? false);
 
-  const getLaneLabel = (lane: typeof lanes[0]): string => {
-    if (lane.isNoMilestone || !lane.milestone) {
-      return 'Unassigned';
-    }
-    return lane.label;
-  };
-
   const toggleLaneCollapse = (laneKey: string) => {
     setCollapsedLanes(prev => ({
       ...prev,
@@ -442,7 +435,7 @@ const Board: React.FC<BoardProps> = ({
             const isCollapsed = isLaneCollapsed(lane.key);
 
             return (
-              <div key={lane.key} role="group" aria-label={getLaneLabel(lane)} className="overflow-hidden rounded-panel border border-line">
+              <div key={lane.key} role="group" aria-label={lane.label} className="overflow-hidden rounded-panel border border-line">
                 {/* Lane header inside the box */}
                 {shouldShowLaneHeaders && (
                   <button
@@ -462,7 +455,7 @@ const Board: React.FC<BoardProps> = ({
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                       </svg>
                       <h3 className="truncate text-sm font-semibold text-ink">
-                        {getLaneLabel(lane)}
+                        {lane.label}
                       </h3>
                       <span className="shrink-0 font-mono text-[11.5px] font-medium text-ink-3">
                         {taskCount}

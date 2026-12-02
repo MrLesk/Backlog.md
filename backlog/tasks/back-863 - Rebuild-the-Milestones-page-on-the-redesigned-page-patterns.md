@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:52Z'
-updated_date: '2026-12-02T00:13:31Z'
+updated_date: '2026-12-02T00:52:58Z'
 labels:
   - web
 dependencies:
@@ -27,6 +27,11 @@ modified_files:
   - src/test/web-milestones-page-search.test.tsx
   - src/test/web-milestones-page-unassigned-filter.test.tsx
   - src/test/web-task-detail-deeplink.test.tsx
+  - src/web/components/TaskList.tsx
+  - src/web/components/TaskPageLayout.tsx
+  - src/web/lib/lanes.ts
+  - src/test/web-board-batch-move.test.tsx
+  - src/web/components/MilestoneDialog.tsx
 type: enhancement
 ordinal: 456000
 ---
@@ -63,65 +68,47 @@ The page keeps everything it does. It gets the patterns that the redesigned Task
 
 <!-- SECTION:PLAN:BEGIN -->
 **Findings**
-- Today, under the page header: a field with the placeholder "Search tasks" and the accessible name "Search milestones" that narrows the tasks with the shared task search, and "+ Add milestone". Then a card of the tasks without a milestone (active tasks only, 12 then "Show all"/"Show less", a drag hint), one card per milestone, and the completed milestones behind a toggle (always listed while searching). Rows are whole-row links that drag onto a milestone card.
-- Exports are read-only: no add, edit, archive, remove or drag. An export with milestones but no tasks shows only names and due dates: no search, counts, progress, links or rows.
-- The Tasks page shows one milestone through its Milestone filter (`/tasks?milestone=<id>`) and, on the board, through Milestone lanes (`lane=milestone`). The Board link is `/board?lane=milestone&milestone=<id>`: the board filtered to the milestone with lanes on (one lane, so no lane header; the board remembers that lanes are on). The List link is `/tasks?milestone=<id>`. Both keep these addresses; a test pins them.
-- RecordIndexHeader, the header of Docs and Decisions (title, count, search field, compact New), fits this page once its filter tabs are optional and New can open a dialog.
+- Before: under the page header, a field with the placeholder "Search tasks" and the accessible name "Search milestones" that narrows the tasks with the shared task search, and "+ Add milestone". Then a card of the tasks without a milestone (active tasks only, 12 then "Show all"/"Show less", a drag hint), one card per milestone, and the completed milestones behind a toggle. Rows were whole-row links with a drag handle that drag onto a milestone card.
+- Exports are read-only: no add, edit, archive, remove or drag. An export with milestones but no tasks shows only names and due dates.
+- The Tasks page shows one milestone through its Milestone filter (`/tasks?milestone=<id>`) and, on the board, through Milestone lanes. The Board link is `/board?lane=milestone&milestone=<id>` (one lane, so no lane header; the board remembers that lanes are on); the List link `/tasks?milestone=<id>`. Both keep these addresses.
+- RecordIndexHeader, the header of Docs and Decisions, fits this page once its filter tabs are optional and New can open a dialog.
 
 **Structure**
-- MilestonesPage.tsx keeps the state, the data (core milestone buckets, shared task search, ordering), the three dialogs and the messages. It renders the header and one scroll area under it in the shared gutters: a status line while a milestone is archived and an alert line when archiving fails, the no-match line, the group of tasks without a milestone, the active milestones (with tasks first, then empty, each by ID), the Completed milestones caption and its milestones, or "No milestones yet".
-- MilestoneGroup (in MilestonesPage.tsx): one group in the Tasks list look. Header: an h3 toggle (chevron, name, count in mono); for a milestone then its due date, its status marks with counts, its progress bar and percentage, the List and Board links and More actions. Below sm the due date, counts and progress take a second header line. Body: the rows, then "View all N tasks" (milestones, after 10) or "Show all N tasks"/"Show less" (no milestone, after 12), or the empty row.
-- MilestoneTaskRow.tsx: one task row with the cells of a Tasks list row.
-- Reused: PageHeader, RecordIndexHeader, ActionsMenu, Modal, SuccessToast, StatusMark, PriorityBars, OpenQuestionsMark, TaskLink with isTaskOpeningClick and useOpenTask, taskLinkLabel, StoredDate, PRIMARY_BUTTON and SECONDARY_BUTTON, section-caption, panel-gutter.
+- MilestonesPage.tsx keeps the page state (search, open groups, the dragged task, messages, dialogs) and the data (core milestone buckets, shared task search, ordering). It renders the header; one scroll area in the shared gutters with a status line while a milestone is archived, one dismissible alert line for a failed archive or move, the group of tasks without a milestone, the active milestones (with tasks first, then empty, each by ID) and a "Completed milestones" group bar holding the completed ones; "No milestones yet" when there is nothing; and the remove dialog.
+- GroupBar (in MilestonesPage.tsx): the bar of a group in the look of a Tasks list status group: toggle with chevron, name and count. A milestone's bar adds its summary (progress, a status mark with a count per status, "Due <date>") and, after a hairline, List, Board and More actions; below md the summary takes a second line that starts under the name.
+- MilestoneGroup (in MilestonesPage.tsx): the bar and, while open, the rows. It keeps its own drag-over state, as TaskColumn does, and shows the Board's drop look (a teal dashed outline inside the group, drawn over the bar, so a closed group shows it too). The task's own milestone is no drop target.
+- MilestoneTaskRow.tsx: one row with the cells of a Tasks list row (priority, ID, status, title link with TASK_ROW_TITLE_LINK, open-questions mark, the branch of a task from another branch); MilestoneRowNote, the line under the rows in the same columns.
+- MilestoneDialog.tsx: one dialog for New milestone and Edit milestone (same fields; title and button by mode), which owns its fields, error and busy state and focuses the name field through Modal's initialFocusRef.
+- Reused: PageHeader, RecordIndexHeader, ActionsMenu, Modal, SuccessToast, StatusMark, PriorityBars, OpenQuestionsMark, TaskBranch, TaskLink with isTaskOpeningClick and useOpenTask, taskLinkLabel, StoredDate, MilestoneProgress (shared with the Board's lane header), TaskLayoutIcon, QUIET_CONTROL, SECONDARY_BUTTON, PRIMARY_BUTTON, NO_MILESTONE_FILTER_LABEL.
 
 **Where each action and piece of information goes**
 Header
-- Title and project line: PageHeader as now; new beside the title, the number of milestones the page lists.
-- Search: the RecordIndexHeader field, "Search tasks" as placeholder and accessible name, same filtering. Clearing: the clear button browsers draw in a search field, and Clear search on the no-match line; the custom clear button goes.
-- + Add milestone: compact primary "New milestone", same dialog, write access only.
-- Success messages (added, updated, renamed, removed, archived): SuccessToast for 3 s.
-- Errors: a failed archive is an alert line under the header; add, edit and remove errors stay in their dialogs.
-- No-match notice: 'No tasks match "<query>"' and a quiet Clear search button, in neutral colors.
+- Title and project line: PageHeader; beside the title, the number of milestones the page lists.
+- Search: the RecordIndexHeader field, "Search tasks" as placeholder and accessible name, same filtering. While searching, only the groups with matches are listed, open; with no match anywhere, one line 'No tasks match "<query>"' with Clear search. Clearing: Clear search, or the clear button browsers draw in a search field.
+- New milestone: compact primary button, opens the milestone dialog, write access only.
+- Success messages: SuccessToast for 3 s. A failed archive or move: an alert line under the header until the next action succeeds or the person dismisses it. Dialog errors stay in their dialog.
 Tasks without a milestone
-- Heading, count of active tasks, Collapse/Expand (open by default): the group header and its toggle.
-- Rows: active tasks only, newest first; 12, then "Show all N tasks"/"Show less".
-- Empty: "No active tasks. Completed tasks are hidden."; while searching "No matching tasks". The group stays hidden when there are no such tasks and no search.
-- Drag hint sentence: removed; the grip on each row stays.
-- Column captions (ID, Title, Status, Priority): removed; the marks carry their names.
+- "No milestone" group (name and count of active tasks, open by default, no progress); active tasks only, newest first; 12, then "Show all N tasks"/"Show less"; "No active tasks. Completed tasks are hidden." when only done tasks are left.
 Milestones
-- Name, due date (configured format), task count, percentage and bar, counts per status: the group header.
-- Board and List: header links with the Tasks page's layout icons, same addresses, one click.
-- Edit, Archive, Remove: a More actions menu (ActionsMenu, as on the task page), in that order. Archive asks the same native confirmation; Remove opens the same dialog. The menu button is disabled while that milestone is archived.
-- Hide/Show tasks: the header toggle; open by default with at most 8 tasks.
-- Rows: done tasks last, then newest first; 10, then "View all N tasks" to the List.
-- Empty milestone: a "No tasks" row that reads "Drop here" while a task is dragged.
-- Drop target: the whole group; the group under the pointer gets the drop look of a Board column; a drop on the task's own milestone sends nothing.
-- Order: with tasks, then empty, by ID; completed ones under "Completed milestones" with its count, closed until opened, always open while searching.
+- Bar: name, count, progress, counts per status, due date, List and Board (same addresses), More actions with Edit, Archive (same native confirmation) and Remove (same dialog, red confirm button). Open by default with at most 8 tasks.
+- Rows: done tasks last, then newest first; 10, then "View all N tasks" to the List. An empty milestone shows "No tasks", "Drop here" during a drag.
+- Drop target: the whole group, except the task's own milestone; a failed move shows in the alert line.
+- Completed milestones: a closed group bar; open, it lists the completed milestones.
 Rows
-- Grip (write access), PriorityBars, ID in mono as wide as the longest listed ID, StatusMark, the title as a TaskLink, OpenQuestionsMark.
-- Opening: a plain click anywhere on the row opens the task over the page; Ctrl, Cmd or middle click on the title opens a new tab; Tab reaches the title link.
-- Drag: the whole row (title link draggable={false}, as on Board cards); it dims while dragged.
-- Done tasks are no longer struck through; the status mark says done.
+- PriorityBars, ID in mono as wide as the longest listed ID, StatusMark, title link, open-questions mark, branch chip. A plain click opens the task over the page; Ctrl, Cmd or middle click on the title opens a new tab. The whole row drags with the grab cursor; rows of tasks that cannot change here (another branch, archived) do not drag.
 Empty page: "No milestones yet".
-Dialogs: same fields, checks and requests. Title "New milestone"; the add dialog's name label linked to its field; SECONDARY_BUTTON and PRIMARY_BUTTON; "Saving…" and "Removing…" stay on their buttons; the remove sentence names the milestone without repeating the title; Save without a change closes the edit dialog without a request.
-Read-only and partial browsers: as today (no New milestone, menu or grip; without tasks, a header without search and only names and due dates).
+Dialogs: New and Edit share MilestoneDialog (focus in the name field, back to the control that opened it on close); Save without a change closes without a request. The remove dialog names the milestone and has a red confirm button.
+Read-only and partial browsers: no New milestone, menu or dragging; without tasks, a header without search and only names and due dates.
 
-**Files**
-- src/web/components/MilestonesPage.tsx and src/web/components/MilestoneTaskRow.tsx.
-- Shared, small: src/web/components/RecordPage.tsx, RecordIndexHeader: `filter` optional; `create` is `{ label, to }` (a link, as now) or `{ label, onClick }` (a button that opens a dialog), same look.
-- Pending approval: a small MilestoneProgress shared by the Board's lane header and the milestone group header (otherwise its markup is copied); TaskToolbar.tsx exporting the layout icon (otherwise two icon paths are copied).
-- Removed: the card and table markup, the status pill colors, safeIdSegment, the inline drag opacity, the page-shell wrapper on this page (the class stays while Drafts and Settings use it).
+**Shared changes**
+- RecordPage.tsx: RecordIndexHeader `filter` optional; `create` is a link or a button that opens a dialog.
+- TaskToolbar.tsx: TaskLayoutIcon. TaskList.tsx: TASK_ROW_TITLE_LINK. TaskPageLayout.tsx: QUIET_CONTROL (Expand uses it).
+- MilestoneProgress.tsx: the bar and percentage of the Board's lane header, now shared. Board.tsx and lanes.ts: the lane of tasks without a milestone is "No milestone" (NO_MILESTONE_FILTER_LABEL).
+- App.tsx passes the configured priorities to the page.
 
-**Tests**
-- web-milestones-page-search.test.tsx: find the field by "Search tasks"; reach Edit, Archive and Remove through More actions; clear by emptying the field; new no-match and empty texts; the header test also checks the count, the archive test confirms and archives. New: dragging a row to another milestone moves the task and refreshes, a drop on its own milestone sends nothing (AC #5); a row opens on a plain click outside its link and not on a Ctrl click, its title links to the task's own address with the Tasks list name, and an open question shows the mark (AC #3).
-- web-milestones-page-unassigned-filter.test.tsx: read the count from the group header; the group's name; Board and List addresses unchanged.
-- web-task-detail-deeplink.test.tsx: "Search tasks", "Show all 14 tasks", "Show less".
-
-**Checks**
-bun run check:types, bun run check ., the focused tests, bun run test compared with the known failures; the built page in headless Chrome at 1440 and 390 px, light and dark, writable and read-only; codehygiene on the changed files.
-
-**Open questions**
-Name of the no-milestone group ("No milestone" proposed); progress on that group (none proposed); status counts in milestone headers (kept, proposed); the open-questions mark on rows (yes, proposed); the shared pieces above; whether rows of tasks that cannot be changed here stop being draggable; the search field's label.
+**Tests and checks**
+- web-milestones-page-search.test.tsx: header, ordering and due date, search (only groups with matches, opened; one no-match line; clearing), edit, remove, archive, drag (and no drop on the own milestone), failed move alert, read-only rows, a row drawn and opened like a Tasks list row, dialog focus. web-milestones-page-unassigned-filter.test.tsx, web-task-detail-deeplink.test.tsx and web-board-batch-move.test.tsx follow the new markup and labels.
+- bun run check:types, bun run check ., focused and web tests, the full suite compared with the known failures; screenshots in headless Chrome at 1440, 680 and 390 px, light and dark, writable and read-only.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -148,4 +135,16 @@ Other changes:
 Tests: web-milestones-page-search.test.tsx finds the field by "Search tasks" and reaches Edit, Archive and Remove through More actions; it clears the search by emptying the field and through Clear search on the no-match line; its texts follow the new copy. New cases: the header count, archive after confirmation (nothing on cancel), a drag onto another milestone (and nothing for a drop on its own milestone), read-only rows not dragging with the branch named, and a row drawn and opened like a Tasks list row (marks, title link address, plain click, Ctrl click). web-milestones-page-unassigned-filter.test.tsx reads the count from the group header and the new empty text. web-task-detail-deeplink.test.tsx uses "Search tasks", "Show all 14 tasks" and "Show less".
 
 codehygiene: flattened the drop handlers out of a nested ternary, split the state declarations into stanzas, replaced &quot; entities with template strings, and named the row's title cell as TaskList does. Left as is: the parallel state and JSX depth of the three dialogs, which only splitting them into their own components would resolve (possible follow-up).
+
+Review round:
+- Drop target: MilestoneGroup keeps its own drag-over state (as TaskColumn keeps isDragOver) and draws the Board's drop look, a teal dashed outline inside the group, over its bar, so a closed group shows it too. The task's own milestone gets no onDrop, so it is no target, as a Board column is none for its own cards. The page keeps only the dragged task.
+- Dialog focus: New milestone and Edit are one MilestoneDialog that focuses the name field through Modal's initialFocusRef (autoFocus ran before Modal noted the opener). Focus returns to New milestone or More actions on close. The dialog owns its fields, error and busy state; the shared dialog error and the duplicated field states are gone, and the remove dialog has its own error.
+- A failed move or archive is one alert line under the header ("Could not move TASK-1 to Launch: <reason>"), cleared by the next successful action or Dismiss.
+- Search lists only the groups with matches, open (a search keeps its own record of open groups, cleared with the search); with no match anywhere, one no-match line with Clear search. "No tasks" now means the milestone has none.
+- Milestone bar: progress first, then the counts per status and "Due <date>" (no colon, as Tasks rows write it), a hairline, then List, Board and More actions; the summary is on its own line below md, starting under the name.
+- No grip: rows drag like Tasks list rows and Board cards, without a handle, with the grab cursor. A row that does not drag (a task from another branch, or an archived one) keeps the pointer cursor; a branch task shows its branch with TaskBranch, as Board cards do. An archived task's row shows nothing more; the Board never lists archived tasks, and the task page says "This task is archived, so it cannot be changed."
+- Completed milestones is a normal group bar, closed by default.
+- Remove: ActionsMenu has no destructive item, so only the remove dialog's confirm button has the blocked color.
+- Shared values: NO_MILESTONE_FILTER_LABEL names the group, and the Board's lane too (lanes.ts uses it; Board.tsx shows each lane's label); TASK_ROW_TITLE_LINK from TaskList.tsx; QUIET_CONTROL from TaskPageLayout.tsx (Expand uses it). The note under the rows draws its ID spacer in the mono face, so its text starts where the titles start. One milestone lookup (milestoneOf); the summary is passed only when there is something to show.
+- Checks: types, Biome, the 514 web tests, the reviewer's focus probe. Screenshots at 1440, 680 and 390 px in light and dark, including a drag over a closed milestone, a search with matches in one group, both dialogs, the completed bar and dark read-only exports.
 <!-- SECTION:NOTES:END -->
