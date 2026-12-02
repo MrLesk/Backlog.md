@@ -1,12 +1,14 @@
-import { type DragEvent, type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Milestone, MilestoneBucket, Task } from "../../types";
+import { NO_MILESTONE_FILTER_LABEL } from "../../utils/milestone-filter.ts";
 import { createTaskSearchIndex } from "../../utils/task-search";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { APP_PAGES } from "../lib/app-pages";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey, summarizeMilestoneTasks } from "../utils/milestones";
 import ActionsMenu from "./ActionsMenu";
+import MilestoneDialog, { DIALOG_FIELD } from "./MilestoneDialog";
 import MilestoneProgress from "./MilestoneProgress";
 import MilestoneTaskRow, { MilestoneRowNote, type MilestoneTaskDrag } from "./MilestoneTaskRow";
 import Modal from "./Modal";
@@ -15,10 +17,13 @@ import { RecordIndexHeader } from "./RecordPage";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import { SuccessToast } from "./SuccessToast";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { QUIET_CONTROL, SECONDARY_BUTTON } from "./TaskPageLayout";
 import { TaskLayoutIcon } from "./TaskToolbar";
 
 type RemoveTaskHandling = "clear" | "reassign";
+
+/** The dialog that is open: the one that creates a milestone, or the one that edits a milestone. */
+type MilestoneDialogState = { mode: "new" } | { mode: "edit"; bucket: MilestoneBucket };
 
 interface MilestonesPageProps {
 	tasks: Task[];
@@ -37,14 +42,15 @@ const MILESTONE_ROW_LIMIT = 10;
 const NO_MILESTONE_ROW_LIMIT = 12;
 // A milestone with more tasks than this starts closed.
 const OPEN_MILESTONE_TASK_LIMIT = 8;
+// The key of the Completed milestones group among the open groups, named like core's key for the tasks without a
+// milestone ("__none").
+const COMPLETED_GROUP_KEY = "__completed";
 
-// The quiet controls of the page: a milestone's List and Board, and Clear search. They look like Expand in the head of a
-// task panel.
-const QUIET_CONTROL =
-	"inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring";
 // An action in the line under a group's rows, such as Show all.
 const NOTE_ACTION = "rounded-[4px] font-medium text-ink-2 transition-colors duration-200 hover:text-ink hover:underline focus-ring";
-const DIALOG_FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
+// Remove deletes the milestone's file, so its confirm button has the blocked color of destructive actions.
+const DESTRUCTIVE_BUTTON =
+	"inline-flex compact-control items-center bg-blocked px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50";
 
 /**
  * The Milestones page: the tasks of each milestone, and the tasks without one, in groups that look like the status
@@ -63,35 +69,26 @@ export default function MilestonesPage({
 	const { apiClient, canWrite, sections } = useBrowserAccess();
 	const showTasks = sections.tasks;
 	const [searchQuery, setSearchQuery] = useState("");
-	// Only the groups a person opened or closed are recorded; every other group follows its default.
+	// The groups a person opened or closed; every other group follows its default. A search lists only the groups with
+	// matches, open, so it keeps its own record, which ends with the search.
 	const [openByKey, setOpenByKey] = useState<Record<string, boolean>>({});
+	const [openInSearchByKey, setOpenInSearchByKey] = useState<Record<string, boolean>>({});
 	const [showAllWithoutMilestone, setShowAllWithoutMilestone] = useState(false);
-	const [showCompleted, setShowCompleted] = useState(false);
 	const completedListId = useId();
 
 	const [draggedTask, setDraggedTask] = useState<Task | null>(null);
-	const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 
 	const [success, setSuccess] = useState<string | null>(null);
+	// A failed archive or move, under the header until the next action succeeds or the person dismisses it.
+	const [pageError, setPageError] = useState<string | null>(null);
 	const [archiving, setArchiving] = useState<MilestoneBucket | null>(null);
-	const [archiveError, setArchiveError] = useState<string | null>(null);
 
-	// One dialog is open at a time, so the three share their error line.
-	const [dialogError, setDialogError] = useState<string | null>(null);
-
-	const [showAddModal, setShowAddModal] = useState(false);
-	const [newMilestone, setNewMilestone] = useState("");
-	const [newMilestoneDueDate, setNewMilestoneDueDate] = useState("");
-	const [isAdding, setIsAdding] = useState(false);
-
-	const [editingBucket, setEditingBucket] = useState<MilestoneBucket | null>(null);
-	const [editMilestoneName, setEditMilestoneName] = useState("");
-	const [editMilestoneDueDate, setEditMilestoneDueDate] = useState("");
-	const [isUpdating, setIsUpdating] = useState(false);
+	const [milestoneDialog, setMilestoneDialog] = useState<MilestoneDialogState | null>(null);
 
 	const [removingBucket, setRemovingBucket] = useState<MilestoneBucket | null>(null);
 	const [removeTaskHandling, setRemoveTaskHandling] = useState<RemoveTaskHandling>("clear");
 	const [removeReassignTo, setRemoveReassignTo] = useState("");
+	const [removeError, setRemoveError] = useState<string | null>(null);
 	const [isRemoving, setIsRemoving] = useState(false);
 
 	useEffect(() => {
@@ -104,17 +101,13 @@ export default function MilestonesPage({
 		() => collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities),
 		[archivedMilestones, milestoneEntities],
 	);
-	const allMilestoneEntities = useMemo(
-		() => [...milestoneEntities, ...archivedMilestones],
-		[milestoneEntities, archivedMilestones],
-	);
 	const buckets = useMemo(
 		() => buildMilestoneBuckets(tasks, milestoneEntities, statuses, { archivedMilestoneIds, archivedMilestones }),
 		[tasks, milestoneEntities, statuses, archivedMilestoneIds, archivedMilestones],
 	);
-	// The groups nobody has opened or closed: the group without a milestone starts open, and a milestone starts open
-	// while it has at most OPEN_MILESTONE_TASK_LIMIT tasks, counted before the search narrows them.
-	const startsOpen = useMemo(
+	// The group without a milestone starts open, and a milestone starts open while it has at most
+	// OPEN_MILESTONE_TASK_LIMIT tasks, counted before a search narrows them.
+	const defaultOpenByKey = useMemo(
 		() =>
 			new Map(buckets.map((bucket) => [bucket.key, bucket.isNoMilestone || bucket.total <= OPEN_MILESTONE_TASK_LIMIT])),
 		[buckets],
@@ -180,113 +173,79 @@ export default function MilestonesPage({
 	// Tasks list.
 	const idWidth = `${Math.max(0, ...visibleBuckets.flatMap((bucket) => bucket.tasks.map((task) => task.id.length)))}ch`;
 
-	const isGroupOpen = (bucket: MilestoneBucket) => openByKey[bucket.key] ?? (startsOpen.get(bucket.key) === true);
-	const toggleGroup = (bucket: MilestoneBucket) =>
-		setOpenByKey((current) => ({ ...current, [bucket.key]: !isGroupOpen(bucket) }));
-	const dueDateOf = (bucket: MilestoneBucket) =>
-		allMilestoneEntities.find((milestone) => milestoneKey(milestone.id) === milestoneKey(bucket.milestone ?? ""))
-			?.dueDate;
+	// Tasks still to do first, then the newest first.
+	const sortForGroup = (bucketTasks: Task[]) => {
+		return bucketTasks.slice().sort((a, b) => {
+			const aDone = isTerminalStatus(a.status, statuses);
+			const bDone = isTerminalStatus(b.status, statuses);
+			if (aDone !== bDone) return aDone ? 1 : -1;
+			const aDate = a.createdDate ?? "";
+			const bDate = b.createdDate ?? "";
+			return bDate.localeCompare(aDate);
+		});
+	};
+
+	// The group without a milestone lists the tasks that are not done; its empty line says that the done ones are hidden.
+	const tasksWithoutMilestone = sortForGroup(
+		(noMilestoneBucket?.tasks ?? []).filter((task) => !isTerminalStatus(task.status, statuses)),
+	);
+	// A search lists only the groups with matches.
+	const listsNoMilestoneGroup = isSearchActive ? tasksWithoutMilestone.length > 0 : (noMilestoneBucket?.total ?? 0) > 0;
+	const listedActiveMilestones = isSearchActive ? activeMilestones.filter((bucket) => bucket.total > 0) : activeMilestones;
+	const listedCompletedMilestones = isSearchActive
+		? completedMilestones.filter((bucket) => bucket.total > 0)
+		: completedMilestones;
+	const showsNoMatches =
+		isSearchActive &&
+		!listsNoMilestoneGroup &&
+		listedActiveMilestones.length === 0 &&
+		listedCompletedMilestones.length === 0;
+
+	const changeSearch = (query: string) => {
+		setSearchQuery(query);
+		if (!query.trim()) setOpenInSearchByKey({});
+	};
+
+	// The toggle of a group: open as the person left it, else as its default; while searching, open until closed.
+	const groupToggle = (key: string, openByDefault: boolean) => {
+		const isOpen = isSearchActive ? (openInSearchByKey[key] ?? true) : (openByKey[key] ?? openByDefault);
+		const setOpen = isSearchActive ? setOpenInSearchByKey : setOpenByKey;
+		return { isOpen, onToggle: () => setOpen((current) => ({ ...current, [key]: !isOpen })) };
+	};
+
+	const milestoneOf = (bucket: MilestoneBucket) =>
+		milestoneEntities.find((milestone) => milestoneKey(milestone.id) === milestoneKey(bucket.milestone));
+
+	// A finished action: its message shows for three seconds, and the error of an earlier one goes.
+	const showSuccess = (message: string) => {
+		setPageError(null);
+		setSuccess(message);
+	};
 
 	// Dragging a row onto a milestone's group moves its task to that milestone.
 	const taskDrag: MilestoneTaskDrag | undefined = canWrite
-		? {
-				start: (task) => setDraggedTask(task),
-				end: () => {
-					setDraggedTask(null);
-					setDropTargetKey(null);
-				},
-			}
+		? { start: (task) => setDraggedTask(task), end: () => setDraggedTask(null) }
 		: undefined;
 
-	const handleDrop = async (event: DragEvent, bucket: MilestoneBucket) => {
-		event.preventDefault();
-		setDropTargetKey(null);
+	const moveTask = async (bucket: MilestoneBucket) => {
 		const task = draggedTask;
 		setDraggedTask(null);
-		// A drop on the task's own milestone changes nothing, so it sends nothing.
-		if (!task || task.milestone === bucket.milestone) return;
+		if (!task) return;
 
 		try {
 			await apiClient.updateTask(task.id, { milestone: bucket.milestone });
+			setPageError(null);
 			await onRefreshData?.();
 		} catch (err) {
-			console.error("Failed to update task milestone:", err);
+			setPageError(`Could not move ${task.id} to ${bucket.label}: ${err instanceof Error ? err.message : String(err)}`);
 		}
 	};
 
-	const dragOverGroup = (event: DragEvent, bucket: MilestoneBucket) => {
-		event.preventDefault();
-		event.dataTransfer.dropEffect = "move";
-		setDropTargetKey(bucket.key);
-	};
-
-	// Moving from one row of a group to another leaves an element inside the group, which is not leaving the group.
-	const leaveGroup = (event: DragEvent) => {
-		if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropTargetKey(null);
-	};
-
-	// What makes a milestone's group a drop target, as a Board column is one.
-	const dropOnto = (bucket: MilestoneBucket): GroupDrop | undefined => {
-		if (!canWrite) return undefined;
-		return {
-			isTarget: dropTargetKey === bucket.key,
-			onDragOver: (event) => dragOverGroup(event, bucket),
-			onDragLeave: leaveGroup,
-			onDrop: (event) => void handleDrop(event, bucket),
-		};
-	};
-
-	const closeAddModal = () => {
-		setShowAddModal(false);
-		setNewMilestone("");
-		setNewMilestoneDueDate("");
-		setDialogError(null);
-	};
-
-	const handleAddMilestone = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		const value = newMilestone.trim();
-		if (!value) {
-			setDialogError("Milestone name cannot be empty.");
-			return;
-		}
-
-		setIsAdding(true);
-		setDialogError(null);
-		try {
-			await apiClient.createMilestone(value, undefined, newMilestoneDueDate || undefined);
-			closeAddModal();
-			setSuccess(`Added milestone "${value}"`);
-			await onRefreshData?.();
-		} catch (err) {
-			console.error("Failed to add milestone:", err);
-			setDialogError(err instanceof Error ? err.message : "Failed to add milestone.");
-		} finally {
-			setIsAdding(false);
-		}
-	};
-
-	const handleArchiveMilestone = async (bucket: MilestoneBucket) => {
-		if (!bucket.milestone) return;
-
-		const label = bucket.label || bucket.milestone;
-		const confirmed = window.confirm(
-			`Archive milestone "${label}"? This moves it to backlog/archive/milestones and hides it from the milestones view.`,
-		);
-		if (!confirmed) return;
-
-		setArchiving(bucket);
-		setArchiveError(null);
-		try {
-			await apiClient.archiveMilestone(bucket.milestone);
-			setSuccess(`Archived milestone "${label}"`);
-			await onRefreshData?.();
-		} catch (err) {
-			console.error("Failed to archive milestone:", err);
-			setArchiveError(err instanceof Error ? err.message : "Failed to archive milestone.");
-		} finally {
-			setArchiving(null);
-		}
+	const createMilestone = async (name: string, dueDate: string) => {
+		await apiClient.createMilestone(name, undefined, dueDate || undefined);
+		setMilestoneDialog(null);
+		showSuccess(`Added milestone "${name}"`);
+		await onRefreshData?.();
 	};
 
 	const findDuplicateMilestone = (title: string, currentMilestoneId?: string): Milestone | undefined => {
@@ -300,61 +259,40 @@ export default function MilestonesPage({
 		});
 	};
 
-	const findActiveMilestone = (bucket: MilestoneBucket) =>
-		milestoneEntities.find((candidate) => milestoneKey(candidate.id) === milestoneKey(bucket.milestone));
-
-	const openEditModal = (bucket: MilestoneBucket) => {
+	const updateMilestone = async (bucket: MilestoneBucket, name: string, dueDate: string) => {
 		if (!bucket.milestone) return;
-		setEditingBucket(bucket);
-		setEditMilestoneName(bucket.label || bucket.milestone);
-		setEditMilestoneDueDate(findActiveMilestone(bucket)?.dueDate ?? "");
-		setDialogError(null);
-	};
-
-	const closeEditModal = () => {
-		setEditingBucket(null);
-		setEditMilestoneName("");
-		setEditMilestoneDueDate("");
-		setDialogError(null);
-	};
-
-	const handleUpdateMilestone = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		const bucket = editingBucket;
-		if (!bucket?.milestone) return;
-
-		const value = editMilestoneName.trim();
-		if (!value) {
-			setDialogError("Milestone name cannot be empty.");
-			return;
-		}
-
-		const previousLabel = bucket.label || bucket.milestone;
-		const dueDate = editMilestoneDueDate || null;
 		// Saving the name and due date the milestone already has changes nothing, so it sends nothing.
-		if (value === previousLabel && dueDate === (findActiveMilestone(bucket)?.dueDate || null)) {
-			closeEditModal();
+		if (name === bucket.label && dueDate === (milestoneOf(bucket)?.dueDate ?? "")) {
+			setMilestoneDialog(null);
 			return;
 		}
 
-		const duplicate = findDuplicateMilestone(value, bucket.milestone);
-		if (duplicate) {
-			setDialogError(`Milestone "${duplicate.title}" already exists.`);
-			return;
-		}
+		const duplicate = findDuplicateMilestone(name, bucket.milestone);
+		if (duplicate) throw new Error(`Milestone "${duplicate.title}" already exists.`);
 
-		setIsUpdating(true);
-		setDialogError(null);
+		await apiClient.updateMilestone(bucket.milestone, name, dueDate || null);
+		setMilestoneDialog(null);
+		showSuccess(bucket.label === name ? `Updated milestone "${name}"` : `Renamed milestone "${bucket.label}" to "${name}"`);
+		await onRefreshData?.();
+	};
+
+	const handleArchiveMilestone = async (bucket: MilestoneBucket) => {
+		if (!bucket.milestone) return;
+
+		const confirmed = window.confirm(
+			`Archive milestone "${bucket.label}"? This moves it to backlog/archive/milestones and hides it from the milestones view.`,
+		);
+		if (!confirmed) return;
+
+		setArchiving(bucket);
 		try {
-			await apiClient.updateMilestone(bucket.milestone, value, dueDate);
-			closeEditModal();
-			setSuccess(previousLabel === value ? `Updated milestone "${value}"` : `Renamed milestone "${previousLabel}" to "${value}"`);
+			await apiClient.archiveMilestone(bucket.milestone);
+			showSuccess(`Archived milestone "${bucket.label}"`);
 			await onRefreshData?.();
 		} catch (err) {
-			console.error("Failed to update milestone:", err);
-			setDialogError(err instanceof Error ? err.message : "Failed to update milestone.");
+			setPageError(err instanceof Error ? err.message : "Failed to archive milestone.");
 		} finally {
-			setIsUpdating(false);
+			setArchiving(null);
 		}
 	};
 
@@ -366,14 +304,14 @@ export default function MilestonesPage({
 		setRemovingBucket(bucket);
 		setRemoveTaskHandling("clear");
 		setRemoveReassignTo(fallbackMilestone?.id ?? "");
-		setDialogError(null);
+		setRemoveError(null);
 	};
 
 	const closeRemoveModal = () => {
 		setRemovingBucket(null);
 		setRemoveTaskHandling("clear");
 		setRemoveReassignTo("");
-		setDialogError(null);
+		setRemoveError(null);
 	};
 
 	const handleRemoveMilestone = async () => {
@@ -382,43 +320,29 @@ export default function MilestonesPage({
 		const selectedTaskHandling = removeTaskHandling;
 		const selectedReassignTo = removeReassignTo.trim();
 		if (selectedTaskHandling === "reassign" && !selectedReassignTo) {
-			setDialogError("Choose a milestone to reassign tasks to.");
+			setRemoveError("Choose a milestone to reassign tasks to.");
 			return;
 		}
 
-		const label = bucket.label || bucket.milestone;
 		setIsRemoving(true);
-		setDialogError(null);
+		setRemoveError(null);
 		try {
 			await apiClient.removeMilestone(bucket.milestone, {
 				taskHandling: selectedTaskHandling,
 				reassignTo: selectedTaskHandling === "reassign" ? selectedReassignTo : undefined,
 			});
 			closeRemoveModal();
-			setSuccess(
+			showSuccess(
 				selectedTaskHandling === "reassign"
-					? `Removed milestone "${label}" and reassigned its tasks`
-					: `Removed milestone "${label}" and left its tasks without a milestone`,
+					? `Removed milestone "${bucket.label}" and reassigned its tasks`
+					: `Removed milestone "${bucket.label}" and left its tasks without a milestone`,
 			);
 			await onRefreshData?.();
 		} catch (err) {
-			console.error("Failed to remove milestone:", err);
-			setDialogError(err instanceof Error ? err.message : "Failed to remove milestone.");
+			setRemoveError(err instanceof Error ? err.message : "Failed to remove milestone.");
 		} finally {
 			setIsRemoving(false);
 		}
-	};
-
-	// Tasks still to do first, then the newest first.
-	const sortForGroup = (bucketTasks: Task[]) => {
-		return bucketTasks.slice().sort((a, b) => {
-			const aDone = isTerminalStatus(a.status, statuses);
-			const bDone = isTerminalStatus(b.status, statuses);
-			if (aDone !== bDone) return aDone ? 1 : -1;
-			const aDate = a.createdDate ?? "";
-			const bDate = b.createdDate ?? "";
-			return bDate.localeCompare(aDate);
-		});
 	};
 
 	const renderRow = (task: Task) => (
@@ -431,22 +355,25 @@ export default function MilestonesPage({
 			drag={taskDrag}
 		/>
 	);
-	const hasGripColumn = taskDrag !== undefined;
 
 	const renderMilestoneGroup = (bucket: MilestoneBucket) => {
 		const milestoneId = bucket.milestone ?? "";
 		const listAddress = `/tasks?milestone=${encodeURIComponent(milestoneId)}`;
 		const sortedTasks = sortForGroup(bucket.tasks);
+		const dueDate = milestoneOf(bucket)?.dueDate;
+		// The task's own milestone is no drop target, as a Board column is none for its own cards.
+		const isDragSource = draggedTask !== null && draggedTask.milestone === bucket.milestone;
 
 		return (
 			<MilestoneGroup
 				key={bucket.key}
 				name={bucket.label}
 				count={bucket.total}
-				isOpen={isGroupOpen(bucket)}
-				onToggle={() => toggleGroup(bucket)}
+				{...groupToggle(bucket.key, defaultOpenByKey.get(bucket.key) === true)}
 				summary={
-					<MilestoneSummary bucket={bucket} statuses={statuses} dueDate={dueDateOf(bucket)} dateFormat={dateFormat} />
+					bucket.total > 0 || dueDate ? (
+						<MilestoneSummary bucket={bucket} statuses={statuses} dueDate={dueDate} dateFormat={dateFormat} />
+					) : undefined
 				}
 				actions={
 					<>
@@ -465,7 +392,7 @@ export default function MilestonesPage({
 									disabled={archiving?.key === bucket.key}
 									menuClassName="absolute right-0 top-full mt-1 w-max min-w-40"
 									actions={[
-										{ label: "Edit", onSelect: () => openEditModal(bucket) },
+										{ label: "Edit", onSelect: () => setMilestoneDialog({ mode: "edit", bucket }) },
 										{ label: "Archive", onSelect: () => void handleArchiveMilestone(bucket) },
 										{ label: "Remove", onSelect: () => openRemoveModal(bucket) },
 									]}
@@ -474,17 +401,15 @@ export default function MilestonesPage({
 						)}
 					</>
 				}
-				drop={dropOnto(bucket)}
+				onDrop={canWrite && !isDragSource ? () => void moveTask(bucket) : undefined}
 			>
 				{sortedTasks.length === 0 ? (
-					<MilestoneRowNote idWidth={idWidth} hasGripColumn={hasGripColumn}>
-						{draggedTask ? "Drop here" : "No tasks"}
-					</MilestoneRowNote>
+					<MilestoneRowNote idWidth={idWidth}>{draggedTask ? "Drop here" : "No tasks"}</MilestoneRowNote>
 				) : (
 					<>
 						{sortedTasks.slice(0, MILESTONE_ROW_LIMIT).map(renderRow)}
 						{sortedTasks.length > MILESTONE_ROW_LIMIT && (
-							<MilestoneRowNote idWidth={idWidth} hasGripColumn={hasGripColumn}>
+							<MilestoneRowNote idWidth={idWidth}>
 								<Link to={listAddress} className={NOTE_ACTION}>
 									View all {sortedTasks.length} tasks
 								</Link>
@@ -497,30 +422,30 @@ export default function MilestonesPage({
 	};
 
 	const renderNoMilestoneGroup = () => {
-		if (!noMilestoneBucket || (!isSearchActive && noMilestoneBucket.total === 0)) return null;
-
-		// The group lists the tasks that are not done; its empty line says that the done ones are hidden.
-		const activeTasks = sortForGroup(noMilestoneBucket.tasks.filter((task) => !isTerminalStatus(task.status, statuses)));
-		const shownTasks = showAllWithoutMilestone ? activeTasks : activeTasks.slice(0, NO_MILESTONE_ROW_LIMIT);
+		if (!noMilestoneBucket || !listsNoMilestoneGroup) return null;
+		const shownTasks = showAllWithoutMilestone
+			? tasksWithoutMilestone
+			: tasksWithoutMilestone.slice(0, NO_MILESTONE_ROW_LIMIT);
 
 		return (
 			<MilestoneGroup
-				name="No milestone"
-				count={activeTasks.length}
-				isOpen={isGroupOpen(noMilestoneBucket)}
-				onToggle={() => toggleGroup(noMilestoneBucket)}
+				name={NO_MILESTONE_FILTER_LABEL}
+				count={tasksWithoutMilestone.length}
+				{...groupToggle(noMilestoneBucket.key, true)}
 			>
-				{activeTasks.length === 0 ? (
-					<MilestoneRowNote idWidth={idWidth} hasGripColumn={hasGripColumn}>
-						{isSearchActive ? "No matching tasks" : "No active tasks. Completed tasks are hidden."}
-					</MilestoneRowNote>
+				{tasksWithoutMilestone.length === 0 ? (
+					<MilestoneRowNote idWidth={idWidth}>No active tasks. Completed tasks are hidden.</MilestoneRowNote>
 				) : (
 					<>
 						{shownTasks.map(renderRow)}
-						{activeTasks.length > NO_MILESTONE_ROW_LIMIT && (
-							<MilestoneRowNote idWidth={idWidth} hasGripColumn={hasGripColumn}>
-								<button type="button" onClick={() => setShowAllWithoutMilestone((showAll) => !showAll)} className={NOTE_ACTION}>
-									{showAllWithoutMilestone ? "Show less" : `Show all ${activeTasks.length} tasks`}
+						{tasksWithoutMilestone.length > NO_MILESTONE_ROW_LIMIT && (
+							<MilestoneRowNote idWidth={idWidth}>
+								<button
+									type="button"
+									onClick={() => setShowAllWithoutMilestone((showAll) => !showAll)}
+									className={NOTE_ACTION}
+								>
+									{showAllWithoutMilestone ? "Show less" : `Show all ${tasksWithoutMilestone.length} tasks`}
 								</button>
 							</MilestoneRowNote>
 						)}
@@ -530,10 +455,10 @@ export default function MilestonesPage({
 		);
 	};
 
-	const hasSearchMatches = visibleBuckets.some((bucket) => bucket.total > 0);
-	const showSearchNoMatchHint = isSearchActive && !hasSearchMatches;
+	const completedToggle = groupToggle(COMPLETED_GROUP_KEY, false);
 	const noMilestones = !isSearchActive && milestoneCount === 0;
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
+	const editedBucket = milestoneDialog?.mode === "edit" ? milestoneDialog.bucket : undefined;
 
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
@@ -542,8 +467,8 @@ export default function MilestonesPage({
 				<RecordIndexHeader
 					title={APP_PAGES.milestones.label}
 					count={milestoneCount}
-					search={{ label: "Search tasks", value: searchQuery, onChange: setSearchQuery }}
-					create={canWrite ? { label: "New milestone", onClick: () => setShowAddModal(true) } : undefined}
+					search={{ label: "Search tasks", value: searchQuery, onChange: changeSearch }}
+					create={canWrite ? { label: "New milestone", onClick: () => setMilestoneDialog({ mode: "new" }) } : undefined}
 				/>
 			) : (
 				<PageHeader title={APP_PAGES.milestones.label} count={milestoneCount} />
@@ -556,54 +481,27 @@ export default function MilestonesPage({
 						{`Archiving "${archiving.label}"…`}
 					</p>
 				)}
-				{archiveError && (
-					<p role="alert" className="border-b border-line-soft panel-gutter py-2.5 text-sm text-blocked">
-						{archiveError}
-					</p>
-				)}
-				{showSearchNoMatchHint && (
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft panel-gutter py-2.5 text-sm text-ink-2">
-						<p>{`No tasks match "${searchQueryTrimmed}"`}</p>
-						<button type="button" onClick={() => setSearchQuery("")} className={QUIET_CONTROL}>
-							Clear search
+				{pageError && (
+					<div
+						role="alert"
+						className="flex items-start gap-3 border-b border-line-soft bg-blocked-bg panel-gutter py-2.5 text-sm text-blocked"
+					>
+						<p className="min-w-0 flex-1 wrap-anywhere">{pageError}</p>
+						<button
+							type="button"
+							onClick={() => setPageError(null)}
+							aria-label="Dismiss"
+							title="Dismiss"
+							className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] transition-colors duration-200 hover:bg-hover focus-ring"
+						>
+							<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+								<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+							</svg>
 						</button>
 					</div>
 				)}
 
-				{showTasks ? (
-					// relative keeps the rows' screen-reader-only labels inside the list, as in the Tasks list.
-					<div className="relative @container">
-						{renderNoMilestoneGroup()}
-						{activeMilestones.map(renderMilestoneGroup)}
-						{completedMilestones.length > 0 && (
-							<>
-								<h2 className="flex h-[34px] items-center border-t border-line-soft panel-gutter first:border-t-0">
-									{isSearchActive ? (
-										<span className="section-caption flex items-center gap-2">
-											Completed milestones
-											<span className="tracking-normal">{completedMilestones.length}</span>
-										</span>
-									) : (
-										<button
-											type="button"
-											aria-expanded={showCompleted}
-											aria-controls={completedListId}
-											onClick={() => setShowCompleted((open) => !open)}
-											className="section-caption flex items-center gap-2 rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring"
-										>
-											<Chevron isOpen={showCompleted} />
-											Completed milestones
-											<span className="tracking-normal">{completedMilestones.length}</span>
-										</button>
-									)}
-								</h2>
-								{(isSearchActive || showCompleted) && (
-									<div id={completedListId}>{completedMilestones.map(renderMilestoneGroup)}</div>
-								)}
-							</>
-						)}
-					</div>
-				) : (
+				{!showTasks ? (
 					// An export without tasks lists each milestone with its due date.
 					<ul role="list">
 						{activeMilestones.map((bucket) => (
@@ -612,10 +510,38 @@ export default function MilestonesPage({
 								className="flex min-h-[34px] flex-wrap items-center gap-x-3 border-t border-line-soft panel-gutter py-1.5 first:border-t-0"
 							>
 								<h3 className="min-w-0 text-sm font-semibold text-ink wrap-anywhere">{bucket.label}</h3>
-								<MilestoneDueDate dueDate={dueDateOf(bucket)} dateFormat={dateFormat} />
+								<MilestoneDueDate dueDate={milestoneOf(bucket)?.dueDate} dateFormat={dateFormat} />
 							</li>
 						))}
 					</ul>
+				) : showsNoMatches ? (
+					<div className="panel-gutter py-10 text-center text-sm text-ink-2">
+						<p>{`No tasks match "${searchQueryTrimmed}"`}</p>
+						<button type="button" onClick={() => changeSearch("")} className={`${QUIET_CONTROL} mt-2`}>
+							Clear search
+						</button>
+					</div>
+				) : (
+					// relative keeps the rows' screen-reader-only labels inside the list, as in the Tasks list.
+					<div className="relative @container">
+						{renderNoMilestoneGroup()}
+						{listedActiveMilestones.map(renderMilestoneGroup)}
+						{listedCompletedMilestones.length > 0 && (
+							<div className="border-t border-line-soft first:border-t-0">
+								<GroupBar
+									name="Completed milestones"
+									count={listedCompletedMilestones.length}
+									controls={completedListId}
+									{...completedToggle}
+								/>
+								{completedToggle.isOpen && (
+									<div id={completedListId} className="border-t border-line-soft">
+										{listedCompletedMilestones.map(renderMilestoneGroup)}
+									</div>
+								)}
+							</div>
+						)}
+					</div>
 				)}
 
 				{noMilestones && !noMilestoneBucket?.total && (
@@ -623,91 +549,15 @@ export default function MilestonesPage({
 				)}
 			</div>
 
-			<Modal isOpen={canWrite && showAddModal} onClose={closeAddModal} title="New milestone" maxWidthClass="max-w-md">
-				<form onSubmit={handleAddMilestone} className="space-y-4">
-					<div className="space-y-2">
-						<label htmlFor="new-milestone-name" className="text-sm font-medium text-ink">
-							Milestone name
-						</label>
-						<input
-							id="new-milestone-name"
-							type="text"
-							value={newMilestone}
-							onChange={(event) => {
-								setNewMilestone(event.target.value);
-								setDialogError(null);
-							}}
-							placeholder="e.g. Release 1.0"
-							autoFocus
-							className={DIALOG_FIELD}
-						/>
-						{dialogError && <p className="text-xs text-blocked">{dialogError}</p>}
-					</div>
-					<div className="space-y-2">
-						<label htmlFor="new-milestone-due-date" className="text-sm font-medium text-ink">
-							Due
-						</label>
-						<input
-							id="new-milestone-due-date"
-							type="date"
-							value={newMilestoneDueDate}
-							onChange={(event) => setNewMilestoneDueDate(event.target.value)}
-							className={DIALOG_FIELD}
-						/>
-					</div>
-					<div className="flex justify-end gap-2">
-						<button type="button" onClick={closeAddModal} className={SECONDARY_BUTTON}>
-							Cancel
-						</button>
-						<button type="submit" disabled={isAdding || !newMilestone.trim()} className={PRIMARY_BUTTON}>
-							{isAdding ? "Saving..." : "Create"}
-						</button>
-					</div>
-				</form>
-			</Modal>
-
-			<Modal isOpen={canWrite && editingBucket !== null} onClose={closeEditModal} title="Edit milestone" maxWidthClass="max-w-md">
-				<form onSubmit={handleUpdateMilestone} className="space-y-4">
-					<div className="space-y-2">
-						<label htmlFor="edit-milestone-name" className="text-sm font-medium text-ink">
-							Milestone name
-						</label>
-						<input
-							id="edit-milestone-name"
-							type="text"
-							value={editMilestoneName}
-							onInput={(event) => {
-								setEditMilestoneName((event.target as HTMLInputElement).value);
-								setDialogError(null);
-							}}
-							autoFocus
-							className={DIALOG_FIELD}
-						/>
-						<p className="text-xs text-ink-3">Renaming updates local tasks that reference this milestone.</p>
-						{dialogError && <p className="text-xs text-blocked">{dialogError}</p>}
-					</div>
-					<div className="space-y-2">
-						<label htmlFor="edit-milestone-due-date" className="text-sm font-medium text-ink">
-							Due
-						</label>
-						<input
-							id="edit-milestone-due-date"
-							type="date"
-							value={editMilestoneDueDate}
-							onChange={(event) => setEditMilestoneDueDate(event.target.value)}
-							className={DIALOG_FIELD}
-						/>
-					</div>
-					<div className="flex justify-end gap-2">
-						<button type="button" onClick={closeEditModal} className={SECONDARY_BUTTON}>
-							Cancel
-						</button>
-						<button type="submit" disabled={isUpdating || !editMilestoneName.trim()} className={PRIMARY_BUTTON}>
-							{isUpdating ? "Saving..." : "Save"}
-						</button>
-					</div>
-				</form>
-			</Modal>
+			{milestoneDialog && (
+				<MilestoneDialog
+					milestone={editedBucket && { name: editedBucket.label, dueDate: milestoneOf(editedBucket)?.dueDate ?? "" }}
+					onClose={() => setMilestoneDialog(null)}
+					onSave={(name, dueDate) =>
+						editedBucket ? updateMilestone(editedBucket, name, dueDate) : createMilestone(name, dueDate)
+					}
+				/>
+			)}
 
 			<Modal isOpen={canWrite && removingBucket !== null} onClose={closeRemoveModal} title="Remove milestone" maxWidthClass="max-w-md">
 				<div className="space-y-4">
@@ -721,7 +571,7 @@ export default function MilestonesPage({
 								checked={removeTaskHandling === "clear"}
 								onChange={() => {
 									setRemoveTaskHandling("clear");
-									setDialogError(null);
+									setRemoveError(null);
 								}}
 								className="accent-ink focus-ring mt-0.5"
 							/>
@@ -739,7 +589,7 @@ export default function MilestonesPage({
 								disabled={!canReassignRemovedMilestone}
 								onChange={() => {
 									setRemoveTaskHandling("reassign");
-									setDialogError(null);
+									setRemoveError(null);
 								}}
 								className="accent-ink focus-ring mt-0.5"
 							/>
@@ -750,7 +600,7 @@ export default function MilestonesPage({
 									value={removeReassignTo}
 									onChange={(event) => {
 										setRemoveReassignTo(event.target.value);
-										setDialogError(null);
+										setRemoveError(null);
 									}}
 									disabled={removeTaskHandling !== "reassign" || !canReassignRemovedMilestone}
 									className={`${DIALOG_FIELD} mt-2 disabled:opacity-60`}
@@ -764,7 +614,7 @@ export default function MilestonesPage({
 							</span>
 						</label>
 					</div>
-					{dialogError && <p className="text-xs text-blocked">{dialogError}</p>}
+					{removeError && <p className="text-xs text-blocked">{removeError}</p>}
 					<div className="flex justify-end gap-2">
 						<button type="button" onClick={closeRemoveModal} className={SECONDARY_BUTTON}>
 							Cancel
@@ -773,7 +623,7 @@ export default function MilestonesPage({
 							type="button"
 							onClick={() => void handleRemoveMilestone()}
 							disabled={isRemoving || (removeTaskHandling === "reassign" && !removeReassignTo)}
-							className={PRIMARY_BUTTON}
+							className={DESTRUCTIVE_BUTTON}
 						>
 							{isRemoving ? "Removing..." : "Remove milestone"}
 						</button>
@@ -786,64 +636,91 @@ export default function MilestonesPage({
 	);
 }
 
-/** What makes a group a drop target for the rows dragged onto it. */
-interface GroupDrop {
-	isTarget: boolean;
-	onDragOver: (event: DragEvent) => void;
-	onDragLeave: (event: DragEvent) => void;
-	onDrop: (event: DragEvent) => void;
-}
-
-interface MilestoneGroupProps {
-	/** A milestone's title, or "No milestone". */
+interface GroupBarProps {
+	/** A milestone's title, "No milestone", or "Completed milestones". */
 	name: string;
-	/** How many of the group's tasks it lists, after the search. */
 	count: number;
 	isOpen: boolean;
 	onToggle: () => void;
-	/** A milestone's due date, counts per status and progress. */
+	/** The id of the element the bar opens and closes. */
+	controls: string;
+	/** A milestone's progress, counts per status and due date. */
 	summary?: ReactNode;
 	/** A milestone's List and Board links and its More actions. */
 	actions?: ReactNode;
-	/** Present where a task can be dropped on the group to move it to the group's milestone. */
-	drop?: GroupDrop;
+}
+
+/**
+ * The bar of a group, in the look of a status group's bar in the Tasks list: a toggle with the name and the count. A
+ * milestone's bar also holds its summary and, after a hairline, its actions. Below md the summary takes a line of its
+ * own, starting under the name, so the name keeps its room.
+ */
+function GroupBar({ name, count, isOpen, onToggle, controls, summary, actions }: GroupBarProps) {
+	return (
+		<div className="flex min-h-[34px] flex-wrap items-center gap-x-2 bg-surface-2 panel-gutter md:flex-nowrap">
+			<h3 className="flex min-h-[34px] min-w-0 flex-1 self-stretch">
+				<button
+					type="button"
+					aria-expanded={isOpen}
+					aria-controls={controls}
+					onClick={onToggle}
+					className="flex w-full min-w-0 items-center gap-2 rounded-[6px] text-left text-sm font-semibold text-ink focus-ring"
+				>
+					<Chevron isOpen={isOpen} />
+					<span className="truncate">{name}</span>
+					<span className="font-mono text-[11.5px] font-medium text-ink-3">{count}</span>
+				</button>
+			</h3>
+			{actions && (
+				<div className="flex shrink-0 items-center gap-0.5 md:order-last md:ml-1 md:border-l md:border-line md:pl-2">
+					{actions}
+				</div>
+			)}
+			{/* 22px: the chevron and the gap before the name. */}
+			{summary && <div className="w-full pb-2 pl-[22px] md:w-auto md:pb-0 md:pl-0">{summary}</div>}
+		</div>
+	);
+}
+
+interface MilestoneGroupProps extends Omit<GroupBarProps, "controls"> {
+	/** Moves the dragged task to the group's milestone; absent where nothing can be dropped on the group. */
+	onDrop?: () => void;
 	/** The rows and the line under them. */
 	children: ReactNode;
 }
 
 /**
- * One group of the page in the look of a status group of the Tasks list: a header that opens and closes the rows, with
- * the name and the count. A milestone's header also holds its summary and its actions; below sm the summary takes a
- * second line, so nothing is cut off on a phone. The group under a dragged row gets the drop look of a Board column.
+ * One group of the page: its bar and, while open, its rows. While a row is dragged over a group that takes drops, the
+ * group shows the Board's drop look, a teal dashed line inside its edge, drawn over the bar so a closed group shows it too.
  */
-function MilestoneGroup({ name, count, isOpen, onToggle, summary, actions, drop, children }: MilestoneGroupProps) {
+function MilestoneGroup({ onDrop, children, ...bar }: MilestoneGroupProps) {
 	const rowsId = useId();
+	// Set while a row is dragged over the group, as a Board column keeps it.
+	const [isDragOver, setIsDragOver] = useState(false);
+	const dropEvents = onDrop && {
+		onDragOver: (event: DragEvent) => {
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "move";
+			setIsDragOver(true);
+		},
+		onDragLeave: (event: DragEvent) => {
+			// Moving from one row of the group to another leaves an element inside the group, which is not leaving it.
+			if (!event.currentTarget.contains(event.relatedTarget as Node)) setIsDragOver(false);
+		},
+		onDrop: (event: DragEvent) => {
+			event.preventDefault();
+			setIsDragOver(false);
+			onDrop();
+		},
+	};
+
 	return (
 		<div
-			onDragOver={drop?.onDragOver}
-			onDragLeave={drop?.onDragLeave}
-			onDrop={drop?.onDrop}
-			className={`border-t border-line-soft transition-colors duration-200 first:border-t-0 ${drop?.isTarget ? "bg-hover" : ""}`}
+			{...dropEvents}
+			className={`border-t border-line-soft first:border-t-0 ${isDragOver ? "outline-2 -outline-offset-2 outline-dashed outline-accent-strong" : ""}`}
 		>
-			<div className="flex min-h-[34px] flex-wrap items-center gap-x-2 bg-surface-2 panel-gutter sm:flex-nowrap">
-				<h3 className="flex min-h-[34px] min-w-0 flex-1 self-stretch">
-					<button
-						type="button"
-						aria-expanded={isOpen}
-						aria-controls={rowsId}
-						onClick={onToggle}
-						className="flex w-full min-w-0 items-center gap-2 rounded-[6px] text-left text-sm font-semibold text-ink focus-ring"
-					>
-						<Chevron isOpen={isOpen} />
-						<span className="truncate">{name}</span>
-						<span className="font-mono text-[11.5px] font-medium text-ink-3">{count}</span>
-					</button>
-				</h3>
-				{actions && <div className="flex shrink-0 items-center gap-0.5 sm:order-last">{actions}</div>}
-				{/* Hidden while the summary has nothing to show: a milestone without tasks and without a due date. */}
-				{summary && <div className="w-full pb-2 empty:hidden sm:w-auto sm:pb-0">{summary}</div>}
-			</div>
-			{isOpen && (
+			<GroupBar {...bar} controls={rowsId} />
+			{bar.isOpen && (
 				<ul id={rowsId} role="list">
 					{children}
 				</ul>
@@ -860,14 +737,13 @@ interface MilestoneSummaryProps {
 	dateFormat?: string;
 }
 
-/** A milestone's due date, how many of its tasks are in each configured status, and its progress. */
+/** A milestone's progress, how many of its tasks are in each configured status, and its due date. */
 function MilestoneSummary({ bucket, statuses, dueDate, dateFormat }: MilestoneSummaryProps) {
-	if (!dueDate && bucket.total === 0) return null;
 	return (
 		<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-			<MilestoneDueDate dueDate={dueDate} dateFormat={dateFormat} />
 			{bucket.total > 0 && (
 				<>
+					<MilestoneProgress progress={bucket.progress} />
 					<span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
 						{statuses.map((status) => {
 							const count = bucket.statusCounts[status] ?? 0;
@@ -885,18 +761,19 @@ function MilestoneSummary({ bucket, statuses, dueDate, dateFormat }: MilestoneSu
 							);
 						})}
 					</span>
-					<MilestoneProgress progress={bucket.progress} />
 				</>
 			)}
+			<MilestoneDueDate dueDate={dueDate} dateFormat={dateFormat} />
 		</div>
 	);
 }
 
+/** "Due" and the date, as a row of the Tasks list writes a task's due date. */
 function MilestoneDueDate({ dueDate, dateFormat }: { dueDate?: string; dateFormat?: string }) {
 	if (!dueDate) return null;
 	return (
 		<span className="whitespace-nowrap text-xs text-ink-2">
-			Due: <StoredDate value={dueDate} dateFormat={dateFormat} />
+			Due <StoredDate value={dueDate} dateFormat={dateFormat} />
 		</span>
 	);
 }

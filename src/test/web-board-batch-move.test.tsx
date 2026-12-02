@@ -396,7 +396,7 @@ describe("Web board batch move", () => {
 			await clickCard(getCard(container, "TASK-2"), { ctrlKey: true });
 
 			await act(async () => {
-				dispatchDrop(getLaneColumn(container, "Unassigned", "Done"), {
+				dispatchDrop(getLaneColumn(container, "No milestone", "Done"), {
 					"text/plain": "TASK-1",
 					"text/status": "To Do",
 				});

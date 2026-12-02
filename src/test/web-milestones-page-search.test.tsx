@@ -246,14 +246,14 @@ describe("Web milestones page search", () => {
 		const text = container.textContent ?? "";
 
 		expect(text.indexOf("Release 1")).toBeLessThan(text.indexOf("Release 2"));
-		expect(text).toContain("Due:");
+		expect(text).toContain("Due 2026-09-01");
 	});
 
 	it("uses the configured date format for milestone due dates without a UTC hover", () => {
 		const container = renderPage(baseTasks, { dateFormat: "dd/mm/yyyy hh:mm" });
 		// The viewer is pinned to UTC+9. A due date names a day, so it is neither converted nor
 		// given a time by the format's time part.
-		expect(container.textContent).toContain("Due: 01/09/2026");
+		expect(container.textContent).toContain("Due 01/09/2026");
 		const renderedDue = Array.from(container.querySelectorAll("span")).find(
 			(element) => element.textContent === "01/09/2026",
 		);
@@ -261,7 +261,7 @@ describe("Web milestones page search", () => {
 		expect(renderedDue?.getAttribute("title")).toBeNull();
 	});
 
-	it("searching one milestone still renders other milestone sections", () => {
+	it("lists only the groups with matches while searching", () => {
 		const container = renderPage();
 		const initialText = container.textContent ?? "";
 		expect(initialText).toContain("Setup authentication flow");
@@ -274,20 +274,26 @@ describe("Web milestones page search", () => {
 		setSearchValue(container, "authentication");
 		const filteredText = container.textContent ?? "";
 		expect(filteredText).toContain("Release 1");
-		expect(filteredText).toContain("Release 2");
 		expect(filteredText).toContain("Setup authentication flow");
 		expect(filteredText).not.toContain("Deploy pipeline");
-		expect(filteredText).not.toContain("Ship docs site");
-		expect(filteredText).toContain("No tasks");
+		expect(filteredText).not.toContain("Release 2");
+		expect(filteredText).not.toContain("No milestone");
+		expect(filteredText).not.toContain("No tasks");
 	});
 
-	it("keeps the group without a milestone visible during search even when none of its tasks match", () => {
+	it("opens the groups a search lists and lists them all again once the search is cleared", () => {
 		const container = renderPage();
+		// Release 2 starts open; closed, a search still shows its match.
+		const release2 = Array.from(container.querySelectorAll("h3 button")).find((button) =>
+			button.textContent?.startsWith("Release 2"),
+		);
+		clickElement(release2 as HTMLButtonElement);
+		expect(container.textContent).not.toContain("Ship docs site");
 
 		setSearchValue(container, "docs");
 		const filteredText = container.textContent ?? "";
-		expect(filteredText).toContain("No milestone");
-		expect(filteredText).toContain("No matching tasks");
+		expect(filteredText).toContain("Ship docs site");
+		expect(filteredText).not.toContain("No milestone");
 		expect(filteredText).not.toContain("Draft release notes");
 
 		setSearchValue(container, "");
@@ -318,15 +324,14 @@ describe("Web milestones page search", () => {
 		}
 	});
 
-	it("no-match search keeps milestone and unassigned sections visible", () => {
+	it("shows one no-match line with Clear search when nothing matches", () => {
 		const container = renderPage();
 
 		setSearchValue(container, "zzzz-no-match");
 		const noMatchText = container.textContent ?? "";
 		expect(noMatchText).toContain('No tasks match "zzzz-no-match"');
-		expect(noMatchText).toContain("Release 1");
-		expect(noMatchText).toContain("Release 2");
-		expect(noMatchText).toContain("No milestone");
+		expect(noMatchText).not.toContain("Release 1");
+		expect(noMatchText).not.toContain("No milestone");
 
 		// Clear search empties the field and lists every task again.
 		const clearSearch = Array.from(container.querySelectorAll("button")).find(
@@ -345,7 +350,7 @@ describe("Web milestones page search", () => {
 		await chooseMilestoneAction(container, "Edit");
 
 		expect(container.textContent).toContain("Edit milestone");
-		const input = container.querySelector("#edit-milestone-name") as HTMLInputElement | null;
+		const input = container.querySelector("#milestone-name") as HTMLInputElement | null;
 		expect(input).toBeTruthy();
 		expect(input?.value).toBe("Release 1");
 	});
@@ -380,10 +385,10 @@ describe("Web milestones page search", () => {
 		});
 		await chooseMilestoneAction(container, "Edit");
 
-		const input = container.querySelector("#edit-milestone-name") as HTMLInputElement | null;
+		const input = container.querySelector("#milestone-name") as HTMLInputElement | null;
 		expect(input).toBeTruthy();
 		setInputValue(input as HTMLInputElement, "Release 1.1");
-		const dueDateInput = container.querySelector("#edit-milestone-due-date") as HTMLInputElement | null;
+		const dueDateInput = container.querySelector("#milestone-due-date") as HTMLInputElement | null;
 		expect(dueDateInput?.type).toBe("date");
 		expect(dueDateInput?.value).toBe("2026-09-01");
 		setInputValue(dueDateInput as HTMLInputElement, "2026-09-02");
@@ -477,6 +482,51 @@ describe("Web milestones page search", () => {
 		await dragRowOnto(container, "Deploy pipeline", "m-2");
 		expect(updates).toEqual([["task-202", { milestone: "m-2" }]]);
 		expect(refreshCount).toBe(1);
+	});
+
+	it("says under the header that a task could not move until the person dismisses it or a move succeeds", async () => {
+		let refusal: string | null = "Task is read-only";
+		apiClient.updateTask = async () => {
+			if (refusal) throw new Error(refusal);
+			return baseTasks[1] as Task;
+		};
+		const container = renderPage();
+		const alertText = () => container.querySelector("[role='alert']")?.textContent ?? null;
+
+		await dragRowOnto(container, "Deploy pipeline", "m-2");
+		expect(alertText()).toContain("Could not move task-202");
+		expect(alertText()).toContain("Task is read-only");
+		clickElement(container.querySelector("[role='alert'] button[aria-label='Dismiss']") as HTMLButtonElement);
+		expect(alertText()).toBeNull();
+
+		await dragRowOnto(container, "Deploy pipeline", "m-2");
+		expect(alertText()).toContain("Could not move task-202");
+		refusal = null;
+		await dragRowOnto(container, "Deploy pipeline", "m-2");
+		expect(alertText()).toBeNull();
+	});
+
+	it("puts focus in the name field of the milestone dialog and returns it to the control that opened the dialog", async () => {
+		const container = renderPage();
+		const pressEscape = () =>
+			act(() => {
+				document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			});
+
+		const newMilestone = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent === "New milestone",
+		) as HTMLButtonElement;
+		newMilestone.focus();
+		clickElement(newMilestone);
+		expect(container.querySelector("[role='dialog'] h2")?.textContent).toBe("New milestone");
+		expect(document.activeElement?.id).toBe("milestone-name");
+		pressEscape();
+		expect(document.activeElement).toBe(newMilestone);
+
+		await chooseMilestoneAction(container, "Edit");
+		expect(document.activeElement?.id).toBe("milestone-name");
+		pressEscape();
+		expect(document.activeElement?.getAttribute("aria-label")).toBe("More actions");
 	});
 
 	it("does not drag the row of a task that cannot change here, and names the branch of a task from another branch", () => {
