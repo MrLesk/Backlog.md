@@ -2,7 +2,7 @@ import { useLocation } from "react-router-dom";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import type { ReactNode } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { projectPageBase } from "../lib/workspace";
+import { projectTasksPage } from "../lib/workspace";
 import { ProjectMark } from "./ProjectMark";
 
 const sharedRecordPages = [
@@ -83,7 +83,7 @@ export default function WorkspaceNavigation({ collapsed, tasksPath, children }: 
 							</span>
 						) : (
 							<a
-								href={projectPageBase(project.id) + tasksPath}
+								href={projectTasksPage(project.id, tasksPath)}
 								title={name}
 								className={row + (selected ? " font-semibold" : "")}
 							>

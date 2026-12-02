@@ -170,7 +170,7 @@ function requirePublishedRecord<T>(find: () => T | null, label: string): T {
 	return record;
 }
 
-interface BrowserSearchOptions {
+export interface BrowserSearchOptions {
 	includeReadiness?: boolean;
 	query?: string;
 	types?: SearchResultType[];
@@ -332,11 +332,12 @@ export class ApiClient {
 			}
 		}
 
-		// If we get here, all retries failed
+		// If we get here, every attempt failed. The message counts the attempts only when there were several.
 		if (lastError instanceof ApiError) {
 			throw lastError;
 		}
-		throw new NetworkError(`Request failed after ${retries + 1} attempts: ${lastError?.message}`);
+		const attempts = retries > 0 ? ` after ${retries + 1} attempts` : "";
+		throw new NetworkError(`Request failed${attempts}: ${lastError?.message}`);
 	}
 
 	private async fetchWithoutRetry(url: string, options: RequestInit = {}): Promise<Response> {

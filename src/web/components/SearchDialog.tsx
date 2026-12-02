@@ -15,9 +15,9 @@ import type { SearchResult, SearchResultType } from "../../types";
 import { documentSelector } from "../../utils/document-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { ApiClient } from "../lib/api";
+import { type ProjectAnswer, useProjectSearches } from "../hooks/useProjectSearches";
 import { APP_PAGES } from "../lib/app-pages";
-import { projectPageBase } from "../lib/workspace";
+import { projectPageBase, projectTasksPage } from "../lib/workspace";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import { parseSearchCommandQuery } from "../utils/search-command-query";
 import { createRecordUrlPath, createUrlPath, documentUrlPath } from "../utils/urlHelpers";
@@ -68,15 +68,13 @@ function searchRequestOf(text: string) {
 	return { ...parsed, types, limit: RESULT_LIMIT };
 }
 
-/**
- * One project's answer in a workspace: its results with its statuses, for their marks, or why it was not searched.
- */
-type ProjectAnswer = { projectId: string; results: SearchResult[]; statuses: string[] } | { projectId: string; error: string };
-
 /** What a search answers: the one project's results, or in a workspace one answer for each project. */
 type SearchAnswer = { results: SearchResult[] } | { projects: ProjectAnswer[] };
 
-/** A search that finished: the text it searched for, and its answer, or "failed". */
+/**
+ * A search that finished: the text it searched for, and its answer. "failed" means the one project's search failed; in
+ * a workspace each project that failed is part of the answer, with its reason.
+ */
 interface FinishedSearch {
 	text: string;
 	answer: SearchAnswer | "failed";
@@ -95,11 +93,11 @@ interface ResultGroup {
 	/** The statuses of the results' project in workflow order, for the status marks of its tasks. */
 	statuses: string[];
 	/**
-	 * Set for the results of another project than the open one: they open as pages of that project, under `base`
-	 * ("/projects/<key>"), which a plain link loads. Not set for the results of the open project, which open in this
-	 * page's app, as all results do without a workspace.
+	 * Set for the results of a project other than the open one: the base of that project's pages, "/projects/<key>".
+	 * Its results are plain links under it, which load that project's pages. Not set for the open project's results,
+	 * which open in this page's app, as all results do without a workspace.
 	 */
-	opensInAnotherPage?: { base: string };
+	otherProjectBase?: string;
 	results: SearchResult[];
 }
 
@@ -147,19 +145,18 @@ interface SearchDialogProps {
  * or Cmd-click or a middle click opens it in a new tab.
  *
  * Without a workspace it searches the one project, and the results are grouped by kind. In a workspace it searches
- * every project at once, each with its own search: the other projects whose names match come first, then the results
- * grouped by project, the open project first, and last the projects that were not searched.
+ * every project at once, each with its own search (useProjectSearches): the other projects whose names match come
+ * first, then the results grouped by project, the open project first, and last the projects that were not searched.
  */
 export default function SearchDialog({ query, onQueryChange, statuses, tasksPath, onClose }: SearchDialogProps) {
 	const { apiClient } = useBrowserAccess();
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
+	const searchProjects = useProjectSearches();
 	// The workspace's projects as a search starts. The list changes as each project's counts arrive, and that must not
 	// start another search, so the search reads it here instead of depending on it.
 	const workspaceProjects = useRef<WorkspaceProjectView[]>([]);
 	workspaceProjects.current = workspace?.projects ?? [];
-	// Each project's statuses, read once while the dialog is open, with the project's first search.
-	const statusReads = useRef(new Map<string, Promise<string[]>>());
 	const fieldRef = useRef<HTMLInputElement>(null);
 	const chosenRef = useRef<HTMLAnchorElement>(null);
 	const listboxId = useId();
@@ -169,9 +166,13 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	// The text an Enter was pressed for while that text was still being searched.
 	const enterPressedFor = useRef<string | null>(null);
 	const [lastSearch, setLastSearch] = useState<FinishedSearch | null>(null);
-	// The result the arrow keys or the pointer chose, for the text and the answer on screen then. Once either changes,
-	// the first choice holds again.
-	const [moved, setMoved] = useState<{ text: string; search: FinishedSearch | null; position: number } | null>(null);
+	// The option chosen with the arrow keys or the pointer, for the text and the answer on screen then. Once either
+	// changes, the first choice holds again.
+	const [manualChoice, setManualChoice] = useState<{
+		text: string;
+		search: FinishedSearch | null;
+		position: number;
+	} | null>(null);
 
 	// The dialog opens on the last search with its text selected, so typing starts a new search.
 	useEffect(() => {
@@ -187,15 +188,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 			const request = searchRequestOf(text);
 			let answer: SearchAnswer | "failed";
 			if (inWorkspace) {
-				const statusesOf = (projectId: string) => {
-					let read = statusReads.current.get(projectId);
-					if (!read) {
-						read = new ApiClient({ projectId }).fetchStatuses();
-						statusReads.current.set(projectId, read);
-					}
-					return read;
-				};
-				answer = { projects: await searchProjects(workspaceProjects.current, request, statusesOf) };
+				answer = { projects: await searchProjects(workspaceProjects.current, request) };
 			} else {
 				try {
 					answer = { results: await apiClient.search(request) };
@@ -211,7 +204,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [apiClient, inWorkspace, text]);
+	}, [apiClient, inWorkspace, searchProjects, text]);
 
 	// An Enter pressed while the text was being searched opens that text's first choice once its answer lands, and
 	// nothing when the search found nothing.
@@ -237,9 +230,11 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 				: "";
 	const listed = list.size > 0;
 	const chosenPosition =
-		moved && moved.text === text && moved.search === lastSearch ? moved.position : firstChoicePosition(list);
+		manualChoice && manualChoice.text === text && manualChoice.search === lastSearch
+			? manualChoice.position
+			: firstChoicePosition(list);
 	const choose = (position: number) => {
-		if (position !== chosenPosition) setMoved({ text, search: lastSearch, position });
+		if (position !== chosenPosition) setManualChoice({ text, search: lastSearch, position });
 	};
 	// A chosen project matches the text on screen, while the results on screen may be those of older text.
 	const projectChosen = chosenPosition < list.projects.length;
@@ -332,31 +327,6 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 }
 
 /**
- * Searches every project of the workspace at once, each with its own search, the request its pages send, and waits for
- * all the answers. A project the browser could not open is not searched; the workspace's list says why. A project
- * whose search fails, or whose statuses cannot be read, comes back with the reason. Each search is one request: a
- * failed one is not repeated.
- */
-async function searchProjects(
-	projects: WorkspaceProjectView[],
-	request: ReturnType<typeof searchRequestOf>,
-	statusesOf: (projectId: string) => Promise<string[]>,
-): Promise<ProjectAnswer[]> {
-	return await Promise.all(
-		projects.map(async (project): Promise<ProjectAnswer> => {
-			if (project.error) return { projectId: project.id, error: project.error };
-			try {
-				const search = new ApiClient({ projectId: project.id, retries: 0 }).search(request);
-				const [results, statuses] = await Promise.all([search, statusesOf(project.id)]);
-				return { projectId: project.id, results, statuses };
-			} catch (error) {
-				return { projectId: project.id, error: error instanceof Error ? error.message : String(error) };
-			}
-		}),
-	);
-}
-
-/**
  * Whether a search failed as a whole, as the status line says: the one project's search failed, or in a workspace
  * every project's did. Each project of a workspace is also named with its own reason.
  */
@@ -405,8 +375,7 @@ function workspaceGroups(
 			groups.push({
 				owner,
 				statuses: answer.statuses,
-				// The open project's results open in this page; another project's are pages of that project.
-				opensInAnotherPage: answer.projectId === openProjectId ? undefined : { base: projectPageBase(answer.projectId) },
+				otherProjectBase: answer.projectId === openProjectId ? undefined : projectPageBase(answer.projectId),
 				results: answer.results,
 			});
 		}
@@ -430,24 +399,19 @@ function projectsNamed(projects: WorkspaceProjectView[], text: string, openProje
 /**
  * The options of the list in the order it shows them, which the arrow keys follow: the projects whose names match, then
  * each group's results by kind, tasks first, then documents and decisions, in the search's order within a kind.
- * `position` is an option's place in that order, and `size` the number of options. Each group also names its best
- * match, the first result of its search, by its position and its score.
+ * `position` is an option's place in that order, and `size` the number of options.
  */
 function arrangeList(projects: WorkspaceProjectView[], groups: ResultGroup[]) {
 	let position = 0;
 	const projectOptions = projects.map((project) => ({ project, position: position++ }));
 	const groupOptions = groups.map((group) => {
-		const bestMatch = group.results[0];
-		let bestPosition = position;
 		const kinds = RESULT_KIND_ORDER.flatMap((type) => {
-			// The best match is the first result of its kind.
-			if (type === bestMatch?.type) bestPosition = position;
 			const entries = group.results
 				.filter((result) => result.type === type)
 				.map((result) => ({ result, position: position++ }));
 			return entries.length > 0 ? [{ type, entries }] : [];
 		});
-		return { group, kinds, best: { position: bestPosition, score: bestMatch?.score ?? Number.POSITIVE_INFINITY } };
+		return { group, kinds };
 	});
 	return { projects: projectOptions, groups: groupOptions, size: position };
 }
@@ -456,16 +420,18 @@ type ArrangedList = ReturnType<typeof arrangeList>;
 
 /**
  * The option chosen first: the first project whose name matches, so typing a project's name and Enter open it.
- * Otherwise the search's best match: the best of the groups' best matches has the lowest score, which the search of
- * every project computes the same way. A text of filters alone gives no scores, so then the first group's counts.
+ * Otherwise the best match of the first group: the first result of its search, wherever its kind lists it. Without a
+ * workspace the first group is the one project's; in a workspace it is the open project's when it found something, or
+ * else that of the first project in the workspace file's order that did. Each project's search ranks only its own
+ * records, so the scores of two projects are not compared.
  */
 function firstChoicePosition(list: ArrangedList): number {
 	if (list.projects.length > 0) return 0;
-	let best: { position: number; score: number } | undefined;
-	for (const group of list.groups) {
-		if (!best || group.best.score < best.score) best = group.best;
-	}
-	return best?.position ?? 0;
+	const firstGroup = list.groups[0];
+	if (!firstGroup) return 0;
+	const bestMatch = firstGroup.group.results[0];
+	const options = firstGroup.kinds.flatMap(({ entries }) => entries);
+	return options.find(({ result }) => result === bestMatch)?.position ?? 0;
 }
 
 /** The id of the option at `position` in the list, which aria-activedescendant names while that option is chosen. */
@@ -559,7 +525,7 @@ function SearchResultList({
 						<ProjectOption
 							key={project.id}
 							project={project}
-							href={projectPageBase(project.id) + tasksPath}
+							href={projectTasksPage(project.id, tasksPath)}
 							linkProps={linkPropsAt(position)}
 						/>
 					))}
@@ -587,7 +553,7 @@ function SearchResultList({
 											key={position}
 											result={result}
 											statuses={group.statuses}
-											opensInAnotherPage={group.opensInAnotherPage}
+											otherProjectBase={group.otherProjectBase}
 											tasksPath={tasksPath}
 											idWidth={idWidth}
 											linkProps={linkPropsAt(position)}
@@ -650,8 +616,8 @@ interface ResultOptionProps {
 	result: SearchResult;
 	/** The statuses of the result's project, for the status mark of a task. */
 	statuses: string[];
-	/** Set when the result opens as a page of another project, under `base`; see ResultGroup. */
-	opensInAnotherPage?: { base: string };
+	/** The base of another project's pages, when the result is one of its records; see ResultGroup. */
+	otherProjectBase?: string;
 	tasksPath: string;
 	/** The width of the ID, the same for every result, so the titles line up. */
 	idWidth: string;
@@ -665,7 +631,7 @@ interface ResultOptionProps {
  * Link to its page. A result of another project is a plain link that loads its page, as the sidebar's rows for other
  * projects do: that project's pages have a router of their own.
  */
-function ResultOption({ result, statuses, opensInAnotherPage, tasksPath, idWidth, linkProps }: ResultOptionProps) {
+function ResultOption({ result, statuses, otherProjectBase, tasksPath, idWidth, linkProps }: ResultOptionProps) {
 	const recordId = recordIdOf(result);
 	const content = (
 		<>
@@ -680,9 +646,9 @@ function ResultOption({ result, statuses, opensInAnotherPage, tasksPath, idWidth
 			<span className="min-w-0 flex-1 wrap-anywhere">{titleOf(result)}</span>
 		</>
 	);
-	if (opensInAnotherPage) {
+	if (otherProjectBase) {
 		return (
-			<a href={opensInAnotherPage.base + pagePathOf(result, tasksPath)} {...linkProps}>
+			<a href={otherProjectBase + pagePathOf(result, tasksPath)} {...linkProps}>
 				{content}
 			</a>
 		);

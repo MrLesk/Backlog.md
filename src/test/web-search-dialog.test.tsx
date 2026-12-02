@@ -538,13 +538,47 @@ describe("search dialog in a workspace", () => {
 		]);
 	});
 
-	it("opens the best match of all projects, and a result of another project as a page of that project", async () => {
+	it("reads a project's statuses again with the next search when reading them failed", async () => {
+		// Pear Store's first statuses read fails; the later ones answer.
+		let pearStatusReads = 0;
+		await renderWorkspace("orchard", (url) =>
+			url.pathname === "/projects/pear/api/statuses" && ++pearStatusReads === 1
+				? new Response("Unavailable", { status: 503 })
+				: answerProjects(url),
+		);
+		await openSearch();
+		await typeQuery("inv");
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "doc-2"]);
+
+		await typeQuery("invoice");
+		expect(options().map(workspaceIdOf)).toEqual(["ORCH-1", "doc-2", "PEAR-1", "decision-1"]);
+		expect(pearStatusReads).toBe(2);
+	});
+
+	it("chooses the open project's best match first, though another project's search scores better", async () => {
+		// Orchard comes first in the workspace file, and its search finds a closer match than Pear Store's.
+		const closer: SearchResult[] = [{ type: "task", task: exportTask, score: 0.01 }];
+		await renderWorkspace("pear", (url) =>
+			url.pathname === "/projects/orchard/api/search" ? Response.json(closer) : answerProjects(url),
+		);
+		await openSearch();
+		await typeQuery("invoice");
+
+		expect(groupNames()).toEqual(["Pear Store Tasks", "Pear Store Decisions", "Orchard Tasks"]);
+		expect(workspaceIdOf(chosen())).toBe("PEAR-1");
+	});
+
+	it("opens a result of another project as a page of that project, and one of the open project in the app", async () => {
 		await renderWorkspace("orchard");
 		const pageLoads = recordPageLoads();
 		await openSearch();
 		await typeQuery("invoice");
 
-		// The best match is chosen first, though its project is listed second, and Enter loads the task's page there.
+		// The open project's best match is chosen first, though Pear Store's task scores better. Chosen with the arrow
+		// keys, Pear Store's task loads its page there.
+		expect(workspaceIdOf(chosen())).toBe("ORCH-1");
+		await press(field(), "ArrowDown");
+		await press(field(), "ArrowDown");
 		expect(workspaceIdOf(chosen())).toBe("PEAR-1");
 		await press(field(), "Enter");
 		expect(dialog()).toBeNull();
@@ -554,7 +588,6 @@ describe("search dialog in a workspace", () => {
 		// A result of the open project opens in the app, as its row in the Tasks list does.
 		await openSearch();
 		await waitForSearch();
-		await act(async () => optionWithId("ORCH-1")?.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true })));
 		await press(field(), "Enter");
 		expect(address()).toBe("/tasks?task=ORCH-1");
 		expect(pageLoads).toHaveLength(1);

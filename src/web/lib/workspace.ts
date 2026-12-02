@@ -8,6 +8,14 @@ export function projectPageBase(projectId: string): string {
 	return `/projects/${encodeURIComponent(projectId)}`;
 }
 
+/**
+ * A project's Tasks page in the layout the sidebar opens, `tasksPath` ("/tasks" or "/board"): where a project's row in
+ * the sidebar and a project found by name in search lead.
+ */
+export function projectTasksPage(projectId: string, tasksPath: string): string {
+	return projectPageBase(projectId) + tasksPath;
+}
+
 export function projectIdFromPath(pathname: string): string | undefined {
 	const segment = /^\/projects\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
 	return segment === undefined ? undefined : decodeURIComponent(segment);
