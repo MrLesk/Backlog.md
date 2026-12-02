@@ -1412,6 +1412,13 @@ describe("task detail routes", () => {
 		expect(container.querySelector("button[aria-label='Expand sidebar']")).toBeTruthy();
 		await press(searchField() as HTMLInputElement, "Escape");
 
+		// Expanding the sidebar leaves focus on the button that expanded it.
+		const expandButton = container.querySelector<HTMLButtonElement>("button[aria-label='Expand sidebar']");
+		expandButton?.focus();
+		await click(expandButton as HTMLButtonElement);
+		expect(expandButton?.getAttribute("aria-label")).toBe("Collapse sidebar");
+		expect(ownerDocument.activeElement).toBe(expandButton);
+
 		const title = Array.from(container.querySelectorAll("a")).find(
 			(element) => element.textContent === tasks[0]?.title,
 		);

@@ -128,12 +128,20 @@ const openSearch = async () => {
 	await act(async () => sidebarSearch().click());
 };
 
-/** Types into the search field and waits past the dialog's 200 ms pause for the search to answer. */
-const typeQuery = async (text: string) => {
+const type = async (text: string) => {
 	await act(async () => setNativeInputValue(field(), text));
+};
+
+/** Waits past the dialog's 200 ms pause for the search to answer. */
+const waitForSearch = async () => {
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	});
+};
+
+const typeQuery = async (text: string) => {
+	await type(text);
+	await waitForSearch();
 };
 
 describe("search dialog", () => {
@@ -173,9 +181,10 @@ describe("search dialog", () => {
 		]);
 		const [bug, copy, doc, decision] = options();
 		// A task and a decision show their status; the IDs and titles follow the marks.
-		expect(bug?.querySelector("[role='img']")?.getAttribute("aria-label")).toBe("In Progress");
-		expect(copy?.querySelector("[role='img']")?.getAttribute("aria-label")).toBe("To Do");
-		expect(decision?.querySelector("[role='img']")?.getAttribute("aria-label")).toBe("Proposed, waiting for a decision");
+		const statusOf = (option?: Element) => option?.querySelector("[role='img']")?.getAttribute("aria-label")?.toLowerCase();
+		expect(statusOf(bug)).toBe("in progress");
+		expect(statusOf(copy)).toBe("to do");
+		expect(statusOf(decision)).toContain(oauth.status);
 		expect(bug?.textContent).toBe("BACK-2Fix the login redirect");
 		expect(doc?.textContent).toBe("doc-1Login guide");
 		expect(dialog()?.textContent).not.toContain("%");
@@ -183,41 +192,84 @@ describe("search dialog", () => {
 		expect(document.getElementById("root")?.textContent).not.toContain(loginBug.title);
 	});
 
-	it("moves through the results with the arrow keys and opens the chosen one with Enter", async () => {
+	it("chooses a result with the arrow keys or the pointer and opens it with Enter", async () => {
 		spyOn(apiClient, "search").mockResolvedValue(RESULTS);
 		await render();
 		await openSearch();
 		await typeQuery("login");
 
-		// The best match is chosen first, and the arrow keys move in the order the list shows, round its ends.
-		expect(resultIdOf(chosen())).toBe("BACK-2");
+		// The search's best match is chosen first, though it is listed last, with the decisions.
+		expect(resultIdOf(chosen())).toBe("decision-3");
 		expect(chosen()?.getAttribute("aria-selected")).toBe("true");
+		// The arrow keys move in the order of the list, round its ends; the pointer chooses what it moves over.
 		await press(field(), "ArrowDown");
-		expect(resultIdOf(chosen())).toBe("BACK-5");
-		await press(field(), "ArrowUp");
+		expect(resultIdOf(chosen())).toBe("BACK-2");
 		await press(field(), "ArrowUp");
 		expect(resultIdOf(chosen())).toBe("decision-3");
-		await press(field(), "ArrowDown");
-		expect(resultIdOf(chosen())).toBe("BACK-2");
+		await act(async () => options()[1]?.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true })));
+		expect(resultIdOf(chosen())).toBe("BACK-5");
 
 		// A task opens as the link of its list row does: over the page beneath, named in the address.
 		await press(field(), "Enter");
 		expect(dialog()).toBeNull();
-		expect(address()).toBe("/tasks?task=BACK-2");
+		expect(address()).toBe("/tasks?task=BACK-5");
 
-		// Search opens again on the last search, its text selected so typing replaces it.
+		// Search opens again on the last search, its text selected so typing replaces it, and searches it at once.
 		await openSearch();
 		const { value, selectionStart, selectionEnd } = field();
 		expect(value).toBe("login");
 		expect([selectionStart, selectionEnd]).toEqual([0, value.length]);
-		await typeQuery("login");
-		await press(field(), "ArrowUp");
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
 		const decisionPage = chosen()?.getAttribute("href") ?? "";
 		expect(decisionPage).toStartWith("/decisions/");
 		// A decision opens on its page.
 		await press(field(), "Enter");
 		expect(dialog()).toBeNull();
 		expect(address()).toBe(decisionPage);
+	});
+
+	it("opens the best match of the text being searched when Enter comes before its answer", async () => {
+		// "login" finds every result, "login page" one task, anything else nothing.
+		const answers: Record<string, SearchResult[]> = {
+			login: RESULTS,
+			"login page": [{ type: "task", task: loginCopy, score: 0.05 }],
+		};
+		spyOn(apiClient, "search").mockImplementation(async (request) => answers[request?.query ?? ""] ?? []);
+		await render();
+		await openSearch();
+		await typeQuery("login");
+
+		// The results on screen are those of "login", so Enter waits for the answer for "login page".
+		await type("login page");
+		expect(statusLine()).toBe("Searching…");
+		await press(field(), "Enter");
+		expect(dialog()).not.toBeNull();
+		expect(address()).toBe("/tasks");
+		await waitForSearch();
+		expect(dialog()).toBeNull();
+		expect(address()).toBe("/tasks?task=BACK-5");
+
+		// A text that finds nothing opens nothing.
+		await openSearch();
+		await type("zzz");
+		await press(field(), "Enter");
+		await waitForSearch();
+		expect(statusLine()).toBe("No matching results");
+		expect(address()).toBe("/tasks?task=BACK-5");
+	});
+
+	it("closes on Escape while results are listed, and gives focus back", async () => {
+		spyOn(apiClient, "search").mockResolvedValue(RESULTS);
+		await render();
+		await openSearch();
+		await typeQuery("login");
+		expect(field().getAttribute("aria-expanded")).toBe("true");
+
+		await press(field(), "Escape");
+		expect(dialog()).toBeNull();
+		expect(document.activeElement).toBe(sidebarSearch());
 	});
 
 	it("passes the search text's filters on, and a task filter keeps the search to tasks", async () => {

@@ -9,7 +9,7 @@ import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import ErrorBoundary from './ErrorBoundary';
 import { OpenQuestionsIcon } from './OpenQuestionsMark';
 import BrandMark from './BrandMark';
-import SearchDialog from './SearchDialog';
+import SearchDialog, { SearchIcon } from './SearchDialog';
 import ThemeToggle from './ThemeToggle';
 import { getWebVersion } from '../utils/version';
 import { APP_PAGES } from '../lib/app-pages';
@@ -182,16 +182,17 @@ const SideNavigation = memo(function SideNavigation({
 		return saved ? JSON.parse(saved) : false;
 	});
 	const isCollapsed = !onCloseDrawer && desktopCollapsed;
-	// The sidebar's search text. In a project it is the search dialog's query, kept while the dialog is closed so search
-	// opens again on the last search; in the workspace view it is Find project, which filters the list of projects.
-	const [searchQuery, setSearchQuery] = useState('');
+	// In a project: the search dialog and its text, kept while the dialog is closed so search opens again on the last
+	// search.
 	const [searchOpen, setSearchOpen] = useState(false);
-	// What gets focus after the sidebar expands: the button that opens search in a project, Find project in the workspace
-	// view.
-	const [searchControl, setSearchControl] = useState<HTMLElement | null>(null);
-	const focusSearchOnExpandRef = useRef(false);
-	const expandAndFocusSearch = useCallback(() => {
-		focusSearchOnExpandRef.current = true;
+	const [searchQuery, setSearchQuery] = useState('');
+	// In the workspace view: Find project, the field that filters the list of projects. Its search icon in the collapsed
+	// sidebar and Ctrl or Cmd+K expand the sidebar and put focus in it.
+	const [projectFilter, setProjectFilter] = useState('');
+	const [findProjectField, setFindProjectField] = useState<HTMLInputElement | null>(null);
+	const focusFindProjectOnExpandRef = useRef(false);
+	const expandAndFocusFindProject = useCallback(() => {
+		focusFindProjectOnExpandRef.current = true;
 		setDesktopCollapsed(false);
 	}, []);
 	const [version, setVersion] = useState<string>('');
@@ -226,31 +227,25 @@ const SideNavigation = memo(function SideNavigation({
 			}
 			onOpenDrawer?.();
 			if (isCollapsed) {
-				expandAndFocusSearch();
+				expandAndFocusFindProject();
 			} else {
-				searchControl?.focus();
+				findProjectField?.focus();
 			}
 		};
 
 		document.addEventListener('keydown', handleKeyDown);
 		return () => document.removeEventListener('keydown', handleKeyDown);
-	}, [canSearch, overview, openSearch, expandAndFocusSearch, searchControl, isCollapsed, onOpenDrawer]);
+	}, [canSearch, overview, openSearch, expandAndFocusFindProject, findProjectField, isCollapsed, onOpenDrawer]);
 
-	// Auto-focus search only after an explicit collapsed-to-expanded transition.
+	// Find project gets focus once the sidebar has expanded to show it, when its search icon or the shortcut asked for it.
 	useEffect(() => {
-		if (!isCollapsed && searchControl && focusSearchOnExpandRef.current) {
-			focusSearchOnExpandRef.current = false;
-			searchControl.focus();
+		if (!isCollapsed && findProjectField && focusFindProjectOnExpandRef.current) {
+			focusFindProjectOnExpandRef.current = false;
+			findProjectField.focus();
 		}
-	}, [isCollapsed, searchControl]);
+	}, [isCollapsed, findProjectField]);
 
-	const toggleCollapse = useCallback(() => {
-		if (isCollapsed) {
-			expandAndFocusSearch();
-			return;
-		}
-		setDesktopCollapsed(true);
-	}, [expandAndFocusSearch, isCollapsed]);
+	const toggleCollapse = useCallback(() => setDesktopCollapsed(!isCollapsed), [isCollapsed]);
 
 	// The Tasks entry follows the layout on screen, or the layout last used in this browser.
 	const tasksPath = TASK_LAYOUT_PATHS[taskLayoutOfPath(location.pathname) ?? readRememberedTaskLayout()];
@@ -340,7 +335,7 @@ const SideNavigation = memo(function SideNavigation({
 				<div className="flex shrink-0 justify-center px-2 pb-2">
 					<button
 						type="button"
-						onClick={overview ? expandAndFocusSearch : openSearch}
+						onClick={overview ? expandAndFocusFindProject : openSearch}
 						aria-haspopup={overview ? undefined : 'dialog'}
 						className="flex items-center justify-center p-2 text-ink-2 hover:bg-hover hover:text-ink rounded-control transition-colors duration-200 focus-ring"
 						title="Search (⌘K)"
@@ -356,17 +351,17 @@ const SideNavigation = memo(function SideNavigation({
 								<Icons.Search />
 							</div>
 							<input
-								ref={setSearchControl}
+								ref={setFindProjectField}
 								type="text"
 								aria-label="Find project"
 								placeholder="Find project"
-								value={searchQuery}
-								onChange={(e) => setSearchQuery(e.target.value)}
+								value={projectFilter}
+								onChange={(e) => setProjectFilter(e.target.value)}
 								className="h-11 w-full pl-10 pr-8 py-2 lg:h-8 lg:py-0 border border-line rounded-control bg-surface text-base lg:text-sm text-ink placeholder:text-ink-3 focus-ring transition-colors duration-200"
 							/>
-							{searchQuery && (
+							{projectFilter && (
 								<button
-									onClick={() => setSearchQuery('')}
+									onClick={() => setProjectFilter('')}
 									aria-label="Clear search"
 									className="absolute inset-y-0 right-0 pr-3 flex items-center rounded-control text-ink-3 hover:text-ink transition-colors duration-200 focus-ring"
 								>
@@ -378,13 +373,12 @@ const SideNavigation = memo(function SideNavigation({
 						</div>
 					) : (
 						<button
-							ref={setSearchControl}
 							type="button"
 							onClick={openSearch}
 							aria-haspopup="dialog"
-							className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-base text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-sm"
+							className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-sm text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-[13px]"
 						>
-							<Icons.Search />
+							<SearchIcon />
 							<span className="min-w-0 flex-1 truncate">Search or jump to</span>
 							{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
 							{!onCloseDrawer && (
@@ -397,7 +391,7 @@ const SideNavigation = memo(function SideNavigation({
 				</div>
 			))}
 
-			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={overview ? searchQuery : ""} tasksPath={tasksPath}>
+			{workspace ? <WorkspaceNavigation collapsed={isCollapsed} filter={projectFilter} tasksPath={tasksPath}>
 				{pageItems}
 			</WorkspaceNavigation> : <nav className="flex-1 overflow-y-auto">
 				{/* Error State */}

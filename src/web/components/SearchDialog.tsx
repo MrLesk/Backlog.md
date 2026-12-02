@@ -15,6 +15,9 @@ import TaskLink from "./TaskLink";
 /** The search asks for its 15 best matches, and the dialog lists all of them. */
 const RESULT_LIMIT = 15;
 
+/** How long typing pauses before the search runs. */
+const TYPING_PAUSE_MS = 200;
+
 /** The caption of each kind of result: the name of the page that lists that kind. */
 const GROUP_CAPTIONS: Record<SearchResultType, string> = {
 	task: APP_PAGES.tasks.label,
@@ -36,6 +39,23 @@ function searchRequestOf(text: string) {
 	return { ...parsed, types, limit: RESULT_LIMIT };
 }
 
+/** The magnifier of search: on the sidebar's button that opens search, and in the search dialog's field. */
+export function SearchIcon() {
+	return (
+		<svg
+			className="size-3.5 shrink-0"
+			viewBox="0 0 16 16"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			aria-hidden="true"
+		>
+			<circle cx="7" cy="7" r="4.25" />
+			<path d="m10.2 10.2 3.3 3.3" />
+		</svg>
+	);
+}
+
 interface SearchDialogProps {
 	/** The search text. The sidebar keeps it while the dialog is closed, so search opens again on the last search. */
 	query: string;
@@ -48,8 +68,8 @@ interface SearchDialogProps {
 /**
  * Search, in a dialog over the page: the search field, a line that says how the search is going, and the results grouped
  * by kind. The field is a combobox and the results are its listbox, as in ChipInput: focus stays in the field, the arrow
- * keys choose a result and Enter opens it. Each result is a link, so a click opens it as a list row does, and Ctrl or
- * Cmd-click or a middle click opens it in a new tab.
+ * keys or the pointer choose a result, and Enter opens it. Each result is a link, so a click opens it as a list row does,
+ * and Ctrl or Cmd-click or a middle click opens it in a new tab.
  */
 export default function SearchDialog({ query, onQueryChange, statuses, onClose }: SearchDialogProps) {
 	const { apiClient } = useBrowserAccess();
@@ -57,20 +77,25 @@ export default function SearchDialog({ query, onQueryChange, statuses, onClose }
 	const chosenRef = useRef<HTMLAnchorElement>(null);
 	const listboxId = useId();
 	const text = query.trim();
+	// The text the dialog opened with: the last search, which runs again at once.
+	const openingText = useRef(text);
+	// The text an Enter was pressed for while that text was still being searched.
+	const enterPressedFor = useRef<string | null>(null);
 	// The last search that finished: the text it searched for, and its results, or "failed".
 	const [lastSearch, setLastSearch] = useState<{ text: string; results: SearchResult[] | "failed" } | null>(null);
 	// The place in the list of the result that Enter opens.
-	const [chosenIndex, setChosenIndex] = useState(0);
+	const [chosenPosition, setChosenPosition] = useState(0);
 
 	// The dialog opens on the last search with its text selected, so typing starts a new search.
 	useEffect(() => {
 		fieldRef.current?.select();
 	}, []);
 
-	// The search runs 200 ms after the text stops changing; newer text cancels it.
+	// The search runs when typing pauses, and at once for the last search the dialog opens on. Newer text cancels it.
 	useEffect(() => {
 		if (!text) return;
 		let cancelled = false;
+		const pause = text === openingText.current ? 0 : TYPING_PAUSE_MS;
 		const timer = setTimeout(async () => {
 			let results: SearchResult[] | "failed";
 			try {
@@ -82,13 +107,21 @@ export default function SearchDialog({ query, onQueryChange, statuses, onClose }
 			if (cancelled) return;
 			setLastSearch({ text, results });
 			// The best match is chosen, so Enter opens it.
-			setChosenIndex(0);
-		}, 200);
+			setChosenPosition(results === "failed" ? 0 : bestMatchPosition(results));
+		}, pause);
 		return () => {
 			cancelled = true;
 			clearTimeout(timer);
 		};
 	}, [apiClient, text]);
+
+	// An Enter pressed while the text was being searched opens that text's best match once its answer lands, and
+	// nothing when the search found nothing.
+	useEffect(() => {
+		if (!lastSearch || lastSearch.text !== enterPressedFor.current) return;
+		enterPressedFor.current = null;
+		chosenRef.current?.click();
+	}, [lastSearch]);
 
 	const searching = text !== "" && lastSearch?.text !== text;
 	// The last results stay listed while the next search runs, so the list does not flicker while the person types.
@@ -106,14 +139,18 @@ export default function SearchDialog({ query, onQueryChange, statuses, onClose }
 	// The chosen result stays in view while the arrow keys move through a long list.
 	useEffect(() => {
 		chosenRef.current?.scrollIntoView?.({ block: "nearest" });
-	}, [chosenIndex, lastSearch]);
+	}, [chosenPosition, lastSearch]);
 
 	const handleFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
 		if (event.nativeEvent.isComposing) return;
 		if ((event.key === "ArrowDown" || event.key === "ArrowUp") && listed) {
 			event.preventDefault();
 			const step = event.key === "ArrowDown" ? 1 : -1;
-			setChosenIndex((chosenIndex + step + results.length) % results.length);
+			setChosenPosition((chosenPosition + step + results.length) % results.length);
+		} else if (event.key === "Enter" && searching) {
+			// The results on screen are those of older text, so the best match of this text opens when its answer lands.
+			event.preventDefault();
+			enterPressedFor.current = text;
 		} else if (event.key === "Enter" && listed) {
 			event.preventDefault();
 			// Enter opens the chosen result the way a click on its link does: by the same route, and after the question an
@@ -128,42 +165,38 @@ export default function SearchDialog({ query, onQueryChange, statuses, onClose }
 		}
 	};
 
-	// A plain click opens a result here, in the app, so the dialog closes. A click that opens a new tab or window, with a
-	// modifier key or another button, leaves it open.
+	// A plain click opens a result here, in the app, so the dialog closes. It closes inside the click, so focus is back
+	// on what opened search before App mounts the task page, which gives focus back there when it closes. A click that
+	// opens a new tab or window, with a modifier key or another button, leaves the dialog open.
 	const closeWhenOpeningHere = (event: MouseEvent) => {
 		if (event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) onClose();
 	};
 
 	return (
 		<Modal isOpen onClose={onClose} title="Search" initialFocusRef={fieldRef} placement="top">
-			<label className="flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong lg:h-9">
-				<svg
-					className="size-3.5 shrink-0"
-					viewBox="0 0 16 16"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.5"
-					aria-hidden="true"
-				>
-					<circle cx="7" cy="7" r="4.25" />
-					<path d="m10.2 10.2 3.3 3.3" />
-				</svg>
+			<label className="flex h-8 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong">
+				<SearchIcon />
 				<input
 					ref={fieldRef}
 					type="search"
 					role="combobox"
 					aria-label="Search"
+					placeholder="Search or jump to"
 					aria-autocomplete="list"
 					aria-expanded={listed}
 					aria-controls={listed ? listboxId : undefined}
-					aria-activedescendant={listed ? optionId(listboxId, chosenIndex) : undefined}
+					aria-activedescendant={listed ? optionId(listboxId, chosenPosition) : undefined}
 					value={query}
-					onChange={(event) => onQueryChange(event.target.value)}
+					onChange={(event) => {
+						// An Enter waits only for the answer for the text it was pressed for.
+						enterPressedFor.current = null;
+						onQueryChange(event.target.value);
+					}}
 					onKeyDown={handleFieldKeyDown}
-					className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none lg:text-sm"
+					className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
 				/>
 			</label>
-			<p role="status" className={`min-h-5 px-2.5 pt-2 text-xs ${failed ? "text-blocked" : "text-ink-3"}`}>
+			<p role="status" className={`min-h-5 shrink-0 px-2.5 pt-2 text-xs ${failed ? "text-blocked" : "text-ink-3"}`}>
 				{message}
 			</p>
 			{listed && (
@@ -171,8 +204,9 @@ export default function SearchDialog({ query, onQueryChange, statuses, onClose }
 					results={results}
 					statuses={statuses}
 					listboxId={listboxId}
-					chosenIndex={chosenIndex}
+					chosenPosition={chosenPosition}
 					chosenRef={chosenRef}
+					onChoose={setChosenPosition}
 					onOpen={closeWhenOpeningHere}
 				/>
 			)}
@@ -206,28 +240,47 @@ function groupByKind(results: SearchResult[]) {
 	});
 }
 
+/** Where the search's best match, its first result, is in the list, which groups the results by kind. */
+function bestMatchPosition(results: SearchResult[]): number {
+	const listed = groupByKind(results).flatMap(({ entries }) => entries);
+	return listed.find(({ result }) => result === results[0])?.position ?? 0;
+}
+
 interface SearchResultListProps {
 	results: SearchResult[];
 	statuses: string[];
 	listboxId: string;
-	chosenIndex: number;
+	chosenPosition: number;
 	chosenRef: Ref<HTMLAnchorElement>;
+	/** Chooses the result at a place in the list, as the pointer moves over it. */
+	onChoose: (position: number) => void;
 	onOpen: (event: MouseEvent) => void;
 }
 
-/** The listbox of results. All it shows follows from `results`; the dialog says only which result is chosen. */
-function SearchResultList({ results, statuses, listboxId, chosenIndex, chosenRef, onOpen }: SearchResultListProps) {
+/**
+ * The listbox of results. All it shows follows from `results`; the dialog says only which result is chosen. It takes
+ * the height left in the dialog and scrolls on its own, so the field above it stays in view.
+ */
+function SearchResultList({
+	results,
+	statuses,
+	listboxId,
+	chosenPosition,
+	chosenRef,
+	onChoose,
+	onOpen,
+}: SearchResultListProps) {
+	// IDs are drawn in mono, so a width in ch of the longest ID lines up every title, as in the Tasks list.
+	const idWidth = `${Math.max(...results.map((result) => recordIdOf(result).length))}ch`;
 	return (
 		<div
 			id={listboxId}
 			role="listbox"
 			aria-label="Search results"
-			className="max-h-[min(30rem,60dvh)] overflow-y-auto overscroll-contain"
+			className="min-h-0 overflow-y-auto overscroll-contain"
 		>
 			{groupByKind(results).map(({ type, entries }) => {
 				const captionId = `${listboxId}-${type}`;
-				// IDs are drawn in mono, so a width in ch of the group's longest ID lines up its titles, as in the Tasks list.
-				const idWidth = `${Math.max(...entries.map(({ result }) => recordIdOf(result).length))}ch`;
 				return (
 					<div key={type} role="group" aria-labelledby={captionId}>
 						<div role="presentation" id={captionId} className="section-caption px-2.5 pt-2 pb-1.5">
@@ -239,9 +292,10 @@ function SearchResultList({ results, statuses, listboxId, chosenIndex, chosenRef
 								result={result}
 								statuses={statuses}
 								id={optionId(listboxId, position)}
-								chosen={position === chosenIndex}
+								chosen={position === chosenPosition}
 								chosenRef={chosenRef}
 								idWidth={idWidth}
+								onMouseMove={() => onChoose(position)}
 								onOpen={onOpen}
 							/>
 						))}
@@ -258,29 +312,32 @@ interface ResultOptionProps {
 	id: string;
 	chosen: boolean;
 	chosenRef: Ref<HTMLAnchorElement>;
-	/** The width of the ID, the same for every result of a kind. */
+	/** The width of the ID, the same for every result, so the titles line up. */
 	idWidth: string;
+	onMouseMove: () => void;
 	onOpen: (event: MouseEvent) => void;
 }
 
 /**
  * One result: its link, a TaskLink for a task and a Link to its page for a document or a decision, drawn as the mark of
- * its kind, its ID and its title. The mark of a task or a decision is its status.
+ * its kind, its ID and its title. The mark of a task or a decision is its status. The chosen result has the hover
+ * background and a bar in the focus color at its start.
  */
-function ResultOption({ result, statuses, id, chosen, chosenRef, idWidth, onOpen }: ResultOptionProps) {
+function ResultOption({ result, statuses, id, chosen, chosenRef, idWidth, onMouseMove, onOpen }: ResultOptionProps) {
 	const recordId = recordIdOf(result);
 	const optionProps = {
 		id,
 		role: "option",
 		"aria-selected": chosen,
 		ref: chosen ? chosenRef : undefined,
-		// Out of the tab order: focus stays in the field, and the arrow keys choose a result.
+		// Out of the tab order: focus stays in the field, and the arrow keys or the pointer choose a result.
 		tabIndex: -1,
+		onMouseMove,
 		onClick: onOpen,
 		// A press leaves focus in the field, as on the suggestions of ChipInput.
 		onMouseDown: (event: MouseEvent) => event.preventDefault(),
 		className:
-			"flex min-h-11 items-start gap-2.5 rounded-control px-2.5 py-1.5 text-[13px] leading-5 text-ink hover:bg-hover aria-selected:bg-surface-2 lg:min-h-8",
+			"flex min-h-11 items-start gap-2.5 px-2.5 py-1.5 text-[13px] leading-5 text-ink aria-selected:bg-hover aria-selected:shadow-[inset_2px_0_0_var(--color-accent-strong)] lg:min-h-8",
 	};
 	const content = (mark: ReactNode, title: string) => (
 		<>
