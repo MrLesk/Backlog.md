@@ -98,6 +98,11 @@ function draftRow(container: HTMLElement, id: string): HTMLElement {
 	return row as HTMLElement;
 }
 
+/** The cell of a row that shows its draft's ID. */
+function idCellOf(row: HTMLElement): HTMLElement | undefined {
+	return Array.from(row.querySelectorAll("span")).find((cell) => /^DRAFT-\d+$/.test(cell.textContent ?? ""));
+}
+
 function buttonNamed(scope: HTMLElement, name: string): HTMLButtonElement | undefined {
 	return Array.from(scope.querySelectorAll("button")).find((button) => button.textContent === name);
 }
@@ -127,19 +132,22 @@ afterEach(() => {
 });
 
 describe("Web drafts list", () => {
-	it("opens the clicked draft in a panel on the Drafts page", async () => {
+	it("opens the clicked draft in a panel on the Drafts page, from its title or anywhere else on its row", async () => {
 		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
 		const container = await renderDrafts();
 
-		const target = container.querySelector("li a[aria-label^='Open DRAFT-2:']");
-		expect(target).toBeTruthy();
-
-		await act(async () => {
-			target?.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
-			await Promise.resolve();
+		// Ctrl or Cmd-click and middle-click follow the title's address: the draft's own page, not the panel.
+		const title = draftRow(container, "DRAFT-2").querySelector("a");
+		expect(taskRouteOf({ pathname: title?.getAttribute("href") ?? "", search: "" })).toEqual({
+			presentation: "page",
+			taskId: "DRAFT-2",
 		});
 
+		await click(title);
 		expect(currentAddress).toBe("/drafts?task=DRAFT-2");
+
+		await click(idCellOf(draftRow(container, "DRAFT-1")));
+		expect(currentAddress).toBe("/drafts?task=DRAFT-1");
 	});
 
 	// App.refreshData fires this event after every save, so a draft edit shows up without a reload.
@@ -159,21 +167,6 @@ describe("Web drafts list", () => {
 		expect(container.textContent).not.toContain("First draft");
 	});
 
-	it("opens a draft from anywhere on its row, and its title links to the draft's own page for a new tab", async () => {
-		serveDrafts(() => [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
-		const container = await renderDrafts();
-		const row = draftRow(container, "DRAFT-2");
-
-		// Ctrl or Cmd-click and middle-click follow the link's address: the draft's own page, not the panel.
-		const titleAddress = row.querySelector("a")?.getAttribute("href") ?? "";
-		expect(taskRouteOf({ pathname: titleAddress, search: "" })).toEqual({ presentation: "page", taskId: "DRAFT-2" });
-
-		const idCell = Array.from(row.querySelectorAll("span")).find((cell) => cell.textContent === "DRAFT-2");
-		await click(idCell);
-
-		expect(currentAddress).toBe("/drafts?task=DRAFT-2");
-	});
-
 	it("promotes a draft from its row without opening it, and sends one request while the promotion runs", async () => {
 		let drafts = [draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")];
 		const promotions: string[] = [];
@@ -191,8 +184,9 @@ describe("Web drafts list", () => {
 		}) as unknown as typeof globalThis.fetch;
 		const container = await renderDrafts();
 
-		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task"));
-		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task"));
+		// Screen readers hear the label, then the ID of the draft it promotes.
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
 
 		expect(promotions).toEqual(["/api/drafts/DRAFT-2/promote"]);
 		expect(currentAddress).toBe("/drafts");
@@ -202,6 +196,51 @@ describe("Web drafts list", () => {
 
 		expect(container.textContent).not.toContain("Second draft");
 		expect(container.textContent).toContain("First draft");
+		// The promoted row was the last, so keyboard focus moves to the row before it.
+		expect(document.activeElement).toBe(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1") ?? null);
+	});
+
+	it("keeps the rows when a promotion fails, and says why above them", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+			init?.method === "POST"
+				? new Response(JSON.stringify({ error: "Draft is locked" }), { status: 409, statusText: "Conflict" })
+				: Response.json([draft("DRAFT-1", "First draft")])) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		await click(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1"));
+		await waitFor(() => container.querySelector("[role='alert']") !== null);
+
+		expect(container.querySelector("[role='alert']")?.textContent).toContain("Conflict");
+		expect(container.textContent).toContain("First draft");
+		// Retry reloads the list, which a failed promotion does not need.
+		expect(buttonNamed(container, "Retry")).toBeUndefined();
+	});
+
+	it("keeps the newest read when an older read lands after it", async () => {
+		const pendingReads: Array<(drafts: Task[]) => void> = [];
+		let isFirstRead = true;
+		globalThis.fetch = (async () => {
+			if (isFirstRead) {
+				isFirstRead = false;
+				return Response.json([draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
+			}
+			return Response.json(await new Promise<Task[]>((answer) => pendingReads.push(answer)));
+		}) as unknown as typeof globalThis.fetch;
+		const container = await renderDrafts();
+
+		await act(async () => {
+			window.dispatchEvent(new window.Event("drafts-updated"));
+			window.dispatchEvent(new window.Event("drafts-updated"));
+			await Promise.resolve();
+		});
+		const [olderRead, newerRead] = pendingReads;
+		newerRead?.([draft("DRAFT-1", "First draft")]);
+		await waitFor(() => !container.textContent?.includes("Second draft"));
+		// The older read still lists DRAFT-2, promoted since it started; it must not bring the draft back.
+		olderRead?.([draft("DRAFT-1", "First draft"), draft("DRAFT-2", "Second draft")]);
+		await waitFor(() => container.textContent?.includes("Second draft") ?? false);
+
+		expect(container.textContent).not.toContain("Second draft");
 	});
 
 	it("says there are no drafts and still offers New draft", async () => {
@@ -227,10 +266,7 @@ describe("Web drafts list", () => {
 		]);
 		const container = await renderDrafts();
 
-		const listedIds = Array.from(
-			container.querySelectorAll("li a[aria-label^='Open ']"),
-			(link) => link.getAttribute("aria-label")?.match(/^Open ([^:]+):/)?.[1],
-		);
+		const listedIds = Array.from(container.querySelectorAll("li"), (row) => idCellOf(row as HTMLElement)?.textContent);
 		expect(listedIds).toEqual(["DRAFT-2", "DRAFT-10", "DRAFT-1", "DRAFT-3"]);
 	});
 });

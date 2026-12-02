@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Link, type To } from "react-router-dom";
 import { type PageProject, usePageOwner } from "../contexts/ProjectContext";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
@@ -26,6 +26,30 @@ export function PageHeader({ title, count, children }: PageHeaderProps) {
 			</div>
 			{children}
 		</header>
+	);
+}
+
+interface NewButtonProps {
+	label: string;
+	onClick: () => void;
+	/** Lets the page move keyboard focus to the button, as the Drafts page does when its last draft is promoted. */
+	ref?: Ref<HTMLButtonElement>;
+}
+
+/** The ink button with a plus that adds a task or a draft from a list page's toolbar: New task, New draft. */
+export function NewButton({ label, onClick, ref }: NewButtonProps) {
+	return (
+		<button
+			ref={ref}
+			type="button"
+			onClick={onClick}
+			className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control bg-ink px-3 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring"
+		>
+			<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
+				<path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+			</svg>
+			{label}
+		</button>
 	);
 }
 
