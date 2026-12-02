@@ -95,8 +95,11 @@ function field<Field extends HTMLElement = HTMLInputElement>(selector: string) {
 	return result;
 }
 
-/** Chooses an option as a person does: React hears a change event. */
+/** Chooses an option as a person does: only one the select offers, and React hears a change event. */
 function chooseOption(select: HTMLSelectElement, value: string) {
+	if (!Array.from(select.options).some((option) => option.value === value)) {
+		throw new Error(`The select offers no option ${JSON.stringify(value)}`);
+	}
 	select.value = value;
 	select.dispatchEvent(new Event("change", { bubbles: true }));
 }
