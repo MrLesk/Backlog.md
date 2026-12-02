@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:42:52Z'
-updated_date: '2026-12-01T23:51:26Z'
+updated_date: '2026-12-02T00:13:31Z'
 labels:
   - web
 dependencies:
@@ -16,6 +16,17 @@ references:
   - src/web/components/TaskList.tsx
   - src/web/components/RecordPage.tsx
   - src/web/components/ActionsMenu.tsx
+modified_files:
+  - src/web/components/RecordPage.tsx
+  - src/web/components/TaskToolbar.tsx
+  - src/web/components/MilestoneProgress.tsx
+  - src/web/components/Board.tsx
+  - src/web/components/MilestoneTaskRow.tsx
+  - src/web/components/MilestonesPage.tsx
+  - src/web/App.tsx
+  - src/test/web-milestones-page-search.test.tsx
+  - src/test/web-milestones-page-unassigned-filter.test.tsx
+  - src/test/web-task-detail-deeplink.test.tsx
 type: enhancement
 ordinal: 456000
 ---
@@ -112,3 +123,29 @@ bun run check:types, bun run check ., the focused tests, bun run test compared w
 **Open questions**
 Name of the no-milestone group ("No milestone" proposed); progress on that group (none proposed); status counts in milestone headers (kept, proposed); the open-questions mark on rows (yes, proposed); the shared pieces above; whether rows of tasks that cannot be changed here stop being draggable; the search field's label.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented as planned, with the review answers:
+- The group of tasks without a milestone is "No milestone" (the words of the task page's Milestone property and the Milestone filter) and shows its name and count only. In the remove dialog, "Leave tasks unassigned" became "Leave tasks without a milestone", and its success message says the same, so "unassigned" no longer means "without a milestone" anywhere on the page.
+- Milestone headers show the due date, a status mark with its count for each configured status that has tasks, and MilestoneProgress, which the Board's milestone lane header now uses too (same markup, so the Board looks the same).
+- Rows show the open-questions mark after the title (BACK-857), as Tasks list rows do.
+- TaskToolbar exports TaskLayoutIcon, so a milestone's List and Board links draw the icons of the Tasks page's layout switch.
+- No shared row: MilestoneTaskRow is built from PriorityBars, StatusMark, OpenQuestionsMark, TaskLink (isTaskOpeningClick, useOpenTask), taskLinkLabel and TaskBranch. MilestoneRowNote draws the line under the rows ("No tasks", "Show all N tasks", "View all N tasks") in the rows' columns, so it starts where the titles start.
+
+Rows that do not drag: a row drags only when the page can write and isReadOnlyTask(task) is false, so tasks from another branch and archived tasks keep their milestone here, as Board cards from another branch do. Such a row has no grip; its grip cell stays empty so the columns line up. How a reader can tell why:
+- A task from another branch shows its branch after the title with TaskBranch, the chip Board cards and Tasks list rows show, with the tooltip "Read-only task from the <branch> branch". The Board also gives such a card a dashed border and a not-allowed cursor; rows have no border to dash, and a not-allowed cursor would be wrong on a row that still opens the task on a click, so those two are not copied.
+- An archived task: the Board has no way, because it never lists archived tasks. Its row has no grip, and opening it shows the task page's note "This task is archived, so it cannot be changed." Nothing on the row itself says archived.
+
+Other changes:
+- App passes the configured priorities to the page, so the priority bars match the Tasks list when a project configures its own priorities.
+- RecordIndexHeader (RecordPage.tsx): `filter` is optional, and `create` is a link (`{ label, to }`) or a button that opens a dialog (`{ label, onClick }`), with the same look. Docs and Decisions are unchanged.
+- Success messages use SuccessToast with one 3 s timer. While a milestone is archived a status line names it and its More actions button is disabled; a failed archive is an alert line under the header. The three dialogs share one error line.
+- Save in the edit dialog without a change closes it without a request.
+- Removed: the card and table markup, the status pill colors, safeIdSegment, the inline opacity set on drag, the custom clear button, the drag hint, the page-shell wrapper on this page.
+
+Tests: web-milestones-page-search.test.tsx finds the field by "Search tasks" and reaches Edit, Archive and Remove through More actions; it clears the search by emptying the field and through Clear search on the no-match line; its texts follow the new copy. New cases: the header count, archive after confirmation (nothing on cancel), a drag onto another milestone (and nothing for a drop on its own milestone), read-only rows not dragging with the branch named, and a row drawn and opened like a Tasks list row (marks, title link address, plain click, Ctrl click). web-milestones-page-unassigned-filter.test.tsx reads the count from the group header and the new empty text. web-task-detail-deeplink.test.tsx uses "Search tasks", "Show all 14 tasks" and "Show less".
+
+codehygiene: flattened the drop handlers out of a nested ternary, split the state declarations into stanzas, replaced &quot; entities with template strings, and named the row's title cell as TaskList does. Left as is: the parallel state and JSX depth of the three dialogs, which only splitting them into their own components would resolve (possible follow-up).
+<!-- SECTION:NOTES:END -->

@@ -38,13 +38,26 @@ export function RecordFilterTabs({
 interface RecordIndexHeaderProps {
 	title: string;
 	count: string | number;
-	filter: ReactNode;
+	/** Tabs that narrow the list, such as the type of a document. */
+	filter?: ReactNode;
 	search: { label: string; value: string; onChange: (value: string) => void };
-	create?: { to: string; label: string };
+	/** New: a link to the page that creates a record, or a button that opens the dialog that creates one. */
+	create?: { label: string; to: string } | { label: string; onClick: () => void };
 }
+
+const CREATE_BUTTON =
+	"inline-flex h-[30px] items-center gap-1.5 rounded-control bg-ink px-3 text-[13px] font-medium text-on-ink hover:opacity-90 focus-ring";
 
 /** The header of a record index: PageHeader with the index's toolbar, its filter, its search field and New. */
 export function RecordIndexHeader({ title, count, filter, search, create }: RecordIndexHeaderProps) {
+	const createLabel = create && (
+		<>
+			<svg className="size-3.5" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+				<path d="M8 3v10M3 8h10" />
+			</svg>
+			{create.label}
+		</>
+	);
 	return (
 		<PageHeader title={title} count={count}>
 			<div className="flex flex-wrap items-center gap-2">
@@ -70,17 +83,16 @@ export function RecordIndexHeader({ title, count, filter, search, create }: Reco
 						className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
 					/>
 				</label>
-				{create && (
-					<Link
-						to={create.to}
-						className="inline-flex h-[30px] items-center gap-1.5 rounded-control bg-ink px-3 text-[13px] font-medium text-on-ink hover:opacity-90 focus-ring"
-					>
-						<svg className="size-3.5" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-							<path d="M8 3v10M3 8h10" />
-						</svg>
-						{create.label}
-					</Link>
-				)}
+				{create &&
+					("to" in create ? (
+						<Link to={create.to} className={CREATE_BUTTON}>
+							{createLabel}
+						</Link>
+					) : (
+						<button type="button" onClick={create.onClick} className={CREATE_BUTTON}>
+							{createLabel}
+						</button>
+					))}
 			</div>
 		</PageHeader>
 	);

@@ -14,6 +14,7 @@ import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-st
 import { resolveTaskById } from '../../utils/task-id';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { type TaskNesting, useSubtaskLevels } from '../lib/task-nesting';
+import MilestoneProgress from './MilestoneProgress';
 import TaskColumn from './TaskColumn';
 import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
 
@@ -468,18 +469,7 @@ const Board: React.FC<BoardProps> = ({
                       </span>
                     </div>
 
-                    {/* Mini progress bar */}
-                    <div className="flex shrink-0 items-center gap-2">
-                      <div className="h-1.5 w-20 overflow-hidden rounded-circle bg-line">
-                        <div
-                          className="h-full bg-ink transition-all duration-300"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-                      <span className="w-9 text-right font-mono text-[11.5px] font-medium text-ink-3">
-                        {progress}%
-                      </span>
-                    </div>
+                    <MilestoneProgress progress={progress} />
                   </button>
                 )}
 

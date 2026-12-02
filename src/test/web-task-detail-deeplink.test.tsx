@@ -1644,10 +1644,10 @@ describe("task detail routes", () => {
 
 		try {
 			const container = await renderApp("/milestones");
-			const search = container.querySelector("input[aria-label='Search milestones']") as HTMLInputElement;
+			const search = container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement;
 			await setInputValue(search, "Filler");
 			const showAll = Array.from(container.querySelectorAll("button")).find(
-				(button) => button.textContent === "Show all 14 tasks ↓",
+				(button) => button.textContent === "Show all 14 tasks",
 			);
 			expect(showAll).toBeTruthy();
 			await click(showAll as HTMLButtonElement);
@@ -1675,7 +1675,7 @@ describe("task detail routes", () => {
 			// The same page, as it was: the search typed, the whole list shown, and focus on the row that opened the task.
 			expect(search.isConnected).toBe(true);
 			expect(search.value).toBe("Filler");
-			expect(container.textContent).toContain("Show less ↑");
+			expect(container.textContent).toContain("Show less");
 			expect(container.ownerDocument.activeElement).toBe(row as HTMLAnchorElement);
 		} finally {
 			tasks.splice(tasks.indexOf(fillers[0] as Task), fillers.length);
