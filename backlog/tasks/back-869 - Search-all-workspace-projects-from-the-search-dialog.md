@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:16Z'
-updated_date: '2026-12-02T06:55:46Z'
+updated_date: '2026-12-02T07:06:49Z'
 labels:
   - web
 dependencies:
@@ -29,7 +29,7 @@ ordinal: 462000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 With several projects in one workspace, the search of the browser covers only the project that is open, and in the workspace view the field only filters the list of projects by name. A person who remembers a phrase but not the project has to open each project and search again.
 
-Decided on 2026-12-02: a workspace is searched by running each project's own search, in parallel, instead of a separate workspace search. In the browser that is each project's existing search request, so a project's results are the same as on its own pages, including the tasks the browser reads from other branches. Agents do the same with one `backlog --workspace-project <key> search` per project. A first approach through one workspace-wide search (BACK-860) was dropped.
+Decided on 2026-12-02: a workspace is searched by running each project's own search, in parallel, instead of a separate workspace search. In the browser that is each project's existing search request, so a project's results are the same as on its own pages, including the tasks the browser reads from other branches. Agents do the same by running one regular search per project, in parallel. A first approach through one workspace-wide search (BACK-860) was dropped.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -41,9 +41,8 @@ Decided on 2026-12-02: a workspace is searched by running each project's own sea
 - [ ] #5 Without a workspace the dialog searches the one project as before
 - [ ] #6 A project whose search fails is named with the reason and does not hide the results of the others
 - [ ] #7 Each query sends one request per project, all at once, and answers for older text are dropped
-- [ ] #8 The workspace CLI instructions tell agents to search every project with one project search per project, run in parallel
-- [ ] #9 The dialog reads correctly in light and dark, and at 390 px
-- [ ] #10 Tests cover results from two projects, opening a result of another project, a project whose search fails, and one request per project
+- [ ] #8 The dialog reads correctly in light and dark, and at 390 px
+- [ ] #9 Tests cover results from two projects, opening a result of another project, a project whose search fails, and one request per project
 <!-- AC:END -->
 
 ## Definition of Done
@@ -56,7 +55,7 @@ Decided on 2026-12-02: a workspace is searched by running each project's own sea
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Plan for review (phase 1, 2026-12-02), for the per-project search decided on 2026-12-02. The workspace's own documents and decisions stay out for now by the owner's decision, so criterion #3 and the workspace records in #11 are not covered.
+Plan (phase 1, 2026-12-02), for the per-project search decided on 2026-12-02. The workspace's own documents and decisions stay out of the dialog for now: until BACK-870 lands, a search in a workspace folder fetches and creates the missing backlog folders. BACK-874 adds them to the dialog afterwards. The CLI instructions on searching every project moved to BACK-872.
 
 1. SearchDialog.tsx in a workspace: one search per project the browser can open, all at once, each through that project's own search request: `new ApiClient({ projectId, retries: 0 }).search(request)` reaches `/projects/<key>/api/search` with the request the project's own pages send, so its results are theirs, tasks from other branches included. `retries` is an existing ApiClient option: with 0, one query is exactly one request per project, and a failing project settles at once instead of after seconds of retries. The projects searched are the ones in the browser's workspace list (useWorkspace) without an error; one listed with an error gets no request and is named under "Not searched" with that error. The answers for one text are gathered with Promise.allSettled and listed together once the last one settles, so the list never mixes texts; answers for older text are dropped, as now. Without a workspace, `apiClient.search` exactly as now.
 2. Statuses: each project's task marks use its configured statuses from `/projects/<key>/api/statuses` (`ApiClient.fetchStatuses`, the read a project page makes for its own marks; it reads only the configuration). The dialog reads them once per opening, with each project's first search, and keeps them for the dialog's life. A project whose statuses read or search fails goes under "Not searched" with the reason.
@@ -70,8 +69,7 @@ Plan for review (phase 1, 2026-12-02), for the per-project search decided on 202
    - With no matching project, the first choice is the lowest score across sections (every project's search scores by the same rule); without scores, the first section's best match. BACK-868's Enter, derived choice and scrolling stay.
 4. Removed from the first attempt: the server route, the shared request parser, the core changes and `fetchWorkspaceSearch` (each project's existing route answers); the workspace records group; the restart entry for projects missing from the browser's list (only listed projects are searched).
 5. Sidebar, as in d1dadfe3: one "Search or jump to" button in every view. Find project, its filter state, the overview branches and `onOpenDrawer` (SideNavigation, BrowserFrame) go. WorkspaceNavigation lists every project, and its row for a project it cannot open gets the rows' text size.
-6. src/guidelines/cli-instructions/workspace.md: a short section "Search every project": take the keys `backlog workspace list --plain` prints and run one `backlog --workspace-project <key> search "<text>" --plain` per key, in parallel. A project that cannot be read, or whose task IDs need repair, reports it and exits with an error; the others print their results. These commands were checked on a scratch workspace.
-7. Tests, src/test/web-search-dialog.test.tsx, with fetch answered per project route:
+6. Tests (criterion #9), src/test/web-search-dialog.test.tsx, with fetch answered per project route:
    - one request per project, all at once, and none for a project listed with an error;
    - groups in order with their names;
    - the overall best match in another project opens its page, and a result of the open project opens in the app;
@@ -80,7 +78,7 @@ Plan for review (phase 1, 2026-12-02), for the per-project search decided on 202
    - a matching project other than the open one is chosen first and opens at once;
    - in the workspace view: the button, Ctrl or Cmd+K, and a project found by its name.
    The cases without a workspace stay.
-8. Checks: check:types, check ., focused and full tests; screenshots in light, dark and 390 px.
+7. Checks: check:types, check ., focused and full tests; screenshots in light, dark and 390 px (criterion #8).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -103,4 +101,6 @@ Measured cost (scratch workspace: a full copy of this repository with 356 branch
 - later searches: 0.50 to 0.57 s for the big project (its search refreshes tasks each time), 1 to 2 ms for the small ones;
 - server memory: 59 MB idle, 648 MB after the first search, 737 MB after another; the content stores stay up for the session.
 - A project's first search also creates its missing data folders: a config-only project got its whole `tracker/` tree from one `/api/search`, as opening its page does; `/api/statuses` writes nothing. Searching from the dialog now does this for every project at once.
+
+Scope change (2026-12-02): the criterion for the CLI instructions on searching every project moved to BACK-872, which renames the workspace project option to `--project <key>` and writes that section; src/guidelines/cli-instructions/workspace.md stays unchanged here. After its removal the light, dark and 390 px criterion is #8 and the tests criterion is #9; "criterion #8" in the notes above means the removed one. The workspace's own documents and decisions stay out until BACK-870 lands, because a search in a workspace folder fetches and creates the missing backlog folders; BACK-874 adds them to the dialog afterwards.
 <!-- SECTION:NOTES:END -->
