@@ -1,11 +1,11 @@
 ---
 id: BACK-866
 title: Rebuild the Settings page on the redesigned page patterns
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-01T21:43:04Z'
-updated_date: '2026-12-02T00:49:05Z'
+updated_date: '2026-12-02T00:49:25Z'
 labels:
   - web
 dependencies:
@@ -29,22 +29,22 @@ The Settings page kept the layout it had before the redesign and only took the n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The page header matches the redesigned list pages: the title Settings at the left on the shared page gutters
-- [ ] #2 Settings are grouped under section captions and separated by hairlines, in one column at the left of the page, without shadowed cards
-- [ ] #3 Each setting is a row with its label and its control, and the controls are the shared ones in their compact sizes
-- [ ] #4 Labels and section names use sentence case; supporting text stays only where it prevents an error and never restates the label
-- [ ] #5 Every setting the page offers today is still there, and saving, validation and error messages behave as they do today
-- [ ] #6 A read-only browser shows the page as it does today, without controls that cannot save
-- [ ] #7 At 390 px nothing scrolls sideways and every control stays usable
-- [ ] #8 The page reads correctly in light and dark with the shared tokens only
-- [ ] #9 The existing Settings tests pass, changed only where they named the old markup
+- [x] #1 The page header matches the redesigned list pages: the title Settings at the left on the shared page gutters
+- [x] #2 Settings are grouped under section captions and separated by hairlines, in one column at the left of the page, without shadowed cards
+- [x] #3 Each setting is a row with its label and its control, and the controls are the shared ones in their compact sizes
+- [x] #4 Labels and section names use sentence case; supporting text stays only where it prevents an error and never restates the label
+- [x] #5 Every setting the page offers today is still there, and saving, validation and error messages behave as they do today
+- [x] #6 A read-only browser shows the page as it does today, without controls that cannot save
+- [x] #7 At 390 px nothing scrolls sideways and every control stays usable
+- [x] #8 The page reads correctly in light and dark with the shared tokens only
+- [x] #9 The existing Settings tests pass, changed only where they named the old markup
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bun run check:types passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bun run check:types passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -114,3 +114,15 @@ Review round on 2026-12-02, on the base with BACK-856 to BACK-862 finished.
 - Tests: four tests failed on the old page first (no named field after Add item, Default status "To Do", the box still checked after Cancel, focus not moved) and pass now. All six pass, also with --isolate, and the four suites that import App.tsx pass (84 tests). check:types and check . pass. The reviewer's probes now report a select value "" with a None option, no message after Cancel, and an unchecked box after Cancel without a React warning.
 - Browser, headless Chrome on a scratch project and its export: None drawn and chosen with nothing stored, and To Do then None returns Save to disabled; the save error in the header in light, dark and at 390 px, where it stays on the buttons' row; Save from the bottom of the page scrolls to and focuses Project name; Add item focuses item 4; no label wraps at 8.5rem; nothing scrolls sideways at 390 px; the export numbers #1 to #3 and has no controls. A DOM probe shows the disabled Cancel and Save while the settings load.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Rebuilt the browser Settings page on the redesigned patterns. It has the page header with Cancel and Save, captioned sections separated by hairlines in one column at the left, and rows of labels with the shared compact controls (PropertySelect, framed property fields, the shared checkbox, TaskPrefix). A published site shows the same sections as text, with no controls.
+
+Every setting keeps its keys, validation and messages. On top of that, Save sends nothing unless the config it would send differs from what is stored. A failed save shows its message beside Save, and Cancel clears it. A save that fails validation focuses the first invalid field, and Default status offers None when nothing is stored.
+
+Verified with six DOM tests (four shown failing on the old page first), the App suites, types, Biome, and the full suite (only the known failures). Also checked in headless Chrome in light, dark and at 390 px, including a site exported with backlog browser export.
+
+Not done, for follow-up: maxColumnWidth is read by nothing; unset Remote operations and Auto open browser show as off; framed property-field frames hang 8 px left of the checkboxes (the shared utility).
+<!-- SECTION:FINAL_SUMMARY:END -->
