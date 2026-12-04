@@ -260,6 +260,11 @@ export interface DecisionSourceQuestion {
 export interface Decision {
 	/** The task answer that originated this decision, if it was promoted. */
 	sourceQuestion?: DecisionSourceQuestion;
+	/** Workspace key of the project this decision was moved from. Project-local references keep that scope. */
+	sourceProject?: string;
+	sourceDecisionId?: string;
+	/** Source revision present on the destination between publishing a workspace move and consuming the project file. */
+	pendingPromotion?: { sourceHash: string; sourceFile: string };
 	id: string;
 	title: string;
 	date: string;

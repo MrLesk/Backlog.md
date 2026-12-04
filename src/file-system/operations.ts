@@ -11,8 +11,8 @@ import {
 	DEFAULT_STATUSES,
 	FALLBACK_STATUS,
 } from "../constants/index.ts";
-import { updateMarkdownFile } from "../markdown/document-file.ts";
-import { parseFrontmatter } from "../markdown/frontmatter.ts";
+import { markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
+import { parseFrontmatter, updateDecisionFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
 	parseDocument,
@@ -459,9 +459,14 @@ export class FileSystem {
 	private activeTaskFileReads = 0;
 	private readonly pendingTaskFileReads: Array<() => void> = [];
 
-	constructor(projectRoot: string) {
+	constructor(
+		projectRoot: string,
+		private readonly workspaceRecords?: { directory: string; config: BacklogConfig },
+	) {
 		this.projectRoot = projectRoot;
-		const resolution = resolveBacklogDirectory(projectRoot);
+		const resolution = workspaceRecords
+			? resolveBacklogDirectoryFromRootConfig(projectRoot, workspaceRecords.directory)
+			: resolveBacklogDirectory(projectRoot);
 		this.resolvedBacklogDirName = resolution.backlogDir ?? DEFAULT_DIRECTORIES.BACKLOG;
 		this.resolvedBacklogDir = resolution.backlogPath ?? join(projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
 		this.resolvedConfigPath = resolution.configPath ?? join(this.resolvedBacklogDir, DEFAULT_FILES.CONFIG);
@@ -1773,6 +1778,68 @@ export class FileSystem {
 		return { relativePath, movedFrom };
 	}
 
+	/** Publish at the destination before consuming the exact source. The temporary receipt makes an interrupted move retryable across volumes. */
+	async moveDecisionToWorkspace(
+		record: Decision | null,
+		destination: FileSystem,
+		workspaceId: string,
+		projectId: string,
+		pending?: Decision,
+	): Promise<Decision> {
+		let target: string;
+		let published: string;
+		const from = record ? this.contentRecordFilePath("decision", record) : undefined;
+		const bytes = from ? await readFile(from) : undefined;
+		const sourceHash = bytes && createHash("sha256").update(bytes).digest("hex");
+		if (pending) {
+			if (sourceHash && pending.pendingPromotion?.sourceHash !== sourceHash)
+				throw new Error(
+					`The project decision changed after promotion began. Compare it with workspace ${workspaceId} before finishing the move.`,
+				);
+			target = destination.contentRecordFilePath("decision", pending);
+			published = await readFile(target, "utf8");
+		} else {
+			if (!record || !bytes || !from) throw new Error("A new promotion needs a project decision.");
+			const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+			const header = markdownHeader(original);
+			if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
+			published =
+				updateDecisionFrontmatter(header, {
+					id: workspaceId,
+					source_project: projectId,
+					source_decision: record.id,
+					promotion_pending: { sourceHash, sourceFile: basename(from) },
+				}) + original.slice(header.length);
+			const name = requireRecordFilename(
+				`${workspaceId} - ${destination.sanitizeFilename(record.title)}.md`,
+				"Decision",
+			);
+			target = join(destination.decisionsDir, name);
+			await destination.writeRecordFile(target, published, undefined);
+		}
+		if (from && bytes) {
+			try {
+				if (!(await readFile(from)).equals(bytes))
+					throw new Error("The project decision changed during promotion. Try again.");
+				await unlink(from);
+			} catch (error) {
+				if (!pending) await unlink(target);
+				throw error;
+			}
+		}
+		return { ...parseDecision(published), path: basename(target) };
+	}
+
+	/** The source removal (and its configured Git commit) have succeeded, so the destination can forget the receipt. */
+	async finishDecisionPromotion(decision: Decision): Promise<Decision> {
+		const target = this.contentRecordFilePath("decision", decision);
+		const published = await readFile(target, "utf8");
+		const header = markdownHeader(published);
+		const final = updateDecisionFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
+		await this.writeRecordFile(target, final, target);
+		return { ...parseDecision(final), path: decision.path };
+	}
+
 	async readDocumentSource(document: Document): Promise<string> {
 		const bytes = await readFile(this.contentRecordFilePath("document", document));
 		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -2440,6 +2507,8 @@ ${description || `Milestone: ${title}`}`,
 	// Config operations
 	/** Uncached reads see the file on disk and leave the config published by the running Core untouched. */
 	async loadConfig({ useCache = true }: { useCache?: boolean } = {}): Promise<BacklogConfig | null> {
+		// A workspace has a manifest, never a project config. Its records share the normal file operations.
+		if (this.workspaceRecords) return this.workspaceRecords.config;
 		if (useCache && this.cachedConfig !== null) {
 			return this.cachedConfig;
 		}

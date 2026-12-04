@@ -80,7 +80,12 @@ function renderHelpSchema(schema: HelpSchema): string {
 }
 
 export function addHelpSchema(command: Command, schema: HelpSchema): Command {
-	return command.addHelpText("after", () => renderHelpSchema(schema));
+	return command.addHelpText("after", () => {
+		const help = renderHelpSchema(schema);
+		return command.parent?.parent?.name() === "workspace"
+			? help.replace(/\bbacklog (doc|decision)\b/g, "backlog workspace $1")
+			: help;
+	});
 }
 
 function stripYamlScalar(value: string): string {

@@ -102,7 +102,10 @@ export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 
 /** A workspace key selects exactly the checkout named in the manifest, never an ancestor or a display name. */
 export async function selectWorkspaceProject(workspaceFile: string, projectId: string): Promise<WorkspaceProject> {
-	const projects = await readWorkspaceProjects(workspaceFile);
+	return requireWorkspaceProject(await readWorkspaceProjects(workspaceFile), projectId);
+}
+
+export function requireWorkspaceProject(projects: readonly WorkspaceProject[], projectId: string): WorkspaceProject {
 	const project = projects.find((entry) => entry.id === projectId);
 	if (!project)
 		throw new Error(`Unknown workspace project "${projectId}". Run backlog workspace list to see the project keys.`);
