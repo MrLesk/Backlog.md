@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { Task } from "../types/index.ts";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
+import { toggleTaskListItem } from "../web/utils/markdown-task-list.ts";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 
 afterEach(() => {
@@ -213,5 +214,53 @@ describe("MermaidMarkdown", () => {
 		const html = renderMarkdown("Tokens caféBACK-123 and BACK-123ä stay plain.");
 
 		expect(taskLinks(html)).toEqual([]);
+	});
+
+	it("keeps task-list checkboxes disabled when the source cannot change", () => {
+		const rendered = renderDocument("- [ ] one\n- [x] two");
+
+		const boxes = Array.from(rendered.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+		expect(boxes.map((box) => box.disabled)).toEqual([true, true]);
+	});
+
+	it("toggles only the clicked task-list item in the source", () => {
+		const source = [
+			"Intro with [ ] brackets",
+			"",
+			"- [ ] first",
+			"- [x] second",
+			"  * [ ] nested",
+			"",
+			"> 1. [X] quoted ordered",
+			"",
+			"3) [ ] paren ordered",
+			"",
+			"```",
+			"- [ ] in code",
+			"```",
+		].join("\n");
+		const html = renderToString(
+			<MemoryRouter>
+				<MermaidMarkdown source={source} onSourceChange={() => {}} />
+			</MemoryRouter>,
+		);
+		const boxes = Array.from(new JSDOM(html).window.document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+
+		expect(boxes.map((box) => box.disabled)).toEqual([false, false, false, false, false]);
+		const toggled = boxes.map((box) =>
+			toggleTaskListItem(source, Number(box.getAttribute("data-source-offset")), !box.checked),
+		);
+		const expectedLines = [
+			[2, "- [x] first"],
+			[3, "- [ ] second"],
+			[4, "  * [x] nested"],
+			[6, "> 1. [ ] quoted ordered"],
+			[8, "3) [x] paren ordered"],
+		] as const;
+		expectedLines.forEach(([line, text], i) => {
+			const lines = source.split("\n");
+			lines[line] = text;
+			expect(toggled[i]).toBe(lines.join("\n"));
+		});
 	});
 });

@@ -2,12 +2,18 @@ import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from
 import MDEditor from "@uiw/react-md-editor";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTaskIdIndex } from "../contexts/TaskIdIndexContext";
+import { markTaskListSourceOffsets, toggleTaskListItem } from "../utils/markdown-task-list";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
 import TaskLink from "./TaskLink";
 
 interface Props {
 	source: string;
+	/**
+	 * Called with the new source when a task-list checkbox is clicked. Without it the checkboxes are disabled, which
+	 * is right wherever the Markdown cannot be saved.
+	 */
+	onSourceChange?: (source: string) => void;
 }
 
 /**
@@ -66,13 +72,36 @@ function MarkdownLink({ node: _node, ...props }: ComponentProps<"a"> & { node?: 
 	return <TaskLink {...linkProps} task={task} />;
 }
 
-const MARKDOWN_COMPONENTS = { a: MarkdownLink };
+const REHYPE_PLUGINS = [markTaskListSourceOffsets];
 
-export default function MermaidMarkdown({ source }: Props) {
+export default function MermaidMarkdown({ source, onSourceChange }: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite } = useBrowserAccess();
 	const taskIdIndex = useTaskIdIndex();
 	const remarkPlugins = useMemo(() => [treatHtmlAsText, createTaskIdLinkPlugin(taskIdIndex)], [taskIdIndex]);
+	// Read at click time, so the checkbox component below stays the same and keeps focus while the source changes.
+	const latest = useRef({ source, onSourceChange });
+	latest.current = { source, onSourceChange };
+	const canToggle = onSourceChange !== undefined;
+	const components = useMemo(() => {
+		/** A task-list checkbox: clickable when the source can change, and a click checks or unchecks only its item. */
+		function TaskListCheckbox({ node: _node, ...props }: ComponentProps<"input"> & { node?: unknown; "data-source-offset"?: number }) {
+			const offset = props["data-source-offset"];
+			if (!canToggle || offset === undefined) return <input {...props} />;
+			return (
+				<input
+					{...props}
+					disabled={false}
+					onChange={(event) => {
+						const { source: current, onSourceChange: save } = latest.current;
+						const next = toggleTaskListItem(current, Number(offset), event.target.checked);
+						if (next !== null) save?.(next);
+					}}
+				/>
+			);
+		}
+		return { a: MarkdownLink, input: TaskListCheckbox };
+	}, [canToggle]);
 
 	useEffect(() => {
 		if (!ref.current) return;
@@ -94,7 +123,8 @@ export default function MermaidMarkdown({ source }: Props) {
 				source={source}
 				urlTransform={canWrite ? keepHashLinksInCurrentRoute : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
-				components={MARKDOWN_COMPONENTS}
+				rehypePlugins={REHYPE_PLUGINS}
+				components={components}
 			/>
 		</div>
 	);

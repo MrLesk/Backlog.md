@@ -1,4 +1,4 @@
-import {useState, useEffect, memo, useCallback} from 'react';
+import {useState, useEffect, memo, useCallback, useRef} from 'react';
 import {Navigate, useParams, useNavigate, useSearchParams} from 'react-router-dom';
 import {apiClient, isAmbiguousIdConflict} from '../lib/api';
 import MDEditor from '@uiw/react-md-editor';
@@ -19,10 +19,13 @@ import { ArchiveButton, ArchivedLabel, ArchiveRefusal, useRecordArchive } from '
 const MarkdownEditor = memo(function MarkdownEditor({
 	value,
 	onChange,
+	onToggleCheckbox,
 	isEditing
 }: {
     value: string;
     onChange?: (val: string | undefined) => void;
+    /** Saves the document when a task-list checkbox is clicked in preview; without it the checkboxes are disabled. */
+    onToggleCheckbox?: (value: string) => void;
     isEditing: boolean;
     isReadonly?: boolean;
 }) {
@@ -33,7 +36,7 @@ const MarkdownEditor = memo(function MarkdownEditor({
             <div
                 className="prose prose-sm !max-w-none w-full p-3 sm:p-6 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-x-auto wrap-anywhere"
                 data-color-mode={theme}>
-                <MermaidMarkdown source={value} />
+                <MermaidMarkdown source={value} onSourceChange={onToggleCheckbox} />
             </div>
         );
     }
@@ -97,6 +100,9 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
     const [error, setError] = useState<Error | null>(null);
     const [saveError, setSaveError] = useState<Error | null>(null);
     const [showSaveSuccess, setShowSaveSuccess] = useState(false);
+    // The document the page last loaded. Reloading that same document, as every data refresh does, keeps it on
+    // screen instead of showing Loading, so a checkbox click keeps its focus and the page keeps its scroll position.
+    const loadedIdentityRef = useRef<string | null>(null);
     // An archived document is read-only: it shows the Archived label and neither Edit nor Archive.
     const routeIdentity = id && !isNewDocument ? documentIdKey(id) : null;
     const currentDocument = document && routeIdentity && documentIdKey(document.id) === routeIdentity ? document : null;
@@ -117,6 +123,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         if (isNewDocument) {
             if (!canWrite) return;
             // Handle new document creation
+            loadedIdentityRef.current = null;
             setEditRequested(true);
             setIsLoading(false);
             // Creating is unrelated to whatever failed to load before, so clear any load error.
@@ -131,7 +138,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setOriginalContent('');
         } else if (id) {
             setEditRequested(false); // Ensure we start in preview mode for existing documents
-            void loadDocContent(() => active);
+            void loadDocContent(() => active, loadedIdentityRef.current === routeIdentity);
         }
         return () => { active = false; };
     }, [id, docs, isNewDocument, canWrite]);
@@ -148,13 +155,15 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
         }
     }, [searchParams, setSearchParams, canWrite]);
 
-    const loadDocContent = useCallback(async (isCurrent: () => boolean) => {
+    const loadDocContent = useCallback(async (isCurrent: () => boolean, isReload: boolean) => {
         try {
-            setIsLoading(true);
             setError(null);
-            setDocument(null);
-            setContent('');
-            setOriginalContent('');
+            if (!isReload) {
+                setIsLoading(true);
+                setDocument(null);
+                setContent('');
+                setOriginalContent('');
+            }
             if (!routeIdentity) {
                 setDocTitle('');
                 setOriginalDocTitle('');
@@ -179,6 +188,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                 setOriginalDocPath(getDocumentDirectory(fullDoc.path));
                 // Update document state with full data
                 setDocument(fullDoc);
+                loadedIdentityRef.current = routeIdentity;
             } catch (fetchError) {
                 if (!isCurrent()) return;
                 // Never fall back to the cached list entry when the ID is ambiguous: that entry is
@@ -283,6 +293,26 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
             setIsSaving(false);
         }
     }, [id, docTitle, docPath, originalDocPath, content, isNewDocument, onRefreshData, navigate, loadDocContent]);
+
+    /** Saves the document after a task-list checkbox was clicked in preview. */
+    const saveContentCheckbox = async (next: string) => {
+        // One save at a time: a second click would be computed from content the server has not stored yet.
+        if (!id || isSaving) return;
+        const previous = content;
+        setContent(next);
+        setIsSaving(true);
+        setSaveError(null);
+        try {
+            await apiClient.updateDoc(addDocPrefix(id), next);
+            setOriginalContent(next);
+        } catch (err) {
+            setContent(previous);
+            setSaveError(err instanceof Error ? err : new Error('Failed to save document'));
+            console.error('Failed to save document:', err);
+        } finally {
+            setIsSaving(false);
+        }
+    };
 
     const handleEdit = () => {
         setEditRequested(true);
@@ -449,6 +479,7 @@ export default function DocumentationDetail({docs, onRefreshData, dateFormat}: D
                         <MarkdownEditor
                             value={content}
                             onChange={(val) => setContent(val || '')}
+                            onToggleCheckbox={showEditAction ? (next) => void saveContentCheckbox(next) : undefined}
                             isEditing={isEditing}
                         />
                     </div>
