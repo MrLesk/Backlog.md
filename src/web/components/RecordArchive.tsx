@@ -43,7 +43,7 @@ export function useRecordArchive(
 	routeIdentity: string | null,
 	onRefreshData: () => Promise<void>,
 ) {
-	const { apiClient } = useBrowserAccess();
+	const { apiClient, workspaceRecords } = useBrowserAccess();
 	const navigate = useNavigate();
 	const [isArchiving, setIsArchiving] = useState(false);
 	const route = useMemo(() => ({ identity: routeIdentity }), [routeIdentity]);
@@ -63,7 +63,13 @@ export function useRecordArchive(
 	const archive = useCallback(async () => {
 		if (!record || !route.identity || currentRoute.current !== route || requestRunning.current) return;
 		const page = ARCHIVABLE_PAGES[kind];
-		const question = `Archive "${record.title}"? It leaves the sidebar and search. Restore it from the CLI with: ${page.restoreCommand} ${record.id}`;
+		const restore = workspaceRecords
+			? `backlog workspace ${kind === 'document' ? 'doc' : 'decision'} --file <workspace-file> restore`
+			: page.restoreCommand;
+		const recovery = workspaceRecords
+			? `To restore it, use the same workspace file with ${restore} ${record.id}.`
+			: `Restore it from the CLI with: ${restore} ${record.id}`;
+		const question = `Archive "${record.title}"? It leaves the sidebar and search. ${recovery}`;
 		if (!window.confirm(question)) return;
 
 		requestRunning.current = true;
@@ -99,7 +105,7 @@ export function useRecordArchive(
 			requestRunning.current = false;
 			setIsArchiving(false);
 		}
-	}, [apiClient, kind, record, route, onRefreshData, navigate]);
+	}, [apiClient, workspaceRecords, kind, record, route, onRefreshData, navigate]);
 
 	return {
 		archive,

@@ -65,10 +65,12 @@ function ProjectSubscription({
 export function WorkspaceProvider({
 	projects,
 	selectedId,
+	showOverview = selectedId === undefined,
 	children,
 }: {
 	projects: WorkspaceProject[];
 	selectedId?: string;
+	showOverview?: boolean;
 	children: ReactNode;
 }) {
 	const [views, setViews] = useState(new Map<string, WorkspaceProjectView>());
@@ -88,7 +90,7 @@ export function WorkspaceProvider({
 					<ProjectSubscription
 						key={project.id}
 						project={project}
-						mode={selectedId === undefined ? "overview" : project.id === selectedId ? "selected" : "sidebar"}
+						mode={showOverview ? "overview" : project.id === selectedId ? "selected" : "sidebar"}
 						publish={publish}
 					/>
 				))}

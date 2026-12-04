@@ -141,6 +141,7 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 		updated_date: decision.updatedDate,
 		superseded_by: decision.supersededBy,
 		source_question: decision.sourceQuestion && formatSourceQuestion(decision.sourceQuestion),
+		answer_promotion: decision.promotionId,
 	};
 	// Keep the original opening line, including any YAML label. parseDecision validates the header below.
 	const header = originalContent.match(/^\uFEFF?---(?!-)[^\n]*\n[\s\S]*?\r?\n---[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";

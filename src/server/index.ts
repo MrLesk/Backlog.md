@@ -2,6 +2,9 @@ import { lookup } from "node:dns/promises";
 import net from "node:net";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
+import { RecordRefusedError } from "../core/backlog.ts";
+import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import { isTaskLockError } from "../file-system/operations.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
 import {
 	browserUrl,
@@ -11,10 +14,13 @@ import {
 	REMOTE_ACCESS_WARNING,
 } from "../utils/browser-host.ts";
 import { launchBrowser } from "../utils/browser-launch.ts";
+import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
 import type { BrowserWorkspace } from "../web/lib/workspace.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
+import { workspaceRecordEvents } from "./record-events.ts";
+import { BrowserRecords } from "./record-routes.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -117,15 +123,16 @@ const projectPagePaths = [
 
 export class BacklogServer {
 	readonly standaloneProject?: BrowserProject;
-	private readonly workspace?: WorkspaceProject[];
+	private readonly workspace?: { file: string; projects: WorkspaceProject[] };
 	private readonly projects = new Map<string, BrowserProject>();
 	private server: Server<ProjectSocketData> | null = null;
 	private runtimeWorkingDirectory: string | null = null;
 	private stopping?: Promise<void>;
+	private recordConnections = new AbortController();
 
-	constructor(project: string | WorkspaceProject[]) {
+	constructor(project: string | { file: string; projects: WorkspaceProject[] }) {
 		if (typeof project === "string") this.standaloneProject = new BrowserProject(project);
-		else this.workspace = project.map((entry) => ({ ...entry }));
+		else this.workspace = { file: project.file, projects: project.projects.map((entry) => ({ ...entry })) };
 	}
 
 	getPort(): number | null {
@@ -148,7 +155,7 @@ export class BacklogServer {
 	private async describeWorkspace(): Promise<BrowserWorkspace> {
 		if (!this.workspace) return { mode: "single" };
 		const projects = await Promise.all(
-			this.workspace.map(async (entry) => {
+			this.workspace.projects.map(async (entry) => {
 				const project = this.projects.get(entry.id);
 				if (!project) return entry;
 				try {
@@ -174,6 +181,32 @@ export class BacklogServer {
 
 		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
+		const workspaceFile = this.workspace?.file;
+		if (workspaceFile) {
+			const getCore = () => openWorkspaceRecords(workspaceFile);
+			addHandlers("/workspace/api/record-events", {
+				GET: (req) => {
+					this.server?.timeout(req, 0);
+					return workspaceRecordEvents(workspaceFile, AbortSignal.any([req.signal, this.recordConnections.signal]));
+				},
+			});
+			for (const path of ["/documentation", "/documentation/*", "/decisions", "/decisions/*"]) {
+				routes[`/workspace${path}`] = spaIndexHtml;
+			}
+			for (const [path, methods] of Object.entries(new BrowserRecords(getCore).routes()))
+				addHandlers(`/workspace${path}`, methods);
+			addHandlers("/workspace/api/record-index", {
+				GET: async () => {
+					const core = await getCore();
+					const [docs, decisions, statuses] = await Promise.all([
+						core.listDocuments(),
+						core.listDecisions(),
+						core.getDecisionStatuses(),
+					]);
+					return Response.json({ docs, decisions, statuses });
+				},
+			});
+		}
 		const projects = this.standaloneProject ? [this.standaloneProject] : this.projects.values();
 		for (const project of projects) {
 			const base = project.basePath;
@@ -182,6 +215,37 @@ export class BacklogServer {
 				routes[`${base}/`] = spaIndexHtml;
 				addHandlers(`${base}/api/open`, { POST: () => project.open() }, project);
 				addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
+			}
+			if (workspaceFile && project.id) {
+				const projectId = project.id;
+				addHandlers(
+					`${base}/api/decisions/:id/move-to-workspace`,
+					{
+						POST: async (req) => {
+							try {
+								return Response.json(
+									await promoteWorkspaceDecision(
+										workspaceFile,
+										projectId,
+										req.params.id,
+										project.core.filesystem.rootDir,
+									),
+								);
+							} catch (error) {
+								return Response.json(
+									{ error: error instanceof Error ? error.message : String(error) },
+									{
+										status:
+											error instanceof RecordRefusedError || isAmbiguousIdError(error) || isTaskLockError(error)
+												? 409
+												: 500,
+									},
+								);
+							}
+						},
+					},
+					project,
+				);
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
 			for (const [path, methods] of Object.entries(project.routes())) addHandlers(base + path, methods, project);
@@ -197,7 +261,7 @@ export class BacklogServer {
 		}
 		// Load config (migration is handled globally by CLI)
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
-		if (this.workspace) await this.loadWorkspaceProjects(this.workspace);
+		if (this.workspace) await this.loadWorkspaceProjects(this.workspace.projects);
 
 		// Use config default port if no port specified
 		const finalPort = port ?? config?.defaultPort ?? 6420;
@@ -289,7 +353,7 @@ export class BacklogServer {
 			console.log(`🚀 Backlog.md browser interface running at ${url}`);
 			console.log(
 				this.workspace
-					? `📊 Workspace: ${this.workspace.length} projects`
+					? `📊 Workspace: ${this.workspace.projects.length} projects`
 					: `📊 Project: ${config?.projectName ?? "Untitled Project"}`,
 			);
 			const stopKey = process.platform === "darwin" ? "Cmd+C" : "Ctrl+C";
@@ -331,6 +395,8 @@ export class BacklogServer {
 
 	private async stopServer(): Promise<void> {
 		// Stop accepting new requests, then let the accepted handlers finish with their Core.
+		this.recordConnections.abort();
+		this.recordConnections = new AbortController();
 		const drained = this.server?.stop();
 		const projects = this.standaloneProject ? [this.standaloneProject] : Array.from(this.projects.values());
 		for (const project of projects) project.closeSockets();
@@ -364,7 +430,7 @@ export class BacklogServer {
 			const id = match[1] ?? "";
 			project = this.projects.get(id);
 			if (!project) {
-				const entry = this.workspace.find((item) => item.id === id);
+				const entry = this.workspace.projects.find((item) => item.id === id);
 				return Response.json({ error: entry?.error ?? `Unknown workspace project: ${id}` }, { status: 404 });
 			}
 		}

@@ -1,9 +1,10 @@
-import ActionsMenu from "./ActionsMenu";
+import ActionsMenu, { type MenuAction } from "./ActionsMenu";
 import { RecordEditorButton } from "./OpenInEditor";
 import { SECONDARY_BUTTON } from "./TaskPageLayout";
 
 interface RecordReadActionsProps {
 	onEdit: () => void;
+	extraAction?: MenuAction;
 	onOpenInEditor: () => void;
 	openingEditor: boolean;
 	onArchive?: () => void;
@@ -13,6 +14,7 @@ interface RecordReadActionsProps {
 /** The writable document and decision readers offer the same actions in the same order. */
 export default function RecordReadActions({
 	onEdit,
+	extraAction,
 	onOpenInEditor,
 	openingEditor,
 	onArchive,
@@ -34,12 +36,12 @@ export default function RecordReadActions({
 				Edit
 			</button>
 			<RecordEditorButton onClick={onOpenInEditor} disabled={openingEditor} />
-			{onArchive && <div className="relative">
+			{(onArchive || extraAction) && <div className="relative">
 				<ActionsMenu
 					label="More actions"
 					disabled={archiveDisabled}
-					menuClassName="absolute right-0 top-full mt-1 w-40"
-					actions={[{ label: "Archive", onSelect: onArchive }]}
+					menuClassName="absolute right-0 top-full mt-1 w-max min-w-40"
+					actions={[...(extraAction ? [extraAction] : []), ...(onArchive ? [{ label: "Archive", onSelect: onArchive }] : [])]}
 				/>
 			</div>}
 		</>
