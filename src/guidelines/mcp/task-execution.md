@@ -43,8 +43,9 @@
 - If feedback requires changes, revise the plan first via `task_edit` (planSet or planAppend fields)
 - Work in short loops: implement, run the relevant tests, and record progress. Do not check acceptance criteria, write the final summary, or move the task to the configured final status from this guide alone; first follow the Task Finalization Guide and verify each acceptance criterion with objective evidence.
 - Log progress with `task_edit` (notesAppend field) to document decisions, blockers, or learnings
-- Use `task_edit` (`commentsAppend` with optional `commentAuthor`) for task discussion, review questions, or handoff notes that are not part of the execution log
+- Use `task_edit` (`commentsAppend` with optional `commentAuthor`) for task discussion or handoff notes that are not part of the execution log
 - Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters
+- Use `task_ask` with `id`, `body`, and optional `author` to ask a question. Find tasks with open questions with `task_list` and `needsFeedback: true`. Read the question number with `task_view`, then use `task_answer` with `id`, `number`, `body`, and optional `author`.
 - Keep task status aligned with reality via `task_edit`
 
 ### Handling Scope Changes

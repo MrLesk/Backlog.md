@@ -12,6 +12,7 @@ import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import type { ListPage } from "../utils/list-window.ts";
 import type { TaskReadiness } from "../utils/readiness.ts";
+import { needsFeedback } from "../utils/task-questions.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 
 /** The compact fields of a task-shaped list entry. Draft list entries use them as is; task entries add `isReady`. */
@@ -46,6 +47,7 @@ type TaskSummaryJson = CompactTaskJson & {
 	 * the task is on the board in its initial status and every dependency resolved to a completed task.
 	 */
 	isReady: boolean;
+	needsFeedback: boolean;
 };
 
 type ChecklistItemJson = {
@@ -54,8 +56,7 @@ type ChecklistItemJson = {
 	checked: boolean;
 };
 
-type TaskCommentJson = {
-	index: number;
+type TaskEntryJson = {
 	body: string;
 	createdAt: string | null;
 	author: string | null;
@@ -84,7 +85,8 @@ type TaskDetailsJson = TaskSummaryJson & {
 	definitionOfDone: ChecklistItemJson[];
 	implementationPlan: string | null;
 	implementationNotes: string | null;
-	comments: TaskCommentJson[];
+	comments: Array<TaskEntryJson & { index: number }>;
+	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null }>;
 	finalSummary: string | null;
 };
 
@@ -169,7 +171,7 @@ function toCompactTaskJson(task: Task): CompactTaskJson {
 }
 
 function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
-	return { ...toCompactTaskJson(task), isReady: task.isReady };
+	return { ...toCompactTaskJson(task), isReady: task.isReady, needsFeedback: needsFeedback(task) };
 }
 
 function toProjectRelativePath(projectRoot: string, filePath: string | undefined): string | null {
@@ -189,6 +191,10 @@ function toDependencyGraphJson(graph: DependencyGraph): DependencyGraphJson {
 	return { root: graph.rootId, nodes: graph.nodes, edges: graph.edges };
 }
 
+function toTaskEntryJson(entry: { body: string; createdDate: string; author?: string }): TaskEntryJson {
+	return { body: entry.body, createdAt: normalizePublicDate(entry.createdDate), author: nullable(entry.author) };
+}
+
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
 		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady }),
@@ -205,12 +211,12 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		comments: (task.comments ?? [])
 			.slice()
 			.sort((a, b) => a.index - b.index)
-			.map((comment) => ({
-				index: comment.index,
-				body: comment.body,
-				createdAt: normalizePublicDate(comment.createdDate),
-				author: nullable(comment.author),
-			})),
+			.map((comment) => ({ index: comment.index, ...toTaskEntryJson(comment) })),
+		questions: (task.questions ?? []).map((question) => ({
+			index: question.index,
+			...toTaskEntryJson(question),
+			answer: question.answer ? toTaskEntryJson(question.answer) : null,
+		})),
 		finalSummary: nullable(task.finalSummary),
 	};
 }

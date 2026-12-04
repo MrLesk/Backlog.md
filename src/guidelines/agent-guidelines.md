@@ -90,7 +90,7 @@ remains fully synchronized and up-to-date.
 # DO THIS INSTEAD:
 backlog task edit 7 --check-ac 1  # Mark AC #1 as complete
 backlog task edit 7 --notes "Implementation complete"  # Add notes
-backlog task edit 7 --comment "Review question" --comment-author @agent-k  # Add comment
+backlog task edit 7 --comment "Reviewed the export sample" --comment-author @agent-k  # Add comment
 backlog task edit 7 --final-summary "PR-style summary"  # Add final summary
 backlog task edit 7 -s "In Progress" -a @agent-k  # Multiple commands: change status and assign the task when you start working on the task
 ```
@@ -150,7 +150,7 @@ Progress notes captured during implementation.
 
 ## Comments
 
-Task discussion, review questions, and collaboration notes.
+Task discussion and collaboration notes. Record questions that need an answer with `backlog task ask`.
 
 ## Final Summary
 
@@ -178,7 +178,7 @@ PR-style summary of what was implemented.
 | Add Plan                | `backlog task edit 42 --plan "1. Step one" --append-plan "2. Step two"` |
 | Add Notes (replace)     | `backlog task edit 42 --notes "What I did"`              |
 | Append Notes            | `backlog task edit 42 --append-notes "Another note"` |
-| Add Comment             | `backlog task edit 42 --comment "Review question" --comment-author @agent` |
+| Add Comment             | `backlog task edit 42 --comment "Reviewed the export sample" --comment-author @agent` |
 | Add Final Summary       | `backlog task edit 42 --final-summary "PR-style summary"` |
 | Append Final Summary    | `backlog task edit 42 --append-final-summary "Another detail"` |
 | Clear Final Summary     | `backlog task edit 42 --clear-final-summary` |
@@ -564,7 +564,7 @@ backlog search --modified-file src/server/api.ts --plain
 |------------------|----------------------------------------------------------|
 | Add plan         | `backlog task edit 42 --plan "1. Step one" --append-plan "2. Step two"` |
 | Add notes        | `backlog task edit 42 --notes "Implementation details"`  |
-| Add comment      | `backlog task edit 42 --comment "Review question" --comment-author @agent` |
+| Add comment      | `backlog task edit 42 --comment "Reviewed the export sample" --comment-author @agent` |
 | Add final summary | `backlog task edit 42 --final-summary "PR-style summary"` |
 | Append final summary | `backlog task edit 42 --append-final-summary "More details"` |
 | Clear final summary | `backlog task edit 42 --clear-final-summary` |
@@ -678,7 +678,7 @@ If single quotes are not practical in your shell, escape each literal backtick b
 
 ### Comments Formatting
 
-- Use comments for task discussion, review notes, questions, and handoff context that should remain visible to humans and agents.
+- Use comments for task discussion, review notes, and handoff context. For a numbered question, use `backlog task ask <id> "<question>"`; find unanswered questions with `backlog task list --needs-feedback --plain` and answer with `backlog task answer <id> <number> "<answer>"`.
 - Comments are append-only via `backlog task edit <id> --comment "..."`; include `--comment-author @name` when attribution is useful.
 - Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.
 - Do not use comments as the primary execution log; use Implementation Notes for progress and Final Summary for the PR description.

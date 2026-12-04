@@ -12,6 +12,7 @@ import {
 	updateDecisionSections,
 	updateStructuredSections,
 } from "./structured-sections.ts";
+import { writeTaskQuestions } from "./task-questions.ts";
 
 function normalizeOptionalText(value: string | undefined): string | undefined {
 	const trimmed = value?.trim();
@@ -122,6 +123,8 @@ export function serializeTask(task: Task, originalContent = ""): string {
 	if (typeof task.finalSummary === "string" && sectionChanged(rawContent, "finalSummary", task.finalSummary)) {
 		contentBody = updateTaskFinalSummary(contentBody, task.finalSummary);
 	}
+
+	if (task.questions) contentBody = writeTaskQuestions(contentBody, task.questions);
 
 	const serialized = stringifyFrontmatter(contentBody, frontmatter, originalContent);
 	// Ensure there's a blank line between frontmatter and content

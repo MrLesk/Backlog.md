@@ -940,6 +940,25 @@ describe("MCP task tools (MVP)", () => {
 		expect(getText(conflictResult.content)).toContain("unassigned cannot be combined with assignee");
 	});
 
+	it("keeps a task in Needs feedback until its numbered question receives an answer", async () => {
+		const call = (name: string, args: Record<string, unknown>) =>
+			mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+		const { task } = await mcpServer.createTaskFromInput({ title: "Export dates" });
+		const asked = await call("task_ask", { id: task.id, body: "Which timezone?", author: "@sam" });
+		expect(asked.isError).toBeFalsy();
+		expect(getText(asked.content)).toContain("Q1");
+		expect(getText((await call("task_list", { needsFeedback: true })).content)).toContain(task.id);
+		const invalid = await call("task_answer", { id: task.id, number: "1abc", body: "UTC" });
+		expect(invalid.isError).toBe(true);
+		const answered = await call("task_answer", { id: task.id, number: 1, body: "UTC", author: "@alex" });
+		expect(answered.isError).toBeFalsy();
+		const view = getText((await call("task_view", { id: task.id })).content);
+		expect(view).toContain("Which timezone?");
+		expect(view).toContain("UTC");
+		expect(view).toContain("@alex");
+		expect(getText((await call("task_list", { needsFeedback: true })).content)).not.toContain(task.id);
+	});
+
 	it("filters task_list by ready argument in MCP tool", async () => {
 		await mcpServer.testInterface.callTool({
 			params: { name: "task_create", arguments: { title: "Completed Dep", status: "Done" } },

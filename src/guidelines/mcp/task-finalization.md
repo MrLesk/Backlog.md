@@ -5,7 +5,7 @@ Use this guide when implementation is complete and ready for review.
 1. Read the task with `task_view`. Identify evidence for every acceptance criterion and Definition of Done item.
 2. Run relevant tests and checks. For UI or interactive work, exercise the behavior through a browser, DOM script, test runner, or documented manual interaction. Code presence, grep output, and implementation intent are not verification evidence.
 3. Check only proven items with `task_edit` (`acceptanceCriteriaCheck`, `definitionOfDoneCheck/Uncheck`). Resolve failures before finishing.
-4. Confirm the recorded plan matches the final solution (`planSet/planAppend`) and required documentation/configuration updates are complete. Keep useful decisions and validation results in implementation notes (`notesAppend`); use comments for review questions (`commentsAppend`).
+4. Confirm the recorded plan matches the final solution (`planSet/planAppend`) and required documentation/configuration updates are complete. Keep useful decisions and validation results in implementation notes (`notesAppend`). Record questions that need an answer with `task_ask`.
 5. Write a concise `finalSummary` explaining what changed, why, verification results, and relevant risks or follow-ups. Complete any required user review before marking work finished.
 6. Mark verified work Done, or the configured final status, with `task_edit`.
 

@@ -10,7 +10,14 @@ import {
 import { createSimpleValidatedTool } from "../../validation/tool-wrapper.ts";
 import type { TaskCreateArgs, TaskEditRequest, TaskListArgs, TaskSearchArgs } from "./handlers.ts";
 import { TaskHandlers } from "./handlers.ts";
-import { taskArchiveSchema, taskDeleteSchema, taskRestoreSchema, taskViewSchema } from "./schemas.ts";
+import {
+	taskAnswerSchema,
+	taskArchiveSchema,
+	taskAskSchema,
+	taskDeleteSchema,
+	taskRestoreSchema,
+	taskViewSchema,
+} from "./schemas.ts";
 
 export function registerTaskTools(server: McpServer, config: BacklogConfig): void {
 	const handlers = new TaskHandlers(server);
@@ -35,7 +42,7 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 		{
 			name: "task_list",
 			description:
-				"List Backlog.md tasks with optional filtering by status, type, project, assignee (or unassigned: true for tasks with no assignee), milestone, labels, and search",
+				"List Backlog.md tasks with optional filtering by status, type, project, assignee (or unassigned: true for tasks with no assignee), milestone, labels, search, or unanswered questions (needsFeedback)",
 			inputSchema: taskListSchema,
 			annotations: { title: "List Tasks", readOnlyHint: true, destructiveHint: false },
 		},
@@ -75,6 +82,30 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 		},
 		taskViewSchema,
 		async (input) => handlers.viewTask(input as { id: string }),
+	);
+
+	const askTaskTool = createSimpleValidatedTool<{ id: string; body: string; author?: string }>(
+		{
+			name: "task_ask",
+			description:
+				"Add a numbered question to the task body. Find tasks with open questions using task_list with needsFeedback.",
+			inputSchema: taskAskSchema,
+			annotations: { title: "Ask a Task Question", destructiveHint: false },
+		},
+		taskAskSchema,
+		async ({ id, body, author }) => handlers.updateTaskQuestions(id, { askQuestion: { body, author } }),
+	);
+
+	const answerTaskTool = createSimpleValidatedTool<{ id: string; number: number; body: string; author?: string }>(
+		{
+			name: "task_answer",
+			description: "Answer an open task question by its number. The question and answer stay on the task.",
+			inputSchema: taskAnswerSchema,
+			annotations: { title: "Answer a Task Question", destructiveHint: false },
+		},
+		taskAnswerSchema,
+		async ({ id, number, body, author }) =>
+			handlers.updateTaskQuestions(id, { answerQuestion: { index: number, body, author } }),
 	);
 
 	const archiveTaskTool: McpToolHandler = createSimpleValidatedTool(
@@ -118,6 +149,8 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 	server.addTool(searchTaskTool);
 	server.addTool(editTaskTool);
 	server.addTool(viewTaskTool);
+	server.addTool(askTaskTool);
+	server.addTool(answerTaskTool);
 	server.addTool(archiveTaskTool);
 	server.addTool(deleteTaskTool);
 	server.addTool(restoreTaskTool);

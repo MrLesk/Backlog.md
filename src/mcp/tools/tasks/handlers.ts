@@ -2,7 +2,13 @@ import type { VacatedTaskResult } from "../../../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../../../core/duplicate-task-repair.ts";
 import { loadTaskDetail, loadTaskListItems } from "../../../core/task-detail.ts";
 import { isCreateLockError, isTaskLockError } from "../../../file-system/operations.ts";
-import { isWorkingCopyTask, type SearchPriorityFilter, type Task, type TaskListFilter } from "../../../types/index.ts";
+import {
+	isWorkingCopyTask,
+	type SearchPriorityFilter,
+	type Task,
+	type TaskListFilter,
+	type TaskUpdateInput,
+} from "../../../types/index.ts";
 import type { TaskEditArgs, TaskEditRequest } from "../../../types/task-edit-args.ts";
 import { formatAcceptanceCriteriaSummarySuffix } from "../../../ui/acceptance-criteria-progress.ts";
 import { normalizeAcceptanceCriterionText } from "../../../utils/acceptance-criteria.ts";
@@ -56,6 +62,7 @@ export type TaskListArgs = {
 	labels?: string[];
 	search?: string;
 	ready?: boolean;
+	needsFeedback?: boolean;
 	limit?: number;
 };
 
@@ -170,6 +177,7 @@ export class TaskHandlers {
 		const config = await this.core.filesystem.loadConfig();
 		const priorities = config?.priorities;
 		if (this.isDraftStatus(args.status)) {
+			if (args.needsFeedback) return { content: [{ type: "text", text: "No tasks found." }] };
 			let drafts = applyTaskFilters(await this.core.filesystem.listDrafts(), {
 				query: args.search,
 				// Searching drafts has always narrowed to the literal "Draft" status; listing them has not.
@@ -218,6 +226,7 @@ export class TaskHandlers {
 		}
 
 		const filters: TaskListFilter = {};
+		if (args.needsFeedback) filters.needsFeedback = true;
 		if (args.status) {
 			filters.status = args.status;
 		}
@@ -422,6 +431,22 @@ export class TaskHandlers {
 		}
 		// Task detail is the only MCP result read through the detail path, so it is the only one that
 		// carries the graph. The edit and lifecycle confirmations stay as short as they were.
+		return await formatTaskCallResult(await loadTaskDetail(this.core, task));
+	}
+
+	async updateTaskQuestions(
+		id: string,
+		input: Pick<TaskUpdateInput, "askQuestion" | "answerQuestion">,
+	): Promise<CallToolResult> {
+		let task: Task;
+		try {
+			task = await this.core.updateTaskFromInput(id, input, undefined, { includeCrossBranch: false });
+		} catch (error) {
+			throw new BacklogToolError(
+				error instanceof Error ? error.message : String(error),
+				isTaskLockError(error) ? "OPERATION_FAILED" : "VALIDATION_ERROR",
+			);
+		}
 		return await formatTaskCallResult(await loadTaskDetail(this.core, task));
 	}
 

@@ -284,7 +284,7 @@ function structuredSectionLookahead(currentTitle: string): string {
 
 function sectionHeaderRegex(key: StructuredSectionKey): RegExp {
 	const { title } = getConfig(key);
-	return new RegExp(`## ${escapeForRegex(title)}\\s*\\n([\\s\\S]*?)${structuredSectionLookahead(title)}`, "i");
+	return new RegExp(`(?:^|\\n)## ${escapeForRegex(title)}\\s*\\n([\\s\\S]*?)${structuredSectionLookahead(title)}`, "i");
 }
 
 function commentsSentinelRegex(flags = "i"): RegExp {
@@ -382,6 +382,19 @@ function resolveKnownSentinelRanges(tokens: SentinelToken[]): TextRange[] {
 		ranges.push(...pairForeignFamily(tokens.filter((token) => token.family === family)));
 	}
 	return mergeRanges(ranges);
+}
+
+/** Hide owned Markdown before parsing a neighboring section. Keep line and character offsets
+ * so the caller can splice the original source. Even an unfinished fence ends at its section marker. */
+function maskOtherManagedSections(content: string, family: string): string {
+	const tokens = tokenizeKnownSentinels(content).filter((token) => token.family !== family);
+	const parts: string[] = [];
+	let offset = 0;
+	for (const range of resolveKnownSentinelRanges(tokens)) {
+		parts.push(content.slice(offset, range.start), content.slice(range.start, range.end).replace(/[^\r\n]/g, " "));
+		offset = range.end;
+	}
+	return parts.join("") + content.slice(offset);
 }
 
 function resolveChecklistSentinels(
@@ -515,6 +528,42 @@ interface SentinelBlock {
 	end: number;
 }
 
+export const TASK_QUESTIONS_SECTION = {
+	heading: "## Questions & answers",
+	begin: "<!-- SECTION:QUESTIONS:BEGIN -->",
+	end: "<!-- SECTION:QUESTIONS:END -->",
+};
+
+/** A code example or another section's content never owns question numbers or ends a legacy section. */
+export function findTaskQuestionSection(source: string): SentinelBlock | undefined {
+	if (!source.includes("<!-- SECTION:QUESTIONS:")) return undefined;
+	const { heading, begin, end } = TASK_QUESTIONS_SECTION;
+	const nodes = fromMarkdown(maskOtherManagedSections(source, "SECTION:QUESTIONS")).children;
+	let opening: { start: number; bodyStart: number } | undefined;
+	let section: SentinelBlock | undefined;
+	for (const [index, node] of nodes.entries()) {
+		if (node.type !== "html" || node.position?.start.offset === undefined || node.position.end.offset === undefined)
+			continue;
+		const marker = node.value.trimEnd();
+		if (marker === begin && !opening && !section) {
+			const previous = nodes[index - 1];
+			const previousStart = previous?.position?.start.offset;
+			const hasHeading =
+				previous?.type === "heading" &&
+				previousStart !== undefined &&
+				source.slice(previousStart, previous.position?.end.offset).trimEnd() === heading;
+			opening = { start: hasHeading ? previousStart : node.position.start.offset, bodyStart: node.position.end.offset };
+		} else if (marker === end && opening) {
+			section = { ...opening, bodyEnd: node.position.start.offset, end: node.position.end.offset };
+			opening = undefined;
+		} else if (marker === begin || marker === end) {
+			throw new Error("Questions & answers must have one matching pair of section markers.");
+		}
+	}
+	if (opening) throw new Error("Questions & answers is missing its closing section marker.");
+	return section;
+}
+
 /**
  * Locates `## Title` + BEGIN...END sentinel blocks for a structured section.
  * Markers count only as whole lines (trailing whitespace tolerated), so a body
@@ -608,21 +657,42 @@ function isIndexWithinRanges(index: number, ranges: Array<{ start: number; end: 
 	return ranges.some((range) => index >= range.start && index < range.end);
 }
 
+/** Legacy headings can consume text up to the next owned section. Keep the actual Q&A
+ * block outside their input, while fenced examples and their following paragraphs stay together. */
+function* legacyMatches(
+	regex: RegExp,
+	content: string,
+	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
+): Generator<RegExpExecArray> {
+	const global = regex.global ? regex : new RegExp(regex.source, `${regex.flags}g`);
+	if (!questions) {
+		yield* content.matchAll(global);
+		return;
+	}
+	yield* content.slice(0, questions.start).matchAll(global);
+	for (const match of content.slice(questions.end).matchAll(global)) {
+		match.index += questions.end;
+		yield match;
+	}
+}
+
 function findMatchOutsideRanges(
 	regex: RegExp,
 	content: string,
 	ranges: Array<{ start: number; end: number }>,
+	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
 ): RegExpExecArray | undefined {
-	const flags = regex.flags.includes("g") ? regex.flags : `${regex.flags}g`;
-	const globalRegex = new RegExp(regex.source, flags);
-	for (const match of content.matchAll(globalRegex)) {
+	for (const match of legacyMatches(regex, content, questions)) {
 		const index = match.index ?? 0;
 		if (!isIndexWithinRanges(index, ranges)) return match;
 	}
 	return undefined;
 }
 
-function getStructuredSectionRanges(content: string): SectionRange[] {
+function getStructuredSectionRanges(
+	content: string,
+	questions: SentinelBlock | null = findTaskQuestionSection(content) ?? null,
+): SectionRange[] {
 	const ranges: SectionRange[] = [];
 	for (const key of SECTION_INSERTION_ORDER) {
 		for (const block of findSentinelBlocks(content, key)) {
@@ -630,7 +700,7 @@ function getStructuredSectionRanges(content: string): SectionRange[] {
 		}
 
 		const legacyRegex = legacySectionRegex(getConfig(key).title, "gi");
-		for (const match of content.matchAll(legacyRegex)) {
+		for (const match of legacyMatches(legacyRegex, content, questions)) {
 			const index = match.index ?? 0;
 			const end = index + match[0].length;
 			if (ranges.some((range) => rangesOverlap(range.start, range.end, index, end))) continue;
@@ -752,12 +822,12 @@ function stripSectionInstances(
 
 	const legacyRegex = legacySectionRegex(getConfig(key).title, "gi");
 	const protectedRanges = resolveKnownSentinelRanges(tokenizeKnownSentinels(stripped));
-	stripped = stripped.replace(legacyRegex, (_: string, prefix: string, body: string, offset: number) => {
-		if (!isIndexWithinRanges(offset + prefix.length, protectedRanges)) {
-			preserveLegacy = mustKeepLegacySection(key, body, nextBody) || preserveLegacy;
+	for (const match of Array.from(legacyMatches(legacyRegex, stripped)).reverse()) {
+		if (!isIndexWithinRanges(match.index + (match[1]?.length ?? 0), protectedRanges)) {
+			preserveLegacy = mustKeepLegacySection(key, match[2] ?? "", nextBody) || preserveLegacy;
 		}
-		return "\n";
-	});
+		stripped = `${stripped.slice(0, match.index)}\n${stripped.slice(match.index + match[0].length)}`;
+	}
 
 	return { content: collapseBlankLines(stripped).trimEnd(), preserveLegacy };
 }
@@ -799,14 +869,7 @@ function appendBlock(content: string, block: string): string {
 }
 
 export function extractStructuredSection(content: string, key: StructuredSectionKey): string | undefined {
-	const src = content.replace(/\r\n/g, "\n");
-	const otherRanges = getStructuredSectionRanges(src).filter((range) => range.key !== key);
-	const block = findSentinelBlocks(src, key).find((candidate) => !isIndexWithinRanges(candidate.start, otherRanges));
-	if (block) {
-		return src.slice(block.bodyStart, block.bodyEnd).trim() || undefined;
-	}
-	const legacyMatch = findMatchOutsideRanges(sectionHeaderRegex(key), src, otherRanges);
-	return legacyMatch?.[1]?.trim() || undefined;
+	return getStructuredSections(content)[key];
 }
 
 export interface StructuredSectionValues {
@@ -929,12 +992,19 @@ export function updateStructuredSections(content: string, sections: SectionValue
 }
 
 export function getStructuredSections(content: string): StructuredSectionValues {
-	return {
-		description: extractStructuredSection(content, "description") || undefined,
-		implementationPlan: extractStructuredSection(content, "implementationPlan") || undefined,
-		implementationNotes: extractStructuredSection(content, "implementationNotes") || undefined,
-		finalSummary: extractStructuredSection(content, "finalSummary") || undefined,
-	};
+	const source = content.replace(/\r\n/g, "\n");
+	const questions = findTaskQuestionSection(source) ?? null;
+	const ranges = getStructuredSectionRanges(source, questions);
+	const values: StructuredSectionValues = {};
+	for (const key of SECTION_INSERTION_ORDER) {
+		const others = ranges.filter((range) => range.key !== key);
+		const block = findSentinelBlocks(source, key).find((candidate) => !isIndexWithinRanges(candidate.start, others));
+		const body = block
+			? source.slice(block.bodyStart, block.bodyEnd)
+			: findMatchOutsideRanges(sectionHeaderRegex(key), source, others, questions)?.[1];
+		values[key] = body?.trim() || undefined;
+	}
+	return values;
 }
 
 function parseChecklist(content: string, definition: ChecklistSectionDefinition): AcceptanceCriterion[] {

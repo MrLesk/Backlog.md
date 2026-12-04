@@ -117,6 +117,7 @@ describe("CLI JSON output", () => {
 					dueDate: "2026-08-10",
 					// TASK-2 is not a task anything can resolve, so the verdict fails closed.
 					isReady: false,
+					needsFeedback: false,
 				},
 			],
 		});
@@ -216,6 +217,33 @@ describe("CLI JSON output", () => {
 		const invalid = await runCli(["draft", "list", "--json", "--sort", "nope"]);
 		expect(invalid.exitCode).toBe(1);
 		expect(invalid.stdout.toString()).toBe("");
+	});
+
+	it("asks and answers by number, filtering until the last open question is answered", async () => {
+		const ask = await runCli(["task", "ask", "1", "Which timezone?", "--author", "@sam"]);
+		expect(ask.exitCode).toBe(0);
+		expect(ask.stdout.toString()).toContain("Q1");
+		expect((await runCli(["task", "ask", "1", "Which date format?"])).exitCode).toBe(0);
+
+		const feedbackList = async () => {
+			const list = await runCli(["task", "list", "--needs-feedback", "--json"]);
+			expect(list.exitCode).toBe(0);
+			return JSON.parse(list.stdout.toString()).tasks;
+		};
+		expect(await feedbackList()).toMatchObject([{ id: "TASK-1", needsFeedback: true }]);
+		expect((await runCli(["task", "answer", "1", "2", "ISO 8601", "--author", "@alex"])).exitCode).toBe(0);
+		expect(await feedbackList()).toHaveLength(1);
+		const details = await runCli(["task", "view", "1", "--json"]);
+		expect(JSON.parse(details.stdout.toString()).task).toMatchObject({
+			status: "In Progress",
+			assignees: ["@alex"],
+			questions: [
+				{ index: 1, body: "Which timezone?", author: "@sam", answer: null },
+				{ index: 2, body: "Which date format?", answer: { body: "ISO 8601", author: "@alex" } },
+			],
+		});
+		expect((await runCli(["task", "answer", "1", "1", "UTC"])).exitCode).toBe(0);
+		expect(await feedbackList()).toEqual([]);
 	});
 
 	it("returns curated task details for view and shorthand", async () => {

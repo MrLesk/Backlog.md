@@ -61,17 +61,10 @@ function formatSubtaskLines(subtasks: Array<{ id: string; title: string }>): str
 	return sorted.map((subtask) => `- ${subtask.id} - ${subtask.title}`);
 }
 
-function formatCommentHeader(
-	comment: NonNullable<Task["comments"]>[number],
-	dateOptions: UtcDateDisplayOptions = {},
-): string {
-	const parts = [`#${comment.index}`];
-	if (comment.author) {
-		parts.push(comment.author);
-	}
-	if (comment.createdDate) {
-		parts.push(formatDateForDisplay(comment.createdDate, dateOptions));
-	}
+function formatEntryHeader(label: string, entry: { author?: string; createdDate: string }): string {
+	const parts = [label];
+	if (entry.author) parts.push(entry.author);
+	if (entry.createdDate) parts.push(formatDateForDisplay(entry.createdDate, plainDateDisplayOptions));
 	return parts.join(" - ");
 }
 
@@ -218,12 +211,25 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		lines.push("");
 	}
 
+	if (task.questions?.length) {
+		lines.push("Questions and answers:", "-".repeat(50));
+		for (const question of task.questions) {
+			lines.push(formatEntryHeader(`Q${question.index}`, question), transformCodePathsPlain(question.body));
+			if (question.answer) {
+				lines.push(formatEntryHeader("Answer", question.answer), transformCodePathsPlain(question.answer.body));
+			} else {
+				lines.push("Unanswered");
+			}
+			lines.push("");
+		}
+	}
+
 	const comments = (task.comments ?? []).filter((comment) => comment.body.trim().length > 0);
 	if (comments.length > 0) {
 		lines.push("Comments:");
 		lines.push("-".repeat(50));
 		for (const comment of comments) {
-			lines.push(formatCommentHeader(comment, plainDateDisplayOptions));
+			lines.push(formatEntryHeader(`#${comment.index}`, comment));
 			lines.push(transformCodePathsPlain(comment.body.trim()));
 			lines.push("");
 		}

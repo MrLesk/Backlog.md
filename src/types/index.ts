@@ -37,6 +37,17 @@ export interface TaskComment {
 	author?: string;
 }
 
+export interface TaskQuestionMessage {
+	body: string;
+	createdDate: string;
+	author?: string;
+}
+
+export interface TaskQuestion extends TaskQuestionMessage {
+	index: number;
+	answer?: TaskQuestionMessage;
+}
+
 export interface TaskCommentInput {
 	body: string;
 	author?: string;
@@ -63,6 +74,7 @@ export interface Task {
 	implementationPlan?: string;
 	implementationNotes?: string;
 	comments?: TaskComment[];
+	questions?: TaskQuestion[];
 	finalSummary?: string;
 	/** Structured acceptance criteria parsed from body (checked state + text + index) */
 	acceptanceCriteriaItems?: AcceptanceCriterion[];
@@ -182,6 +194,8 @@ export interface TaskUpdateInput {
 	appendImplementationNotes?: string[];
 	clearImplementationNotes?: boolean;
 	appendComments?: Array<TaskCommentInput | string>;
+	askQuestion?: { body: string; author?: string };
+	answerQuestion?: { index: number; body: string; author?: string };
 	finalSummary?: string;
 	appendFinalSummary?: string[];
 	clearFinalSummary?: boolean;
@@ -198,6 +212,7 @@ export interface TaskUpdateInput {
 }
 
 export interface TaskListFilter {
+	needsFeedback?: boolean;
 	/** Matches any of these when several are given, mirroring `excludeStatus`. */
 	status?: string | string[];
 	excludeStatus?: string | string[];
@@ -336,6 +351,7 @@ export interface SearchMatch {
 }
 
 export interface SearchFilters {
+	needsFeedback?: boolean;
 	status?: string | string[];
 	excludeStatus?: string | string[];
 	type?: string | string[];
