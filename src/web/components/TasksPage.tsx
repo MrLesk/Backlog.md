@@ -186,10 +186,10 @@ export default function TasksPage({
 		[milestoneEntities, archivedMilestones],
 	);
 	// Valid while the browser holds every task. If it holds a part, filter on the server, which runs the same function.
-	const visibleTasks = useMemo(
-		() => applyTaskFilters(tasks, toTaskFilterOptions(filters, allMilestones), searchIndex),
-		[tasks, filters, allMilestones, searchIndex],
-	);
+	const visibleTasks = useMemo(() => {
+		const matches = applyTaskFilters(tasks, toTaskFilterOptions(filters, allMilestones), searchIndex);
+		return filters.ready ? matches.filter((task) => "isReady" in task && task.isReady === true) : matches;
+	}, [tasks, filters, allMilestones, searchIndex]);
 
 	const assignees = useMemo(() => collectAssignees(tasks), [tasks]);
 	const labels = useMemo(() => collectAvailableLabels(tasks, availableLabels), [tasks, availableLabels]);
@@ -228,6 +228,8 @@ export default function TasksPage({
 				</div>
 				<TaskToolbar
 					layout={layout}
+					ready={filters.ready}
+					onToggleReady={() => changeFilters({ ready: !filters.ready })}
 					search={filters.search}
 					onSearchChange={(search) => changeFilters({ search })}
 					activeFilterCount={countActiveFilters(filters)}

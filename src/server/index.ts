@@ -1046,7 +1046,8 @@ export class BacklogServer {
 				await this.core.refreshTasksForTaskRead();
 			}
 
-			const results = searchService.search({ query, limit, types, filters });
+			const includeReadiness = url.searchParams.get("includeReadiness") === "true";
+			const results = searchService.search({ query, limit, types, filters, includeReadiness });
 			return Response.json(results);
 		} catch (error) {
 			console.error("Error performing search:", error);

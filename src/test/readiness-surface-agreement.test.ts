@@ -25,7 +25,10 @@ describe("readiness agreement across surfaces", () => {
 	let core: Core;
 	let mcpServer: McpServer;
 	let server: BacklogServer | null;
-	let handlers: { handleGetTask(taskId: string): Promise<Response> };
+	let handlers: {
+		handleGetTask(taskId: string): Promise<Response>;
+		handleSearch(request: Request): Promise<Response>;
+	};
 
 	/** The verdict every surface has to reach for this project, by task ID. */
 	const expectedReadiness: Record<string, boolean> = {
@@ -172,6 +175,12 @@ describe("readiness agreement across surfaces", () => {
 			const detail = (await response.json()) as TaskDetail;
 			expect([id, detail.readiness.isReady]).toEqual([id, isReady]);
 		}
+
+		const page = await handlers.handleSearch(new Request("http://localhost/api/search?includeReadiness=true"));
+		expect(page.status).toBe(200);
+		const results = (await page.json()) as Array<{ type: string; task?: { id: string; isReady: boolean } }>;
+		const pageVerdicts = Object.fromEntries(results.flatMap(({ task }) => (task ? [[task.id, task.isReady]] : [])));
+		expect(pageVerdicts).toMatchObject(expectedReadiness);
 
 		const corpus = await tuiCorpus();
 		const interactiveVerdicts = Object.fromEntries(
