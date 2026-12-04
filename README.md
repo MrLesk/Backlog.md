@@ -259,7 +259,7 @@ so it can verify which project owns each folder.
 
 **Features**
 
-- Use **Ready** in List or Board to find unfinished tasks whose dependencies are complete. The CLI uses the same rule with `backlog task list --ready`.
+- Use **Ready** in List or Board to find tasks in the first configured status whose dependencies are complete. The CLI uses the same rule with `backlog task list --ready`.
 - Open ordinary Markdown files in the Docs folder. Editing the title or body keeps the original filename.
 - Interactive Kanban board with drag-and-drop
 - Multi-select cards to move several tasks to one column

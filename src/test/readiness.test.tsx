@@ -200,11 +200,20 @@ describe("getTaskReadiness", () => {
 	it("respects custom configured terminal statuses (e.g. Closed)", () => {
 		const customStatuses = ["Open", "In Review", "Closed"];
 		const dep = makeTask("BACK-1", "Closed");
-		const task = makeTask("BACK-2", "Open", ["BACK-1"]);
+		const task = makeTask("BACK-2", " open ", ["BACK-1"]);
 
 		const readiness = readinessOf(task, [dep, task], customStatuses);
 		expect(readiness.isReady).toBe(true);
 		expect(readiness.isBlocked).toBe(false);
+
+		const started = { ...task, status: "In Review" };
+		expect(readinessOf(started, [dep, started], customStatuses)).toMatchObject({ isReady: false, isBlocked: false });
+		const reopenedDependency = { ...dep, status: "Open" };
+		expect(readinessOf(started, [reopenedDependency, started], customStatuses)).toMatchObject({
+			isReady: false,
+			isBlocked: true,
+			blockingDependencies: ["BACK-1"],
+		});
 	});
 });
 
@@ -219,15 +228,15 @@ describe("withReadiness list projection", () => {
 		const rows = withReadiness(allTasks, corpusOf(allTasks));
 
 		// Every row answers, including the ones a --ready filter would drop: BACK-1 is finished,
-		// BACK-2 waits on unfinished BACK-3, and BACK-3 and BACK-4 can be worked on now.
+		// BACK-2 waits on started BACK-3, and only BACK-4 can be started now.
 		expect(rows.map((row) => [row.id, row.isReady])).toEqual([
 			["BACK-1", false],
 			["BACK-2", false],
-			["BACK-3", true],
+			["BACK-3", false],
 			["BACK-4", true],
 		]);
 
-		expect(readyIds(allTasks, allTasks)).toEqual(["BACK-3", "BACK-4"]);
+		expect(readyIds(allTasks, allTasks)).toEqual(["BACK-4"]);
 
 		// The other filters still narrow the list the projection is taken over.
 		const toDo = applyTaskFilters(allTasks, { status: "To Do" });

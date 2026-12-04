@@ -29,6 +29,8 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 			...(id === "Second" ? [{ id: "TASK-5", status: "review" }] : []),
 		].map((task) => ({
 			...task,
+			isReady: task.id === "TASK-2" || (task.id === "TASK-3" && id === "Second"),
+			isBlocked: id === "First" && (task.id === "TASK-1" || task.id === "TASK-3"),
 			title: id + " " + task.id,
 			assignee: [],
 			labels: [],
@@ -45,7 +47,6 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 				status,
 				records.filter((record) => record.status?.toLowerCase() === status.toLowerCase()).length,
 			]),
-			blockedTaskIds: id === "First" ? ["TASK-3"] : [],
 			branch: "main",
 			decisions: ["Proposed", "Accepted"].map((status, index) => ({
 				id: "decision-" + (index + 1),
@@ -72,7 +73,7 @@ it("shows working-copy counts and keeps tasks, proposed decisions and drafts in 
 		expect(card.textContent?.includes("Blocked")).toBe(name === "First");
 		const tasks = [...card.querySelectorAll("a[href*='/TASK-']")].map((link) => link.getAttribute("href"));
 		expect(tasks).toEqual(
-			(name === "First" ? [1, 3, 2] : [1, 5, 3, 2]).map(
+			(name === "First" ? [1, 2] : [1, 5, 3, 2]).map(
 				(number) => `/projects/${name}/board/TASK-${number}/${name.toLowerCase()}-task-${number}`,
 			),
 		);

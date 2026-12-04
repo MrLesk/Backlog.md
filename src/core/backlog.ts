@@ -1557,7 +1557,7 @@ export class Core {
 			: await this.getTask(taskId, options);
 	}
 
-	private async buildWorkingCopyTaskIndex(activeTasks?: Task[]): Promise<TaskIdentityIndex> {
+	async loadWorkingCopyTaskIndex(activeTasks?: Task[]): Promise<TaskIdentityIndex> {
 		let suppliedActiveTasks = activeTasks;
 		while (true) {
 			const filesystem = this.fs;
@@ -1586,11 +1586,11 @@ export class Core {
 	}
 
 	async loadWorkingCopyTasks(includeArchived = false): Promise<Task[]> {
-		return (await this.buildWorkingCopyTaskIndex()).getTasks(includeArchived);
+		return (await this.loadWorkingCopyTaskIndex()).getTasks(includeArchived);
 	}
 
 	private async loadWorkingCopyTask(taskId: string, forMutation: boolean, activeTasks?: Task[]): Promise<Task | null> {
-		const index = await this.buildWorkingCopyTaskIndex(activeTasks);
+		const index = await this.loadWorkingCopyTaskIndex(activeTasks);
 		const resolution = forMutation ? index.resolveForMutation(taskId) : index.resolveForRead(taskId);
 		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, resolution.candidates);
 		if (resolution.status === "archived") throw new TaskArchivedError(resolution.taskId);

@@ -936,27 +936,27 @@ describe("task detail routes", () => {
 		expect(visibleTaskTitles.slice(0, 2)).toEqual([siblingTask.title, sourceTask.title]);
 	});
 
-	it("updates dependent readiness if the socket disconnects while completing the blocker", async () => {
+	it.each(["In Progress", "Done"])("refreshes readiness when moving a blocker to %s with a disconnected socket", async (status) => {
 		const container = await renderApp("/board?lane=none");
 		const dataSocket = getAppDataWebSocket();
 		const [sourceTask, siblingTask] = tasks;
 		if (!sourceTask || !siblingTask) throw new Error("Expected blocker and dependent tasks");
-		const completed = { ...sourceTask, status: "Done" };
-		const finish = new FetchOperation("disconnected completion", [
+		const moved = { ...sourceTask, status };
+		const finish = new FetchOperation("disconnected status change", [
 			expectFetch("move", "/api/tasks/reorder", { manual: true }),
 			expectFetch("read readiness", "/api/search", { manual: true }),
 		]);
-		await dropTaskIntoStatus(container, sourceTask.id, "To Do", "Done", finish.startedSignals.get("move")?.promise);
+		await dropTaskIntoStatus(container, sourceTask.id, "To Do", status, finish.startedSignals.get("move")?.promise);
 		await act(async () => dataSocket.disconnect());
 		await act(async () => {
-			finish.respond("move", json({ success: true, task: completed, changedTasks: [completed] }));
+			finish.respond("move", json({ success: true, task: moved, changedTasks: [moved] }));
 			await finish.settle("move");
 			await finish.startedSignals.get("read readiness")?.promise;
 			const results = searchResults.map((result) => {
 				if (result.type !== "task") return result;
-				if (result.task.id === completed.id) return { ...result, task: { ...completed, isReady: false } };
+				if (result.task.id === moved.id) return { ...result, task: { ...moved, isReady: false } };
 				if (result.task.id === siblingTask.id) {
-					return { ...result, task: { ...siblingTask, dependencies: [sourceTask.id], isReady: true } };
+					return { ...result, task: { ...siblingTask, dependencies: [sourceTask.id], isReady: status === "Done" } };
 				}
 				return result;
 			});
@@ -968,7 +968,7 @@ describe("task detail routes", () => {
 		const ready = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Ready");
 		if (!ready) throw new Error("Ready control missing");
 		await click(ready);
-		expect(container.querySelector(`[aria-label="Open ${siblingTask.id}: ${siblingTask.title}"]`)).toBeTruthy();
+		expect(Boolean(container.querySelector(`[aria-label="Open ${siblingTask.id}: ${siblingTask.title}"]`))).toBe(status === "Done");
 		expect(container.querySelector(`[aria-label^="Open ${sourceTask.id}:"]`)).toBeNull();
 	});
 

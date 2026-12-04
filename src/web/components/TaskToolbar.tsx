@@ -97,7 +97,7 @@ export default function TaskToolbar({
 				<button
 					type="button"
 					aria-pressed={ready}
-					title="Show unfinished tasks whose dependencies are complete"
+					title="Show unstarted tasks whose dependencies are complete"
 					onClick={onToggleReady}
 					className={`${QUIET_BUTTON_CLASS} aria-pressed:bg-surface-2 aria-pressed:text-accent-text aria-pressed:ring-1 aria-pressed:ring-line`}
 				>

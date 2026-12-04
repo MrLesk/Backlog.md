@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../core/task-detail.ts";
+import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { searchJson } from "../formatters/json-output.ts";
 import { McpServer } from "../mcp/server.ts";
 import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
@@ -34,8 +35,8 @@ describe("readiness agreement across surfaces", () => {
 	const expectedReadiness: Record<string, boolean> = {
 		// Its only dependency was completed and moved into backlog/completed.
 		"TASK-2": true,
-		// Unfinished with no dependencies at all.
-		"TASK-3": true,
+		// Already started, with no dependencies at all.
+		"TASK-3": false,
 		// Waits on unfinished TASK-3.
 		"TASK-4": false,
 		// Names a dependency nothing claims.
@@ -182,6 +183,9 @@ describe("readiness agreement across surfaces", () => {
 		const pageVerdicts = Object.fromEntries(results.flatMap(({ task }) => (task ? [[task.id, task.isReady]] : [])));
 		expect(pageVerdicts).toMatchObject(expectedReadiness);
 
+		const overview = await readWorkspaceProjectData(core);
+		expect(Object.fromEntries(overview.tasks.map((task) => [task.id, task.isReady]))).toMatchObject(expectedReadiness);
+
 		const corpus = await tuiCorpus();
 		const interactiveVerdicts = Object.fromEntries(
 			withReadiness(corpus.tasks, corpus).map((row) => [row.id, row.isReady]),
@@ -227,7 +231,7 @@ describe("readiness agreement across surfaces", () => {
 		// A second file claiming TASK-7. Its copy is finished, so a read that picked a winner would
 		// call the dependent ready.
 		const contested = join(testDir, "backlog", "tasks", "task-7 - Contested-identity.md");
-		await writeFile(join(testDir, "backlog", "tasks", "task-07 - Contested-copy.md"), await readFile(contested));
+		await writeFile(join(testDir, "backlog", "tasks", "task-07 - Contested-identity.md"), await readFile(contested));
 
 		const unresolved = {
 			isReady: false,
@@ -235,6 +239,9 @@ describe("readiness agreement across surfaces", () => {
 			blockingDependencies: [],
 			missingDependencies: ["task-7"],
 		};
+
+		const overview = await readWorkspaceProjectData(core);
+		expect(overview.tasks.find((row) => row.id === "TASK-8")).toMatchObject({ isReady: false, isBlocked: true });
 
 		const viewResult = await runCli(["task", "view", "8", "--json"]);
 		expect(viewResult.exitCode).toBe(0);
