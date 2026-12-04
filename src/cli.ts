@@ -2899,7 +2899,6 @@ async function runTaskList(
 
 	const { runUnifiedView } = await import("./ui/unified-view.ts");
 	const interactiveLoaderFilters: TaskListFilter = {};
-	if (options.needsFeedback) interactiveLoaderFilters.needsFeedback = true;
 	if (options.assignee) {
 		interactiveLoaderFilters.assignee = options.assignee;
 	}

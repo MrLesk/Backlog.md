@@ -1,8 +1,9 @@
 /* Task viewer with search/filter header UI */
 
+import { dirname } from "node:path";
 import { stdout as output } from "node:process";
 import type { BoxInterface, LineInterface, ScreenInterface, ScrollableTextInterface } from "neo-neo-bblessed";
-import { box, line, scrollabletext } from "neo-neo-bblessed";
+import blessed, { box, line, scrollabletext } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import {
@@ -21,7 +22,7 @@ import {
 	formatDateForDisplay,
 	formatTaskPlainText,
 } from "../formatters/task-plain-text.ts";
-import type { LabelMatchMode, Milestone, Task } from "../types/index.ts";
+import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import {
@@ -52,6 +53,7 @@ import {
 import { openMultiSelectFilterPopup, openSingleSelectFilterPopup } from "./components/filter-popup.ts";
 import { type BoundaryNavigationKey, createGenericList, type GenericList } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
+import { editTaskQuestions } from "./components/task-questions.ts";
 import { formatFooterContent, getTaskListFooterContent } from "./footer-content.ts";
 import { formatHeading } from "./heading.ts";
 import { createLoadingScreen } from "./loading.ts";
@@ -256,6 +258,7 @@ export async function viewTaskEnhanced(
 		labelFilter?: string[];
 		labelMatch?: LabelMatchMode;
 		readyFilter?: boolean;
+		needsFeedbackFilter?: boolean;
 		/** Unfiltered corpus for dependency readiness; defaults to the tasks being displayed. */
 		readinessTasks?: Task[];
 		limit?: number;
@@ -273,6 +276,7 @@ export async function viewTaskEnhanced(
 		onTaskChange?: (task: Task) => void;
 		onTabPress?: () => Promise<void>;
 		onFilterChange?: (filters: {
+			needsFeedback: boolean;
 			searchQuery: string;
 			statusFilter: string[];
 			excludeStatus: string[];
@@ -378,6 +382,7 @@ export async function viewTaskEnhanced(
 
 	// State for filtering - normalize filters to match configured values
 	let searchQuery = options.searchQuery || "";
+	let needsFeedbackFilter = options.needsFeedbackFilter ?? false;
 
 	// Keep the requested statuses that match configured ones (case-insensitive), in config order
 	let statusFilter: string[] = [];
@@ -404,9 +409,8 @@ export async function viewTaskEnhanced(
 		labelFilter = options.labelFilter.filter((label) => availableSet.has(label.toLowerCase()));
 	}
 
-	// A list that opens narrowed starts on its first row, because `task` may not be among its
-	// rows. Every filter that narrows the list has to be listed here, or the first render keeps
-	// showing `task` although the filter left it out.
+	// Filters must run on the first render even when returning to a chosen task from the board.
+	// applyFilters keeps that task if visible, otherwise it selects the first matching row.
 	const filtersActive = Boolean(
 		searchQuery ||
 			statusFilter.length > 0 ||
@@ -417,9 +421,10 @@ export async function viewTaskEnhanced(
 			labelFilter.length > 0 ||
 			milestoneFilter ||
 			options.readyFilter ||
+			needsFeedbackFilter ||
 			taskLimit !== undefined,
 	);
-	let startOnFirstRow = filtersActive || Boolean(options.startOnFirstRow);
+	let startOnFirstRow = options.startOnFirstRow ?? filtersActive;
 
 	const enrichTask = (candidate: Task | null): Task | null => {
 		if (!candidate) return null;
@@ -788,6 +793,7 @@ export async function viewTaskEnhanced(
 	function notifyFilterChange() {
 		if (options.onFilterChange) {
 			options.onFilterChange({
+				needsFeedback: needsFeedbackFilter,
 				searchQuery,
 				statusFilter,
 				excludeStatus: excludeStatusFilter,
@@ -809,6 +815,7 @@ export async function viewTaskEnhanced(
 			allTasks,
 			{
 				query: searchQuery,
+				needsFeedback: needsFeedbackFilter,
 				status: statusFilter.length > 0 ? [...statusFilter] : undefined,
 				excludeStatus: excludeStatusFilter,
 				type: taskTypeFilter,
@@ -840,12 +847,15 @@ export async function viewTaskEnhanced(
 
 		// Update the task list label
 		if (taskListPane.setLabel) {
-			taskListPane.setLabel(`\u00A0Tasks (${filteredTasks.length})\u00A0`);
+			taskListPane.setLabel(
+				`\u00A0${needsFeedbackFilter ? "Needs feedback" : "Tasks"} (${filteredTasks.length})\u00A0`,
+			);
 		}
 
 		if (filteredTasks.length === 0) {
+			selectionRequestId++;
 			replaceTaskList();
-			const activeFilters: string[] = [];
+			const activeFilters: string[] = needsFeedbackFilter ? ["Needs feedback"] : [];
 			const trimmedQuery = searchQuery.trim();
 			if (trimmedQuery) {
 				activeFilters.push(`Search: {cyan-fg}${trimmedQuery}{/}`);
@@ -948,14 +958,15 @@ export async function viewTaskEnhanced(
 		if (currentSelectedTask && selectedTask.id === currentSelectedTask.id) {
 			return;
 		}
-		const enriched = enrichTask(selectedTask);
-		currentSelectedTask = enriched ?? selectedTask;
+		const selected = enrichTask(selectedTask) ?? selectedTask;
+		currentSelectedTask = selected;
 		options.onTaskChange?.(currentSelectedTask);
 		const requestId = ++selectionRequestId;
 		refreshDetailPane();
 		screen.render();
 		const refreshed = await core.getTaskWithSubtasks(selectedTask.id, allTasks);
-		if (requestId !== selectionRequestId) {
+		// A filter or watcher may have replaced this row while its detail was loading.
+		if (requestId !== selectionRequestId || currentSelectedTask !== selected) {
 			return;
 		}
 		if (refreshed) {
@@ -1268,7 +1279,7 @@ export async function viewTaskEnhanced(
 			}
 		} else if (currentFocus === "detail") {
 			content =
-				" {cyan-fg}[Tab]{/} View | {cyan-fg}[←]{/} List | {cyan-fg}[↑↓]{/} Scroll | {cyan-fg}[E]{/} Edit | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit";
+				" {cyan-fg}[Tab]{/} View | {cyan-fg}[←]{/} List | {cyan-fg}[↑↓]{/} Scroll | {cyan-fg}[E]{/} Edit | {cyan-fg}[W]{/} Questions | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit";
 		} else {
 			// Task list help
 			content = getTaskListFooterContent({ hasProjects: configuredProjects.length > 0 });
@@ -1450,6 +1461,50 @@ export async function viewTaskEnhanced(
 		void openCurrentTaskInEditor();
 	});
 
+	screen.key(["u", "U"], () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		needsFeedbackFilter = !needsFeedbackFilter;
+		applyFilters();
+		notifyFilterChange();
+	});
+
+	screen.key(["w", "W"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
+		const task = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
+		if (!task) return;
+		if (isReadOnlyTask(task)) {
+			showTransientHelp(formatReadOnlyNotice(task));
+			return;
+		}
+		const returnPane = currentFocus;
+		try {
+			const updated = await runWithModalGuard(async () => {
+				// A draft may have the same ID as an active task. Never mutate the other record.
+				if (task.filePath && dirname(task.filePath) === (await core.filesystem.getDraftsDir())) {
+					throw new Error("Questions are available on tasks after draft promotion.");
+				}
+				return editTaskQuestions(screen, core, task);
+			});
+			if (updated) {
+				const index = allTasks.findIndex((entry) => entry.id === task.id);
+				if (index >= 0) allTasks[index] = updated;
+				if (currentSelectedTask.id === task.id) {
+					currentSelectedTask = enrichTask(updated) ?? updated;
+					options.onTaskChange?.(currentSelectedTask);
+				}
+				taskSearchIndex = createTaskSearchIndex(allTasks);
+				applyFilters();
+			}
+		} catch (error) {
+			showTransientHelp(
+				` {red-fg}${blessed.helpers.escape(error instanceof Error ? error.message : String(error))}{/}`,
+			);
+		} finally {
+			if (returnPane === "list") focusTaskList();
+			else focusDetailPane();
+		}
+	});
+
 	screen.key(["y", "Y"], async () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
 		const task = getCurrentShortcutTask();
@@ -1537,7 +1592,7 @@ export async function viewTaskEnhanced(
 	// A list opened on a chosen task keeps showing that task's details even when the list has no
 	// rows (a draft opened in a project without tasks, for example). Otherwise it starts on its
 	// first row.
-	if (startOnFirstRow) {
+	if (startOnFirstRow || filtersActive) {
 		applyFilters();
 	} else {
 		taskList = createTaskList();
@@ -1790,6 +1845,27 @@ export function generateDetailContent(
 		bodyContent.push(formatHeading("Implementation Notes", 2));
 		bodyContent.push(transformCodePaths(implementationNotes));
 		bodyContent.push("");
+	}
+
+	if (task.questions?.length) {
+		bodyContent.push(formatHeading("Questions & answers", 2));
+		for (const question of task.questions) {
+			const state = question.answer ? "Answered" : "Open";
+			const askedBy = question.author ? ` · ${blessed.helpers.escape(question.author)}` : "";
+			bodyContent.push(
+				`{bold}Q${question.index} · ${state}{/bold}${askedBy} · ${formatDateForDisplay(question.createdDate, { dateFormat })}`,
+			);
+			bodyContent.push(blessed.helpers.escape(question.body));
+			if (question.answer) {
+				const answer = question.answer;
+				const answeredBy = answer.author ? ` · ${blessed.helpers.escape(answer.author)}` : "";
+				bodyContent.push(
+					`{cyan-fg}Answer{/}${answeredBy} · ${formatDateForDisplay(answer.createdDate, { dateFormat })}`,
+				);
+				bodyContent.push(blessed.helpers.escape(answer.body));
+			}
+			bodyContent.push("");
+		}
 	}
 
 	const comments = (task.comments ?? []).filter((comment) => comment.body.trim().length > 0);

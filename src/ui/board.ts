@@ -50,6 +50,7 @@ export type ColumnData = {
 
 type BoardSharedFilters = {
 	searchQuery: string;
+	needsFeedback?: boolean;
 	excludeStatus?: string[];
 	typeFilter?: string[];
 	projectFilter?: string[];
@@ -62,6 +63,7 @@ type BoardSharedFilters = {
 export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolean {
 	return Boolean(
 		filters.searchQuery.trim() ||
+			filters.needsFeedback ||
 			(filters.typeFilter?.length ?? 0) > 0 ||
 			(filters.projectFilter?.length ?? 0) > 0 ||
 			filters.priorityFilter ||
@@ -293,6 +295,7 @@ export async function renderBoardTui(
 		subscribeUpdates?: (update: (nextTasks: Task[], nextStatuses: string[]) => void) => void;
 		filters?: {
 			searchQuery: string;
+			needsFeedback?: boolean;
 			excludeStatus?: string[];
 			typeFilter?: string[];
 			projectFilter?: string[];
@@ -311,6 +314,7 @@ export async function renderBoardTui(
 		projects?: string[];
 		onFilterChange?: (filters: {
 			searchQuery: string;
+			needsFeedback?: boolean;
 			excludeStatus?: string[];
 			typeFilter: string[];
 			projectFilter: string[];
@@ -412,6 +416,7 @@ export async function renderBoardTui(
 		const configuredProjects = getProjectValues(options?.projects);
 		const sharedFilters = {
 			searchQuery: options?.filters?.searchQuery ?? "",
+			needsFeedback: options?.filters?.needsFeedback ?? false,
 			excludeStatus: [...(options?.filters?.excludeStatus ?? [])],
 			typeFilter: resolveTaskTypeValues(options?.filters?.typeFilter ?? [], configuredTaskTypes).values,
 			projectFilter: resolveProjectValues(options?.filters?.projectFilter ?? [], configuredProjects).values,
@@ -452,6 +457,7 @@ export async function renderBoardTui(
 		const hasActiveSharedFilters = () =>
 			Boolean(
 				sharedFilters.searchQuery.trim() ||
+					sharedFilters.needsFeedback ||
 					sharedFilters.excludeStatus.length > 0 ||
 					sharedFilters.typeFilter.length > 0 ||
 					sharedFilters.projectFilter.length > 0 ||
@@ -464,6 +470,7 @@ export async function renderBoardTui(
 		const emitFilterChange = () => {
 			options?.onFilterChange?.({
 				searchQuery: sharedFilters.searchQuery,
+				needsFeedback: sharedFilters.needsFeedback,
 				excludeStatus: [...sharedFilters.excludeStatus],
 				typeFilter: [...sharedFilters.typeFilter],
 				projectFilter: [...sharedFilters.projectFilter],
@@ -484,6 +491,7 @@ export async function renderBoardTui(
 					currentTasks,
 					{
 						query: sharedFilters.searchQuery,
+						needsFeedback: sharedFilters.needsFeedback,
 						excludeStatus: sharedFilters.excludeStatus,
 						type: sharedFilters.typeFilter,
 						project: sharedFilters.projectFilter,
@@ -1084,7 +1092,8 @@ export async function renderBoardTui(
 				);
 			} else {
 				const base = getBoardFooterContent({ hasProjects: configuredProjects.length > 0 });
-				setFooterContent(hasActiveSharedFilters() ? `${base} | {yellow-fg}Filtered{/}` : base);
+				const label = sharedFilters.needsFeedback ? "Needs feedback" : "Filtered";
+				setFooterContent(hasActiveSharedFilters() ? ` {yellow-fg}${label}{/} |${base}` : base);
 			}
 			syncBoardAreaLayout();
 		};
@@ -1283,6 +1292,13 @@ export async function renderBoardTui(
 			const outcome = getCreatedTaskBoardOutcome(task, visible);
 			showTransientFooter(` {${outcome.tone}-fg}${outcome.message}{/}`, 6000, false);
 			renderView(outcome.focusTaskId);
+		});
+
+		screen.key(["u", "U"], () => {
+			if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
+			sharedFilters.needsFeedback = !sharedFilters.needsFeedback;
+			emitFilterChange();
+			renderView();
 		});
 
 		screen.key(["p", "P"], () => {

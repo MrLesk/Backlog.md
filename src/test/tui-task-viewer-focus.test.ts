@@ -1,7 +1,7 @@
-import { describe, expect, it } from "bun:test";
-import type { ScreenInterface } from "neo-neo-bblessed";
+import { describe, expect, it, mock } from "bun:test";
+import type { ScreenInterface, TextareaInterface } from "neo-neo-bblessed";
 import type { Core } from "../core/backlog.ts";
-import type { Task } from "../types/index.ts";
+import type { Task, TaskUpdateInput } from "../types/index.ts";
 import { viewTaskEnhanced } from "../ui/task-viewer-with-search.ts";
 import { createScreen } from "../ui/tui.ts";
 import { withTimeout } from "./test-utils.ts";
@@ -49,7 +49,15 @@ const TASKS = [FIRST_TASK, task("TASK-2"), task("TASK-3"), task("TASK-4")];
 const STATUSES = ["To Do", "In Progress", "Done"];
 
 async function withTaskViewer(
-	options: { startWithDetailFocus?: boolean },
+	options: {
+		startWithDetailFocus?: boolean;
+		startOnFirstRow?: boolean;
+		needsFeedbackFilter?: boolean;
+		tasks?: Task[];
+		selectedTask?: Task;
+		loadDetail?: (id: string) => Promise<Task | null>;
+		update?: (id: string, change: TaskUpdateInput) => Promise<Task>;
+	},
 	run: (context: {
 		screen: ScreenInterface;
 		/** The task the viewer currently has selected. */
@@ -61,7 +69,8 @@ async function withTaskViewer(
 	const descriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 	Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
 	const screen = createScreen({ smartCSR: false });
-	let selectedId = FIRST_TASK.id;
+	const initialTask = options.selectedTask ?? FIRST_TASK;
+	let selectedId = initialTask.id;
 	let subscriber: ((tasks: Task[], statuses: string[], labels: string[]) => void) | undefined;
 	let viewer: Promise<void> | undefined;
 	try {
@@ -73,15 +82,18 @@ async function withTaskViewer(
 				listArchivedTasks: async () => [],
 				loadConfig: async () => null,
 			},
-			getTaskWithSubtasks: async () => null,
+			getTaskWithSubtasks: options.loadDetail ?? (async () => null),
+			updateTaskFromInput: options.update,
 			editTaskInTui: async (_taskId: string, _screen: unknown, selectedTask?: Task) => ({
 				changed: false,
 				task: selectedTask,
 			}),
 		} as unknown as Core;
 
-		viewer = viewTaskEnhanced(FIRST_TASK, {
-			tasks: TASKS,
+		viewer = viewTaskEnhanced(initialTask, {
+			tasks: [...(options.tasks ?? TASKS)],
+			startOnFirstRow: options.startOnFirstRow,
+			needsFeedbackFilter: options.needsFeedbackFilter,
 			core,
 			screen,
 			startWithDetailFocus: options.startWithDetailFocus,
@@ -168,4 +180,79 @@ describe("task viewer keeps keyboard focus when it rebuilds its panes", () => {
 			expect(selectedId()).toBe("TASK-2");
 		});
 	});
+});
+
+it("asks and answers on the selected row, clears Needs feedback after the last answer, and keeps list navigation", async () => {
+	const openTask: Task = {
+		...task("TASK-2"),
+		questions: [{ index: 1, body: "Which date?", createdDate: CREATED_DATE }],
+	};
+	const answered = {
+		...openTask,
+		questions: [
+			{
+				index: 1,
+				body: "Which date?",
+				createdDate: CREATED_DATE,
+				answer: { body: "Today", createdDate: CREATED_DATE },
+			},
+		],
+	};
+	const update = mock(async (_id: string, change: TaskUpdateInput) => (change.askQuestion ? openTask : answered));
+	await withTaskViewer({ update }, async ({ screen, selectedId }) => {
+		await pressKeys(screen, "j", "w", "enter");
+		(screen.focused as TextareaInterface).setValue("Which date?");
+		await pressKeys(screen, "C-s", "u");
+		expect(update.mock.calls[0]?.slice(0, 2)).toEqual(["TASK-2", { askQuestion: { body: "Which date?" } }]);
+		expect(selectedId()).toBe("TASK-2");
+
+		await pressKeys(screen, "w", "down", "enter");
+		(screen.focused as TextareaInterface).setValue("Today");
+		await pressKeys(screen, "C-s");
+		expect(update.mock.calls[1]?.slice(0, 2)).toEqual(["TASK-2", { answerQuestion: { index: 1, body: "Today" } }]);
+		expect(screen.title).not.toContain("TASK-2");
+		// Widen the filter and cancel the next question without writing.
+		await pressKeys(screen, "u", "w", "escape");
+		expect(update).toHaveBeenCalledTimes(2);
+		expect(screen.title).toContain("TASK-2");
+	});
+});
+
+it("discards a late detail read when Needs feedback selects a different task", async () => {
+	const openTask = { ...FIRST_TASK, questions: [{ index: 1, body: "Which date?", createdDate: CREATED_DATE }] };
+	const hiddenTask = task("TASK-2");
+	const delayed = Promise.withResolvers<Task>();
+	const loadDetail = mock(async (id: string) => (id === hiddenTask.id ? delayed.promise : null));
+	const update = mock(async (_id: string, _change: TaskUpdateInput) => openTask);
+	await withTaskViewer({ loadDetail, update }, async ({ screen, selectedId, publishTasks }) => {
+		await publishTasks([openTask, hiddenTask]);
+		await pressKeys(screen, "j");
+		await publishTasks([openTask]);
+		await pressKeys(screen, "u");
+		expect(loadDetail.mock.calls[0]?.[0]).toBe(hiddenTask.id);
+		expect(selectedId()).toBe(openTask.id);
+		delayed.resolve(hiddenTask);
+		await settle();
+		expect(screen.title).toContain(openTask.id);
+		expect(selectedId()).toBe(openTask.id);
+		await pressKeys(screen, "right", "w", "enter");
+		(screen.focused as TextareaInterface).setValue("Another question");
+		await pressKeys(screen, "C-s");
+		expect(update.mock.calls[0]?.slice(0, 2)).toEqual([openTask.id, { askQuestion: { body: "Another question" } }]);
+	});
+});
+
+it("retains the board's selected task when returning to the filtered list", async () => {
+	const questions = [{ index: 1, body: "Which date?", createdDate: CREATED_DATE }];
+	const first = { ...FIRST_TASK, questions };
+	const second = { ...task("TASK-2"), questions };
+	await withTaskViewer(
+		{ tasks: [first, second], selectedTask: second, startOnFirstRow: false, needsFeedbackFilter: true },
+		async ({ screen, selectedId }) => {
+			expect(selectedId()).toBe(second.id);
+			expect(screen.title).toContain(second.id);
+			await pressKeys(screen, "up");
+			expect(selectedId()).toBe(first.id);
+		},
+	);
 });
