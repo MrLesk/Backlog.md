@@ -1,6 +1,7 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
-import type { WorkspaceProject } from "../file-system/workspace.ts";
+import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
+import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
 import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
@@ -97,4 +98,17 @@ export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	} catch (error) {
 		return { id, name, path, error: error instanceof Error ? error.message : String(error) };
 	}
+}
+
+/** A workspace key selects exactly the checkout named in the manifest, never an ancestor or a display name. */
+export async function selectWorkspaceProject(workspaceFile: string, projectId: string): Promise<WorkspaceProject> {
+	const projects = await readWorkspaceProjects(workspaceFile);
+	const project = projects.find((entry) => entry.id === projectId);
+	if (!project)
+		throw new Error(`Unknown workspace project "${projectId}". Run backlog workspace list to see the project keys.`);
+	if (project.error) throw new Error(`Workspace project "${projectId}": ${project.error}`);
+	if (!resolveBacklogDirectory(project.path).configPath) {
+		throw new Error(`Workspace project "${projectId}" has no Backlog project configuration at ${project.path}.`);
+	}
+	return project;
 }

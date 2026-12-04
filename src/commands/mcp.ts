@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 /**
  * MCP Command Group - Model Context Protocol CLI commands.
  *
@@ -8,7 +9,7 @@
 import type { Command } from "commander";
 import { isConfigValueError } from "../file-system/operations.ts";
 import { createMcpServer } from "../mcp/server.ts";
-import { findBacklogRoot } from "../utils/find-backlog-root.ts";
+import { findBacklogContext } from "../utils/find-backlog-root.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 
 type StartOptions = {
@@ -35,14 +36,21 @@ function registerStartCommand(mcpCmd: Command): void {
 		.description("Start the MCP server using stdio transport")
 		.option("-d, --debug", "Enable debug logging", false)
 		.option("--cwd <path>", "Directory to resolve Backlog root from (overrides BACKLOG_CWD)")
-		.action(async (options: StartOptions) => {
+		.action(async (options: StartOptions, command: Command) => {
 			try {
 				const runtimeCwd = await resolveRuntimeCwd({ cwd: options.cwd });
-				const projectRoot = (await findBacklogRoot(runtimeCwd.cwd)) ?? runtimeCwd.cwd;
+				const { workspaceFile: explicitFile, workspaceProject } = command.optsWithGlobals();
+				const context = await findBacklogContext(runtimeCwd.cwd, workspaceProject ? undefined : explicitFile);
+				const workspaceFile = context?.kind === "workspace" ? context.file : undefined;
+				const root = context?.kind === "project" ? context.root : runtimeCwd.cwd;
 				// An explicit --cwd/BACKLOG_CWD pins the root; an inferred process.cwd()
 				// lets the server follow the client's workspace roots instead.
 				const pinned = runtimeCwd.source !== "process";
-				const server = await createMcpServer(projectRoot, { debug: options.debug, pinned });
+				const server = await createMcpServer(workspaceFile ? dirname(workspaceFile) : root, {
+					debug: options.debug,
+					pinned,
+					workspaceFile,
+				});
 
 				await server.connect();
 				await server.start();

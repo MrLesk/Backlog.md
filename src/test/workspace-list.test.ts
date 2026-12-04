@@ -4,14 +4,29 @@ import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { rememberWorkspaceFile } from "../file-system/workspace-location.ts";
 import { getTestCliPath } from "./test-cli.ts";
-import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
+import {
+	createTestDirOutsideRepository,
+	HAS_PSEUDO_TERMINAL,
+	initializeFilesystemTestProject,
+	runCliInPseudoTerminal,
+	safeCleanup,
+} from "./test-utils.ts";
 
 const cliPath = getTestCliPath();
 let root: string;
 
 async function list(cwd: string, ...args: string[]) {
 	return await $`bun ${cliPath} workspace list ${args}`
+		.cwd(cwd)
+		.env({ ...process.env, BACKLOG_CWD: cwd })
+		.quiet()
+		.nothrow();
+}
+
+async function cli(cwd: string, ...args: string[]) {
+	return await $`bun ${cliPath} ${args}`
 		.cwd(cwd)
 		.env({ ...process.env, BACKLOG_CWD: cwd })
 		.quiet()
@@ -198,5 +213,87 @@ describe("workspace list", () => {
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stderr.toString()).toMatch(/duplicate|unique/i);
 		expect(result.stdout.toString()).toBe("");
+	});
+});
+
+describe("workspace entry", () => {
+	it.skipIf(!HAS_PSEUDO_TERMINAL)(
+		"installs neutral startup instructions for a nonstandard workspace file",
+		async () => {
+			const workspace = join(root, "team");
+			await mkdir(workspace);
+			const member = await createProject("team/api", ["Open"]);
+			await writeFile(join(workspace, "team.yml"), "projects:\n  api: {path: api}\n");
+
+			const setup = await runCliInPseudoTerminal(
+				cliPath,
+				["--workspace-file", "team.yml", "agents", "--update-instructions"],
+				workspace,
+				{ question: "CLAUDE.md", keys: " " },
+				{ question: "CLAUDE.md", keys: "\r" },
+			);
+			expect(setup.exitCode).toBe(0);
+			expect(await Bun.file(join(workspace, "CLAUDE.md")).text()).toContain("backlog instructions overview");
+			expect((await cli(workspace, "instructions", "overview")).stdout.toString()).toContain("--workspace-project");
+			expect((await list(workspace, "--json")).json().projects[0].id).toBe("api");
+			expect((await cli(member.filesystem.rootDir, "instructions", "overview")).stdout.toString()).not.toContain(
+				"workspace",
+			);
+		},
+	);
+
+	it("preserves the configured default when setup selects another manifest", async () => {
+		const standard = join(root, "backlog-workspace.yml");
+		const other = join(root, "team.yml");
+		await writeFile(standard, "projects:\n  original: {path: ./a}\n");
+		await writeFile(other, "projects:\n  other: {path: ./b}\n");
+		await expect(rememberWorkspaceFile(other)).rejects.toThrow("already opens");
+		expect((await list(root, "--json")).json().projects[0].id).toBe("original");
+		// A conflicting locator introduced later must allow an explicit selection.
+		await writeFile(join(root, ".backlog-workspace"), "team.yml\n");
+		expect((await list(root, "--json")).exitCode).toBe(1);
+		expect((await cli(root, "--workspace-file", other, "workspace", "list", "--json")).json().projects[0].id).toBe(
+			"other",
+		);
+		expect((await cli(root, "--workspace-file", other, "instructions", "overview")).stdout.toString()).toContain(
+			"--workspace-project",
+		);
+	});
+
+	it("requires an explicit member for project commands and keeps a nested checkout project-only", async () => {
+		const workspace = join(root, "team");
+		await mkdir(workspace);
+		const api = await createProject("team/api", ["To Do", "Done"]);
+		const web = await createProject("web", ["To Do", "Done"]);
+		const task = (await api.createTaskFromInput({ title: "API only" })).task;
+		expect((await web.createTaskFromInput({ title: "Web only" })).task.id).toBe(task.id);
+		const file = join(workspace, "backlog-workspace.yml");
+		await writeFile(file, "projects:\n  api: {path: api}\n  web: {path: ../web}\n");
+
+		const ambiguous = await cli(workspace, "task", "edit", task.id, "-t", "Wrong");
+		expect(ambiguous.exitCode).toBe(1);
+		expect(ambiguous.stderr.toString()).toContain("--workspace-project");
+		expect(ambiguous.stderr.toString()).not.toContain("backlog init");
+		expect(
+			(await cli(workspace, "--workspace-project", "web", "task", "edit", task.id, "-t", "Chosen checkout")).exitCode,
+		).toBe(0);
+		expect((await api.filesystem.loadTask(task.id))?.title).toBe("API only");
+		expect((await web.filesystem.loadTask(task.id))?.title).toBe("Chosen checkout");
+
+		const bad = await cli(workspace, "--workspace-project", "typo", "task", "view", task.id);
+		expect(bad.exitCode).toBe(1);
+		expect(bad.stderr.toString()).toContain("Unknown workspace project");
+		expect((await cli(workspace, "instructions", "overview")).stdout.toString()).toContain("--workspace-project");
+		const nested = join(api.filesystem.rootDir, "src");
+		await mkdir(nested);
+		expect((await cli(nested, "instructions", "overview")).stdout.toString()).not.toContain("workspace");
+		expect((await cli(nested, "task", "view", task.id, "--plain")).stdout.toString()).toContain("API only");
+
+		expect((await cli(workspace, "--plain")).stdout.toString()).toContain("backlog workspace list");
+		expect(
+			(
+				await cli(root, "--workspace-file", file, "--workspace-project", "api", "task", "view", task.id, "--plain")
+			).stdout.toString(),
+		).toContain("API only");
 	});
 });

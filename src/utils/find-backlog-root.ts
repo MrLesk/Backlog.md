@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
+import { workspaceFileAt } from "../file-system/workspace-location.ts";
 import { resolveBacklogDirectory } from "./backlog-directory.ts";
 
 /**
@@ -15,55 +16,42 @@ async function fileExists(path: string): Promise<boolean> {
 	}
 }
 
-/**
- * Finds the Backlog.md project root by walking up the directory tree.
- *
- * Search order:
- * 1. Walk up from startDir looking for a supported backlog directory or `backlog.json` file
- * 2. If not found, fall back to git repository root (via `git rev-parse --show-toplevel`)
- * 3. Return null if no Backlog.md project found
- *
- * @param startDir - The directory to start searching from (typically process.cwd())
- * @returns The project root path, or null if no Backlog.md project found
- */
-export async function findBacklogRoot(startDir: string): Promise<string | null> {
+export type BacklogContext = { kind: "project"; root: string } | { kind: "workspace"; file: string };
+
+/** A project owns its descendants, even when a workspace in a parent folder lists it. */
+export async function backlogContextAt(directory: string): Promise<BacklogContext | null> {
+	if (resolveBacklogDirectory(directory).configPath || (await fileExists(join(directory, "backlog.json")))) {
+		return { kind: "project", root: directory };
+	}
+	const file = workspaceFileAt(directory);
+	return file ? { kind: "workspace", file } : null;
+}
+
+export async function findBacklogContext(startDir: string, workspaceFile?: string): Promise<BacklogContext | null> {
+	if (workspaceFile !== undefined) return { kind: "workspace", file: resolve(startDir, workspaceFile) };
 	let current = startDir;
-
-	// Walk up the directory tree looking for a backlog config or backlog.json
-	while (current !== dirname(current)) {
-		const backlogResolution = resolveBacklogDirectory(current);
-		if (backlogResolution.configPath) {
-			return current;
-		}
-
-		// Check for backlog.json file
-		const backlogJson = join(current, "backlog.json");
-		if (await fileExists(backlogJson)) {
-			return current;
-		}
-
-		current = dirname(current);
+	while (true) {
+		const context = await backlogContextAt(current);
+		if (context) return context;
+		const parent = dirname(current);
+		if (current === parent) break;
+		current = parent;
 	}
 
-	// Fallback: try git repository root
+	// Git may point at a work tree outside the directory ancestry (for example with GIT_WORK_TREE).
 	try {
 		const result = await $`git rev-parse --show-toplevel`.cwd(startDir).quiet();
-		const gitRoot = result.stdout.toString().trim();
-
-		if (gitRoot) {
-			// Verify the git root has a backlog setup
-			const backlogJson = join(gitRoot, "backlog.json");
-
-			const backlogResolution = resolveBacklogDirectory(gitRoot);
-			if (backlogResolution.configPath || (await fileExists(backlogJson))) {
-				return gitRoot;
-			}
-		}
+		const root = result.stdout.toString().trim();
+		if (root) return await backlogContextAt(root);
 	} catch {
-		// Not in a git repository or git not available
+		// A Backlog directory does not require Git.
 	}
-
 	return null;
+}
+
+export async function findBacklogRoot(startDir: string): Promise<string | null> {
+	const context = await findBacklogContext(startDir);
+	return context?.kind === "project" ? context.root : null;
 }
 
 // Cache for the project root within a single CLI execution

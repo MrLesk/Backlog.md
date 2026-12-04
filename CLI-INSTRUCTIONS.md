@@ -26,6 +26,12 @@ You can rerun the wizard anytime with `backlog config`. All existing CLI flags (
 
 Humans and agents can run `backlog instructions` for workflow guides and `backlog instructions overview` for the overview.
 
+## Work with several projects
+
+Keep a `backlog-workspace.yml` file in the folder you open as your workspace. Its `projects` mapping gives each checkout a key and a path relative to the file, or an absolute path. Run `backlog workspace list --plain` to see the keys. For example, `backlog --workspace-project api task view TASK-1 --plain` reads the task from the checkout named `api`. The same selector works with `board` and other project commands. To use a differently named manifest, add `--workspace-file <path>` before the command.
+
+Run `backlog agents --update-instructions` in the workspace folder to install the startup instruction for your tools. The same instruction runs `backlog instructions overview` in the current folder. A person or agent starting inside a project uses the usual project commands and sees only its own records. When both configurations are in one folder, use an explicit manifest to open the workspace.
+
 ## Documentation
 
 Use the document ID for a managed record or the exact path under the configured docs folder for an ordinary Markdown file, including files in hidden folders and nested README files. Prefix the path with `./` to select that file even when a managed document has the same ID. Change its title or body with `doc update`, or press `e` in the interactive document reader. The first edit to a file without front matter saves its displayed title in a new header. Other metadata and the filename stay intact. Lifecycle commands such as archive require a managed ID.

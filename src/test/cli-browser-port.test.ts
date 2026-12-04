@@ -208,8 +208,10 @@ describe("browser command port selection", () => {
 		expect(missing.exitCode).toBe(1);
 		expect(missing.stderr.toString()).toContain("absent.yml");
 
-		await writeFile(join(TEST_DIR, "backlog-workspace.yml"), "projects: wrong\n");
-		const invalid = await $`bun ${CLI_PATH} browser --port 0`.cwd(TEST_DIR).nothrow().quiet();
+		const workspace = join(TEST_DIR, "workspace");
+		await mkdir(workspace);
+		await writeFile(join(workspace, "backlog-workspace.yml"), "projects: wrong\n");
+		const invalid = await $`bun ${CLI_PATH} browser --port 0`.cwd(workspace).nothrow().quiet();
 		expect(invalid.exitCode).toBe(1);
 		expect(invalid.stderr.toString()).toContain("Invalid workspace file");
 	});
