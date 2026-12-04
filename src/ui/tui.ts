@@ -7,7 +7,7 @@
 
 import { stdin as input, stdout as output } from "node:process";
 import type { ProgramInterface, ScreenInterface, ScreenOptions } from "neo-neo-bblessed";
-import { screen as blessedScreen, program as createProgram, scrollabletext } from "neo-neo-bblessed";
+import { screen as blessedScreen, box, program as createProgram, scrollabletext } from "neo-neo-bblessed";
 
 type ErrorConstructor = new () => unknown;
 
@@ -230,22 +230,27 @@ export async function promptText(message: string, defaultValue = ""): Promise<st
 }
 
 // Display long content in a scrollable viewer.
-export async function scrollableViewer(content: string): Promise<void> {
+export async function scrollableViewer(content: string, editable = false): Promise<"close" | "edit"> {
 	if (output.isTTY === false) {
 		console.log(content);
-		return;
+		return "close";
 	}
 
-	return new Promise<void>((resolve) => {
+	return new Promise((resolve) => {
 		const screen = createScreen({
 			style: {},
 		});
 
 		// bblessed needs keyboard input enabled before the widget registers its mouse handlers.
-		screen.key(["escape", "q", "C-c"], () => {
+		const finish = (action: "edit" | "close") => {
 			screen.destroy();
-			resolve();
-		});
+			resolve(action);
+		};
+		screen.key(["escape", "q", "C-c"], () => finish("close"));
+		if (editable) {
+			screen.key(["e"], () => finish("edit"));
+			box({ parent: screen, left: 1, bottom: 0, height: 1, content: "e Edit   q Close" });
+		}
 
 		const viewer = scrollabletext({
 			parent: screen,
@@ -254,7 +259,7 @@ export async function scrollableViewer(content: string): Promise<void> {
 			vi: true,
 			mouse: true,
 			width: "100%",
-			height: "100%",
+			height: editable ? "100%-1" : "100%",
 			padding: { left: 1, right: 1 },
 			wrap: true,
 			scrollbar: { ch: " ", inverse: true },

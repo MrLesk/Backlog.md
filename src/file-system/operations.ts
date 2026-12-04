@@ -1783,9 +1783,9 @@ export class FileSystem {
 		changes: { title?: string; content?: string },
 	): Promise<Document> {
 		const original = await this.readDocumentSource(document);
-		if (parseDocument(original, document.path).kind !== "file")
-			throw new Error("This file now belongs to a managed document.");
-		const updated = updateMarkdownFile(original, changes);
+		const current = parseDocument(original, document.path);
+		if (current.kind !== "file") throw new Error("This file now belongs to a managed document.");
+		const updated = updateMarkdownFile(original, current.title, changes);
 		const filePath = this.contentRecordFilePath("document", document);
 		if (updated !== original) await this.writeRecordFile(filePath, updated, filePath);
 		return parseDocument(updated, document.path);
@@ -1881,8 +1881,8 @@ export class FileSystem {
 
 	/**
 	 * Finds the Markdown files under one of the two document folders, as paths relative to
-	 * `directory` with forward slashes. Hidden files and folders (a name that starts with a dot) are
-	 * not documents. A folder that cannot be read is collected in `unreadable`, as its relative path.
+	 * `directory` with forward slashes. The same extension rule applies inside hidden folders.
+	 * A folder that cannot be read is collected in `unreadable`, as its relative path.
 	 *
 	 * The rule for folder links: a folder inside `directory` is read under its own path and never
 	 * through a link, and a folder outside it is read once.
@@ -1942,7 +1942,6 @@ export class FileSystem {
 			}
 			// Sorted, so that of two equally short paths to one folder the same one is taken every time.
 			for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-				if (entry.name.startsWith(".")) continue;
 				const relativePath = relativeFolder ? `${relativeFolder}/${entry.name}` : entry.name;
 				const path = join(folder, entry.name);
 				const linkTarget = entry.isSymbolicLink() ? await realpath(path).catch(() => null) : null;
@@ -1951,7 +1950,7 @@ export class FileSystem {
 				// nor a folder.
 				const kind = entry.isSymbolicLink() ? await stat(path).catch(() => null) : entry;
 				if (kind?.isFile()) {
-					if (entry.name.endsWith(".md")) files.push(relativePath);
+					if (isDocumentFileSelector(entry.name)) files.push(relativePath);
 				} else if (kind?.isDirectory()) {
 					const leadsInside =
 						entry.isSymbolicLink() && realDirectory !== null && isWithinDirectory(realDirectory, linkTarget ?? path);

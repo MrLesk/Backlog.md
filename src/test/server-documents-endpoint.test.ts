@@ -119,7 +119,7 @@ describe("BacklogServer document endpoints", () => {
 			body: JSON.stringify({ content: "Edited file body\n" }),
 		});
 		expect((await fetchJson<Document>(byId)).rawContent).toContain("Edited managed body");
-		expect(await readFile(file, "utf8")).toBe("Edited file body\n");
+		expect(await readFile(file, "utf8")).toBe("---\ntitle: doc-release\n---\nEdited file body\n");
 	});
 
 	it("creates, lists, views, and moves documents with path metadata", async () => {
