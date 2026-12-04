@@ -1,4 +1,6 @@
 import type { Task } from "../types/index.ts";
+import { decisionIdsEqual } from "../utils/decision-id.ts";
+import { sameSourceQuestion } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
@@ -104,7 +106,11 @@ export type TaskListItem = Task & { isReady: boolean };
  * cannot forget to populate the fields, which is why they are required here rather than optional
  * on `Task`.
  */
-export type TaskDetail = Task & { dependencyGraph: DependencyGraph; readiness: TaskReadiness };
+export type TaskDetail = Task & {
+	dependencyGraph: DependencyGraph;
+	readiness: TaskReadiness;
+	questionDecisionLinks?: Record<number, string>;
+};
 
 /**
  * Attach the derived relationships using a corpus the caller already holds.
@@ -142,7 +148,29 @@ export async function loadTaskDetail(
 	task: Task,
 	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
 ): Promise<TaskDetail> {
-	return toTaskDetail(task, await loadTaskCorpus(core, options));
+	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
+	const linked = task.questions?.filter((q) => q.decisionId);
+	if (!linked?.length) return detail;
+	// A project decision can be removed and its ID reissued. Expose a followable link
+	// only when exactly one present decision points back to this same question.
+	const [active, archived] = await Promise.all([
+		core.filesystem.listDecisions(),
+		core.filesystem.listArchivedDecisions(),
+	]);
+	const decisions = [...active, ...archived];
+	detail.questionDecisionLinks = {};
+	for (const question of linked) {
+		const id = question.decisionId;
+		if (!id) continue;
+		const matches = decisions.filter((d) => decisionIdsEqual(d.id, id));
+		if (
+			matches.length === 1 &&
+			sameSourceQuestion(matches[0]?.sourceQuestion, { taskId: task.id, index: question.index })
+		) {
+			detail.questionDecisionLinks[question.index] = id;
+		}
+	}
+	return detail;
 }
 
 /**

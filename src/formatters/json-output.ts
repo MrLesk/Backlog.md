@@ -86,7 +86,7 @@ type TaskDetailsJson = TaskSummaryJson & {
 	implementationPlan: string | null;
 	implementationNotes: string | null;
 	comments: Array<TaskEntryJson & { index: number }>;
-	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null }>;
+	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null; decisionId?: string }>;
 	finalSummary: string | null;
 };
 
@@ -216,6 +216,7 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 			index: question.index,
 			...toTaskEntryJson(question),
 			answer: question.answer ? toTaskEntryJson(question.answer) : null,
+			...(task.questionDecisionLinks?.[question.index] && { decisionId: task.questionDecisionLinks[question.index] }),
 		})),
 		finalSummary: nullable(task.finalSummary),
 	};
@@ -278,6 +279,7 @@ export function decisionViewJson(decision: Decision) {
 		kind: "decision-view" as const,
 		decision: {
 			...toDecisionSummaryJson(decision),
+			...(decision.sourceQuestion && { sourceQuestion: decision.sourceQuestion }),
 			updatedAt: normalizePublicDate(decision.updatedDate),
 			archived: Boolean(decision.archived),
 			content: decision.rawContent,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { Decision } from "../../types";
+import { parseSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
 import { decisionIdKey } from "../../utils/decision-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { ApiError, isAmbiguousIdConflict } from "../lib/api";
@@ -142,6 +143,13 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 				Loading...
 			</p>
 		);
+	const sourceParam = search.get("fromQuestion");
+	if (decision && sourceParam !== null) {
+		const source = parseSourceQuestion(sourceParam);
+		if (!source || !sameSourceQuestion(decision.sourceQuestion, source)) {
+			return <DecisionUnavailable message="The decision for this answer is no longer available in this project." />;
+		}
+	}
 	if (isEditing) {
 		return (
 			<DecisionEditor

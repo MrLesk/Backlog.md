@@ -1,3 +1,5 @@
+import { formatDecisionPlainText } from "../../../formatters/decision-plain-text.ts";
+import { decisionViewJson } from "../../../formatters/json-output.ts";
 import type { BacklogConfig } from "../../../types/index.ts";
 import type { McpServer } from "../../server.ts";
 import type { McpToolHandler } from "../../types.ts";
@@ -15,6 +17,7 @@ import {
 	taskArchiveSchema,
 	taskAskSchema,
 	taskDeleteSchema,
+	taskPromoteAnswerSchema,
 	taskRestoreSchema,
 	taskViewSchema,
 } from "./schemas.ts";
@@ -151,6 +154,25 @@ export function registerTaskTools(server: McpServer, config: BacklogConfig): voi
 	server.addTool(viewTaskTool);
 	server.addTool(askTaskTool);
 	server.addTool(answerTaskTool);
+	server.addTool(
+		createSimpleValidatedTool<{ id: string; number: number; title?: string; decision?: string }>(
+			{
+				name: "task_promote_answer",
+				description:
+					"Create a project decision from an answered question or return its existing decision. Keep the answer on the task.",
+				inputSchema: taskPromoteAnswerSchema,
+				annotations: { title: "Promote Answer to Project Decision", destructiveHint: false, idempotentHint: true },
+			},
+			taskPromoteAnswerSchema,
+			async ({ id, number, title, decision }) => {
+				const record = await server.promoteTaskAnswer(id, number, { title, decision });
+				return {
+					content: [{ type: "text", text: formatDecisionPlainText(record) }],
+					structuredContent: decisionViewJson(record),
+				};
+			},
+		),
+	);
 	server.addTool(archiveTaskTool);
 	server.addTool(deleteTaskTool);
 	server.addTool(restoreTaskTool);

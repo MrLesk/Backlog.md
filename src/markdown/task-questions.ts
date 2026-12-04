@@ -18,18 +18,21 @@ export function readTaskQuestions(body: string): TaskQuestion[] {
 	if (!content) return [];
 	const seen = new Set<number>();
 	return content.split(/\n+(?=### Q\d+\s*(?:\n|$))/).map((entry) => {
-		const [title, asked, questionBody, answered, answerBody, ...extra] = entry.split(/\n[\t ]*\n+/);
+		const [title, asked, questionBody, answered, answerBody, decisionLink, ...extra] = entry.split(/\n[\t ]*\n+/);
 		const index = Number(/^### Q([1-9]\d*)$/.exec(title ?? "")?.[1]);
 		if (!Number.isSafeInteger(index) || seen.has(index) || extra.length) {
 			throw new Error(
 				"Invalid Questions & answers entry. Each question needs a unique numbered heading such as '### Q1'.",
 			);
 		}
+		const link = decisionLink && /^(Decision|Promoting to): (decision-[a-zA-Z0-9._-]+)$/.exec(decisionLink);
+		if (decisionLink && (!link || !answered)) throw new Error(`Invalid decision link for Q${index}.`);
 		seen.add(index);
 		return {
 			index,
 			...readMessage("Asked", asked, questionBody),
 			...(answered && { answer: readMessage("Answered", answered, answerBody) }),
+			...(link && (link[1] === "Decision" ? { decisionId: link[2] } : { pendingDecisionId: link[2] })),
 		};
 	});
 }
@@ -47,6 +50,8 @@ function formatQuestions(questions: TaskQuestion[]): string {
 		.map((q) => {
 			const blocks = [`### Q${q.index}`, formatMessage("Asked", q)];
 			if (q.answer) blocks.push(formatMessage("Answered", q.answer));
+			if (q.decisionId) blocks.push(`Decision: ${q.decisionId}`);
+			else if (q.pendingDecisionId) blocks.push(`Promoting to: ${q.pendingDecisionId}`);
 			return blocks.join("\n\n");
 		})
 		.join("\n\n");

@@ -6,6 +6,9 @@ import {
 	getAdditionalDecisionMarkdown,
 } from "../../markdown/structured-sections";
 import type { Decision } from "../../types";
+import { formatSourceQuestion } from "../../utils/decision-source-question";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import SourceQuestionProperty from "./SourceQuestionProperty";
 import { useTheme } from "../contexts/ThemeContext";
 import { collectReadingSections } from "../utils/reading-markdown";
 import { DecisionStatusBadge, DecisionStatusMark, ReplacementDecisionLink } from "./DecisionStatus";
@@ -25,6 +28,8 @@ interface DecisionReaderProps {
 
 export default function DecisionReader({ record, actions, notice, dateFormat }: DecisionReaderProps) {
 	const { theme } = useTheme();
+	const { sections } = useBrowserAccess();
+	const source = record.sourceQuestion;
 	const location = useLocation();
 	const markdown = useMemo(
 		() =>
@@ -57,6 +62,9 @@ export default function DecisionReader({ record, actions, notice, dateFormat }: 
 					</dd>
 					<dt>Updated</dt>
 					<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : "Never"}</dd>
+					{source && sections.tasks && (
+						<SourceQuestionProperty key={`${record.id}/${formatSourceQuestion(source)}`} source={source} decisionId={record.id} />
+					)}
 					<dt>Superseded by</dt>
 					<dd>
 						{record.supersededBy ? (

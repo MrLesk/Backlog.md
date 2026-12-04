@@ -1,5 +1,6 @@
 import type { AcceptanceCriterion, Decision, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
+import { formatSourceQuestion } from "../utils/decision-source-question.ts";
 import { stringifyFrontmatter, updateDecisionFrontmatter } from "./frontmatter.ts";
 import { parseDecision } from "./parser.ts";
 import {
@@ -139,6 +140,7 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 		status: decision.status,
 		updated_date: decision.updatedDate,
 		superseded_by: decision.supersededBy,
+		source_question: decision.sourceQuestion && formatSourceQuestion(decision.sourceQuestion),
 	};
 	// Keep the original opening line, including any YAML label. parseDecision validates the header below.
 	const header = originalContent.match(/^\uFEFF?---(?!-)[^\n]*\n[\s\S]*?\r?\n---[^\r\n]*(?:\r?\n|$)/)?.[0] ?? "";

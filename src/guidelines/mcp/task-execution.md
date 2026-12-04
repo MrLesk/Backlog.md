@@ -84,3 +84,5 @@ entries are removed. `acceptanceCriteriaCheck` and `acceptanceCriteriaUncheck` r
 ### Finalizing the Task
 
 When implementation is finished, follow the **Task Finalization Guide** (`backlog://workflow/task-finalization`) to finalize your work. This ensures acceptance criteria are verified with behavior-level evidence, implementation is documented, and the task is properly closed.
+
+Use `task_promote_answer` with the task ID and question number when an answer should become a project decision. It keeps the answer, links both records, and returns the same decision on retry.

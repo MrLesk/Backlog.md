@@ -1338,7 +1338,7 @@ export default function TaskDetails({
 
       {task && !isOpenDraft && (!isReadOnly || Boolean(task.questions?.length)) && (
         <div ref={questionSection} tabIndex={-1} className="min-w-0 focus-ring">
-          <TaskQuestions task={task} canWrite={!isReadOnly} dateFormat={dateFormat} theme={theme}
+          <TaskQuestions task={task} canWrite={!isReadOnly} onPromoted={() => { void onSaved?.(); }} dateFormat={dateFormat} theme={theme}
             onSave={async (change) => {
               await persistTaskUpdates(change);
               try {

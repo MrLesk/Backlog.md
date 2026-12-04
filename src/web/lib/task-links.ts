@@ -54,7 +54,11 @@ function panelOrigin({ pathname, search, hash }: PageAddress, overviewProject?: 
 	params.delete("task");
 	if (overviewProject) params.delete("project");
 	const query = params.toString();
-	return { pathname, search: query ? `?${query}` : "", ...(hash && !hash.startsWith(FILE_FRAGMENT) ? { hash } : {}) };
+	return {
+		pathname,
+		search: query ? `?${query}` : "",
+		...(hash && !hash.startsWith(FILE_FRAGMENT) && !isQuestionFragment(hash) ? { hash } : {}),
+	};
 }
 
 /** The view to keep mounted and to show again when the task closes, including after opening a shared URL. */
@@ -87,6 +91,7 @@ export function taskLinkTarget(
 	task: Pick<Task, "id" | "title">,
 	location: BrowserAddress,
 	overviewProject?: string,
+	questionIndex?: number,
 ): TaskLinkTarget {
 	const open = taskRouteOf(location);
 	const origin = open
@@ -104,13 +109,14 @@ export function taskLinkTarget(
 	const layout = taskLayoutOfPath(path.toLowerCase());
 	const tasksPath = TASK_LAYOUT_PATHS[layout ?? readRememberedTaskLayout()];
 	const query = open?.presentation === "page" ? location.search : origin.search;
-	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${layout ? query : ""}`;
+	const questionHash = questionIndex === undefined ? "" : `#q${questionIndex}`;
+	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${layout ? query : ""}${questionHash}`;
 	const state = open ? readTaskRouteState(location.state) : { background: origin };
 	const panelQuery = new URLSearchParams(origin.search);
 	if (overviewProject) panelQuery.set("project", overviewProject);
 	panelQuery.set("task", task.id);
 	return {
-		to: open?.presentation === "page" ? href : `${origin.pathname}?${panelQuery}${origin.hash ?? ""}`,
+		to: open?.presentation === "page" ? href : `${origin.pathname}?${panelQuery}${questionHash || origin.hash || ""}`,
 		href,
 		state: state.background ? { ...state, ...(overviewProject ? { fromOverview: true } : {}) } : undefined,
 		replace: Boolean(open),
@@ -127,6 +133,10 @@ export function taskLinkLabel(task: Pick<Task, "id" | "title">): string {
  * /tasks/BACK-1/title#file=src/index.ts. A reload or a copied link opens the same file.
  */
 const FILE_FRAGMENT = "#file=";
+
+export function isQuestionFragment(hash: string): boolean {
+	return /^#q[1-9]\d*$/.test(hash);
+}
 
 /** The file that the address at `location` opens in the task's viewer, or null when it shows the task text. */
 export function viewedFileOf(location: { hash: string }): string | null {
