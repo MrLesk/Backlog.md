@@ -22,6 +22,7 @@ import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { registerMcpCommand } from "./commands/mcp.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
+import { registerWorkspaceCommand } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
@@ -1017,59 +1018,6 @@ try {
 	// Fall through to normal CLI parsing on any root entry error.
 }
 
-function getMcpStartCwdOverrideFromArgv(argv = process.argv): string | undefined {
-	const args = argv.slice(2);
-	const mcpIndex = args.indexOf("mcp");
-	if (mcpIndex < 0 || args[mcpIndex + 1] !== "start") {
-		return undefined;
-	}
-
-	for (let i = mcpIndex + 2; i < args.length; i++) {
-		const arg = args[i];
-		if (!arg) {
-			continue;
-		}
-		if (arg === "--cwd") {
-			const next = args[i + 1]?.trim();
-			return next || undefined;
-		}
-		if (arg?.startsWith("--cwd=")) {
-			const value = arg.slice("--cwd=".length).trim();
-			return value || undefined;
-		}
-	}
-
-	return undefined;
-}
-
-// Global config migration - run before any command processing
-// Only run if we're in a backlog project (skip for init, help, version)
-const shouldRunMigration =
-	!process.argv.includes("init") &&
-	!process.argv.includes("--help") &&
-	!process.argv.includes("-h") &&
-	!process.argv.includes("--version") &&
-	!process.argv.includes("-v") &&
-	process.argv.length > 2; // Ensure we have actual commands
-
-if (shouldRunMigration) {
-	try {
-		const runtimeCwd = await resolveRuntimeCwd({ cwd: getMcpStartCwdOverrideFromArgv() });
-		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
-		if (projectRoot) {
-			const core = new Core(projectRoot);
-
-			// Only migrate if config already exists (project is already initialized)
-			const config = await core.filesystem.loadConfig();
-			if (config) {
-				await core.ensureConfigMigrated();
-			}
-		}
-	} catch (_error) {
-		// Silently ignore migration errors - project might not be initialized yet
-	}
-}
-
 const program = new Command();
 program
 	.name("backlog")
@@ -1077,6 +1025,22 @@ program
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see accepted fields and examples.");
+
+// The workspace is an independent, read-only command. Decide whether to migrate only after Commander
+// resolves the actual command, so argument separators and file names cannot change this choice.
+program.hook("preAction", async (_program, command) => {
+	if (command.name() === "init" || command.parent?.name() === "workspace") return;
+	try {
+		const cwd = command.name() === "start" && command.parent?.name() === "mcp" ? command.opts().cwd : undefined;
+		const runtimeCwd = await resolveRuntimeCwd({ cwd });
+		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
+		if (!projectRoot) return;
+		const core = new Core(projectRoot);
+		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+	} catch {
+		// Migration is best effort, as an uninitialized project has no configuration yet.
+	}
+});
 
 addHelpSchema(program.command("init [projectName]"), {
 	required: [],
@@ -6294,6 +6258,8 @@ program
 			reportCommandFailure("Failed to display project overview", err);
 		}
 	});
+
+registerWorkspaceCommand(program);
 
 // Completion command group
 registerCompletionCommand(program);
