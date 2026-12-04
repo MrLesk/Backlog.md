@@ -1,3 +1,4 @@
+import { useTaskProjectLabel } from "../contexts/BrowserAccessContext";
 import type { Milestone } from "../../types";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { NO_MILESTONE, type TaskPageFilters, UNASSIGNED } from "../lib/task-filters.ts";
@@ -40,8 +41,10 @@ interface FilterSelectProps {
  * it and the keyboard and screen readers reach it as usual.
  */
 function FilterSelect({ name, label, value, options, onChange }: FilterSelectProps) {
-	// A value from a link that no option offers is still shown as it is.
-	const choice = value === "" ? "All" : (options.find((option) => option.value === value)?.label ?? value);
+	// A saved link can name an archived milestone. Its hidden option keeps the native value in sync,
+	// so choosing All clears the filter even though the old milestone is no longer offered.
+	const current = options.find((option) => option.value === value);
+	const choice = value === "" ? "All" : (current?.label ?? value);
 	// The keyboard focus ring of the select is drawn on this control. Its color is set before focus, as in the
 	// focus-ring utility, so transition-colors cannot fade the ring in.
 	return (
@@ -58,6 +61,7 @@ function FilterSelect({ name, label, value, options, onChange }: FilterSelectPro
 				onChange={(event) => onChange(event.target.value)}
 				className="absolute inset-0 cursor-pointer opacity-0"
 			>
+				{value !== "" && !current && <option value={value} hidden>{value}</option>}
 				<option value="">All</option>
 				{options.map((option) => (
 					<option key={option.value} value={option.value}>
@@ -83,6 +87,7 @@ export default function TaskFilterPanel({
 	milestones,
 	milestoneEntities,
 }: TaskFilterPanelProps) {
+	const taskProjectLabel = useTaskProjectLabel();
 	// A link may spell the assignee in another letter case than the option that selects the same tasks.
 	const assigneeOption =
 		assignees.find((name) => name.toLowerCase() === filters.assignee.toLowerCase()) ?? filters.assignee;
@@ -135,8 +140,8 @@ export default function TaskFilterPanel({
 			/>
 			{projects.length > 0 && (
 				<FilterSelect
-					name="Project"
-					label="Filter by project"
+					name={taskProjectLabel}
+					label={`Filter by ${taskProjectLabel.toLowerCase()}` }
 					value={filters.project}
 					options={valuesAsOptions(projects)}
 					onChange={(project) => onChange({ project })}

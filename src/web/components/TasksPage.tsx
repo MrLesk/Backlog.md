@@ -8,7 +8,7 @@ import { createTaskHierarchy } from "../../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import type { LaneMode } from "../lib/lanes.ts";
+import { createLaneMilestoneResolver, type LaneMode } from "../lib/lanes.ts";
 import {
 	countActiveFilters,
 	isFiltered,
@@ -99,7 +99,7 @@ export default function TasksPage({
 	// While a task is open over this page, the address bar belongs to the task: setSearchParams here acts on this page's
 	// own location, so a write would replace the task's address and close it. The page tidies its query once it is the
 	// page again.
-	const isBeneathTask = taskRouteOf(useAddressBarLocation().pathname) !== null;
+	const isBeneathTask = taskRouteOf(useAddressBarLocation()) !== null;
 	const choices = useMemo(
 		() => ({ statuses, types: availableTypes, projects: availableProjects, priorities: availablePriorities }),
 		[statuses, availableTypes, availableProjects, availablePriorities],
@@ -186,14 +186,17 @@ export default function TasksPage({
 		[milestoneEntities, archivedMilestones],
 	);
 	// Valid while the browser holds every task. If it holds a part, filter on the server, which runs the same function.
-	const visibleTasks = useMemo(
-		() => applyTaskFilters(tasks, toTaskFilterOptions(filters, allMilestones), searchIndex),
-		[tasks, filters, allMilestones, searchIndex],
-	);
+	const visibleTasks = useMemo(() => {
+		const matches = applyTaskFilters(tasks, toTaskFilterOptions(filters, allMilestones), searchIndex);
+		return filters.ready ? matches.filter((task) => "isReady" in task && task.isReady === true) : matches;
+	}, [tasks, filters, allMilestones, searchIndex]);
 
 	const assignees = useMemo(() => collectAssignees(tasks), [tasks]);
 	const labels = useMemo(() => collectAvailableLabels(tasks, availableLabels), [tasks, availableLabels]);
-	const hasTasksWithMilestones = useMemo(() => tasks.some((task) => Boolean(task.milestone?.trim())), [tasks]);
+	const hasTasksWithMilestones = useMemo(() => {
+		const laneMilestone = createLaneMilestoneResolver(milestoneEntities, archivedMilestones);
+		return tasks.some((task) => Boolean(laneMilestone(task.milestone)));
+	}, [tasks, milestoneEntities, archivedMilestones]);
 	const filtered = isFiltered(filters);
 
 	// Parents and subtasks, read once per task list: among every task, which markers count, and among the tasks the
@@ -216,7 +219,7 @@ export default function TasksPage({
 
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
-		<div className="md:flex md:h-full md:flex-col">
+		<div className="flex min-h-full flex-col md:h-full">
 			<header className="border-b border-line-soft panel-gutter pt-4 pb-3 md:shrink-0">
 				<div className="mb-3 flex items-baseline gap-2.5">
 					<h2 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">Tasks</h2>
@@ -228,6 +231,8 @@ export default function TasksPage({
 				</div>
 				<TaskToolbar
 					layout={layout}
+					ready={filters.ready}
+					onToggleReady={() => changeFilters({ ready: !filters.ready })}
 					search={filters.search}
 					onSearchChange={(search) => changeFilters({ search })}
 					activeFilterCount={countActiveFilters(filters)}
@@ -259,7 +264,7 @@ export default function TasksPage({
 			</header>
 
 			{/* Keyed by layout, so each layout starts at the top. */}
-			<div key={layout} className="md:min-h-0 md:flex-1 md:overflow-y-auto">
+			<div key={layout} className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
 				{loadError ? (
 					<div className="panel-gutter py-6">
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">
@@ -280,7 +285,7 @@ export default function TasksPage({
 							<p className="panel-gutter py-10 text-center text-sm text-ink-2">No tasks match these filters</p>
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}
-						<div hidden={showsNoMatches}>
+						<div hidden={showsNoMatches} className="flex grow flex-col">
 							{layout === "list" ? (
 								<TaskList
 									tasks={visibleTasks}

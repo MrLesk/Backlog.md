@@ -3,20 +3,24 @@ import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNav
 import Layout from './components/Layout';
 import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
+import DocumentationIndex from './components/DocumentationIndex';
 import DecisionDetail from './components/DecisionDetail';
+import DecisionLog from './components/DecisionLog';
+import { getDecisionStatusValues } from '../utils/decision-status';
 import DraftsList from './components/DraftsList';
 import Settings from './components/Settings';
 import Statistics from './components/Statistics';
 import MilestonesPage from './components/MilestonesPage';
 import TaskDetails from './components/TaskDetails';
 import TaskPageLayout from './components/TaskPageLayout';
-import { useOpenTask } from './components/TaskLink';
+import { useCloseTaskRoute, useOpenTask } from './components/TaskLink';
 import InitializationScreen from './components/InitializationScreen';
 import LoadingSpinner from './components/LoadingSpinner';
 import { HealthIndicator } from './components/HealthIndicator';
 import { SuccessToast } from './components/SuccessToast';
 import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAccessContext';
 import { browserSnapshot } from './lib/browser-snapshot';
+import TaskRouteNotice from './components/TaskRouteNotice';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
 import { AddressBarLocationProvider } from './contexts/AddressBarLocationContext';
@@ -31,152 +35,24 @@ import {
 	type Task,
 	type TaskSearchResult,
 } from '../types';
-import { formatDependencyCleanupMessage } from '../utils/dependency-graph';
-import { ApiError, apiClient, readMovedFailureState } from './lib/api';
+import { type ReportDependencyCleanup, useDependencyCleanupNotice } from './hooks/useDependencyCleanupNotice';
+import { ApiError, readMovedFailureState } from './lib/api';
+import { projectIdFromPath, projectPageBase } from './lib/workspace';
 import type { TaskDetail } from '../core/task-detail';
 import type { DuplicateRepairPlan } from '../core/duplicate-task-repair';
 import { collectAvailableLabels } from '../utils/label-filter';
 import { isValidTaskId } from '../utils/task-id';
+import { isTerminalStatus } from '../utils/terminal-status';
 import { useBrowserConnection } from './hooks/useBrowserConnection';
 import { getWebVersion } from './utils/version';
 import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from './utils/milestones';
 import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
-import { pageBeneath, readTaskRouteState, type TaskRouteState, taskRouteOf } from './lib/task-links';
+import { pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
+import { documentStoreKey } from '../utils/document-id';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
-
-const buildMilestoneAliasMap = (milestones: Milestone[], archivedMilestones: Milestone[]): Map<string, string> => {
-  const aliasMap = new Map<string, string>();
-  const collectIdAliasKeys = (value: string): string[] => {
-    const normalized = value.trim();
-    const normalizedKey = normalized.toLowerCase();
-    if (!normalizedKey) return [];
-    const keys = new Set<string>([normalizedKey]);
-    if (/^\d+$/.test(normalized)) {
-      const numericAlias = String(Number.parseInt(normalized, 10));
-      keys.add(numericAlias);
-      keys.add(`m-${numericAlias}`);
-      return Array.from(keys);
-    }
-    const idMatch = normalized.match(/^m-(\d+)$/i);
-    if (idMatch?.[1]) {
-      const numericAlias = String(Number.parseInt(idMatch[1], 10));
-      keys.add(`m-${numericAlias}`);
-      keys.add(numericAlias);
-    }
-    return Array.from(keys);
-  };
-  const reservedIdKeys = new Set<string>();
-  for (const milestone of [...milestones, ...archivedMilestones]) {
-    for (const key of collectIdAliasKeys(milestone.id)) {
-      reservedIdKeys.add(key);
-    }
-  }
-  const setAlias = (aliasKey: string, id: string, allowOverwrite: boolean) => {
-    const existing = aliasMap.get(aliasKey);
-    if (!existing) {
-      aliasMap.set(aliasKey, id);
-      return;
-    }
-    if (!allowOverwrite) {
-      return;
-    }
-    const existingKey = existing.toLowerCase();
-    const nextKey = id.toLowerCase();
-    const preferredRawId = /^\d+$/.test(aliasKey) ? `m-${aliasKey}` : /^m-\d+$/.test(aliasKey) ? aliasKey : null;
-    if (preferredRawId) {
-      const existingIsPreferred = existingKey === preferredRawId;
-      const nextIsPreferred = nextKey === preferredRawId;
-      if (existingIsPreferred && !nextIsPreferred) {
-        return;
-      }
-      if (nextIsPreferred && !existingIsPreferred) {
-        aliasMap.set(aliasKey, id);
-      }
-      return;
-    }
-    aliasMap.set(aliasKey, id);
-  };
-  const addIdAliases = (id: string, allowOverwrite = true) => {
-    const idKey = id.toLowerCase();
-    setAlias(idKey, id, allowOverwrite);
-    const idMatch = id.match(/^m-(\d+)$/i);
-    if (!idMatch?.[1]) return;
-    const numericAlias = String(Number.parseInt(idMatch[1], 10));
-    const canonicalId = `m-${numericAlias}`;
-    setAlias(canonicalId, id, allowOverwrite);
-    setAlias(numericAlias, id, allowOverwrite);
-  };
-  const activeTitleCounts = new Map<string, number>();
-  for (const milestone of milestones) {
-    const title = milestone.title.trim();
-    if (!title) continue;
-    const titleKey = title.toLowerCase();
-    activeTitleCounts.set(titleKey, (activeTitleCounts.get(titleKey) ?? 0) + 1);
-  }
-  const activeTitleKeys = new Set(activeTitleCounts.keys());
-
-  for (const milestone of milestones) {
-    const id = milestone.id.trim();
-    const title = milestone.title.trim();
-    if (!id) continue;
-    addIdAliases(id);
-    if (title && !reservedIdKeys.has(title.toLowerCase()) && activeTitleCounts.get(title.toLowerCase()) === 1) {
-      const titleKey = title.toLowerCase();
-      if (!aliasMap.has(titleKey)) {
-        aliasMap.set(titleKey, id);
-      }
-    }
-  }
-
-  const archivedTitleCounts = new Map<string, number>();
-  for (const milestone of archivedMilestones) {
-    const title = milestone.title.trim();
-    if (!title) continue;
-    const titleKey = title.toLowerCase();
-    if (activeTitleKeys.has(titleKey)) continue;
-    archivedTitleCounts.set(titleKey, (archivedTitleCounts.get(titleKey) ?? 0) + 1);
-  }
-  for (const milestone of archivedMilestones) {
-    const id = milestone.id.trim();
-    const title = milestone.title.trim();
-    if (!id) continue;
-    addIdAliases(id, false);
-    const titleKey = title.toLowerCase();
-    if (
-      title &&
-      !activeTitleKeys.has(titleKey) &&
-      !reservedIdKeys.has(titleKey) &&
-      archivedTitleCounts.get(titleKey) === 1
-    ) {
-      if (!aliasMap.has(titleKey)) {
-        aliasMap.set(titleKey, id);
-      }
-    }
-  }
-  return aliasMap;
-};
-
-const canonicalizeMilestone = (value: string | null | undefined, aliasMap?: Map<string, string>): string => {
-  const normalized = (value ?? '').trim();
-  if (!normalized) return '';
-  const direct = aliasMap?.get(milestoneKey(normalized));
-  if (direct) {
-    return direct;
-  }
-  const idMatch = normalized.match(/^m-(\d+)$/i);
-  if (idMatch?.[1]) {
-    const numericAlias = String(Number.parseInt(idMatch[1], 10));
-    return aliasMap?.get(`m-${numericAlias}`) ?? aliasMap?.get(numericAlias) ?? normalized;
-  }
-  if (/^\d+$/.test(normalized)) {
-    const numericAlias = String(Number.parseInt(normalized, 10));
-    return aliasMap?.get(`m-${numericAlias}`) ?? aliasMap?.get(numericAlias) ?? normalized;
-  }
-  return normalized;
-};
 
 /**
  * What the task view is showing, as one value: nothing, the dialog that creates a task or a draft, or the task page.
@@ -199,8 +75,9 @@ type TaskViewState =
       value: Task | TaskDetail | null;
     };
 
-function AppContent() {
-  const { canWrite, sections } = useBrowserAccess();
+export function AppContent({ overviewTask = false, onDependencyCleanup }: { overviewTask?: boolean; onDependencyCleanup: ReportDependencyCleanup }) {
+  const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
+  const overviewProject = overviewTask ? projectId : undefined;
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
     || (sections.docs && '/documentation')
     || (sections.decisions && '/decisions')
@@ -210,6 +87,8 @@ function AppContent() {
   const pageSessionRef = useRef(0);
   const taskViewRef = useRef<TaskViewState>(taskView);
   taskViewRef.current = taskView;
+  // The workspace unmounts this project when its panel closes. A late response then owns no task page.
+  useEffect(() => () => { taskViewRef.current = { kind: 'closed' }; }, []);
   // Advanced by every completed data refresh, whether or not the records visibly changed.
   const [dataVersion, setDataVersion] = useState(0);
   const detailReadGenerationRef = useRef(0);
@@ -236,13 +115,10 @@ function AppContent() {
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
   const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
-  const [milestones, setMilestones] = useState<string[]>([]);
   const [milestoneEntities, setMilestoneEntities] = useState<Milestone[]>([]);
   const [archivedMilestones, setArchivedMilestones] = useState<Milestone[]>([]);
   const [showReconnectToast, setShowReconnectToast] = useState(false);
   const [taskConfirmation, setTaskConfirmation] = useState<{task: Task, isDraft: boolean} | null>(null);
-  const [dependencyCleanupNotice, setDependencyCleanupNotice] = useState<string | null>(null);
-  const dependencyCleanupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Initialization state
   const [isInitialized, setIsInitialized] = useState<boolean | null>(canWrite ? null : true);
@@ -251,6 +127,13 @@ function AppContent() {
   const [tasks, setTasks] = useState<Task[]>([]);
   // Archived tasks stay off the Tasks page; they remain reachable through their task detail.
   const tasksPageTasks = React.useMemo(() => tasks.filter((task) => task.source !== 'archived'), [tasks]);
+  // The picker offers active milestones. Saved filters still match each task's stored assignment.
+  const milestoneFilterOptions = React.useMemo(() => {
+    const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities));
+    return collectMilestoneIds(tasks, milestoneEntities, archivedMilestones).filter(
+      (id) => !archivedKeys.has(milestoneKey(id)),
+    );
+  }, [tasks, milestoneEntities, archivedMilestones]);
   const [docs, setDocs] = useState<Document[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   // Mirrors of the store lists, so refreshes can reconcile in place without
@@ -258,8 +141,6 @@ function AppContent() {
   const tasksRef = useRef<Task[]>([]);
   const docsRef = useRef<Document[]>([]);
   const decisionsRef = useRef<Decision[]>([]);
-  const milestoneEntitiesRef = useRef<Milestone[]>([]);
-  const archivedMilestonesRef = useRef<Milestone[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -279,15 +160,13 @@ function AppContent() {
   const protocolOnlyLoadingRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const taskRouteAlertRef = useRef<HTMLDivElement | null>(null);
   // The task the address names, if one is open.
-  const taskRoute = taskRouteOf(location.pathname);
+  const taskRoute = taskRouteOf(location);
   const routeTaskId = taskRoute?.taskId;
-  const routeBasePath = taskRoute?.basePath ?? null;
   const routeState = readTaskRouteState(location.state);
   // The page on screen. While a task is open it is the page beneath the task, which stays mounted and keeps its state;
   // the task is shown over it.
-  const pageLocation = routeTaskId ? pageBeneath(location) : location;
+  const pageLocation = taskRoute ? pageBeneath(location, overviewProject) : location;
   const taskRouteError = routeState.taskRouteError;
 
   // Set version data attribute on body
@@ -319,46 +198,22 @@ function AppContent() {
     setIsInitialized(true);
   }, []);
 
-  const applySearchResults = useCallback((
-    results: SearchResult[],
-    archivedMilestoneKeys?: Set<string>,
-    milestoneAliases?: Map<string, string>,
-  ) => {
+  const applySearchResults = useCallback((results: SearchResult[]) => {
     const taskResults = results.filter((result): result is TaskSearchResult => result.type === 'task');
     const documentResults = results.filter((result): result is DocumentSearchResult => result.type === 'document');
     const decisionResults = results.filter((result): result is DecisionSearchResult => result.type === 'decision');
 
     const tasksList = taskResults.map((result) => result.task);
-    const normalizedTasks =
-      archivedMilestoneKeys && archivedMilestoneKeys.size > 0
-        ? tasksList.map((task) => {
-            const canonicalMilestone = canonicalizeMilestone(task.milestone, milestoneAliases);
-            const key = milestoneKey(canonicalMilestone);
-            if (!key || !archivedMilestoneKeys.has(key)) {
-              if (task.milestone === canonicalMilestone) {
-                return task;
-              }
-              return { ...task, milestone: canonicalMilestone || undefined };
-            }
-            return { ...task, milestone: undefined };
-          })
-        : tasksList.map((task) => {
-            const canonicalMilestone = canonicalizeMilestone(task.milestone, milestoneAliases);
-            if (task.milestone === canonicalMilestone) {
-              return task;
-            }
-            return { ...task, milestone: canonicalMilestone || undefined };
-          });
     const docsList = documentResults.map((result) => result.document);
     const decisionsList = decisionResults.map((result) => result.decision);
 
     // Reconcile instead of replacing: unchanged records keep their identity, so
     // views re-render only for real changes and a refresh that merely echoes an
     // already-applied update (e.g. after a surgical drag update) is a no-op.
-    const nextTasks = reconcileById(tasksRef.current, normalizedTasks);
+    const nextTasks = reconcileById(tasksRef.current, tasksList);
     tasksRef.current = nextTasks;
     setTasks(nextTasks);
-    const nextDocs = reconcileById(docsRef.current, docsList);
+    const nextDocs = reconcileById(docsRef.current, docsList, documentStoreKey);
     docsRef.current = nextDocs;
     setDocs(nextDocs);
     const nextDecisions = reconcileById(decisionsRef.current, decisionsList);
@@ -368,13 +223,7 @@ function AppContent() {
     // never receives, so the refresh itself is what an open task detail reacts to.
     setDataVersion(version => version + 1);
 
-    return { tasks: nextTasks };
-  }, []);
-
-  const applyMilestoneIds = useCallback((next: string[]) => {
-    setMilestones((current) =>
-      next.length === current.length && next.every((id, index) => id === current[index]) ? current : next,
-    );
+    return nextTasks;
   }, []);
 
   const applyLoadError = useCallback((error: Error | null) => {
@@ -404,7 +253,7 @@ function AppContent() {
         apiClient.fetchMilestones(),
         apiClient.fetchArchivedMilestones(),
       ]);
-      const searchResultsPromise = apiClient.search();
+      const searchResultsPromise = apiClient.search({ includeReadiness: true });
       void searchResultsPromise.catch(() => {});
 
       const [statusesData, configData, milestonesData, archivedMilestonesData] = await shellDataPromise;
@@ -417,8 +266,6 @@ function AppContent() {
       setProjectName(configData.projectName);
       setAvailableLabels(collectAvailableLabels([], configData.labels || []));
       setConfig(configData);
-      milestoneEntitiesRef.current = milestonesData;
-      archivedMilestonesRef.current = archivedMilestonesData;
       setMilestoneEntities(milestonesData);
       setArchivedMilestones(archivedMilestonesData);
 
@@ -428,16 +275,9 @@ function AppContent() {
         return;
       }
 
-      const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestonesData, milestonesData));
-      const milestoneAliases = buildMilestoneAliasMap(milestonesData, archivedMilestonesData);
-      const { tasks: tasksList } = applySearchResults(searchResults, archivedKeys, milestoneAliases);
+      applySearchResults(searchResults);
       hasLoadedDataRef.current = true;
 
-      applyMilestoneIds(
-        collectMilestoneIds(tasksList, milestonesData, archivedMilestonesData).filter(
-          (milestone) => !archivedKeys.has(milestoneKey(milestone)),
-        ),
-      );
       if (canWrite) {
         void apiClient.fetchDuplicateTaskRepairPlan().then((duplicatePlan) => {
           if (loadAllDataRequestRef.current === requestId) applyDuplicateRepairPlan(duplicatePlan);
@@ -457,7 +297,7 @@ function AppContent() {
         setLoadingMessage(null);
       }
     }
-  }, [applySearchResults, applyMilestoneIds, applyLoadError, applyDuplicateRepairPlan, canWrite]);
+  }, [applySearchResults, applyLoadError, applyDuplicateRepairPlan, canWrite]);
 
   React.useEffect(() => {
     // Only load data when initialized
@@ -468,9 +308,10 @@ function AppContent() {
 
   // Update document title when project name changes
   React.useEffect(() => {
-    if (projectName) {
-      document.title = `${projectName} - Task Management`;
-    }
+    if (!projectName) return;
+    const previousTitle = document.title;
+    document.title = `${projectName} - Task Management`;
+    return () => { document.title = previousTitle; };
   }, [projectName]);
 
   // Mark that we've been running after initial load
@@ -505,16 +346,13 @@ function AppContent() {
   // Opens a task where its link goes, for the Tasks page's shortcuts that are not links: a click elsewhere on a List row
   // or a Board card, and the legacy highlight link.
   const handleOpenTask = useOpenTask();
+  const returnToOrigin = useCloseTaskRoute(overviewProject);
 
   // Back to the page beneath the task: one step back in history to the page it was opened from, or for a task opened
   // from outside the app, to the Tasks page beneath it in place of the task.
   const closeTaskPage = () => {
     clearTaskView();
-    if (routeState.background) {
-      navigate(-1);
-    } else {
-      navigate(pageBeneath(location), { replace: true });
-    }
+    returnToOrigin();
   };
 
   // The task route says which task is open; the reader below is what reads it. Opening the session
@@ -522,8 +360,8 @@ function AppContent() {
   // one: from this moment the page names a different session.
   useEffect(() => {
     const current = taskViewRef.current;
-    if (!sections.tasks || !routeTaskId || !routeBasePath || isInitialized !== true) {
-      if (!routeTaskId && current.kind === 'page') {
+    if (!sections.tasks || routeTaskId === undefined || isInitialized !== true) {
+      if (routeTaskId === undefined && current.kind === 'page') {
         clearTaskView();
       }
       return;
@@ -531,7 +369,7 @@ function AppContent() {
 
     if (!isValidTaskId(routeTaskId)) {
       clearTaskView();
-      navigate(pageBeneath(location), {
+      navigate(pageBeneath(location, overviewProject), {
         replace: true,
         state: { taskRouteError: `"${routeTaskId}" is not a valid task ID.` } satisfies TaskRouteState,
       });
@@ -544,13 +382,7 @@ function AppContent() {
       return;
     }
     openTaskPage(routeTaskId);
-  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, routeBasePath, routeTaskId, sections.tasks]);
-
-  useEffect(() => {
-    if (taskRouteError) {
-      taskRouteAlertRef.current?.focus();
-    }
-  }, [taskRouteError]);
+  }, [clearTaskView, isInitialized, location, navigate, openTaskPage, overviewProject, routeTaskId, sections.tasks]);
 
   // Incremental refresh: the single-card reorder path's surgical store update,
   // generalized. Refetches only the search corpus (plus milestone entities when
@@ -582,34 +414,25 @@ function AppContent() {
     pendingDataRequestRef.current = requestId;
     pendingScopeRankRef.current = withMilestones ? 1 : 0;
     try {
-      const [milestonesData, archivedMilestonesData, searchResults] = await Promise.all([
-        withMilestones ? apiClient.fetchMilestones() : milestoneEntitiesRef.current,
-        withMilestones ? apiClient.fetchArchivedMilestones() : archivedMilestonesRef.current,
-        apiClient.search(),
+      const [searchResults, milestoneLists] = await Promise.all([
+        apiClient.search({ includeReadiness: true }),
+        withMilestones ? Promise.all([apiClient.fetchMilestones(), apiClient.fetchArchivedMilestones()]) : null,
       ]);
       if (loadAllDataRequestRef.current !== requestId) {
         return;
       }
-      if (withMilestones) {
-        milestoneEntitiesRef.current = milestonesData;
-        archivedMilestonesRef.current = archivedMilestonesData;
-        setMilestoneEntities(milestonesData);
-        setArchivedMilestones(archivedMilestonesData);
+      if (milestoneLists) {
+        const [active, archived] = milestoneLists;
+        setMilestoneEntities(active);
+        setArchivedMilestones(archived);
       }
-      const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestonesData, milestonesData));
-      const milestoneAliases = buildMilestoneAliasMap(milestonesData, archivedMilestonesData);
       const idSignature = (list: Task[]) =>
         list
           .map((task) => task.id)
           .sort()
           .join("\n");
       const previousIdSignature = idSignature(tasksRef.current);
-      const { tasks: tasksList } = applySearchResults(searchResults, archivedKeys, milestoneAliases);
-      applyMilestoneIds(
-        collectMilestoneIds(tasksList, milestonesData, archivedMilestonesData).filter(
-          (milestone) => !archivedKeys.has(milestoneKey(milestone)),
-        ),
-      );
+      const tasksList = applySearchResults(searchResults);
       // In the healthy steady state (an empty plan on record), duplicate IDs can
       // only appear when the set of task IDs changes, so edits and reorders skip
       // the plan's filesystem rescan. While duplicates exist their plan
@@ -633,7 +456,7 @@ function AppContent() {
         pendingDataRequestRef.current = null;
       }
     }
-  }, [applySearchResults, applyMilestoneIds, applyDuplicateRepairPlan, canWrite, loadAllData]);
+  }, [applySearchResults, applyDuplicateRepairPlan, canWrite, loadAllData]);
 
   const refreshData = useCallback(async () => {
     await refreshTasksData(false);
@@ -652,15 +475,27 @@ function AppContent() {
     window.dispatchEvent(new Event('drafts-updated'));
   }, [loadAllData]);
 
-	const applyReorderedTasks = useCallback((updatedTasks: Task[], requestTask: Task) => {
-		const current = tasksRef.current;
-		const currentRequest = current.find((task) => task.id === requestTask.id);
-		if (currentRequest !== requestTask) return;
-		const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
-		const next = current.map((task) => updatesById.get(task.id) ?? task);
-		tasksRef.current = next;
-		setTasks(next);
-	}, []);
+  const applyReorderedTasks = useCallback((updatedTasks: Task[], requestTask: Task) => {
+    const current = tasksRef.current;
+    if (current.find((task) => task.id === requestTask.id) !== requestTask) return;
+    const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
+    let completionChanged = false;
+    const next = current.map((task) => {
+      const update = updatesById.get(task.id);
+      if (!update) return task;
+      if (isTerminalStatus(update.status, statuses) !== isTerminalStatus(task.status, statuses)) {
+        completionChanged = true;
+        return update;
+      }
+      // Reordering a task or moving it between unfinished statuses preserves its Core verdict.
+      return 'isReady' in task ? { ...update, isReady: task.isReady } : update;
+    });
+    tasksRef.current = next;
+    setTasks(next);
+    // Completing or reopening a task can change other cards' readiness. Read their verdicts
+    // in the background even if the socket missed the change during this move.
+    if (completionChanged) void refreshTasksData(false);
+  }, [refreshTasksData, statuses]);
 
   /**
    * A detail read that could not be shown. A page that has nothing on screen yet cannot stay open,
@@ -670,7 +505,6 @@ function AppContent() {
   const reportDetailReadFailure = useCallback(
     (taskId: string, error: unknown) => {
       clearTaskView();
-      if (!routeBasePath) return;
       const message =
         error instanceof ApiError && error.status === 409
           ? `Task "${taskId}" is ambiguous. Repair duplicate task IDs before opening this link.`
@@ -679,12 +513,12 @@ function AppContent() {
             : error instanceof ApiError && error.status === 404
               ? `Task "${taskId}" was not found.`
               : `Task "${taskId}" could not be opened. Try again.`;
-      navigate(pageBeneath(location), {
+      navigate(pageBeneath(location, overviewProject), {
         replace: true,
         state: { taskRouteError: message } satisfies TaskRouteState,
       });
     },
-    [clearTaskView, location, navigate, routeBasePath],
+    [clearTaskView, location, navigate, overviewProject],
   );
   const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
   useEffect(() => {
@@ -734,6 +568,7 @@ function AppContent() {
 
   const { isOnline, retry } = useBrowserConnection({
     enabled: canWrite,
+    projectId,
     onMessage(data) {
       const loadingState = parseBrowserLoadingState(data);
       if (loadingState?.type === 'loading') {
@@ -782,66 +617,41 @@ function AppContent() {
     await refreshData();
   };
 
-  // Archiving and demoting vacate the task ID, so any dependent that referenced it was changed
-  // too. Report that the same way a created task is confirmed instead of changing files silently.
-  // The ID list arrives over the wire, so a response that omits it reports nothing rather than
-  // throwing in the middle of the flow that was about to close the task page.
-  const reportDependencyCleanup = (taskId: string, cleanedTaskIds: string[] | undefined) => {
-    const message = formatDependencyCleanupMessage(taskId, cleanedTaskIds ?? []);
-    if (!message) return;
-    // A second cleanup within the display window must not inherit the first one's expiry, or the
-    // pending timeout clears a notice the reader has only just been shown.
-    if (dependencyCleanupTimer.current) clearTimeout(dependencyCleanupTimer.current);
-    setDependencyCleanupNotice(message);
-    dependencyCleanupTimer.current = setTimeout(() => {
-      dependencyCleanupTimer.current = null;
-      setDependencyCleanupNotice(null);
-    }, 4000);
-  };
-
-  const handleArchiveTask = async (taskId: string) => {
+  const handleArchiveTask = async (taskId: string, session: number) => {
     try {
       await apiClient.archiveTask(taskId);
-      closeTaskPage();
-      await refreshData();
     } catch (error) {
       console.error('Failed to archive task:', error);
-      // The task reached the archive and the commit after it failed. Close and refresh so the view
-      // shows what happened, and say so: a page left open on an archived task invites a retry.
-      if (readMovedFailureState(error, 'archiveState')) {
-        closeTaskPage();
-        try {
-          window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
-        } catch {
-          // A blocked dialog must not take the refresh down with it.
-        }
-        await refreshData();
-        return;
+      if (!readMovedFailureState(error, 'archiveState')) throw error;
+      try {
+        window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
+      } catch {
+        // A blocked dialog must not take the refresh down with it.
       }
-      // Any other failure is core's answer about the task the page still shows; the page reports it.
-      throw error;
     }
+
+    // The task moved even if its commit failed. Refresh it everywhere, but only close the page that started the archive.
+    const current = taskViewRef.current;
+    if (current.kind === 'page' && current.session === session) closeTaskPage();
+    await refreshData();
   };
 
   // Show loading state while checking initialization
   if (isInitialized === null) {
+    if (overviewTask && taskRoute) {
+      return <TaskPageLayout taskId={taskRoute.taskId} presentation={taskRoute.presentation} onClose={closeTaskPage} />;
+    }
     return (
-      <ThemeProvider>
-        <div className="min-h-screen flex items-center justify-center" role="status">
-          <LoadingSpinner size="md" text="" />
-          <span className="sr-only">Loading</span>
-        </div>
-      </ThemeProvider>
+      <div className="min-h-screen flex items-center justify-center" role="status">
+        <LoadingSpinner size="md" text="" />
+        <span className="sr-only">Loading</span>
+      </div>
     );
   }
 
   // Show initialization screen if not initialized
   if (isInitialized === false) {
-    return (
-      <ThemeProvider>
-        <InitializationScreen onInitialized={handleInitialized} />
-      </ThemeProvider>
-    );
+    return <InitializationScreen onInitialized={handleInitialized} />;
   }
 
   const tasksPage = (layout: TaskLayout) => (
@@ -850,7 +660,7 @@ function AppContent() {
       tasks={tasksPageTasks}
       statuses={statuses}
       availableLabels={availableLabels}
-      milestones={milestones}
+      milestones={milestoneFilterOptions}
       milestoneEntities={milestoneEntities}
       archivedMilestones={archivedMilestones}
       availablePriorities={config?.priorities}
@@ -871,7 +681,7 @@ function AppContent() {
   // open task (pageLocation), and the task is shown over it. A deeper path under a layout is not a task link.
   const invalidTaskLink = (
     <Navigate
-      to={pageBeneath(location)}
+      to={pageBeneath(location, overviewProject)}
       replace
       state={{ taskRouteError: 'That task link is not valid.' } satisfies TaskRouteState}
     />
@@ -904,16 +714,16 @@ function AppContent() {
         />
       )}
       {sections.docs && (
-        <Route
-          path="documentation/:id?/:title?"
-          element={<DocumentationDetail docs={docs} onRefreshData={refreshData} dateFormat={config?.dateFormat} />}
-        />
+        <>
+          <Route path="documentation" element={<DocumentationIndex docs={docs} isLoading={isLoading} error={loadError} onRetry={refreshData} dateFormat={config?.dateFormat} />} />
+          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+        </>
       )}
       {sections.decisions && (
-        <Route
-          path="decisions/:id?/:title?"
-          element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />}
-        />
+        <>
+          <Route path="decisions" element={<DecisionLog decisions={decisions} statuses={getDecisionStatusValues(config)} dateFormat={config?.dateFormat} />} />
+          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+        </>
       )}
     </>
   );
@@ -922,7 +732,7 @@ function AppContent() {
   const taskDetailsProps = {
     onSaved: refreshData,
     onTaskUpdated: acknowledgeTaskUpdate,
-    onDependencyCleanup: reportDependencyCleanup,
+    onDependencyCleanup,
     availableLabels,
     availableTasks: tasks,
     availablePriorities: config?.priorities,
@@ -938,6 +748,16 @@ function AppContent() {
   // The task the route names, which Layout shows over the Tasks page. Until its first read lands only the page's head
   // is drawn, so moving from one task to another never shows the list in between.
   const pageTask = taskView.kind === 'page' ? taskView.value : null;
+  // Keep the same task session and editor when the panel expands. A shared panel has an origin in its URL
+  // but no previous history entry, so Close must replace the full page with that origin.
+  const expandTask = taskRoute?.presentation === 'panel' ? () => {
+    const target = taskLinkTarget({ id: taskRoute.taskId, title: pageTask?.title ?? '' }, location, overviewProject);
+    const fileHash = viewedFileOf(location) ? location.hash : '';
+    navigate(target.href + fileHash, {
+      replace: true,
+      state: target.state ?? { background: pageBeneath(location, overviewProject), replaceOnClose: true, ...(overviewTask ? { fromOverview: true } : {}) } satisfies TaskRouteState,
+    });
+  } : undefined;
   const taskPage = sections.tasks && taskView.kind === 'page'
     ? pageTask
       ? (
@@ -945,19 +765,20 @@ function AppContent() {
           // One TaskDetails per task: another task gets a fresh one, so no form state carries over between tasks.
           key={pageTask.id}
           task={pageTask}
+          presentation={taskRoute?.presentation}
+          onExpand={expandTask}
           onClose={closeTaskPage}
-          onArchive={canWrite ? () => handleArchiveTask(pageTask.id) : undefined}
+          onArchive={canWrite ? () => handleArchiveTask(pageTask.id, taskView.session) : undefined}
           availableStatuses={statuses}
           {...taskDetailsProps}
         />
       )
-      : <TaskPageLayout taskId={taskView.id} onClose={closeTaskPage} />
+      : <TaskPageLayout taskId={taskView.id} presentation={taskRoute?.presentation} onExpand={expandTask} onClose={closeTaskPage} />
     : undefined;
 
   return (
-    <ThemeProvider>
       <TaskIdIndexProvider tasks={tasks}>
-        <Routes location={pageLocation}>
+        {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
             element={
@@ -965,6 +786,7 @@ function AppContent() {
                 projectName={projectName}
                 pagePath={pageLocation.pathname}
                 tasks={tasks}
+                milestoneCount={milestoneEntities.length}
                 docs={docs}
                 decisions={decisions}
                 isLoading={isLoading}
@@ -973,6 +795,7 @@ function AppContent() {
                 onRefreshData={refreshData}
                 duplicateRepairPlan={duplicateRepairPlan}
                 taskPage={taskPage}
+                taskPresentation={taskRoute?.presentation}
               />
             }
           >
@@ -988,24 +811,10 @@ function AppContent() {
             <Route path="settings" element={<Settings />} />
             {!canWrite && <Route path="*" element={<Navigate to={landingPath} replace />} />}
           </Route>
-        </Routes>
+        </Routes>}
 
       {taskRouteError && (
-        <div
-          ref={taskRouteAlertRef}
-          role="alert"
-          tabIndex={-1}
-          className="fixed left-1/2 top-4 z-[70] flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg focus:outline-none focus:ring-2 focus:ring-red-500 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
-        >
-          <span>{taskRouteError}</span>
-          <button
-            type="button"
-            className="shrink-0 font-medium underline decoration-red-300 underline-offset-2 hover:no-underline focus:outline-none focus:ring-2 focus:ring-red-500"
-            onClick={() => navigate(`${location.pathname}${location.search}`, { replace: true, state: null })}
-          >
-            Dismiss
-          </button>
-        </div>
+        <TaskRouteNotice message={taskRouteError} onDismiss={() => navigate(location, { replace: true, state: null })} />
       )}
 
       {canWrite && taskView.kind === 'create' && (
@@ -1023,13 +832,6 @@ function AppContent() {
         <SuccessToast message="Connection restored!" onDismiss={() => setShowReconnectToast(false)} />
       )}
 
-      {dependencyCleanupNotice && (
-        <SuccessToast
-          message={dependencyCleanupNotice}
-          onDismiss={() => setDependencyCleanupNotice(null)}
-        />
-      )}
-
       {/* Task Creation Confirmation Toast */}
       {taskConfirmation && (
         <SuccessToast
@@ -1043,18 +845,22 @@ function AppContent() {
         />
       )}
       </TaskIdIndexProvider>
-    </ThemeProvider>
   );
 }
 
 function App() {
+  const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
+  const projectId = browserSnapshot ? undefined : projectIdFromPath(window.location.pathname);
   const Router = browserSnapshot ? HashRouter : BrowserRouter;
   return (
-    <BrowserAccessProvider snapshot={browserSnapshot}>
+    <BrowserAccessProvider key={projectId} snapshot={browserSnapshot} projectId={projectId}>
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
-      <Router useTransitions={false}>
+      <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
-          <AppContent />
+          <ThemeProvider>
+            <AppContent onDependencyCleanup={onDependencyCleanup} />
+            {toast}
+          </ThemeProvider>
         </AddressBarLocationProvider>
       </Router>
     </BrowserAccessProvider>

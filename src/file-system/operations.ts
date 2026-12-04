@@ -11,6 +11,7 @@ import {
 	DEFAULT_STATUSES,
 	FALLBACK_STATUS,
 } from "../constants/index.ts";
+import { updateMarkdownFile } from "../markdown/document-file.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
@@ -26,6 +27,7 @@ import type {
 	ContentRecordKind,
 	Decision,
 	Document,
+	MarkdownDocumentFile,
 	Milestone,
 	Task,
 	TaskListFilter,
@@ -42,13 +44,15 @@ import {
 	documentIdKey,
 	documentIdsEqual,
 	documentNotFoundMessage,
-	findDocumentById,
+	findDocumentBySelector,
+	isDocumentFileSelector,
 	normalizeDocumentId,
 } from "../utils/document-id.ts";
 import { normalizeDocumentRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "../utils/entity-id.ts";
+import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
 	extractAnyPrefix,
@@ -109,7 +113,14 @@ interface LockAttemptSettings {
 }
 
 /** Config keys stored as YAML lists. `default_assignee` also accepts a single scalar. */
-type ConfigListKey = "statuses" | "labels" | "types" | "priorities" | "projects" | "default_assignee";
+type ConfigListKey =
+	| "statuses"
+	| "decision_statuses"
+	| "labels"
+	| "types"
+	| "priorities"
+	| "projects"
+	| "default_assignee";
 
 /**
  * A mapping key line, whatever characters the name uses. Keys Backlog does not read still end the
@@ -408,7 +419,32 @@ export class DraftIdentityError extends Error {
 	}
 }
 
+const PROJECT_FILE_TEXT_LIMIT = 1024 * 1024;
+
+export class ProjectFileError extends Error {
+	constructor(
+		readonly reason: "invalid" | "outside" | "missing" | "unsupported",
+		message: string,
+		readonly path?: string,
+	) {
+		super(message);
+	}
+}
+
+function formatMegabytes(bytes: number): string {
+	return `${Math.ceil((bytes / (1024 * 1024)) * 10) / 10} MB`;
+}
+
+export class BacklogDirectoryChangedError extends Error {
+	constructor() {
+		super(
+			"The configured Backlog directory changed. Restore its original value or restart the workspace browser to use the new directory.",
+		);
+	}
+}
+
 export class FileSystem {
+	private pinnedBacklogDirectory?: string;
 	private resolvedBacklogDir: string;
 	private resolvedBacklogDirName: string;
 	private resolvedConfigPath: string;
@@ -430,6 +466,20 @@ export class FileSystem {
 		this.resolvedBacklogDir = resolution.backlogPath ?? join(projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
 		this.resolvedConfigPath = resolution.configPath ?? join(this.resolvedBacklogDir, DEFAULT_FILES.CONFIG);
 		this.configSource = resolution.configSource ?? "folder";
+	}
+
+	/** A workspace project key owns one data directory for the lifetime of its Core. */
+	pinBacklogDirectory(): void {
+		this.pinnedBacklogDirectory = this.resolvedBacklogDir;
+	}
+
+	assertBacklogDirectoryBinding(candidate?: string): void {
+		if (this.pinnedBacklogDirectory === undefined) return;
+		const current =
+			candidate ??
+			resolveBacklogDirectory(this.projectRoot).backlogPath ??
+			join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
+		if (resolve(current) !== resolve(this.pinnedBacklogDirectory)) throw new BacklogDirectoryChangedError();
 	}
 
 	private async getBacklogDir(): Promise<string> {
@@ -481,10 +531,48 @@ export class FileSystem {
 		return this.projectRoot;
 	}
 
+	/** Resolves a local or absolute path to a regular file in this project's checkout. */
+	async resolveProjectFile(path: string): Promise<{ filePath: string; size: number }> {
+		if (!path || path.includes("\0")) throw new ProjectFileError("invalid", "The file path is empty or not valid.");
+		try {
+			// realpath must follow a directory link before applying a subsequent "..".
+			const candidate = isAbsolute(path) ? path : `${this.projectRoot}${sep}${path}`;
+			const filePath = await realpath(candidate);
+			if (!isWithin(await realpath(this.projectRoot), filePath)) {
+				throw new ProjectFileError("outside", `${path} is outside the project folder.`);
+			}
+			const stats = await stat(filePath);
+			if (stats.isDirectory()) throw new ProjectFileError("unsupported", `${path} is a folder, not a file.`);
+			if (!stats.isFile()) throw new ProjectFileError("unsupported", `${path} is not a regular file.`);
+			return { filePath, size: stats.size };
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" || code === "ENOTDIR")
+				throw new ProjectFileError("missing", `${path} is not in this checkout.`);
+			if (code === "ELOOP")
+				throw new ProjectFileError("unsupported", `${path} cannot be opened: its symbolic links form a loop.`);
+			throw error;
+		}
+	}
+
+	/** Reads small UTF-8 files. As in Git, a NUL in the first 8,000 bytes marks a binary file. */
+	async readProjectFileText(path: string): Promise<string> {
+		const { filePath, size } = await this.resolveProjectFile(path);
+		if (size > PROJECT_FILE_TEXT_LIMIT)
+			throw new ProjectFileError(
+				"unsupported",
+				`${path} is ${formatMegabytes(size)}. The viewer shows files up to ${formatMegabytes(PROJECT_FILE_TEXT_LIMIT)}.`,
+			);
+		const bytes = await readFile(filePath);
+		if (bytes.subarray(0, 8000).includes(0))
+			throw new ProjectFileError("unsupported", `${path} is a binary file, so the viewer does not show it.`);
+		return new TextDecoder().decode(bytes);
+	}
+
 	invalidateConfigCache(): void {
+		this.refreshConfigResolution();
 		this.cachedConfig = null;
 		this.cachedConfigSnapshot = null;
-		this.refreshConfigResolution();
 	}
 
 	getCachedConfigContent(sourceConfigPath: string): string | null {
@@ -517,6 +605,7 @@ export class FileSystem {
 	private applyConfigResolution(resolution: ReturnType<typeof resolveBacklogDirectory>): void {
 		const backlogDirName = resolution.backlogDir ?? DEFAULT_DIRECTORIES.BACKLOG;
 		const backlogDir = resolution.backlogPath ?? join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG);
+		this.assertBacklogDirectoryBinding(backlogDir);
 		if (resolve(backlogDir) !== resolve(this.resolvedBacklogDir)) {
 			this.invalidateTaskParseCache();
 		}
@@ -532,6 +621,7 @@ export class FileSystem {
 			throw new Error("Backlog directory must be a project-relative path.");
 		}
 		const nextBacklogDir = join(this.projectRoot, normalized);
+		this.assertBacklogDirectoryBinding(nextBacklogDir);
 		if (resolve(nextBacklogDir) !== resolve(this.resolvedBacklogDir)) {
 			this.invalidateTaskParseCache();
 		}
@@ -789,9 +879,18 @@ export class FileSystem {
 	}
 
 	/** Lock the stable ID before looking up a filename that another edit can change. */
-	async withContentRecordLock<T>(kind: ContentRecordKind, id: string, fn: () => Promise<T>): Promise<T> {
+	async withContentRecordLock<T>(
+		kind: ContentRecordKind,
+		id: string,
+		fn: () => Promise<T>,
+		documentFilePath?: string,
+	): Promise<T> {
 		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") return await fn();
-		const key = kind === "document" ? documentIdKey(id) : decisionIdKey(id);
+		const key = documentFilePath
+			? `file:${documentFilePath}`
+			: kind === "document"
+				? documentIdKey(id)
+				: decisionIdKey(id);
 		// An empty ID cannot match a record. Let the caller return its usual missing-record result.
 		if (!key) return await fn();
 		return await this.withEntityLock(kind, key, fn);
@@ -1648,6 +1747,7 @@ export class FileSystem {
 		document: Document,
 		subPath = "",
 	): Promise<{ relativePath: string; movedFrom: string | undefined }> {
+		if (document.kind === "file") throw new Error("A Markdown file must be edited at its existing path.");
 		if (document.archived) {
 			throw new Error(`Cannot save document ${document.id}: it is archived, and archived documents are read-only.`);
 		}
@@ -1671,6 +1771,24 @@ export class FileSystem {
 
 		document.path = relativePath;
 		return { relativePath, movedFrom };
+	}
+
+	async readDocumentSource(document: Document): Promise<string> {
+		const bytes = await readFile(this.contentRecordFilePath("document", document));
+		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+	}
+
+	async updateDocumentFile(
+		document: MarkdownDocumentFile,
+		changes: { title?: string; content?: string },
+	): Promise<Document> {
+		const original = await this.readDocumentSource(document);
+		if (parseDocument(original, document.path).kind !== "file")
+			throw new Error("This file now belongs to a managed document.");
+		const updated = updateMarkdownFile(original, changes);
+		const filePath = this.contentRecordFilePath("document", document);
+		if (updated !== original) await this.writeRecordFile(filePath, updated, filePath);
+		return parseDocument(updated, document.path);
 	}
 
 	/**
@@ -1734,7 +1852,7 @@ export class FileSystem {
 
 	/**
 	 * Reads the documents stored under one of the two document folders. `path` on each document is
-	 * relative to `directory`. README files are instructions, not documents, and are left out.
+	 * relative to `directory`. The archive contains only managed records.
 	 */
 	private async readDocumentsUnder(
 		directory: string,
@@ -1743,10 +1861,14 @@ export class FileSystem {
 	): Promise<Document[]> {
 		const docs: Document[] = [];
 		for (const relativePath of await this.findDocumentFiles(directory, otherDocumentsDir, unreadable)) {
-			if (basename(relativePath).toLowerCase() === "readme.md") continue;
+			if (directory === this.archiveDocsDir && basename(relativePath).toLowerCase() === "readme.md") continue;
 			try {
-				const content = await Bun.file(join(directory, ...relativePath.split("/"))).text();
-				docs.push({ ...parseDocument(content), path: relativePath });
+				const content = await readFile(join(directory, ...relativePath.split("/")), "utf8");
+				const document =
+					directory === this.docsDir
+						? parseDocument(content, relativePath)
+						: { ...parseDocument(content), path: relativePath };
+				docs.push(document);
 			} catch {
 				// One malformed file must not hide every other document from lookups.
 				unreadable?.push(relativePath);
@@ -1875,6 +1997,12 @@ export class FileSystem {
 	 * of its kind when it is archived. This is the one place that maps `archived` to a folder.
 	 */
 	contentRecordFilePath(kind: ContentRecordKind, record: ContentRecord): string {
+		if (kind === "document" && "kind" in record && record.kind === "file") {
+			if (!record.path || !isDocumentFileSelector(record.path)) throw new Error("Invalid document file path.");
+			const target = resolve(this.docsDir, ...record.path.split("/"));
+			if (!isWithin(this.docsDir, target)) throw new Error("Invalid document file path.");
+			return target;
+		}
 		const storage = this.contentRecordStorage(kind);
 		const folder = record.archived ? storage.archiveFolder : storage.folder;
 		return join(folder, ...storage.relativePath(record).split("/"));
@@ -1924,7 +2052,7 @@ export class FileSystem {
 	 * `Core.getDocument`, which fails closed when an archived file claims the same ID.
 	 */
 	async loadDocument(id: string): Promise<Document> {
-		const document = findDocumentById(await this.listDocuments(), id, (candidate) =>
+		const document = findDocumentBySelector(await this.listDocuments(), id, (candidate) =>
 			this.contentRecordProjectPath("document", candidate),
 		);
 		if (!document) {
@@ -2311,9 +2439,9 @@ ${description || `Milestone: ${title}`}`,
 	}
 
 	// Config operations
-	async loadConfig(): Promise<BacklogConfig | null> {
-		// Return cached config if available
-		if (this.cachedConfig !== null) {
+	/** Uncached reads see the file on disk and leave the config published by the running Core untouched. */
+	async loadConfig({ useCache = true }: { useCache?: boolean } = {}): Promise<BacklogConfig | null> {
+		if (useCache && this.cachedConfig !== null) {
 			return this.cachedConfig;
 		}
 
@@ -2333,8 +2461,14 @@ ${description || `Milestone: ${title}`}`,
 		// A value Backlog cannot read is reported, not swallowed: callers must not silently
 		// fall back to defaults while the config file says something else.
 		const config = this.parseConfig(content);
-		this.cachedConfig = config;
-		this.cachedConfigSnapshot = { path: configPath, content };
+		if (this.pinnedBacklogDirectory !== undefined && this.configSource === "root") {
+			const resolution = resolveBacklogDirectoryFromRootConfig(this.projectRoot, config.backlogDirectory);
+			this.assertBacklogDirectoryBinding(resolution.backlogPath ?? join(this.projectRoot, DEFAULT_DIRECTORIES.BACKLOG));
+		}
+		if (useCache) {
+			this.cachedConfig = config;
+			this.cachedConfigSnapshot = { path: configPath, content };
+		}
 		return config;
 	}
 
@@ -2358,6 +2492,7 @@ ${description || `Milestone: ${title}`}`,
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 		const content = serializeConfig(normalizedConfig, original, configPath);
+		this.assertBacklogDirectoryBinding();
 		await Bun.write(configPath, content);
 		this.cachedConfig = normalizedConfig;
 		this.cachedConfigSnapshot = { path: configPath, content };
@@ -2412,6 +2547,7 @@ ${description || `Milestone: ${title}`}`,
 		const parseListValue = (key: ConfigListKey) =>
 			parseConfigListValue(content, key, this.resolvedConfigPath, rootIndent);
 		config.statuses = parseListValue("statuses");
+		config.decisionStatuses = parseListValue("decision_statuses");
 		config.labels = parseListValue("labels");
 		config.types = parseListValue("types");
 		config.priorities = parseListValue("priorities");
@@ -2513,6 +2649,7 @@ ${description || `Milestone: ${title}`}`,
 			defaultAssignee: config.defaultAssignee,
 			defaultReporter: config.defaultReporter,
 			statuses: config.statuses || [...DEFAULT_STATUSES],
+			decisionStatuses: config.decisionStatuses,
 			labels: config.labels || [],
 			types: config.types,
 			priorities: config.priorities,

@@ -25,11 +25,12 @@ Running `backlog config` with no arguments launches the interactive advanced wiz
 | `defaultStatus`   | First column       | `To Do`                       |
 | `definition_of_done` | Default DoD checklist items for new tasks | `(not set)` |
 | `statuses`        | Board columns      | `[To Do, In Progress, Done]`  |
+| `decision_statuses` | Allowed decision statuses, in project order | `[proposed, accepted, rejected, superseded]` |
 | `priorities`      | Ordered task priority labels | `[High, Medium, Low]` |
 | `projects`        | Allowed project values for monorepo backlogs | `(not set)` |
 | `dateFormat`      | Display-only date format | `yyyy-mm-dd`            |
 | `includeDatetimeInDates` | Add time to new dates | `true`              |
-| `defaultEditor`   | Editor for 'E' key | Platform default (nano/notepad) |
+| `defaultEditor`   | Editor for the TUI's 'E' key and the browser's Open in editor; `EDITOR` takes precedence | Platform default (nano/notepad) |
 | `defaultPort`     | Web UI port        | `6420`                        |
 | `autoOpenBrowser` | Open browser automatically | `true`            |
 | `remoteOperations`| Enable remote git operations | `true`           |
@@ -45,6 +46,8 @@ Running `backlog config` with no arguments launches the interactive advanced wiz
 
 > Editor setup guide: See [Configuring VIM and Neovim as Default Editor](backlog/docs/doc-002%20-%20Configuring-VIM-and-Neovim-as-Default-Editor.md) for configuration tips and troubleshooting interactive editors.
 
+> **Editor**: The TUI's 'E' key and the browser's Open in editor use the same editor: the `EDITOR` environment variable when it is set, otherwise `defaultEditor`, otherwise the platform default (nano, or notepad on Windows). The browser can only start an editor that opens its own window, such as `code --wait`. For an editor that runs in a terminal, such as vim or nano, it shows the file's path to copy instead. Set the editor with `backlog config set defaultEditor "code --wait"`; the browser's settings and first-run setup do not offer it.
+
 > **Note**: Set `remoteOperations: false` to work offline. This disables git fetch operations and loads tasks from local branches only, useful when working without network connectivity.
 
 > **Git Control**: By default, `autoCommit` is set to `false`, giving you full control over your git history. Task operations will modify files but won't automatically commit changes. Set `autoCommit: true` if you prefer automatic commits for each task operation.
@@ -56,6 +59,8 @@ Running `backlog config` with no arguments launches the interactive advanced wiz
 > **Status Change Callbacks**: Set `onStatusChange` to run a shell command whenever a task's status changes. Available variables: `$TASK_ID`, `$OLD_STATUS`, `$NEW_STATUS`, `$TASK_TITLE`. Per-task override via `onStatusChange` in task frontmatter. Example: `'if [ "$NEW_STATUS" = "In Progress" ]; then claude "Task $TASK_ID ($TASK_TITLE) has been assigned to you. Please implement it." & fi'`
 
 > **Default Assignee**: `defaultAssignee` is a list, so `backlog config set defaultAssignee "@alice,@bob"` stores both names. Every create surface (CLI `task create` and `draft create`, the creation wizard, TUI, Web, MCP) applies it when no assignee is supplied. An explicit assignee replaces the default entirely instead of merging with it, and setting the value to an empty string clears the default so new tasks start unassigned. To keep a single task unassigned while the default stays configured, pass an explicit empty assignee: `backlog task create "Title" -a ""`. The same value clears existing assignees on edit: `backlog task edit BACK-1 -a ""` (MCP `task_create`/`task_edit` use an empty `assignee` array). When editing `config.yml` by hand, quote the names (`default_assignee: ["@alice"]`) because `@` starts a reserved YAML character; a value YAML cannot read is ignored rather than guessed at.
+
+A new decision without a status uses the configured spelling of `proposed` if present, otherwise the first `decision_statuses` entry. Removing a status leaves existing decisions readable. Editing another field preserves their stored status. Explicitly setting an unlisted status is refused.
 
 > **Priority Values**: Set `priorities` to an ordered list of labels such as `["Very High", "High", "Medium", "Low", "Very Low"]`. The first value sorts highest. CLI, MCP, and Web inputs accept configured values case-insensitively and store normalized lowercase values in task frontmatter.
 

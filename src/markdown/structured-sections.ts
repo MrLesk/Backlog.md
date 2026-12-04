@@ -32,6 +32,10 @@ const DECISION_SECTION_CONFIG: Record<DecisionSectionKey, SectionConfig> = {
 	consequences: { title: "Consequences", markerId: "CONSEQUENCES" },
 	alternatives: { title: "Alternatives", markerId: "ALTERNATIVES" },
 };
+export function decisionSectionTitle(key: DecisionSectionKey): string {
+	return DECISION_SECTION_CONFIG[key].title;
+}
+
 const MARKED_SECTION_CONFIG = { ...SECTION_CONFIG, ...DECISION_SECTION_CONFIG };
 type MarkedSectionKey = StructuredSectionKey | DecisionSectionKey;
 
@@ -1545,10 +1549,8 @@ export class AmbiguousDecisionSectionError extends Error {
 	}
 }
 
-interface DecisionSectionRange {
+interface DecisionSectionRange extends SentinelBlock {
 	key: DecisionSectionKey;
-	bodyStart: number;
-	bodyEnd: number;
 	marked: boolean;
 }
 
@@ -1577,10 +1579,13 @@ function decisionSectionRanges(content: string): DecisionSectionRange[] {
 		if (!key) continue;
 		const block = blocks.find((block) => block.start === heading.start && block.key === key);
 		const newline = content.indexOf("\n", heading.end);
+		const end = headings[index + 1]?.start ?? content.length;
 		ranges.push({
 			key,
+			start: heading.start,
+			end: block?.end ?? end,
 			bodyStart: block?.bodyStart ?? (newline < 0 ? content.length : newline + 1),
-			bodyEnd: block?.bodyEnd ?? headings[index + 1]?.start ?? content.length,
+			bodyEnd: block?.bodyEnd ?? end,
 			marked: block !== undefined,
 		});
 	}
@@ -1595,20 +1600,6 @@ function assertUniqueDecisionSections(ranges: DecisionSectionRange[]): void {
 	}
 }
 
-/** Raw editors must validate structure before extraction can hide a pasted delimiter or duplicate section. */
-export function assertDecisionEditorStructure(original: string, edited: string): void {
-	const markerLines = (source: string) =>
-		source
-			.split("\n")
-			.map((line) => line.trimEnd())
-			.filter((line) => SECTION_SENTINEL_LINE_REGEX.test(line))
-			.join("\n");
-	if (markerLines(original) !== markerLines(edited)) {
-		throw new Error("Keep decision section marker lines unchanged and edit only the section text.");
-	}
-	assertUniqueDecisionSections(decisionSectionRanges(edited));
-}
-
 /** Read section fields without exposing the stored marker lines. Duplicate headings are refused on write. */
 export function getDecisionSections(content: string): Partial<Record<DecisionSectionKey, string>> {
 	const sections: Partial<Record<DecisionSectionKey, string>> = {};
@@ -1616,6 +1607,22 @@ export function getDecisionSections(content: string): Partial<Record<DecisionSec
 		sections[range.key] ??= content.slice(range.bodyStart, range.bodyEnd).replace(/\r\n/g, "\n").trim();
 	}
 	return sections;
+}
+
+/** Keep free text, custom sections and repeated headings when a reader displays the four managed fields separately. */
+export function getAdditionalDecisionMarkdown(content: string): string {
+	const parts: string[] = [];
+	const seen = new Set<DecisionSectionKey>();
+	let previousEnd = 0;
+	for (const { key, start, end } of decisionSectionRanges(content)) {
+		// getDecisionSections selects the first section for each field. Later occurrences still belong to the reader.
+		if (seen.has(key)) continue;
+		parts.push(content.slice(previousEnd, start));
+		seen.add(key);
+		previousEnd = end;
+	}
+	parts.push(content.slice(previousEnd));
+	return stripDecisionSectionMarkers(parts.join("\n\n")).trim();
 }
 
 /** Hide only structural marker lines when displaying the complete decision body. */

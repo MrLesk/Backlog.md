@@ -6,7 +6,7 @@ import type { DuplicateRepairPlan, DuplicateRepairResult } from "../core/duplica
 import { serializeTask } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { SearchResult, Task } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup, sleep, withTimeout } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, sleep, standaloneProjectOf, withTimeout } from "./test-utils.ts";
 
 let testDir: string;
 let server: BacklogServer | null = null;
@@ -76,7 +76,7 @@ describe("duplicate repair server boundary", () => {
 	it("publishes a real preview refresh once before queued watcher reconciliation", async () => {
 		const messages: string[] = [];
 		const socket = new WebSocket(`ws://127.0.0.1:${serverPort}`);
-		const serverCore = (server as unknown as { core: Core }).core;
+		const serverCore = standaloneProjectOf(server).core;
 		const originalLoadTasks = serverCore.loadTasks;
 		await withTimeout(
 			new Promise<void>((resolve, reject) => {
@@ -142,7 +142,7 @@ describe("duplicate repair server boundary", () => {
 	});
 
 	it("builds one preview from one Core-owned active and archived snapshot", async () => {
-		const serverCore = (server as unknown as { core: Core }).core;
+		const serverCore = standaloneProjectOf(server).core;
 		const originalListTasks = serverCore.filesystem.listTasks.bind(serverCore.filesystem);
 		const originalListArchivedTasks = serverCore.filesystem.listArchivedTasks.bind(serverCore.filesystem);
 		let activeLoads = 0;

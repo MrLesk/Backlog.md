@@ -1,9 +1,10 @@
 import type { Task } from "../types/index.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
-import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
+import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import type { Core } from "./backlog.ts";
+import type { TaskCorpusSnapshot } from "./content-store.ts";
 
 /**
  * The records a read is allowed to resolve relationships against, loaded once and shared by every
@@ -46,12 +47,29 @@ export async function loadTaskCorpus(
 	}
 
 	const storeTasks = await core.queryTasks({ includeCrossBranch: true });
+	const { identityIndex } = (await core.getContentStore()).getTaskCorpusSnapshot();
+	return taskCorpusFromSnapshot({
+		tasks: storeTasks,
+		activeTasks: workingCopyTasks,
+		archivedTasks,
+		config,
+		identityIndex,
+	});
+}
+
+/** Use the working copy first, then the other branches of this same project, as the task detail read does. */
+export function taskCorpusFromSnapshot({
+	tasks: storeTasks,
+	activeTasks: workingCopyTasks,
+	archivedTasks,
+	config,
+	identityIndex,
+}: TaskCorpusSnapshot): TaskCorpus {
 	const workingCopyIds = new Set(workingCopyTasks.map((task) => canonicalTaskId(task.id)));
 
 	// The cross-branch store's task list excludes archived records, so an identity that only exists
 	// as an archived record on some branch would otherwise read as missing here. Its identity index
 	// still knows those records; add the ones the local archived corpus does not already cover.
-	const identityIndex = (await core.getContentStore()).getTaskCorpusSnapshot().identityIndex;
 	const localArchivedIds = new Set(archivedTasks.map((task) => canonicalTaskId(task.id)));
 	const crossBranchArchived = (identityIndex?.getTasks(true) ?? []).filter(
 		(task) => task.source === "archived" && !localArchivedIds.has(canonicalTaskId(task.id)),
@@ -60,7 +78,7 @@ export async function loadTaskCorpus(
 	return {
 		tasks: [...workingCopyTasks, ...storeTasks.filter((task) => !workingCopyIds.has(canonicalTaskId(task.id)))],
 		archivedTasks: [...archivedTasks, ...crossBranchArchived],
-		statuses,
+		statuses: config?.statuses,
 		// Both merges above resolve an ID the working copy also holds to the local record, which is
 		// the right answer for an identity only one file claims and a guess for one several do. The
 		// index knows which is which, so the collisions travel with the corpus rather than being
@@ -111,7 +129,11 @@ export function toTaskDetail(task: Task, corpus: TaskCorpus): TaskDetail {
  */
 export function withReadiness(tasks: readonly Task[], corpus: TaskCorpus): TaskListItem[] {
 	const graph = createReadinessGraph(corpus);
-	return tasks.map((task) => ({ ...task, isReady: getTaskReadiness(task, graph).isReady }));
+	return tasks.map((task) => toTaskListItem(task, graph));
+}
+
+export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem {
+	return { ...task, isReady: getTaskReadiness(task, graph).isReady };
 }
 
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */

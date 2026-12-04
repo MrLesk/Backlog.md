@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { $ } from "bun";
 import { FileSystem } from "../file-system/operations.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import { createUniqueTestDir, safeCleanup, withTimeout } from "./test-utils.ts";
 
@@ -17,7 +17,7 @@ type DueDateServerHandlers = {
 
 describe("BacklogServer due date endpoints", () => {
 	let testDir: string;
-	let server: BacklogServer | null;
+	let server: BrowserProject | null;
 	let handlers: DueDateServerHandlers;
 
 	beforeEach(async () => {
@@ -36,7 +36,7 @@ describe("BacklogServer due date endpoints", () => {
 			checkActiveBranches: false,
 			autoCommit: false,
 		});
-		server = new BacklogServer(testDir);
+		server = new BrowserProject(testDir);
 		handlers = server as unknown as DueDateServerHandlers;
 	});
 

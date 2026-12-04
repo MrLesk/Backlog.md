@@ -1,10 +1,11 @@
+import PropertySelect from "./PropertySelect";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal, { isExpandedCombobox } from "./Modal";
-import { apiClient, ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
-import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useBrowserAccess, useTaskProjectLabel } from "../contexts/BrowserAccessContext";
 import MDEditor from "@uiw/react-md-editor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
@@ -18,8 +19,9 @@ import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import TaskBranch from "./TaskBranch";
 import TaskFileList from "./TaskFileList";
+import TaskFileViewer from "./TaskFileViewer";
 import TaskLink, { useOpenTask } from "./TaskLink";
-import TaskPageLayout, { TaskColumns, TaskPanel, TaskSection } from "./TaskPageLayout";
+import TaskPageLayout, { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskColumns, TaskPanel, TaskSection } from "./TaskPageLayout";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getProjectValues, resolveProjectValue } from "../../utils/project-config";
@@ -28,10 +30,15 @@ import { formatReadinessBlockers } from "../../utils/readiness";
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
+import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
+import { useNavigate } from "react-router-dom";
 import { describeSubtasks } from "./SubtaskControls";
 import SubtaskTree from "./SubtaskTree";
 
 interface Props {
+  presentation?: TaskPresentation;
+  onExpand?: () => void;
   task?: Task | TaskDetail; // Absent while creating a task or a draft
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
@@ -166,6 +173,8 @@ const buildTaskDetailsFormState = ({
  * while it shows something.
  */
 export default function TaskDetails({
+  presentation = "page",
+  onExpand,
   task,
   onClose,
   onSaved,
@@ -187,7 +196,8 @@ export default function TaskDetails({
   dateFormat,
 }: Props) {
   const { theme } = useTheme();
-  const { canWrite } = useBrowserAccess();
+  const taskProjectLabel = useTaskProjectLabel();
+  const { apiClient, canWrite } = useBrowserAccess();
   const isCreateMode = !task;
   const isReadOnlyRecord = Boolean(task && isReadOnlyTask(task));
   const isReadOnly = !canWrite || isReadOnlyRecord;
@@ -200,6 +210,17 @@ export default function TaskDetails({
   const [interactiveMode, setMode] = useState<Mode>(isCreateMode ? "create" : "preview");
   const mode = canWrite ? interactiveMode : "preview";
   const canEditPreview = mode === "preview" && !isReadOnly;
+  // The files of a task open in the viewer while the task is being read on a live server (canWrite is false only in a
+  // static export, which has no server to read files from). The viewed file is the address's #file= fragment, read from
+  // the address bar, because inside the routes the location is the page beneath the task.
+  const addressBarLocation = useAddressBarLocation();
+  const navigate = useNavigate();
+  const canOpenFiles = canWrite && !isCreateMode && mode === "preview";
+  const viewedFile = canOpenFiles ? viewedFileOf(addressBarLocation) : null;
+  const showTaskText = () => {
+    const taskText = taskTextTarget(addressBarLocation);
+    navigate(taskText.to, { state: taskText.state, replace: taskText.replace });
+  };
   const modeRef = useRef(mode);
   const formBaselineRef = useRef<TaskDetailsFormState | null>(null);
   const formRevisionRef = useRef(task?.revision);
@@ -555,7 +576,8 @@ export default function TaskDetails({
       void handleSave();
       return;
     }
-    if (mode !== "preview" || isEditableKeyboardTarget(e.target)) {
+    // While a file is open the page has no Edit button, so E does not edit either.
+    if (mode !== "preview" || viewedFile || isEditableKeyboardTarget(e.target)) {
       return;
     }
     if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1447,7 +1469,7 @@ export default function TaskDetails({
     ...typeOptions.map((value) => ({ value, label: value })),
   ];
   const projectChoices = [
-    { value: "", label: "No Project" },
+    { value: "", label: `No ${taskProjectLabel}` },
     ...(!canonicalProjectSelection && project.trim() ? [{ value: project, label: `${project} (not configured)` }] : []),
     ...projectOptions.map((value) => ({ value, label: value })),
   ];
@@ -1462,7 +1484,7 @@ export default function TaskDetails({
   const milestoneLabel = resolveMilestoneLabel(milestoneSelectionValue);
 
   const properties = (
-    <TaskPanel title="Properties">
+    <TaskPanel title="Properties" plain={presentation === "panel"}>
       <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
         {/* In the dialog that creates a task every property is a field to fill in, so their frames show (property-field). */}
         <dl
@@ -1569,10 +1591,10 @@ export default function TaskDetails({
           </PropertyRow>
 
           {projectOptions.length > 0 && (
-            <PropertyRow label="Project">
+            <PropertyRow label={taskProjectLabel}>
               {canChangeProperties ? (
                 <PropertySelect
-                  label="Task project"
+                  label={`Task ${taskProjectLabel.toLowerCase()}`}
                   value={projectSelectionValue}
                   choices={projectChoices}
                   onChange={(value) => void handleInlineMetaUpdate({ project: value })}
@@ -1681,6 +1703,8 @@ export default function TaskDetails({
   );
 
   // Removing an entry saves at once whenever the task can be changed; the field that adds one is offered in preview mode.
+  // References and modified files open in the file viewer and the editor while the task is being read.
+  const fileViewer = canOpenFiles ? { viewedFile } : undefined;
   const fileLists = (
     <>
       {(canWrite || references.length > 0) && (
@@ -1692,6 +1716,7 @@ export default function TaskDetails({
           onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}
           onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
           addPlaceholder="URL or file path"
+          fileViewer={fileViewer}
         />
       )}
       {(canWrite || modifiedFiles.length > 0) && (
@@ -1704,6 +1729,7 @@ export default function TaskDetails({
           onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ modifiedFiles: [...modifiedFiles, value] }) : undefined}
           addPlaceholder="Path from the project root"
           scrolls
+          fileViewer={fileViewer}
         />
       )}
       {documentation.length > 0 && (
@@ -1723,15 +1749,7 @@ export default function TaskDetails({
         actions={<div className="flex flex-nowrap items-center justify-end gap-2">{editActions}</div>}
       >
         {error && <p role="alert" className="mb-3 text-sm text-blocked">{error}</p>}
-        <TaskColumns
-          main={sections}
-          side={
-            <>
-              {properties}
-              {fileLists}
-            </>
-          }
-        />
+        <TaskColumns main={sections} properties={properties} files={fileLists} />
       </Modal>
     );
   }
@@ -1802,6 +1820,8 @@ export default function TaskDetails({
 
   return (
     <TaskPageLayout
+      presentation={presentation}
+      onExpand={onExpand}
       taskId={task.id}
       label={`${task.id}: ${title}`}
       onClose={closeTask}
@@ -1816,22 +1836,18 @@ export default function TaskDetails({
         )
       }
       main={sections}
-      side={
-        <>
-          {properties}
-          {fileLists}
-        </>
-      }
+      properties={properties}
+      files={fileLists}
       onKeyDownCapture={handlePageKeyDownCapture}
+      file={
+        viewedFile
+          ? { path: viewedFile, viewer: <TaskFileViewer path={viewedFile} onBack={showTaskText} />, onClose: showTaskText }
+          : undefined
+      }
     />
   );
 }
 
-/** The two kinds of buttons of the page head and the create dialog, as drawn: outlined, and ink for the main action. */
-const SECONDARY_BUTTON =
-  "inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50";
-const PRIMARY_BUTTON =
-  "inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50";
 const TEXT_FIELD =
   "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus-ring";
 /** The quiet type chip and the label chips of the Tasks page's rows. */
@@ -1868,49 +1884,6 @@ function ReadinessMark({ isReady }: { isReady: boolean }) {
 function PropertyText({ value, mono = false }: { value: string; mono?: boolean }) {
   if (!value) return <span className="font-mono text-xs font-normal text-ink-3">None</span>;
   return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs font-normal text-ink-2" : ""}`}>{value}</span>;
-}
-
-interface PropertySelectProps {
-  /** The accessible name of the select, such as "Task status". */
-  label: string;
-  value: string;
-  choices: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  describedBy?: string;
-  invalid?: boolean;
-  /** The value as drawn: a status mark, priority bars, a chip or text. */
-  children: React.ReactNode;
-}
-
-/**
- * A property value that changes in place: the value is drawn as in the page, and a native select lies over it,
- * invisible, so a click anywhere on it opens the choices and the keyboard and screen readers use the select as usual.
- * Only a change of the choice calls onChange. The filter panel of the Tasks page draws its selects the same way.
- */
-function PropertySelect({ label, value, choices, onChange, disabled, describedBy, invalid, children }: PropertySelectProps) {
-  return (
-    <span className="relative inline-flex property-field min-w-0 items-center gap-[7px] hover:bg-hover has-[select:disabled]:opacity-60">
-      <span aria-hidden="true" className="flex min-w-0 items-center gap-[7px]">
-        {children}
-      </span>
-      <select
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-invalid={invalid || undefined}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-      >
-        {choices.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
-    </span>
-  );
 }
 
 /** Acceptance criteria or Definition of Done items outside edit mode, each checked in place while the task can change. */
@@ -1953,7 +1926,7 @@ function Checklist({
 function MarkdownText({ source, theme }: { source: string; theme: "light" | "dark" }) {
   return (
     <div className="task-markdown" data-color-mode={theme}>
-      <MermaidMarkdown source={source} />
+      <MermaidMarkdown source={source} theme={theme} />
     </div>
   );
 }

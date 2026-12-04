@@ -8,7 +8,7 @@ import type { GitOperations } from "../git/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
-import { archiveTaskFile, createUniqueTestDir, retry, safeCleanup } from "./test-utils.ts";
+import { archiveTaskFile, createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let filesystem: FileSystem;
@@ -307,7 +307,7 @@ describe("BacklogServer task SPA fallback", () => {
 	});
 
 	it("routes browser task reads and mutations through Core without direct task-corpus filesystem calls", async () => {
-		const serverInternals = server as unknown as { core: { filesystem: FileSystem } };
+		const serverInternals = standaloneProjectOf(server);
 		const taskFilesystem = serverInternals.core.filesystem;
 		const directCalls: string[] = [];
 		const originals = {
@@ -401,7 +401,7 @@ describe("BacklogServer task SPA fallback", () => {
 
 	it("prefers the freshly read current-worktree task over stale store content", async () => {
 		const contentStore = await (
-			server as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
+			standaloneProjectOf(server) as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
 		).getContentStoreInstance();
 		const originalGetTasks = contentStore.getTasks.bind(contentStore);
 		const storedTask = await filesystem.loadTask(routedTask.id);
@@ -514,7 +514,7 @@ describe("BacklogServer task SPA fallback", () => {
 
 	it("fails closed when a visible cross-branch task collides with a local padded ID", async () => {
 		const contentStore = await (
-			server as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
+			standaloneProjectOf(server) as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
 		).getContentStoreInstance();
 		const refreshTasks = contentStore.refreshTasks.bind(contentStore);
 		contentStore.refreshTasks = async () => {};
@@ -543,7 +543,7 @@ describe("BacklogServer task SPA fallback", () => {
 	it("takes exactly two branch-tip snapshots for a cold cross-branch task list", async () => {
 		await restartWithActiveBranchCollision("BACK-1", true);
 		const coreGit = (
-			server as unknown as {
+			standaloneProjectOf(server) as unknown as {
 				core: {
 					git: {
 						listRecentBranchTips: (days: number) => Promise<Array<{ name: string; commit: string }>>;
@@ -573,7 +573,7 @@ describe("BacklogServer task SPA fallback", () => {
 		expect((await request("/api/tasks?crossBranch=true", {}, 10000)).status).toBe(200);
 
 		const coreGit = (
-			server as unknown as {
+			standaloneProjectOf(server) as unknown as {
 				core: {
 					git: {
 						listRecentBranchTips: (days: number) => Promise<Array<{ name: string; commit: string }>>;
@@ -619,7 +619,7 @@ describe("BacklogServer task SPA fallback", () => {
 	});
 
 	it("coalesces concurrent ref fingerprints and skips full reloads while refs are unchanged", async () => {
-		const serverInternals = server as unknown as {
+		const serverInternals = standaloneProjectOf(server) as unknown as {
 			core: {
 				git: {
 					listRecentBranchTips: (days: number) => Promise<Array<{ name: string; commit: string }>>;
@@ -673,7 +673,7 @@ describe("BacklogServer task SPA fallback", () => {
 	it("coalesces one full reload when concurrent reads observe a changed ref snapshot", async () => {
 		await restartWithActiveBranchCollision("BACK-001");
 		const contentStore = await (
-			server as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
+			standaloneProjectOf(server) as unknown as { getContentStoreInstance: () => Promise<ContentStore> }
 		).getContentStoreInstance();
 		const originalRefreshTasks = contentStore.refreshTasks.bind(contentStore);
 		let refreshCount = 0;
@@ -771,7 +771,7 @@ describe("BacklogServer task SPA fallback", () => {
 		// Warm the store so the counted requests measure steady-state list serving.
 		expect((await request("/api/tasks")).status).toBe(200);
 
-		const serverFilesystem = (server as unknown as { core: { filesystem: FileSystem } }).core.filesystem;
+		const serverFilesystem = standaloneProjectOf(server).core.filesystem;
 		const originalListTasks = serverFilesystem.listTasks.bind(serverFilesystem);
 		let workingCopyScans = 0;
 		serverFilesystem.listTasks = async (...args) => {
@@ -894,7 +894,7 @@ describe("BacklogServer task SPA fallback", () => {
 		expect((await request("/api/task/BACK-1")).status).toBe(409);
 		expect((await request("/api/tasks?crossBranch=true")).status).toBe(200);
 
-		const activeServer = server as unknown as {
+		const activeServer = standaloneProjectOf(server) as unknown as {
 			core: { filesystem: FileSystem };
 			contentStore: ContentStore | null;
 		};
@@ -1073,7 +1073,7 @@ describe("BacklogServer task SPA fallback", () => {
 		await replaceCollisionBranchTask("BACK-001", "Uncached collision generation");
 		const collisionCommit = (await $`git rev-parse collision-shadow`.cwd(TEST_DIR).quiet()).text().trim();
 		const coreGit = (
-			server as unknown as {
+			standaloneProjectOf(server) as unknown as {
 				core: {
 					git: {
 						listTreeBlobs: GitOperations["listTreeBlobs"];

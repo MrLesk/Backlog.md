@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
@@ -38,6 +38,7 @@ describe("CLI Integration", () => {
 			},
 			false,
 		);
+		await Bun.write(join(core.filesystem.docsDir, "guides", "README.md"), "# Unmanaged export proof");
 		const assets = join(core.filesystem.docsDir, "..", "assets");
 		const output = join(TEST_DIR, "public", "backlog");
 		await Bun.write(join(assets, "task.txt"), "task attachment");
@@ -47,12 +48,14 @@ describe("CLI Integration", () => {
 		const index = Bun.file(join(output, "index.html"));
 		await $`bun ${CLI_PATH} browser export ${output} --tasks --docs`.cwd(TEST_DIR).quiet();
 		expect(await index.text()).toContain("Publishing guide");
+		expect(await index.text()).toContain("Unmanaged export proof");
 		expect(await Bun.file(join(output, "assets", "guide.txt")).text()).toBe("guide attachment");
 
 		await $`bun ${CLI_PATH} browser export ${output} --tasks`.cwd(TEST_DIR).quiet();
 		const taskExport = await index.text();
 		expect(taskExport).toContain("Publish this task");
 		expect(taskExport).not.toContain("Publishing guide");
+		expect(taskExport).not.toContain("Unmanaged export proof");
 		expect(await Bun.file(join(output, "assets", "guide.txt")).exists()).toBe(false);
 		expect(await Bun.file(join(output, "assets", "task.txt")).text()).toBe("task attachment");
 		expect(await Bun.file(join(output, "assets", "site.txt")).text()).toBe("site attachment");
@@ -237,14 +240,15 @@ describe("CLI Integration", () => {
 
 		it("should list decisions with id, title, and status as plain text", async () => {
 			await $`bun ${CLI_PATH} decision create "Choose Stack" -s accepted`.cwd(TEST_DIR).quiet();
-			await $`bun ${CLI_PATH} decision create "Adopt Free Form Status" -s "Under Review"`.cwd(TEST_DIR).quiet();
+			await appendFile(join(TEST_DIR, "backlog", "config.yml"), '\ndecision_statuses: ["accepted", "Under Review"]\n');
+			await $`bun ${CLI_PATH} decision create "Under review decision" -s "Under Review"`.cwd(TEST_DIR).quiet();
 
 			const result = await $`bun ${CLI_PATH} decision list --plain`.cwd(TEST_DIR).quiet();
 			expect(result.exitCode).toBe(0);
 			const lines = result.stdout.toString().trim().split("\n");
 			expect(lines).toEqual([
 				"decision-1 - Choose Stack (accepted)",
-				"decision-2 - Adopt Free Form Status (Under Review)",
+				"decision-2 - Under review decision (Under Review)",
 			]);
 		});
 

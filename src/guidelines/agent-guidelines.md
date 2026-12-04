@@ -760,6 +760,10 @@ backlog doc list
 # View a specific doc
 backlog doc view doc-1
 
+# Open ordinary Markdown by its exact path relative to the configured docs folder
+backlog doc view ./guides/README.md
+backlog doc update ./guides/README.md --title "Guide"
+
 # Archive a doc that is no longer needed (its file moves to backlog/archive/docs/)
 backlog doc archive doc-1
 
@@ -773,7 +777,7 @@ backlog doc delete doc-1
 #### MCP / API Usage
 
 - Use `document_create` to create documents with title, content, optional type/tags, and optional docs-directory-relative path.
-- Use `document_update` to update document content, title, type, tags, or path while preserving document metadata.
+- Use `document_update` to update a managed document by ID. For an ordinary Markdown file, prefix the exact docs-relative path with `./` and pass it as `id` and supply `title`, `content`, or both. Its filename and other front matter are preserved. Archive, restore, and delete apply to managed records.
 - Use `document_archive` to archive a document by ID. It follows the same rules as `backlog doc archive`.
 - Use `document_restore` and `document_delete` to restore or delete an archived document by ID. They follow the same rules as `backlog doc restore` and `backlog doc delete`.
 - Document responses include the persisted docs-relative file path so agents can reference the created file without scanning source internals.
@@ -790,6 +794,8 @@ backlog doc delete doc-1
 - Prefer CLI, MCP, or Web document APIs over ad-hoc file writes so frontmatter and metadata remain valid.
 
 ### Decision Management
+
+Run `backlog config get decisionStatuses` to see the allowed statuses. Change `decision_statuses` in the project configuration file to add or remove a choice.
 
 Decisions are records of choices, kept in `backlog/decisions/`. The CLI creates, lists, views and edits decisions, and archives, restores, and deletes them; MCP has no decision tools. The first edit adds section markers in place. Unknown metadata and text outside the four managed sections stay unchanged. Duplicate known section headings must be resolved before saving. Auto-commit refuses edits when a decision links to content outside the Git repository; disable auto-commit for that edit.
 

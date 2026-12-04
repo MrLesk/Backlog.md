@@ -95,8 +95,9 @@ describe("Task page modified files panel", () => {
 		expect(listClasses).toContain("max-h-64");
 		expect(listClasses).toContain("overflow-y-auto");
 
-		// Long paths break inside their row instead of widening the side column.
-		expect(panel?.querySelector("li span")?.className).toContain("wrap-anywhere");
+		// Long paths break inside their row instead of widening the side column. On the task page a path is the link that
+		// opens the file in the viewer.
+		expect(panel?.querySelector("li a")?.className).toContain("wrap-anywhere");
 	});
 
 	it("hides add and remove controls for read-only cross-branch tasks", () => {

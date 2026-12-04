@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiClient, readMovedFailureState } from '../lib/api';
+import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { readMovedFailureState } from '../lib/api';
 
 /**
  * The Archive button of the document page and the decision page, and what it does. It extends the
@@ -17,13 +18,13 @@ const ARCHIVABLE_PAGES = {
 		noun: 'document',
 		listPath: '/documentation',
 		restoreCommand: 'backlog doc restore',
-		archive: (id: string) => apiClient.archiveDoc(id),
+		archive: 'archiveDoc',
 	},
 	decision: {
 		noun: 'decision',
 		listPath: '/decisions',
 		restoreCommand: 'backlog decision restore',
-		archive: (id: string) => apiClient.archiveDecision(id),
+		archive: 'archiveDecision',
 	},
 } as const;
 
@@ -42,6 +43,7 @@ export function useRecordArchive(
 	routeIdentity: string | null,
 	onRefreshData: () => Promise<void>,
 ) {
+	const { apiClient } = useBrowserAccess();
 	const navigate = useNavigate();
 	const [isArchiving, setIsArchiving] = useState(false);
 	const route = useMemo(() => ({ identity: routeIdentity }), [routeIdentity]);
@@ -69,7 +71,7 @@ export function useRecordArchive(
 		setRefusal(null);
 		try {
 			try {
-				await page.archive(record.id);
+				await apiClient[page.archive](record.id);
 			} catch (error) {
 				if (!readMovedFailureState(error, 'archiveState')) {
 					// Refused: the record is where it was, and the server's message is the answer.
@@ -97,7 +99,7 @@ export function useRecordArchive(
 			requestRunning.current = false;
 			setIsArchiving(false);
 		}
-	}, [kind, record, route, onRefreshData, navigate]);
+	}, [apiClient, kind, record, route, onRefreshData, navigate]);
 
 	return {
 		archive,
@@ -107,28 +109,10 @@ export function useRecordArchive(
 	};
 }
 
-/** The header button. It looks like the other header buttons, in the red of the task Archive button. */
-export function ArchiveButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
-	return (
-		<button
-			type="button"
-			onClick={onClick}
-			disabled={disabled}
-			aria-busy={disabled}
-			className="inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium text-white bg-red-500 dark:bg-red-600 hover:bg-red-600 dark:hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-red-400 dark:focus:ring-red-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 transition-colors duration-200"
-		>
-			<svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-				<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
-			</svg>
-			Archive
-		</button>
-	);
-}
-
 /** Shown in the header of an archived record, which the page shows read-only. */
 export function ArchivedLabel() {
 	return (
-		<span className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-700">
+		<span className="inline-flex items-center rounded-chip border border-you-line bg-you-bg px-2 py-1 text-xs font-medium text-you">
 			Archived
 		</span>
 	);
@@ -137,14 +121,14 @@ export function ArchivedLabel() {
 /** The server's message when it refused the archive, under the header, until dismissed. */
 export function ArchiveRefusal({ message, onDismiss }: { message: string; onDismiss: () => void }) {
 	return (
-		<div role="alert" className="max-w-4xl mx-auto px-8 pb-4">
-			<div className="flex items-start gap-3 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3">
-				<span className="flex-1 text-sm text-red-700 dark:text-red-200 break-words">{message}</span>
+		<div role="alert" className="w-full">
+			<div className="flex items-start gap-3 rounded-control border border-blocked bg-blocked-bg px-4 py-3">
+				<span className="flex-1 text-sm text-blocked break-words">{message}</span>
 				<button
 					type="button"
 					onClick={onDismiss}
 					aria-label="Dismiss"
-					className="text-red-700 hover:text-red-900 dark:text-red-200 dark:hover:text-red-100 focus:outline-none focus:ring-2 focus:ring-red-400 rounded"
+					className="shrink-0 rounded-control text-blocked hover:bg-hover focus-ring"
 				>
 					<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

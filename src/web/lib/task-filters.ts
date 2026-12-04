@@ -3,8 +3,7 @@
  *
  * The query string is the only place these filters live. TasksPage reads them with readTaskFilters, changes them
  * with writeTaskFilters, and toTaskFilterOptions hands them to the shared task search (src/utils/task-search.ts)
- * that `backlog task list`, the TUI and MCP also use, so a filter value matches the same tasks in both layouts as it
- * does in those tools.
+ * that `backlog task list`, the TUI and MCP also use. Ready filters the same Core verdict as `backlog task list --ready`.
  * One difference: with several labels chosen, a task needs any one of them, as in the TUI by default, while
  * `backlog task list --labels` needs every one. A filter that is not set is not written, so a plain /tasks or
  * /board link shows every task.
@@ -26,6 +25,7 @@ export const NO_MILESTONE = "__none";
 export interface TaskPageFilters {
 	/** The text of the search field, kept as typed. */
 	search: string;
+	ready: boolean;
 	statuses: string[];
 	excludedStatuses: string[];
 	/** An assignee, UNASSIGNED, or "" for every assignee. */
@@ -41,6 +41,7 @@ export interface TaskPageFilters {
 
 export const NO_TASK_FILTERS: TaskPageFilters = {
 	search: "",
+	ready: false,
 	statuses: [],
 	excludedStatuses: [],
 	assignee: "",
@@ -62,6 +63,7 @@ interface TaskFilterChoices {
 /** The URL key of each filter. A filter with several values repeats its key. */
 const URL_KEYS: Record<keyof TaskPageFilters, string> = {
 	search: "search",
+	ready: "ready",
 	statuses: "status",
 	excludedStatuses: "excludeStatus",
 	assignee: "assignee",
@@ -91,9 +93,9 @@ function splitCommaSeparated(values: string[]): string[] {
 }
 
 /** The URL values of one filter: every value of a list, or the value of a single filter that is set. */
-function urlValues(value: string | string[]): string[] {
+function urlValues(value: TaskPageFilters[keyof TaskPageFilters]): string[] {
 	if (Array.isArray(value)) return value;
-	return value ? [value] : [];
+	return value ? [String(value)] : [];
 }
 
 /** Configured statuses in their configured spelling, other names as typed, each name once. */
@@ -123,6 +125,7 @@ export function readTaskFilters(params: URLSearchParams, choices: TaskFilterChoi
 	const labels = [...params.getAll(URL_KEYS.labels), ...splitCommaSeparated(params.getAll(LEGACY_LABELS_KEY))];
 	return {
 		search: params.get(URL_KEYS.search) ?? "",
+		ready: params.get(URL_KEYS.ready) === "true",
 		statuses: canonicalStatuses(params.getAll(URL_KEYS.statuses), choices.statuses),
 		excludedStatuses: canonicalStatuses(excludedStatuses, choices.statuses),
 		assignee: params.get(URL_KEYS.assignee)?.trim() ?? "",
@@ -164,14 +167,16 @@ export function writeTaskFilters(params: URLSearchParams, changes: Partial<TaskP
 	return next;
 }
 
-/** How many of the Filter panel's filters are set. The search field has its own control and is not counted. */
+/** How many of the Filter panel's filters are set. Search and Ready have their own controls. */
 export function countActiveFilters(filters: TaskPageFilters): number {
-	return FILTER_FIELDS.filter((field) => field !== "search" && urlValues(filters[field]).length > 0).length;
+	return FILTER_FIELDS.filter(
+		(field) => field !== "search" && field !== "ready" && urlValues(filters[field]).length > 0,
+	).length;
 }
 
 /** True while the search or any filter can hide a task. */
 export function isFiltered(filters: TaskPageFilters): boolean {
-	return filters.search.trim() !== "" || countActiveFilters(filters) > 0;
+	return filters.ready || filters.search.trim() !== "" || countActiveFilters(filters) > 0;
 }
 
 /**

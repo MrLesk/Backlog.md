@@ -1,8 +1,54 @@
+import type { Document, DocumentSelectorKind } from "../types/index.ts";
 import { entityIdKey, entityIdsEqual, findUniqueEntityById, normalizeEntityId } from "./entity-id.ts";
 
 const DOCUMENT_PREFIX = "doc";
 
 type DocumentIdentity = { id: string };
+
+/** Plain Markdown files use the exact path printed by the document list. */
+export function isDocumentFileSelector(selector: string): boolean {
+	return (
+		/\.md$/i.test(selector) &&
+		!selector.includes("\0") &&
+		selector.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+	);
+}
+
+/** The bare ID or docs-relative path, as shown in a document list. */
+export function documentKey(document: Document): string {
+	return document.kind === "file" ? document.path : document.id;
+}
+
+/** A leading ./ explicitly asks for a file even when a managed ID has the same spelling. */
+export function documentFileSelector(path: string): string {
+	return `./${path}`;
+}
+
+export function documentSelector(document: Document): string {
+	return document.kind === "file" ? documentFileSelector(document.path) : document.id;
+}
+
+/** Distinct keys for a managed ID and an ordinary path that happen to be identical. */
+export function documentStoreKey(document: { kind?: "managed"; id: string } | { kind: "file"; path: string }): string {
+	return document.kind === "file" ? `file:${document.path}` : `managed:${document.id}`;
+}
+
+export function findDocumentBySelector(
+	docs: readonly Document[],
+	selector: string,
+	describe: (doc: Document) => string,
+	kind?: DocumentSelectorKind,
+): Document | null {
+	if (kind === "managed") return findDocumentById(docs, selector, describe);
+	const qualifiedFile = !kind && selector.startsWith("./");
+	if (!kind && !qualifiedFile) {
+		const managed = findDocumentById(docs, selector, describe);
+		if (managed) return managed;
+	}
+	const path = qualifiedFile ? selector.slice(2) : selector;
+	if (!isDocumentFileSelector(path)) return null;
+	return docs.find((doc) => doc.kind === "file" && !doc.archived && doc.path === path) ?? null;
+}
 
 export function normalizeDocumentId(id: string): string {
 	return normalizeEntityId(DOCUMENT_PREFIX, id);

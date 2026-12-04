@@ -1,4 +1,6 @@
 declare module "neo-neo-bblessed" {
+	/** Render literal braces in a widget with Blessed tag parsing enabled. */
+	export const helpers: { escape(text: string): string };
 	export interface ProgramInterface {
 		destroy(): void;
 		/** True while the terminal is reporting mouse events to the program. */

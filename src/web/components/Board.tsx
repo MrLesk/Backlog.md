@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type Milestone, type Task } from '../../types';
-import { apiClient, type ReorderTaskPayload } from '../lib/api';
+import { type ReorderTaskPayload } from '../lib/api';
 import {
   buildLanes,
-  createMilestoneCanonicalizer,
+  createLaneMilestoneResolver,
   DEFAULT_LANE_KEY,
   groupTasksByLaneAndStatus,
   type LaneMode,
@@ -65,7 +65,7 @@ const Board: React.FC<BoardProps> = ({
   dateFormat,
   onCleanup,
 }) => {
-  const { canWrite } = useBrowserAccess();
+  const { apiClient, canWrite } = useBrowserAccess();
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
@@ -83,8 +83,8 @@ const Board: React.FC<BoardProps> = ({
   const subtaskLevels = useSubtaskLevels();
   const terminalStatus = getTerminalStatus(statuses);
   const resolveStatus = useMemo(() => createStatusResolver(statuses), [statuses]);
-  const canonicalizeMilestone = useMemo(
-    () => createMilestoneCanonicalizer(milestoneEntities, archivedMilestones),
+  const laneMilestone = useMemo(
+    () => createLaneMilestoneResolver(milestoneEntities, archivedMilestones),
     [milestoneEntities, archivedMilestones]
   );
   const archivedMilestoneIds = useMemo(
@@ -161,7 +161,7 @@ const Board: React.FC<BoardProps> = ({
         (task) =>
           resolveStatus(task.status) === targetStatus &&
           (targetMilestone === undefined ||
-            canonicalizeMilestone(task.milestone) === canonicalizeMilestone(targetMilestone))
+            laneMilestone(task.milestone) === laneMilestone(targetMilestone))
       );
     if (landsWhereItAlreadyIs) return;
 
@@ -357,7 +357,7 @@ const Board: React.FC<BoardProps> = ({
   } : undefined;
 
   const renderColumns = (laneKey: string, targetMilestone?: string | null) => (
-    <div className="grid grid-flow-col auto-cols-[minmax(11.5rem,1fr)] overflow-x-auto pb-2 sm:auto-cols-[minmax(14rem,1fr)] lg:auto-cols-[minmax(16rem,1fr)]">
+    <div className="grid grow grid-flow-col auto-cols-[minmax(11.5rem,1fr)] overflow-x-auto sm:auto-cols-[minmax(14rem,1fr)] lg:auto-cols-[minmax(16rem,1fr)]">
       {visibleStatuses.map((status) => (
         <TaskColumn
           key={status}
@@ -382,13 +382,13 @@ const Board: React.FC<BoardProps> = ({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already clears the selection for keyboard users.
     <div
-      className="w-full panel-gutter pt-2 pb-4"
+      className="flex w-full grow flex-col panel-gutter pt-2"
       onClick={(event) => {
         if (selectedTaskIds.length > 0 && event.target === event.currentTarget) clearSelection();
       }}
     >
       {updateError && (
-        <div className="mb-4 rounded-md bg-red-100 px-4 py-3 text-sm text-red-700 dark:bg-red-900/40 dark:text-red-200 transition-colors duration-200">
+        <div className="mb-4 rounded-control bg-blocked-bg px-4 py-3 text-sm text-blocked transition-colors duration-200">
           {updateError}
         </div>
       )}
@@ -434,7 +434,7 @@ const Board: React.FC<BoardProps> = ({
       {isLoading ? (
         <BoardLoadingSkeleton columnCount={statuses.length} />
       ) : laneMode === 'milestone' ? (
-        <div className="space-y-4">
+        <div className="space-y-4 pb-4">
           {visibleLanes.map((lane) => {
             const taskCount = laneTaskCount(lane.key);
             const progress = getLaneProgress(lane.key);
@@ -485,7 +485,7 @@ const Board: React.FC<BoardProps> = ({
 
                 {/* Lane content - columns */}
                 {!isCollapsed && (
-                  <div className="p-2">
+                  <div className="p-2 pb-4">
                     {renderColumns(lane.key, lane.milestone ?? null)}
                   </div>
                 )}

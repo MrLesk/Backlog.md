@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import type { Decision as BacklogDecision, Document as BacklogDocument } from "../types/index.ts";
+import type { Decision as BacklogDecision } from "../types/index.ts";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
 import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -119,21 +119,13 @@ afterEach(() => {
 });
 
 describe("web ambiguous ID handling", () => {
-	it("shows the ambiguity instead of the cached document entry", async () => {
+	it("shows the document identity conflict before exposing any document content", async () => {
 		respondWithConflict(AMBIGUOUS_DOCUMENT_MESSAGE);
-		const cached: BacklogDocument = {
-			id: "doc-1",
-			title: "Cached Alpha",
-			type: "other",
-			createdDate: "2026-01-01 00:00",
-			rawContent: "Cached body that must not be shown",
-			path: "doc-1 - Alpha.md",
-		};
 
 		const container = await renderRoute(
 			"/documentation/1/cached-alpha",
 			"/documentation/:id/:title",
-			<DocumentationDetail docs={[cached]} onRefreshData={async () => {}} />,
+			<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />,
 		);
 
 		expect(container.textContent).toContain("This ID matches more than one file");
@@ -173,20 +165,12 @@ describe("web ambiguous ID handling", () => {
 describe("create route after an ambiguity error", () => {
 	it("renders the document create editor instead of the stale notice", async () => {
 		respondWithConflict(AMBIGUOUS_DOCUMENT_MESSAGE);
-		const cached: BacklogDocument = {
-			id: "doc-1",
-			title: "Cached Alpha",
-			type: "other",
-			createdDate: "2026-01-01 00:00",
-			rawContent: "Cached body",
-			path: "doc-1 - Alpha.md",
-		};
 
 		const container = await renderReusableRoute(
 			"/documentation/1",
 			"/documentation/:id",
 			"/documentation/new",
-			<DocumentationDetail docs={[cached]} onRefreshData={async () => {}} />,
+			<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />,
 		);
 		expect(container.textContent).toContain("This ID matches more than one file");
 

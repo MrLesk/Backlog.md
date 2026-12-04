@@ -7,7 +7,7 @@ import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from ".
 import { searchJson } from "../formatters/json-output.ts";
 import { McpServer } from "../mcp/server.ts";
 import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import { generateDetailContent } from "../ui/task-viewer-with-search.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup, withTimeout } from "./test-utils.ts";
@@ -24,8 +24,11 @@ describe("readiness agreement across surfaces", () => {
 	let testDir: string;
 	let core: Core;
 	let mcpServer: McpServer;
-	let server: BacklogServer | null;
-	let handlers: { handleGetTask(taskId: string): Promise<Response> };
+	let server: BrowserProject | null;
+	let handlers: {
+		handleGetTask(taskId: string): Promise<Response>;
+		handleSearch(request: Request): Promise<Response>;
+	};
 
 	/** The verdict every surface has to reach for this project, by task ID. */
 	const expectedReadiness: Record<string, boolean> = {
@@ -79,7 +82,7 @@ describe("readiness agreement across surfaces", () => {
 		if (!mcpConfig) throw new Error("Expected MCP test config");
 		registerTaskTools(mcpServer, mcpConfig);
 
-		server = new BacklogServer(testDir);
+		server = new BrowserProject(testDir);
 		handlers = server as unknown as typeof handlers;
 	});
 
@@ -172,6 +175,12 @@ describe("readiness agreement across surfaces", () => {
 			const detail = (await response.json()) as TaskDetail;
 			expect([id, detail.readiness.isReady]).toEqual([id, isReady]);
 		}
+
+		const page = await handlers.handleSearch(new Request("http://localhost/api/search?includeReadiness=true"));
+		expect(page.status).toBe(200);
+		const results = (await page.json()) as Array<{ type: string; task?: { id: string; isReady: boolean } }>;
+		const pageVerdicts = Object.fromEntries(results.flatMap(({ task }) => (task ? [[task.id, task.isReady]] : [])));
+		expect(pageVerdicts).toMatchObject(expectedReadiness);
 
 		const corpus = await tuiCorpus();
 		const interactiveVerdicts = Object.fromEntries(

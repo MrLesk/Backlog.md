@@ -239,7 +239,7 @@ export interface Decision {
 	date: string;
 	updatedDate?: string;
 	supersededBy?: string;
-	status: "proposed" | "accepted" | "rejected" | "superseded";
+	status: string;
 	context: string;
 	decision: string;
 	consequences: string;
@@ -284,8 +284,11 @@ export interface ContentRecord {
 export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
 
-export interface Document {
-	id: string;
+export type ManagedDocument = DocumentFields & { kind?: "managed"; id: string; path?: string };
+export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path: string };
+export type Document = ManagedDocument | MarkdownDocumentFile;
+
+interface DocumentFields {
 	title: string;
 	type: DocumentType;
 	createdDate: string;
@@ -294,7 +297,6 @@ export interface Document {
 	tags?: string[];
 	// Web UI specific fields
 	name?: string;
-	path?: string;
 	lastModified?: string;
 	/**
 	 * True when the document's file is in the archive folder for documents. `path` is then relative
@@ -311,8 +313,11 @@ export interface DocumentCreateInput {
 	tags?: string[];
 }
 
+export type DocumentSelectorKind = "managed" | "file";
+
 export interface DocumentUpdateInput {
 	id: string;
+	selectorKind?: DocumentSelectorKind;
 	content?: string;
 	title?: string;
 	type?: Document["type"];
@@ -389,6 +394,7 @@ export interface BacklogConfig {
 	defaultAssignee?: string[];
 	defaultReporter?: string;
 	statuses: string[];
+	decisionStatuses?: string[];
 	labels: string[];
 	/** Allowed task types. Defaults to DEFAULT_TASK_TYPES when not configured. */
 	types?: string[];

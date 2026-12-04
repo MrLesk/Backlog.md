@@ -2,12 +2,17 @@ import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
-import { type TaskDetail, toTaskDetail } from "../../core/task-detail.ts";
+import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
+import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
 import type {
 	BacklogConfig,
 	Decision,
+	DecisionCreateInput,
 	DecisionUpdateInput,
 	Document,
+	DocumentCreateInput,
+	DocumentSelectorKind,
+	DocumentUpdateInput,
 	Milestone,
 	SearchPriorityFilter,
 	SearchResult,
@@ -16,14 +21,22 @@ import type {
 	TaskStatus,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
-import { findDocumentById } from "../../utils/document-id.ts";
+import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../../utils/priority-config.ts";
 import { resolveConfiguredStatuses } from "../../utils/status-filter.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
+import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
+
+function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
+	if (kind === "file") {
+		return `${API_BASE}/document-files${action}?${new URLSearchParams({ path: selector })}`;
+	}
+	return `${API_BASE}/docs/${encodeURIComponent(selector)}${action}`;
+}
 
 export interface ReorderTaskPayload {
 	taskId: string;
@@ -156,6 +169,7 @@ function requirePublishedRecord<T>(find: () => T | null, label: string): T {
 }
 
 interface BrowserSearchOptions {
+	includeReadiness?: boolean;
 	query?: string;
 	types?: SearchResultType[];
 	status?: string | string[];
@@ -214,6 +228,7 @@ function publishedSearchFilters(
 
 // Request configuration interface
 interface RequestConfig {
+	projectId?: string;
 	retries?: number;
 	timeout?: number;
 	Headers?: Record<string, string>;
@@ -225,8 +240,18 @@ const DEFAULT_CONFIG: RequestConfig = {
 	timeout: 10000,
 };
 
+/** Both task-list readiness and the detail graph use exactly the records the publisher shared. */
+function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
+	return {
+		tasks: snapshot.tasks ?? [],
+		archivedTasks: snapshot.archivedDependencyStatuses ?? [],
+		statuses: snapshot.config.statuses,
+	};
+}
+
 export class ApiClient {
 	private readonly config: RequestConfig;
+	private readonly projectBase: string;
 	private readonly snapshotSearch?: SearchIndex;
 
 	constructor(
@@ -234,9 +259,11 @@ export class ApiClient {
 		private readonly snapshot?: BrowserSnapshot,
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
+		this.projectBase = config.projectId ? projectPageBase(config.projectId) : "";
 		if (snapshot) {
+			const corpus = publishedTaskCorpus(snapshot);
 			this.snapshotSearch = new SearchIndex({
-				tasks: snapshot.tasks ?? [],
+				tasks: withReadiness(corpus.tasks, corpus),
 				documents: snapshot.docs ?? [],
 				decisions: snapshot.decisions ?? [],
 			});
@@ -245,7 +272,7 @@ export class ApiClient {
 
 	private async fetchLive(url: string, options?: RequestInit): Promise<Response> {
 		if (this.snapshot) throw new ApiError("This operation is unavailable in a static export.", 405);
-		return fetch(url, options);
+		return fetch(this.projectBase + url, options);
 	}
 
 	// Enhanced fetch with retry logic and better error handling
@@ -348,7 +375,13 @@ export class ApiClient {
 		return this.fetchJson<Task[]>(url);
 	}
 
-	async search({ query, types, limit, ...filters }: BrowserSearchOptions = {}): Promise<SearchResult[]> {
+	async search({
+		query,
+		types,
+		limit,
+		includeReadiness,
+		...filters
+	}: BrowserSearchOptions = {}): Promise<SearchResult[]> {
 		if (this.snapshot && this.snapshotSearch) {
 			return this.snapshotSearch.search({
 				query,
@@ -359,6 +392,7 @@ export class ApiClient {
 		}
 
 		const params = new URLSearchParams();
+		if (includeReadiness) params.set("includeReadiness", "true");
 		if (query) params.set("query", query);
 		appendSearchValues(params, "type", types ?? []);
 		appendSearchValues(params, "status", searchValues(filters.status));
@@ -375,15 +409,11 @@ export class ApiClient {
 	/** Reads one task through the detail path, so the response already carries its dependency graph. */
 	async fetchTask(id: string): Promise<TaskDetail> {
 		if (this.snapshot) {
-			const { tasks = [], config, archivedDependencyStatuses = [] } = this.snapshot;
-			const result = resolveTaskById(tasks, id);
+			const corpus = publishedTaskCorpus(this.snapshot);
+			const result = resolveTaskById(corpus.tasks, id);
 			switch (result.status) {
 				case "found":
-					return toTaskDetail(result.task, {
-						tasks,
-						archivedTasks: archivedDependencyStatuses,
-						statuses: config.statuses,
-					});
+					return toTaskDetail(result.task, corpus);
 				case "invalid":
 					throw new ApiError(`Invalid task ID: ${id}`, 400);
 				case "ambiguous":
@@ -436,6 +466,17 @@ export class ApiClient {
 			method: "POST",
 		});
 		return response.json();
+	}
+
+	async fetchDrafts(): Promise<Task[]> {
+		const response = await this.fetchLive(`${API_BASE}/drafts`);
+		if (!response.ok) throw new Error(`Failed to load drafts: ${response.statusText}`);
+		return response.json();
+	}
+
+	async promoteDraft(id: string): Promise<void> {
+		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, { method: "POST" });
+		if (!response.ok) throw new Error(`Failed to promote draft: ${response.statusText}`);
 	}
 
 	async getCleanupPreview(age: number): Promise<{
@@ -514,33 +555,30 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchDoc(id: string): Promise<Document> {
+	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<Document> {
 		if (this.snapshot) {
 			const docs = this.snapshot.docs ?? [];
-			return requirePublishedRecord(() => findDocumentById(docs, id, (doc) => doc.path ?? doc.title), "Document");
+			return requirePublishedRecord(
+				() => findDocumentBySelector(docs, selector, (doc) => doc.path ?? doc.title, kind),
+				"Document",
+			);
 		}
-		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(id)}`);
+		const response = await this.fetchLive(documentEndpoint(selector, kind));
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch document");
 		}
 		return response.json();
 	}
 
-	async updateDoc(filename: string, content: string, title?: string, path?: string | null): Promise<Document> {
-		const payload: Record<string, unknown> = { content };
-		if (typeof title === "string") {
-			payload.title = title;
-		}
-		if (path !== undefined) {
-			payload.path = path;
-		}
-
-		const response = await this.fetchLive(`${API_BASE}/docs/${encodeURIComponent(filename)}`, {
+	async updateDoc(
+		selector: string,
+		changes: Omit<DocumentUpdateInput, "id" | "selectorKind">,
+		kind: DocumentSelectorKind = "managed",
+	): Promise<Document> {
+		const response = await this.fetchLive(documentEndpoint(selector, kind), {
 			method: "PUT",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify(payload),
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(changes),
 		});
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to update document");
@@ -548,16 +586,14 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async createDoc(filename: string, content: string, path?: string): Promise<Document & { success?: boolean }> {
+	async createDoc(input: DocumentCreateInput): Promise<Document> {
 		const response = await this.fetchLive(`${API_BASE}/docs`, {
 			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ filename, content, path }),
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
 		});
 		if (!response.ok) {
-			throw new Error("Failed to create document");
+			throw await toApiError(response, "Failed to create document");
 		}
 		return response.json();
 	}
@@ -570,6 +606,35 @@ export class ApiClient {
 
 	async archiveDecision(id: string): Promise<void> {
 		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/archive`, { method: "POST" });
+	}
+
+	/**
+	 * The text of a file of the project, by its path from the project root, for the file viewer. A file the viewer does
+	 * not show (outside the project, missing, binary, too large) rejects with the server's message.
+	 */
+	async fetchProjectFile(path: string): Promise<{ path: string; content: string }> {
+		return this.fetchJson<{ path: string; content: string }>(
+			`${API_BASE}/project-file?path=${encodeURIComponent(path)}`,
+		);
+	}
+
+	// Opening a file in the editor is never retried: a second attempt would start a second editor. When the editor
+	// cannot be started, the ApiError carries the server's reason and, in its data, the path to copy.
+	async openProjectFileInEditor(path: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/project-file/open-in-editor`, {
+			method: "POST",
+			body: JSON.stringify({ path }),
+		});
+	}
+
+	async openDocumentInEditor(selector: string, kind: DocumentSelectorKind = "managed"): Promise<void> {
+		await this.fetchWithoutRetry(documentEndpoint(selector, kind, "/open-in-editor"), { method: "POST" });
+	}
+
+	async openDecisionInEditor(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/open-in-editor`, {
+			method: "POST",
+		});
 	}
 
 	async fetchDecision(id: string): Promise<Decision> {
@@ -600,16 +665,20 @@ export class ApiClient {
 		}
 	}
 
-	async createDecision(title: string): Promise<Decision> {
+	async getDecisionStatuses(): Promise<string[]> {
+		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
+	}
+
+	async createDecision(input: DecisionCreateInput): Promise<Decision> {
 		const response = await this.fetchLive(`${API_BASE}/decisions`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title }),
+			body: JSON.stringify(input),
 		});
 		if (!response.ok) {
-			throw new Error("Failed to create decision");
+			throw await toApiError(response, "Failed to create decision");
 		}
 		return response.json();
 	}
@@ -715,6 +784,19 @@ export class ApiClient {
 		return this.fetchJson<InitializationStatus>(`${API_BASE}/status`);
 	}
 
+	async openProject(): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/open`, { method: "POST" });
+	}
+
+	async fetchProjectCounts(includeDraftCount: boolean): Promise<WorkspaceProjectCounts> {
+		const query = includeDraftCount ? "records=false&draftCount=true" : "records=false";
+		return this.fetchJson<WorkspaceProjectCounts>(`${API_BASE}/overview?${query}`);
+	}
+
+	async fetchProjectOverview(): Promise<WorkspaceProjectData> {
+		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?records=true`);
+	}
+
 	async initializeProject(options: {
 		projectName: string;
 		backlogDirectory?: string;
@@ -733,7 +815,6 @@ export class ApiClient {
 			autoCommit?: boolean;
 			zeroPaddedIds?: number;
 			taskPrefix?: string;
-			defaultEditor?: string;
 			defaultPort?: number;
 			autoOpenBrowser?: boolean;
 		};

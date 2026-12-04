@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -218,13 +218,24 @@ describe("changing a decision's status from the CLI", () => {
 		},
 	);
 
-	it("takes a free-form status and the ID forms other decision lookups take", async () => {
-		await cli("decision", "create", "Use Postgres", "-s", "accepted");
+	it("matches configured status spellings and accepts the existing ID forms", async () => {
+		const longStatus = `superseded by decision-2 ${"after the storage migration ".repeat(4)}completed`;
+		const values = ["accepted", "Under Review", "see #12", longStatus];
+		await appendFile(join(TEST_DIR, "backlog", "config.yml"), `\ndecision_statuses: ${JSON.stringify(values)}\n`);
+		expect((await cli("config", "get", "decisionStatuses")).stdout.toString().trim()).toBe(values.join(", "));
+		expect((await cli("config", "list")).stdout.toString()).toContain(`decisionStatuses: [${values.join(", ")}]`);
+		expect((await cli("config", "set", "decisionStatuses", "[]")).exitCode).toBe(1);
+		for (const command of ["create", "edit"]) {
+			expect((await cli("decision", command, "--help")).stdout.toString()).toContain(
+				"one of configured decision statuses: accepted, Under Review, see #12",
+			);
+		}
+		await cli("decision", "create", "Use Postgres", "-s", "ACCEPTED");
 		const filepath = join(decisionsDir, "decision-1 - Use-Postgres.md");
 		const asCreated = await readFile(filepath, "utf8");
 		const listed = async () => (await cli("decision", "list", "--plain")).stdout.toString().trim();
 
-		expect((await changeStatus("DECISION-001", "Under Review")).stdout.toString().trim()).toBe(
+		expect((await changeStatus("DECISION-001", "underREVIEW")).stdout.toString().trim()).toBe(
 			"Updated decision decision-1",
 		);
 		expect(await listed()).toBe("decision-1 - Use Postgres (Under Review)");
@@ -238,11 +249,47 @@ describe("changing a decision's status from the CLI", () => {
 
 		// A long status is stored over several lines, and still changes back to a one-line status.
 		// `--plain` is accepted, as it is on the other decision commands.
-		const longStatus = `superseded by decision-2 ${"after the storage migration ".repeat(4)}completed`;
 		expect((await changeStatus("decision-1", longStatus)).exitCode).toBe(0);
 		expect(await listed()).toBe(`decision-1 - Use Postgres (${longStatus})`);
 		expect((await cli(...CHANGE_STATUS, "decision-1", STATUS_FLAG, "accepted", "--plain")).exitCode).toBe(0);
 		expect(withoutUpdatedDate(await readFile(filepath, "utf8"))).toBe(asCreated);
+	});
+
+	it("preserves an unlisted status on unrelated edits and rejects reassigning it", async () => {
+		await writeDecisionFile("decision-1 - Earlier.md", "---\nid: decision-1\ntitle: Earlier\nstatus: elsewhere\n---\n");
+		expect((await cli("decision", "list", "--plain")).stdout.toString()).toContain("decision-1 - Earlier (elsewhere)");
+		expect((await cli("decision", "edit", "decision-1", "-t", "Renamed")).exitCode).toBe(0);
+		expect((await cli("decision", "list", "--plain")).stdout.toString()).toContain("decision-1 - Renamed (elsewhere)");
+		const before = await snapshotDecisions();
+		expect((await changeStatus("decision-1", "elsewhere")).exitCode).toBe(1);
+		expect(await snapshotDecisions()).toEqual(before);
+	});
+
+	it.each([
+		{ values: ["Reviewing", "Proposed"], expected: "Proposed" },
+		{ values: ["Reviewing", "Accepted"], expected: "Reviewing" },
+	])("defaults a new decision to $expected with $values", async ({ values, expected }) => {
+		await appendFile(join(TEST_DIR, "backlog", "config.yml"), `\ndecision_statuses: ${JSON.stringify(values)}\n`);
+		expect((await cli("decision", "create", "New choice")).exitCode).toBe(0);
+		expect((await cli("decision", "list", "--plain")).stdout.toString().trim()).toBe(
+			`decision-1 - New choice (${expected})`,
+		);
+	});
+
+	it("rejects an unlisted status on create and edit without writing a file", async () => {
+		await cli("decision", "create", "Original");
+		const before = await snapshotDecisions();
+		for (const args of [
+			["decision", "create", "Another"],
+			[...CHANGE_STATUS, "decision-1"],
+		]) {
+			const result = await cli(...args, "-s", "acepted");
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr.toString()).toContain(
+				"Invalid status: acepted. Valid statuses are: proposed, accepted, rejected, superseded",
+			);
+			expect(await snapshotDecisions()).toEqual(before);
+		}
 	});
 
 	it("exits non-zero and changes no file when the decision does not exist", async () => {
@@ -344,7 +391,9 @@ describe("changing a decision's status from the CLI", () => {
 		expect(missing.stderr.toString()).toContain("Provide at least one edit field");
 		const empty = await changeStatus("decision-1", "");
 		expect(empty.exitCode).toBe(1);
-		expect(empty.stderr.toString()).toContain("Decision status cannot be empty");
+		expect(empty.stderr.toString()).toContain(
+			"Invalid status: . Valid statuses are: proposed, accepted, rejected, superseded",
+		);
 		expect(await snapshotDecisions()).toEqual(before);
 	});
 
@@ -390,10 +439,10 @@ describe("changing a decision's status from the CLI", () => {
 		const help = (await cli(...CHANGE_STATUS, "--help")).stdout.toString();
 		expect(help).toContain(`Usage: backlog ${command} [options] <decisionId>`);
 		expect(help).toContain(`${STATUS_FLAG}, --status <status>`);
-		expect(help).toContain("set decision status (free-form)");
+		expect(help).toContain("set decision status");
 		expect(help).toContain("Input schema:");
 		expect(help).toContain("Required fields:\n  - decisionId: Decision ID - Decision to update");
-		expect(help).toContain("  - status: String - New decision status; free-form");
+		expect(help).toContain("one of configured decision statuses: proposed, accepted, rejected, superseded");
 		expect(help).toContain("  - plain: Boolean - Use plain text output");
 		expect(help).toContain(
 			"Writes:\n  - Updates named decision fields and updated_date when the record changes; preserves other content",

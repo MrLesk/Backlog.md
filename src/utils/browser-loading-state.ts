@@ -4,11 +4,12 @@ export type BrowserLoadingState =
 	| { type: "error"; message: string };
 
 export function parseBrowserLoadingState(value: unknown): BrowserLoadingState | null {
-	if (typeof value !== "string" || !value.startsWith("{")) return null;
-
 	try {
-		const state = JSON.parse(value) as Record<string, unknown>;
+		if (typeof value === "string" && !value.startsWith("{")) return null;
+		const state: unknown = typeof value === "string" ? JSON.parse(value) : value;
+		if (typeof state !== "object" || !state || !("type" in state)) return null;
 		if (state.type === "loaded") return { type: "loaded" };
+		if (!("message" in state)) return null;
 		if (state.type === "loading" && (typeof state.message === "string" || state.message === null)) {
 			return { type: "loading", message: state.message };
 		}

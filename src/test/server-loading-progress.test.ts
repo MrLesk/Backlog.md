@@ -1,30 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { Task } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup, withTimeout } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf, withTimeout } from "./test-utils.ts";
 
 let testDir: string;
 let server: BacklogServer | null = null;
 const sockets: WebSocket[] = [];
 
-type ServerInternals = {
-	core: {
-		getContentStore: () => Promise<{ refreshTasks: () => Promise<void> }>;
-		loadTasks: (
-			progressCallback?: (message: string) => void,
-			abortSignal?: AbortSignal,
-			options?: { includeArchived?: boolean },
-		) => Promise<Task[]>;
-	};
-};
-
 type LoadingState =
 	| { type: "loading"; message: string | null }
 	| { type: "loaded" }
 	| { type: "error"; message: string };
-
-const internals = (instance: BacklogServer): ServerInternals => instance as unknown as ServerInternals;
 
 const openSocket = async (port: number): Promise<{ socket: WebSocket; states: LoadingState[] }> => {
 	const states: LoadingState[] = [];
@@ -77,6 +63,41 @@ afterEach(async () => {
 });
 
 describe("browser corpus loading progress", () => {
+	it("closes the socket and drains its first content store load before disposing the project", async () => {
+		server = new BacklogServer(testDir);
+		const core = standaloneProjectOf(server).core;
+		const loadTasks = core.loadTasks.bind(core);
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let loads = 0;
+		core.loadTasks = async (...args) => {
+			loads++;
+			started.resolve();
+			await release.promise;
+			return loadTasks(...args);
+		};
+		await server.start(0, false);
+		const port = server.getPort() ?? 0;
+		const { socket } = await openSocket(port);
+		await withTimeout(started.promise, "first content store load", 2000);
+		const firstStore = core.getContentStore();
+		const closed = new Promise<void>((resolve) => socket.addEventListener("close", () => resolve(), { once: true }));
+		const stopped = server.stop();
+		try {
+			await withTimeout(closed, "closing the socket while initialization is held", 2000);
+		} finally {
+			release.resolve();
+		}
+		const loadedStore = await firstStore;
+		await stopped;
+		expect(loads).toBe(1);
+		try {
+			expect(await core.getContentStore()).not.toBe(loadedStore);
+		} finally {
+			core.disposeContentStore();
+		}
+	});
+
 	it("forwards Core progress verbatim to current and late sockets without duplicating the shared load", async () => {
 		let loadCalls = 0;
 		let reportPhase: () => void = () => {};
@@ -90,7 +111,7 @@ describe("browser corpus loading progress", () => {
 		const phase = "Loading tasks from 7 local branches...";
 
 		server = new BacklogServer(testDir);
-		internals(server).core.loadTasks = async (progressCallback) => {
+		standaloneProjectOf(server).core.loadTasks = async (progressCallback) => {
 			loadCalls += 1;
 			await phaseReady;
 			progressCallback?.(phase);
@@ -118,7 +139,7 @@ describe("browser corpus loading progress", () => {
 		await waitForState(late.states, { type: "loaded" });
 		expect(loadCalls).toBe(1);
 
-		await (await internals(server).core.getContentStore()).refreshTasks();
+		await (await standaloneProjectOf(server).core.getContentStore()).refreshTasks();
 		expect(first.states.filter((state) => state.type === "loading" && state.message === phase)).toHaveLength(1);
 		expect(loadCalls).toBe(2);
 	});
@@ -135,7 +156,7 @@ describe("browser corpus loading progress", () => {
 			releaseFirstFailure = resolve;
 		});
 		server = new BacklogServer(testDir);
-		internals(server).core.loadTasks = async (progressCallback) => {
+		standaloneProjectOf(server).core.loadTasks = async (progressCallback) => {
 			loadCalls += 1;
 			if (failFirstLoad) {
 				failFirstLoad = false;
