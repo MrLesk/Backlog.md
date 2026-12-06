@@ -5,7 +5,7 @@ import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import type { TaskDetail } from "../core/task-detail.ts";
 import { FileSystem } from "../file-system/operations.ts";
-import { BacklogServer } from "../server/index.ts";
+import { BrowserProject } from "../server/project.ts";
 import type { Task } from "../types/index.ts";
 import { createUniqueTestDir, safeCleanup, withTimeout } from "./test-utils.ts";
 
@@ -16,7 +16,7 @@ type DetailServerHandlers = {
 
 describe("BacklogServer task detail dependency graph", () => {
 	let testDir: string;
-	let server: BacklogServer | null;
+	let server: BrowserProject | null;
 	let handlers: DetailServerHandlers;
 	let core: Core;
 
@@ -37,7 +37,7 @@ describe("BacklogServer task detail dependency graph", () => {
 			autoCommit: false,
 		});
 		core = new Core(testDir);
-		server = new BacklogServer(testDir);
+		server = new BrowserProject(testDir);
 		handlers = server as unknown as DetailServerHandlers;
 	});
 

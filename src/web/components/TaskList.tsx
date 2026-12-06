@@ -213,7 +213,7 @@ function TaskRow(props: TaskRowProps) {
 				task={task}
 				title={task.title}
 				aria-label={taskLinkLabel(task)}
-				className="min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring @5xl:grow-0 @5xl:basis-auto @5xl:truncate"
+				className="min-w-0 max-w-fit grow basis-40 rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:grow-0 @5xl:basis-auto @5xl:truncate"
 			>
 				{task.title}
 			</TaskLink>

@@ -1,7 +1,8 @@
 import type { Stats } from "node:fs";
 import { copyFile, lstat, mkdir, realpath, rename, rm, stat, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { isWithin } from "../utils/path-within.ts";
 import type { BrowserSnapshot } from "../web/lib/browser-snapshot.ts";
 
 const ASSETS = "assets";
@@ -62,11 +63,6 @@ function publishedAssetNames(snapshot: BrowserSnapshot): string[] {
 	];
 	const urls = records.flatMap((record) => markdownLinks(record.rawContent ?? ""));
 	return [...new Set(urls.map(assetName).filter((name) => name !== undefined))].sort();
-}
-
-function isWithin(root: string, target: string): boolean {
-	const fromRoot = relative(root, target);
-	return fromRoot !== "" && fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
 }
 
 async function sourceAsset(root: string, name: string): Promise<string | undefined> {

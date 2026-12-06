@@ -6,12 +6,14 @@ import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, type OptionValues } from "commander";
+import blessed from "neo-neo-bblessed";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
 import {
 	addHelpSchema,
 	choiceType,
+	decisionStatusType,
 	getCliTaskTypeValues,
 	priorityType,
 	projectType,
@@ -22,6 +24,7 @@ import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { registerMcpCommand } from "./commands/mcp.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
+import { registerWorkspaceCommand } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
@@ -30,6 +33,7 @@ import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
+import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
 	decisionListJson,
@@ -86,7 +90,9 @@ import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { launchBrowser } from "./utils/browser-launch.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
+import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
+import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
 	type DraftIdentityFindings,
@@ -106,6 +112,7 @@ import {
 	parseListWindow,
 	parsePositiveIntegerOption,
 	printListWindow,
+	quoteShellArgument,
 	selectListWindow,
 } from "./utils/list-window.ts";
 import {
@@ -165,6 +172,7 @@ const CONFIG_GET_KEYS = [
 	"defaultAssignee",
 	"defaultStatus",
 	"statuses",
+	"decisionStatuses",
 	"labels",
 	"priorities",
 	"types",
@@ -1017,56 +1025,11 @@ try {
 	// Fall through to normal CLI parsing on any root entry error.
 }
 
-function getMcpStartCwdOverrideFromArgv(argv = process.argv): string | undefined {
-	const args = argv.slice(2);
-	const mcpIndex = args.indexOf("mcp");
-	if (mcpIndex < 0 || args[mcpIndex + 1] !== "start") {
-		return undefined;
-	}
-
-	for (let i = mcpIndex + 2; i < args.length; i++) {
-		const arg = args[i];
-		if (!arg) {
-			continue;
-		}
-		if (arg === "--cwd") {
-			const next = args[i + 1]?.trim();
-			return next || undefined;
-		}
-		if (arg?.startsWith("--cwd=")) {
-			const value = arg.slice("--cwd=".length).trim();
-			return value || undefined;
-		}
-	}
-
-	return undefined;
-}
-
-// Global config migration - run before any command processing
-// Only run if we're in a backlog project (skip for init, help, version)
-const shouldRunMigration =
-	!process.argv.includes("init") &&
-	!process.argv.includes("--help") &&
-	!process.argv.includes("-h") &&
-	!process.argv.includes("--version") &&
-	!process.argv.includes("-v") &&
-	process.argv.length > 2; // Ensure we have actual commands
-
-if (shouldRunMigration) {
+async function migrateInitializedProject(core: Core): Promise<void> {
 	try {
-		const runtimeCwd = await resolveRuntimeCwd({ cwd: getMcpStartCwdOverrideFromArgv() });
-		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
-		if (projectRoot) {
-			const core = new Core(projectRoot);
-
-			// Only migrate if config already exists (project is already initialized)
-			const config = await core.filesystem.loadConfig();
-			if (config) {
-				await core.ensureConfigMigrated();
-			}
-		}
-	} catch (_error) {
-		// Silently ignore migration errors - project might not be initialized yet
+		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
+	} catch {
+		// Automatic migration has always been best effort at CLI startup.
 	}
 }
 
@@ -1077,6 +1040,23 @@ program
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see accepted fields and examples.");
+
+// The workspace is an independent, read-only command. Decide whether to migrate only after Commander
+// resolves the actual command, so argument separators and file names cannot change this choice.
+program.hook("preAction", async (_program, command) => {
+	if (command.name() === "init" || command.parent?.name() === "workspace") return;
+	// Browser startup chooses a workspace or a single project before migrating. Export chooses one project.
+	if (command === browserCmd || command.parent === browserCmd) return;
+	try {
+		const cwd = command.name() === "start" && command.parent?.name() === "mcp" ? command.opts().cwd : undefined;
+		const runtimeCwd = await resolveRuntimeCwd({ cwd });
+		const projectRoot = await findBacklogRoot(runtimeCwd.cwd);
+		if (!projectRoot) return;
+		await migrateInitializedProject(new Core(projectRoot));
+	} catch {
+		// Migration is best effort, as an uninitialized project has no configuration yet.
+	}
+});
 
 addHelpSchema(program.command("init [projectName]"), {
 	required: [],
@@ -2553,8 +2533,8 @@ function formatSearchResultRow(result: SearchResult): string {
 		const priorityText = task.priority ? ` [${task.priority.toUpperCase()}]` : "";
 		return `  ${task.id} - ${task.title}${statusText}${priorityText}${scoreText}`;
 	}
-	const { id, title } = result.type === "document" ? result.document : result.decision;
-	return `  ${id} - ${title}${scoreText}`;
+	if (result.type === "document") return `  ${documentListRow(result.document)}${scoreText}`;
+	return `  ${result.decision.id} - ${result.decision.title}${scoreText}`;
 }
 
 /** Prints search results given in plain printed order, under one heading per result type. */
@@ -2591,6 +2571,10 @@ function parseDocumentSearchLimit(value: unknown): number | undefined | null {
 	return parsed;
 }
 
+function documentListRow(document: DocType): string {
+	return `${documentSelector(document)} - ${document.title}`;
+}
+
 function formatDocumentSearchTags(document: DocType): string {
 	return document.tags && document.tags.length > 0 ? document.tags.join(", ") : "(none)";
 }
@@ -2605,12 +2589,14 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 	for (const result of results) {
 		const { document } = result;
 		const scoreText = formatScore(result.score);
-		const pathText = document.path ?? "(unknown)";
-		const tagsText = formatDocumentSearchTags(document);
-		console.log(
-			`  ${document.id} - ${document.title} (path: ${pathText}, type: ${document.type}, tags: ${tagsText})${scoreText}`,
-		);
-		console.log(`    View: backlog doc view ${document.id}`);
+		const selector = documentSelector(document);
+		const metadata =
+			document.kind === "file"
+				? ""
+				: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${formatDocumentSearchTags(document)})`;
+		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
+		const endOfOptions = selector.startsWith("-") ? "-- " : "";
+		console.log(`    View: backlog doc view ${endOfOptions}${quoteShellArgument(selector)}`);
 	}
 }
 
@@ -4866,7 +4852,13 @@ addHelpSchema(docCmd.command("create <title>"), {
 	});
 
 addHelpSchema(docCmd.command("update <docId>"), {
-	required: [{ name: "docId", type: "Document ID", description: "Document to update" }],
+	required: [
+		{
+			name: "docId",
+			type: "Document ID or docs-relative Markdown path",
+			description: "For ordinary Markdown files, prefix the exact docs-relative path with ./",
+		},
+	],
 	optional: [
 		{ name: "title", type: "String", description: "Replacement title" },
 		{ name: "content", type: "Markdown", description: "Replacement document body" },
@@ -4874,9 +4866,14 @@ addHelpSchema(docCmd.command("update <docId>"), {
 		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 		{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
 	],
-	writes: "Updates document content, metadata, or docs-relative path",
-	output: "Updated document ID and path",
-	examples: ['backlog doc update doc-1 --content "Updated markdown"', "backlog doc update doc-1 -p guides"],
+	writes:
+		"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
+	output: "Updated document ID or docs-relative filename, and path",
+	examples: [
+		'backlog doc update doc-1 --content "Updated markdown"',
+		'backlog doc update ./guides/README.md --title "Guide"',
+		"backlog doc update doc-1 -p guides",
+	],
 })
 	.description("update a document")
 	.option("--title <title>", "update document title")
@@ -4896,7 +4893,7 @@ addHelpSchema(docCmd.command("update <docId>"), {
 			...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
 		});
 
-		console.log(`Updated document ${document.id}`);
+		console.log(`Updated document ${documentSelector(document)}`);
 		if (document.path) {
 			console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
 		}
@@ -4969,7 +4966,7 @@ const docListCommand = addHelpSchema(docCmd.command("list"), {
 		...LIST_WINDOW_HELP_FIELDS,
 		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
 	],
-	output: `Document list with IDs, titles, types, paths, and tags, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
+	output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
 	examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
 });
 addListWindowOptions(docListCommand)
@@ -4980,26 +4977,25 @@ addListWindowOptions(docListCommand)
 		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const docs = await core.filesystem.listDocuments();
+		const docs = await core.listDocuments();
 
 		// Plain text output for non-interactive environments
 		if (outputMode !== "interactive" || docs.length === 0) {
 			printListWindow(docs, listWindow, (windowDocs) => {
 				if (windowDocs.length === 0) console.log("No docs found.");
 				for (const d of windowDocs) {
-					console.log(`${d.id} - ${d.title}`);
+					console.log(documentListRow(d));
 				}
 			});
 			return;
 		}
 
 		// Interactive UI
-		const selected = await genericSelectList("Select a document", docs);
+		const selected = await genericSelectList("Select a document", docs, {
+			itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
+		});
 		if (selected) {
-			// Resolve through the same reader as `doc view`. Matching filenames against the id
-			// only found `<id> - <title>.md` at the top level, so documents written under the
-			// older title-only filenames, or in a subdirectory, opened as nothing.
-			const content = await core.getDocumentViewText(selected.id);
+			const content = await core.getDocumentViewText(documentSelector(selected));
 			if (content !== null) {
 				await scrollableViewer(content);
 			}
@@ -5018,7 +5014,7 @@ const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
 		},
 		...LIST_WINDOW_HELP_FIELDS,
 	],
-	output: `Plain text Documents list with id, title, path, type, tags, score, and a follow-up doc view command. ${LIST_WINDOW_OUTPUT_HELP}`,
+	output: `Plain text Documents list with selector, title, score, and a follow-up doc view command. Managed documents also show path, type and tags. ${LIST_WINDOW_OUTPUT_HELP}`,
 	examples: [
 		'backlog doc search "architecture"',
 		'backlog doc search "runbook" --limit 5',
@@ -5073,10 +5069,16 @@ addListWindowOptions(docSearchCommand)
 // Document view command
 addHelpSchema(docCmd.command("view <docId>"), {
 	reads: "Document metadata and markdown body",
-	required: [{ name: "docId", type: "Document ID", description: "Document to display" }],
+	required: [
+		{
+			name: "docId",
+			type: "Document ID or docs-relative Markdown path",
+			description: "Use a managed ID or prefix the exact docs-relative file path with ./",
+		},
+	],
 	optional: [{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" }],
 	output: "Document metadata and markdown content",
-	examples: ["backlog doc view doc-1", "backlog doc view doc-1 --plain"],
+	examples: ["backlog doc view doc-1", "backlog doc view ./guides/README.md --plain"],
 })
 	.description("view a document")
 	.option("--plain", "use plain text output instead of interactive UI")
@@ -5135,7 +5137,11 @@ addDecisionSectionOptions(
 	addHelpSchema(decisionCmd.command("create <title>"), {
 		required: [{ name: "title", type: "String", description: "Decision title" }],
 		optional: [
-			{ name: "status", type: "String", description: "Decision status; free-form, defaults to proposed" },
+			{
+				name: "status",
+				type: decisionStatusType,
+				description: "Defaults to proposed if configured, otherwise the first status",
+			},
 			...decisionSectionHelpFields,
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
@@ -5147,7 +5153,7 @@ addDecisionSectionOptions(
 	}),
 )
 	.description("create a decision")
-	.option("-s, --status <status>", "set decision status (free-form, defaults to proposed)")
+	.option("-s, --status <status>", "set decision status")
 	.option("--plain", "use plain text output")
 	.action(async (title: string, options) => {
 		const core = new Core(await requireProjectRoot());
@@ -5167,7 +5173,7 @@ addDecisionSectionOptions(
 		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to update" }],
 		optional: [
 			{ name: "title", type: "String", description: "Replacement title" },
-			{ name: "status", type: "String", description: "New decision status; free-form" },
+			{ name: "status", type: decisionStatusType, description: "New decision status" },
 			...decisionSectionHelpFields,
 			{
 				name: "superseded-by",
@@ -5187,7 +5193,7 @@ addDecisionSectionOptions(
 )
 	.description("edit decision content, title, status or replacement link")
 	.option("-t, --title <title>", "set decision title")
-	.option("-s, --status <status>", "set decision status (free-form)")
+	.option("-s, --status <status>", "set decision status")
 	.option("--superseded-by <id>", "set the replacing decision; pass an empty value to clear")
 	.option("--plain", "use plain text output")
 	.action(async (decisionId: string, options) => {
@@ -5389,7 +5395,7 @@ agentsCmd
 
 // Config command group
 const CONFIG_AVAILABLE_KEYS =
-	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, labels, priorities, types, projects, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
+	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, projects, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
 
 const configCmd = addHelpSchema(program.command("config"), {
 	reads: "Project Backlog.md configuration",
@@ -5520,6 +5526,9 @@ addHelpSchema(configCmd.command("get <key>"), {
 					break;
 				case "statuses":
 					console.log(config.statuses.join(", "));
+					break;
+				case "decisionStatuses":
+					console.log(getDecisionStatusValues(config).join(", "));
 					break;
 				case "labels":
 					console.log(config.labels.join(", "));
@@ -5773,6 +5782,7 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 					break;
 				}
 				case "statuses":
+				case "decisionStatuses":
 				case "labels":
 				case "types":
 				case "priorities":
@@ -5843,6 +5853,7 @@ addHelpSchema(configCmd.command("list"), {
 			console.log(`  defaultAssignee: [${(config.defaultAssignee ?? []).join(", ")}]`);
 			console.log(`  defaultStatus: ${config.defaultStatus || "(not set)"}`);
 			console.log(`  statuses: [${config.statuses.join(", ")}]`);
+			console.log(`  decisionStatuses: [${getDecisionStatusValues(config).join(", ")}]`);
 			console.log(`  labels: [${config.labels.join(", ")}]`);
 			console.log(
 				`  priorities: [${getPriorityOptions(config)
@@ -6146,11 +6157,21 @@ addHelpSchema(program.command("cleanup"), {
 		}
 	});
 
-// Browser command for web UI
+async function resolveBrowserTarget(file?: string) {
+	const cwd = await requireRuntimeCwd();
+	try {
+		return await readWorkspaceProjects(resolve(cwd, file ?? DEFAULT_WORKSPACE_FILE));
+	} catch (error) {
+		if (file !== undefined || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return requireProjectRoot();
+	}
+}
+
 const browserCmd = program
 	.command("browser")
 	.description("open browser interface (default host: 127.0.0.1; press Ctrl+C or Cmd+C to stop)")
 	.option("-p, --port <port>", "port to run server on")
+	.option("--file <path>", `workspace file (default: ${DEFAULT_WORKSPACE_FILE} in the current directory)`)
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -6160,14 +6181,14 @@ const browserCmd = program
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const cwd = await requireProjectRoot();
+			const target = await resolveBrowserTarget(options.file);
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
-			const server = new BacklogServer(cwd);
-
-			const core = new Core(cwd);
-			const config = await core.filesystem.loadConfig();
+			const server = new BacklogServer(target);
+			const core = server.standaloneProject?.core;
+			if (core) await migrateInitializedProject(core);
+			const config = await core?.filesystem.loadConfig();
 			const defaultPort = config?.defaultPort ?? 6420;
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
 
@@ -6256,12 +6277,16 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 	.option("--milestones", "include milestones")
 	.action(async (directory: string, options: BrowserExportSections) => {
 		try {
+			if (browserCmd.opts().file !== undefined) {
+				throw new Error("Browser export uses one project. Run it in the project you want to publish.");
+			}
 			const sections =
 				options.tasks || options.docs || options.decisions || options.milestones
 					? options
 					: { tasks: true, docs: true, decisions: true, milestones: true };
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
+			await migrateInitializedProject(core);
 			if (sections.tasks && (await printDuplicateIntegrityWarning(core))) return;
 			const { exportBrowserSite } = await import("./server/browser-export.ts");
 			const output = resolve(cwd, directory);
@@ -6294,6 +6319,8 @@ program
 			reportCommandFailure("Failed to display project overview", err);
 		}
 	});
+
+registerWorkspaceCommand(program);
 
 // Completion command group
 registerCompletionCommand(program);

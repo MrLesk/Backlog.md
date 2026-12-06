@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Command } from "commander";
 import { Core } from "../core/backlog.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "../test/test-utils.ts";
@@ -150,6 +151,7 @@ describe("task and document ID completion", () => {
 		await core.createDocumentFromInput({ title: "In the docs folder", content: "Body" }, false);
 		await core.createDocumentFromInput({ title: "In the archive", content: "Body" }, false);
 		expect(await core.archiveContentRecord("document", "doc-2", false)).not.toBeNull();
+		await Bun.write(join(core.filesystem.docsDir, "README.md"), "Project reference");
 		// Completion finds its project the way every command does.
 		process.env.BACKLOG_CWD = projectDir;
 	});
@@ -166,7 +168,7 @@ describe("task and document ID completion", () => {
 		const task = program.command("task");
 		for (const name of ["edit", "archive", "restore", "delete"]) task.command(`${name} <taskId>`);
 		const doc = program.command("doc");
-		for (const name of ["view", "archive", "restore", "delete"]) doc.command(`${name} <docId>`);
+		for (const name of ["view", "update", "archive", "restore", "delete"]) doc.command(`${name} <docId>`);
 		const line = `backlog ${command} ${subcommand} `;
 		const completions = await getCompletions(program, line, line.length);
 		return completions.filter((completion) => !completion.startsWith("-"));
@@ -184,7 +186,11 @@ describe("task and document ID completion", () => {
 		expect(await idsOfferedFor("doc", subcommand)).toEqual(["doc-2"]);
 	});
 
-	test.each(["view", "archive"])("offers the documents in the docs folder for doc %s", async (subcommand) => {
-		expect(await idsOfferedFor("doc", subcommand)).toEqual(["doc-1"]);
+	test.each(["view", "update"])("offers active IDs and file paths for doc %s", async (subcommand) => {
+		expect(await idsOfferedFor("doc", subcommand)).toEqual(["./README.md", "doc-1"]);
+	});
+
+	test("offers only managed records for doc archive", async () => {
+		expect(await idsOfferedFor("doc", "archive")).toEqual(["doc-1"]);
 	});
 });

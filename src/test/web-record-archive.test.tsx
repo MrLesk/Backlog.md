@@ -52,8 +52,8 @@ const PAGES = [
 			rawContent: "Current steps.",
 			path: "doc-2 - Current-runbook.md",
 		}),
-		render: (onRefreshData: () => Promise<void>, cached = false) => (
-			<DocumentationDetail docs={cached ? [PAGES[0].record(false)] : []} onRefreshData={onRefreshData} />
+		render: (onRefreshData: () => Promise<void>) => (
+			<DocumentationDetail refreshVersion={0} onRefreshData={onRefreshData} />
 		),
 	},
 	{
@@ -151,6 +151,8 @@ async function open(
 		otherLoad?: "pending";
 		refresh?: "pending";
 		cached?: boolean;
+		/** The answer to Open in editor. */
+		editor?: Answer;
 	},
 ): Promise<Session> {
 	if (activeRoot) act(() => activeRoot?.unmount());
@@ -198,6 +200,10 @@ async function open(
 			return options.otherLoad === "pending" ? otherLoad.promise : json(200, page.otherRecord());
 		}
 		if (url.pathname === `${page.otherRecordPath}/archive`) return json(200, { success: true });
+		if (url.pathname === `${page.recordPath}/open-in-editor`) {
+			const answer = options.editor ?? { status: 200, body: { success: true } };
+			return json(answer.status, answer.body);
+		}
 		return json(404, { error: "Not found" });
 	}) as unknown as typeof globalThis.fetch;
 
@@ -246,6 +252,14 @@ async function click(button: HTMLButtonElement | undefined): Promise<void> {
 	await flush();
 }
 
+/** Archive can be a header button or a command in More actions, depending on the record page. */
+async function archiveAction(container: HTMLElement): Promise<HTMLButtonElement | undefined> {
+	const menu = container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+	if (menu?.disabled) return menu;
+	if (menu?.getAttribute("aria-expanded") === "false") await click(menu);
+	return buttonNamed(container, "Archive");
+}
+
 const archiveRequests = (session: Session, page: Page) =>
 	session.requests.filter((request) => request === `POST ${page.archivePath}`);
 
@@ -270,16 +284,16 @@ describe.each([...PAGES])("the $kind page", (page) => {
 			await act(async () => session.navigate(`${invalidPath}/invalid-record`));
 		}
 		expect(session.container.textContent).not.toContain("Loading...");
-		expect(session.container.textContent).toContain(`No ${page.noun} selected`);
+		expect(session.container.textContent).toContain(page.kind === "document" ? "Document not found" : `No ${page.noun} selected`);
 		expect(session.container.textContent).not.toContain("Retired runbook");
 		expect(session.container.textContent).not.toContain("Runbook steps.");
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect((await archiveAction(session.container))).toBeUndefined();
 		expect(buttonNamed(session.container, "Edit")).toBeUndefined();
 		await act(async () => session.navigate(page.detailPath));
-		expect(buttonNamed(session.container, "Archive")?.disabled).toBe(false);
+		expect((await archiveAction(session.container))?.disabled).toBe(false);
 		await act(async () => session.navigate(page.newPath));
-		expect(buttonNamed(session.container, "Save")).toBeTruthy();
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect(buttonNamed(session.container, page.kind === "document" ? "Create" : "Save")).toBeTruthy();
+		expect((await archiveAction(session.container))).toBeUndefined();
 	});
 
 	const expectCurrentRecord = (session: Session) => {
@@ -299,18 +313,18 @@ describe.each([...PAGES])("the $kind page", (page) => {
 	])("late load $name", ({ status, cached }) => {
 		it.each([{ name: "loading", pending: true }, { name: "loaded", pending: false }])("cannot replace B while B is $name", async ({ pending }) => {
 			const session = await open(page, { load: "pending", otherLoad: pending ? "pending" : undefined, cached });
-			expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+			expect((await archiveAction(session.container))).toBeUndefined();
 			await act(async () => session.navigate(page.otherDetailPath));
 			await act(async () => {
 				session.resolveLoad(status === 200 ? page.record(false) : { error: "Old record failed." }, status);
 			});
 			if (pending) {
-				expect(session.container.textContent).toContain("Loading...");
-				expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+				expect(session.container.textContent).toContain("Loading");
+				expect((await archiveAction(session.container))).toBeUndefined();
 				await act(async () => session.resolveOtherLoad());
 			}
 			expectCurrentRecord(session);
-			await click(buttonNamed(session.container, "Archive"));
+			await click((await archiveAction(session.container)));
 			expect(session.requests.filter((request) => request.startsWith("POST "))).toEqual([
 				`POST ${page.otherRecordPath}/archive`,
 			]);
@@ -321,7 +335,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		const session = await open(page, { otherLoad: "pending" });
 		await act(async () => session.navigate(page.otherDetailPath));
 		await act(async () => session.resolveOtherLoad(page.record(false)));
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect((await archiveAction(session.container))).toBeUndefined();
 		expect(session.requests.filter((request) => request.startsWith("POST "))).toEqual([]);
 	});
 
@@ -335,21 +349,21 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		...completedArchives.map((answer) => ({ ...answer, refreshes: 1 })),
 	])("ignores late archive $name after moving from A to B", async (answer) => {
 		const session = await open(page, { archive: "pending" });
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 		await act(async () => session.navigate(page.otherDetailPath));
 		expectCurrentRecord(session);
-		expect(buttonNamed(session.container, "Archive")?.disabled).toBe(true);
-		await click(buttonNamed(session.container, "Archive"));
+		expect((await archiveAction(session.container))?.disabled).toBe(true);
+		await click((await archiveAction(session.container)));
 		expect(session.requests.filter((request) => request.startsWith("POST "))).toEqual([`POST ${page.archivePath}`]);
 		await act(async () => session.resolveArchive(answer));
 		expectCurrentRecord(session);
 		expect(session.refreshes).toBe(answer.refreshes);
-		expect(buttonNamed(session.container, "Archive")?.disabled).toBe(false);
+		expect((await archiveAction(session.container))?.disabled).toBe(false);
 	});
 
 	it.each([...completedArchives])("rechecks route ownership after refresh waits ($name)", async (answer) => {
 		const session = await open(page, { archive: "pending", refresh: "pending" });
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 		await act(async () => session.resolveArchive(answer));
 		expect(session.refreshes).toBe(1);
 		const alertsOnA = [...session.alerts];
@@ -365,8 +379,8 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		const prefix = page.kind === "document" ? "DOC" : "DECISION";
 		const alias = `${page.listPath}/${prefix}-0001/retired-runbook`;
 		const session = await open(page, { path: alias, archive: "pending" });
-		expect(buttonNamed(session.container, "Archive")?.disabled).toBe(false);
-		await click(buttonNamed(session.container, "Archive"));
+		expect((await archiveAction(session.container))?.disabled).toBe(false);
+		await click((await archiveAction(session.container)));
 		await act(async () => session.navigate(page.detailPath));
 		await act(async () => session.resolveArchive({ status: 200, body: { success: true } }));
 		expect(archiveRequests(session, page)).toHaveLength(1);
@@ -379,14 +393,14 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		await act(async () => session.navigate(page.newPath));
 		await act(async () => session.resolveLoad(page.record(true)));
 		expect(session.container.querySelector('input[type="text"]')).toBeTruthy();
-		expect(buttonNamed(session.container, "Save")).toBeTruthy();
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect(buttonNamed(session.container, page.kind === "document" ? "Create" : "Save")).toBeTruthy();
+		expect((await archiveAction(session.container))).toBeUndefined();
 		expect(session.container.textContent).not.toContain("Archived");
 	});
 
 	it("ignores an archive completion after leaving the detail page", async () => {
 		const session = await open(page, { archive: "pending" });
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 		await act(async () => session.navigate(page.listPath));
 		await act(async () => session.resolveArchive(completedArchives[1]));
 		expect(session.alerts).toEqual([]);
@@ -394,26 +408,60 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		expect(session.container.querySelector('[data-testid="list-page"]')).toBeTruthy();
 	});
 
-	it("shows Archive in the header of a saved record in view mode, and not on the new page", async () => {
+	it("shows Archive and Open in editor in the header of a saved record in view mode, and not on the new page", async () => {
 		const saved = await open(page, {});
-		expect(buttonNamed(saved.container, "Archive")).toBeTruthy();
+		expect((await archiveAction(saved.container))).toBeTruthy();
+		expect(buttonNamed(saved.container, "Open in editor")).toBeTruthy();
 		expect(saved.container.textContent).not.toContain("Archived");
 
 		const created = await open(page, { path: page.newPath, pattern: page.newPattern });
-		expect(buttonNamed(created.container, "Archive")).toBeUndefined();
+		expect((await archiveAction(created.container))).toBeUndefined();
+		expect(buttonNamed(created.container, "Open in editor")).toBeUndefined();
 	});
 
-	it("hides Archive while the record is being edited", async () => {
+	it("hides Archive and Open in editor while the record is being edited", async () => {
 		const session = await open(page, { path: `${page.detailPath}?edit=true` });
 
 		expect(buttonNamed(session.container, "Save")).toBeTruthy();
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect((await archiveAction(session.container))).toBeUndefined();
+		expect(buttonNamed(session.container, "Open in editor")).toBeUndefined();
+	});
+
+	it("opens the record's own file in the editor, and shows why it could not with the path to copy", async () => {
+		const reason = "vim runs in a terminal, so the browser cannot open it. It is set by the EDITOR environment variable.";
+		const recordFile = `backlog/${page.kind === "document" ? "docs" : "decisions"}/${page.kind}-1 - Retired-runbook.md`;
+		const session = await open(page, { editor: { status: 422, body: { error: reason, path: recordFile } } });
+
+		await click(buttonNamed(session.container, "Open in editor"));
+
+		expect(session.requests.filter((request) => request.startsWith("POST "))).toEqual([
+			`POST ${page.recordPath}/open-in-editor`,
+		]);
+		const notice = Array.from(session.container.querySelectorAll('[role="alert"]')).find((alert) =>
+			alert.textContent?.includes(reason),
+		);
+		expect(notice?.querySelector("code")?.textContent).toBe(recordFile);
+	});
+
+	it("does not carry the editor's refusal over to the next record the page shows", async () => {
+		const reason = "vim runs in a terminal, so the browser cannot open it. It is set by the EDITOR environment variable.";
+		const session = await open(page, { editor: { status: 422, body: { error: reason, path: "the first record's file" } } });
+		const refusal = () =>
+			Array.from(session.container.querySelectorAll('[role="alert"]')).find((alert) => alert.textContent?.includes(reason));
+
+		await click(buttonNamed(session.container, "Open in editor"));
+		expect(refusal()).toBeTruthy();
+
+		await act(async () => session.navigate(page.otherDetailPath));
+		await flush();
+		expect(session.container.querySelector("h1")?.textContent).toBe("Current runbook");
+		expect(refusal()).toBeUndefined();
 	});
 
 	it("asks with the title, the sidebar and search, and the restore command, and sends nothing on cancel", async () => {
 		const session = await open(page, { confirm: false });
 
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 
 		expect(session.confirmations).toEqual([
 			`Archive "Retired runbook"? It leaves the sidebar and search. Restore it from the CLI with: ${page.restoreCommand}`,
@@ -426,7 +474,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 	it("archives on confirm, refreshes the app's data and goes to the list page", async () => {
 		const session = await open(page, {});
 
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 
 		expect(archiveRequests(session, page)).toEqual([`POST ${page.archivePath}`]);
 		expect(session.refreshes).toBe(1);
@@ -437,18 +485,18 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		const message = "Taken: the archive already has a file of that name.";
 		const session = await open(page, { archive: { status: 400, body: { error: message } } });
 
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 
 		expect(session.container.querySelector('[role="alert"]')?.textContent).toBe(message);
 		expect(session.refreshes).toBe(0);
 		expect(session.container.querySelector('[data-testid="list-page"]')).toBeNull();
 		// The button is back for a later try.
-		expect(buttonNamed(session.container, "Archive")?.disabled).toBe(false);
+		expect((await archiveAction(session.container))?.disabled).toBe(false);
 	});
 
 	it("clears the refusal when the page shows another record", async () => {
 		const session = await open(page, { archive: { status: 400, body: { error: "Refused." } } });
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 		expect(session.container.querySelector('[role="alert"]')?.textContent).toBe("Refused.");
 
 		await act(async () => {
@@ -468,7 +516,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 			},
 		});
 
-		await click(buttonNamed(session.container, "Archive"));
+		await click((await archiveAction(session.container)));
 
 		expect(session.alerts).toEqual([
 			`The ${page.noun} was archived, but committing the change failed. Check the repository before retrying.`,
@@ -479,7 +527,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 
 	it("starts one request at a time", async () => {
 		const session = await open(page, { archive: "pending" });
-		const button = buttonNamed(session.container, "Archive");
+		const button = (await archiveAction(session.container));
 
 		await act(async () => {
 			button?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
@@ -489,7 +537,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 
 		expect(archiveRequests(session, page)).toHaveLength(1);
 		expect(session.confirmations).toHaveLength(1);
-		expect(button?.disabled).toBe(true);
+		expect((await archiveAction(session.container))?.disabled).toBe(true);
 		await act(async () => session.resolveArchive({ status: 200, body: { success: true } }));
 		await flush();
 		expect(session.container.querySelector('[data-testid="list-page"]')).toBeTruthy();
@@ -518,7 +566,8 @@ describe.each([...PAGES])("the $kind page", (page) => {
 
 		expect(session.container.textContent).toContain("Retired runbook");
 		expect(session.container.textContent).toContain("Archived");
-		expect(buttonNamed(session.container, "Archive")).toBeUndefined();
+		expect((await archiveAction(session.container))).toBeUndefined();
 		expect(buttonNamed(session.container, "Edit")).toBeUndefined();
+		expect(buttonNamed(session.container, "Open in editor")).toBeUndefined();
 	});
 });

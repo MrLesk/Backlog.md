@@ -98,6 +98,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    other comment, and this one is how the full license text ships inside every build together with the fonts.
    scripts/smoke-compiled-build.ts fails if the text is missing from the built stylesheet. */
 @import "tailwindcss";
+@import "./workspace-overview.css";
 @import '@uiw/react-md-editor/markdown-editor.css';
 @import '@uiw/react-markdown-preview/markdown.css';
 
@@ -150,6 +151,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #FDF1DA;
     --color-blocked: #B3261E;       /* blocked */
     --color-blocked-bg: #FBE6E3;
+    --color-syntax-keyword: #2461E6; /* the file viewer's syntax coloring: Groma's colors, a shade darker */
+    --color-syntax-string: #0E7B54; /* so they keep 4.5:1 on the hover of a line */
+    --color-syntax-number: #C0400C;
 
     --radius-panel: 12px;           /* the content panel */
     --radius-control: 8px;          /* buttons, inputs and navigation items */
@@ -188,6 +192,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #2E2410;
     --color-blocked: #F28B82;
     --color-blocked-bg: #36171A;
+    --color-syntax-keyword: #79C0FF;
+    --color-syntax-string: #7EE787;
+    --color-syntax-number: #FFA657;
 }
 
 /* react-tooltip, which draws the labels of the collapsed sidebar, injects its default colors at run time with no
@@ -431,22 +438,153 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* The reading column's type: 14px text, as the sections around it, and headings that stay below the task's title.
        !important, as above: the library's stylesheet is not in a layer, so it outranks these rules otherwise. */
     .task-markdown[data-color-mode] .wmde-markdown {
-        font-size: 14px !important;
-        line-height: 1.6 !important;
+        font-size: var(--markdown-body-size, 14px) !important;
+        line-height: var(--markdown-line-height, 1.6) !important;
     }
 
     .task-markdown[data-color-mode] .wmde-markdown :is(h1, h2) {
-        font-size: 1.25em !important;
+        font-size: var(--markdown-heading-size, 1.25em) !important;
     }
 
     .task-markdown[data-color-mode] .wmde-markdown :is(h3, h4, h5, h6) {
-        font-size: 1.05em !important;
+        font-size: var(--markdown-subheading-size, 1.05em) !important;
     }
 
     /* The reading measure: a line of prose stops at 72 characters, counted in its own 14px text. */
     .task-markdown[data-color-mode] .wmde-markdown :is(p, li) {
         max-width: 72ch;
     }
+}
+
+/* Document and decision reading pages. Keep these outside the Tailwind layers so they can
+   override the Markdown library's unlayered rules without changing other previews. */
+.record-title {
+    color: var(--color-ink);
+    font: 600 26px/1.2 var(--font-sans);
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+}
+
+.record-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-ink-3);
+    font: 400 12px/1 var(--font-mono);
+}
+
+/* MarkdownPreview renders the actual document blocks inside wmde-markdown-color. */
+.record-markdown {
+    --markdown-body-size: 14.5px;
+    --markdown-line-height: 1.65;
+    --markdown-heading-size: 17px;
+    --markdown-subheading-size: 14.5px;
+}
+
+.record-markdown .wmde-markdown-color {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.record-markdown .wmde-markdown-color > * {
+    margin-block: 0;
+}
+
+.record-markdown[data-color-mode] .wmde-markdown :is(p, li) {
+    max-width: 70ch;
+}
+
+.record-markdown .wmde-markdown h2 {
+    margin: 10px 0 0;
+    padding: 20px 0 0;
+    border-top: 1px solid var(--color-line-soft);
+    border-bottom: 0;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+}
+
+.record-markdown .wmde-markdown h3 {
+    margin: 4px 0 0;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.record-markdown .wmde-markdown :is(ul, ol) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding-inline-start: 20px;
+}
+
+.record-markdown .wmde-markdown li + li {
+    margin-block-start: 0;
+}
+
+.record-markdown .wmde-markdown :is(h1, h2, h3, h4, h5, h6) {
+    scroll-margin-block-start: 16px;
+}
+
+.record-markdown .wmde-markdown code:not(pre code) {
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    background: var(--color-surface-2);
+    font: 500 .88em/1.4 var(--font-mono);
+}
+
+.record-markdown .wmde-markdown pre {
+    padding: 12px 14px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-surface-2);
+    font: 400 12.5px/1.6 var(--font-mono);
+    overflow-x: auto;
+}
+
+/* Prism highlights the inner code element. The frame and its padding belong to pre. */
+.record-markdown .wmde-markdown pre > code {
+    padding: 0;
+    background: transparent;
+    font: inherit;
+}
+
+.record-markdown[data-color-mode] .wmde-markdown .markdown-alert {
+    margin-block: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--color-line);
+    border-radius: 8px;
+    background: var(--color-surface-2);
+    color: var(--color-ink);
+}
+
+.record-markdown .wmde-markdown .markdown-alert code:not(pre code) {
+    background: var(--color-surface);
+}
+
+.record-markdown .markdown-alert { --callout-caption: var(--color-accent-text); }
+.record-markdown .markdown-alert-important { --callout-caption: var(--color-ink); }
+.record-markdown .markdown-alert-warning { --callout-caption: var(--color-you); }
+.record-markdown .markdown-alert-caution { --callout-caption: var(--color-blocked); }
+
+.record-markdown[data-color-mode] .wmde-markdown .markdown-alert .markdown-alert-title {
+    margin: 0 0 6px;
+    color: var(--callout-caption);
+    font: 500 11px/1.2 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.record-markdown .markdown-alert-title svg {
+    display: none;
+}
+
+.record-markdown .wmde-markdown table,
+.record-markdown .mermaid {
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 @layer components {
@@ -591,15 +729,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* Restore list styles inside markdown preview (Tailwind preflight resets list-style) */
     .wmde-markdown ul {
         list-style: disc !important;
-        padding-left: 1.5rem !important;
-        margin: 0 0 1rem !important;
     }
     .wmde-markdown ol {
         list-style: decimal !important;
+    }
+    /* Record readers define their own list spacing above. Other Markdown previews keep this layout. */
+    .wmde-markdown:not(.record-markdown *) :is(ul, ol) {
         padding-left: 1.5rem !important;
         margin: 0 0 1rem !important;
     }
-    .wmde-markdown li {
+    .wmde-markdown:not(.record-markdown *) li {
         margin: 0.25rem 0 !important;
     }
     .wmde-markdown ul ul {

@@ -8,6 +8,8 @@ import type {
 	SearchResultType,
 	Task,
 } from "../types/index.ts";
+import { documentKey } from "../utils/document-id.ts";
+import { createReadinessGraph } from "../utils/readiness.ts";
 import {
 	buildTaskSearchFields,
 	createTaskFilterMatcher,
@@ -15,6 +17,7 @@ import {
 	type TaskSearchFields,
 } from "../utils/task-search.ts";
 import type { ContentStore, ContentStoreEvent } from "./content-store.ts";
+import { taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
 
 /**
  * Documents and decisions are indexed with the same Fuse keys as tasks, so they expose the task
@@ -71,7 +74,7 @@ export class SearchIndex {
 			...documents.map(
 				(document): DocumentSearchEntity => ({
 					...EMPTY_TASK_SEARCH_FIELDS,
-					id: document.id,
+					id: documentKey(document),
 					type: "document",
 					title: document.title,
 					bodyText: document.rawContent ?? "",
@@ -190,11 +193,19 @@ export class SearchService {
 		this.initializing = null;
 	}
 
-	search(options: SearchOptions = {}): SearchResult[] {
+	search(options: SearchOptions & { includeReadiness?: boolean } = {}): SearchResult[] {
 		if (!this.index) {
 			throw new Error("SearchService not initialized. Call ensureInitialized() first.");
 		}
-		return this.index.search(options);
+		const results = this.index.search(options);
+		if (!options.includeReadiness) return results;
+
+		// The Tasks page needs the verdict for each row. Its search and the dependency graph read
+		// the same store snapshot, including archived dependencies and ambiguous IDs.
+		const graph = createReadinessGraph(taskCorpusFromSnapshot(this.store.getTaskCorpusSnapshot()));
+		return results.map((result) =>
+			result.type === "task" ? { ...result, task: toTaskListItem(result.task, graph) } : result,
+		);
 	}
 
 	private async initialize(): Promise<void> {

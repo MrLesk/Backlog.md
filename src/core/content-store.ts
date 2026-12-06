@@ -5,7 +5,7 @@ import type { FileSystem } from "../file-system/operations.ts";
 import { parseDecision, parseDocument, parseTask } from "../markdown/parser.ts";
 import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "../types/index.ts";
 import { watchConfigFile } from "../utils/config-watcher.ts";
-import { documentIdKey, documentIdsEqual } from "../utils/document-id.ts";
+import { documentIdKey, documentIdsEqual, documentStoreKey } from "../utils/document-id.ts";
 import { normalizeDocumentRelativePath } from "../utils/document-path.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { matchesProjectFilter } from "../utils/project-config.ts";
@@ -936,7 +936,7 @@ export class ContentStore {
 				documents,
 				before.documents,
 				this.cachedDocuments,
-				(document) => document.id,
+				documentStoreKey,
 				itemVersions.documents,
 				this.contentItemVersions.documents,
 				this.contentItemPublicationRoots.documents,
@@ -1028,9 +1028,9 @@ export class ContentStore {
 
 	/** Drops one entry and versions the removal so a concurrent refresh cannot resurrect it. */
 	private dropWatchedDocument(document: Document): boolean {
-		if (!this.documents.delete(document.id)) return false;
-		this.nextContentItemGeneration("documents", document.id);
-		this.nextContentItemVersion("documents", document.id, this.currentRoot());
+		if (!this.documents.delete(documentStoreKey(document))) return false;
+		this.nextContentItemGeneration("documents", documentStoreKey(document));
+		this.nextContentItemVersion("documents", documentStoreKey(document), this.currentRoot());
 		return true;
 	}
 
@@ -1043,13 +1043,13 @@ export class ContentStore {
 	private publishWatchedDocument(document: Document, replacedPath?: string): boolean {
 		// A respelled frontmatter ID rekeys the entry, so drop the one this file used to occupy.
 		const replaced = this.findWatchedDocumentByPath(replacedPath) ?? this.findWatchedDocumentByPath(document.path);
-		if (replaced && replaced.id !== document.id) this.dropWatchedDocument(replaced);
-		this.nextContentItemGeneration("documents", document.id);
-		this.nextContentItemVersion("documents", document.id, this.currentRoot());
-		this.documents.set(document.id, document);
+		if (replaced && documentStoreKey(replaced) !== documentStoreKey(document)) this.dropWatchedDocument(replaced);
+		this.nextContentItemGeneration("documents", documentStoreKey(document));
+		this.nextContentItemVersion("documents", documentStoreKey(document), this.currentRoot());
+		this.documents.set(documentStoreKey(document), document);
 		this.cachedDocuments = [...this.documents.values()].sort((a, b) => a.title.localeCompare(b.title));
 		this.notify("documents");
-		if (replaced) return false;
+		if (replaced || document.kind === "file") return false;
 		return this.cachedDocuments.some(
 			(candidate) => candidate.path !== document.path && documentIdsEqual(candidate.id, document.id),
 		);
@@ -1286,7 +1286,7 @@ export class ContentStore {
 			}
 			const id = documentFilenameId(base);
 			const eventPath = watchedDocumentPath(docsDir, absolutePath, relativePath);
-			if (!id || !eventPath) {
+			if (!id || !eventPath || this.findWatchedDocumentByPath(eventPath)?.kind === "file") {
 				await this.refreshDocumentsFromDisk(undefined, epoch);
 				return;
 			}
@@ -1298,8 +1298,9 @@ export class ContentStore {
 					epoch,
 					readEventPath: async () => {
 						if (!(await Bun.file(absolutePath).exists())) return null;
-						const document = { ...parseDocument(await Bun.file(absolutePath).text()), path: eventPath };
-						if (!documentIdsEqual(document.id, id)) throw new Error("Document identity mismatch");
+						const document = parseDocument(await Bun.file(absolutePath).text(), eventPath);
+						if (document.kind !== "file" && !documentIdsEqual(document.id, id))
+							throw new Error("Document identity mismatch");
 						return document;
 					},
 					findIdentity: () =>
@@ -1321,8 +1322,9 @@ export class ContentStore {
 						),
 					current: () => this.findWatchedDocumentByPath(eventPath),
 					hasChanged: (previous, next) => this.hasDocumentChanged(previous, next),
-					publish: (document) => {
-						strandedEquivalent = this.publishWatchedDocument(document, eventPath);
+					publish: async (document) => {
+						if (document.kind === "file") await this.refreshDocumentsFromDisk(undefined, epoch);
+						else strandedEquivalent = this.publishWatchedDocument(document, eventPath);
 					},
 					remove: () => this.removeDocument(eventPath),
 				});
@@ -1336,7 +1338,11 @@ export class ContentStore {
 					return false;
 				}
 				try {
-					const document = { ...parseDocument(await Bun.file(absolutePath).text()), path: eventPath };
+					const document = parseDocument(await Bun.file(absolutePath).text(), eventPath);
+					if (document.kind === "file") {
+						await this.refreshDocumentsFromDisk(undefined, epoch);
+						return false;
+					}
 					if (!documentIdsEqual(document.id, id)) return true;
 					const previous = this.findWatchedDocumentByPath(eventPath);
 					if (previous && !this.hasDocumentChanged(previous, document)) return true;
@@ -1428,7 +1434,7 @@ export class ContentStore {
 		this.invalidateContentItemGenerations("documents");
 		this.documents.clear();
 		for (const document of documents) {
-			this.documents.set(document.id, document);
+			this.documents.set(documentStoreKey(document), document);
 		}
 		this.cachedDocuments = [...this.documents.values()].sort((a, b) => a.title.localeCompare(b.title));
 	}
@@ -1718,7 +1724,8 @@ export class ContentStore {
 			} catch {
 				return true;
 			}
-			if (expectedId && !documents.some((document) => document.id === expectedId)) return true;
+			if (expectedId && !documents.some((document) => document.kind !== "file" && document.id === expectedId))
+				return true;
 			if (
 				!this.isRootWatcherCurrent(epoch) ||
 				targetRoot !== this.currentRoot() ||
@@ -1729,7 +1736,7 @@ export class ContentStore {
 				documents,
 				before.items,
 				this.cachedDocuments,
-				(document) => document.id,
+				documentStoreKey,
 				before.versions,
 				this.contentItemVersions.documents,
 				this.contentItemPublicationRoots.documents,
@@ -1982,13 +1989,11 @@ export class ContentStore {
 		documentId: string,
 		owner: PublicationOwner = { root: this.currentRoot() },
 	): Promise<void> {
-		const generation = this.nextContentItemGeneration("documents", documentId);
+		const key = documentStoreKey({ id: documentId });
+		const generation = this.nextContentItemGeneration("documents", key);
 		const epoch = this.rootWatcherEpoch;
 		await this.reconcileOrSchedule(`document:${documentId}`, epoch, async () => {
-			if (
-				!this.isPublicationOwnerCurrent(owner) ||
-				!this.isContentItemGenerationCurrent("documents", documentId, generation)
-			)
+			if (!this.isPublicationOwnerCurrent(owner) || !this.isContentItemGenerationCurrent("documents", key, generation))
 				return false;
 			let document: Document;
 			try {
@@ -1996,15 +2001,12 @@ export class ContentStore {
 			} catch {
 				return true;
 			}
-			const previous = this.documents.get(documentId);
+			const previous = this.documents.get(key);
 			if (previous && !this.hasDocumentChanged(previous, document)) return false;
-			if (
-				!this.isPublicationOwnerCurrent(owner) ||
-				!this.isContentItemGenerationCurrent("documents", documentId, generation)
-			)
+			if (!this.isPublicationOwnerCurrent(owner) || !this.isContentItemGenerationCurrent("documents", key, generation))
 				return false;
-			this.nextContentItemVersion("documents", documentId, owner.root);
-			this.documents.set(document.id, document);
+			this.nextContentItemVersion("documents", key, owner.root);
+			this.documents.set(documentStoreKey(document), document);
 			this.cachedDocuments = [...this.documents.values()].sort((a, b) => a.title.localeCompare(b.title));
 			if (this.initialized) this.notify("documents");
 			return false;

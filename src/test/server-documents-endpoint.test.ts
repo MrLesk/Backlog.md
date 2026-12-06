@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FileSystem } from "../file-system/operations.ts";
 import { serializeDecision, serializeDocument } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Document } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let server: BacklogServer | null = null;
@@ -51,6 +52,76 @@ describe("BacklogServer document endpoints", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("addresses ordinary documents by exact path and keeps managed IDs out of that endpoint", async () => {
+		const docs = new FileSystem(TEST_DIR).docsDir;
+		await mkdir(join(docs, "guides"));
+		await mkdir(join(docs, "policy"));
+		const header = "---\nowner: support\n---\n";
+		const first = join(docs, "guides", "README.md");
+		const second = join(docs, "policy", "README.md");
+		await writeFile(first, `${header}# Install\n`);
+		await writeFile(second, "# Review\n");
+
+		const endpoint = "/api/document-files?path=guides%2FREADME.md";
+		const read = await fetchJson<Document>(endpoint);
+		expect(read.path).toBe("guides/README.md");
+		expect(read.rawContent).toContain("Install");
+		await fetchJson(endpoint, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "# Configure\n" }),
+		});
+		expect(await readFile(first, "utf8")).toBe(`${header}# Configure\n`);
+		await fetchJson(endpoint, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Installation guide" }),
+		});
+		expect((await fetchJson<Document>(endpoint)).title).toBe("Installation guide");
+		expect(await readFile(second, "utf8")).toBe("# Review\n");
+
+		const beforeRefusal = await readFile(first, "utf8");
+		const refused = await fetch(`http://127.0.0.1:${serverPort}${endpoint}`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ tags: ["public"] }),
+		});
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "Only the title and body of a Markdown file can be edited." });
+		expect(await readFile(first, "utf8")).toBe(beforeRefusal);
+
+		const wrongKind = await fetch(`http://127.0.0.1:${serverPort}/api/document-files?path=doc-1`);
+		expect(wrongKind.status).toBe(400);
+	});
+
+	it("keeps a .md document ID distinct from a file named with the same string", async () => {
+		const docs = new FileSystem(TEST_DIR).docsDir;
+		await writeFile(
+			join(docs, "release-record.md"),
+			"---\nid: doc-release.md\ntitle: Managed release\n---\nManaged body\n",
+		);
+		const file = join(docs, "doc-release.md");
+		await writeFile(file, "Plain file body\n");
+
+		const byId = "/api/docs/doc-release.md";
+		const byFile = "/api/document-files?path=doc-release.md";
+		expect((await fetchJson<Document>(byId)).rawContent).toContain("Managed body");
+		expect((await fetchJson<Document>(byFile)).rawContent).toContain("Plain file body");
+		await fetchJson(byId, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "Edited managed body" }),
+		});
+		expect(await readFile(file, "utf8")).toBe("Plain file body\n");
+		await fetchJson(byFile, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "Edited file body\n" }),
+		});
+		expect((await fetchJson<Document>(byId)).rawContent).toContain("Edited managed body");
+		expect(await readFile(file, "utf8")).toBe("Edited file body\n");
+	});
+
 	it("creates, lists, views, and moves documents with path metadata", async () => {
 		const created = await fetchJson<Document & { success: boolean }>("/api/docs", {
 			method: "POST",
@@ -89,6 +160,28 @@ describe("BacklogServer document endpoints", () => {
 		expect(updated.success).toBe(true);
 		expect(updated.title).toBe("Install Guide");
 		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
+	});
+
+	it("changes document properties without replacing the current text", async () => {
+		const document = await fetchJson<Document>("/api/docs", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Runbook", content: "Current instructions", tags: ["old"] }),
+		});
+		const path = `/api/docs/${document.id}`;
+		const update = (changes: object) =>
+			fetchJson<Document>(path, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(changes),
+			});
+
+		const typed = await update({ type: "guide" });
+		expect(typed.tags).toEqual(["old"]);
+		await update({ tags: ["team"] });
+
+		const saved = await fetchJson<Document>(path);
+		expect(saved).toMatchObject({ type: "guide", tags: ["team"], rawContent: "Current instructions" });
 	});
 
 	it("rejects unsafe document paths", async () => {
@@ -176,6 +269,17 @@ describe("BacklogServer document endpoints", () => {
 		});
 		expect(invalidUpdateTags.status).toBe(400);
 		expect(await invalidUpdateTags.text()).toContain("Document tags must be an array of strings.");
+
+		for (const body of [{ tags: ["changed"], content: null }, {}]) {
+			const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			expect(response.status).toBe(400);
+		}
+		const unchanged = await fetchJson<Document>(`/api/docs/${created.id}`);
+		expect(unchanged).toMatchObject({ tags: ["setup"], rawContent: "Content" });
 	});
 
 	it("preserves 500 status for unexpected document create and update failures", async () => {
@@ -183,7 +287,7 @@ describe("BacklogServer document endpoints", () => {
 			throw new Error("Expected server to be started");
 		}
 		const core = (
-			server as unknown as {
+			standaloneProjectOf(server) as unknown as {
 				core: {
 					createDocumentFromInput: (...args: unknown[]) => Promise<Document>;
 					updateDocumentFromInput: (...args: unknown[]) => Promise<Document>;

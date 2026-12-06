@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
-import type { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Decision, Document, Milestone, Task } from "../types/index.ts";
-import { createUniqueTestDir, retry, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let server: BacklogServer | null = null;
@@ -146,7 +145,7 @@ describe("BacklogServer search endpoint", () => {
 
 	it("refreshes task refs only when the requested result types include tasks", async () => {
 		if (!server) throw new Error("Server not started");
-		const core = (server as unknown as { core: Core }).core;
+		const core = standaloneProjectOf(server).core;
 		const originalRefreshTasksForTaskRead = core.refreshTasksForTaskRead.bind(core);
 		const originalListRecentBranchTips = core.git.listRecentBranchTips.bind(core.git);
 		let taskRefreshes = 0;

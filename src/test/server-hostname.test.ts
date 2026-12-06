@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { request as httpRequest } from "node:http";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer, resolveBrowserHost } from "../server/index.ts";
-import { closeServer, createUniqueTestDir, listenOnEphemeralPort, safeCleanup } from "./test-utils.ts";
+import {
+	closeServer,
+	createUniqueTestDir,
+	listenOnEphemeralPort,
+	safeCleanup,
+	standaloneProjectOf,
+} from "./test-utils.ts";
 
 let TEST_DIR: string;
 let server: BacklogServer | null = null;
@@ -10,9 +16,6 @@ let server: BacklogServer | null = null;
 type ServerInternals = {
 	server: { hostname?: string } | null;
 	openBrowser: (url: string) => Promise<void>;
-	core: {
-		getContentStore: () => Promise<unknown>;
-	};
 };
 
 function internals(instance: BacklogServer): ServerInternals {
@@ -344,8 +347,10 @@ describe("BacklogServer loopback binding", () => {
 		});
 
 		server = new BacklogServer(TEST_DIR);
-		const originalGetContentStore = internals(server).core.getContentStore.bind(internals(server).core);
-		internals(server).core.getContentStore = async () => {
+		const originalGetContentStore = standaloneProjectOf(server).core.getContentStore.bind(
+			standaloneProjectOf(server).core,
+		);
+		standaloneProjectOf(server).core.getContentStore = async () => {
 			markLoadStarted();
 			await heldLoad;
 			return await originalGetContentStore();

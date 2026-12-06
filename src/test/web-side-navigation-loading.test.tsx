@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { JSDOM } from "jsdom";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import SideNavigation from "../web/components/SideNavigation";
 import TasksPage from "../web/components/TasksPage";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 
 const storage = new Map<string, string>();
 globalThis.localStorage = {
@@ -26,7 +28,6 @@ const renderNavigation = (isLoading: boolean, taskCount: number, error?: Error, 
 				isLoading={isLoading}
 				error={error}
 				onRetry={async () => {}}
-				onRefreshData={async () => {}}
 			/>
 		</MemoryRouter>,
 	);
@@ -86,6 +87,47 @@ const renderBoard = (isLoading: boolean, error?: Error): string =>
 		</MemoryRouter>,
 	);
 
+describe("selected workspace project navigation", () => {
+	it.each([false, true])("keeps all selected project pages accessible when collapsed is %s", (collapsed) => {
+		const base = "/projects/beta";
+		const projects = [{ id: "alpha", path: "/alpha", draftCount: 9 }, { id: "beta", path: "/beta", draftCount: 5 }];
+		storage.set("sideNavCollapsed", String(collapsed));
+		try {
+			const html = renderToString(
+				<WorkspaceProvider projects={projects} selectedId="beta">
+					<MemoryRouter basename={base} initialEntries={[`${base}/documentation`]}>
+						<SideNavigation
+							taskCount={3}
+							milestoneCount={4}
+							docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", type: "guide", rawContent: "" }]}
+							decisions={["Queues", "Storage"].map((title, index) => ({
+								id: `decision-${index + 1}`, title, date: "2026-11-30", status: "accepted",
+								context: "", decision: "", consequences: "", rawContent: "",
+							}))}
+						/>
+					</MemoryRouter>
+				</WorkspaceProvider>,
+			);
+			const pages = JSDOM.fragment(html).querySelector('[aria-label="beta pages"]');
+			expect(pages).toBeTruthy();
+			const expected = [
+				["/board", "Tasks", "3"], ["/milestones", "Milestones", "4"], ["/drafts", "Drafts", "5"],
+				["/documentation", "Docs", "1"], ["/decisions", "Decisions", "2"], ["/statistics", "Statistics", ""],
+				["/settings", "Settings", ""],
+			];
+			for (const [path, label, count] of expected) {
+				const link = pages?.querySelector(`a[href="${base}${path}"]`);
+				expect(link?.querySelector("svg")).toBeTruthy();
+				expect(link?.getAttribute("aria-current")).toBe(path === "/documentation" ? "page" : null);
+				if (collapsed) expect(link?.getAttribute("aria-label") || link?.textContent?.trim() || link?.getAttribute("title")).toBe(label);
+				else expect(link?.textContent?.replace(/\s/g, "")).toBe(`${label}${count}`);
+			}
+		} finally {
+			storage.delete("sideNavCollapsed");
+		}
+	});
+});
+
 describe("SideNavigation task loading", () => {
 	it("keeps navigation mounted while only the task count is loading", () => {
 		const loading = renderNavigation(true, 0);
@@ -93,7 +135,6 @@ describe("SideNavigation task loading", () => {
 		expect(loading).toContain('aria-label="Loading task count"');
 		expect(loading).toContain('aria-label="Loading document count"');
 		expect(loading).toContain('aria-label="Loading decision count"');
-		expect(loading).toContain('aria-label="Loading content"');
 		expect(loading).not.toContain("No documents");
 		expect(loading).not.toContain("No decisions");
 
@@ -101,10 +142,10 @@ describe("SideNavigation task loading", () => {
 		const loadedText = visibleText(loaded);
 		// The entry's label followed by its count.
 		expect(tasksEntry(loaded).text).toBe("Tasks3");
-		expect(loadedText).toContain("Documents (0)");
-		expect(loadedText).toContain("Decisions (0)");
-		expect(loadedText).toContain("No documents");
-		expect(loadedText).toContain("No decisions");
+		expect(loadedText).toContain("Docs0");
+		expect(loadedText).toContain("Decisions0");
+		expect(loadedText).not.toContain("No documents");
+		expect(loadedText).not.toContain("No decisions");
 		expect(loaded).not.toContain('aria-label="Loading task count"');
 	});
 
@@ -129,6 +170,7 @@ describe("SideNavigation task loading", () => {
 		expect(failed).toContain("Failed to load navigation");
 		expect(failed).toContain("Retry");
 		expect(failed).toContain('aria-label="task count unavailable"');
+		expect(failed).toContain('aria-label="document count unavailable"');
 		expect(failed).not.toContain('aria-label="Loading task count"');
 		expect(failed).not.toContain("No documents");
 		expect(failed).not.toContain("No decisions");

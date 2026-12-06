@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { serializeDocument } from "../markdown/serializer.ts";
@@ -175,6 +175,77 @@ describe("MCP document tools", () => {
 		expect(filteredText).toContain("Documents:");
 		expect(filteredText).toContain("Product Strategy");
 		expect(filteredText).not.toContain("Engineering Guidelines");
+	});
+
+	it("uses exact relative paths to list, search, read, and edit ordinary Markdown", async () => {
+		const docs = mcpServer.filesystem.docsDir;
+		const path = "guides/README.md";
+		const other = "notes/README.md";
+		const original = "---\nowner: Team A\n---\nIntro\n";
+		for (const name of [path, other]) {
+			await mkdir(dirname(join(docs, name)), { recursive: true });
+			await Bun.write(join(docs, name), original);
+		}
+		const call = async (name: string, args: Record<string, unknown>) => {
+			const result = await mcpServer.testInterface.callTool({ params: { name, arguments: args } });
+			expect(result.isError).not.toBe(true);
+			return getText(result.content);
+		};
+
+		for (const text of [
+			await call("document_list", { search: "README.md" }),
+			await call("document_search", { query: "README.md" }),
+		]) {
+			expect(text).toContain(`./${path}`);
+			expect(text).toContain(`./${other}`);
+		}
+		const view = await call("document_view", { id: `./${path}` });
+		expect(view).toContain(`Path: ${path}`);
+		expect(view).toContain(`./${path}`);
+		expect(view).toContain("Intro");
+		const titled = await call("document_update", { id: path, title: "Guide" });
+		expect(titled).toContain("Guide");
+		const titledFile = await Bun.file(join(docs, path)).text();
+		expect(titledFile).toContain("owner: Team A");
+		expect(titledFile.endsWith("Intro\n")).toBe(true);
+		const body = "    Code sample\n";
+		await call("document_update", { id: path, content: body });
+		const editedFile = await Bun.file(join(docs, path)).text();
+		expect(editedFile).toBe(titledFile.replace("Intro\n", body));
+		expect(await Bun.file(join(docs, other)).text()).toBe(original);
+	});
+
+	it("applies managed update rules when an ID also names an ordinary file", async () => {
+		const id = "doc-release.md";
+		const docs = mcpServer.filesystem.docsDir;
+		await Bun.write(
+			join(docs, "managed.md"),
+			serializeDocument({
+				id,
+				title: "Release record",
+				type: "guide",
+				createdDate: "2026-08-02 00:00",
+				rawContent: "Managed body",
+			}),
+		);
+		const file = Bun.file(join(docs, id));
+		await Bun.write(file, "Ordinary body\n");
+		const update = (selector: string, changes: Record<string, string>) =>
+			mcpServer.testInterface.callTool({
+				params: { name: "document_update", arguments: { id: selector, ...changes } },
+			});
+
+		const refused = await update(id, { title: "Needs content" });
+		expect(refused.structuredContent?.code).toBe("VALIDATION_ERROR");
+		const editedRecord = await update(id, { content: "  New managed body  " });
+		expect(editedRecord.isError).not.toBe(true);
+		expect((await mcpServer.getDocument(id))?.rawContent).toBe("New managed body");
+		expect(await file.text()).toBe("Ordinary body\n");
+
+		const editedFile = await update(`./${id}`, { title: "Release file" });
+		expect(editedFile.isError).not.toBe(true);
+		expect(getText(editedFile.content)).toContain(`./${id}`);
+		expect(await file.text()).toContain("Release file");
 	});
 
 	it("views documents regardless of ID casing or padding", async () => {

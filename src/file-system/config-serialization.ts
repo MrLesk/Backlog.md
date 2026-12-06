@@ -39,6 +39,7 @@ export function serializeConfig(config: BacklogConfig, original: string | undefi
 		default_reporter: config.defaultReporter || undefined,
 		default_status: config.defaultStatus || undefined,
 		statuses: config.statuses,
+		decision_statuses: config.decisionStatuses,
 		labels: config.labels,
 		// Core migrates this retired setting into milestone files before saving config.
 		milestones: undefined,
