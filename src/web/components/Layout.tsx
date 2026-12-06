@@ -44,7 +44,7 @@ export function TaskPageLayer({ presentation, children }: { presentation: TaskPr
 		},
 		[returnFocus],
 	);
-	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/25' : 'bg-surface'}`}>{children}</div>;
+	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/25 dark:bg-black/60' : 'bg-surface'}`}>{children}</div>;
 }
 
 export default function Layout({
