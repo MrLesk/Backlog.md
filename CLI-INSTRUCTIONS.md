@@ -90,7 +90,10 @@ Use the document ID for a managed record or the exact path under the configured 
 | Mixed DoD operations | `backlog task edit 7 --check-dod 1 --uncheck-dod 2 --remove-dod 4` |
 | Add notes   | `backlog task edit 7 --notes "Completed X, working on Y"` (replaces existing) |
 | Append notes | `backlog task edit 7 --append-notes "New findings"` |
-| Add comment | `backlog task edit 7 --comment "Question for review" --comment-author @sara` |
+| Add comment | `backlog task edit 7 --comment "Reviewed the export sample" --comment-author @sara` |
+| Ask a question | `backlog task ask 7 "Which time zone should exports use?" --author @sam` |
+| Answer question 1 | `backlog task answer 7 1 "Use UTC." --author @sara` |
+| Find tasks needing feedback | `backlog task list --needs-feedback --plain` |
 | Add final summary | `backlog task edit 7 --final-summary "Completion summary"` |
 | Append final summary | `backlog task edit 7 --append-final-summary "More details"` |
 | Clear final summary | `backlog task edit 7 --clear-final-summary` |
@@ -129,7 +132,7 @@ Showing 21-40 of 57 items. Next: backlog task list --status 'To Do' --max-count 
 
 The last window has no `Next:` part, and a `--skip` past the end prints only `Showing 0 of 57 items.` Output that is not cut has no footer. `--count` prints only the number of items the same command would list, as `grep --count` does; it cannot be combined with `--json`. There are no short forms because `-m` already means `--milestone`. `--limit` keeps its behavior: it silently shortens the list before any window applies.
 
-Task comments are append-only discussion entries with optional author labels. Use comments for review questions and collaboration notes; use implementation notes for execution progress and final summary for PR-ready completion notes. Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.
+Task comments are append-only discussion entries with optional author labels. Use comments for collaboration notes, implementation notes for execution progress, and the final summary for PR-ready completion notes. Comment bodies may contain Markdown, but standalone `---` lines are reserved as comment delimiters.
 
 Task and milestone due dates are calendar days stored as `YYYY-MM-DD`. Use a plain date such as `2026-08-10`; a due date carries no time and no timezone.
 
@@ -166,7 +169,9 @@ Each successful response is one pretty-printed JSON document followed by a newli
 
 Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `project`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded. `project` reports the task's `project:` frontmatter and is `null` when the task has none. Setting or filtering by it requires a `projects:` list in the project config. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` only for a task on the board in the first configured status whose dependencies all resolve to completed tasks. Started and finished tasks are excluded. Unknown or ambiguous dependencies keep a task out of Ready. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
 
-Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `comments`, and `finalSummary`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment entries contain `index`, `body`, `createdAt`, and `author`.
+Task summaries also include `needsFeedback`, true while any task question has no answer. Draft list entries omit it. Questions live in the task body and have no effect on status, assignee, or readiness.
+
+Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, and `finalSummary`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answer`, either `null` or an entry with `body`, `createdAt`, and `author`. The question number stays the same when answered.
 
 Task view also carries `dependencyGraph`, a property of the task detail that is derived from the whole visible corpus at read time and never stored in the Markdown file. `task.dependencies` stays the task's own list of direct dependency IDs, unchanged. `task.dependencyGraph` contains `root` (the selected task's ID), `nodes`, and `edges`. Each edge is `{ "from": ..., "to": ... }` and always points from the task that declares the dependency to the task it depends on, so `to` blocks `from`. Each node contains `id`, `title`, `status`, `state`, `completed`, `dependencyDepth`, and `dependentDepth`. The two depths are the shortest hop counts from the root: `0` is the root itself, `1` is a direct relationship, anything higher is transitive, and `null` means the node is not reachable in that direction. Nodes are listed root first and then by task ID, edges by `from` and then `to`. See "Dependency Management" for what the graph covers and how it reports identities it cannot resolve.
 

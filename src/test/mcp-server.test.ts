@@ -346,6 +346,8 @@ describe("McpServer bootstrap", () => {
 			"task_search",
 			"task_edit",
 			"task_view",
+			"task_ask",
+			"task_answer",
 			"task_archive",
 			"task_delete",
 			"task_restore",

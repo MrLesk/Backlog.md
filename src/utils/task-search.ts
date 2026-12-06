@@ -1,3 +1,4 @@
+import { needsFeedback } from "./task-questions.ts";
 /**
  * Task search: the single owner of the searchable-text builder, the Fuse configuration, and the
  * task filter predicates. Every surface that searches or filters tasks (the CLI, the TUI views,
@@ -35,6 +36,7 @@ export interface TaskSearchFields {
 }
 
 export interface TaskFilterOptions {
+	needsFeedback?: boolean;
 	query?: string;
 	status?: string | string[];
 	excludeStatus?: string | string[];
@@ -73,6 +75,10 @@ export function buildTaskSearchBodyText(task: Task): string {
 	if (task.implementationNotes) parts.push(task.implementationNotes);
 	if (Array.isArray(task.comments) && task.comments.length > 0) {
 		parts.push(task.comments.map((comment) => comment.body).join("\n\n"));
+	}
+	for (const question of task.questions ?? []) {
+		parts.push(question.body);
+		if (question.answer) parts.push(question.answer.body);
 	}
 	if (task.labels?.length) parts.push(task.labels.join("\n"));
 	if (task.assignee?.length) parts.push(task.assignee.join("\n"));
@@ -126,6 +132,8 @@ function toLowerList(value: string | string[] | undefined): string[] {
  */
 export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task[] = []): (task: Task) => boolean {
 	const checks: Array<(task: Task) => boolean> = [];
+
+	if (options.needsFeedback) checks.push(needsFeedback);
 
 	const wantedStatuses = normalizeStatusSet(options.status);
 	if (wantedStatuses.size > 0) {

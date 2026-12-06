@@ -334,6 +334,7 @@ function buildUpdatedDateComparableTask(task: Task): Record<string, unknown> {
 		implementationPlan: task.implementationPlan,
 		implementationNotes: task.implementationNotes,
 		comments: task.comments ?? [],
+		questions: task.questions ?? [],
 		finalSummary: task.finalSummary,
 		acceptanceCriteriaItems: task.acceptanceCriteriaItems ?? [],
 		definitionOfDoneItems: task.definitionOfDoneItems ?? [],
@@ -1454,6 +1455,7 @@ export class Core {
 			const searchService = await this.getSearchService();
 			if (projectChanged() || store !== this.contentStore) continue;
 			const searchFilters: SearchFilters = {};
+			if (filters?.needsFeedback) searchFilters.needsFeedback = true;
 			if (filters?.status) {
 				searchFilters.status = filters.status;
 			}
@@ -2889,6 +2891,31 @@ export class Core {
 				task.implementationNotes = value;
 				mutated = true;
 			}
+		}
+
+		if (input.askQuestion !== undefined || input.answerQuestion !== undefined) {
+			if (input.askQuestion !== undefined && input.answerQuestion !== undefined) {
+				throw new Error("Ask or answer one question at a time.");
+			}
+			const entry = input.askQuestion ?? input.answerQuestion;
+			const body = typeof entry?.body === "string" ? entry.body.replace(/\r\n?/g, "\n").trim() : "";
+			if (!body) throw new Error("A task question or answer cannot be empty.");
+			if (entry?.author !== undefined && typeof entry.author !== "string") throw new Error("The author must be text.");
+			const author = entry?.author?.replace(/\s+/g, " ").trim();
+			const message = { body, createdDate: formatUtcTimestamp(), ...(author && { author }) };
+			const questions = task.questions ?? [];
+			if (input.answerQuestion) {
+				const { index } = input.answerQuestion;
+				const question = questions.find((q) => q.index === index);
+				if (!question) throw new Error(`Question Q${index} not found on ${task.id}.`);
+				if (question.answer) throw new Error(`Question Q${index} already has an answer.`);
+				task.questions = questions.map((q) => (q === question ? { ...q, answer: message } : q));
+			} else {
+				const index = questions.reduce((highest, q) => Math.max(highest, q.index), 0) + 1;
+				if (!Number.isSafeInteger(index)) throw new Error("No question number is available on this task.");
+				task.questions = [...questions, { index, ...message }];
+			}
+			mutated = true;
 		}
 
 		if (input.appendComments && input.appendComments.length > 0) {

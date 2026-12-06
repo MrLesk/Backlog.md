@@ -101,6 +101,10 @@ export function generateTaskListSchema(config: Pick<BacklogConfig, "types" | "pr
 				type: "string",
 				maxLength: 200,
 			},
+			needsFeedback: {
+				type: "boolean",
+				description: "Only return tasks with an unanswered question.",
+			},
 			ready: {
 				type: "boolean",
 				description: "Only tasks in the first configured status whose dependencies are all completed.",
