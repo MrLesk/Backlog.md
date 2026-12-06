@@ -293,8 +293,10 @@ export class BrowserProject {
 		}
 	}
 
-	// Opening a project page runs the same migration as opening its standalone browser.
-	// Workspace discovery, Overview reads and subscriptions leave the project on disk as they found it.
+	// Opening a project page runs the same migration as opening its standalone browser. Workspace discovery, Overview
+	// reads and subscriptions leave the project on disk as they found it, but its search, which the search dialog sends
+	// to every project, starts its content store as its pages do: that may fetch, loads other branches and creates the
+	// missing backlog folders.
 	async open(): Promise<Response> {
 		this.migration ??= this.core.ensureConfigMigrated();
 		try {

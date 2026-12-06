@@ -2,7 +2,7 @@ import { useLocation } from "react-router-dom";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import type { ReactNode } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { projectPageBase } from "../lib/workspace";
+import { projectTasksPage } from "../lib/workspace";
 import { ProjectMark } from "./ProjectMark";
 
 const sharedRecordPages = [
@@ -12,19 +12,16 @@ const sharedRecordPages = [
 
 interface WorkspaceNavigationProps {
 	collapsed: boolean;
-	filter: string;
 	tasksPath: string;
 	children: ReactNode;
 }
 
-export default function WorkspaceNavigation({ collapsed, filter, tasksPath, children }: WorkspaceNavigationProps) {
+export default function WorkspaceNavigation({ collapsed, tasksPath, children }: WorkspaceNavigationProps) {
 	const workspace = useWorkspace()!;
 	const { workspaceRecords } = useBrowserAccess();
 	const { pathname } = useLocation();
 	const overview = !workspace.selectedId && !workspaceRecords;
 	const row = `flex items-center gap-[9px] rounded-control px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink focus-ring lg:text-[13px] ${collapsed ? "min-h-11 justify-center" : "min-h-11 lg:min-h-[30px]"}`;
-	const query = filter.trim().toLowerCase();
-	const projects = workspace.projects.filter((project) => (project.name ?? project.id).toLowerCase().includes(query));
 	return (
 		<nav aria-label="Workspace" className={`flex-1 overflow-y-auto ${collapsed ? "px-2" : "px-4 lg:pl-1.5 lg:pr-0.5"}`}>
 			<a
@@ -64,7 +61,7 @@ export default function WorkspaceNavigation({ collapsed, filter, tasksPath, chil
 				);
 			})}
 			<h2 className={collapsed ? "sr-only" : "section-caption mb-1 mt-4 px-2"}>Projects</h2>
-			{projects.map((project) => {
+			{workspace.projects.map((project) => {
 				const name = project.name ?? project.id;
 				const selected = project.id === workspace.selectedId;
 				const contents = (
@@ -81,12 +78,12 @@ export default function WorkspaceNavigation({ collapsed, filter, tasksPath, chil
 				return (
 					<div key={project.id}>
 						{project.error ? (
-							<span title={project.error} className="flex min-h-8 items-center gap-2 px-2 text-ink-3">
+							<span title={project.error} className="flex min-h-8 items-center gap-2 px-2 text-sm text-ink-3 lg:text-[13px]">
 								{contents}
 							</span>
 						) : (
 							<a
-								href={projectPageBase(project.id) + tasksPath}
+								href={projectTasksPage(project.id, tasksPath)}
 								title={name}
 								className={row + (selected ? " font-semibold" : "")}
 							>
@@ -101,7 +98,6 @@ export default function WorkspaceNavigation({ collapsed, filter, tasksPath, chil
 					</div>
 				);
 			})}
-			{query && !projects.length && <p className="p-2 text-sm text-ink-3">No matching projects</p>}
 		</nav>
 	);
 }
