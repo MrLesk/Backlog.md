@@ -181,6 +181,14 @@ function validateField(
 			return { isValid: errors.length === 0, errors, sanitizedValue: numValue };
 		}
 
+		case "object": {
+			if (typeof value !== "object" || Array.isArray(value)) {
+				return { isValid: false, errors: [`Field '${fieldName}' must be an object`] };
+			}
+			// A forwarded tool argument object is validated by that tool's own project-specific schema.
+			return { isValid: true, errors: [], sanitizedValue: value };
+		}
+
 		case "array": {
 			if (!Array.isArray(value)) {
 				errors.push(`Field '${fieldName}' must be an array`);

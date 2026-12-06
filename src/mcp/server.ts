@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -20,9 +20,10 @@ import {
 	type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import { Core } from "../core/backlog.ts";
+import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { getPackageName } from "../utils/app-info.ts";
-import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
+import { backlogContextAt } from "../utils/find-backlog-root.ts";
 import { getVersion } from "../utils/version.ts";
 import { registerInitRequiredResource } from "./resources/init-required/index.ts";
 import { registerWorkflowResources } from "./resources/workflow/index.ts";
@@ -31,6 +32,7 @@ import { registerDocumentTools } from "./tools/documents/index.ts";
 import { registerMilestoneTools } from "./tools/milestones/index.ts";
 import { registerTaskTools } from "./tools/tasks/index.ts";
 import { registerWorkflowTools } from "./tools/workflow/index.ts";
+import { registerWorkspaceTools } from "./tools/workspace/index.ts";
 import type {
 	CallToolResult,
 	GetPromptResult,
@@ -56,6 +58,8 @@ const INSTRUCTIONS =
 	"At the beginning of each session, list the available resources and read the first one to understand how to use Backlog.md for task management. Additional detailed guides are available as resources when needed.";
 
 type ServerInitOptions = {
+	/** Explicit workspace manifest, including nonstandard names. */
+	workspaceFile?: string;
 	debug?: boolean;
 	/** When true (from --cwd/BACKLOG_CWD), the root is fixed and client roots are never consulted. */
 	pinned?: boolean;
@@ -75,6 +79,10 @@ export class McpServer extends Core {
 	private rootsDiscoveryEnabled = false;
 	private rootsDiscoveryOptions: { debug?: boolean } = {};
 	private rootsResolutionDirty = false;
+	private rootsError?: string;
+	/** Finish reads and writes already using this Core before changing its root. */
+	private readonly activeToolCalls = new Set<Promise<CallToolResult>>();
+	private activeWorkspace?: string;
 	private rootsResolutionInFlight?: Promise<void>;
 
 	/** The projectRoot passed to createMcpServer, used to revert on downgrade. */
@@ -141,20 +149,15 @@ export class McpServer extends Core {
 	}
 
 	private async ensureRootsResolved(extra?: ServerRequestExtra): Promise<void> {
-		if (!this.rootsDiscoveryEnabled || !this.rootsResolutionDirty || !extra) {
-			return;
-		}
-
-		if (!this.rootsResolutionInFlight) {
-			const resolutionPromise = this.resolveFromRoots(extra, this.rootsDiscoveryOptions).finally(() => {
-				if (this.rootsResolutionInFlight === resolutionPromise) {
-					this.rootsResolutionInFlight = undefined;
-				}
+		if (!this.rootsDiscoveryEnabled || !extra) return;
+		// A notification can invalidate the snapshot while roots/list or an earlier tool call is in flight.
+		while (this.rootsResolutionDirty || this.rootsResolutionInFlight) {
+			this.rootsResolutionInFlight ??= this.resolveFromRoots(extra, this.rootsDiscoveryOptions).finally(() => {
+				this.rootsResolutionInFlight = undefined;
 			});
-			this.rootsResolutionInFlight = resolutionPromise;
+			await this.rootsResolutionInFlight;
 		}
-
-		await this.rootsResolutionInFlight;
+		if (this.rootsError) throw new McpError(ErrorCode.InvalidParams, this.rootsError);
 	}
 
 	private async resolveFromRoots(extra: ServerRequestExtra, options?: { debug?: boolean }): Promise<void> {
@@ -170,26 +173,60 @@ export class McpServer extends Core {
 			const { roots } = await extra.sendRequest({ method: "roots/list" }, ListRootsResultSchema);
 			this.log(`Received ${roots.length} root(s) from client.`, options);
 
+			await Promise.allSettled(this.activeToolCalls);
+			const candidates = new Map<string, { root: string; config: BacklogConfig } | { workspaceFile: string }>();
 			const checkedPaths = new Set<string>();
 			for (const root of roots) {
 				const rootPath = await this.resolveRootSearchPath(root.uri);
 				if (!rootPath) continue;
-				checkedPaths.add(rootPath);
+				const identity = await realpath(rootPath);
+				if (checkedPaths.has(identity)) continue;
+				checkedPaths.add(identity);
 
-				// Only check the root itself — don't walk up the tree, as that
-				// could match an unrelated ancestor project outside the workspace.
-				const resolution = resolveBacklogDirectory(rootPath);
-				if (!resolution.configPath) continue;
-
-				if (await this.upgradeToProject(rootPath, options)) {
-					return;
+				// An editor root can be outside the launch directory. Only its own markers are eligible.
+				const context = await backlogContextAt(rootPath);
+				if (!context) continue;
+				if (context.kind === "workspace") {
+					// A server launched in a project may follow an editor's project roots, but never inherits a workspace.
+					if (this.startupHasProject) continue;
+					candidates.set(identity, { workspaceFile: context.file });
+					continue;
 				}
+				try {
+					const config = await new Core(rootPath).filesystem.loadConfig();
+					if (config) candidates.set(identity, { root: rootPath, config });
+				} catch (error) {
+					this.log(`Skipping root ${rootPath}: ${error instanceof Error ? error.message : String(error)}`, options);
+				}
+			}
+			this.rootsError = undefined;
+			if (candidates.size > 1) {
+				this.rootsError =
+					"Several Backlog roots are open. Start backlog mcp start --cwd <path> in the intended project or workspace.";
+				return;
+			}
+			const [selected] = candidates.values();
+			if (selected) {
+				if ("workspaceFile" in selected) {
+					if (this.activeWorkspace !== selected.workspaceFile) {
+						this.clearRegistrations();
+						registerWorkspaceTools(this, selected.workspaceFile);
+						this.activeWorkspace = selected.workspaceFile;
+						this.upgraded = true;
+						await this.notifyRegistrationsChanged();
+					}
+				} else {
+					await this.upgradeToProject(selected.root, selected.config, options);
+				}
+				return;
 			}
 
 			// No usable client root. A launch-directory (normal) baseline returns to its
 			// own project rather than a now-stale one; a fallback baseline reverts to init-required.
 			if (this.startupHasProject) {
-				await this.upgradeToProject(this.initialProjectRoot, options);
+				const config = await new Core(this.initialProjectRoot).filesystem.loadConfig();
+				if (config) await this.upgradeToProject(this.initialProjectRoot, config, options);
+				else await this.downgradeToFallback(options);
 			} else if (this.upgraded) {
 				await this.downgradeToFallback(options);
 			}
@@ -202,8 +239,10 @@ export class McpServer extends Core {
 					: "no usable file roots";
 			this.log(`No valid backlog project found in MCP roots: ${checkedRoots}`, options);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			this.log(`Roots discovery failed: ${message}`, options);
+			const message = `Could not resolve current MCP roots: ${error instanceof Error ? error.message : String(error)}`;
+			this.log(message, options);
+			this.rootsResolutionDirty = true;
+			throw new McpError(ErrorCode.InvalidParams, message);
 		}
 	}
 
@@ -232,52 +271,33 @@ export class McpServer extends Core {
 	 * Reinitialize Core with a discovered project root and register the full
 	 * toolset, replacing fallback-mode registrations.
 	 */
-	private async upgradeToProject(projectRoot: string, options?: { debug?: boolean }): Promise<boolean> {
-		if (this.filesystem.rootDir === projectRoot && (this.upgraded || this.startupHasProject)) {
-			this.log(`MCP roots still resolve to current project: ${projectRoot}`, options);
-			return true;
-		}
-
-		const previousProjectRoot = this.filesystem.rootDir;
+	private async upgradeToProject(
+		projectRoot: string,
+		config: BacklogConfig,
+		options?: { debug?: boolean },
+	): Promise<void> {
+		if (!this.activeWorkspace && this.filesystem.rootDir === projectRoot && (this.upgraded || this.startupHasProject))
+			return;
 		this.reinitializeProjectRoot(projectRoot);
-		let config: BacklogConfig | null;
-		try {
-			await this.ensureConfigLoaded();
-			config = await this.filesystem.loadConfig();
-		} catch (error) {
-			// A root whose config Backlog refuses to read is unusable like one with no config at all:
-			// restore the previous root and keep examining the remaining roots instead of aborting.
-			this.reinitializeProjectRoot(previousProjectRoot);
-			this.log(`Skipping root ${projectRoot}: ${error instanceof Error ? error.message : String(error)}`, options);
-			return false;
-		}
+		this.git.setConfig(config);
+		this.clearRegistrations();
+		registerProjectToolsAndResources(this, config);
+		this.upgraded = true;
+		await this.notifyRegistrationsChanged();
+		this.log(`MCP server upgraded to project: ${projectRoot}`, options);
+	}
 
-		if (!config) {
-			this.reinitializeProjectRoot(previousProjectRoot);
-			this.log(`Skipping root ${projectRoot} (no valid config).`, options);
-			return false;
-		}
-
-		// Replace fallback registrations with the full toolset
+	private clearRegistrations(): void {
+		this.activeWorkspace = undefined;
 		this.tools.clear();
 		this.resources.clear();
 		this.prompts.clear();
+	}
 
-		registerWorkflowResources(this);
-		registerWorkflowTools(this);
-		registerTaskTools(this, config);
-		registerMilestoneTools(this);
-		registerDefinitionOfDoneTools(this);
-		registerDocumentTools(this, config);
-
-		// Notify client that available tools/resources/prompts changed
+	private async notifyRegistrationsChanged(): Promise<void> {
 		await this.server.sendToolListChanged();
 		await this.server.sendResourceListChanged();
 		await this.server.sendPromptListChanged();
-
-		this.upgraded = true;
-		this.log(`MCP server upgraded to project: ${projectRoot}`, options);
-		return true;
 	}
 
 	/**
@@ -288,15 +308,9 @@ export class McpServer extends Core {
 		this.reinitializeProjectRoot(this.initialProjectRoot);
 		this.upgraded = false;
 
-		this.tools.clear();
-		this.resources.clear();
-		this.prompts.clear();
-
+		this.clearRegistrations();
 		registerInitRequiredResource(this, this.initialProjectRoot);
-
-		await this.server.sendToolListChanged();
-		await this.server.sendResourceListChanged();
-		await this.server.sendPromptListChanged();
+		await this.notifyRegistrationsChanged();
 
 		this.log("MCP server reverted to fallback mode (workspace no longer has a backlog project).", options);
 	}
@@ -389,7 +403,7 @@ export class McpServer extends Core {
 
 	// -- Internal handlers --------------------------------------------------
 
-	protected async listTools(extra?: ServerRequestExtra): Promise<ListToolsResult> {
+	public async listTools(extra?: ServerRequestExtra): Promise<ListToolsResult> {
 		await this.ensureRootsResolved(extra);
 		return {
 			tools: Array.from(this.tools.values()).map((tool) => ({
@@ -404,7 +418,7 @@ export class McpServer extends Core {
 		};
 	}
 
-	protected async callTool(
+	public async callTool(
 		request: {
 			params: { name: string; arguments?: Record<string, unknown> };
 		},
@@ -418,7 +432,13 @@ export class McpServer extends Core {
 			throw new McpError(ErrorCode.InvalidParams, `Tool not found: ${name}`);
 		}
 
-		return await tool.handler(args);
+		const call = tool.handler(args);
+		this.activeToolCalls.add(call);
+		try {
+			return await call;
+		} finally {
+			this.activeToolCalls.delete(call);
+		}
 	}
 
 	protected async listResources(extra?: ServerRequestExtra): Promise<ListResourcesResult> {
@@ -508,6 +528,15 @@ export class McpServer extends Core {
 	}
 }
 
+function registerProjectToolsAndResources(server: McpServer, config: BacklogConfig): void {
+	registerWorkflowResources(server);
+	registerWorkflowTools(server);
+	registerTaskTools(server, config);
+	registerMilestoneTools(server);
+	registerDefinitionOfDoneTools(server);
+	registerDocumentTools(server, config);
+}
+
 /**
  * Factory that bootstraps a fully configured MCP server instance.
  *
@@ -516,12 +545,16 @@ export class McpServer extends Core {
  * handler can then query client roots to find the correct project.
  */
 export async function createMcpServer(projectRoot: string, options: ServerInitOptions = {}): Promise<McpServer> {
-	// We need to check config first to determine which instructions to use
-	const tempCore = new Core(projectRoot);
-	await tempCore.ensureConfigLoaded();
-	const [config, version] = await Promise.all([tempCore.filesystem.loadConfig(), getVersion()]);
-
-	const server = new McpServer(projectRoot, INSTRUCTIONS, version);
+	const context = await backlogContextAt(projectRoot);
+	const file = options.workspaceFile ?? (context?.kind === "workspace" ? context.file : undefined);
+	const server = new McpServer(projectRoot, INSTRUCTIONS, await getVersion());
+	if (file) {
+		await readWorkspaceProjects(file);
+		registerWorkspaceTools(server, file);
+		return server;
+	}
+	await server.ensureConfigLoaded();
+	const config = await server.filesystem.loadConfig();
 
 	// Graceful fallback: if config doesn't exist, provide init-required resource
 	// and enable roots discovery so the server can find the project via MCP roots
@@ -542,12 +575,7 @@ export async function createMcpServer(projectRoot: string, options: ServerInitOp
 	}
 
 	// Normal mode: full tools and resources
-	registerWorkflowResources(server);
-	registerWorkflowTools(server);
-	registerTaskTools(server, config);
-	registerMilestoneTools(server);
-	registerDefinitionOfDoneTools(server);
-	registerDocumentTools(server, config);
+	registerProjectToolsAndResources(server, config);
 
 	// Follow the client workspace roots so a server launched in the main checkout
 	// (or a shared/user-scope server) targets the active project, not a frozen one.

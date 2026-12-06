@@ -4,6 +4,7 @@ import { INSTRUCTION_GUIDES } from "../mcp/workflow-guides.ts";
 type RootEntryOptions = {
 	version: string;
 	initialized: boolean;
+	workspace?: boolean;
 	color?: boolean;
 };
 
@@ -35,11 +36,17 @@ function sectionTitle(value: string, color: boolean): string {
 	return colorize(value, ANSI.section, color);
 }
 
-export function formatRootEntry({ version, initialized, color = false }: RootEntryOptions): string {
+export function formatRootEntry({ version, initialized, workspace, color = false }: RootEntryOptions): string {
 	const logoLines = LOGO_LINES.map((line) => colorize(line, ANSI.logo, color));
 	const lines: string[] = [...logoLines, "", `${colorize("Backlog.md", ANSI.title, color)} v${version}`, ""];
 
-	if (!initialized) {
+	if (workspace) {
+		lines.push(sectionTitle("Workspace:", color));
+		lines.push(commandLine("backlog workspace list", "List projects and their keys"));
+		lines.push(commandLine("backlog --workspace-project <key> board", "Open a project board"));
+		lines.push(commandLine("backlog browser", "Open the workspace Overview"));
+		lines.push("");
+	} else if (!initialized) {
 		lines.push("This directory is not initialized for Backlog.md.", "");
 		lines.push(sectionTitle("Project setup:", color));
 		lines.push(commandLine("backlog init", "Initialize Backlog.md interactively"));

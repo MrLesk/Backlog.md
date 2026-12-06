@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import workspaceOverview from "../guidelines/cli-instructions/workspace.md" with { type: "text" };
 import {
 	getInstructionGuideByKey,
 	INSTRUCTION_GUIDE_KEYS,
@@ -6,6 +7,8 @@ import {
 	type InstructionGuideKey,
 	type WorkflowGuideDefinition,
 } from "../mcp/workflow-guides.ts";
+import { findBacklogContext } from "../utils/find-backlog-root.ts";
+import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import { addHelpSchema, choiceType, renderConfiguredTaskIds } from "./help-schema.ts";
 
 type InstructionsOptions = {
@@ -66,7 +69,7 @@ export function registerInstructionsCommand(program: Command): void {
 	})
 		.description("show Backlog.md workflow instructions")
 		.option("--list", "list available instruction guides")
-		.action((guide: string | undefined, options: InstructionsOptions) => {
+		.action(async (guide: string | undefined, options: InstructionsOptions, command: Command) => {
 			if (options.list || guide === undefined) {
 				process.stdout.write(formatInstructionGuideIndex());
 				return;
@@ -77,6 +80,16 @@ export function registerInstructionsCommand(program: Command): void {
 				console.error(`Valid guides: ${INSTRUCTION_GUIDE_KEYS.join(", ")}`);
 				console.error("Run `backlog instructions` to see available guides.");
 				process.exit(1);
+			}
+
+			if (guide === "overview") {
+				const { cwd } = await resolveRuntimeCwd();
+				const { workspaceFile, workspaceProject } = command.optsWithGlobals();
+				const context = await findBacklogContext(cwd, workspaceProject ? undefined : workspaceFile);
+				if (context?.kind === "workspace") {
+					process.stdout.write(`${workspaceOverview.trimEnd()}\n`);
+					return;
+				}
 			}
 
 			const selectedGuide = getInstructionGuideByKey(guide);

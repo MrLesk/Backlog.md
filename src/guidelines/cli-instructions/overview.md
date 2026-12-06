@@ -18,21 +18,6 @@ For long lists, use `--max-count` and `--skip`, follow the printed `Next` comman
 
 For scripts, `task list`, `task view`, `task <id>`, `draft list`, `decision list`, `decision view`, and `search` accept versioned `--json` output instead of `--plain`. `task list --json --watch` emits complete replacement responses; read successive JSON values, not individual lines. Filters and local scope are unchanged; intermediate edits may be coalesced. Restart for a fresh snapshot.
 
-### List projects in a workspace
-
-Run `backlog workspace list` in the directory containing `backlog-workspace.yml`, or use `backlog workspace list --file <path>` to select a file. Add or remove projects by editing the file:
-
-```yaml
-projects:
-  api:
-    path: ../services/api
-    name: Platform API
-  web:
-    path: ../website
-```
-
-Choose a stable key for each project, starting with a letter or digit and using letters, digits, underscores or hyphens. Each path names a checkout and can be absolute or relative to the workspace file. The optional name overrides the name in that project's configuration. The command reports each project's task prefix and active task counts by status, including any project it could not read and the reason. Choose `--plain` for text or `--json` for versioned machine-readable output. Listing projects leaves the workspace and its checkouts unchanged.
-
 ### Decision Records
 
 Create a decision with `backlog decision create "Title" --context "Why" --decision "The choice"`, then read it with `backlog decision view decision-1 --plain` or `--json`. `decision list --plain` lists active decisions; `decision view` also reads archived decisions. Use `backlog decision edit decision-1 -t "New title" --context "New context"` to update it. Create and edit accept `--context`, `--decision`, `--consequences` and `--alternatives`; each replaces a section, an empty value clears it, and omitted flags keep existing content. Multi-line values need real newlines, for example `--context $'First line\nSecond line'` in bash/zsh. Literal `\n` stays literal.

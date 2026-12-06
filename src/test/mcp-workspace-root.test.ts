@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,6 +24,7 @@ async function createProject(projectRoot: string, projectName: string): Promise<
 async function connectRootsClient(
 	server: McpServer,
 	rootsRef: { current: string[] },
+	onListRoots?: () => void | Promise<void>,
 ): Promise<{ client: Client; getRootsRequestCount: () => number }> {
 	let rootsRequestCount = 0;
 
@@ -34,7 +35,9 @@ async function connectRootsClient(
 
 	client.setRequestHandler(ListRootsRequestSchema, async () => {
 		rootsRequestCount += 1;
-		return { roots: rootsRef.current.map((uri) => ({ uri })) };
+		const roots = rootsRef.current.map((uri) => ({ uri }));
+		await onListRoots?.();
+		return { roots };
 	});
 
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -59,6 +62,185 @@ afterEach(async () => {
 });
 
 describe("MCP workspace root resolution", () => {
+	it("refuses ambiguous client projects until the client selects one root", async () => {
+		TEST_DIR = createUniqueTestDir("mcp-workspace");
+		const first = join(TEST_DIR, "first");
+		const second = join(TEST_DIR, "second");
+		await createProject(first, "First");
+		await createProject(second, "Second");
+		const server = await createMcpServer(first);
+		const rootsRef = { current: [first, second].map((path) => pathToFileURL(path).toString()) };
+		const { client } = await connectRootsClient(server, rootsRef);
+		try {
+			const write = () => client.callTool({ name: "task_create", arguments: { title: "Chosen" } });
+			await expect(write()).rejects.toThrow("Several Backlog roots");
+			await expect(write()).rejects.toThrow("Several Backlog roots");
+			expect(await listTaskFiles(first)).toHaveLength(0);
+			expect(await listTaskFiles(second)).toHaveLength(0);
+			rootsRef.current = [pathToFileURL(second).toString()];
+			await client.sendRootsListChanged();
+			expect((await write()).isError).not.toBe(true);
+			expect(await listTaskFiles(second)).toHaveLength(1);
+		} finally {
+			await client.close();
+			await server.stop();
+		}
+	});
+
+	it("ignores an obsolete roots response before dispatching a waiting write", async () => {
+		TEST_DIR = createUniqueTestDir("mcp-workspace");
+		const a = join(TEST_DIR, "a");
+		const b = join(TEST_DIR, "b");
+		await createProject(a, "A");
+		await createProject(b, "B");
+		const server = await createMcpServer(a);
+		const rootsRef = { current: [pathToFileURL(a).toString()] };
+		const capturedA = Promise.withResolvers<void>();
+		const releaseA = Promise.withResolvers<void>();
+		const { client } = await connectRootsClient(server, rootsRef, () => {
+			if (rootsRef.current[0] === pathToFileURL(a).toString()) {
+				capturedA.resolve();
+				return releaseA.promise;
+			}
+		});
+		const waiting = Promise.withResolvers<void>();
+		const call = server.callTool.bind(server);
+		const arrival = spyOn(server, "callTool").mockImplementation((...args) => {
+			waiting.resolve();
+			return call(...args);
+		});
+		try {
+			const discovery = client.listTools();
+			await capturedA.promise;
+			rootsRef.current = [pathToFileURL(b).toString()];
+			await client.sendRootsListChanged();
+			const write = client.callTool({ name: "task_create", arguments: { title: "Belongs in B" } });
+			await waiting.promise;
+			releaseA.resolve();
+			await discovery;
+			expect((await write).isError).not.toBe(true);
+			expect(await listTaskFiles(a)).toHaveLength(0);
+			expect(await listTaskFiles(b)).toHaveLength(1);
+		} finally {
+			releaseA.resolve();
+			arrival.mockRestore();
+			await client.close();
+			await server.stop();
+		}
+	});
+
+	it("rejects a write when the client cannot confirm its changed roots", async () => {
+		TEST_DIR = createUniqueTestDir("mcp-workspace");
+		const a = join(TEST_DIR, "a");
+		const b = join(TEST_DIR, "b");
+		await createProject(a, "A");
+		await createProject(b, "B");
+		const server = await createMcpServer(a);
+		const rootsRef = { current: [pathToFileURL(a).toString()] };
+		let unavailable = false;
+		const { client } = await connectRootsClient(server, rootsRef, () => {
+			if (unavailable) throw new Error("Editor updating roots");
+		});
+		try {
+			await client.listTools();
+			rootsRef.current = [pathToFileURL(b).toString()];
+			unavailable = true;
+			await client.sendRootsListChanged();
+			const write = () => client.callTool({ name: "task_create", arguments: { title: "Belongs in B" } });
+			await expect(write()).rejects.toThrow("Editor updating roots");
+			unavailable = false;
+			expect((await write()).isError).not.toBe(true);
+			expect(await listTaskFiles(a)).toHaveLength(0);
+			expect(await listTaskFiles(b)).toHaveLength(1);
+		} finally {
+			await client.close();
+			await server.stop();
+		}
+	});
+
+	it("finishes an in-flight write on its owning project when the client switches roots", async () => {
+		TEST_DIR = createUniqueTestDir("mcp-workspace");
+		const a = join(TEST_DIR, "a");
+		const b = join(TEST_DIR, "b");
+		await createProject(a, "First");
+		await createProject(b, "Second");
+		const server = await createMcpServer(a);
+		const rootsRef = { current: [pathToFileURL(a).toString()] };
+		const switchRequested = Promise.withResolvers<void>();
+		const { client } = await connectRootsClient(server, rootsRef, () => {
+			if (rootsRef.current[0] === pathToFileURL(b).toString()) switchRequested.resolve();
+		});
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const create = server.createTaskFromInput.bind(server);
+		const pending = spyOn(server, "createTaskFromInput").mockImplementationOnce(async (...args) => {
+			started.resolve();
+			await release.promise;
+			return await create(...args);
+		});
+		try {
+			const first = client.callTool({ name: "task_create", arguments: { title: "First task" } });
+			await started.promise;
+			rootsRef.current = [pathToFileURL(b).toString()];
+			await client.sendRootsListChanged();
+			const second = client.callTool({ name: "task_create", arguments: { title: "Second task" } });
+			await switchRequested.promise;
+			release.resolve();
+			const results = await Promise.all([first, second]);
+			for (const result of results) expect(result.isError).not.toBe(true);
+			expect(await listTaskFiles(a)).toEqual([expect.stringContaining("First-task")]);
+			expect(await listTaskFiles(b)).toEqual([expect.stringContaining("Second-task")]);
+		} finally {
+			release.resolve();
+			pending.mockRestore();
+			await client.close();
+			await server.stop();
+		}
+	});
+
+	it("dispatches concurrent workspace tool calls to independent project Cores", async () => {
+		TEST_DIR = createUniqueTestDir("mcp-workspace");
+		const a = join(TEST_DIR, "a");
+		const b = join(TEST_DIR, "b");
+		await createProject(a, "First");
+		await createProject(b, "Second");
+		await Bun.write(join(TEST_DIR, "backlog-workspace.yml"), "projects:\n  one: {path: a}\n  two: {path: b}\n");
+		const server = await createMcpServer(TEST_DIR);
+		const { client } = await connectRootsClient(server, { current: [pathToFileURL(a).toString()] });
+		try {
+			const toolNames = (await client.listTools()).tools.map((tool) => tool.name);
+			expect(toolNames).toContain("workspace_list_projects");
+			expect(toolNames).not.toContain("task_create");
+			const tools = await client.callTool({ name: "workspace_project_tools", arguments: { projectId: "one" } });
+			expect(tools.structuredContent).toMatchObject({
+				tools: expect.arrayContaining([expect.objectContaining({ name: "task_create" })]),
+			});
+			const create = (projectId: string) =>
+				client.callTool({
+					name: "workspace_project_call",
+					arguments: {
+						projectId,
+						tool: "task_create",
+						arguments: { title: `Created in ${projectId}` },
+					},
+				});
+			const pending = await Promise.all([create("one"), create("two")]);
+			for (const result of pending) expect(result.isError).not.toBe(true);
+			for (const [path, name] of [
+				[a, "one"],
+				[b, "two"],
+			] as const) {
+				const files = await listTaskFiles(path);
+				expect(files).toHaveLength(1);
+				expect(files[0]).toContain(`Created-in-${name}`);
+			}
+			expect((await create("missing")).isError).toBe(true);
+		} finally {
+			await client.close();
+			await server.stop();
+		}
+	});
+
 	it("follows the client workspace when started in an unrelated project (shared/global server)", async () => {
 		TEST_DIR = createUniqueTestDir("mcp-workspace");
 		const startupProject = join(TEST_DIR, "startup-project");
@@ -147,8 +329,10 @@ describe("MCP workspace root resolution", () => {
 		await $`mkdir -p ${repoRoot}`.quiet();
 		await createProject(packageProject, "Package Project");
 
+		await Bun.write(join(repoRoot, "backlog-workspace.yml"), "projects:\n  app: {path: packages/app}\n");
+
 		// Started in the package (cwd resolved to the nested project), but the client
-		// advertises the repo root, which itself has no backlog config.
+		// advertises the grouping workspace. The project still exposes only its own records.
 		const server = await createMcpServer(packageProject);
 		const rootsRef = { current: [pathToFileURL(repoRoot).toString()] };
 		const { client } = await connectRootsClient(server, rootsRef);
@@ -160,6 +344,7 @@ describe("MCP workspace root resolution", () => {
 			});
 
 			expect(server.filesystem.rootDir).toBe(packageProject);
+			expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("workspace_list_projects");
 			expect(await listTaskFiles(packageProject)).toHaveLength(1);
 		} finally {
 			await client.close();
