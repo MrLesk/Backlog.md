@@ -43,7 +43,7 @@ type CompactTaskJson = {
 type TaskSummaryJson = CompactTaskJson & {
 	/**
 	 * Derived from the whole visible corpus at read time, never stored: work can start now because
-	 * the task is unfinished and every dependency it names resolved to a completed task.
+	 * the task is on the board in its initial status and every dependency resolved to a completed task.
 	 */
 	isReady: boolean;
 };

@@ -254,19 +254,19 @@ describe("Tasks page layouts", () => {
 		await click(ready);
 		expect(ready.getAttribute("aria-pressed")).toBe("true");
 		expect(search().get("ready")).toBe("true");
-		expect(await listedTaskIds(list)).toEqual(["task-106", "task-102"]);
+		expect(await listedTaskIds(list)).toEqual(["task-106"]);
 
 		await click(layoutLink(list, "Board"));
-		expect(boardTaskIds(list)).toEqual(["task-106", "task-102"]);
+		expect(boardTaskIds(list)).toEqual(["task-106"]);
 		const bookmark = window.location.pathname + window.location.search;
 		act(() => activeRoot?.unmount());
 		const board = renderPage(bookmark, options);
 		expect(button(board, "Ready").getAttribute("aria-pressed")).toBe("true");
-		expect(boardTaskIds(board)).toEqual(["task-106", "task-102"]);
+		expect(boardTaskIds(board)).toEqual(["task-106"]);
 
 		// An update to a dependency outside the priority filter makes its waiting task ready.
 		renderTaskRoutes(pageOptions(tasks.map((task) => task.id === "task-103" ? { ...task, status: "Done" } : task)));
-		expect(boardTaskIds(board)).toEqual(["task-105", "task-106", "task-102"]);
+		expect(boardTaskIds(board)).toEqual(["task-105", "task-106"]);
 
 		await click(button(board, "Ready"));
 		expect(search().has("ready")).toBe(false);

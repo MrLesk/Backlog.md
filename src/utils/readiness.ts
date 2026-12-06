@@ -1,11 +1,11 @@
 import type { Task } from "../types/index.ts";
 import { createTaskRecordIndex, type TaskDependencyRecord } from "./task-record-index.ts";
-import { isTerminalStatus } from "./terminal-status.ts";
+import { isInitialStatus, isTerminalStatus } from "./terminal-status.ts";
 
 export interface TaskReadiness {
-	/** Work can start now: the task is unfinished and every dependency is resolved and completed. */
+	/** Work can start now: the task is in its initial status and every dependency is resolved and completed. */
 	isReady: boolean;
-	/** Work cannot start: at least one dependency is unfinished or unresolved. */
+	/** At least one dependency is unfinished or unresolved, including for work already started. */
 	isBlocked: boolean;
 	/** Dependencies that resolved to a task that has not been completed. */
 	blockingDependencies: string[];
@@ -84,14 +84,9 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 		return notActionable;
 	}
 
-	const dependencies = task.dependencies ?? [];
-	if (dependencies.length === 0) {
-		return { isReady: true, isBlocked: false, blockingDependencies: [], missingDependencies: [] };
-	}
-
 	const blockingDependencies: string[] = [];
 	const missingDependencies: string[] = [];
-	for (const dependencyId of dependencies) {
+	for (const dependencyId of task.dependencies ?? []) {
 		const resolution = graph.resolveDependency(dependencyId);
 		if (resolution.state === "unresolved") {
 			missingDependencies.push(dependencyId);
@@ -101,7 +96,12 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 	}
 
 	const isBlocked = blockingDependencies.length > 0 || missingDependencies.length > 0;
-	return { isReady: !isBlocked, isBlocked, blockingDependencies, missingDependencies };
+	return {
+		isReady: !isBlocked && isInitialStatus(task.status, graph.statuses),
+		isBlocked,
+		blockingDependencies,
+		missingDependencies,
+	};
 }
 
 /**

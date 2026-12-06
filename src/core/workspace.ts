@@ -2,7 +2,7 @@ import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
-import { createReadinessGraph, getTaskReadiness } from "../utils/readiness.ts";
+import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
 
@@ -12,13 +12,14 @@ export interface WorkspaceProjectCounts {
 	draftCount?: number;
 }
 
+export type WorkspaceOverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
+
 export interface WorkspaceProjectData {
 	config: BacklogConfig;
 	openTasks: number;
 	/** Pairs retain the configured order, including for numeric column names. */
 	statusCounts: Array<[string, number]>;
-	tasks: Task[];
-	blockedTaskIds: string[];
+	tasks: WorkspaceOverviewTask[];
 	branch: string | null;
 	decisions: Decision[];
 	drafts: Task[];
@@ -28,12 +29,13 @@ export interface WorkspaceProjectData {
 async function readCheckoutTasks(core: Core) {
 	const config = await core.filesystem.loadConfig({ useCache: false });
 	if (!config) throw new Error("No readable Backlog project configuration found.");
-	const tasks = await core.loadWorkingCopyTasks();
+	const index = await core.loadWorkingCopyTaskIndex();
+	const tasks = index.getTasks();
 	const statuses = config.statuses ?? DEFAULT_STATUSES;
 	const statusCounts = countTasksByStatus(tasks, statuses);
 	const terminal = getTerminalStatus(statuses);
 	const openTasks = tasks.length - (terminal ? (statusCounts.get(terminal) ?? 0) : 0);
-	return { config, tasks, statusCounts, openTasks };
+	return { config, index, tasks, statusCounts, openTasks };
 }
 
 /** Project pages only need a display name and a count for each sidebar entry. */
@@ -48,21 +50,27 @@ export async function readWorkspaceProjectCounts(
 }
 
 export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
-	const { config, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
-	const [branch, decisions, drafts, archivedTasks] = await Promise.all([
+	const { config, index, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
+	const [branch, decisions, drafts] = await Promise.all([
 		config.filesystemOnly ? null : core.git.getCurrentBranch(),
 		core.filesystem.listDecisions(),
 		core.filesystem.listDrafts(),
-		core.filesystem.listArchivedTasks(),
 	]);
-	const graph = createReadinessGraph({ tasks, archivedTasks, statuses: config.statuses });
-	const blockedTaskIds = tasks.filter((task) => getTaskReadiness(task, graph).isBlocked).map((task) => task.id);
+	const archivedTasks = index.getTasks(true).filter((task) => task.source === "archived");
+	const graph = createReadinessGraph({
+		tasks,
+		archivedTasks,
+		statuses: config.statuses,
+		ambiguousIds: index.getContestedIds(),
+	});
 	return {
 		config,
-		tasks,
+		tasks: tasks.map((task) => {
+			const { isReady, isBlocked } = getTaskReadiness(task, graph);
+			return { ...task, isReady, isBlocked };
+		}),
 		openTasks,
 		statusCounts: [...statusCounts],
-		blockedTaskIds,
 		branch: branch || null,
 		decisions,
 		drafts,

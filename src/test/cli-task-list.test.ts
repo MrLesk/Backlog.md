@@ -634,14 +634,14 @@ describe("CLI Integration", () => {
 			const plainResult = await $`bun ${CLI_PATH} task list --plain --ready`.cwd(TEST_DIR).quiet();
 			const plainOut = plainResult.stdout.toString();
 			expect(plainOut).toContain("TASK-4 - Ready Task");
-			expect(plainOut).toContain("TASK-2 - In Progress Dep");
+			expect(plainOut).not.toContain("TASK-2 - In Progress Dep");
 			expect(plainOut).not.toContain("TASK-3 - Blocked Task");
 
 			const jsonResult = await $`bun ${CLI_PATH} task list --json --ready`.cwd(TEST_DIR).quiet();
 			const json = JSON.parse(jsonResult.stdout.toString());
 			const readyIds = json.tasks.map((t: { id: string }) => t.id);
 			expect(readyIds).toContain("TASK-4");
-			expect(readyIds).toContain("TASK-2");
+			expect(readyIds).not.toContain("TASK-2");
 			expect(readyIds).not.toContain("TASK-3");
 			expect(readyIds).not.toContain("TASK-1");
 

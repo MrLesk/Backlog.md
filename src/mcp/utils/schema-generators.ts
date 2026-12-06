@@ -103,7 +103,7 @@ export function generateTaskListSchema(config: Pick<BacklogConfig, "types" | "pr
 			},
 			ready: {
 				type: "boolean",
-				description: "When true, filter tasks that are ready for work (all dependencies satisfied/completed).",
+				description: "Only tasks in the first configured status whose dependencies are all completed.",
 			},
 			limit: {
 				type: "number",
