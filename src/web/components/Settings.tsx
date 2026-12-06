@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { APP_PAGES } from "../lib/app-pages";
+import { PageHeader } from "./PageHeader";
 import { SuccessToast } from './SuccessToast';
 import type { BacklogConfig } from '../../types';
 
@@ -19,9 +21,10 @@ function PublishedSettings({ config }: { config: BacklogConfig }) {
 	] as const;
 
 	return (
+		<>
+		<PageHeader title={APP_PAGES.settings.label} />
 		<div className="page-shell">
 			<div className="max-w-4xl mx-auto">
-				<h1 className="text-3xl font-bold text-ink mb-8">Settings</h1>
 				<dl className="divide-y divide-line-soft rounded-panel bg-surface px-6 shadow">
 					{values.map(([label, value]) => (
 						<div key={label} className="flex flex-wrap items-baseline justify-between gap-2 py-4 text-sm">
@@ -32,6 +35,7 @@ function PublishedSettings({ config }: { config: BacklogConfig }) {
 				</dl>
 			</div>
 		</div>
+		</>
 	);
 }
 
@@ -167,10 +171,10 @@ const Settings: React.FC = () => {
 	if (!canWrite) return <PublishedSettings config={config} />;
 
 	return (
+		<>
+		<PageHeader title={APP_PAGES.settings.label} />
 		<div className="page-shell transition-colors duration-200">
 			<div className="max-w-4xl mx-auto">
-				<h1 className="text-3xl font-bold text-ink mb-8">Settings</h1>
-
 				{error && (
 					<div className="mb-6 p-4 bg-blocked-bg border border-blocked rounded-control">
 						<p className="text-sm text-blocked">{error}</p>
@@ -484,6 +488,7 @@ const Settings: React.FC = () => {
 				/>
 			)}
 		</div>
+		</>
 	);
 };
 

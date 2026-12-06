@@ -62,7 +62,6 @@ describe("BranchIndexingIndicator", () => {
 		const chip = container.querySelector('[role="status"]');
 		expect(chip).not.toBeNull();
 		expect(chip?.textContent).toContain("Indexing branches");
-		expect(chip?.getAttribute("title")).toBe("Indexing 35 other local branches...");
 		expect(chip?.querySelector(".sr-only")?.textContent).toBe("Indexing 35 other local branches...");
 		expect(container.querySelector(".animate-indexing-sweep")).not.toBeNull();
 	});
@@ -107,6 +106,6 @@ describe("BranchIndexingIndicator", () => {
 		const chip = container.querySelector('[role="status"]');
 		expect(chip).not.toBeNull();
 		expect(chip?.className).toContain("opacity-100");
-		expect(chip?.getAttribute("title")).toBe("Indexing 35 other local branches...");
+		expect(chip?.querySelector(".sr-only")?.textContent).toBe("Indexing 35 other local branches...");
 	});
 });

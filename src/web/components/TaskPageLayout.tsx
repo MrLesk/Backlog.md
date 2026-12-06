@@ -1,9 +1,9 @@
 import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
-import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import { pageLabelOf } from "../lib/app-pages.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
+import { Breadcrumb } from "./PageHeader";
 
 /** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
 interface ViewedFile {
@@ -217,58 +217,21 @@ export default function TaskPageLayout({
 }
 
 /**
- * The way back to the page beneath the task, by its name, followed by the open task's ID. With a file open, the ID
+ * The project, the way back to the page beneath the task by its name, and the open task's ID. With a file open, the ID
  * links back to the task text and the file's name follows it.
  */
 function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: string }) {
 	const addressBarLocation = useAddressBarLocation();
 	const overviewProject = useOverviewTaskProject();
 	const page = pageBeneath(addressBarLocation, overviewProject);
-	const taskText = taskTextTarget(addressBarLocation);
-	const crumbSeparator = (
-		<li aria-hidden="true" className="flex text-ink-3">
-			<svg viewBox="0 0 16 16" className="size-3.5">
-				<path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-			</svg>
-		</li>
-	);
-
 	return (
-		<nav aria-label="Breadcrumb" className="min-w-0">
-			<ol className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink-2">
-				<li>
-					<Link
-						to={page}
-						className="rounded-[4px] transition-colors duration-200 hover:text-ink focus-ring"
-					>
-						{overviewProject ? "Overview" : (pageLabelOf(page.pathname) ?? "Back")}
-					</Link>
-				</li>
-				{crumbSeparator}
-				{fileName === undefined ? (
-					<li aria-current="page" className="min-w-0 font-mono text-xs font-medium text-ink wrap-anywhere">
-						{taskId}
-					</li>
-				) : (
-					<>
-						<li className="min-w-0">
-							<Link
-								to={taskText.to}
-								state={taskText.state}
-								replace={taskText.replace}
-								className="rounded-[4px] font-mono text-xs font-medium wrap-anywhere transition-colors duration-200 hover:text-ink focus-ring"
-							>
-								{taskId}
-							</Link>
-						</li>
-						{crumbSeparator}
-						<li aria-current="page" className="min-w-0 font-mono text-xs font-medium text-ink wrap-anywhere">
-							{fileName}
-						</li>
-					</>
-				)}
-			</ol>
-		</nav>
+		<Breadcrumb
+			// Over the Overview the page beneath is no page of the project, so the trail leads from the project to the task;
+			// Close returns to the Overview.
+			page={overviewProject ? undefined : { label: pageLabelOf(page.pathname) ?? "Back", to: page }}
+			recordId={taskId}
+			file={fileName === undefined ? undefined : { name: fileName, backToRecord: taskTextTarget(addressBarLocation) }}
+		/>
 	);
 }
 

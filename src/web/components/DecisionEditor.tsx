@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DECISION_SECTION_KEYS, decisionSectionTitle } from "../../markdown/structured-sections";
 import type { Decision, DecisionUpdateInput } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { PageHeader } from "./PageHeader";
 
 const FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
 
@@ -78,7 +79,6 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 
 	return (
 		<form
-			className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 sm:px-8 sm:py-6"
 			aria-label={record ? "Edit decision" : "New decision"}
 			onSubmit={save}
 			onKeyDown={event => {
@@ -91,59 +91,60 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 				}
 			}}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h1 className="text-2xl font-semibold text-ink">{record ? "Edit decision" : "New decision"}</h1>
-				<div className="flex gap-2">
+			<PageHeader title={record ? "Edit decision" : "New decision"}>
+				<div className="flex justify-end gap-2">
 					<button type="button" className="compact-control border border-line bg-surface px-3 text-sm text-ink hover:bg-hover focus-ring" disabled={saving} onClick={onCancel}>Cancel</button>
 					<button type="submit" className="compact-control bg-ink px-3 text-sm text-on-ink focus-ring disabled:opacity-50" disabled={!canSave}>{saving ? "Saving..." : "Save"}</button>
 				</div>
-			</div>
-			{saveError && <p role="alert" className="text-sm text-blocked">{saveError}</p>}
-			<fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
-				<div className="flex flex-col gap-1">
-					<label className="text-sm font-medium text-ink" htmlFor="decision-title">Title</label>
-					<input
-						autoFocus
-						id="decision-title"
-						type="text"
-						name="title"
-						className={FIELD}
-						value={fields.title}
-						placeholder="Decision title"
-						required
-						onChange={event => change("title", event.target.value)}
-					/>
-				</div>
-				<div className="flex flex-col gap-1">
-					<label className="text-sm font-medium text-ink" htmlFor="decision-status">Status</label>
-					<select
-						id="decision-status"
-						name="status"
-						className={FIELD}
-						aria-busy={!statuses.length && !statusError}
-						value={fields.status}
-						onChange={event => change("status", event.target.value)}
-					>
-						{!record && <option value="">{workspaceRecords ? "Workspace default" : "Project default"}</option>}
-						{record && !statuses.includes(initial.status) && <option value={initial.status} disabled>{initial.status}</option>}
-						{statuses.map(status => <option key={status} value={status}>{status}</option>)}
-					</select>
-					{statusError && <p role="alert" className="text-sm text-blocked">{statusError}</p>}
-				</div>
-				{DECISION_SECTION_KEYS.map(key => (
-					<div key={key} className="flex flex-col gap-1">
-						<label className="text-sm font-medium text-ink" htmlFor={`decision-${key}`}>{decisionSectionTitle(key)}</label>
-						<textarea
-							id={`decision-${key}`}
-							rows={4}
+			</PageHeader>
+			<div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 sm:px-8 sm:py-6">
+				{saveError && <p role="alert" className="text-sm text-blocked">{saveError}</p>}
+				<fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
+					<div className="flex flex-col gap-1">
+						<label className="text-sm font-medium text-ink" htmlFor="decision-title">Title</label>
+						<input
+							autoFocus
+							id="decision-title"
+							type="text"
+							name="title"
 							className={FIELD}
-							name={key}
-							value={fields[key]}
-							onChange={event => change(key, event.target.value)}
+							value={fields.title}
+							placeholder="Decision title"
+							required
+							onChange={event => change("title", event.target.value)}
 						/>
 					</div>
-				))}
-			</fieldset>
+					<div className="flex flex-col gap-1">
+						<label className="text-sm font-medium text-ink" htmlFor="decision-status">Status</label>
+						<select
+							id="decision-status"
+							name="status"
+							className={FIELD}
+							aria-busy={!statuses.length && !statusError}
+							value={fields.status}
+							onChange={event => change("status", event.target.value)}
+						>
+							{!record && <option value="">{workspaceRecords ? "Workspace default" : "Project default"}</option>}
+							{record && !statuses.includes(initial.status) && <option value={initial.status} disabled>{initial.status}</option>}
+							{statuses.map(status => <option key={status} value={status}>{status}</option>)}
+						</select>
+						{statusError && <p role="alert" className="text-sm text-blocked">{statusError}</p>}
+					</div>
+					{DECISION_SECTION_KEYS.map(key => (
+						<div key={key} className="flex flex-col gap-1">
+							<label className="text-sm font-medium text-ink" htmlFor={`decision-${key}`}>{decisionSectionTitle(key)}</label>
+							<textarea
+								id={`decision-${key}`}
+								rows={4}
+								className={FIELD}
+								name={key}
+								value={fields[key]}
+								onChange={event => change(key, event.target.value)}
+							/>
+						</div>
+					))}
+				</fieldset>
+			</div>
 		</form>
 	);
 }

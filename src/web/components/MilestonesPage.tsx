@@ -1,12 +1,14 @@
 import React, { useMemo, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { APP_PAGES } from "../lib/app-pages";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey, summarizeMilestoneTasks } from "../utils/milestones";
 import { type Milestone, type MilestoneBucket, type Task } from "../../types";
 import { createTaskSearchIndex } from "../../utils/task-search";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import MilestoneTaskRow from "./MilestoneTaskRow";
 import Modal from "./Modal";
+import { PageHeader } from "./PageHeader";
 import StoredDate from "./StoredDate";
 
 type RemoveTaskHandling = "clear" | "reassign";
@@ -710,11 +712,12 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
 
 	return (
+		<>
+		<PageHeader title={APP_PAGES.milestones.label} />
 		<div className="page-shell transition-colors duration-200">
-			{/* Header */}
+			{/* Search and the page's actions */}
 			<div className="flex flex-wrap items-center justify-between gap-4 mb-6">
 				<div className="flex flex-wrap items-center gap-4">
-					<h1 className="text-2xl font-bold text-ink">Milestones</h1>
 					{showTasks && (
 						<div className="relative w-full min-w-[240px] max-w-[420px]">
 							<span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-ink-3">
@@ -1030,6 +1033,7 @@ const MilestonesPage: React.FC<MilestonesPageProps> = ({
 				</div>
 			</Modal>
 		</div>
+		</>
 	);
 };
 

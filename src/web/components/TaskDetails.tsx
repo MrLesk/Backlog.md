@@ -1854,7 +1854,7 @@ export default function TaskDetails({
           titleField
         ) : (
           <div className="flex flex-wrap items-baseline gap-2">
-            <h2 className="text-2xl font-semibold leading-tight tracking-tight text-ink wrap-anywhere">{title}</h2>
+            <h1 className="text-2xl font-semibold leading-tight tracking-tight text-ink wrap-anywhere">{title}</h1>
             {!isOpenDraft && (
               <OpenQuestionsMark
                 task={task}

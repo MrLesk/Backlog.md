@@ -4,6 +4,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import SideNavigation from "../web/components/SideNavigation";
 import TasksPage from "../web/components/TasksPage";
+import { ThemeProvider } from "../web/contexts/ThemeContext";
 import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 
 const storage = new Map<string, string>();
@@ -17,19 +18,24 @@ globalThis.localStorage = {
 		return storage.size;
 	},
 } as Storage;
+// The sidebar's foot holds the theme switch. With a saved theme, ThemeProvider has no system preference to ask a window
+// for, and these renders have none.
+storage.set("backlog-theme", "light");
 
 const renderNavigation = (isLoading: boolean, taskCount: number, error?: Error, path = "/"): string =>
 	renderToString(
-		<MemoryRouter initialEntries={[path]}>
-			<SideNavigation
-				taskCount={taskCount}
-				docs={[]}
-				decisions={[]}
-				isLoading={isLoading}
-				error={error}
-				onRetry={async () => {}}
-			/>
-		</MemoryRouter>,
+		<ThemeProvider>
+			<MemoryRouter initialEntries={[path]}>
+				<SideNavigation
+					taskCount={taskCount}
+					docs={[]}
+					decisions={[]}
+					isLoading={isLoading}
+					error={error}
+					onRetry={async () => {}}
+				/>
+			</MemoryRouter>
+		</ThemeProvider>,
 	);
 
 // The text a reader sees in server-rendered markup, read with Bun's HTML parser: no tags, no comments.
@@ -94,20 +100,24 @@ describe("selected workspace project navigation", () => {
 		storage.set("sideNavCollapsed", String(collapsed));
 		try {
 			const html = renderToString(
-				<WorkspaceProvider projects={projects} selectedId="beta">
-					<MemoryRouter basename={base} initialEntries={[`${base}/documentation`]}>
-						<SideNavigation
-							taskCount={3}
-							milestoneCount={4}
-							docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", type: "guide", rawContent: "" }]}
-							decisions={["Queues", "Storage"].map((title, index) => ({
-								id: `decision-${index + 1}`, title, date: "2026-11-30", status: "accepted",
-								context: "", decision: "", consequences: "", rawContent: "",
-							}))}
-						/>
-					</MemoryRouter>
-				</WorkspaceProvider>,
+				<ThemeProvider>
+					<WorkspaceProvider projects={projects} selectedId="beta">
+						<MemoryRouter basename={base} initialEntries={[`${base}/documentation`]}>
+							<SideNavigation
+								taskCount={3}
+								milestoneCount={4}
+								docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", type: "guide", rawContent: "" }]}
+								decisions={["Queues", "Storage"].map((title, index) => ({
+									id: `decision-${index + 1}`, title, date: "2026-11-30", status: "accepted",
+									context: "", decision: "", consequences: "", rawContent: "",
+								}))}
+							/>
+						</MemoryRouter>
+					</WorkspaceProvider>
+				</ThemeProvider>,
 			);
+			// The theme switch sits in the sidebar's foot in the workspace view too, as without a workspace file.
+			expect(JSDOM.fragment(html).querySelector('button[aria-label="Switch to dark mode"]')).toBeTruthy();
 			const pages = JSDOM.fragment(html).querySelector('[aria-label="beta pages"]');
 			expect(pages).toBeTruthy();
 			const expected = [

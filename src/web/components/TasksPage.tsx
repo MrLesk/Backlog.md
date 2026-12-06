@@ -8,6 +8,7 @@ import { createTaskHierarchy } from "../../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { APP_PAGES } from "../lib/app-pages.ts";
 import { createLaneMilestoneResolver, type LaneMode } from "../lib/lanes.ts";
 import {
 	countActiveFilters,
@@ -23,6 +24,7 @@ import type { TaskNesting } from "../lib/task-nesting.ts";
 import { readLaneMode, rememberLaneMode, rememberTaskLayout, type TaskLayout } from "../lib/task-view.ts";
 import Board from "./Board";
 import CleanupModal from "./CleanupModal";
+import { PageHeader } from "./PageHeader";
 import { SuccessToast } from "./SuccessToast";
 import TaskFilterPanel from "./TaskFilterPanel";
 import TaskList from "./TaskList";
@@ -220,48 +222,46 @@ export default function TasksPage({
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
-			<header className="border-b border-line-soft panel-gutter pt-4 pb-3 md:shrink-0">
-				<div className="mb-3 flex items-baseline gap-2.5">
-					<h2 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">{filters.needsFeedback ? "Needs feedback" : "Tasks"}</h2>
-					{!isLoading && !loadError && (
-						<span className="font-mono text-[13px] font-medium text-ink-3">
-							{filtered ? `${visibleTasks.length} of ${tasks.length}` : tasks.length}
-						</span>
+			<PageHeader
+				title={filters.needsFeedback ? "Needs feedback" : APP_PAGES.tasks.label}
+				count={isLoading || loadError ? undefined : filtered ? `${visibleTasks.length} of ${tasks.length}` : tasks.length}
+			>
+				{/* One block, so the filter panel keeps its own distance below the toolbar. */}
+				<div>
+					<TaskToolbar
+						layout={layout}
+						ready={filters.ready}
+						onToggleReady={() => changeFilters({ ready: !filters.ready })}
+						search={filters.search}
+						onSearchChange={(search) => changeFilters({ search })}
+						activeFilterCount={countActiveFilters(filters)}
+						filterPanelId={FILTER_PANEL_ID}
+						isFilterPanelOpen={isFilterPanelOpen}
+						onToggleFilterPanel={() => setIsFilterPanelOpen((open) => !open)}
+						isFiltered={filtered}
+						onClearFilters={() => changeFilters(NO_TASK_FILTERS)}
+						laneMode={laneMode}
+						onLaneModeChange={changeLaneMode}
+						hasTasksWithMilestones={hasTasksWithMilestones}
+						onNewTask={canWrite ? onNewTask : undefined}
+					/>
+					{isFilterPanelOpen && (
+						<TaskFilterPanel
+							id={FILTER_PANEL_ID}
+							filters={filters}
+							onChange={changeFilters}
+							statuses={statuses}
+							assignees={assignees}
+							labels={labels}
+							types={availableTypes}
+							projects={availableProjects}
+							priorities={availablePriorities}
+							milestones={milestones}
+							milestoneEntities={milestoneEntities}
+						/>
 					)}
 				</div>
-				<TaskToolbar
-					layout={layout}
-					ready={filters.ready}
-					onToggleReady={() => changeFilters({ ready: !filters.ready })}
-					search={filters.search}
-					onSearchChange={(search) => changeFilters({ search })}
-					activeFilterCount={countActiveFilters(filters)}
-					filterPanelId={FILTER_PANEL_ID}
-					isFilterPanelOpen={isFilterPanelOpen}
-					onToggleFilterPanel={() => setIsFilterPanelOpen((open) => !open)}
-					isFiltered={filtered}
-					onClearFilters={() => changeFilters(NO_TASK_FILTERS)}
-					laneMode={laneMode}
-					onLaneModeChange={changeLaneMode}
-					hasTasksWithMilestones={hasTasksWithMilestones}
-					onNewTask={canWrite ? onNewTask : undefined}
-				/>
-				{isFilterPanelOpen && (
-					<TaskFilterPanel
-						id={FILTER_PANEL_ID}
-						filters={filters}
-						onChange={changeFilters}
-						statuses={statuses}
-						assignees={assignees}
-						labels={labels}
-						types={availableTypes}
-						projects={availableProjects}
-						priorities={availablePriorities}
-						milestones={milestones}
-						milestoneEntities={milestoneEntities}
-					/>
-				)}
-			</header>
+			</PageHeader>
 
 			{/* Keyed by layout, so each layout starts at the top. */}
 			<div key={layout} className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
