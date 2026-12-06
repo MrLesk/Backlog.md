@@ -423,6 +423,22 @@ describe("Tasks page layouts", () => {
 		expect(boardTaskIds(container).sort()).toEqual(["task-101", "task-102", "task-103", "task-104"]);
 	});
 
+	it("shows each task needing feedback once and removes it when the last answer arrives", async () => {
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		const task = createTask({ id: "task-115", questions: [question, { ...question, index: 2 }] });
+		const other = createTask({ id: "task-116" });
+		const container = renderPage("/tasks?needsFeedback=true", { tasks: [task, other] });
+
+		expect(await listedTaskIds(container)).toEqual([task.id]);
+		await click(container.querySelector('a[href^="/board"]')!);
+		expect(window.location.search).toBe("?needsFeedback=true");
+		expect(boardTaskIds(container)).toEqual([task.id]);
+		renderTaskRoutes({ tasks: [{ ...task, questions: task.questions?.map(q => ({ ...q, answer: { body: "Today", createdDate: "2026-03-02" } })) }, other] });
+		expect(boardTaskIds(container)).toEqual([]);
+		await click(button(container, "Clear filters"));
+		expect(boardTaskIds(container).sort()).toEqual([task.id, other.id]);
+	});
+
 	it("writes the choices of the filter panel to the URL", async () => {
 		const container = renderPage("/tasks");
 		const filterButton = container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement;

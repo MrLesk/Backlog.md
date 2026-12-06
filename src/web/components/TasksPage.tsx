@@ -222,7 +222,7 @@ export default function TasksPage({
 		<div className="flex min-h-full flex-col md:h-full">
 			<header className="border-b border-line-soft panel-gutter pt-4 pb-3 md:shrink-0">
 				<div className="mb-3 flex items-baseline gap-2.5">
-					<h2 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">Tasks</h2>
+					<h2 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">{filters.needsFeedback ? "Needs feedback" : "Tasks"}</h2>
 					{!isLoading && !loadError && (
 						<span className="font-mono text-[13px] font-medium text-ink-3">
 							{filtered ? `${visibleTasks.length} of ${tasks.length}` : tasks.length}

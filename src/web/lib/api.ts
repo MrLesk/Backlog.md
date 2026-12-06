@@ -19,6 +19,7 @@ import type {
 	SearchResultType,
 	Task,
 	TaskStatus,
+	TaskUpdateInput,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
@@ -94,14 +95,15 @@ export interface TaskVacancyResponse {
 	cleanedTaskIds: string[];
 }
 
-export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> & {
-	expectedRevision?: string;
-	milestone?: string | null;
-	dueDate?: string | null;
-	project?: string | null;
-	commentsAppend?: string[];
-	commentAuthor?: string;
-};
+export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> &
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion"> & {
+		expectedRevision?: string;
+		milestone?: string | null;
+		dueDate?: string | null;
+		project?: string | null;
+		commentsAppend?: string[];
+		commentAuthor?: string;
+	};
 
 export interface InitializationStatus {
 	initialized: boolean;
@@ -433,10 +435,11 @@ export class ApiClient {
 	}
 
 	async updateTask(id: string, updates: TaskUpdateRequest): Promise<Task> {
-		return this.fetchJson<Task>(`${API_BASE}/tasks/${id}`, {
-			method: "PUT",
-			body: JSON.stringify(updates),
-		});
+		const url = `${API_BASE}/tasks/${encodeURIComponent(id)}`;
+		const request = { method: "PUT", body: JSON.stringify(updates) };
+		// A lost response can follow a successful write. Repeating an ask would create a second question.
+		if (updates.askQuestion || updates.answerQuestion) return (await this.fetchWithoutRetry(url, request)).json();
+		return this.fetchJson<Task>(url, request);
 	}
 
 	async reorderTask(payload: ReorderTaskPayload): Promise<{ success: boolean; task: Task; changedTasks: Task[] }> {

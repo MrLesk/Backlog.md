@@ -7,6 +7,7 @@ import type { DuplicateRepairPlan } from '../../core/duplicate-task-repair';
 import { type Task, type Document, type Decision } from '../../types';
 import type { TaskPresentation } from '../lib/task-links';
 import BrowserFrame from './BrowserFrame';
+import { needsFeedback } from '../../utils/task-questions';
 
 interface LayoutProps {
 	projectName: string;
@@ -31,12 +32,17 @@ interface LayoutProps {
  */
 export function TaskPageLayer({ presentation, children }: { presentation: TaskPresentation; children: ReactNode }) {
 	// Read while the layer first renders, before the page beneath becomes inert and loses its focus.
-	const [opener] = useState(() => document.activeElement as HTMLElement | null);
+	const [returnFocus] = useState(() => {
+		const opener = document.activeElement as HTMLElement | null;
+		return { opener, page: opener?.closest<HTMLElement>("main") };
+	});
 	useEffect(
 		() => () => {
-			if (opener?.isConnected) opener.focus();
+			if (returnFocus.opener?.isConnected) returnFocus.opener.focus();
+			// Answering the last open question removes the opener from Needs feedback.
+			else if (returnFocus.page?.isConnected) returnFocus.page.focus({ preventScroll: true });
 		},
-		[opener],
+		[returnFocus],
 	);
 	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/25' : 'bg-surface'}`}>{children}</div>;
 }
@@ -66,6 +72,7 @@ export default function Layout({
 	return (
 		<BrowserFrame navigation={drawer => <SideNavigation
 			taskCount={tasks.length}
+			feedbackCount={tasks.filter(task => task.source !== "archived" && needsFeedback(task)).length}
 			milestoneCount={milestoneCount}
 			docs={docs}
 			decisions={decisions}
@@ -75,7 +82,7 @@ export default function Layout({
 			{...drawer}
 		/>} header={openMenu => <Navigation projectName={projectName} loadingMessage={loadingMessage} onOpenMenu={openMenu} />}>
 				<DuplicateIdWarning plan={duplicateRepairPlan} onRepaired={onRefreshData} />
-				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<main tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col focus-ring">
 					<div ref={pageScroll} inert={Boolean(taskPage)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
 						<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
 					</div>

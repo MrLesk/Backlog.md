@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isReadOnlyTask, isWorkingCopyTask, type AcceptanceCriterion, type Milestone, type Task, type TaskComment } from "../../types";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import Modal, { isExpandedCombobox } from "./Modal";
-import { ApiError, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import { useBrowserAccess, useTaskProjectLabel } from "../contexts/BrowserAccessContext";
 import MDEditor from "@uiw/react-md-editor";
@@ -18,6 +18,7 @@ import PriorityBars from "./PriorityBars";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import TaskBranch from "./TaskBranch";
+import TaskQuestions from "./TaskQuestions";
 import TaskFileList from "./TaskFileList";
 import TaskFileViewer from "./TaskFileViewer";
 import TaskLink, { useOpenTask } from "./TaskLink";
@@ -62,18 +63,12 @@ interface Props {
 
 type Mode = "preview" | "edit" | "create";
 
-type TaskUpdatePayload = Omit<Partial<Task>, "dueDate" | "project" | "milestone"> & {
-  expectedRevision?: string;
-  milestone?: string | null;
-	dueDate?: string | null;
-  project?: string | null;
+type TaskUpdatePayload = TaskUpdateRequest & {
   definitionOfDoneAdd?: string[];
   definitionOfDoneRemove?: number[];
   definitionOfDoneCheck?: number[];
   definitionOfDoneUncheck?: number[];
   disableDefinitionOfDoneDefaults?: boolean;
-  commentsAppend?: string[];
-  commentAuthor?: string;
 };
 
 type InlineMetaUpdatePayload = Omit<Partial<Task>, "milestone"> & {
@@ -215,6 +210,17 @@ export default function TaskDetails({
   // the address bar, because inside the routes the location is the page beneath the task.
   const addressBarLocation = useAddressBarLocation();
   const navigate = useNavigate();
+  const questionSection = useRef<HTMLDivElement>(null);
+  const questionHash = /^#q[1-9]\d*$/.test(addressBarLocation.hash) ? addressBarLocation.hash : "";
+  const fromFeedback = new URLSearchParams(addressBarLocation.search).get("needsFeedback") === "true";
+  useEffect(() => {
+    const target = questionHash || (fromFeedback ? "[data-open-question]" : "");
+    const question = target && questionSection.current?.querySelector<HTMLElement>(target);
+    if (question) {
+      question.focus({ preventScroll: true });
+      question.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [task?.id, questionHash, fromFeedback]);
   const canOpenFiles = canWrite && !isCreateMode && mode === "preview";
   const viewedFile = canOpenFiles ? viewedFileOf(addressBarLocation) : null;
   const showTaskText = () => {
@@ -1232,6 +1238,7 @@ export default function TaskDetails({
   const canDemote = Boolean(task && !isOpenDraft && canEditPreview);
   const isEditing = mode === "edit" || mode === "create";
   const comments = displayComments;
+  const unanswered = task?.questions?.filter(question => !question.answer).length ?? 0;
   const documentation = task?.documentation ?? [];
   // Properties are controls while the task can be changed and plain values otherwise.
   const canChangeProperties = !isReadOnly;
@@ -1328,6 +1335,20 @@ export default function TaskDetails({
           />
         )}
       </TaskSection>
+
+      {task && !isOpenDraft && (!isReadOnly || Boolean(task.questions?.length)) && (
+        <div ref={questionSection} tabIndex={-1} className="min-w-0 focus-ring">
+          <TaskQuestions task={task} canWrite={!isReadOnly} dateFormat={dateFormat} theme={theme}
+            onSave={async (change) => {
+              await persistTaskUpdates(change);
+              try {
+                await onSaved?.();
+              } catch {
+                setError("Your change was saved, but the task list could not be refreshed.");
+              }
+            }} />
+        </div>
+      )}
 
       <TaskSection
         title="Definition of Done"
@@ -1832,7 +1853,19 @@ export default function TaskDetails({
         mode === "edit" ? (
           titleField
         ) : (
-          <h2 className="text-2xl font-semibold leading-tight tracking-tight text-ink wrap-anywhere">{title}</h2>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="text-2xl font-semibold leading-tight tracking-tight text-ink wrap-anywhere">{title}</h2>
+            {unanswered > 0 && !isOpenDraft && (
+              <button type="button" className="rounded-control border border-current px-2 py-0.5 font-mono text-xs text-you focus-ring"
+                onClick={() => {
+                  const first = questionSection.current?.querySelector<HTMLElement>("[data-open-question]");
+                  first?.focus({ preventScroll: true });
+                  first?.scrollIntoView?.({ block: "nearest" });
+                }}>
+                {unanswered} open {unanswered === 1 ? "question" : "questions"}
+              </button>
+            )}
+          </div>
         )
       }
       main={sections}

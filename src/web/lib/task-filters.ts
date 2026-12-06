@@ -26,6 +26,7 @@ export interface TaskPageFilters {
 	/** The text of the search field, kept as typed. */
 	search: string;
 	ready: boolean;
+	needsFeedback: boolean;
 	statuses: string[];
 	excludedStatuses: string[];
 	/** An assignee, UNASSIGNED, or "" for every assignee. */
@@ -42,6 +43,7 @@ export interface TaskPageFilters {
 export const NO_TASK_FILTERS: TaskPageFilters = {
 	search: "",
 	ready: false,
+	needsFeedback: false,
 	statuses: [],
 	excludedStatuses: [],
 	assignee: "",
@@ -64,6 +66,7 @@ interface TaskFilterChoices {
 const URL_KEYS: Record<keyof TaskPageFilters, string> = {
 	search: "search",
 	ready: "ready",
+	needsFeedback: "needsFeedback",
 	statuses: "status",
 	excludedStatuses: "excludeStatus",
 	assignee: "assignee",
@@ -126,6 +129,7 @@ export function readTaskFilters(params: URLSearchParams, choices: TaskFilterChoi
 	return {
 		search: params.get(URL_KEYS.search) ?? "",
 		ready: params.get(URL_KEYS.ready) === "true",
+		needsFeedback: params.get(URL_KEYS.needsFeedback) === "true",
 		statuses: canonicalStatuses(params.getAll(URL_KEYS.statuses), choices.statuses),
 		excludedStatuses: canonicalStatuses(excludedStatuses, choices.statuses),
 		assignee: params.get(URL_KEYS.assignee)?.trim() ?? "",
@@ -170,13 +174,14 @@ export function writeTaskFilters(params: URLSearchParams, changes: Partial<TaskP
 /** How many of the Filter panel's filters are set. Search and Ready have their own controls. */
 export function countActiveFilters(filters: TaskPageFilters): number {
 	return FILTER_FIELDS.filter(
-		(field) => field !== "search" && field !== "ready" && urlValues(filters[field]).length > 0,
+		(field) =>
+			field !== "search" && field !== "ready" && field !== "needsFeedback" && urlValues(filters[field]).length > 0,
 	).length;
 }
 
 /** True while the search or any filter can hide a task. */
 export function isFiltered(filters: TaskPageFilters): boolean {
-	return filters.ready || filters.search.trim() !== "" || countActiveFilters(filters) > 0;
+	return filters.ready || filters.needsFeedback || filters.search.trim() !== "" || countActiveFilters(filters) > 0;
 }
 
 /**
@@ -186,6 +191,7 @@ export function isFiltered(filters: TaskPageFilters): boolean {
 export function toTaskFilterOptions(filters: TaskPageFilters, milestones: Milestone[]): TaskFilterOptions {
 	return {
 		query: filters.search,
+		needsFeedback: filters.needsFeedback,
 		status: filters.statuses,
 		excludeStatus: filters.excludedStatuses,
 		assignee: filters.assignee === UNASSIGNED ? undefined : filters.assignee,

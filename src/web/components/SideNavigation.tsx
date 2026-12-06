@@ -61,6 +61,11 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
 		</svg>
 	),
+	Feedback: () => (
+		<svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true">
+			<path strokeLinecap="round" strokeLinejoin="round" d="M20 14a3 3 0 0 1-3 3H9l-5 4v-4a2 2 0 0 1-1-2V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3zM8 8h7M8 12h4"/>
+		</svg>
+	),
 	Draft: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -189,6 +194,7 @@ const navItemClass = (isActive: boolean) =>
 
 interface SideNavigationProps {
 	taskCount?: number;
+	feedbackCount?: number;
 	milestoneCount?: number;
 	docs?: Document[];
 	decisions?: Decision[];
@@ -201,6 +207,7 @@ interface SideNavigationProps {
 
 const SideNavigation = memo(function SideNavigation({ 
 	taskCount = 0,
+	feedbackCount = 0,
 	milestoneCount,
 	docs = [],
 	decisions = [],
@@ -342,6 +349,8 @@ const SideNavigation = memo(function SideNavigation({
 
 	// The Tasks entry follows the layout on screen, or the layout last used in this browser.
 	const tasksPath = TASK_LAYOUT_PATHS[taskLayoutOfPath(location.pathname) ?? readRememberedTaskLayout()];
+	const feedbackPath = tasksPath + "?needsFeedback=true";
+	const viewingFeedback = new URLSearchParams(location.search).get("needsFeedback") === "true";
 	const countBadge = (value: number | undefined, label: string) =>
 		value !== undefined || isLoading || error
 			? <NavigationCount count={value ?? 0} isLoading={isLoading} error={error} label={label} />
@@ -356,6 +365,7 @@ const SideNavigation = memo(function SideNavigation({
 	};
 	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; count?: ReactNode }> = [
 		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, 'task') },
+		{ path: feedbackPath, label: "Needs feedback", Icon: Icons.Feedback, visible: sections.tasks, count: countBadge(feedbackCount, "tasks needing feedback") },
 		...(isCollapsed && !inWorkspace ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
 		{ ...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, 'document') },
 		{ ...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, 'decision') },
@@ -365,14 +375,17 @@ const SideNavigation = memo(function SideNavigation({
 
 	const expandedRowSize = inWorkspace ? 'px-2 lg:h-7' : 'px-3 py-2 lg:h-[30px] lg:px-2 lg:py-0';
 	const rowSize = isCollapsed ? 'justify-center min-h-12' : `min-h-11 lg:min-h-0 ${expandedRowSize}`;
-	const pageItems = pageLinks.map(({ path, label, Icon, count }) => (
+	const pageItems = pageLinks.map(({ path, label, Icon, count }) => {
+		const matchesFilter = path === feedbackPath ? viewingFeedback : path !== tasksPath || !viewingFeedback;
+		return (
 		<li key={path}>
 			<NavLink
 				to={path}
+				aria-current={matchesFilter ? "page" : false}
 				aria-label={isCollapsed ? label : undefined}
 				data-tooltip-id={isCollapsed ? 'sidebar-tooltip' : undefined}
 				data-tooltip-content={isCollapsed ? label : undefined}
-				className={({ isActive }) => `flex items-center ${rowSize} ${navItemClass(isActive)}`}
+				className={({ isActive }) => `flex items-center ${rowSize} ${navItemClass(isActive && matchesFilter)}`}
 			>
 				<Icon />
 				{!isCollapsed && (
@@ -383,7 +396,8 @@ const SideNavigation = memo(function SideNavigation({
 				)}
 			</NavLink>
 		</li>
-	));
+		);
+	});
 
 	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-56 shrink-0';
 	const sidebarSize = onCloseDrawer ? 'h-full w-full' : `min-h-full transition-all duration-300 ${desktopSidebarSize}`;
