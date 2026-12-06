@@ -14,6 +14,7 @@ import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-st
 import { resolveTaskById } from '../../utils/task-id';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { type TaskNesting, useSubtaskLevels } from '../lib/task-nesting';
+import MilestoneProgress from './MilestoneProgress';
 import TaskColumn from './TaskColumn';
 import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
 
@@ -304,13 +305,6 @@ const Board: React.FC<BoardProps> = ({
   const isLaneCollapsed = (laneKey: string): boolean =>
     shouldShowLaneHeaders && (collapsedLanes[laneKey] ?? false);
 
-  const getLaneLabel = (lane: typeof lanes[0]): string => {
-    if (lane.isNoMilestone || !lane.milestone) {
-      return 'Unassigned';
-    }
-    return lane.label;
-  };
-
   const toggleLaneCollapse = (laneKey: string) => {
     setCollapsedLanes(prev => ({
       ...prev,
@@ -441,7 +435,7 @@ const Board: React.FC<BoardProps> = ({
             const isCollapsed = isLaneCollapsed(lane.key);
 
             return (
-              <div key={lane.key} role="group" aria-label={getLaneLabel(lane)} className="overflow-hidden rounded-panel border border-line">
+              <div key={lane.key} role="group" aria-label={lane.label} className="overflow-hidden rounded-panel border border-line">
                 {/* Lane header inside the box */}
                 {shouldShowLaneHeaders && (
                   <button
@@ -461,25 +455,14 @@ const Board: React.FC<BoardProps> = ({
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                       </svg>
                       <h3 className="truncate text-sm font-semibold text-ink">
-                        {getLaneLabel(lane)}
+                        {lane.label}
                       </h3>
                       <span className="shrink-0 font-mono text-[11.5px] font-medium text-ink-3">
                         {taskCount}
                       </span>
                     </div>
 
-                    {/* Mini progress bar */}
-                    <div className="flex shrink-0 items-center gap-2">
-                      <div className="h-1.5 w-20 overflow-hidden rounded-circle bg-line">
-                        <div
-                          className="h-full bg-ink transition-all duration-300"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-                      <span className="w-9 text-right font-mono text-[11.5px] font-medium text-ink-3">
-                        {progress}%
-                      </span>
-                    </div>
+                    <MilestoneProgress progress={progress} />
                   </button>
                 )}
 

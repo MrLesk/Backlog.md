@@ -162,7 +162,7 @@ export default function TaskPageLayout({
 									type="button"
 									onClick={onExpand}
 									disabled={closeDisabled}
-									className="inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50"
+									className={QUIET_CONTROL}
 								>
 									<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
 										<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -313,5 +313,8 @@ function fileNameOf(path: string): string {
  */
 export const SECONDARY_BUTTON =
 	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50 aria-disabled:opacity-50";
+/** A quiet control, an icon and a short label without a frame: Expand in the head of a task panel, a milestone's links. */
+export const QUIET_CONTROL =
+	"inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50";
 export const PRIMARY_BUTTON =
 	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50 aria-disabled:opacity-50";
