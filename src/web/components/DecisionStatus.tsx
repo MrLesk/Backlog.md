@@ -16,11 +16,31 @@ export function decisionStatusLabel(status: string): string {
 	return standardStatuses.get(status)?.label ?? status;
 }
 
-export function DecisionStatusBadge({ status }: { status: string }) {
+/**
+ * With a caret, the badge is the face of the Status control that changes the status. It is then as tall as the other
+ * faces of property fields (20px), so the field's frame keeps a gap around it on hover and focus.
+ */
+export function DecisionStatusBadge({ status, caret = false }: { status: string; caret?: boolean }) {
 	const badge = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
 	return (
-		<span className={`inline-flex min-h-6 items-center rounded-[7px] border px-[9px] text-xs font-medium ${badge}`}>
+		<span
+			className={`inline-flex ${caret ? "min-h-5" : "min-h-6"} items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${badge}`}
+		>
 			{decisionStatusLabel(status)}
+			{caret && (
+				<svg
+					viewBox="0 0 16 16"
+					className="size-3.5 shrink-0"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+					aria-hidden="true"
+				>
+					<path d="m4 6 4 4 4-4" />
+				</svg>
+			)}
 		</span>
 	);
 }

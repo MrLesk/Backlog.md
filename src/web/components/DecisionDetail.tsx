@@ -158,13 +158,18 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 		}
 	}
 
+	/** After a save: reread this decision and refresh the lists that show it, such as the decision log. */
+	function refreshAfterSave() {
+		setReadVersion((version) => version + 1);
+		void onRefreshData();
+	}
+
 	function finishSave(saved: Pick<Decision, "id" | "title">) {
 		setEditId(null);
 		setRead(null);
 		setSavedRecord(saved);
-		setReadVersion((version) => version + 1);
 		navigate(createRecordUrlPath("/decisions", saved), { replace: Boolean(id), state: location.state });
-		void onRefreshData();
+		refreshAfterSave();
 	}
 
 	if (isAmbiguousIdConflict(error)) return <AmbiguousIdNotice message={error.message} />;
@@ -206,6 +211,8 @@ function DecisionPage({ id, listedDecision, onRefreshData, dateFormat }: Decisio
 			<DecisionReader
 				record={decision}
 				dateFormat={dateFormat}
+				// Not finishSave: the reader stays on screen while the decision is reread, so keyboard focus stays on it.
+				onStatusSaved={editable ? refreshAfterSave : undefined}
 				actions={
 					editable && (
 						<RecordReadActions
