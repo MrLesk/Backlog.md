@@ -131,6 +131,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    (bg-paper, bg-surface, text-ink-2, border-line, rounded-panel, font-mono) without dark: variants.
    When you change a color, keep every text color at a contrast of 4.5:1 or more on paper, surface,
    surface-2 and hover in both themes, and status or focus marks at 3:1 or more.
+   Write colors as hex, rgb() or hsl(): diagrams take their colors from these tokens (src/web/utils/mermaid.ts), and
+   Mermaid cannot read oklch() or color-mix().
    "static" keeps every token in the built stylesheet even while no utility uses it. Without it, Tailwind drops
    the light value of an unused token, while its dark value below is plain CSS and stays. */
 @theme static {
@@ -151,8 +153,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --color-you-bg: #FDF1DA;
     --color-blocked: #B3261E;       /* blocked */
     --color-blocked-bg: #FBE6E3;
-    --color-syntax-keyword: #2461E6; /* the file viewer's syntax coloring: Groma's colors, a shade darker */
-    --color-syntax-string: #0E7B54; /* so they keep 4.5:1 on the hover of a line */
+    --color-syntax-keyword: #2461E6; /* syntax coloring of the file viewer and of code in rendered Markdown: */
+    --color-syntax-string: #0E7B54; /* Groma's colors, a shade darker so they keep 4.5:1 on the hover of a line */
     --color-syntax-number: #C0400C;
 
     --radius-panel: 12px;           /* the content panel */
@@ -396,30 +398,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         --color-border-muted: #334155 !important;
         /* slate-700 - muted borders */
 
-        /* Syntax highlighting with blue theme */
+        /* Only the editor's highlighting of its own text still reads these: punctuation, links and code, functions in
+           code blocks, and headings. Code in rendered Markdown takes the syntax tokens (below). */
         --color-prettylights-syntax-comment: #94a3b8 !important;
         --color-prettylights-syntax-constant: #60a5fa !important;
-        --color-prettylights-syntax-string: #10b981 !important;
-        --color-prettylights-syntax-keyword: #f59e0b !important;
         --color-prettylights-syntax-entity: #a855f7 !important;
-        --color-prettylights-syntax-variable: #06b6d4 !important;
+        --color-prettylights-syntax-markup-bold: #f1f5f9 !important;
 
         /* Accent colors */
         --color-accent-fg: #3b82f6 !important;
         --color-accent-emphasis: #2563eb !important;
-
-        /* Additional variables for preview mode */
-        --color-prettylights-syntax-markup-heading: #3b82f6 !important;
-        --color-prettylights-syntax-markup-bold: #f1f5f9 !important;
-        --color-prettylights-syntax-markup-italic: #cbd5e1 !important;
-        --color-prettylights-syntax-markup-list: #fbbf24 !important;
-        --color-prettylights-syntax-markup-code-bg: #334155 !important;
     }
 
     /* A task's Markdown, on the task page and in the dialog that creates a task, takes the shared colors in both
-       themes instead of the library's: no canvas of its own, ink text and teal links. Documents and decisions keep the
-       colors above until their own slices. The [data-color-mode] in the selectors outranks the dark theme rule above,
-       which matches on the same attribute. */
+       themes instead of the library's: no canvas of its own, ink text and teal links. Documents, decisions and the
+       answers to a task's questions wrap their Markdown in task-markdown too. The [data-color-mode] in the selectors
+       outranks the dark theme rule above, which matches on the same attribute. */
     .task-markdown[data-color-mode] .wmde-markdown,
     .task-markdown .w-md-editor[data-color-mode],
     .task-markdown .w-md-editor[data-color-mode] .wmde-markdown {
@@ -453,6 +447,43 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* The reading measure: a line of prose stops at 72 characters, counted in its own 14px text. */
     .task-markdown[data-color-mode] .wmde-markdown :is(p, li) {
         max-width: 72ch;
+    }
+
+    /* Code blocks in rendered Markdown take the file viewer's syntax colors (TOKEN_CLASS in TaskFileViewer.tsx)
+       instead of the library's: keywords, strings, numbers and comments are colored, every other kind of token keeps
+       the text color, and no token is bold. YAML and TOML field names count as keywords, as the viewer colors YAML
+       fields. !important, as above: the library's token rules are not in a layer. */
+    .wmde-markdown .token {
+        color: inherit !important;
+        font-weight: inherit !important;
+    }
+
+    .wmde-markdown .token:is(.keyword, .boolean, .rule, .key) {
+        color: var(--color-syntax-keyword) !important;
+    }
+
+    .wmde-markdown .token:is(.string, .char, .attr-value) {
+        color: var(--color-syntax-string) !important;
+    }
+
+    .wmde-markdown .token.number {
+        color: var(--color-syntax-number) !important;
+    }
+
+    .wmde-markdown .token:is(.comment, .prolog, .doctype, .cdata) {
+        color: var(--color-ink-3) !important;
+        font-style: italic;
+    }
+
+    /* A diff's added and removed lines, without the library's line backgrounds. */
+    .wmde-markdown .token.inserted {
+        color: var(--color-syntax-string) !important;
+        background-color: transparent !important;
+    }
+
+    .wmde-markdown .token.deleted {
+        color: var(--color-blocked) !important;
+        background-color: transparent !important;
     }
 }
 
