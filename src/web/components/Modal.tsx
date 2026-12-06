@@ -15,7 +15,26 @@ interface ModalProps {
 	actions?: React.ReactNode; // optional actions rendered in header before close
 	headerNotice?: React.ReactNode;
 	initialFocusRef?: React.RefObject<HTMLElement | null>;
+	/**
+	 * Where the dialog opens: in the middle of the screen, or at the top for a dialog that grows and shrinks while it is
+	 * open, such as search. At the top its first controls stay where they are, and its body takes the height left below
+	 * the title, so a list in it can scroll on its own.
+	 */
+	placement?: "center" | "top";
 }
+
+// The overlay's alignment, the dialog's layout and height limit, and the body's layout for each placement. On a wide
+// screen a dialog at the top starts 12vh below the edge, and its height limit keeps the overlay's 1rem margin below it.
+// Its body is a column that may shrink to the height left: a child with min-h-0 and its own scrolling (the results of
+// search) takes that height, and children marked shrink-0 (the search field) keep theirs.
+const PLACEMENT_CLASSES = {
+	center: { overlay: "items-center", dialog: "sm:max-h-[94vh]", body: "" },
+	top: {
+		overlay: "items-start sm:pt-[12vh]",
+		dialog: "flex flex-col sm:max-h-[calc(88vh-1rem)]",
+		body: "flex min-h-0 flex-col",
+	},
+};
 
 const Modal: React.FC<ModalProps> = ({
 	isOpen,
@@ -27,6 +46,7 @@ const Modal: React.FC<ModalProps> = ({
 	actions,
 	headerNotice,
 	initialFocusRef,
+	placement = "center",
 }) => {
 	const dialogRef = useRef<HTMLDivElement | null>(null);
 	const onCloseRef = useRef(onClose);
@@ -74,11 +94,13 @@ const Modal: React.FC<ModalProps> = ({
 				return;
 			}
 
+			// Tab wraps over the controls it reaches. A control taken out of the tab order (tabindex -1), such as a result
+			// of the search dialog that the arrow keys choose, is not one of them.
 			const focusable = Array.from(
 				dialog.querySelectorAll<HTMLElement>(
-					'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+					'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]',
 				),
-			);
+			).filter((element) => element.tabIndex >= 0);
 			const first = focusable[0];
 			const last = focusable.at(-1);
 			if (!first || !last) {
@@ -116,13 +138,13 @@ const Modal: React.FC<ModalProps> = ({
 
 	return (
 		<div
-			className="fixed inset-0 bg-black/40 dark:bg-black/60 flex items-center justify-center z-50 p-2 sm:p-4"
+			className={`fixed inset-0 bg-black/40 dark:bg-black/60 flex ${PLACEMENT_CLASSES[placement].overlay} justify-center z-50 p-2 sm:p-4`}
 			onClick={disableEscapeClose ? undefined : onClose}
 			role="presentation"
 		>
 			<div
 				ref={dialogRef}
-				className={`bg-surface text-ink rounded-panel border border-line shadow-2xl ${maxWidthClass} w-full max-h-[96dvh] overflow-y-auto overscroll-contain outline-none sm:max-h-[94vh] transition-colors duration-200`}
+				className={`bg-surface text-ink rounded-panel border border-line shadow-2xl ${maxWidthClass} w-full max-h-[96dvh] overflow-y-auto overscroll-contain outline-none ${PLACEMENT_CLASSES[placement].dialog} transition-colors duration-200`}
 				onClick={(event) => event.stopPropagation()}
 				role="dialog"
 				tabIndex={-1}
@@ -147,7 +169,7 @@ const Modal: React.FC<ModalProps> = ({
 					</div>
 					{headerNotice && <div className="w-full">{headerNotice}</div>}
 				</div>
-				<div className="px-4 pt-3 pb-4 sm:px-6 sm:pt-4 sm:pb-6">{children}</div>
+				<div className={`px-4 pt-3 pb-4 sm:px-6 sm:pt-4 sm:pb-6 ${PLACEMENT_CLASSES[placement].body}`}>{children}</div>
 			</div>
 		</div>
 	);

@@ -15,6 +15,8 @@ interface LayoutProps {
 	milestoneCount: number;
 	docs: Document[];
 	decisions: Decision[];
+	/** The project's statuses in workflow order. */
+	statuses: string[];
 	isLoading: boolean;
 	loadingMessage?: string | null;
 	error?: Error | null;
@@ -52,6 +54,7 @@ export default function Layout({
 	milestoneCount,
 	docs,
 	decisions,
+	statuses,
 	isLoading,
 	loadingMessage,
 	error,
@@ -74,6 +77,7 @@ export default function Layout({
 			milestoneCount={milestoneCount}
 			docs={docs}
 			decisions={decisions}
+			statuses={statuses}
 			isLoading={isLoading}
 			error={error}
 			onRetry={onRefreshData}
