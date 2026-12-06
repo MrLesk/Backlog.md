@@ -1,4 +1,3 @@
-import MDEditor from "@uiw/react-md-editor";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -18,11 +17,12 @@ import { documentUrlPath } from "../utils/urlHelpers";
 import RecordReadActions from "./RecordReadActions";
 import AmbiguousIdNotice from "./AmbiguousIdNotice";
 import ChipInput from "./ChipInput";
+import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { EditorFailureNotice, useOpenInEditor } from "./OpenInEditor";
 import PropertySelect from "./PropertySelect";
 import { ArchivedLabel, ArchiveRefusal, useRecordArchive } from "./RecordArchive";
-import { RecordProperties, RecordReader } from "./RecordPage";
+import { RecordProperties, RecordReader, RecordTitleField } from "./RecordPage";
 import StoredDate from "./StoredDate";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 import { SuccessToast } from "./SuccessToast";
@@ -389,16 +389,11 @@ function DocumentSession({
 				</p>
 			)}
 			{editing ? (
-				<label className="grid gap-2">
-					<span className="section-caption">Title</span>
-					<input
-						type="text"
-						className={FIELD_CLASS + " record-title"}
-						placeholder="Document title"
-						value={title}
-						onChange={(event) => setChanges({ ...changes, title: event.target.value })}
-					/>
-				</label>
+				<RecordTitleField
+					value={title}
+					placeholder="Document title"
+					onChange={(value) => setChanges({ ...changes, title: value })}
+				/>
 			) : (
 				<h1 className="record-title">{title}</h1>
 			)}
@@ -420,16 +415,13 @@ function DocumentSession({
 				</div>
 			)}
 			{editing ? (
-				<div className="task-markdown overflow-hidden rounded-control border border-line">
-					<MDEditor
-						value={content}
-						onChange={(value) => setChanges({ ...changes, content: value ?? "" })}
-						preview="edit"
-						height="65vh"
-						data-color-mode={theme}
-						textareaProps={{ "aria-label": "Document text", placeholder: "Write your documentation here…" }}
-					/>
-				</div>
+				<MarkdownEditor
+					value={content}
+					onChange={(value) => setChanges({ ...changes, content: value })}
+					height="65vh"
+					label="Document text"
+					placeholder="Write your documentation here…"
+				/>
 			) : (
 				<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 					{content.trim() ? (

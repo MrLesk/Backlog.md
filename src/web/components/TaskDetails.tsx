@@ -6,10 +6,10 @@ import Modal, { isExpandedCombobox } from "./Modal";
 import { ApiError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import { useBrowserAccess, useTaskProjectLabel } from "../contexts/BrowserAccessContext";
-import MDEditor from "@uiw/react-md-editor";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import ActionsMenu, { type MenuAction } from "./ActionsMenu";
+import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import ChipInput from "./ChipInput";
@@ -1985,16 +1985,5 @@ function MarkdownField({
   if (!isEditing) {
     return value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{emptyText}</p>;
   }
-  return (
-    <div className="task-markdown overflow-hidden rounded-control border border-line">
-      <MDEditor
-        value={value}
-        onChange={(next) => onChange(next || "")}
-        preview="edit"
-        height={editorHeight}
-        data-color-mode={theme}
-        textareaProps={placeholder ? { placeholder } : undefined}
-      />
-    </div>
-  );
+  return <MarkdownEditor value={value} onChange={onChange} height={editorHeight} placeholder={placeholder} />;
 }

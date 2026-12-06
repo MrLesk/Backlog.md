@@ -294,7 +294,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		await act(async () => session.navigate(page.detailPath));
 		expect((await archiveAction(session.container))?.disabled).toBe(false);
 		await act(async () => session.navigate(page.newPath));
-		expect(buttonNamed(session.container, page.kind === "document" ? "Create" : "Save")).toBeTruthy();
+		expect(buttonNamed(session.container, "Create")).toBeTruthy();
 		expect((await archiveAction(session.container))).toBeUndefined();
 	});
 
@@ -395,7 +395,7 @@ describe.each([...PAGES])("the $kind page", (page) => {
 		await act(async () => session.navigate(page.newPath));
 		await act(async () => session.resolveLoad(page.record(true)));
 		expect(session.container.querySelector('input[type="text"]')).toBeTruthy();
-		expect(buttonNamed(session.container, page.kind === "document" ? "Create" : "Save")).toBeTruthy();
+		expect(buttonNamed(session.container, "Create")).toBeTruthy();
 		expect((await archiveAction(session.container))).toBeUndefined();
 		expect(session.container.textContent).not.toContain("Archived");
 	});

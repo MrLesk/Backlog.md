@@ -1,27 +1,23 @@
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import {
 	DECISION_SECTION_KEYS,
 	decisionSectionTitle,
 	getAdditionalDecisionMarkdown,
 } from "../../markdown/structured-sections";
 import type { Decision } from "../../types";
-import { formatSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { projectPageBase } from "../lib/workspace";
 import { collectReadingSections } from "../utils/reading-markdown";
-import { createUrlPath } from "../utils/urlHelpers";
-import { DecisionStatusBadge, DecisionStatusMark, decisionStatusLabel, ReplacementDecisionLink } from "./DecisionStatus";
+import DecisionPageLayout from "./DecisionPageLayout";
+import {
+	configuredDecisionStatus,
+	DecisionStatusBadge,
+	DecisionStatusMark,
+	DecisionStatusSelect,
+	useDecisionStatuses,
+} from "./DecisionStatus";
 import MermaidMarkdown from "./MermaidMarkdown";
-import PropertySelect from "./PropertySelect";
-import { ArchivedLabel } from "./RecordArchive";
-import { RecordProperties, RecordReader } from "./RecordPage";
-import SourceQuestionProperty from "./SourceQuestionProperty";
-import StoredDate from "./StoredDate";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
-
-const sectionTitles = DECISION_SECTION_KEYS.map(decisionSectionTitle);
 
 /** The two places that change the status: the bar of a proposed decision and the Status property. */
 type StatusPlace = "bar" | "property";
@@ -38,11 +34,10 @@ interface DecisionReaderProps {
 	onStatusSaved?: () => void;
 }
 
+/** The decision page while it is read. DecisionEditor is the same page while the decision is edited. */
 export default function DecisionReader({ record, actions, notice, dateFormat, onStatusSaved }: DecisionReaderProps) {
 	const { theme } = useTheme();
-	const { apiClient, sections, workspaceRecords } = useBrowserAccess();
-	const source = record.sourceQuestion;
-	const location = useLocation();
+	const { apiClient } = useBrowserAccess();
 	const markdown = useMemo(
 		() =>
 			collectReadingSections([
@@ -56,8 +51,7 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 	);
 
 	const canChangeStatus = onStatusSaved !== undefined;
-	const [statuses, setStatuses] = useState<string[]>([]);
-	const [statusListError, setStatusListError] = useState("");
+	const { statuses, error: statusListError } = useDecisionStatuses(canChangeStatus);
 	const [saving, setSaving] = useState(false);
 	// A failed change shows only at the place it was made.
 	const [saveFailure, setSaveFailure] = useState<{ place: StatusPlace; message: string } | null>(null);
@@ -66,31 +60,11 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 	const statusControl = useRef<HTMLSelectElement>(null);
 	const propertyFailureId = useId();
 
-	useEffect(() => {
-		if (!canChangeStatus) return;
-		let current = true;
-		apiClient.getDecisionStatuses().then(
-			(values) => {
-				if (current) setStatuses(values);
-			},
-			(error) => {
-				if (current)
-					setStatusListError(error instanceof Error ? error.message : "Could not load decision statuses.");
-			},
-		);
-		return () => {
-			current = false;
-		};
-	}, [apiClient, canChangeStatus]);
-
 	// Projects configure their own statuses, and the CLI matches them without regard to letter case. A button saves
-	// only a status the project has, in its configured spelling, and the control lists the stored status once.
+	// only a status the project has, in its configured spelling.
 	const accepted = statuses.find((status) => status.toLowerCase() === "accepted");
 	const rejected = statuses.find((status) => status.toLowerCase() === "rejected");
-	const currentStatus = statuses.find((status) => status.toLowerCase() === record.status.toLowerCase()) ?? record.status;
-	// A decision can hold a status the configuration does not list. It stays visible as the current choice.
-	const choiceValues = statuses.includes(currentStatus) ? statuses : [currentStatus, ...statuses];
-	const statusChoices = choiceValues.map((status) => ({ value: status, label: decisionStatusLabel(status) }));
+	const currentStatus = configuredDecisionStatus(record.status, statuses);
 
 	/** Accept, Reject and the Status control all save here, with the update the decision editor sends for a status. */
 	async function saveStatus(status: string, place: StatusPlace) {
@@ -113,86 +87,37 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 
 	const barFailure = saveFailure?.place === "bar" ? saveFailure.message : "";
 	const propertyFailure = saveFailure?.place === "property" ? saveFailure.message : "";
+	const statusProperty = canChangeStatus ? (
+		<>
+			<DecisionStatusSelect
+				ref={statusControl}
+				stored={record.status}
+				statuses={statuses}
+				loadError={statusListError}
+				onChange={(status) => void saveStatus(status, "property")}
+				saving={saving}
+				describedBy={propertyFailure ? propertyFailureId : undefined}
+				invalid={Boolean(propertyFailure)}
+			/>
+			{propertyFailure && (
+				<p id={propertyFailureId} role="alert" className="basis-full text-xs text-blocked">
+					{propertyFailure}
+				</p>
+			)}
+		</>
+	) : (
+		<DecisionStatusBadge status={record.status} />
+	);
+
 	return (
-		<RecordReader
-			index={{ path: "/decisions", label: "Decisions" }}
-			id={record.id}
-			closeLabel="Close decision"
+		<DecisionPageLayout
+			record={record}
+			dateFormat={dateFormat}
 			actions={actions}
+			title={<h1 className="record-title">{record.title}</h1>}
+			status={statusProperty}
 			outlineKey={markdown.source}
-			outlineTitles={sectionTitles}
-			properties={
-				<RecordProperties>
-					<dt>Status</dt>
-					<dd>
-						{canChangeStatus ? (
-							<>
-								<PropertySelect
-									ref={statusControl}
-									label="Decision status"
-									value={currentStatus}
-									choices={statusChoices}
-									onChange={(status) => void saveStatus(status, "property")}
-									saving={saving}
-									describedBy={propertyFailure ? propertyFailureId : undefined}
-									invalid={Boolean(propertyFailure)}
-								>
-									<DecisionStatusBadge status={record.status} caret />
-								</PropertySelect>
-								{propertyFailure && (
-									<p id={propertyFailureId} role="alert" className="basis-full text-xs text-blocked">
-										{propertyFailure}
-									</p>
-								)}
-								{statusListError && (
-									<p role="alert" className="basis-full text-xs text-blocked">
-										{statusListError}
-									</p>
-								)}
-							</>
-						) : (
-							<DecisionStatusBadge status={record.status} />
-						)}
-					</dd>
-					<dt>Date</dt>
-					<dd>
-						<StoredDate value={record.date} dateFormat={dateFormat} />
-					</dd>
-					<dt>Updated</dt>
-					<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : "Never"}</dd>
-					{source && sections.tasks && (
-						<SourceQuestionProperty key={`${record.id}/${formatSourceQuestion(source)}`} source={source} decisionId={record.id} />
-					)}
-					{workspaceRecords && record.sourceProject && source && (
-						<>
-							<dt>Source question</dt>
-							<dd>
-								<a
-									href={`${projectPageBase(record.sourceProject)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
-									className="rounded text-accent-text underline-offset-2 hover:underline focus-ring"
-								>
-									{record.sourceProject}/{formatSourceQuestion(source)}
-								</a>
-							</dd>
-						</>
-					)}
-					<dt>Superseded by</dt>
-					<dd>
-						{record.supersededBy ? (
-							<ReplacementDecisionLink id={record.supersededBy} indexSearch={location.state?.indexSearch} />
-						) : (
-							"None"
-						)}
-					</dd>
-				</RecordProperties>
-			}
 		>
-			<h1 className="record-title">{record.title}</h1>
-			<div className="record-meta">
-				<span>{record.id}</span>
-				<StoredDate value={record.date} dateFormat={dateFormat} />
-				{record.archived && <ArchivedLabel />}
-			</div>
 			{notice}
 			{record.status.toLowerCase() === "proposed" && (
 				<>
@@ -247,6 +172,6 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 			<div className="record-markdown task-markdown" data-color-mode={theme} data-record-prose>
 				<MermaidMarkdown source={markdown.source} sectionHeadings={markdown.headings} theme={theme} />
 			</div>
-		</RecordReader>
+		</DecisionPageLayout>
 	);
 }
