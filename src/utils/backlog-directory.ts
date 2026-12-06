@@ -205,6 +205,12 @@ export function normalizeProjectBacklogDirectory(value: string | null | undefine
 	return normalized;
 }
 
+/** A root config without a folder choice may select a built-in folder that a workspace is about to create. */
+export function hasAutomaticProjectDirectory(projectRoot: string): boolean {
+	const metadata = readRootBacklogConfigMetadata(join(projectRoot, DEFAULT_FILES.ROOT_CONFIG));
+	return metadata !== null && !metadata.backlogDirectory;
+}
+
 export function resolveBacklogDirectory(projectRoot: string): BacklogDirectoryResolution {
 	const rootConfigPath = join(projectRoot, DEFAULT_FILES.ROOT_CONFIG);
 	const rootConfigExists = fileExists(rootConfigPath);

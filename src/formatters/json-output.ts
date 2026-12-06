@@ -109,6 +109,8 @@ type DocumentSummaryJson =
 	  };
 
 type DecisionSummaryJson = {
+	sourceProject?: string;
+	sourceDecisionId?: string;
 	id: string;
 	title: string;
 	status: Decision["status"];
@@ -244,6 +246,8 @@ function toDecisionSummaryJson(decision: Decision): DecisionSummaryJson {
 		status: decision.status,
 		date: normalizePublicDate(decision.date),
 		supersededBy: nullable(decision.supersededBy),
+		...(decision.sourceProject && { sourceProject: decision.sourceProject }),
+		...(decision.sourceDecisionId && { sourceDecisionId: decision.sourceDecisionId }),
 	};
 }
 

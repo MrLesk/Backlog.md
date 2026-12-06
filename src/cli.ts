@@ -33,6 +33,7 @@ import { initializeProject } from "./core/init.ts";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
+import { openWorkspaceRecords, promoteWorkspaceDecision } from "./core/workspace-records.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
 import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
 import { rememberWorkspaceFile } from "./file-system/workspace-location.ts";
@@ -2613,7 +2614,7 @@ function formatDocumentSearchTags(document: DocType): string {
 	return document.tags && document.tags.length > 0 ? document.tags.join(", ") : "(none)";
 }
 
-function printDocumentSearchResults(results: DocumentSearchResult[], query: string): void {
+function printDocumentSearchResults(results: DocumentSearchResult[], query: string, command = "backlog doc"): void {
 	if (results.length === 0) {
 		console.log(`No documents found for "${query}".`);
 		return;
@@ -2630,7 +2631,7 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 				: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${formatDocumentSearchTags(document)})`;
 		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
 		const endOfOptions = selector.startsWith("-") ? "-- " : "";
-		console.log(`    View: backlog doc view ${endOfOptions}${quoteShellArgument(selector)}`);
+		console.log(`    View: ${command} view ${endOfOptions}${quoteShellArgument(selector)}`);
 	}
 }
 
@@ -4934,510 +4935,531 @@ boardCmd
 		}
 	});
 
-const docCmd = program.command("doc");
-
-addHelpSchema(docCmd.command("create <title>"), {
-	required: [{ name: "title", type: "String", description: "Document title" }],
-	optional: [
-		{
-			name: "path",
-			type: "Docs-relative path",
-			description: "Subdirectory under backlog/docs; absolute paths and .. are rejected",
-		},
-		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
-		{ name: "plain", type: "Boolean", description: "Use plain text output" },
-	],
-	writes: "Creates a document markdown file under the configured docs directory",
-	output: "Created document ID and path",
-	examples: ['backlog doc create "API Guidelines" -p guides/api'],
-})
-	.option("-p, --path <path>")
-	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
-	// Accepted so agent guidance that always passes --plain works; create output is already plain text.
-	.option("--plain", "use plain text output")
-	.action(async (title: string, options) => {
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		const document = await core.createDocumentFromInput({
-			title: title as string,
-			type: (options.type || "other") as DocType["type"],
-			path: options.path,
-			content: "",
-		});
-		console.log(`Created document ${document.id}`);
-		if (document.path) {
-			console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
-		}
-	});
-
-addHelpSchema(docCmd.command("update <docId>"), {
-	required: [
-		{
-			name: "docId",
-			type: "Document ID or docs-relative Markdown path",
-			description: "For ordinary Markdown files, prefix the exact docs-relative path with ./",
-		},
-	],
-	optional: [
-		{ name: "title", type: "String", description: "Replacement title" },
-		{ name: "content", type: "Markdown", description: "Replacement document body" },
-		{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
-		{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
-		{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
-	],
-	writes:
-		"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
-	output: "Updated document ID or docs-relative filename, and path",
-	examples: [
-		'backlog doc update doc-1 --content "Updated markdown"',
-		'backlog doc update ./guides/README.md --title "Guide"',
-		"backlog doc update doc-1 -p guides",
-	],
-})
-	.description("update a document")
-	.option("--title <title>", "update document title")
-	.option("--content <content>", "replace document markdown content")
-	.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
-	.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
-	.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
-	.action(async (docId: string, options) => {
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		const document = await core.updateDocumentFromInput({
-			id: docId,
-			title: options.title,
-			content: options.content,
-			type: options.type,
-			path: options.path,
-			...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
-		});
-
-		console.log(`Updated document ${documentSelector(document)}`);
-		if (document.path) {
-			console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
-		}
-	});
-
-/**
- * The action of `doc archive|restore|delete` and `decision archive|restore|delete`: runs the core
- * operation for the kind and prints the lines core describes for the change. An ID that no record
- * of the kind claims is answered with the kind's not-found message.
- */
-async function changeContentRecord(
-	kind: ContentRecordKind,
-	operation: "archive" | "restore" | "delete",
-	id: string,
-): Promise<void> {
-	const core = new Core(await requireProjectRoot());
-	const operations = {
-		archive: () => core.archiveContentRecord(kind, id),
-		restore: () => core.restoreContentRecord(kind, id),
-		delete: () => core.deleteContentRecord(kind, id),
-	};
-	const result = await operations[operation]();
-	if (!result) {
-		throw new Error(CONTENT_RECORD_WORDS[kind].notFound(id));
+function registerRecordCommands(parent: Command, workspace = false) {
+	const docCmd = parent.command("doc");
+	const decisionCmd = parent.command("decision");
+	if (workspace) {
+		for (const group of [docCmd, decisionCmd]) group.option("--file <path>", "workspace manifest path");
 	}
-	for (const line of describeContentRecordChange(kind, operation, result)) {
-		console.log(line);
+	function manifestFile(group: Command) {
+		const options = group.optsWithGlobals();
+		return resolveWorkspaceFile(options.file ?? options.workspaceFile);
 	}
-}
-
-addHelpSchema(docCmd.command("archive <docId>"), {
-	required: [{ name: "docId", type: "Document ID", description: "Document to archive" }],
-	optional: [],
-	writes:
-		"Moves the document's file, unchanged, to the same relative path under backlog/archive/docs. Its ID stays reserved. The document stays viewable with doc view, becomes read-only, and leaves doc list and search. No task or draft is changed.",
-	output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
-	examples: ["backlog doc archive doc-1"],
-})
-	.description("move a document into the archive, keeping its ID reserved")
-	.action((docId: string) => changeContentRecord("document", "archive", docId));
-
-addHelpSchema(docCmd.command("restore <docId>"), {
-	required: [{ name: "docId", type: "Document ID", description: "Archived document to restore" }],
-	optional: [],
-	writes:
-		"Moves an archived document's file, unchanged, from backlog/archive/docs back to the same relative path under backlog/docs. It keeps its ID and can be listed, searched and updated again. A file already at that path is never replaced. No task or draft is changed.",
-	output:
-		"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
-	examples: ["backlog doc restore doc-1"],
-})
-	.description("move an archived document back to the docs folder")
-	.action((docId: string) => changeContentRecord("document", "restore", docId));
-
-addHelpSchema(docCmd.command("delete <docId>"), {
-	required: [{ name: "docId", type: "Document ID", description: "Archived document to delete" }],
-	optional: [],
-	writes:
-		"Permanently removes an archived document's file from backlog/archive/docs; a file that is a symbolic link is removed as a link. A document must be archived first (backlog doc archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
-	output:
-		"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
-	examples: ["backlog doc archive doc-1", "backlog doc delete doc-1"],
-})
-	.description("permanently delete an archived document, releasing its ID")
-	.action((docId: string) => changeContentRecord("document", "delete", docId));
-
-async function showDocument(core: Core, selector: string, plain: boolean): Promise<boolean> {
-	const document = await core.getDocument(selector);
-	if (!document) return false;
-	if (document.kind === "file" && !plain) {
-		await viewMarkdownDocument(document, (changes) =>
-			core.updateDocumentFromInput({ id: document.path, selectorKind: "file", ...changes }),
-		);
-		return true;
+	async function getCore(group: Command) {
+		return workspace ? await openWorkspaceRecords(await manifestFile(group)) : new Core(await requireProjectRoot());
 	}
-	const content = await core.getDocumentViewText(document);
-	if (content === null) return false;
-	if (plain) console.log(content);
-	else await scrollableViewer(content);
-	return true;
-}
-
-const docListCommand = addHelpSchema(docCmd.command("list"), {
-	reads: "Documents under the configured docs directory",
-	required: [],
-	optional: [
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-	],
-	output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
-	examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
-});
-addListWindowOptions(docListCommand)
-	.option("--plain", "use plain text output instead of interactive UI")
-	.action(async (options) => {
-		const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, docListCommand);
-		if (!listOutput) return;
-		const { outputMode, listWindow } = listOutput;
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		const docs = await core.listDocuments();
-
-		// Plain text output for non-interactive environments
-		if (outputMode !== "interactive" || docs.length === 0) {
-			printListWindow(docs, listWindow, (windowDocs) => {
-				if (windowDocs.length === 0) console.log("No docs found.");
-				for (const d of windowDocs) {
-					console.log(documentListRow(d));
-				}
+	if (workspace) {
+		decisionCmd
+			.command("promote <project> <decisionId>")
+			.description("move a project decision to this workspace")
+			.action(async (project: string, decisionId: string) => {
+				const decision = await promoteWorkspaceDecision(await manifestFile(decisionCmd), project, decisionId);
+				console.log(`Moved ${project}/${decisionId} to the workspace as ${decision.id}.`);
 			});
-			return;
-		}
+	}
 
-		// Interactive UI
-		const selected = await genericSelectList("Select a document", docs, {
-			itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
-		});
-		if (selected) await showDocument(core, documentSelector(selected), false);
-	});
-
-const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
-	reads: "Documents under the configured docs directory using the shared fuzzy search index",
-	writes: "None; this is a read-only command",
-	required: [{ name: "query", type: "String", description: "Search text, 1-200 characters" }],
-	optional: [
-		{
-			name: "limit",
-			type: "Integer",
-			description: `Maximum matching documents to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
-		},
-		...LIST_WINDOW_HELP_FIELDS,
-	],
-	output: `Plain text Documents list with selector, title, score, and a follow-up doc view command. Managed documents also show path, type and tags. ${LIST_WINDOW_OUTPUT_HELP}`,
-	examples: [
-		'backlog doc search "architecture"',
-		'backlog doc search "runbook" --limit 5',
-		'backlog doc search "runbook" --max-count 5 --skip 5',
-	],
-}).option("-l, --limit <number>", `limit results returned (1-${DOCUMENT_SEARCH_LIMIT_MAX})`);
-addListWindowOptions(docSearchCommand)
-	.description("search documents using the shared fuzzy index")
-	.action(async (query: string, options) => {
-		const normalizedQuery = query.trim();
-		if (normalizedQuery.length === 0) {
-			console.error('Query is required. Provide non-empty text, for example: backlog doc search "architecture"');
-			process.exitCode = 1;
-			return;
-		}
-		if (normalizedQuery.length > DOCUMENT_SEARCH_QUERY_MAX_LENGTH) {
-			console.error(`Query must be ${DOCUMENT_SEARCH_QUERY_MAX_LENGTH} characters or fewer.`);
-			process.exitCode = 1;
-			return;
-		}
-
-		const limit = parseDocumentSearchLimit(options.limit);
-		if (limit === null) {
-			return;
-		}
-		const listOutput = resolveListOutput(options, docSearchCommand);
-		if (!listOutput) return;
-		// Document search always prints text.
-		const { listWindow } = listOutput;
-
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		const searchService = await core.getSearchService();
-		const contentStore = await core.getContentStore();
-		const cleanup = () => {
-			searchService.dispose();
-			contentStore.dispose();
-		};
-
-		const results = searchService
-			.search({
-				query: normalizedQuery,
-				limit,
-				types: ["document"],
-			})
-			.filter(isDocumentSearchResult);
-
-		printListWindow(results, listWindow, (windowResults) => printDocumentSearchResults(windowResults, normalizedQuery));
-		cleanup();
-	});
-
-// Document view command
-addHelpSchema(docCmd.command("view <docId>"), {
-	reads: "Document metadata and markdown body",
-	required: [
-		{
-			name: "docId",
-			type: "Document ID or docs-relative Markdown path",
-			description: "Use a managed ID or prefix the exact docs-relative file path with ./",
-		},
-	],
-	optional: [{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" }],
-	output: "Document metadata and markdown content",
-	examples: ["backlog doc view doc-1", "backlog doc view ./guides/README.md --plain"],
-})
-	.description("view a document")
-	.option("--plain", "use plain text output instead of interactive UI")
-	.action(async (docId: string, options) => {
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		try {
-			if (!(await showDocument(core, docId, isPlainRequested(options) || shouldAutoPlain))) {
-				console.error(`Document ${docId} not found.`);
-				process.exitCode = 1;
-			}
-		} catch (error) {
-			process.exitCode = 1;
-			console.error(error instanceof Error ? error.message : String(error));
-		}
-	});
-
-const decisionCmd = program.command("decision");
-
-const decisionSectionHelpFields = [
-	{ name: "context", type: "Markdown", description: "Replace Context; empty text clears it, omission keeps it" },
-	{ name: "decision", type: "Markdown", description: "Replace Decision; empty text clears it, omission keeps it" },
-	{
-		name: "consequences",
-		type: "Markdown",
-		description: "Replace Consequences; empty text clears it, omission keeps it",
-	},
-	{
-		name: "alternatives",
-		type: "Markdown",
-		description: "Replace Alternatives; empty text clears it, omission keeps it",
-	},
-];
-
-function addDecisionSectionOptions(command: Command): Command {
-	return command
-		.option("--context <text>", "replace Context (multi-line: use real newlines); empty text clears it")
-		.option("--decision <text>", "replace Decision (multi-line: use real newlines); empty text clears it")
-		.option("--consequences <text>", "replace Consequences (multi-line: use real newlines); empty text clears it")
-		.option("--alternatives <text>", "replace Alternatives (multi-line: use real newlines); empty text clears it");
-}
-
-addDecisionSectionOptions(
-	addHelpSchema(decisionCmd.command("create <title>"), {
-		required: [{ name: "title", type: "String", description: "Decision title" }],
+	addHelpSchema(docCmd.command("create <title>"), {
+		required: [{ name: "title", type: "String", description: "Document title" }],
 		optional: [
 			{
-				name: "status",
-				type: decisionStatusType,
-				description: "Defaults to proposed if configured, otherwise the first status",
+				name: "path",
+				type: "Docs-relative path",
+				description: "Subdirectory under backlog/docs; absolute paths and .. are rejected",
 			},
-			...decisionSectionHelpFields,
+			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
-		writes: "Creates a decision markdown file; sections not given are empty",
-		output: "Created decision ID",
-		examples: [
-			'backlog decision create "Use PostgreSQL" --context "Need transactions" --decision "Use PostgreSQL" -s accepted',
-		],
-	}),
-)
-	.description("create a decision")
-	.option("-s, --status <status>", "set decision status")
-	.option("--plain", "use plain text output")
-	.action(async (title: string, options) => {
-		const core = new Core(await requireProjectRoot());
-		const decision = await core.createDecisionFromInput({
-			title,
-			status: options.status,
-			context: options.context,
-			decision: options.decision,
-			consequences: options.consequences,
-			alternatives: options.alternatives,
+		writes: "Creates a document markdown file under the configured docs directory",
+		output: "Created document ID and path",
+		examples: ['backlog doc create "API Guidelines" -p guides/api'],
+	})
+		.option("-p, --path <path>")
+		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
+		.option("--plain", "use plain text output")
+		.action(async (title: string, options) => {
+			const core = await getCore(docCmd);
+			const document = await core.createDocumentFromInput({
+				title: title as string,
+				type: (options.type || "other") as DocType["type"],
+				path: options.path,
+				content: "",
+			});
+			console.log(`Created document ${document.id}`);
+			if (document.path) {
+				console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
+			}
 		});
-		console.log(`Created decision ${decision.id}`);
-	});
 
-addDecisionSectionOptions(
-	addHelpSchema(decisionCmd.command("edit <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to update" }],
+	addHelpSchema(docCmd.command("update <docId>"), {
+		required: [
+			{
+				name: "docId",
+				type: "Document ID or docs-relative Markdown path",
+				description: "For ordinary Markdown files, prefix the exact docs-relative path with ./",
+			},
+		],
 		optional: [
 			{ name: "title", type: "String", description: "Replacement title" },
-			{ name: "status", type: decisionStatusType, description: "New decision status" },
-			...decisionSectionHelpFields,
-			{
-				name: "superseded-by",
-				type: "Decision ID",
-				description: "Existing replacement decision; empty value to clear; does not change status",
-			},
-			{ name: "plain", type: "Boolean", description: "Use plain text output" },
+			{ name: "content", type: "Markdown", description: "Replacement document body" },
+			{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
+			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
+			{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
 		],
-		writes: "Updates named decision fields and updated_date when the record changes; preserves other content",
-		output: "Updated decision ID",
+		writes:
+			"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
+		output: "Updated document ID or docs-relative filename, and path",
 		examples: [
-			'backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""',
-			"backlog decision edit decision-1 -s superseded --superseded-by decision-2",
-			'backlog decision edit decision-1 --superseded-by ""',
+			'backlog doc update doc-1 --content "Updated markdown"',
+			'backlog doc update ./guides/README.md --title "Guide"',
+			"backlog doc update doc-1 -p guides",
 		],
-	}),
-)
-	.description("edit decision content, title, status or replacement link")
-	.option("-t, --title <title>", "set decision title")
-	.option("-s, --status <status>", "set decision status")
-	.option("--superseded-by <id>", "set the replacing decision; pass an empty value to clear")
-	.option("--plain", "use plain text output")
-	.action(async (decisionId: string, options) => {
-		const input: DecisionUpdateInput = {
-			title: options.title,
-			status: options.status,
-			supersededBy: options.supersededBy,
-			context: options.context,
-			decision: options.decision,
-			consequences: options.consequences,
-			alternatives: options.alternatives,
-		};
-		if (!Object.values(input).some((value) => value !== undefined)) {
-			console.error(
-				'Provide at least one edit field. For example: backlog decision edit decision-1 --context "New context"',
-			);
-			process.exitCode = 1;
-			return;
-		}
-		const core = new Core(await requireProjectRoot());
-		const decision = await core.updateDecisionFromInput(decisionId, input);
-		console.log(`Updated decision ${decision.id}`);
-	});
+	})
+		.description("update a document")
+		.option("--title <title>", "update document title")
+		.option("--content <content>", "replace document markdown content")
+		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
+		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.action(async (docId: string, options) => {
+			const core = await getCore(docCmd);
+			const document = await core.updateDocumentFromInput({
+				id: docId,
+				title: options.title,
+				content: options.content,
+				type: options.type,
+				path: options.path,
+				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
+			});
 
-addHelpSchema(decisionCmd.command("view <decisionId>"), {
-	reads: "Active or archived decision metadata and full Markdown content",
-	required: [{ name: "decisionId", type: "Decision ID", description: "Decision to display" }],
-	optional: [
-		{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-	],
-	writes: "None; this is a read-only command",
-	output: "ID, title, date, status, replacement link, last update and content; archived records are marked read-only",
-	examples: ["backlog decision view decision-1 --plain", "backlog decision view decision-1 --json"],
-})
-	.description("view an active or archived decision")
-	.option("--plain", "use plain text output (the default)")
-	.option("--json", "print versioned machine-readable JSON output")
-	.action(async (decisionId: string, options) => {
-		const mode = getReadOutputMode(options);
-		if (!mode) return;
-		const core = new Core(await requireProjectRoot());
-		const decision = await core.getDecisionForView(decisionId);
-		if (!decision) {
-			console.error(`Decision ${decisionId} not found.`);
-			process.exitCode = 1;
-			return;
-		}
-		if (mode === "json") printJson(decisionViewJson(decision));
-		else console.log(formatDecisionPlainText(decision));
-	});
-
-addHelpSchema(decisionCmd.command("archive <decisionId>"), {
-	required: [{ name: "decisionId", type: "Decision ID", description: "Decision to archive" }],
-	optional: [],
-	writes:
-		"Moves the decision's file, unchanged and under the same name, to backlog/archive/decisions. Its ID stays reserved. The decision becomes read-only and leaves decision list and search. No task or draft is changed.",
-	output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
-	examples: ["backlog decision archive decision-1"],
-})
-	.description("move a decision into the archive, keeping its ID reserved")
-	.action((decisionId: string) => changeContentRecord("decision", "archive", decisionId));
-
-addHelpSchema(decisionCmd.command("restore <decisionId>"), {
-	required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to restore" }],
-	optional: [],
-	writes:
-		"Moves an archived decision's file, unchanged and under the same name, from backlog/archive/decisions back to backlog/decisions. It keeps its ID and is listed again. A file of that name already in backlog/decisions is never replaced. No task or draft is changed.",
-	output:
-		"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
-	examples: ["backlog decision restore decision-1"],
-})
-	.description("move an archived decision back to the decisions folder")
-	.action((decisionId: string) => changeContentRecord("decision", "restore", decisionId));
-
-addHelpSchema(decisionCmd.command("delete <decisionId>"), {
-	required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to delete" }],
-	optional: [],
-	writes:
-		"Permanently removes an archived decision's file from backlog/archive/decisions; a file that is a symbolic link is removed as a link. A decision must be archived first (backlog decision archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
-	output:
-		"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
-	examples: ["backlog decision archive decision-1", "backlog decision delete decision-1"],
-})
-	.description("permanently delete an archived decision, releasing its ID")
-	.action((decisionId: string) => changeContentRecord("decision", "delete", decisionId));
-
-const decisionListCommand = addHelpSchema(decisionCmd.command("list"), {
-	reads: "Decisions under the configured decisions directory",
-	writes: "None; this is a read-only command",
-	required: [],
-	optional: [
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use plain text output, which is the default for this command" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-	],
-	output: `Decision list with IDs, titles, and statuses, ordered by ID; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
-	examples: ["backlog decision list --plain", "backlog decision list --json", "backlog decision list --max-count 20"],
-}).description("list decisions");
-addListWindowOptions(decisionListCommand)
-	.option("--plain", "use plain text output")
-	.option("--json", "print versioned machine-readable JSON output")
-	.action(async (options) => {
-		const listOutput = resolveListOutput(options, decisionListCommand);
-		if (!listOutput) return;
-		const { outputMode, listWindow } = listOutput;
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		const decisions = await core.filesystem.listDecisions();
-
-		if (outputMode === "json") {
-			const page = selectListWindow(decisions, listWindow);
-			printJson(decisionListJson(page.items, page));
-			return;
-		}
-
-		// Decisions have no interactive detail view, so text output covers plain and TTY runs.
-		printListWindow(decisions, listWindow, (windowDecisions) => {
-			if (windowDecisions.length === 0) console.log("No decisions found.");
-			for (const decision of windowDecisions) {
-				const status = decision.status ? ` (${decision.status})` : "";
-				const replacement = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
-				console.log(`${decision.id} - ${decision.title}${status}${replacement}`);
+			console.log(`Updated document ${documentSelector(document)}`);
+			if (document.path) {
+				console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
 			}
 		});
+
+	/**
+	 * The action of `doc archive|restore|delete` and `decision archive|restore|delete`: runs the core
+	 * operation for the kind and prints the lines core describes for the change. An ID that no record
+	 * of the kind claims is answered with the kind's not-found message.
+	 */
+	async function changeContentRecord(
+		kind: ContentRecordKind,
+		operation: "archive" | "restore" | "delete",
+		id: string,
+	): Promise<void> {
+		const core = await getCore(kind === "document" ? docCmd : decisionCmd);
+		const operations = {
+			archive: () => core.archiveContentRecord(kind, id),
+			restore: () => core.restoreContentRecord(kind, id),
+			delete: () => core.deleteContentRecord(kind, id),
+		};
+		const result = await operations[operation]();
+		if (!result) {
+			throw new Error(CONTENT_RECORD_WORDS[kind].notFound(id));
+		}
+		for (const line of describeContentRecordChange(kind, operation, result)) {
+			console.log(line);
+		}
+	}
+
+	addHelpSchema(docCmd.command("archive <docId>"), {
+		required: [{ name: "docId", type: "Document ID", description: "Document to archive" }],
+		optional: [],
+		writes:
+			"Moves the document's file, unchanged, to the same relative path under backlog/archive/docs. Its ID stays reserved. The document stays viewable with doc view, becomes read-only, and leaves doc list and search. No task or draft is changed.",
+		output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
+		examples: ["backlog doc archive doc-1"],
+	})
+		.description("move a document into the archive, keeping its ID reserved")
+		.action((docId: string) => changeContentRecord("document", "archive", docId));
+
+	addHelpSchema(docCmd.command("restore <docId>"), {
+		required: [{ name: "docId", type: "Document ID", description: "Archived document to restore" }],
+		optional: [],
+		writes:
+			"Moves an archived document's file, unchanged, from backlog/archive/docs back to the same relative path under backlog/docs. It keeps its ID and can be listed, searched and updated again. A file already at that path is never replaced. No task or draft is changed.",
+		output:
+			"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
+		examples: ["backlog doc restore doc-1"],
+	})
+		.description("move an archived document back to the docs folder")
+		.action((docId: string) => changeContentRecord("document", "restore", docId));
+
+	addHelpSchema(docCmd.command("delete <docId>"), {
+		required: [{ name: "docId", type: "Document ID", description: "Archived document to delete" }],
+		optional: [],
+		writes:
+			"Permanently removes an archived document's file from backlog/archive/docs; a file that is a symbolic link is removed as a link. A document must be archived first (backlog doc archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
+		output:
+			"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
+		examples: ["backlog doc archive doc-1", "backlog doc delete doc-1"],
+	})
+		.description("permanently delete an archived document, releasing its ID")
+		.action((docId: string) => changeContentRecord("document", "delete", docId));
+
+	async function showDocument(core: Core, selector: string, plain: boolean): Promise<boolean> {
+		const document = await core.getDocument(selector);
+		if (!document) return false;
+		if (document.kind === "file" && !plain) {
+			await viewMarkdownDocument(document, (changes) =>
+				core.updateDocumentFromInput({ id: document.path, selectorKind: "file", ...changes }),
+			);
+			return true;
+		}
+		const content = await core.getDocumentViewText(document);
+		if (content === null) return false;
+		if (plain) console.log(content);
+		else await scrollableViewer(content);
+		return true;
+	}
+
+	const docListCommand = addHelpSchema(docCmd.command("list"), {
+		reads: "Documents under the configured docs directory",
+		required: [],
+		optional: [
+			...LIST_WINDOW_HELP_FIELDS,
+			{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
+		],
+		output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
+		examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
 	});
+	addListWindowOptions(docListCommand)
+		.option("--plain", "use plain text output instead of interactive UI")
+		.action(async (options) => {
+			const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, docListCommand);
+			if (!listOutput) return;
+			const { outputMode, listWindow } = listOutput;
+			const core = await getCore(docCmd);
+			const docs = await core.listDocuments();
+
+			// Plain text output for non-interactive environments
+			if (outputMode !== "interactive" || docs.length === 0) {
+				printListWindow(docs, listWindow, (windowDocs) => {
+					if (windowDocs.length === 0) console.log("No docs found.");
+					for (const d of windowDocs) {
+						console.log(documentListRow(d));
+					}
+				});
+				return;
+			}
+
+			// Interactive UI
+			const selected = await genericSelectList("Select a document", docs, {
+				itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
+			});
+			if (selected) await showDocument(core, documentSelector(selected), false);
+		});
+
+	const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
+		reads: "Documents under the configured docs directory using the shared fuzzy search index",
+		writes: "None; this is a read-only command",
+		required: [{ name: "query", type: "String", description: "Search text, 1-200 characters" }],
+		optional: [
+			{
+				name: "limit",
+				type: "Integer",
+				description: `Maximum matching documents to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
+			},
+			...LIST_WINDOW_HELP_FIELDS,
+		],
+		output: `Plain text Documents list with selector, title, score, and a follow-up doc view command. Managed documents also show path, type and tags. ${LIST_WINDOW_OUTPUT_HELP}`,
+		examples: [
+			'backlog doc search "architecture"',
+			'backlog doc search "runbook" --limit 5',
+			'backlog doc search "runbook" --max-count 5 --skip 5',
+		],
+	}).option("-l, --limit <number>", `limit results returned (1-${DOCUMENT_SEARCH_LIMIT_MAX})`);
+	addListWindowOptions(docSearchCommand)
+		.description("search documents using the shared fuzzy index")
+		.action(async (query: string, options) => {
+			const normalizedQuery = query.trim();
+			if (normalizedQuery.length === 0) {
+				console.error('Query is required. Provide non-empty text, for example: backlog doc search "architecture"');
+				process.exitCode = 1;
+				return;
+			}
+			if (normalizedQuery.length > DOCUMENT_SEARCH_QUERY_MAX_LENGTH) {
+				console.error(`Query must be ${DOCUMENT_SEARCH_QUERY_MAX_LENGTH} characters or fewer.`);
+				process.exitCode = 1;
+				return;
+			}
+
+			const limit = parseDocumentSearchLimit(options.limit);
+			if (limit === null) {
+				return;
+			}
+			const listOutput = resolveListOutput(options, docSearchCommand);
+			if (!listOutput) return;
+			// Document search always prints text.
+			const { listWindow } = listOutput;
+
+			const core = await getCore(docCmd);
+			const searchService = await core.getSearchService();
+			const contentStore = await core.getContentStore();
+			const cleanup = () => {
+				searchService.dispose();
+				contentStore.dispose();
+			};
+
+			const command = workspace
+				? `backlog workspace doc --file ${quoteShellArgument(await manifestFile(docCmd))}`
+				: "backlog doc";
+			const results = searchService
+				.search({
+					query: normalizedQuery,
+					limit,
+					types: ["document"],
+				})
+				.filter(isDocumentSearchResult);
+
+			printListWindow(results, listWindow, (windowResults) =>
+				printDocumentSearchResults(windowResults, normalizedQuery, command),
+			);
+			cleanup();
+		});
+
+	// Document view command
+	addHelpSchema(docCmd.command("view <docId>"), {
+		reads: "Document metadata and markdown body",
+		required: [
+			{
+				name: "docId",
+				type: "Document ID or docs-relative Markdown path",
+				description: "Use a managed ID or prefix the exact docs-relative file path with ./",
+			},
+		],
+		optional: [{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" }],
+		output: "Document metadata and markdown content",
+		examples: ["backlog doc view doc-1", "backlog doc view ./guides/README.md --plain"],
+	})
+		.description("view a document")
+		.option("--plain", "use plain text output instead of interactive UI")
+		.action(async (docId: string, options) => {
+			const core = await getCore(docCmd);
+			try {
+				if (!(await showDocument(core, docId, isPlainRequested(options) || shouldAutoPlain))) {
+					console.error(`Document ${docId} not found.`);
+					process.exitCode = 1;
+				}
+			} catch (error) {
+				process.exitCode = 1;
+				console.error(error instanceof Error ? error.message : String(error));
+			}
+		});
+
+	const decisionSectionHelpFields = [
+		{ name: "context", type: "Markdown", description: "Replace Context; empty text clears it, omission keeps it" },
+		{ name: "decision", type: "Markdown", description: "Replace Decision; empty text clears it, omission keeps it" },
+		{
+			name: "consequences",
+			type: "Markdown",
+			description: "Replace Consequences; empty text clears it, omission keeps it",
+		},
+		{
+			name: "alternatives",
+			type: "Markdown",
+			description: "Replace Alternatives; empty text clears it, omission keeps it",
+		},
+	];
+
+	function addDecisionSectionOptions(command: Command): Command {
+		return command
+			.option("--context <text>", "replace Context (multi-line: use real newlines); empty text clears it")
+			.option("--decision <text>", "replace Decision (multi-line: use real newlines); empty text clears it")
+			.option("--consequences <text>", "replace Consequences (multi-line: use real newlines); empty text clears it")
+			.option("--alternatives <text>", "replace Alternatives (multi-line: use real newlines); empty text clears it");
+	}
+
+	addDecisionSectionOptions(
+		addHelpSchema(decisionCmd.command("create <title>"), {
+			required: [{ name: "title", type: "String", description: "Decision title" }],
+			optional: [
+				{
+					name: "status",
+					type: decisionStatusType,
+					description: "Defaults to proposed if configured, otherwise the first status",
+				},
+				...decisionSectionHelpFields,
+				{ name: "plain", type: "Boolean", description: "Use plain text output" },
+			],
+			writes: "Creates a decision markdown file; sections not given are empty",
+			output: "Created decision ID",
+			examples: [
+				'backlog decision create "Use PostgreSQL" --context "Need transactions" --decision "Use PostgreSQL" -s accepted',
+			],
+		}),
+	)
+		.description("create a decision")
+		.option("-s, --status <status>", "set decision status")
+		.option("--plain", "use plain text output")
+		.action(async (title: string, options) => {
+			const core = await getCore(decisionCmd);
+			const decision = await core.createDecisionFromInput({
+				title,
+				status: options.status,
+				context: options.context,
+				decision: options.decision,
+				consequences: options.consequences,
+				alternatives: options.alternatives,
+			});
+			console.log(`Created decision ${decision.id}`);
+		});
+
+	addDecisionSectionOptions(
+		addHelpSchema(decisionCmd.command("edit <decisionId>"), {
+			required: [{ name: "decisionId", type: "Decision ID", description: "Decision to update" }],
+			optional: [
+				{ name: "title", type: "String", description: "Replacement title" },
+				{ name: "status", type: decisionStatusType, description: "New decision status" },
+				...decisionSectionHelpFields,
+				{
+					name: "superseded-by",
+					type: "Decision ID",
+					description: "Existing replacement decision; empty value to clear; does not change status",
+				},
+				{ name: "plain", type: "Boolean", description: "Use plain text output" },
+			],
+			writes: "Updates named decision fields and updated_date when the record changes; preserves other content",
+			output: "Updated decision ID",
+			examples: [
+				'backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""',
+				"backlog decision edit decision-1 -s superseded --superseded-by decision-2",
+				'backlog decision edit decision-1 --superseded-by ""',
+			],
+		}),
+	)
+		.description("edit decision content, title, status or replacement link")
+		.option("-t, --title <title>", "set decision title")
+		.option("-s, --status <status>", "set decision status")
+		.option("--superseded-by <id>", "set the replacing decision; pass an empty value to clear")
+		.option("--plain", "use plain text output")
+		.action(async (decisionId: string, options) => {
+			const input: DecisionUpdateInput = {
+				title: options.title,
+				status: options.status,
+				supersededBy: options.supersededBy,
+				context: options.context,
+				decision: options.decision,
+				consequences: options.consequences,
+				alternatives: options.alternatives,
+			};
+			if (!Object.values(input).some((value) => value !== undefined)) {
+				console.error(
+					'Provide at least one edit field. For example: backlog decision edit decision-1 --context "New context"',
+				);
+				process.exitCode = 1;
+				return;
+			}
+			const core = await getCore(decisionCmd);
+			const decision = await core.updateDecisionFromInput(decisionId, input);
+			console.log(`Updated decision ${decision.id}`);
+		});
+
+	addHelpSchema(decisionCmd.command("view <decisionId>"), {
+		reads: "Active or archived decision metadata and full Markdown content",
+		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to display" }],
+		optional: [
+			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		],
+		writes: "None; this is a read-only command",
+		output: "ID, title, date, status, replacement link, last update and content; archived records are marked read-only",
+		examples: ["backlog decision view decision-1 --plain", "backlog decision view decision-1 --json"],
+	})
+		.description("view an active or archived decision")
+		.option("--plain", "use plain text output (the default)")
+		.option("--json", "print versioned machine-readable JSON output")
+		.action(async (decisionId: string, options) => {
+			const mode = getReadOutputMode(options);
+			if (!mode) return;
+			const core = await getCore(decisionCmd);
+			const decision = await core.getDecisionForView(decisionId);
+			if (!decision) {
+				console.error(`Decision ${decisionId} not found.`);
+				process.exitCode = 1;
+				return;
+			}
+			if (mode === "json") printJson(decisionViewJson(decision));
+			else console.log(formatDecisionPlainText(decision));
+		});
+
+	addHelpSchema(decisionCmd.command("archive <decisionId>"), {
+		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to archive" }],
+		optional: [],
+		writes:
+			"Moves the decision's file, unchanged and under the same name, to backlog/archive/decisions. Its ID stays reserved. The decision becomes read-only and leaves decision list and search. No task or draft is changed.",
+		output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
+		examples: ["backlog decision archive decision-1"],
+	})
+		.description("move a decision into the archive, keeping its ID reserved")
+		.action((decisionId: string) => changeContentRecord("decision", "archive", decisionId));
+
+	addHelpSchema(decisionCmd.command("restore <decisionId>"), {
+		required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to restore" }],
+		optional: [],
+		writes:
+			"Moves an archived decision's file, unchanged and under the same name, from backlog/archive/decisions back to backlog/decisions. It keeps its ID and is listed again. A file of that name already in backlog/decisions is never replaced. No task or draft is changed.",
+		output:
+			"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
+		examples: ["backlog decision restore decision-1"],
+	})
+		.description("move an archived decision back to the decisions folder")
+		.action((decisionId: string) => changeContentRecord("decision", "restore", decisionId));
+
+	addHelpSchema(decisionCmd.command("delete <decisionId>"), {
+		required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to delete" }],
+		optional: [],
+		writes:
+			"Permanently removes an archived decision's file from backlog/archive/decisions; a file that is a symbolic link is removed as a link. A decision must be archived first (backlog decision archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
+		output:
+			"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
+		examples: ["backlog decision archive decision-1", "backlog decision delete decision-1"],
+	})
+		.description("permanently delete an archived decision, releasing its ID")
+		.action((decisionId: string) => changeContentRecord("decision", "delete", decisionId));
+
+	const decisionListCommand = addHelpSchema(decisionCmd.command("list"), {
+		reads: "Decisions under the configured decisions directory",
+		writes: "None; this is a read-only command",
+		required: [],
+		optional: [
+			...LIST_WINDOW_HELP_FIELDS,
+			{ name: "plain", type: "Boolean", description: "Use plain text output, which is the default for this command" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		],
+		output: `Decision list with IDs, titles, and statuses, ordered by ID; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
+		examples: ["backlog decision list --plain", "backlog decision list --json", "backlog decision list --max-count 20"],
+	}).description("list decisions");
+	addListWindowOptions(decisionListCommand)
+		.option("--plain", "use plain text output")
+		.option("--json", "print versioned machine-readable JSON output")
+		.action(async (options) => {
+			const listOutput = resolveListOutput(options, decisionListCommand);
+			if (!listOutput) return;
+			const { outputMode, listWindow } = listOutput;
+			const core = await getCore(decisionCmd);
+			const decisions = await core.listDecisions();
+
+			if (outputMode === "json") {
+				const page = selectListWindow(decisions, listWindow);
+				printJson(decisionListJson(page.items, page));
+				return;
+			}
+
+			// Decisions have no interactive detail view, so text output covers plain and TTY runs.
+			printListWindow(decisions, listWindow, (windowDecisions) => {
+				if (windowDecisions.length === 0) console.log("No decisions found.");
+				for (const decision of windowDecisions) {
+					const status = decision.status ? ` (${decision.status})` : "";
+					const replacement = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
+					console.log(`${decision.id} - ${decision.title}${status}${replacement}`);
+				}
+			});
+		});
+}
+
+registerRecordCommands(program);
 
 // Agents command group
 const agentsCmd = addHelpSchema(program.command("agents"), {
@@ -6442,7 +6464,7 @@ program
 		}
 	});
 
-registerWorkspaceCommand(program);
+registerRecordCommands(registerWorkspaceCommand(program), true);
 
 // Completion command group
 registerCompletionCommand(program);

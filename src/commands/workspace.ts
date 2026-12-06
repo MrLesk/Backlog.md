@@ -15,8 +15,10 @@ export async function resolveWorkspaceFile(file?: string): Promise<string> {
 	return context?.kind === "workspace" ? context.file : resolve(cwd, DEFAULT_WORKSPACE_FILE);
 }
 
-export function registerWorkspaceCommand(program: Command): void {
-	const workspace = program.command("workspace").description("read the Backlog projects listed in a workspace file");
+export function registerWorkspaceCommand(program: Command): Command {
+	const workspace = program
+		.command("workspace")
+		.description("manage the projects, documents and decisions in a workspace");
 	addHelpSchema(workspace.command("list"), {
 		reads:
 			"A YAML projects mapping. Each project key has a path, relative to the workspace file or absolute, and an optional name.",
@@ -58,4 +60,5 @@ export function registerWorkspaceCommand(program: Command): void {
 				}
 			}
 		});
+	return workspace;
 }

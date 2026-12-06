@@ -257,6 +257,18 @@ project has its own address, settings, and live updates. If you move a project's
 Backlog folder or change its `backlog_directory`, restart the workspace browser
 so it can verify which project owns each folder.
 
+A workspace can own documents and decisions of its own. Use `backlog workspace doc` and
+`backlog workspace decision` with the same commands as their project counterparts.
+For example, `backlog workspace decision create "Use UTC" --decision "Store timestamps in UTC"`
+creates a shared decision. Set `backlog_directory: .backlog` or another relative folder in
+`backlog-workspace.yml` to choose where to store these records. The default is `backlog/` next
+to the manifest. Choose a folder separate from any project's Backlog data.
+
+`backlog workspace decision promote api decision-1` moves the decision out of the project
+with key `api` and prints its new workspace ID. Opening that project on its own shows only
+its own records. When working in the workspace, a project-specific decision takes priority
+for that project if it differs from shared guidance. IDs are local to each owner.
+
 **Features**
 
 - Use **Ready** in List or Board to find tasks in the first configured status whose dependencies are complete. The CLI uses the same rule with `backlog task list --ready`.
