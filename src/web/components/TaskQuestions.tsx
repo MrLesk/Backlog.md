@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Task, TaskQuestion, TaskUpdateInput } from "../../types";
+import { unansweredQuestions } from "../../utils/task-questions.ts";
 import { QuestionDecision } from "./QuestionDecision";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
@@ -62,12 +63,14 @@ function Byline({ label, entry, dateFormat }: { label: string; entry: Pick<TaskQ
 }
 
 export default function TaskQuestions({ task, canWrite, onSave, onPromoted, dateFormat, theme }: Props) {
-	const questions = [...(task.questions ?? [])].sort((a, b) => Number(!!a.answer) - Number(!!b.answer) || b.index - a.index);
-	const open = questions.filter(q => !q.answer).length;
+	// Open questions first, in the order unansweredQuestions gives every view; the answered ones after them, newest first.
+	const open = unansweredQuestions(task);
+	const answered = (task.questions ?? []).filter(q => q.answer).sort((a, b) => b.index - a.index);
+	const questions = [...open, ...answered];
 	if (!canWrite && questions.length === 0) return null;
 	return (
 		<TaskSection title="Questions & answers" detail={questions.length > 0 &&
-			<span className="font-mono text-xs text-ink-3">{open} open · {questions.length - open} answered</span>}>
+			<span className="font-mono text-xs text-ink-3">{open.length} open · {answered.length} answered</span>}>
 			{questions.map(question => (
 				<article key={question.index} id={`q${question.index}`} tabIndex={-1}
 					data-open-question={question.answer ? undefined : ""}

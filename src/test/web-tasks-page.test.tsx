@@ -215,6 +215,26 @@ const boardTaskIds = (container: HTMLElement): string[] =>
 		idOf(title.getAttribute("aria-label")),
 	);
 
+/** The row of a task in the list, or its card on the board, found through the title link that opens it. */
+const listRow = (container: HTMLElement, id: string) => container.querySelector(`li a[aria-label^='Open ${id}:']`)?.closest("li");
+const boardCard = (container: HTMLElement, id: string) =>
+	container.querySelector(`[role='group'] h4 a[aria-label^='Open ${id}:']`)?.closest("[aria-selected]");
+
+/** The open-questions mark inside a row or a card, found by its name. */
+const openQuestionsMark = (scope: Element | null | undefined) =>
+	Array.from(scope?.querySelectorAll("[role='img']") ?? []).find((mark) =>
+		/open questions?$/.test(mark.getAttribute("aria-label") ?? ""),
+	);
+
+/** The elements of a row or a card that the Tab key stops on. */
+const tabStops = (scope: Element | null | undefined) =>
+	scope?.querySelectorAll("a[href], button, input, select, textarea, [tabindex]").length;
+
+const answerAll = (task: Task): Task => ({
+	...task,
+	questions: task.questions?.map((question) => ({ ...question, answer: { body: "Done", createdDate: "2026-03-02" } })),
+});
+
 const search = () => new URLSearchParams(window.location.search);
 
 describe("Tasks page layouts", () => {
@@ -437,6 +457,70 @@ describe("Tasks page layouts", () => {
 		expect(boardTaskIds(container)).toEqual([]);
 		await click(button(container, "Clear filters"));
 		expect(boardTaskIds(container).sort()).toEqual([task.id, other.id]);
+	});
+
+	it("marks the row and the card of a task waiting for an answer until its last question is answered", async () => {
+		const question = { index: 1, body: "Which date?", createdDate: "2026-03-01" };
+		const waiting = createTask({ id: "task-115", title: "Pick a date", questions: [question, { ...question, index: 2 }] });
+		const other = createTask({ id: "task-116", title: "Ship it" });
+		const container = renderPage("/tasks", { tasks: [waiting, other] });
+
+		const rows = [listRow(container, waiting.id), listRow(container, other.id)];
+		expect(rows.map((row) => openQuestionsMark(row)?.getAttribute("aria-label"))).toEqual([
+			"2 open questions",
+			undefined,
+		]);
+		expect(tabStops(rows[0])).toBe(tabStops(rows[1]));
+
+		await click(layoutLink(container, "Board"));
+		const cards = [boardCard(container, waiting.id), boardCard(container, other.id)];
+		expect(cards.map((card) => openQuestionsMark(card)?.getAttribute("aria-label"))).toEqual([
+			"2 open questions",
+			undefined,
+		]);
+		expect(tabStops(cards[0])).toBe(tabStops(cards[1]));
+		// The title link is how the keyboard reaches a card, so its name says what the mark shows.
+		expect(cards.map((card) => card?.querySelector("h4 a")?.getAttribute("aria-label"))).toEqual([
+			"Open task-115: Pick a date. 2 open questions",
+			"Open task-116: Ship it",
+		]);
+
+		renderTaskRoutes({ tasks: [answerAll(waiting), other] });
+		expect(openQuestionsMark(boardCard(container, waiting.id))).toBeUndefined();
+		await click(layoutLink(container, "List"));
+		expect(openQuestionsMark(listRow(container, waiting.id))).toBeUndefined();
+	});
+
+	it("shows the newest open question of each Needs feedback row and how many more are open", async () => {
+		const asked = (index: number, body: string) => ({ index, body, createdDate: "2026-03-01" });
+		// Listed out of number order, with Q2 answered: Q3 is the newest open question, the one the task lists first.
+		const waiting = createTask({
+			id: "task-115",
+			questions: [
+				asked(1, "Which date?"),
+				asked(3, "Which time zone?"),
+				{ ...asked(2, "Which year?"), answer: { body: "2026", createdDate: "2026-03-02" } },
+			],
+		});
+		const single = createTask({ id: "task-117", questions: [asked(1, "Who reviews it?")] });
+		const container = renderPage("/tasks?needsFeedback=true", {
+			tasks: [waiting, single, createTask({ id: "task-116" })],
+		});
+
+		const rowText = (id: string) => listRow(container, id)?.textContent ?? "";
+		expect(rowText(waiting.id)).toContain("Q3 Which time zone? and 1 more");
+		expect(rowText(waiting.id)).not.toContain("Which date?");
+		expect(rowText(single.id)).toContain("Q1 Who reviews it?");
+		expect(rowText(single.id)).not.toContain("more");
+
+		// Under the same filter a card keeps only its mark, and the full list has no question line.
+		await click(layoutLink(container, "Board"));
+		expect(openQuestionsMark(boardCard(container, waiting.id))).toBeTruthy();
+		expect(boardCard(container, waiting.id)?.textContent).not.toContain("Which time zone?");
+		await click(layoutLink(container, "List"));
+		await click(button(container, "Clear filters"));
+		expect(rowText(waiting.id)).not.toContain("Which time zone?");
+		expect(openQuestionsMark(listRow(container, waiting.id))).toBeTruthy();
 	});
 
 	it("writes the choices of the filter panel to the URL", async () => {

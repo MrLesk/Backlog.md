@@ -105,11 +105,21 @@ it("opens the Overview read-only and reports the first externally created draft 
 	// The other project's custom data root itself was missing when its tab connected.
 	const newTracker = join(root, "new-tracker");
 	await mkdir(join(newTracker, "tasks"), { recursive: true });
-	await writeFile(join(newTracker, "tasks", "task-1 - Plan.md"), "---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---\n");
+	const plan = [
+		"---\nid: TASK-1\ntitle: Plan\nstatus: To Do\n---",
+		"## Questions & answers",
+		"<!-- SECTION:QUESTIONS:BEGIN -->\n### Q1",
+		"Asked 2026-11-30 by @sam",
+		"> Which storage?\n<!-- SECTION:QUESTIONS:END -->\n",
+	].join("\n\n");
+	await writeFile(join(newTracker, "tasks", "task-1 - Plan.md"), plan);
 	const trackerCreated = lib.next("tasks-updated");
 	await rename(newTracker, join(libRoot, "tracker"));
 	await trackerCreated;
-	expect((await readOverview("lib")).tasks.map((task) => task.title)).toEqual(["Plan"]);
+	const tracker = await readOverview("lib");
+	expect(tracker.tasks.map((task) => task.title)).toEqual(["Plan"]);
+	// Waiting for you lists the open questions from this payload, so it must carry them.
+	expect(tracker.tasks[0]?.questions?.map((question) => question.body)).toEqual(["Which storage?"]);
 });
 
 it("keeps the nested checkout's records private to its key after a live data directory change", async () => {

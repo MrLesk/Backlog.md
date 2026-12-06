@@ -11,6 +11,7 @@ import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import ActionsMenu, { type MenuAction } from "./ActionsMenu";
 import MermaidMarkdown from "./MermaidMarkdown";
+import OpenQuestionsMark from "./OpenQuestionsMark";
 import ChipInput from "./ChipInput";
 import DependencyInput from "./DependencyInput";
 import { DependencyGraphSection } from "./DependencyGraphSection";
@@ -1238,7 +1239,6 @@ export default function TaskDetails({
   const canDemote = Boolean(task && !isOpenDraft && canEditPreview);
   const isEditing = mode === "edit" || mode === "create";
   const comments = displayComments;
-  const unanswered = task?.questions?.filter(question => !question.answer).length ?? 0;
   const documentation = task?.documentation ?? [];
   // Properties are controls while the task can be changed and plain values otherwise.
   const canChangeProperties = !isReadOnly;
@@ -1855,15 +1855,15 @@ export default function TaskDetails({
         ) : (
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="text-2xl font-semibold leading-tight tracking-tight text-ink wrap-anywhere">{title}</h2>
-            {unanswered > 0 && !isOpenDraft && (
-              <button type="button" className="rounded-control border border-current px-2 py-0.5 font-mono text-xs text-you focus-ring"
+            {!isOpenDraft && (
+              <OpenQuestionsMark
+                task={task}
                 onClick={() => {
                   const first = questionSection.current?.querySelector<HTMLElement>("[data-open-question]");
                   first?.focus({ preventScroll: true });
                   first?.scrollIntoView?.({ block: "nearest" });
-                }}>
-                {unanswered} open {unanswered === 1 ? "question" : "questions"}
-              </button>
+                }}
+              />
             )}
           </div>
         )
