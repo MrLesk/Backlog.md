@@ -217,6 +217,10 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 			lines.push(formatEntryHeader(`Q${question.index}`, question), transformCodePathsPlain(question.body));
 			if (question.answer) {
 				lines.push(formatEntryHeader("Answer", question.answer), transformCodePathsPlain(question.answer.body));
+				if (question.decisionId) {
+					const linked = task.questionDecisionLinks?.[question.index];
+					lines.push(linked ? `Project decision: ${linked}` : "Project decision unavailable");
+				}
 			} else {
 				lines.push("Unanswered");
 			}

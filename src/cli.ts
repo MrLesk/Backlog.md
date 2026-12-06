@@ -4044,6 +4044,31 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 		await viewTaskEnhanced(task, { startWithDetailFocus: true, core, tasks: allTasks });
 	});
 
+addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
+	required: [
+		{ name: "taskId", type: "Task ID", description: "Task containing the answer" },
+		{ name: "number", type: "Positive integer", description: "Question number shown by task view" },
+	],
+	optional: [
+		{ name: "title", type: "String", description: "Decision title, defaults to the first line of the question" },
+		{ name: "decision", type: "Markdown", description: "Decision text, defaults to the answer" },
+	],
+	writes:
+		"Creates a project decision and links it to the answered question. Repeating the command returns the linked decision.",
+	output: "Project decision ID and title",
+	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Store export dates in UTC"'],
+})
+	.description("promote a task answer to a project decision")
+	.option("-t, --title <title>", "replace the suggested decision title")
+	.option("--decision <text>", "replace the suggested decision text")
+	.action(async (id: string, number: string, edits: { title?: string; decision?: string }) => {
+		const index = parsePositiveIntegerOption(number, "Question number", "backlog task promote-answer --help");
+		if (index === null) return;
+		const core = new Core(await requireProjectRoot());
+		const record = await core.promoteTaskAnswer(id, index, edits, undefined, { includeCrossBranch: false });
+		console.log(`${record.id} - ${record.title}`);
+	});
+
 addHelpSchema(taskCmd.command("archive <taskId>"), {
 	required: [{ name: "taskId", type: "Task ID", description: "Task to archive, in any status" }],
 	optional: [],
@@ -5296,7 +5321,7 @@ addHelpSchema(decisionCmd.command("view <decisionId>"), {
 		const mode = getReadOutputMode(options);
 		if (!mode) return;
 		const core = new Core(await requireProjectRoot());
-		const decision = await core.getDecision(decisionId);
+		const decision = await core.getDecisionForView(decisionId);
 		if (!decision) {
 			console.error(`Decision ${decisionId} not found.`);
 			process.exitCode = 1;

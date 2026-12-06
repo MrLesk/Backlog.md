@@ -48,11 +48,13 @@ import {
 	type TaskCommentInput,
 	type TaskCreateInput,
 	type TaskListFilter,
+	type TaskQuestion,
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
+import { decisionIdKey, decisionIdsEqual, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
+import { formatSourceQuestion, sameSourceQuestion } from "../utils/decision-source-question.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import {
 	documentIdKey,
@@ -1700,6 +1702,21 @@ export class Core {
 		return findDecisionById([...decisions, ...archivedDecisions], decisionId, (decision) =>
 			this.fs.contentRecordProjectPath("decision", decision),
 		);
+	}
+
+	/** Detail reads expose source links only while the numbered question still names this decision. */
+	async getDecisionForView(decisionId: string): Promise<Decision | null> {
+		const decision = await this.getDecision(decisionId);
+		const source = decision?.sourceQuestion;
+		if (!decision || !source) return decision;
+		try {
+			const task = await this.loadTaskById(source.taskId, { includeCrossBranch: false });
+			const link = task?.questions?.find((q) => q.index === source.index)?.decisionId;
+			if (link && decisionIdsEqual(link, decision.id)) return decision;
+		} catch (error) {
+			if (!isAmbiguousIdError(error)) throw error;
+		}
+		return { ...decision, sourceQuestion: undefined };
 	}
 
 	/**
@@ -4562,25 +4579,26 @@ export class Core {
 		}
 	}
 
-	async createDecision(decision: Decision, autoCommit?: boolean): Promise<void> {
-		// Validate configuration and commit feasibility before a write can change the record.
-		const commit = await this.shouldAutoCommit(autoCommit);
-		if (commit) {
-			const root = await this.git.getRepositoryRoot();
-			let target = decision.path ? this.fs.contentRecordFilePath("decision", decision) : this.fs.decisionsDir;
-			try {
-				target = await realpath(target);
-			} catch (error) {
-				if (decision.path || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-				target = join(await realpath(this.fs.backlogDir), "decisions");
-			}
-			const pathFromRoot = root ? relative(await realpath(root), target) : "..";
-			if (isAbsolute(pathFromRoot) || pathFromRoot === ".." || pathFromRoot.startsWith(`..${sep}`)) {
-				throw new RecordRefusedError(
-					`Cannot auto-commit decision ${decision.id}: its content is outside the Git repository. Disable auto-commit before editing this file: backlog config set autoCommit false`,
-				);
-			}
+	private async checkDecisionCommitPath(decision: Decision): Promise<void> {
+		const root = await this.git.getRepositoryRoot();
+		let target = decision.path ? this.fs.contentRecordFilePath("decision", decision) : this.fs.decisionsDir;
+		try {
+			target = await realpath(target);
+		} catch (error) {
+			if (decision.path || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			target = join(await realpath(this.fs.backlogDir), "decisions");
 		}
+		const pathFromRoot = root ? relative(await realpath(root), target) : "..";
+		if (isAbsolute(pathFromRoot) || pathFromRoot === ".." || pathFromRoot.startsWith(`..${sep}`)) {
+			throw new RecordRefusedError(
+				`Cannot auto-commit decision ${decision.id}: its content is outside the Git repository. Disable auto-commit before editing this file: backlog config set autoCommit false`,
+			);
+		}
+	}
+
+	async createDecision(decision: Decision, autoCommit?: boolean): Promise<void> {
+		const commit = await this.shouldAutoCommit(autoCommit);
+		if (commit) await this.checkDecisionCommitPath(decision);
 		const { filepath, movedFrom } = await this.fs.saveDecision(decision).catch(refuseBrokenFrontmatterReference);
 		if (commit) {
 			await this.commitWrittenFile(
@@ -4646,24 +4664,101 @@ export class Core {
 		});
 	}
 
-	async createDecisionFromInput(input: DecisionCreateInput, autoCommit?: boolean): Promise<Decision> {
+	/** Called under the project allocation lock. */
+	private async newDecision(input: DecisionCreateInput): Promise<Decision> {
 		assertDecisionInput(input, "create");
-		return await this.withCreateLock(async () => {
-			const decision: Decision = {
-				id: await generateNextDecisionId(this),
-				title: input.title,
-				date: formatUtcTimestamp(),
-				status: await this.resolveDecisionWriteStatus(input.status),
-				context: input.context ?? "",
-				decision: input.decision ?? "",
-				consequences: input.consequences ?? "",
-				alternatives: input.alternatives,
-				rawContent: "",
-			};
+		return {
+			id: await generateNextDecisionId(this),
+			title: input.title,
+			date: formatUtcTimestamp(),
+			status: await this.resolveDecisionWriteStatus(input.status),
+			context: input.context ?? "",
+			decision: input.decision ?? "",
+			consequences: input.consequences ?? "",
+			alternatives: input.alternatives,
+			rawContent: "",
+		};
+	}
 
+	async createDecisionFromInput(input: DecisionCreateInput, autoCommit?: boolean): Promise<Decision> {
+		return await this.withCreateLock(async () => {
+			const decision = await this.newDecision(input);
 			await this.createDecision(decision, autoCommit);
 			return decision;
 		});
+	}
+
+	/** The task records the allocated ID before writing a decision. A retry can finish an
+	 * interrupted write without treating an unrelated decision for an old task ID as its own. */
+	async promoteTaskAnswer(
+		taskId: string,
+		index: number,
+		edits: { title?: string; decision?: string } = {},
+		autoCommit?: boolean,
+		options: TaskReadOptions = {},
+	): Promise<Decision> {
+		if (!Number.isSafeInteger(index) || index < 1)
+			throw new RecordRefusedError("Question number must be a positive integer.");
+		const loadSource = async () => {
+			const task = await this.loadTaskForMutation(taskId, options);
+			if (!task) throw new RecordRefusedError(`Task not found: ${taskId}`);
+			return task;
+		};
+		return await this.fs.withTaskLock(await loadSource(), () =>
+			this.withCreateLock(async () => {
+				const task = await loadSource();
+				const question = task.questions?.find((entry) => entry.index === index);
+				if (!question?.answer) throw new RecordRefusedError(`Task ${task.id} has no answered question Q${index}.`);
+				const source = { taskId: task.id, index };
+				const ref = formatSourceQuestion(source);
+				if (question.decisionId) {
+					const linked = await this.getDecision(question.decisionId);
+					if (!linked || !sameSourceQuestion(linked.sourceQuestion, source)) {
+						throw new RecordRefusedError(
+							`The project decision linked from ${ref} (${question.decisionId}) is no longer available for this answer.`,
+						);
+					}
+					return linked;
+				}
+				const saveQuestion = (updated: TaskQuestion) =>
+					this.updateTask(
+						{
+							...task,
+							questions: task.questions?.map((q) => (q.index === index ? updated : q)),
+						},
+						false,
+					);
+				const pending = question.pendingDecisionId ? await this.getDecision(question.pendingDecisionId) : null;
+				const commit = await this.shouldAutoCommit(autoCommit);
+				let decision: Decision;
+				let decisionPath: string;
+				if (pending && sameSourceQuestion(pending.sourceQuestion, source)) {
+					decision = pending;
+					decisionPath = this.fs.contentRecordFilePath("decision", pending);
+				} else {
+					const text = edits.decision ?? question.answer.body;
+					if (typeof text !== "string" || !text.trim()) throw new RecordRefusedError("Decision text cannot be empty.");
+					decision = await this.newDecision({
+						title: edits.title ?? question.body.split(/\r?\n/, 1)[0] ?? question.body,
+						decision: text,
+					});
+					if (commit) await this.checkDecisionCommitPath(decision);
+					if (question.pendingDecisionId !== decision.id)
+						await saveQuestion({ ...question, pendingDecisionId: decision.id });
+					decision.sourceQuestion = source;
+					decisionPath = (await this.fs.saveDecision(decision)).filepath;
+				}
+				const taskPath = await saveQuestion({ ...question, pendingDecisionId: undefined, decisionId: decision.id });
+				if (commit) {
+					try {
+						await this.commitWrittenFile(`backlog: Promote ${ref} to ${decision.id}`, [], decisionPath, [taskPath]);
+					} catch (error) {
+						throw new ChangeNotCommittedError(`Answer ${ref} was promoted to ${decision.id}`, error);
+					}
+				}
+				return (await this.getDecision(decision.id)) ?? decision;
+			}),
+		);
 	}
 
 	async createDocument(doc: Document, autoCommit?: boolean, subPath = ""): Promise<void> {

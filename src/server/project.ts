@@ -2,6 +2,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import {
+	ChangeNotCommittedError,
 	CONTENT_RECORD_WORDS,
 	Core,
 	DocumentNotFoundError,
@@ -428,6 +429,9 @@ export class BrowserProject {
 			"/api/tasks/:id": {
 				GET: async (req: Request & { params: { id: string } }) => await this.handleGetTask(req.params.id),
 				PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateTask(req, req.params.id),
+			},
+			"/api/tasks/:id/promote-answer": {
+				POST: (req: Request & { params: { id: string } }) => this.handlePromoteTaskAnswer(req, req.params.id),
 			},
 			"/api/tasks/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleArchiveTask(req.params.id),
@@ -1450,6 +1454,33 @@ export class BrowserProject {
 			}
 			console.error("Error loading decision:", error);
 			return Response.json({ error: "Decision not found" }, { status: 404 });
+		}
+	}
+
+	private async handlePromoteTaskAnswer(req: Request, taskId: string): Promise<Response> {
+		try {
+			const input = await req.json();
+			if (!input || typeof input !== "object" || Array.isArray(input)) {
+				return Response.json({ error: "Expected a question number and decision fields." }, { status: 400 });
+			}
+			const { index, ...edits } = input;
+			const decision = await this.core.promoteTaskAnswer(taskId, index, edits);
+			return Response.json(decision);
+		} catch (error) {
+			if (error instanceof SyntaxError)
+				return Response.json({ error: "Invalid JSON decision promotion" }, { status: 400 });
+			if (
+				isAmbiguousIdError(error) ||
+				isAmbiguousTaskIdError(error) ||
+				isCreateLockError(error) ||
+				isTaskLockError(error)
+			) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
+			if (error instanceof ChangeNotCommittedError) return Response.json({ error: error.message }, { status: 500 });
+			console.error("Error promoting task answer:", error);
+			return Response.json({ error: "Failed to promote task answer" }, { status: 500 });
 		}
 	}
 

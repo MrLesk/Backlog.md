@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Task, TaskQuestion, TaskUpdateInput } from "../../types";
+import { QuestionDecision } from "./QuestionDecision";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
 import { TaskSection } from "./TaskPageLayout";
@@ -10,6 +11,7 @@ interface Props {
 	task: Task;
 	canWrite: boolean;
 	onSave: (command: QuestionCommand) => Promise<void>;
+	onPromoted?: () => void;
 	dateFormat?: string;
 	theme: "light" | "dark";
 }
@@ -59,7 +61,7 @@ function Byline({ label, entry, dateFormat }: { label: string; entry: Pick<TaskQ
 	);
 }
 
-export default function TaskQuestions({ task, canWrite, onSave, dateFormat, theme }: Props) {
+export default function TaskQuestions({ task, canWrite, onSave, onPromoted, dateFormat, theme }: Props) {
 	const questions = [...(task.questions ?? [])].sort((a, b) => Number(!!a.answer) - Number(!!b.answer) || b.index - a.index);
 	const open = questions.filter(q => !q.answer).length;
 	if (!canWrite && questions.length === 0) return null;
@@ -84,6 +86,7 @@ export default function TaskQuestions({ task, canWrite, onSave, dateFormat, them
 							<Byline label="Answered" entry={question.answer} dateFormat={dateFormat} />
 						</div>
 					) : canWrite && <QuestionForm index={question.index} onSave={onSave} />}
+					{question.answer && <QuestionDecision taskId={task.id} question={question} canWrite={canWrite} onPromoted={onPromoted} />}
 				</article>
 			))}
 			{canWrite && <QuestionForm onSave={onSave} />}

@@ -110,6 +110,20 @@ describe("workspace browser server", () => {
 		expect(projects[1].error).toContain("No Backlog project configuration");
 	});
 
+	it("promotes an answer in its own project even when the other project has the same task and question", async () => {
+		for (const project of [app, lib]) {
+			await project.core.updateTaskFromInput("TASK-1", { askQuestion: { body: "Which storage?" } });
+			await project.core.updateTaskFromInput("TASK-1", { answerQuestion: { index: 1, body: project.entry.name } });
+		}
+		const url = `${origin}/projects/lib/api/tasks/TASK-1/promote-answer`;
+		const response = await fetch(url, { method: "POST", body: JSON.stringify({ index: 1 }) });
+		expect(response.status).toBe(200);
+		const decision = await response.json();
+		expect(decision).toMatchObject({ decision: "Library", sourceQuestion: { taskId: "TASK-1", index: 1 } });
+		expect(await app.core.getDecision(decision.id)).toBeNull();
+		expect((await lib.core.getTask("TASK-1"))?.questions?.[0]?.decisionId).toBe(decision.id);
+	});
+
 	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {
 		const descriptor = await (await fetch(`${origin}/api/workspace`)).json();
 		expect(descriptor.mode).toBe("workspace");

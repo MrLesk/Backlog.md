@@ -46,6 +46,10 @@ export interface TaskQuestionMessage {
 export interface TaskQuestion extends TaskQuestionMessage {
 	index: number;
 	answer?: TaskQuestionMessage;
+	/** ID of the project decision created from this answer. */
+	decisionId?: string;
+	/** Present only while publishing the decision and its return link. */
+	pendingDecisionId?: string;
 }
 
 export interface TaskCommentInput {
@@ -248,7 +252,14 @@ export interface DecisionUpdateInput {
 	alternatives?: string;
 }
 
+export interface DecisionSourceQuestion {
+	taskId: string;
+	index: number;
+}
+
 export interface Decision {
+	/** The task answer that originated this decision, if it was promoted. */
+	sourceQuestion?: DecisionSourceQuestion;
 	id: string;
 	title: string;
 	date: string;
