@@ -14,11 +14,16 @@ import BrowserFrame from "./BrowserFrame";
 import SideNavigation from "./SideNavigation";
 import ThemeToggle from "./ThemeToggle";
 import WorkspaceOverview from "./WorkspaceOverview";
+import WorkspaceRecords from "./WorkspaceRecords";
 
-export default function WorkspacePage() {
+export default function WorkspacePage({ workspaceRecords = false }: { workspaceRecords?: boolean }) {
 	return (
-		<BrowserRouter useTransitions={false}>
-			<ThemeProvider><OverviewScreen /></ThemeProvider>
+		<BrowserRouter basename={workspaceRecords ? "/workspace" : undefined} useTransitions={false}>
+			<ThemeProvider>
+				<BrowserAccessProvider workspaceRecords={workspaceRecords}>
+					<OverviewScreen />
+				</BrowserAccessProvider>
+			</ThemeProvider>
 		</BrowserRouter>
 	);
 }
@@ -53,7 +58,8 @@ function OverviewScreen() {
 	const { projects } = useWorkspace()!;
 	const location = useLocation();
 	const navigate = useNavigate();
-	const route = taskRouteOf(location);
+	const { workspaceRecords } = useBrowserAccess();
+	const route = workspaceRecords ? null : taskRouteOf(location);
 	const selectedId = route ? overviewTaskProject(location) : undefined;
 	const project = selectedId ? projects.find((entry) => entry.id === selectedId) : undefined;
 	const error = route && !project
@@ -88,10 +94,10 @@ function OverviewScreen() {
 							</svg>
 						</button>
 					)}
-					<h1 className="text-[22px] font-semibold leading-tight">Overview</h1>
-					<span className="font-mono text-[13px] text-ink-3">
+					<h1 className="text-[22px] font-semibold leading-tight">{workspaceRecords ? "Workspace" : "Overview"}</h1>
+					{!workspaceRecords && <span className="font-mono text-[13px] text-ink-3">
 						{projects.length} {projects.length === 1 ? "project" : "projects"}
-					</span>
+					</span>}
 					<div className="ml-auto">
 						<ThemeToggle />
 					</div>
@@ -100,7 +106,7 @@ function OverviewScreen() {
 		>
 			<main className="relative flex min-h-0 flex-1 flex-col">
 				<div inert={Boolean(project && route)} className="min-h-0 flex-1 overflow-auto">
-					<WorkspaceOverview projects={projects} />
+					{workspaceRecords ? <WorkspaceRecords /> : <WorkspaceOverview projects={projects} />}
 				</div>
 				{project && route && (
 					<TaskPageLayer presentation={route.presentation}>

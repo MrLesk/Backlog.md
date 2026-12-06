@@ -1,4 +1,4 @@
-import type { DecisionSourceQuestion } from "../types/index.ts";
+import type { Decision, DecisionSourceQuestion, TaskQuestion } from "../types/index.ts";
 import { isValidTaskId, taskIdsEqual } from "./task-id.ts";
 
 export function formatSourceQuestion(source: DecisionSourceQuestion): string {
@@ -18,4 +18,16 @@ export function sameSourceQuestion(
 	target: DecisionSourceQuestion,
 ): boolean {
 	return source !== undefined && source.index === target.index && taskIdsEqual(source.taskId, target.taskId);
+}
+
+/** Untagged links written before promotion IDs remain readable within their original project. */
+export function decisionMatchesAnswer(
+	decision: Decision | null | undefined,
+	taskId: string,
+	question: TaskQuestion,
+): boolean {
+	return (
+		decision?.promotionId === question.promotionId &&
+		sameSourceQuestion(decision?.sourceQuestion, { taskId, index: question.index })
+	);
 }

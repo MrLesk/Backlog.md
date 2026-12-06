@@ -367,9 +367,13 @@ describe("McpServer bootstrap", () => {
 			"document_restore",
 			"document_delete",
 			"document_search",
+			"decision_list",
+			"decision_view",
+			"decision_create",
+			"decision_update",
 		]);
-		// Decisions are archived, restored and deleted from the CLI only; MCP has no decision tool.
-		expect(tools.tools.filter((tool) => tool.name.startsWith("decision_"))).toEqual([]);
+		// Direct project entry exposes project records only.
+		expect(tools.tools.some((tool) => tool.name.startsWith("workspace_"))).toBe(false);
 
 		const resources = await server.testInterface.listResources();
 		expect(resources.resources.map((r) => r.uri)).toEqual([

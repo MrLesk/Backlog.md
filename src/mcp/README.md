@@ -14,6 +14,12 @@ logic.
 
 Everything routes through existing Core APIs so the MCP layer stays a protocol wrapper.
 
+## Record ownership
+
+In a project, `decision_list`, `decision_view`, `decision_create`, and `decision_update` work with that project's decisions. IDs returned by `task_promote_answer` can be used with `decision_view`.
+
+When MCP starts in a workspace, `workspace_document_list`, `workspace_document_view`, `workspace_document_create`, and `workspace_document_update` operate on its shared documents. The corresponding `workspace_decision_*` tools operate on its shared decisions. To move a project decision to the workspace, call `workspace_decision_promote` with the exact `projectId` from `workspace_list_projects` and the decision's `id` in that project. The tool returns the workspace decision and removes the project copy.
+
 `document_list` and `document_search` return the selector for each document. Pass that value as `id` to view or update it. For ordinary Markdown files, use the listed selector, such as `./guides/README.md`. The `./` prefix selects the exact docs-relative path even when a managed document has the same ID. A bare value resolves to a managed ID first. Supply `title`, `content`, or both to update a file in place. Archive, restore and delete apply only to managed documents.
 
 For managed documents, `document_update` requires `content`. Its optional `path` names a subdirectory under the configured docs directory, for example `guides/setup`.

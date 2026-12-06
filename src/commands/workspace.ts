@@ -19,6 +19,19 @@ export function registerWorkspaceCommand(program: Command): Command {
 	const workspace = program
 		.command("workspace")
 		.description("manage the projects, documents and decisions in a workspace");
+	addHelpSchema(workspace.command("browse"), {
+		reads: "Documents and decisions owned by the selected workspace and decisions in an explicitly selected project.",
+		writes: "Creates or edits workspace records, or moves a project decision to the workspace after confirmation.",
+		examples: ["backlog workspace browse", "backlog workspace browse --file ../team.yml"],
+	})
+		.description("open workspace documents and decisions in the terminal")
+		.option("--file <path>", "workspace YAML file")
+		.action(async (options: { file?: string }, command: Command) => {
+			const file = await resolveWorkspaceFile(options.file ?? command.optsWithGlobals().workspaceFile);
+			const { runWorkspaceRecordBrowser } = await import("../ui/workspace-records.ts");
+			await runWorkspaceRecordBrowser(file);
+		});
+
 	addHelpSchema(workspace.command("list"), {
 		reads:
 			"A YAML projects mapping. Each project key has a path, relative to the workspace file or absolute, and an optional name.",

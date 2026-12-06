@@ -23,7 +23,7 @@ beforeEach(async () => {
 	await writeFile(join(libRoot, "backlog.config.yml"), libConfig);
 	const manifest = join(root, DEFAULT_WORKSPACE_FILE);
 	await writeFile(manifest, "projects:\n  app: {path: lib/app}\n  lib: {path: lib}\n");
-	server = new BacklogServer(await readWorkspaceProjects(manifest));
+	server = new BacklogServer({ file: manifest, projects: await readWorkspaceProjects(manifest) });
 	await server.start(0, false);
 });
 

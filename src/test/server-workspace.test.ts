@@ -35,11 +35,14 @@ describe("workspace browser server", () => {
 	beforeEach(async () => {
 		root = await createTestDirOutsideRepository("backlog-server-workspace");
 		[app, lib] = await Promise.all([createProject(root, "app", "App"), createProject(root, "lib", "Library")]);
-		server = new BacklogServer([
-			{ id: app.entry.id, path: app.entry.path },
-			{ ...lib.entry, name: "Documentation" },
-			{ id: "removed", path: join(root, "removed"), error: "Project directory is missing" },
-		]);
+		server = new BacklogServer({
+			file: join(root, "backlog-workspace.yml"),
+			projects: [
+				{ id: app.entry.id, path: app.entry.path },
+				{ ...lib.entry, name: "Documentation" },
+				{ id: "removed", path: join(root, "removed"), error: "Project directory is missing" },
+			],
+		});
 		await server.start(0, false);
 		origin = `http://127.0.0.1:${server.getPort()}`;
 	});

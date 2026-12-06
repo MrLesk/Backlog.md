@@ -24,7 +24,7 @@ interface DecisionEditorProps {
 
 /** One edit session. Only the fields changed since opening it belong in an update. */
 export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEditorProps) {
-	const { apiClient } = useBrowserAccess();
+	const { apiClient, workspaceRecords } = useBrowserAccess();
 	const [initial] = useState(() => decisionFields(record));
 	const [fields, setFields] = useState(initial);
 	const [statuses, setStatuses] = useState<string[]>([]);
@@ -124,7 +124,7 @@ export default function DecisionEditor({ record, onCancel, onSaved }: DecisionEd
 						value={fields.status}
 						onChange={event => change("status", event.target.value)}
 					>
-						{!record && <option value="">Project default</option>}
+						{!record && <option value="">{workspaceRecords ? "Workspace default" : "Project default"}</option>}
 						{record && !statuses.includes(initial.status) && <option value={initial.status} disabled>{initial.status}</option>}
 						{statuses.map(status => <option key={status} value={status}>{status}</option>)}
 					</select>

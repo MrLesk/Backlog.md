@@ -1,3 +1,4 @@
+import type { Core } from "../../../core/backlog.ts";
 import type { BacklogConfig } from "../../../types/index.ts";
 import type { McpServer } from "../../server.ts";
 import type { McpToolHandler } from "../../types.ts";
@@ -21,55 +22,69 @@ import {
 	documentViewSchema,
 } from "./schemas.ts";
 
-export function registerDocumentTools(server: McpServer, _config: BacklogConfig): void {
-	const handlers = new DocumentHandlers(server);
+export function registerDocumentReadWriteTools(
+	server: McpServer,
+	getCore: () => Promise<Core>,
+	scope: "project" | "workspace",
+): void {
+	const prefix = scope === "workspace" ? "workspace_" : "";
+	const handlers = async () => new DocumentHandlers(await getCore());
 
 	const listDocumentsTool: McpToolHandler = createSimpleValidatedTool(
 		{
-			name: "document_list",
+			name: `${prefix}document_list`,
 			description: "List documents by managed ID or ordinary Markdown path, with optional substring filtering",
 			inputSchema: documentListSchema,
 			annotations: { title: "List Documents", readOnlyHint: true, destructiveHint: false },
 		},
 		documentListSchema,
-		async (input) => handlers.listDocuments(input as DocumentListArgs),
+		async (input) => (await handlers()).listDocuments(input as DocumentListArgs),
 	);
 
 	const viewDocumentTool: McpToolHandler = createSimpleValidatedTool(
 		{
-			name: "document_view",
+			name: `${prefix}document_view`,
 			description: "View a document by managed ID or by a file selector such as ./guides/README.md",
 			inputSchema: documentViewSchema,
 			annotations: { title: "View Document", readOnlyHint: true, destructiveHint: false },
 		},
 		documentViewSchema,
-		async (input) => handlers.viewDocument(input as DocumentViewArgs),
+		async (input) => (await handlers()).viewDocument(input as DocumentViewArgs),
 	);
 
 	const createDocumentTool: McpToolHandler = createSimpleValidatedTool(
 		{
-			name: "document_create",
+			name: `${prefix}document_create`,
 			description:
 				"Create a Backlog.md document using the shared core document pipeline, with optional docs subdirectory path",
 			inputSchema: documentCreateSchema,
 			annotations: { title: "Create Document", destructiveHint: false },
 		},
 		documentCreateSchema,
-		async (input) => handlers.createDocument(input as DocumentCreateArgs),
+		async (input) => (await handlers()).createDocument(input as DocumentCreateArgs),
 	);
 
 	const updateDocumentTool: McpToolHandler = createSimpleValidatedTool(
 		{
-			name: "document_update",
+			name: `${prefix}document_update`,
 			description:
 				"Use a file selector such as ./guides/README.md to update its title or content. Managed documents require content and also support title, type, tags, and subdirectory changes.",
 			inputSchema: documentUpdateSchema,
 			annotations: { title: "Update Document", destructiveHint: false },
 		},
 		documentUpdateSchema,
-		async (input) => handlers.updateDocument(input as DocumentUpdateArgs),
+		async (input) => (await handlers()).updateDocument(input as DocumentUpdateArgs),
 	);
 
+	server.addTool(listDocumentsTool);
+	server.addTool(viewDocumentTool);
+	server.addTool(createDocumentTool);
+	server.addTool(updateDocumentTool);
+}
+
+export function registerDocumentTools(server: McpServer, _config: BacklogConfig): void {
+	registerDocumentReadWriteTools(server, async () => server, "project");
+	const handlers = new DocumentHandlers(server);
 	const archiveDocumentTool: McpToolHandler = createSimpleValidatedTool(
 		{
 			name: "document_archive",
@@ -117,10 +132,6 @@ export function registerDocumentTools(server: McpServer, _config: BacklogConfig)
 		async (input) => handlers.searchDocuments(input as DocumentSearchArgs),
 	);
 
-	server.addTool(listDocumentsTool);
-	server.addTool(viewDocumentTool);
-	server.addTool(createDocumentTool);
-	server.addTool(updateDocumentTool);
 	server.addTool(archiveDocumentTool);
 	server.addTool(restoreDocumentTool);
 	server.addTool(deleteDocumentTool);

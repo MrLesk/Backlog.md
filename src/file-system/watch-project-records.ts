@@ -12,7 +12,12 @@ const recordDirectories = new Set<string>([
 ]);
 
 /** Watch only existing data directories. A root-level config can name a Backlog folder that has never been created. */
-function watchRecords(root: string, changed: () => void, onError: (error: Error) => void): () => void {
+function watchRecords(
+	root: string,
+	directories: ReadonlySet<string>,
+	changed: () => void,
+	onError: (error: Error) => void,
+): () => void {
 	let bindings = new AbortController();
 
 	function bind() {
@@ -31,11 +36,11 @@ function watchRecords(root: string, changed: () => void, onError: (error: Error)
 			}
 		}
 		watchExisting(root, false, (event, name) => {
-			if (name && !recordDirectories.has(name)) return;
+			if (name && !directories.has(name)) return;
 			changed();
 			if (event === "rename") rebind();
 		});
-		for (const dir of recordDirectories) watchExisting(join(root, dir), dir === DEFAULT_DIRECTORIES.DOCS, changed);
+		for (const dir of directories) watchExisting(join(root, dir), dir === DEFAULT_DIRECTORIES.DOCS, changed);
 	}
 
 	function rebind() {
@@ -91,7 +96,7 @@ export function watchProjectRecords(
 				stopRecords();
 				root = filesystem.backlogDir;
 				try {
-					stopRecords = watchRecords(root, changed, onError);
+					stopRecords = watchRecords(root, recordDirectories, changed, onError);
 				} catch (error) {
 					onError(error as Error);
 					return;
@@ -101,7 +106,7 @@ export function watchProjectRecords(
 		},
 	});
 	try {
-		stopRecords = watchRecords(root, changed, onError);
+		stopRecords = watchRecords(root, recordDirectories, changed, onError);
 	} catch (error) {
 		config.stop();
 		throw error;
@@ -110,5 +115,25 @@ export function watchProjectRecords(
 		config.stop();
 		stopRecords();
 		clearTimeout(timer);
+	};
+}
+
+/** Workspace records may live outside a Git project and the configured storage may not exist yet. */
+export function watchWorkspaceRecordFiles(
+	filesystem: FileSystem,
+	manifest: string,
+	changed: () => void,
+	rebind: () => void,
+): () => void {
+	const stop = watchRecords(
+		filesystem.backlogDir,
+		new Set([DEFAULT_DIRECTORIES.DOCS, DEFAULT_DIRECTORIES.DECISIONS]),
+		changed,
+		rebind,
+	);
+	watchFile(manifest, { persistent: false, interval: 500 }, rebind);
+	return () => {
+		stop();
+		unwatchFile(manifest, rebind);
 	};
 }

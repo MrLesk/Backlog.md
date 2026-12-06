@@ -46,6 +46,8 @@ export interface TaskQuestionMessage {
 export interface TaskQuestion extends TaskQuestionMessage {
 	index: number;
 	answer?: TaskQuestionMessage;
+	/** Identifies this promotion even if the task and decision IDs are later reused. */
+	promotionId?: string;
 	/** ID of the project decision created from this answer. */
 	decisionId?: string;
 	/** Present only while publishing the decision and its return link. */
@@ -258,6 +260,8 @@ export interface DecisionSourceQuestion {
 }
 
 export interface Decision {
+	/** Shared with the answered question when its project decision is published. */
+	promotionId?: string;
 	/** The task answer that originated this decision, if it was promoted. */
 	sourceQuestion?: DecisionSourceQuestion;
 	/** Workspace key of the project this decision was moved from. Project-local references keep that scope. */

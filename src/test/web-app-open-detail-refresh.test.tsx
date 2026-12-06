@@ -196,7 +196,7 @@ describe("tasks opened from the workspace Overview", () => {
 		directory = await createTestDirOutsideRepository("overview-task-panel");
 		projects = ["First", "Second"].map((id) => ({ id, path: join(directory, id) }));
 		cores = projects.map(({ path }) => new Core(path));
-		server = new BacklogServer(projects);
+		server = new BacklogServer({ file: join(directory, "backlog-workspace.yml"), projects });
 		for (const [index, project] of projects.entries()) {
 			await mkdir(project.path);
 			await initializeFilesystemTestProject(cores[index]!, project.id);

@@ -1,14 +1,36 @@
-import { workspaceRecordLocation } from "../file-system/workspace.ts";
+import { type WorkspaceProject, workspaceRecordLocation } from "../file-system/workspace.ts";
 import type { Decision } from "../types/index.ts";
 import { decisionIdsEqual } from "../utils/decision-id.ts";
 import { generateNextDecisionId } from "../utils/id-generators.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
 import { requireWorkspaceProject } from "./workspace.ts";
 
+class WorkspaceRecords extends Core {
+	constructor(
+		root: string,
+		recordsDirectory: string,
+		private readonly projects: readonly WorkspaceProject[],
+	) {
+		super(root, { workspaceRecordsDirectory: recordsDirectory });
+	}
+
+	protected override decisionQuestionOrigin(decision: Decision) {
+		// Numeric IDs can be released independently after moving a decision out of a project.
+		if (!decision.sourceProject || !decision.sourceDecisionId || !decision.promotionId) return null;
+		try {
+			const member = requireWorkspaceProject(this.projects, decision.sourceProject);
+			return { project: new Core(member.path), decisionId: decision.sourceDecisionId };
+		} catch {
+			// The source can leave the workspace or become ambiguous while the decision remains readable.
+			return null;
+		}
+	}
+}
+
 /** A records-only store uses the manifest as its configuration. Opening it does not initialize a project. */
 export async function openWorkspaceRecords(workspaceFile: string): Promise<Core> {
-	const { root, recordsDirectory } = await workspaceRecordLocation(workspaceFile);
-	return new Core(root, { workspaceRecordsDirectory: recordsDirectory });
+	const { root, recordsDirectory, projects } = await workspaceRecordLocation(workspaceFile);
+	return new WorkspaceRecords(root, recordsDirectory, projects);
 }
 
 /** The project key and the workspace ID namespace are explicit on both sides of this move. */

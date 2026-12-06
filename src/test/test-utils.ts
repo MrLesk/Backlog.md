@@ -9,6 +9,7 @@ import { chmod, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { $ } from "bun";
 import type { Core } from "../core/backlog.ts";
 import { initializeProject as initializeProjectShared } from "../core/init.ts";
@@ -228,7 +229,7 @@ export async function runCliInPseudoTerminal(
 			data(terminal, chunk) {
 				output += decoder.decode(chunk, { stream: true });
 				const answer = answers[nextAnswer];
-				if (answer && output.includes(answer.question)) {
+				if (answer && stripVTControlCharacters(output).includes(answer.question)) {
 					nextAnswer++;
 					terminal.write(answer.keys);
 				}
