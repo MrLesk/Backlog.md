@@ -65,8 +65,17 @@ describe("Docs recursive listing and ID generation", () => {
 			await writeFile(join(core.filesystem.docsDir, name), "# Before\n");
 			expect((await core.getDocument(`./${name}`))?.path).toBe(name);
 			await core.updateDocumentFromInput({ id: `./${name}`, content: "After" }, false);
-			expect(await readFile(join(core.filesystem.docsDir, name), "utf8")).toBe("After");
+			expect(await readFile(join(core.filesystem.docsDir, name), "utf8")).toBe("---\ntitle: Before\n---\nAfter");
 		}
+	});
+
+	it("uses the filename as the title when a headerless file has no heading or stem", async () => {
+		const core = new Core(TEST_DIR);
+		const file = join(core.filesystem.docsDir, ".md");
+		await writeFile(file, "Before");
+		const saved = await core.updateDocumentFromInput({ id: "./.md", content: "After" }, false);
+		expect(saved.title).toBe(".md");
+		expect(await readFile(file, "utf8")).toBe("---\ntitle: .md\n---\nAfter");
 	});
 
 	it("shows a Markdown file that starts with a horizontal rule", async () => {
@@ -90,9 +99,9 @@ describe("Docs recursive listing and ID generation", () => {
 
 		const edited = body.replace("More.", "Last paragraph.");
 		await core.updateDocumentFromInput({ id: selector, content: edited }, false);
-		expect(await readFile(file, "utf8")).toBe(edited);
+		expect(await readFile(file, "utf8")).toBe(`---\ntitle: Notes\n---\n${edited}`);
 		await core.updateDocumentFromInput({ id: selector, title: "Meeting notes" }, false);
-		expect(await readFile(file, "utf8")).toBe(`---\ntitle: Meeting notes\n---\n${edited}`);
+		expect(await readFile(file, "utf8")).toBe(`---\ntitle: "Meeting notes"\n---\n${edited}`);
 		expect((await core.getDocument(selector))?.rawContent).toBe(edited);
 	});
 
@@ -146,7 +155,7 @@ describe("Docs recursive listing and ID generation", () => {
 			expect((await core.getDocument("doc-release.md", "managed"))?.title).toBe("Managed");
 			expect((await core.getDocument("doc-release.md", "file"))?.title).toBe("Ordinary");
 			await core.updateDocumentFromInput({ id: "./doc-release.md", content: "Edited file" }, false);
-			expect(await readFile(join(docs, "doc-release.md"), "utf8")).toBe("Edited file");
+			expect(await readFile(join(docs, "doc-release.md"), "utf8")).toBe("---\ntitle: Ordinary\n---\nEdited file");
 			expect((await core.getDocument("doc-release.md"))?.rawContent).toBe("Managed body");
 			expect(
 				store

@@ -67,7 +67,7 @@ describe("CLI doc view command", () => {
 			["doc", "list"],
 			TEST_DIR,
 			{ question: "Select", keys: "j\r" },
-			{ question: "title:", keys: "q" },
+			{ question: "https://example.org/services", keys: "q" },
 		);
 
 		expect(viewer.output).toContain("clients/README.md");
@@ -95,6 +95,25 @@ describe("CLI doc view command", () => {
 		expect(viewer.timedOut).toBe(false);
 		expect(viewer.exitCode).toBe(0);
 		expect(viewer.output).toContain("EndOfDocument");
+	});
+
+	it.skipIf(!HAS_PSEUDO_TERMINAL)("edits an ordinary document from the terminal reader", async () => {
+		const file = join(new Core(TEST_DIR).filesystem.docsDir, ".guide.md");
+		await Bun.write(file, "# Original title\n\nKeep these steps.");
+		const viewer = await runCliInPseudoTerminal(
+			cliPath,
+			["doc", "view", "./.guide.md"],
+			TEST_DIR,
+			{ question: "Edit", keys: "e" },
+			{ question: "Document title", keys: " revised\r" },
+			{ question: "Document body", keys: " More.\t\r" },
+			{ question: "More.", keys: "q" },
+		);
+		expect(viewer.timedOut).toBe(false);
+		expect(viewer.exitCode).toBe(0);
+		expect(await Bun.file(file).text()).toBe(
+			"---\ntitle: Original title revised\n---\n# Original title\n\nKeep these steps. More.",
+		);
 	});
 
 	it("falls back to plain output without --plain when not attached to a TTY", async () => {

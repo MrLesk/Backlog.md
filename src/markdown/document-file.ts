@@ -29,7 +29,7 @@ export function readMarkdownFile(body: string, path: string, frontmatterTitle: s
 	const heading =
 		!frontmatterTitle && fromMarkdown(body).children.find((node) => node.type === "heading" && node.depth === 1);
 	const filename = path.slice(path.lastIndexOf("/") + 1);
-	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "");
+	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "") || filename;
 	return { kind: "file", id: "", path, title, rawContent: body, type: "other", createdDate: "" };
 }
 
@@ -93,31 +93,23 @@ function updateTitleHeader(header: string, title: string): string {
 	);
 }
 
-/** A body can begin with front matter, even with a language the document reader would refuse. */
-function needsBodyDelimiter(body: string): boolean {
-	try {
-		return Boolean(markdownHeader(body));
-	} catch {
-		return true;
-	}
-}
-
-/** Changes only requested fields in the existing file, retaining unrelated YAML and untouched body bytes. */
-export function updateMarkdownFile(source: string, changes: { title?: string; content?: string }): string {
+/** Preserve the displayed title on the first save, even when only the body is edited. */
+export function updateMarkdownFile(
+	source: string,
+	currentTitle: string,
+	changes: { title?: string; content?: string },
+): string {
 	const header = markdownHeader(source);
 	const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
 	const body = changes.content ?? source.slice((header || bom).length);
 	const newline = source.includes("\r\n") ? "\r\n" : "\n";
-	let prefix = header || bom;
-	if (changes.title !== undefined) {
-		prefix = header
-			? updateTitleHeader(header, changes.title)
-			: bom + markdownHeader(stringifyFrontmatter("", { title: changes.title })).replace(/\r?\n/g, newline);
+	let prefix = header;
+	if (!header) {
+		const title = changes.title ?? currentTitle;
+		prefix = bom + markdownHeader(stringifyFrontmatter("", { title })).replace(/\r?\n/g, newline);
+	} else if (changes.title !== undefined) {
+		prefix = updateTitleHeader(header, changes.title);
 	}
-	// A user can paste another Markdown file as the body. Keep its leading YAML in the body.
-	if (!header && changes.title === undefined && changes.content !== undefined && needsBodyDelimiter(body)) {
-		prefix += `---${newline}---${newline}`;
-	}
-	if (header && body && !prefix.endsWith("\n")) prefix += newline;
+	if (body && !prefix.endsWith("\n")) prefix += newline;
 	return prefix + body;
 }
