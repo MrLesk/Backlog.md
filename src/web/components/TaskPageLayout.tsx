@@ -307,9 +307,8 @@ function fileNameOf(path: string): string {
 }
 
 /**
- * The two kinds of small buttons of the task, document and decision pages and of the dialog that creates a task, as
- * drawn: outlined, and ink for the main action. A button that must keep keyboard focus while it waits is marked
- * aria-disabled instead of disabled, and dims the same way.
+ * The two kinds of small buttons: outlined, and ink for the main action. A button that must keep keyboard focus while
+ * it waits is marked aria-disabled instead of disabled, and dims the same way.
  */
 export const SECONDARY_BUTTON =
 	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50 aria-disabled:opacity-50";

@@ -176,8 +176,8 @@ interface TaskRowProps {
 }
 
 // A row's vertical padding, and the rails' negative margins that reach into it so the guide lines join from row to
-// row: change the two together.
-const ROW_PADDING = "py-2.5 @5xl:py-2";
+// row: change the two together. The rows of the Drafts page use the same padding.
+export const ROW_PADDING = "py-2.5 @5xl:py-2";
 const RAILS_CELL = "-my-2.5 flex self-stretch @5xl:-my-2";
 
 /**
@@ -191,9 +191,9 @@ export const TASK_ROW_TITLE_LINK =
  * The two row grids. A row at the top of its group has priority, ID, status, title and details. A subtask row has
  * priority, one rail per level, then status, ID and title together, and details: the rails take width from the title
  * only, so the details stay in their columns at every depth. Below 64rem the details move to a second line, under
- * the column where the title starts.
+ * the column where the title starts. The rows of the Drafts page use the top-level grid.
  */
-const ROW_LAYOUTS = {
+export const ROW_LAYOUTS = {
 	topLevel: {
 		grid: "grid-cols-[14px_auto_14px_minmax(0,1fr)] @5xl:grid-cols-[14px_auto_14px_minmax(0,1fr)_auto]",
 		details: "col-start-2 col-end-[-1] @5xl:col-start-auto @5xl:col-end-auto",

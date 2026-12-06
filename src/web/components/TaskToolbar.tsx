@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { LaneMode } from "../lib/lanes.ts";
 import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
+import { NewButton } from "./PageHeader";
 
 interface TaskToolbarProps {
 	layout: TaskLayout;
@@ -172,16 +173,7 @@ export default function TaskToolbar({
 						</span>
 					)}
 				</button>
-				{onNewTask && (
-					<button
-						type="button"
-						onClick={onNewTask}
-						className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control bg-ink px-3 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring"
-					>
-						<ToolbarIcon path="M8 3.5v9M3.5 8h9" />
-						New task
-					</button>
-				)}
+				{onNewTask && <NewButton label="New task" onClick={onNewTask} />}
 			</div>
 		</div>
 	);
