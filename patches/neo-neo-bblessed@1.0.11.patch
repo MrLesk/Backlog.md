@@ -1,0 +1,4385 @@
+diff --git a/dist/blessed.d.mts b/dist/blessed.d.mts
+index d295eb162f6a634001c68fb93408ec1ae1108209..059bd506106081dc247f1be2a9063d41d4d72e3e 100644
+--- a/dist/blessed.d.mts
++++ b/dist/blessed.d.mts
+@@ -1,5 +1,87 @@
+ import { EventEmitter } from 'events';
+ 
++/**
++ * canvas.ts - High-resolution Braille canvas and Unicode data-visualization primitives
++ */
++declare const HORIZONTAL_BLOCKS: readonly [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
++declare const VERTICAL_BLOCKS: readonly [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
++declare const SHADE_BLOCKS: readonly ["·", "░", "▒", "▓", "█"];
++declare function wrapColorTag(text: string, color?: string, bold?: boolean): string;
++declare function stripBlessedTags(text: string): string;
++declare function visibleWidth(text: string): number;
++declare function truncateTaggedText(text: string, maxCols: number, ellipsis?: string): string;
++declare function padTaggedText(text: string, targetCols: number, align?: 'left' | 'right' | 'center'): string;
++declare function formatCompactNumber(value: number): string;
++declare function computeNiceTicks(min: number, max: number, tickCount?: number): number[];
++declare function allocateProportionalWidths(values: readonly number[], totalWidth: number, minNonZeroWidth?: number): number[];
++interface SmoothBarOptions {
++    color?: string;
++    trackColor?: string;
++    trackChar?: string;
++}
++declare function renderHorizontalSmoothBar(ratio: number, width: number, options?: SmoothBarOptions): string;
++declare function resampleSeries(values: readonly number[], targetLength: number): number[];
++interface SparklineRenderOptions {
++    min?: number;
++    max?: number;
++    color?: string;
++    highColor?: string;
++    highThreshold?: number;
++    emptyChar?: string;
++}
++declare function renderMultiRowSparkline(values: readonly number[], width: number, height?: number, options?: SparklineRenderOptions): string[];
++declare function renderSparklineRow(values: readonly number[], width: number, options?: SparklineRenderOptions): string;
++declare class BrailleCanvas {
++    readonly cellWidth: number;
++    readonly cellHeight: number;
++    readonly pixelWidth: number;
++    readonly pixelHeight: number;
++    private readonly masks;
++    private readonly colors;
++    private readonly overlays;
++    constructor(cellWidth: number, cellHeight: number);
++    clear(): void;
++    setPixel(px: number, py: number, color?: string): void;
++    unsetPixel(px: number, py: number): void;
++    drawLine(x0: number, y0: number, x1: number, y1: number, color?: string): void;
++    fillBelowLine(x0: number, y0: number, x1: number, y1: number, bottomPy: number, color?: string, step?: number): void;
++    hasPixel(px: number, py: number): boolean;
++    drawRect(x: number, y: number, width: number, height: number, color?: string): void;
++    drawCircle(cx: number, cy: number, radius: number, color?: string): void;
++    /**
++     * Filled ring sector in sub-cell pixel space.
++     * Note: Terminal cells are ~1:2 aspect ratio, while Braille pixels are 2x4 per cell,
++     * which naturally yields a 1:1 square sub-pixel aspect ratio!
++     */
++    drawRingSlice(cx: number, cy: number, outerRadius: number, innerRadius: number, startAngleRad: number, endAngleRad: number, color?: string): void;
++    drawText(cellX: number, cellY: number, text: string, color?: string): void;
++    toLines(): string[];
++    toString(): string;
++}
++
++type __canvas_js_BrailleCanvas = BrailleCanvas;
++declare const __canvas_js_BrailleCanvas: typeof BrailleCanvas;
++declare const __canvas_js_HORIZONTAL_BLOCKS: typeof HORIZONTAL_BLOCKS;
++declare const __canvas_js_SHADE_BLOCKS: typeof SHADE_BLOCKS;
++type __canvas_js_SmoothBarOptions = SmoothBarOptions;
++type __canvas_js_SparklineRenderOptions = SparklineRenderOptions;
++declare const __canvas_js_VERTICAL_BLOCKS: typeof VERTICAL_BLOCKS;
++declare const __canvas_js_allocateProportionalWidths: typeof allocateProportionalWidths;
++declare const __canvas_js_computeNiceTicks: typeof computeNiceTicks;
++declare const __canvas_js_formatCompactNumber: typeof formatCompactNumber;
++declare const __canvas_js_padTaggedText: typeof padTaggedText;
++declare const __canvas_js_renderHorizontalSmoothBar: typeof renderHorizontalSmoothBar;
++declare const __canvas_js_renderMultiRowSparkline: typeof renderMultiRowSparkline;
++declare const __canvas_js_renderSparklineRow: typeof renderSparklineRow;
++declare const __canvas_js_resampleSeries: typeof resampleSeries;
++declare const __canvas_js_stripBlessedTags: typeof stripBlessedTags;
++declare const __canvas_js_truncateTaggedText: typeof truncateTaggedText;
++declare const __canvas_js_visibleWidth: typeof visibleWidth;
++declare const __canvas_js_wrapColorTag: typeof wrapColorTag;
++declare namespace __canvas_js {
++  export { __canvas_js_BrailleCanvas as BrailleCanvas, __canvas_js_HORIZONTAL_BLOCKS as HORIZONTAL_BLOCKS, __canvas_js_SHADE_BLOCKS as SHADE_BLOCKS, type __canvas_js_SmoothBarOptions as SmoothBarOptions, type __canvas_js_SparklineRenderOptions as SparklineRenderOptions, __canvas_js_VERTICAL_BLOCKS as VERTICAL_BLOCKS, __canvas_js_allocateProportionalWidths as allocateProportionalWidths, __canvas_js_computeNiceTicks as computeNiceTicks, __canvas_js_formatCompactNumber as formatCompactNumber, __canvas_js_padTaggedText as padTaggedText, __canvas_js_renderHorizontalSmoothBar as renderHorizontalSmoothBar, __canvas_js_renderMultiRowSparkline as renderMultiRowSparkline, __canvas_js_renderSparklineRow as renderSparklineRow, __canvas_js_resampleSeries as resampleSeries, __canvas_js_stripBlessedTags as stripBlessedTags, __canvas_js_truncateTaggedText as truncateTaggedText, __canvas_js_visibleWidth as visibleWidth, __canvas_js_wrapColorTag as wrapColorTag };
++}
++
+ /**
+  * helpers.js - helpers for blessed
+  * Copyright (c) 2013-2015, Christopher Jeffrey and contributors (MIT License).
+@@ -337,6 +419,32 @@ declare const scrollabletext: any;
+ declare const log: any;
+ declare const textbox: any;
+ declare const textarea: any;
++declare const bigtext: any;
++declare const form: any;
++declare const input: any;
++declare const button: any;
++declare const progressbar: any;
++declare const filemanager: any;
++declare const checkbox: any;
++declare const radioset: any;
++declare const radiobutton: any;
++declare const prompt: any;
++declare const question: any;
++declare const message: any;
++declare const loading: any;
++declare const listbar: any;
++declare const table: any;
++declare const listtable: any;
++declare const layout: any;
++declare const braillecanvas: any;
++declare const sparkline: any;
++declare const barchart: any;
++declare const stackedbar: any;
++declare const linechart: any;
++declare const gauge: any;
++declare const donut: any;
++declare const heatmap: any;
++declare const datagrid: any;
+ 
+ /**
+  * The main blessed namespace that provides access to all widgets and functionality.
+@@ -385,6 +493,7 @@ declare namespace blessed {
+     var colors: typeof __colors_js;
+     var unicode: typeof __unicode_js;
+     var helpers: typeof __helpers_js;
++    var canvas: typeof __canvas_js;
+ }
+ 
+-export { box, blessed as default, line, list, log, Program as program, screen, scrollablebox, scrollabletext, text, textarea, textbox, Tput as tput };
++export { BrailleCanvas, HORIZONTAL_BLOCKS, SHADE_BLOCKS, VERTICAL_BLOCKS, allocateProportionalWidths, barchart, bigtext, box, braillecanvas, button, checkbox, computeNiceTicks, datagrid, blessed as default, donut, filemanager, form, formatCompactNumber, gauge, heatmap, input, layout, line, linechart, list, listbar, listtable, loading, log, message, padTaggedText, Program as program, progressbar, prompt, question, radiobutton, radioset, renderHorizontalSmoothBar, renderMultiRowSparkline, renderSparklineRow, resampleSeries, screen, scrollablebox, scrollabletext, sparkline, stackedbar, stripBlessedTags, table, text, textarea, textbox, Tput as tput, truncateTaggedText, visibleWidth, wrapColorTag };
+diff --git a/dist/blessed.d.ts b/dist/blessed.d.ts
+index d295eb162f6a634001c68fb93408ec1ae1108209..059bd506106081dc247f1be2a9063d41d4d72e3e 100644
+--- a/dist/blessed.d.ts
++++ b/dist/blessed.d.ts
+@@ -1,5 +1,87 @@
+ import { EventEmitter } from 'events';
+ 
++/**
++ * canvas.ts - High-resolution Braille canvas and Unicode data-visualization primitives
++ */
++declare const HORIZONTAL_BLOCKS: readonly [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
++declare const VERTICAL_BLOCKS: readonly [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
++declare const SHADE_BLOCKS: readonly ["·", "░", "▒", "▓", "█"];
++declare function wrapColorTag(text: string, color?: string, bold?: boolean): string;
++declare function stripBlessedTags(text: string): string;
++declare function visibleWidth(text: string): number;
++declare function truncateTaggedText(text: string, maxCols: number, ellipsis?: string): string;
++declare function padTaggedText(text: string, targetCols: number, align?: 'left' | 'right' | 'center'): string;
++declare function formatCompactNumber(value: number): string;
++declare function computeNiceTicks(min: number, max: number, tickCount?: number): number[];
++declare function allocateProportionalWidths(values: readonly number[], totalWidth: number, minNonZeroWidth?: number): number[];
++interface SmoothBarOptions {
++    color?: string;
++    trackColor?: string;
++    trackChar?: string;
++}
++declare function renderHorizontalSmoothBar(ratio: number, width: number, options?: SmoothBarOptions): string;
++declare function resampleSeries(values: readonly number[], targetLength: number): number[];
++interface SparklineRenderOptions {
++    min?: number;
++    max?: number;
++    color?: string;
++    highColor?: string;
++    highThreshold?: number;
++    emptyChar?: string;
++}
++declare function renderMultiRowSparkline(values: readonly number[], width: number, height?: number, options?: SparklineRenderOptions): string[];
++declare function renderSparklineRow(values: readonly number[], width: number, options?: SparklineRenderOptions): string;
++declare class BrailleCanvas {
++    readonly cellWidth: number;
++    readonly cellHeight: number;
++    readonly pixelWidth: number;
++    readonly pixelHeight: number;
++    private readonly masks;
++    private readonly colors;
++    private readonly overlays;
++    constructor(cellWidth: number, cellHeight: number);
++    clear(): void;
++    setPixel(px: number, py: number, color?: string): void;
++    unsetPixel(px: number, py: number): void;
++    drawLine(x0: number, y0: number, x1: number, y1: number, color?: string): void;
++    fillBelowLine(x0: number, y0: number, x1: number, y1: number, bottomPy: number, color?: string, step?: number): void;
++    hasPixel(px: number, py: number): boolean;
++    drawRect(x: number, y: number, width: number, height: number, color?: string): void;
++    drawCircle(cx: number, cy: number, radius: number, color?: string): void;
++    /**
++     * Filled ring sector in sub-cell pixel space.
++     * Note: Terminal cells are ~1:2 aspect ratio, while Braille pixels are 2x4 per cell,
++     * which naturally yields a 1:1 square sub-pixel aspect ratio!
++     */
++    drawRingSlice(cx: number, cy: number, outerRadius: number, innerRadius: number, startAngleRad: number, endAngleRad: number, color?: string): void;
++    drawText(cellX: number, cellY: number, text: string, color?: string): void;
++    toLines(): string[];
++    toString(): string;
++}
++
++type __canvas_js_BrailleCanvas = BrailleCanvas;
++declare const __canvas_js_BrailleCanvas: typeof BrailleCanvas;
++declare const __canvas_js_HORIZONTAL_BLOCKS: typeof HORIZONTAL_BLOCKS;
++declare const __canvas_js_SHADE_BLOCKS: typeof SHADE_BLOCKS;
++type __canvas_js_SmoothBarOptions = SmoothBarOptions;
++type __canvas_js_SparklineRenderOptions = SparklineRenderOptions;
++declare const __canvas_js_VERTICAL_BLOCKS: typeof VERTICAL_BLOCKS;
++declare const __canvas_js_allocateProportionalWidths: typeof allocateProportionalWidths;
++declare const __canvas_js_computeNiceTicks: typeof computeNiceTicks;
++declare const __canvas_js_formatCompactNumber: typeof formatCompactNumber;
++declare const __canvas_js_padTaggedText: typeof padTaggedText;
++declare const __canvas_js_renderHorizontalSmoothBar: typeof renderHorizontalSmoothBar;
++declare const __canvas_js_renderMultiRowSparkline: typeof renderMultiRowSparkline;
++declare const __canvas_js_renderSparklineRow: typeof renderSparklineRow;
++declare const __canvas_js_resampleSeries: typeof resampleSeries;
++declare const __canvas_js_stripBlessedTags: typeof stripBlessedTags;
++declare const __canvas_js_truncateTaggedText: typeof truncateTaggedText;
++declare const __canvas_js_visibleWidth: typeof visibleWidth;
++declare const __canvas_js_wrapColorTag: typeof wrapColorTag;
++declare namespace __canvas_js {
++  export { __canvas_js_BrailleCanvas as BrailleCanvas, __canvas_js_HORIZONTAL_BLOCKS as HORIZONTAL_BLOCKS, __canvas_js_SHADE_BLOCKS as SHADE_BLOCKS, type __canvas_js_SmoothBarOptions as SmoothBarOptions, type __canvas_js_SparklineRenderOptions as SparklineRenderOptions, __canvas_js_VERTICAL_BLOCKS as VERTICAL_BLOCKS, __canvas_js_allocateProportionalWidths as allocateProportionalWidths, __canvas_js_computeNiceTicks as computeNiceTicks, __canvas_js_formatCompactNumber as formatCompactNumber, __canvas_js_padTaggedText as padTaggedText, __canvas_js_renderHorizontalSmoothBar as renderHorizontalSmoothBar, __canvas_js_renderMultiRowSparkline as renderMultiRowSparkline, __canvas_js_renderSparklineRow as renderSparklineRow, __canvas_js_resampleSeries as resampleSeries, __canvas_js_stripBlessedTags as stripBlessedTags, __canvas_js_truncateTaggedText as truncateTaggedText, __canvas_js_visibleWidth as visibleWidth, __canvas_js_wrapColorTag as wrapColorTag };
++}
++
+ /**
+  * helpers.js - helpers for blessed
+  * Copyright (c) 2013-2015, Christopher Jeffrey and contributors (MIT License).
+@@ -337,6 +419,32 @@ declare const scrollabletext: any;
+ declare const log: any;
+ declare const textbox: any;
+ declare const textarea: any;
++declare const bigtext: any;
++declare const form: any;
++declare const input: any;
++declare const button: any;
++declare const progressbar: any;
++declare const filemanager: any;
++declare const checkbox: any;
++declare const radioset: any;
++declare const radiobutton: any;
++declare const prompt: any;
++declare const question: any;
++declare const message: any;
++declare const loading: any;
++declare const listbar: any;
++declare const table: any;
++declare const listtable: any;
++declare const layout: any;
++declare const braillecanvas: any;
++declare const sparkline: any;
++declare const barchart: any;
++declare const stackedbar: any;
++declare const linechart: any;
++declare const gauge: any;
++declare const donut: any;
++declare const heatmap: any;
++declare const datagrid: any;
+ 
+ /**
+  * The main blessed namespace that provides access to all widgets and functionality.
+@@ -385,6 +493,7 @@ declare namespace blessed {
+     var colors: typeof __colors_js;
+     var unicode: typeof __unicode_js;
+     var helpers: typeof __helpers_js;
++    var canvas: typeof __canvas_js;
+ }
+ 
+-export { box, blessed as default, line, list, log, Program as program, screen, scrollablebox, scrollabletext, text, textarea, textbox, Tput as tput };
++export { BrailleCanvas, HORIZONTAL_BLOCKS, SHADE_BLOCKS, VERTICAL_BLOCKS, allocateProportionalWidths, barchart, bigtext, box, braillecanvas, button, checkbox, computeNiceTicks, datagrid, blessed as default, donut, filemanager, form, formatCompactNumber, gauge, heatmap, input, layout, line, linechart, list, listbar, listtable, loading, log, message, padTaggedText, Program as program, progressbar, prompt, question, radiobutton, radioset, renderHorizontalSmoothBar, renderMultiRowSparkline, renderSparklineRow, resampleSeries, screen, scrollablebox, scrollabletext, sparkline, stackedbar, stripBlessedTags, table, text, textarea, textbox, Tput as tput, truncateTaggedText, visibleWidth, wrapColorTag };
+diff --git a/dist/blessed.js b/dist/blessed.js
+index c0251414a05822dc81bf6046cbd9bb953a571ea0..b06cbc01ea234479b75cb490a127b2116b85c6fe 100644
+--- a/dist/blessed.js
++++ b/dist/blessed.js
+@@ -3784,7 +3784,7 @@ var require_keys = __commonJS({
+     function listenerCount(stream, event) {
+       return stream.listenerCount ? stream.listenerCount(event) : stream.listeners(event).length;
+     }
+-    function emitKeypressEvents(stream) {
++    function emitKeypressEvents2(stream) {
+       if (stream._keypressDecoder) return;
+       stream._keypressDecoder = new string_decoder.StringDecoder("utf8");
+       function onData(b) {
+@@ -3808,7 +3808,7 @@ var require_keys = __commonJS({
+         stream.on("newListener", onNewListener);
+       }
+     }
+-    exports.emitKeypressEvents = emitKeypressEvents;
++    exports.emitKeypressEvents = emitKeypressEvents2;
+     var metaKeyCodeReAnywhere = /(?:\x1b)([a-zA-Z0-9])/;
+     var metaKeyCodeRe = new RegExp("^" + metaKeyCodeReAnywhere.source + "$");
+     var functionKeyCodeReAnywhere = new RegExp(
+@@ -4388,11 +4388,12 @@ function merge2(out) {
+   });
+   return out;
+ }
+-var slice, nextTick; exports.program = void 0;
++var keys, slice, nextTick; exports.program = void 0;
+ var init_program = __esm({
+   "lib/program.ts"() {
+     init_tput();
+     init_colors();
++    keys = __toESM(require_keys());
+     slice = Array.prototype.slice;
+     nextTick = global.setImmediate || process.nextTick.bind(process);
+     Program.global = null;
+@@ -4595,7 +4596,7 @@ var init_program = __esm({
+       }
+     };
+     Program.prototype._listenInput = function() {
+-      var keys = require_keys(), self = this;
++      var self = this;
+       if (this.input && typeof this.input.on === "function") {
+         this.input.on(
+           "keypress",
+@@ -4747,7 +4748,7 @@ var init_program = __esm({
+       });
+     };
+     Program.prototype._bindMouse = function(s, buf) {
+-      var self = this, key, parts, b, x, y, mod, params, down, page, button2;
++      var self = this, key, parts, b, x, y, mod, params, down, page, button3;
+       key = {
+         name: void 0,
+         ctrl: false,
+@@ -4799,8 +4800,8 @@ var init_program = __esm({
+           delete this._lastButton;
+         } else {
+           key.action = "mousedown";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+           this._lastButton = key.button;
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+@@ -4839,8 +4840,8 @@ var init_program = __esm({
+           delete this._lastButton;
+         } else {
+           key.action = "mousedown";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+           this._lastButton = key.button;
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+@@ -4872,8 +4873,8 @@ var init_program = __esm({
+           key.button = "middle";
+         } else {
+           key.action = down ? "mousedown" : "mouseup";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+           delete key.button;
+@@ -11028,7 +11029,7 @@ var init_screen = __esm({
+         file = "file://" + file;
+       }
+       var args = ["w3m", "-T", "text/html"];
+-      var input2 = '<title>press q to exit</title><img align="center" src="' + file + '">';
++      var input3 = '<title>press q to exit</title><img align="center" src="' + file + '">';
+       var opt = {
+         stdio: ["pipe", 1, 2],
+         env: process.env,
+@@ -11044,7 +11045,7 @@ var init_screen = __esm({
+         if (code !== 0) return callback(new Error("Exit Code: " + code));
+         return callback(null, code === 0);
+       });
+-      ps.stdin.write(input2 + "\n");
++      ps.stdin.write(input3 + "\n");
+       ps.stdin.end();
+     };
+     Screen.prototype.setEffects = function(el, fel, over, out, effects, temp) {
+@@ -11443,11 +11444,11 @@ function Node(options) {
+       process.nextTick(function() {
+         if (!self.parent) {
+           const isTestEnv = process.env.NODE_ENV === "test" || process.env.VITEST === "true" || typeof global.expect !== "undefined";
+-          const message2 = "Element (" + self.type + ") was not appended synchronously after the screen's creation. Please set a `parent` or `screen` option in the element's constructor if you are going to use multiple screens and append the element later.";
++          const message3 = "Element (" + self.type + ") was not appended synchronously after the screen's creation. Please set a `parent` or `screen` option in the element's constructor if you are going to use multiple screens and append the element later.";
+           if (isTestEnv) {
+-            console.warn("Warning:", message2);
++            console.warn("Warning:", message3);
+           } else {
+-            throw new Error(message2);
++            throw new Error(message3);
+           }
+         }
+       });
+@@ -15397,14 +15398,14 @@ var OverlayImage = class _OverlayImage extends Box19 {
+         }
+       );
+       var width = this.width * ratio.tw | 0, height = this.height * ratio.th | 0, aleft = this.aleft * ratio.tw | 0, atop = this.atop * ratio.th | 0;
+-      var input2 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
++      var input3 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
+       this._props = {
+         aleft,
+         atop,
+         width,
+         height
+       };
+-      ps.stdin.write(input2);
++      ps.stdin.write(input3);
+       ps.stdin.end();
+     });
+   }
+@@ -15448,11 +15449,11 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       width += 10;
+       height += 10;
+     }
+-    var input2 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
++    var input3 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
+     delete this.file;
+     delete this._props;
+     delete this._lastSize;
+-    ps.stdin.write(input2);
++    ps.stdin.write(input3);
+     ps.stdin.end();
+   }
+   imageSize(callback) {
+@@ -15499,8 +15500,8 @@ var OverlayImage = class _OverlayImage extends Box19 {
+         height: +size[1]
+       });
+     });
+-    var input2 = "5;" + img + "\n";
+-    ps.stdin.write(input2);
++    var input3 = "5;" + img + "\n";
++    ps.stdin.write(input3);
+     ps.stdin.end();
+   }
+   termSize(callback) {
+@@ -15584,7 +15585,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+     this.file = _file;
+     this._lastSize = _lastSize;
+     var width = this.width * ratio.tw | 0, height = this.height * ratio.th | 0, aleft = this.aleft * ratio.tw | 0, atop = this.atop * ratio.th | 0;
+-    var input2 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
++    var input3 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
+     this._props = {
+       aleft,
+       atop,
+@@ -15595,7 +15596,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       cp5__namespace.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -15616,7 +15617,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       width += 10;
+       height += 10;
+     }
+-    var input2 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
++    var input3 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
+     delete this.file;
+     delete this._props;
+     delete this._lastSize;
+@@ -15624,7 +15625,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       cp5__namespace.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -15640,12 +15641,12 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       throw new Error("No image.");
+     }
+     var buf = "";
+-    var input2 = "5;" + img + "\n";
++    var input3 = "5;" + img + "\n";
+     try {
+       buf = cp5__namespace.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -16022,6 +16023,1734 @@ function layout(options) {
+ layout.Layout = Layout;
+ var layout_default = layout;
+ 
++// lib/canvas.ts
++var canvas_exports = {};
++__export(canvas_exports, {
++  BrailleCanvas: () => BrailleCanvas,
++  HORIZONTAL_BLOCKS: () => HORIZONTAL_BLOCKS,
++  SHADE_BLOCKS: () => SHADE_BLOCKS,
++  VERTICAL_BLOCKS: () => VERTICAL_BLOCKS,
++  allocateProportionalWidths: () => allocateProportionalWidths,
++  computeNiceTicks: () => computeNiceTicks,
++  formatCompactNumber: () => formatCompactNumber,
++  padTaggedText: () => padTaggedText,
++  renderHorizontalSmoothBar: () => renderHorizontalSmoothBar,
++  renderMultiRowSparkline: () => renderMultiRowSparkline,
++  renderSparklineRow: () => renderSparklineRow,
++  resampleSeries: () => resampleSeries,
++  stripBlessedTags: () => stripBlessedTags,
++  truncateTaggedText: () => truncateTaggedText,
++  visibleWidth: () => visibleWidth,
++  wrapColorTag: () => wrapColorTag
++});
++init_unicode();
++var BRAILLE_BASE = 10240;
++var BRAILLE_MAP = [
++  [1, 2, 4, 64],
++  [8, 16, 32, 128]
++];
++var HORIZONTAL_BLOCKS = [
++  " ",
++  "\u258F",
++  "\u258E",
++  "\u258D",
++  "\u258C",
++  "\u258B",
++  "\u258A",
++  "\u2589",
++  "\u2588"
++];
++var VERTICAL_BLOCKS = [
++  " ",
++  "\u2581",
++  "\u2582",
++  "\u2583",
++  "\u2584",
++  "\u2585",
++  "\u2586",
++  "\u2587",
++  "\u2588"
++];
++var SHADE_BLOCKS = ["\xB7", "\u2591", "\u2592", "\u2593", "\u2588"];
++function wrapColorTag(text3, color, bold = false) {
++  if (!text3) return "";
++  let out = text3;
++  if (color && color.trim() !== "") {
++    const clean = color.trim();
++    const tag = clean.endsWith("-fg") || clean.endsWith("-bg") ? clean : `${clean}-fg`;
++    out = `{${tag}}${out}{/${tag}}`;
++  }
++  if (bold) {
++    out = `{bold}${out}{/bold}`;
++  }
++  return out;
++}
++function stripBlessedTags(text3) {
++  if (!text3) return "";
++  return text3.replace(/\{(?:\{[^{}]*\}|[^{}])*\}/g, (match2) => {
++    if (match2 === "{open}") return "{";
++    if (match2 === "{close}") return "}";
++    return "";
++  });
++}
++function visibleWidth(text3) {
++  return strWidth(stripBlessedTags(text3));
++}
++function truncateTaggedText(text3, maxCols, ellipsis = "\u2026") {
++  if (maxCols <= 0) return "";
++  if (visibleWidth(text3) <= maxCols) return text3;
++  const plain = stripBlessedTags(text3);
++  const ellipsisWidth = strWidth(ellipsis);
++  if (maxCols <= ellipsisWidth) {
++    return ellipsis.slice(0, maxCols);
++  }
++  const budget = maxCols - ellipsisWidth;
++  let used = 0;
++  let out = "";
++  for (const ch of plain) {
++    const w = strWidth(ch);
++    if (used + w > budget) break;
++    out += ch;
++    used += w;
++  }
++  return out + ellipsis;
++}
++function padTaggedText(text3, targetCols, align = "left") {
++  if (targetCols <= 0) return "";
++  const fitted = visibleWidth(text3) > targetCols ? truncateTaggedText(text3, targetCols) : text3;
++  const diff = Math.max(0, targetCols - visibleWidth(fitted));
++  if (diff === 0) return fitted;
++  if (align === "right") return " ".repeat(diff) + fitted;
++  if (align === "center") {
++    const left = Math.floor(diff / 2);
++    const right = diff - left;
++    return " ".repeat(left) + fitted + " ".repeat(right);
++  }
++  return fitted + " ".repeat(diff);
++}
++function formatCompactNumber(value) {
++  if (!Number.isFinite(value)) return "0";
++  const abs = Math.abs(value);
++  if (abs >= 1e6)
++    return `${(value / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
++  if (abs >= 1e4) return `${Math.round(value / 1e3)}k`;
++  if (abs >= 1e3) return `${(value / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
++  if (Number.isInteger(value)) return String(value);
++  return value.toFixed(1).replace(/\.0$/, "");
++}
++function computeNiceTicks(min, max, tickCount = 4) {
++  const safeCount = Math.max(2, tickCount);
++  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
++  if (max <= min) {
++    const top = min <= 0 ? 1 : min * 2;
++    return [0, top];
++  }
++  const span = max - min;
++  const rawStep = span / (safeCount - 1);
++  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
++  const norm = rawStep / mag;
++  let niceNorm = 10;
++  if (norm <= 1) niceNorm = 1;
++  else if (norm <= 2) niceNorm = 2;
++  else if (norm <= 5) niceNorm = 5;
++  const step = niceNorm * mag;
++  const niceMin = Math.floor(min / step) * step;
++  const niceMax = Math.ceil(max / step) * step;
++  const ticks = [];
++  for (let v = niceMin; v <= niceMax + step * 1e-3; v += step) {
++    ticks.push(Number(v.toPrecision(10)));
++  }
++  return ticks.length >= 2 ? ticks : [niceMin, niceMin + step];
++}
++function allocateProportionalWidths(values, totalWidth, minNonZeroWidth = 1) {
++  const safeTotal = Math.max(0, Math.floor(totalWidth));
++  if (values.length === 0) return [];
++  const clean = values.map((v) => Number.isFinite(v) && v > 0 ? v : 0);
++  const sum = clean.reduce((acc, v) => acc + v, 0);
++  if (sum <= 0 || safeTotal === 0) {
++    return clean.map(() => 0);
++  }
++  const nonZeroIndices = clean.map((v, idx) => v > 0 ? idx : -1).filter((idx) => idx >= 0);
++  const widths = new Array(clean.length).fill(0);
++  if (minNonZeroWidth > 0 && nonZeroIndices.length * minNonZeroWidth >= safeTotal) {
++    for (let i = 0; i < safeTotal; i++) {
++      const targetIdx = nonZeroIndices[i % nonZeroIndices.length];
++      if (targetIdx !== void 0) {
++        widths[targetIdx] = (widths[targetIdx] ?? 0) + 1;
++      }
++    }
++    return widths;
++  }
++  const remainders = [];
++  let allocated = 0;
++  for (let i = 0; i < clean.length; i++) {
++    const val = clean[i] ?? 0;
++    if (val <= 0) continue;
++    const exact = val / sum * safeTotal;
++    const base = Math.max(minNonZeroWidth, Math.floor(exact));
++    widths[i] = base;
++    allocated += base;
++    remainders.push({ idx: i, rem: exact - Math.floor(exact) });
++  }
++  while (allocated > safeTotal) {
++    let widestIdx = -1;
++    let widestVal = minNonZeroWidth;
++    for (let i = 0; i < widths.length; i++) {
++      const w = widths[i] ?? 0;
++      if (w > widestVal) {
++        widestVal = w;
++        widestIdx = i;
++      }
++    }
++    if (widestIdx === -1) break;
++    widths[widestIdx] = (widths[widestIdx] ?? 1) - 1;
++    allocated -= 1;
++  }
++  remainders.sort((a, b) => b.rem - a.rem || a.idx - b.idx);
++  let cursor = 0;
++  while (allocated < safeTotal && remainders.length > 0) {
++    const pick = remainders[cursor % remainders.length];
++    if (pick) {
++      widths[pick.idx] = (widths[pick.idx] ?? 0) + 1;
++      allocated += 1;
++    }
++    cursor += 1;
++  }
++  return widths;
++}
++function renderHorizontalSmoothBar(ratio, width, options = {}) {
++  const safeWidth = Math.max(0, Math.floor(width));
++  if (safeWidth === 0) return "";
++  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
++  const totalEighths = Math.round(clamped * safeWidth * 8);
++  const fullCells = Math.floor(totalEighths / 8);
++  const partialEighths = totalEighths % 8;
++  let filled = "\u2588".repeat(fullCells);
++  let usedCells = fullCells;
++  if (partialEighths > 0 && usedCells < safeWidth) {
++    filled += HORIZONTAL_BLOCKS[partialEighths] ?? "";
++    usedCells += 1;
++  }
++  const remaining = Math.max(0, safeWidth - usedCells);
++  const trackChar = options.trackChar ?? "\u2591";
++  const track = remaining > 0 ? trackChar.repeat(remaining) : "";
++  const coloredFilled = filled ? wrapColorTag(filled, options.color) : "";
++  const coloredTrack = track && trackChar !== " " ? wrapColorTag(track, options.trackColor ?? "gray") : track;
++  return coloredFilled + coloredTrack;
++}
++function resampleSeries(values, targetLength) {
++  const len = Math.max(0, Math.floor(targetLength));
++  if (len === 0) return [];
++  if (values.length === 0) return new Array(len).fill(0);
++  const clean = values.map((v) => Number.isFinite(v) ? v : 0);
++  if (clean.length === 1) return new Array(len).fill(clean[0] ?? 0);
++  if (clean.length === len) return [...clean];
++  const out = [];
++  for (let i = 0; i < len; i++) {
++    const pos = i * (clean.length - 1) / Math.max(1, len - 1);
++    const left = Math.floor(pos);
++    const right = Math.min(clean.length - 1, Math.ceil(pos));
++    const t = pos - left;
++    const vLeft = clean[left] ?? 0;
++    const vRight = clean[right] ?? 0;
++    out.push(vLeft + (vRight - vLeft) * t);
++  }
++  return out;
++}
++function renderMultiRowSparkline(values, width, height = 1, options = {}) {
++  const cols = Math.max(1, Math.floor(width));
++  const rows = Math.max(1, Math.floor(height));
++  if (values.length === 0) {
++    const emptyLine = wrapColorTag(
++      (options.emptyChar ?? "\xB7").repeat(cols),
++      "gray"
++    );
++    return Array.from(
++      { length: rows },
++      (_, idx) => idx === rows - 1 ? emptyLine : " ".repeat(cols)
++    );
++  }
++  const sampled = resampleSeries(values, cols);
++  const rawMin = options.min ?? Math.min(0, ...sampled);
++  const rawMax = options.max ?? Math.max(...sampled);
++  const span = rawMax - rawMin;
++  const maxSubSteps = rows * 8;
++  const colSubHeights = sampled.map((v) => {
++    if (span <= 0)
++      return v > 0 ? Math.max(1, Math.round(maxSubSteps * 0.5)) : 0;
++    const norm = Math.max(0, Math.min(1, (v - rawMin) / span));
++    if (v > rawMin && norm > 0) {
++      return Math.max(1, Math.round(norm * maxSubSteps));
++    }
++    return 0;
++  });
++  const lines = [];
++  for (let r = 0; r < rows; r++) {
++    const rowFromBottom = rows - 1 - r;
++    const rowBaseSub = rowFromBottom * 8;
++    let line3 = "";
++    for (let c = 0; c < cols; c++) {
++      const subH = colSubHeights[c] ?? 0;
++      const val = sampled[c] ?? 0;
++      const localEighths = Math.max(0, Math.min(8, subH - rowBaseSub));
++      if (localEighths === 0) {
++        const ch = rowFromBottom === 0 ? options.emptyChar ?? "\xB7" : " ";
++        line3 += ch === " " ? " " : wrapColorTag(ch, "gray");
++      } else {
++        const glyph = VERTICAL_BLOCKS[localEighths] ?? "\u2588";
++        const useHigh = options.highColor !== void 0 && options.highThreshold !== void 0 && val >= options.highThreshold;
++        line3 += wrapColorTag(
++          glyph,
++          useHigh ? options.highColor : options.color
++        );
++      }
++    }
++    lines.push(line3);
++  }
++  return lines;
++}
++function renderSparklineRow(values, width, options = {}) {
++  return renderMultiRowSparkline(values, width, 1, options)[0] ?? "";
++}
++var BrailleCanvas = class {
++  cellWidth;
++  cellHeight;
++  pixelWidth;
++  pixelHeight;
++  masks;
++  colors;
++  overlays;
++  constructor(cellWidth, cellHeight) {
++    this.cellWidth = Math.max(1, Math.floor(cellWidth));
++    this.cellHeight = Math.max(1, Math.floor(cellHeight));
++    this.pixelWidth = this.cellWidth * 2;
++    this.pixelHeight = this.cellHeight * 4;
++    const totalCells = this.cellWidth * this.cellHeight;
++    this.masks = new Uint8Array(totalCells);
++    this.colors = new Array(totalCells);
++    this.overlays = new Array(totalCells);
++  }
++  clear() {
++    this.masks.fill(0);
++    this.colors.fill(void 0);
++    this.overlays.fill(void 0);
++  }
++  setPixel(px, py, color) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight) return;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    this.masks[idx] = (this.masks[idx] ?? 0) | BRAILLE_MAP[subX][subY];
++    if (color !== void 0) {
++      this.colors[idx] = color;
++    }
++  }
++  unsetPixel(px, py) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight) return;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    this.masks[idx] = (this.masks[idx] ?? 0) & ~BRAILLE_MAP[subX][subY];
++  }
++  drawLine(x0, y0, x1, y1, color) {
++    let cx = Math.round(x0);
++    let cy = Math.round(y0);
++    const tx = Math.round(x1);
++    const ty = Math.round(y1);
++    const dx = Math.abs(tx - cx);
++    const sx = cx < tx ? 1 : -1;
++    const dy = -Math.abs(ty - cy);
++    const sy = cy < ty ? 1 : -1;
++    let err = dx + dy;
++    for (let guard = 0; guard <= this.pixelWidth + this.pixelHeight + 4; guard++) {
++      this.setPixel(cx, cy, color);
++      if (cx === tx && cy === ty) break;
++      const e2 = 2 * err;
++      if (e2 >= dy) {
++        err += dy;
++        cx += sx;
++      }
++      if (e2 <= dx) {
++        err += dx;
++        cy += sy;
++      }
++    }
++  }
++  fillBelowLine(x0, y0, x1, y1, bottomPy, color, step = 2) {
++    const startX = Math.round(Math.min(x0, x1));
++    const endX = Math.round(Math.max(x0, x1));
++    const span = x1 - x0;
++    const floorY = Math.min(this.pixelHeight - 1, Math.round(bottomPy));
++    const stride = Math.max(1, Math.floor(step));
++    for (let px = startX; px <= endX; px += stride) {
++      const t = span === 0 ? 0 : (px - x0) / span;
++      const topY = Math.round(y0 + (y1 - y0) * t);
++      for (let py = Math.max(0, topY); py <= floorY; py += stride) {
++        if (!this.hasPixel(px, py)) {
++          this.setPixel(px, py, color);
++        }
++      }
++    }
++  }
++  hasPixel(px, py) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight)
++      return false;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    return ((this.masks[idx] ?? 0) & BRAILLE_MAP[subX][subY]) !== 0;
++  }
++  drawRect(x, y, width, height, color) {
++    const x1 = x + Math.max(0, width - 1);
++    const y1 = y + Math.max(0, height - 1);
++    this.drawLine(x, y, x1, y, color);
++    this.drawLine(x1, y, x1, y1, color);
++    this.drawLine(x1, y1, x, y1, color);
++    this.drawLine(x, y1, x, y, color);
++  }
++  drawCircle(cx, cy, radius, color) {
++    const r = Math.max(1, radius);
++    const steps = Math.max(24, Math.ceil(2 * Math.PI * r * 2));
++    for (let i = 0; i < steps; i++) {
++      const angle = i / steps * Math.PI * 2;
++      this.setPixel(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, color);
++    }
++  }
++  /**
++   * Filled ring sector in sub-cell pixel space.
++   * Note: Terminal cells are ~1:2 aspect ratio, while Braille pixels are 2x4 per cell,
++   * which naturally yields a 1:1 square sub-pixel aspect ratio!
++   */
++  drawRingSlice(cx, cy, outerRadius, innerRadius, startAngleRad, endAngleRad, color) {
++    if (outerRadius <= 0 || endAngleRad <= startAngleRad) return;
++    const rOutSq = outerRadius * outerRadius;
++    const rInSq = Math.max(0, innerRadius) * Math.max(0, innerRadius);
++    const minX = Math.max(0, Math.floor(cx - outerRadius - 1));
++    const maxX = Math.min(this.pixelWidth - 1, Math.ceil(cx + outerRadius + 1));
++    const minY = Math.max(0, Math.floor(cy - outerRadius - 1));
++    const maxY = Math.min(
++      this.pixelHeight - 1,
++      Math.ceil(cy + outerRadius + 1)
++    );
++    const sweep = endAngleRad - startAngleRad;
++    const fullCircle = sweep >= Math.PI * 2 - 1e-4;
++    for (let py = minY; py <= maxY; py++) {
++      const dy = py - cy;
++      for (let px = minX; px <= maxX; px++) {
++        const dx = px - cx;
++        const distSq = dx * dx + dy * dy;
++        if (distSq > rOutSq || distSq < rInSq) continue;
++        if (!fullCircle) {
++          let angle = Math.atan2(dy, dx);
++          while (angle < startAngleRad) angle += Math.PI * 2;
++          while (angle >= startAngleRad + Math.PI * 2) angle -= Math.PI * 2;
++          if (angle > endAngleRad) continue;
++        }
++        this.setPixel(px, py, color);
++      }
++    }
++  }
++  drawText(cellX, cellY, text3, color) {
++    const row = Math.floor(cellY);
++    if (row < 0 || row >= this.cellHeight) return;
++    const plain = stripBlessedTags(text3);
++    let col = Math.floor(cellX);
++    for (const ch of plain) {
++      const w = Math.max(1, strWidth(ch));
++      if (col >= this.cellWidth) break;
++      if (col >= 0 && col + w <= this.cellWidth) {
++        const idx = row * this.cellWidth + col;
++        const overlay = color !== void 0 ? { char: ch, color } : { char: ch };
++        this.overlays[idx] = overlay;
++        if (w === 2 && col + 1 < this.cellWidth) {
++          this.overlays[idx + 1] = { char: "", continuation: true };
++        }
++      }
++      col += w;
++    }
++  }
++  toLines() {
++    const lines = [];
++    for (let y = 0; y < this.cellHeight; y++) {
++      let rowStr = "";
++      let activeColor;
++      let runBuffer = "";
++      const flushRun = () => {
++        if (!runBuffer) return;
++        rowStr += activeColor ? wrapColorTag(runBuffer, activeColor) : runBuffer;
++        runBuffer = "";
++      };
++      for (let x = 0; x < this.cellWidth; x++) {
++        const idx = y * this.cellWidth + x;
++        const overlay = this.overlays[idx];
++        if (overlay) {
++          if (overlay.continuation) continue;
++          const cellColor2 = overlay.color;
++          if (cellColor2 !== activeColor) {
++            flushRun();
++            activeColor = cellColor2;
++          }
++          runBuffer += overlay.char;
++          continue;
++        }
++        const mask = this.masks[idx] ?? 0;
++        const ch = mask === 0 ? " " : String.fromCodePoint(BRAILLE_BASE + mask);
++        const cellColor = mask === 0 ? void 0 : this.colors[idx];
++        if (cellColor !== activeColor) {
++          flushRun();
++          activeColor = cellColor;
++        }
++        runBuffer += ch;
++      }
++      flushRun();
++      lines.push(rowStr);
++    }
++    return lines;
++  }
++  toString() {
++    return this.toLines().join("\n");
++  }
++};
++
++// lib/widgets/chart-base.ts
++init_scrollablebox();
++var ScrollableBox4 = scrollablebox_default.ScrollableBox;
++function normalizeWidgetOptions(options) {
++  if (!options || typeof options !== "object" || Array.isArray(options)) {
++    return {};
++  }
++  return options;
++}
++var ChartWidgetBase = class extends ScrollableBox4 {
++  _lastRenderWidth = -1;
++  _lastRenderHeight = -1;
++  _chartDirty = true;
++  _fallbackWidth;
++  _fallbackHeight;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({
++      ...safe,
++      tags: safe.tags ?? true,
++      wrap: safe.wrap ?? false
++    });
++    this._fallbackWidth = safe.fallbackWidth ?? 48;
++    this._fallbackHeight = safe.fallbackHeight ?? 10;
++    this.on("prerender", () => {
++      const { width, height } = this.getPlotAreaSize();
++      if (this._chartDirty || width !== this._lastRenderWidth || height !== this._lastRenderHeight) {
++        this._syncRenderedChart(width, height);
++      }
++    });
++  }
++  getPlotAreaSize() {
++    const insetW = typeof this.iwidth === "number" && Number.isFinite(this.iwidth) ? this.iwidth : this.border ? 2 : 0;
++    const insetH = typeof this.iheight === "number" && Number.isFinite(this.iheight) ? this.iheight : this.border ? 2 : 0;
++    let outerW;
++    let outerH;
++    if (!this.detached) {
++      try {
++        const w = this.width;
++        const h = this.height;
++        if (typeof w === "number" && Number.isFinite(w) && w > 0) outerW = w;
++        if (typeof h === "number" && Number.isFinite(h) && h > 0) outerH = h;
++      } catch {
++      }
++    }
++    if (outerW === void 0 && typeof this.options?.width === "number") {
++      outerW = this.options.width;
++    }
++    if (outerH === void 0 && typeof this.options?.height === "number") {
++      outerH = this.options.height;
++    }
++    const innerW = outerW !== void 0 ? outerW - insetW : this._fallbackWidth;
++    const innerH = outerH !== void 0 ? outerH - insetH : this._fallbackHeight;
++    return {
++      width: Math.max(4, Math.floor(innerW)),
++      height: Math.max(1, Math.floor(innerH))
++    };
++  }
++  markChartDirty() {
++    this._chartDirty = true;
++    const { width, height } = this.getPlotAreaSize();
++    this._syncRenderedChart(width, height);
++  }
++  _syncRenderedChart(width, height) {
++    this._lastRenderWidth = width;
++    this._lastRenderHeight = height;
++    this._chartDirty = false;
++    const output = this.buildChartContent(width, height);
++    this.setContent(output);
++  }
++};
++
++// lib/widgets/braillecanvas.ts
++var BrailleCanvasElement = class extends ChartWidgetBase {
++  type = "braille-canvas";
++  canvas;
++  _drawCallback;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super(safe);
++    this._drawCallback = safe.onDraw;
++    const { width, height } = this.getPlotAreaSize();
++    this.canvas = new BrailleCanvas(width, height);
++    this.markChartDirty();
++  }
++  setDrawCallback(callback) {
++    this._drawCallback = callback;
++    this.markChartDirty();
++    return this;
++  }
++  clearCanvas() {
++    this.canvas.clear();
++    this.setContent(this.canvas.toString());
++    return this;
++  }
++  flushCanvas() {
++    this.setContent(this.canvas.toString());
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this.canvas.cellWidth !== width || this.canvas.cellHeight !== height) {
++      this.canvas = new BrailleCanvas(width, height);
++    }
++    if (this._drawCallback) {
++      this.canvas.clear();
++      this._drawCallback(this.canvas, width, height);
++    }
++    return this.canvas.toString();
++  }
++};
++function braillecanvas(options) {
++  return new BrailleCanvasElement(options);
++}
++braillecanvas.BrailleCanvas = BrailleCanvasElement;
++var braillecanvas_default = braillecanvas;
++
++// lib/widgets/sparkline.ts
++var Sparkline = class extends ChartWidgetBase {
++  type = "sparkline";
++  _series = [];
++  _color;
++  _highColor;
++  _highThreshold;
++  _min;
++  _max;
++  _showStats;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackHeight: 3, ...safe });
++    this._color = safe.color ?? "cyan";
++    this._highColor = safe.highColor;
++    this._highThreshold = safe.highThreshold;
++    this._min = safe.min;
++    this._max = safe.max;
++    this._showStats = safe.showStats ?? false;
++    this._emptyText = safe.emptyText ?? "No trend data";
++    if (safe.series && safe.series.length > 0) {
++      this._series = safe.series.map((item) => ({
++        ...item,
++        data: [...item.data]
++      }));
++    } else if (safe.data) {
++      this._series = [{ data: [...safe.data], color: this._color }];
++    }
++    this.markChartDirty();
++  }
++  setData(data) {
++    if (Array.isArray(data) && (data.length === 0 || typeof data[0] === "number")) {
++      this._series = [{ data: [...data], color: this._color }];
++    } else {
++      this._series = data.map((item) => ({
++        ...item,
++        data: [...item.data]
++      }));
++    }
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this._series.length === 0 || this._series.every((entry) => entry.data.length === 0)) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    if (this._series.length === 1) {
++      const only = this._series[0];
++      const lines2 = [];
++      let chartHeight = height;
++      let footerLine;
++      if (this._showStats && height >= 2 && only.data.length > 0) {
++        chartHeight = height - 1;
++        const minVal = Math.min(...only.data);
++        const maxVal = Math.max(...only.data);
++        const lastVal = only.data[only.data.length - 1] ?? 0;
++        const prefix = only.label ? `${wrapColorTag(only.label, void 0, true)} ` : "";
++        footerLine = `${prefix}${wrapColorTag(`last ${formatCompactNumber(lastVal)} \xB7 min ${formatCompactNumber(minVal)} \xB7 max ${formatCompactNumber(maxVal)}`, "gray")}`;
++      }
++      const sparkRows = renderMultiRowSparkline(only.data, width, chartHeight, {
++        min: this._min,
++        max: this._max,
++        color: only.color ?? this._color,
++        highColor: only.highColor ?? this._highColor,
++        highThreshold: only.highThreshold ?? this._highThreshold
++      });
++      lines2.push(...sparkRows);
++      if (footerLine) lines2.push(footerLine);
++      return lines2.join("\n");
++    }
++    const labelWidth = Math.min(
++      Math.floor(width * 0.35),
++      Math.max(0, ...this._series.map((s) => visibleWidth(s.label ?? "")))
++    );
++    const lines = [];
++    for (const entry of this._series) {
++      const lastVal = entry.data[entry.data.length - 1] ?? 0;
++      const statSuffix = this._showStats ? ` ${padTaggedText(formatCompactNumber(lastVal), 5, "right")}` : "";
++      const suffixCols = this._showStats ? 6 : 0;
++      const prefixCols = labelWidth > 0 ? labelWidth + 1 : 0;
++      const sparkWidth = Math.max(4, width - prefixCols - suffixCols);
++      const labelPart = labelWidth > 0 ? `${padTaggedText(entry.label ?? "", labelWidth, "left")} ` : "";
++      const rowSpark = renderSparklineRow(entry.data, sparkWidth, {
++        min: this._min,
++        max: this._max,
++        color: entry.color ?? this._color,
++        highColor: entry.highColor ?? this._highColor,
++        highThreshold: entry.highThreshold ?? this._highThreshold
++      });
++      lines.push(`${labelPart}${rowSpark}${statSuffix}`);
++    }
++    return lines.join("\n");
++  }
++};
++function sparkline(options) {
++  return new Sparkline(options);
++}
++sparkline.Sparkline = Sparkline;
++var sparkline_default = sparkline;
++
++// lib/widgets/barchart.ts
++var BarChart = class extends ChartWidgetBase {
++  type = "bar-chart";
++  _items = [];
++  _orientation;
++  _barColor;
++  _trackChar;
++  _maxValue;
++  _showPercentage;
++  _totalValue;
++  _barColWidth;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ scrollable: true, keys: true, vi: true, mouse: true, ...safe });
++    this._items = (safe.data ?? []).map((item) => ({ ...item }));
++    this._orientation = safe.orientation ?? "horizontal";
++    this._barColor = safe.barColor ?? "cyan";
++    this._trackChar = safe.trackChar ?? "\u2591";
++    this._maxValue = safe.maxValue;
++    this._showPercentage = safe.showPercentage ?? false;
++    this._totalValue = safe.totalValue;
++    this._barColWidth = safe.barWidth ?? 3;
++    this._emptyText = safe.emptyText ?? "No data";
++    this.markChartDirty();
++  }
++  setData(items, options) {
++    this._items = items.map((item) => ({ ...item }));
++    if (options?.maxValue !== void 0) this._maxValue = options.maxValue;
++    if (options?.totalValue !== void 0)
++      this._totalValue = options.totalValue;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this._items.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    if (this._orientation === "vertical") {
++      return this._renderVertical(width, height);
++    }
++    return this._renderHorizontal(width);
++  }
++  _renderHorizontal(width) {
++    const computedMax = Math.max(
++      this._maxValue ?? 0,
++      ...this._items.map((item) => Number.isFinite(item.value) ? item.value : 0)
++    );
++    const total = this._totalValue ?? this._items.reduce(
++      (sum, item) => sum + (Number.isFinite(item.value) && item.value > 0 ? item.value : 0),
++      0
++    );
++    const formattedStats = this._items.map((item) => {
++      if (item.suffix !== void 0) return item.suffix;
++      const valStr = formatCompactNumber(item.value);
++      if (!this._showPercentage) return valStr;
++      const pct = total > 0 ? Math.round(Math.max(0, item.value) / total * 100) : 0;
++      return `${valStr} (${pct}%)`;
++    });
++    const statWidth = Math.max(1, ...formattedStats.map((s) => visibleWidth(s)));
++    const maxLabelBudget = Math.max(6, Math.floor(width * 0.38));
++    const labelWidth = Math.min(
++      maxLabelBudget,
++      Math.max(4, ...this._items.map((item) => visibleWidth(item.label)))
++    );
++    const barTrackWidth = Math.max(4, width - labelWidth - statWidth - 2);
++    return this._items.map((item, idx) => {
++      const ratio = computedMax > 0 ? Math.max(0, item.value) / computedMax : 0;
++      const label = padTaggedText(item.label, labelWidth, "left");
++      const bar = renderHorizontalSmoothBar(ratio, barTrackWidth, {
++        color: item.color ?? this._barColor,
++        trackChar: this._trackChar
++      });
++      const stat2 = padTaggedText(
++        formattedStats[idx] ?? "",
++        statWidth,
++        "right"
++      );
++      return `${label} ${bar} ${stat2}`;
++    }).join("\n");
++  }
++  _renderVertical(width, height) {
++    const colWidth = Math.max(2, this._barColWidth);
++    const gap = 1;
++    const maxCols = Math.max(1, Math.floor((width + gap) / (colWidth + gap)));
++    const shown = this._items.slice(0, maxCols);
++    const computedMax = Math.max(
++      this._maxValue ?? 0,
++      ...shown.map((item) => Number.isFinite(item.value) ? item.value : 0)
++    );
++    const hasValueRow = height >= 3;
++    const hasLabelRow = height >= 2;
++    const plotRows = Math.max(
++      1,
++      height - (hasValueRow ? 1 : 0) - (hasLabelRow ? 1 : 0)
++    );
++    const maxSubSteps = plotRows * 8;
++    const lines = [];
++    if (hasValueRow) {
++      const valueRow = shown.map(
++        (item) => wrapColorTag(
++          padTaggedText(formatCompactNumber(item.value), colWidth, "center"),
++          "gray"
++        )
++      ).join(" ".repeat(gap));
++      lines.push(valueRow);
++    }
++    const subHeights = shown.map((item) => {
++      if (computedMax <= 0 || item.value <= 0) return 0;
++      return Math.max(1, Math.round(item.value / computedMax * maxSubSteps));
++    });
++    for (let r = 0; r < plotRows; r++) {
++      const rowFromBottom = plotRows - 1 - r;
++      const baseSub = rowFromBottom * 8;
++      const cells = shown.map((item, idx) => {
++        const local = Math.max(
++          0,
++          Math.min(8, (subHeights[idx] ?? 0) - baseSub)
++        );
++        if (local === 0) {
++          return rowFromBottom === 0 ? wrapColorTag("\xB7".repeat(colWidth), "gray") : " ".repeat(colWidth);
++        }
++        const glyph = VERTICAL_BLOCKS[local] ?? "\u2588";
++        return wrapColorTag(
++          glyph.repeat(colWidth),
++          item.color ?? this._barColor
++        );
++      });
++      lines.push(cells.join(" ".repeat(gap)));
++    }
++    if (hasLabelRow) {
++      const labelRow = shown.map((item) => padTaggedText(item.label, colWidth, "center")).join(" ".repeat(gap));
++      lines.push(labelRow);
++    }
++    return lines.join("\n");
++  }
++};
++function barchart(options) {
++  return new BarChart(options);
++}
++barchart.BarChart = BarChart;
++var barchart_default = barchart;
++
++// lib/widgets/stackedbar.ts
++var DEFAULT_PALETTE = [
++  "green",
++  "cyan",
++  "yellow",
++  "red",
++  "magenta",
++  "blue",
++  "white"
++];
++var StackedBar = class extends ChartWidgetBase {
++  type = "stacked-bar";
++  _rows = [];
++  _showLegend;
++  _showCounts;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ scrollable: true, keys: true, vi: true, mouse: true, ...safe });
++    this._showLegend = safe.showLegend ?? true;
++    this._showCounts = safe.showCounts ?? true;
++    this._emptyText = safe.emptyText ?? "No data";
++    if (safe.rows && safe.rows.length > 0) {
++      this._rows = safe.rows.map((r) => ({
++        ...r,
++        segments: r.segments.map((s) => ({ ...s }))
++      }));
++    } else if (safe.segments && safe.segments.length > 0) {
++      this._rows = [
++        { label: "", segments: safe.segments.map((s) => ({ ...s })) }
++      ];
++    }
++    this.markChartDirty();
++  }
++  setSegments(segments) {
++    this._rows = [{ label: "", segments: segments.map((s) => ({ ...s })) }];
++    this.markChartDirty();
++    return this;
++  }
++  setRows(rows) {
++    this._rows = rows.map((r) => ({
++      ...r,
++      segments: r.segments.map((s) => ({ ...s }))
++    }));
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, _height) {
++    if (this._rows.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const hasLabels = this._rows.some((r) => r.label.trim() !== "");
++    const rowTotals = this._rows.map(
++      (r) => r.segments.reduce(
++        (acc, s) => acc + (Number.isFinite(s.value) && s.value > 0 ? s.value : 0),
++        0
++      )
++    );
++    const suffixes = this._rows.map((r, idx) => {
++      if (r.suffix !== void 0) return r.suffix;
++      return this._showCounts ? formatCompactNumber(rowTotals[idx] ?? 0) : "";
++    });
++    const labelWidth = hasLabels ? Math.min(
++      Math.max(6, Math.floor(width * 0.34)),
++      Math.max(4, ...this._rows.map((r) => visibleWidth(r.label)))
++    ) : 0;
++    const suffixWidth = suffixes.some(Boolean) ? Math.max(1, ...suffixes.map((s) => visibleWidth(s))) : 0;
++    const barWidth = Math.max(
++      6,
++      width - (labelWidth > 0 ? labelWidth + 1 : 0) - (suffixWidth > 0 ? suffixWidth + 1 : 0)
++    );
++    const lines = [];
++    const legendOrder = [];
++    const legendMap = /* @__PURE__ */ new Map();
++    for (let rIdx = 0; rIdx < this._rows.length; rIdx++) {
++      const row = this._rows[rIdx];
++      const total = rowTotals[rIdx] ?? 0;
++      const segColors = row.segments.map(
++        (s, sIdx) => s.color ?? DEFAULT_PALETTE[sIdx % DEFAULT_PALETTE.length]
++      );
++      row.segments.forEach((seg, sIdx) => {
++        const color = segColors[sIdx];
++        const existing = legendMap.get(seg.label);
++        const val = Number.isFinite(seg.value) && seg.value > 0 ? seg.value : 0;
++        if (existing) {
++          existing.total += val;
++        } else {
++          const entry = { label: seg.label, color, total: val };
++          legendMap.set(seg.label, entry);
++          legendOrder.push(entry);
++        }
++      });
++      let barStr = "";
++      if (total <= 0) {
++        barStr = wrapColorTag("\u2591".repeat(barWidth), "gray");
++      } else {
++        const widths = allocateProportionalWidths(
++          row.segments.map((s) => s.value),
++          barWidth,
++          1
++        );
++        barStr = widths.map(
++          (w, sIdx) => w > 0 ? wrapColorTag("\u2588".repeat(w), segColors[sIdx]) : ""
++        ).join("");
++      }
++      const prefix = labelWidth > 0 ? `${padTaggedText(row.label, labelWidth, "left")} ` : "";
++      const suffix = suffixWidth > 0 ? ` ${padTaggedText(suffixes[rIdx] ?? "", suffixWidth, "right")}` : "";
++      lines.push(`${prefix}${barStr}${suffix}`);
++    }
++    if (this._showLegend && legendOrder.length > 0) {
++      const grandTotal = legendOrder.reduce((acc, item) => acc + item.total, 0);
++      const chips = legendOrder.map((item) => {
++        const dot = wrapColorTag("\u25A0", item.color);
++        if (!this._showCounts) return `${dot} ${item.label}`;
++        const pct = !hasLabels && grandTotal > 0 ? ` (${Math.round(item.total / grandTotal * 100)}%)` : "";
++        return `${dot} ${item.label}: ${formatCompactNumber(item.total)}${pct}`;
++      });
++      let currentLine = "";
++      const legendLines = [];
++      for (const chip of chips) {
++        const sep = currentLine ? "  " : "";
++        if (currentLine && visibleWidth(currentLine) + sep.length + visibleWidth(chip) > width) {
++          legendLines.push(currentLine);
++          currentLine = chip;
++        } else {
++          currentLine += sep + chip;
++        }
++      }
++      if (currentLine) legendLines.push(currentLine);
++      if (legendLines.length > 0) {
++        lines.push(...legendLines);
++      }
++    }
++    return lines.join("\n");
++  }
++};
++function stackedbar(options) {
++  return new StackedBar(options);
++}
++stackedbar.StackedBar = StackedBar;
++var stackedbar_default = stackedbar;
++
++// lib/widgets/linechart.ts
++var SERIES_COLORS = ["cyan", "green", "yellow", "magenta", "blue", "red"];
++var LineChart = class extends ChartWidgetBase {
++  type = "line-chart";
++  _series = [];
++  _labels = [];
++  _minY;
++  _maxY;
++  _showLegend;
++  _showGrid;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 56, fallbackHeight: 12, ...safe });
++    this._series = (safe.series ?? []).map((s) => ({ ...s, data: [...s.data] }));
++    this._labels = [...safe.labels ?? []];
++    this._minY = safe.minY;
++    this._maxY = safe.maxY;
++    this._showLegend = safe.showLegend ?? true;
++    this._showGrid = safe.showGrid ?? true;
++    this._emptyText = safe.emptyText ?? "No trend data";
++    this.markChartDirty();
++  }
++  setData(series, labels) {
++    this._series = series.map((s) => ({ ...s, data: [...s.data] }));
++    if (labels !== void 0) this._labels = [...labels];
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const maxLen = Math.max(0, ...this._series.map((s) => s.data.length));
++    if (this._series.length === 0 || maxLen === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const allVals = [];
++    for (const s of this._series) {
++      for (const v of s.data) {
++        if (Number.isFinite(v)) allVals.push(v);
++      }
++    }
++    const rawMin = this._minY ?? Math.min(0, ...allVals);
++    const rawMax = this._maxY ?? Math.max(1, ...allVals);
++    const ticks = computeNiceTicks(
++      rawMin,
++      rawMax,
++      Math.min(5, Math.max(2, Math.floor(height / 2)))
++    );
++    const yMin = this._minY ?? ticks[0] ?? 0;
++    const yMax = this._maxY ?? ticks[ticks.length - 1] ?? 1;
++    const ySpan = yMax > yMin ? yMax - yMin : 1;
++    const showLegendRow = this._showLegend && height >= 4;
++    const showXAxisRow = this._labels.length > 0 && height >= 3;
++    const plotCellHeight = Math.max(
++      1,
++      height - (showLegendRow ? 1 : 0) - (showXAxisRow ? 1 : 0)
++    );
++    const tickStrings = [
++      formatCompactNumber(yMax),
++      formatCompactNumber(yMin + ySpan / 2),
++      formatCompactNumber(yMin)
++    ];
++    const yGutter = Math.max(3, ...tickStrings.map((s) => visibleWidth(s))) + 1;
++    const plotCellWidth = Math.max(4, width - yGutter - 1);
++    const canvas = new BrailleCanvas(plotCellWidth, plotCellHeight);
++    const pxMax = canvas.pixelWidth - 1;
++    const pyMax = canvas.pixelHeight - 1;
++    const toPy = (val) => {
++      const clamped = Math.max(
++        yMin,
++        Math.min(yMax, Number.isFinite(val) ? val : yMin)
++      );
++      const norm = (clamped - yMin) / ySpan;
++      return Math.round(pyMax - norm * pyMax);
++    };
++    if (this._showGrid && plotCellHeight >= 3) {
++      const midPy = Math.round(pyMax / 2);
++      for (let px = 0; px <= pxMax; px += 4) {
++        canvas.setPixel(px, midPy, "gray");
++        canvas.setPixel(px, pyMax, "gray");
++      }
++    }
++    this._series.forEach((series, sIdx) => {
++      const color = series.color ?? SERIES_COLORS[sIdx % SERIES_COLORS.length];
++      const pts = series.data;
++      if (pts.length === 0) return;
++      if (pts.length === 1) {
++        const py = toPy(pts[0] ?? 0);
++        canvas.drawLine(0, py, pxMax, py, color);
++        if (series.fillArea) {
++          canvas.fillBelowLine(0, py, pxMax, py, pyMax, color, 2);
++        }
++        return;
++      }
++      for (let i = 0; i < pts.length - 1; i++) {
++        const x0 = Math.round(i / (pts.length - 1) * pxMax);
++        const x1 = Math.round((i + 1) / (pts.length - 1) * pxMax);
++        const y0 = toPy(pts[i] ?? 0);
++        const y1 = toPy(pts[i + 1] ?? 0);
++        if (series.fillArea) {
++          canvas.fillBelowLine(x0, y0, x1, y1, pyMax, color, 2);
++        }
++        canvas.drawLine(x0, y0, x1, y1, color);
++      }
++    });
++    const outLines = [];
++    if (showLegendRow) {
++      const legendText = this._series.map((s, idx) => {
++        const color = s.color ?? SERIES_COLORS[idx % SERIES_COLORS.length];
++        const lastVal = s.data[s.data.length - 1] ?? 0;
++        return `${wrapColorTag("\u2501", color)} ${s.label} (${formatCompactNumber(lastVal)})`;
++      }).join("   ");
++      outLines.push(padTaggedText(legendText, width, "left"));
++    }
++    const canvasRows = canvas.toLines();
++    for (let r = 0; r < plotCellHeight; r++) {
++      let tickLabel = "";
++      if (r === 0) tickLabel = formatCompactNumber(yMax);
++      else if (r === plotCellHeight - 1) tickLabel = formatCompactNumber(yMin);
++      else if (plotCellHeight >= 5 && r === Math.floor(plotCellHeight / 2)) {
++        tickLabel = formatCompactNumber(yMin + ySpan / 2);
++      }
++      const axisText = wrapColorTag(
++        `${padTaggedText(tickLabel, yGutter - 1, "right")}\u2502`,
++        "gray"
++      );
++      outLines.push(`${axisText}${canvasRows[r] ?? ""}`);
++    }
++    if (showXAxisRow) {
++      const firstLabel = this._labels[0] ?? "";
++      const midLabel = this._labels.length >= 3 ? this._labels[Math.floor((this._labels.length - 1) / 2)] ?? "" : "";
++      const lastLabel = this._labels.length >= 2 ? this._labels[this._labels.length - 1] ?? "" : "";
++      let axisRow = " ".repeat(yGutter);
++      const firstW = visibleWidth(firstLabel);
++      const lastW = visibleWidth(lastLabel);
++      const midW = visibleWidth(midLabel);
++      if (plotCellWidth >= firstW + lastW + 2) {
++        const middleSpace = plotCellWidth - firstW - lastW;
++        if (midLabel && middleSpace >= midW + 2) {
++          const leftGap = Math.floor((middleSpace - midW) / 2);
++          const rightGap = middleSpace - midW - leftGap;
++          axisRow += `${firstLabel}${" ".repeat(leftGap)}${midLabel}${" ".repeat(rightGap)}${lastLabel}`;
++        } else {
++          axisRow += `${firstLabel}${" ".repeat(middleSpace)}${lastLabel}`;
++        }
++      } else {
++        axisRow += padTaggedText(firstLabel, plotCellWidth, "left");
++      }
++      outLines.push(wrapColorTag(axisRow, "gray"));
++    }
++    return outLines.join("\n");
++  }
++};
++function linechart(options) {
++  return new LineChart(options);
++}
++linechart.LineChart = LineChart;
++var linechart_default = linechart;
++
++// lib/widgets/gauge.ts
++var Gauge = class extends ChartWidgetBase {
++  type = "gauge";
++  _percent;
++  _variant;
++  _gaugeLabel;
++  _valueText;
++  _color;
++  _trackColor;
++  _thresholds;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 30, fallbackHeight: 6, ...safe });
++    this._percent = this._clampPercent(safe.percent ?? 0);
++    this._variant = safe.variant ?? "bar";
++    this._gaugeLabel = safe.label;
++    this._valueText = safe.valueText;
++    this._color = safe.color ?? "cyan";
++    this._trackColor = safe.trackColor ?? "gray";
++    this._thresholds = [...safe.thresholds ?? []].sort(
++      (a, b) => a.upTo - b.upTo
++    );
++    this.markChartDirty();
++  }
++  _clampPercent(raw) {
++    if (!Number.isFinite(raw)) return 0;
++    const normalized = raw > 0 && raw <= 1 ? raw * 100 : raw;
++    return Math.max(0, Math.min(100, normalized));
++  }
++  _activeColor() {
++    for (const threshold of this._thresholds) {
++      if (this._percent <= threshold.upTo) return threshold.color;
++    }
++    return this._color;
++  }
++  setPercent(percent, valueText) {
++    this._percent = this._clampPercent(percent);
++    if (valueText !== void 0) this._valueText = valueText;
++    this.markChartDirty();
++    return this;
++  }
++  setData(data) {
++    this._percent = this._clampPercent(data.percent);
++    if (data.label !== void 0) this._gaugeLabel = data.label;
++    if (data.valueText !== void 0) this._valueText = data.valueText;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const color = this._activeColor();
++    const displayVal = this._valueText ?? `${Math.round(this._percent)}%`;
++    if (this._variant === "arc" && height >= 4 && width >= 12) {
++      const hasFooter = Boolean(this._gaugeLabel) && height >= 5;
++      const canvasHeight = hasFooter ? height - 1 : height;
++      const canvas = new BrailleCanvas(width, canvasHeight);
++      const cx = canvas.pixelWidth / 2;
++      const cy = canvas.pixelHeight * 0.72;
++      const maxR = Math.min(cx - 2, cy - 1);
++      const outerR = Math.max(4, maxR);
++      const innerR = Math.max(2, outerR * 0.64);
++      const startAngle = Math.PI * 0.85;
++      const fullSweep = Math.PI * 1.3;
++      const endTrack = startAngle + fullSweep;
++      const endFill = startAngle + fullSweep * (this._percent / 100);
++      canvas.drawRingSlice(
++        cx,
++        cy,
++        outerR,
++        innerR,
++        startAngle,
++        endTrack,
++        this._trackColor
++      );
++      if (this._percent > 0) {
++        canvas.drawRingSlice(
++          cx,
++          cy,
++          outerR,
++          innerR,
++          startAngle,
++          endFill,
++          color
++        );
++      }
++      const textCol = Math.max(
++        0,
++        Math.floor((width - visibleWidth(displayVal)) / 2)
++      );
++      const textRow = Math.min(
++        canvasHeight - 1,
++        Math.max(0, Math.floor(canvasHeight * 0.65))
++      );
++      canvas.drawText(textCol, textRow, displayVal, color);
++      const lines2 = canvas.toLines();
++      if (hasFooter && this._gaugeLabel) {
++        lines2.push(
++          wrapColorTag(padTaggedText(this._gaugeLabel, width, "center"), "gray")
++        );
++      }
++      return lines2.join("\n");
++    }
++    const lines = [];
++    if (this._gaugeLabel && height >= 2) {
++      const rightStat = displayVal;
++      const leftBudget = Math.max(1, width - visibleWidth(rightStat) - 1);
++      lines.push(
++        `${padTaggedText(this._gaugeLabel, leftBudget, "left")} ${wrapColorTag(rightStat, color, true)}`
++      );
++      lines.push(
++        renderHorizontalSmoothBar(this._percent / 100, width, {
++          color,
++          trackColor: this._trackColor
++        })
++      );
++      return lines.join("\n");
++    }
++    const statWidth = visibleWidth(displayVal);
++    const barWidth = Math.max(4, width - statWidth - 1);
++    const bar = renderHorizontalSmoothBar(this._percent / 100, barWidth, {
++      color,
++      trackColor: this._trackColor
++    });
++    return `${bar} ${wrapColorTag(displayVal, color, true)}`;
++  }
++};
++function gauge(options) {
++  return new Gauge(options);
++}
++gauge.Gauge = Gauge;
++var gauge_default = gauge;
++
++// lib/widgets/donut.ts
++var SLICE_PALETTE = [
++  "cyan",
++  "green",
++  "yellow",
++  "magenta",
++  "blue",
++  "red",
++  "white"
++];
++var Donut = class extends ChartWidgetBase {
++  type = "donut";
++  _slices = [];
++  _centerText;
++  _showLegend;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 44, fallbackHeight: 9, ...safe });
++    this._slices = (safe.slices ?? []).map((s) => ({ ...s }));
++    this._centerText = safe.centerText;
++    this._showLegend = safe.showLegend ?? true;
++    this._emptyText = safe.emptyText ?? "No data";
++    this.markChartDirty();
++  }
++  setData(slices, centerText) {
++    this._slices = slices.map((s) => ({ ...s }));
++    if (centerText !== void 0) this._centerText = centerText;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const active = this._slices.filter(
++      (s) => Number.isFinite(s.value) && s.value > 0
++    );
++    const total = active.reduce((sum, s) => sum + s.value, 0);
++    if (active.length === 0 || total <= 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const canShowRing = height >= 5 && width >= 16;
++    if (!canShowRing) {
++      return active.map((s, idx) => {
++        const color = s.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++        const pct = Math.round(s.value / total * 100);
++        return `${wrapColorTag("\u25CF", color)} ${s.label}: ${formatCompactNumber(s.value)} (${pct}%)`;
++      }).join("\n");
++    }
++    const ringDiameterPx = Math.min(
++      height * 4 - 2,
++      (this._showLegend ? Math.floor(width * 0.44) : width) * 2 - 2
++    );
++    const ringCellWidth = Math.max(8, Math.ceil((ringDiameterPx + 4) / 2));
++    const canvas = new BrailleCanvas(ringCellWidth, height);
++    const cx = canvas.pixelWidth / 2;
++    const cy = canvas.pixelHeight / 2;
++    const outerR = Math.max(4, ringDiameterPx / 2);
++    const innerR = Math.max(2, outerR * 0.56);
++    let cursorAngle = -Math.PI / 2;
++    active.forEach((slice3, idx) => {
++      const color = slice3.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++      const sweep = idx === active.length - 1 ? -Math.PI / 2 + Math.PI * 2 - cursorAngle : slice3.value / total * Math.PI * 2;
++      canvas.drawRingSlice(
++        cx,
++        cy,
++        outerR,
++        innerR,
++        cursorAngle,
++        cursorAngle + sweep,
++        color
++      );
++      cursorAngle += sweep;
++    });
++    const center = this._centerText ?? formatCompactNumber(total);
++    if (visibleWidth(center) <= Math.floor(innerR)) {
++      const textCol = Math.max(
++        0,
++        Math.floor((ringCellWidth - visibleWidth(center)) / 2)
++      );
++      const textRow = Math.floor(height / 2);
++      canvas.drawText(textCol, textRow, center);
++    }
++    const ringLines = canvas.toLines();
++    if (!this._showLegend || width - ringCellWidth < 12) {
++      return ringLines.join("\n");
++    }
++    const legendBudget = width - ringCellWidth - 2;
++    const legendRows = active.slice(0, height).map((slice3, idx) => {
++      const color = slice3.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++      const pct = `${Math.round(slice3.value / total * 100)}%`;
++      const countStr = formatCompactNumber(slice3.value);
++      const rightText = `${countStr} ${padTaggedText(pct, 4, "right")}`;
++      const labelBudget = Math.max(
++        4,
++        legendBudget - visibleWidth(rightText) - 3
++      );
++      return `${wrapColorTag("\u25CF", color)} ${padTaggedText(slice3.label, labelBudget, "left")} ${wrapColorTag(rightText, "gray")}`;
++    });
++    const startRow = Math.max(0, Math.floor((height - legendRows.length) / 2));
++    return ringLines.map((ringRow, rowIdx) => {
++      const legendIdx = rowIdx - startRow;
++      const legendLine = legendIdx >= 0 && legendIdx < legendRows.length ? `  ${legendRows[legendIdx]}` : "";
++      return `${ringRow}${legendLine}`;
++    }).join("\n");
++  }
++};
++function donut(options) {
++  return new Donut(options);
++}
++donut.Donut = Donut;
++var donut_default = donut;
++
++// lib/widgets/heatmap.ts
++var DEFAULT_HEAT_COLORS = ["gray", "cyan", "blue", "green", "yellow"];
++var Heatmap = class extends ChartWidgetBase {
++  type = "heatmap";
++  _matrix = [];
++  _rowLabels = [];
++  _columnLabels = [];
++  _colors;
++  _glyphs;
++  _cellWidth;
++  _showLegend;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 52, fallbackHeight: 9, ...safe });
++    this._matrix = (safe.matrix ?? []).map((row) => [...row]);
++    this._rowLabels = [...safe.rowLabels ?? []];
++    this._columnLabels = [...safe.columnLabels ?? []];
++    this._colors = safe.colors ?? [...DEFAULT_HEAT_COLORS];
++    this._glyphs = safe.glyphs ?? [...SHADE_BLOCKS];
++    this._cellWidth = Math.max(1, safe.cellWidth ?? 2);
++    this._showLegend = safe.showLegend ?? true;
++    this._emptyText = safe.emptyText ?? "No activity data";
++    this.markChartDirty();
++  }
++  setData(matrix, labels) {
++    this._matrix = matrix.map((row) => [...row]);
++    if (labels?.rowLabels !== void 0)
++      this._rowLabels = [...labels.rowLabels];
++    if (labels?.columnLabels !== void 0) {
++      this._columnLabels = [...labels.columnLabels];
++    }
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const rowCount = this._matrix.length;
++    const totalCols = Math.max(0, ...this._matrix.map((r) => r.length));
++    if (rowCount === 0 || totalCols === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const rowLabelWidth = this._rowLabels.length > 0 ? Math.min(
++      10,
++      Math.max(0, ...this._rowLabels.map((l) => visibleWidth(l)))
++    ) + 1 : 0;
++    const availableGridWidth = Math.max(2, width - rowLabelWidth);
++    const visibleCols = Math.max(
++      1,
++      Math.min(totalCols, Math.floor(availableGridWidth / this._cellWidth))
++    );
++    const startCol = Math.max(0, totalCols - visibleCols);
++    let maxVal = 0;
++    let totalSum = 0;
++    for (const row of this._matrix) {
++      for (let c = startCol; c < startCol + visibleCols; c++) {
++        const v = row[c] ?? 0;
++        if (Number.isFinite(v) && v > 0) {
++          totalSum += v;
++          if (v > maxVal) maxVal = v;
++        }
++      }
++    }
++    const levels = Math.max(
++      2,
++      Math.min(this._colors.length, this._glyphs.length)
++    );
++    const lines = [];
++    if (this._columnLabels.length > 0 && height >= rowCount + 2) {
++      let header = " ".repeat(rowLabelWidth);
++      let cursor = 0;
++      for (let c = 0; c < visibleCols; c++) {
++        const colPos = c * this._cellWidth;
++        const lbl = this._columnLabels[startCol + c] ?? "";
++        if (lbl && colPos >= cursor && colPos + visibleWidth(lbl) <= visibleCols * this._cellWidth) {
++          header += " ".repeat(colPos - cursor) + lbl;
++          cursor = colPos + visibleWidth(lbl);
++        }
++      }
++      lines.push(wrapColorTag(header, "gray"));
++    }
++    for (let r = 0; r < rowCount; r++) {
++      const row = this._matrix[r] ?? [];
++      const prefix = rowLabelWidth > 0 ? wrapColorTag(
++        `${padTaggedText(this._rowLabels[r] ?? "", rowLabelWidth - 1, "left")} `,
++        "gray"
++      ) : "";
++      let cells = "";
++      for (let c = startCol; c < startCol + visibleCols; c++) {
++        const val = row[c] ?? 0;
++        let level = 0;
++        if (val > 0 && maxVal > 0) {
++          level = Math.min(
++            levels - 1,
++            Math.max(1, Math.ceil(val / maxVal * (levels - 1)))
++          );
++        }
++        const glyph = (this._glyphs[level] ?? "\u2588").slice(0, 1);
++        const cellText = this._cellWidth > 1 ? `${glyph}${" ".repeat(this._cellWidth - 1)}` : glyph;
++        cells += wrapColorTag(cellText, this._colors[level]);
++      }
++      lines.push(`${prefix}${cells}`);
++    }
++    if (this._showLegend && height >= lines.length + 1) {
++      const ramp = Array.from(
++        { length: levels },
++        (_, idx) => wrapColorTag(this._glyphs[idx] ?? "\u2588", this._colors[idx])
++      ).join(" ");
++      const legend = `${wrapColorTag("Less", "gray")} ${ramp} ${wrapColorTag(`More (peak ${formatCompactNumber(maxVal)} \xB7 total ${formatCompactNumber(totalSum)})`, "gray")}`;
++      lines.push(legend);
++    }
++    return lines.join("\n");
++  }
++};
++function heatmap(options) {
++  return new Heatmap(options);
++}
++heatmap.Heatmap = Heatmap;
++var heatmap_default = heatmap;
++
++// lib/widgets/datagrid.ts
++var DataGrid = class extends ChartWidgetBase {
++  type = "data-grid";
++  _columns = [];
++  _rows = [];
++  _selectedIndex = 0;
++  _scrollTop = 0;
++  _interactive;
++  _headerColor;
++  _columnGap;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    const interactive = safe.interactive ?? true;
++    super({
++      keys: safe.keys ?? interactive,
++      vi: safe.vi ?? interactive,
++      mouse: safe.mouse ?? interactive,
++      fallbackWidth: 64,
++      fallbackHeight: 12,
++      ...safe,
++      scrollable: false
++    });
++    this._columns = (safe.columns ?? []).map((c) => ({ ...c }));
++    this._rows = (safe.rows ?? []).map((r) => ({ ...r }));
++    this._selectedIndex = Math.max(0, safe.selectedIndex ?? 0);
++    this._interactive = interactive;
++    this._headerColor = safe.headerColor ?? "cyan";
++    this._columnGap = Math.max(1, safe.columnGap ?? 2);
++    this._emptyText = safe.emptyText ?? "No rows";
++    if (this._interactive) {
++      this._bindGridNavigation();
++    }
++    this.markChartDirty();
++  }
++  get selected() {
++    return this._selectedIndex;
++  }
++  _bindGridNavigation() {
++    this.on(
++      "keypress",
++      (_ch, key) => {
++        if (!key?.name || this._rows.length === 0) return;
++        if (key.name === "up" || key.name === "k") {
++          this.select(this._selectedIndex - 1);
++        } else if (key.name === "down" || key.name === "j") {
++          this.select(this._selectedIndex + 1);
++        } else if (key.name === "pageup") {
++          this.select(this._selectedIndex - 5);
++        } else if (key.name === "pagedown") {
++          this.select(this._selectedIndex + 5);
++        } else if (key.name === "home" || key.name === "g" && !key.shift) {
++          this.select(0);
++        } else if (key.name === "end" || key.name === "g" && key.shift) {
++          this.select(this._rows.length - 1);
++        } else if (key.name === "enter" || key.name === "return") {
++          const current = this._rows[this._selectedIndex];
++          if (current) {
++            this.emit("selectRow", current, this._selectedIndex);
++          }
++        }
++      }
++    );
++    this.on("wheelup", () => {
++      if (this._rows.length > 0) this.select(this._selectedIndex - 1);
++    });
++    this.on("wheeldown", () => {
++      if (this._rows.length > 0) this.select(this._selectedIndex + 1);
++    });
++  }
++  select(index) {
++    if (this._rows.length === 0) {
++      this._selectedIndex = 0;
++      this._scrollTop = 0;
++      return this;
++    }
++    const next = Math.max(0, Math.min(this._rows.length - 1, index));
++    if (next === this._selectedIndex) return this;
++    this._selectedIndex = next;
++    this.markChartDirty();
++    const current = this._rows[this._selectedIndex];
++    if (current) {
++      this.emit("highlightRow", current, this._selectedIndex);
++    }
++    if (this.screen && typeof this.screen.render === "function") {
++      this.screen.render();
++    }
++    return this;
++  }
++  setData(rows, columns) {
++    if (columns) this._columns = columns.map((c) => ({ ...c }));
++    this._rows = rows.map((r) => ({ ...r }));
++    this._selectedIndex = this._rows.length > 0 ? Math.min(this._selectedIndex, this._rows.length - 1) : 0;
++    this.markChartDirty();
++    return this;
++  }
++  _computeColumnWidths(totalWidth) {
++    const colCount = this._columns.length;
++    if (colCount === 0) return [];
++    const totalGaps = Math.max(0, colCount - 1) * this._columnGap;
++    const budget = Math.max(colCount * 2, totalWidth - totalGaps);
++    const naturalWidths = this._columns.map((col) => {
++      if (col.width !== void 0) return Math.max(1, col.width);
++      const cellMax = Math.max(
++        visibleWidth(col.header),
++        ...this._rows.map((row) => visibleWidth(String(row[col.key] ?? "")))
++      );
++      const minW = col.minWidth ?? 3;
++      const maxW = col.maxWidth ?? Math.max(16, Math.floor(budget * 0.45));
++      return Math.max(minW, Math.min(maxW, cellMax));
++    });
++    let currentSum = naturalWidths.reduce((acc, w) => acc + w, 0);
++    if (currentSum < budget) {
++      const flexIndices = this._columns.map((c, idx) => (c.flex ?? (idx === 0 ? 1 : 0)) > 0 ? idx : -1).filter((idx) => idx >= 0);
++      const targets = flexIndices.length > 0 ? flexIndices : [0];
++      const extra = budget - currentSum;
++      targets.forEach((tIdx, i) => {
++        const add = i === targets.length - 1 ? extra - Math.floor(extra / targets.length) * i : Math.floor(extra / targets.length);
++        naturalWidths[tIdx] = (naturalWidths[tIdx] ?? 1) + add;
++      });
++    } else if (currentSum > budget) {
++      while (currentSum > budget) {
++        let widestIdx = -1;
++        let widest = 3;
++        for (let i = 0; i < naturalWidths.length; i++) {
++          const minAllowed = this._columns[i]?.minWidth ?? 3;
++          const w = naturalWidths[i] ?? 0;
++          if (w > minAllowed && w >= widest) {
++            widest = w;
++            widestIdx = i;
++          }
++        }
++        if (widestIdx === -1) break;
++        naturalWidths[widestIdx] = (naturalWidths[widestIdx] ?? 4) - 1;
++        currentSum -= 1;
++      }
++    }
++    return naturalWidths;
++  }
++  buildChartContent(width, height) {
++    if (this._columns.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const colWidths = this._computeColumnWidths(width);
++    const gapStr = " ".repeat(this._columnGap);
++    const headerCells = this._columns.map(
++      (col, idx) => wrapColorTag(
++        padTaggedText(col.header, colWidths[idx] ?? 4, col.align ?? "left"),
++        this._headerColor,
++        true
++      )
++    );
++    const separatorLine = wrapColorTag(
++      colWidths.map((w) => "\u2500".repeat(w)).join("\u2500".repeat(this._columnGap)),
++      "gray"
++    );
++    const lines = [headerCells.join(gapStr)];
++    const hasSep = height >= 3;
++    if (hasSep) lines.push(separatorLine);
++    if (this._rows.length === 0) {
++      lines.push(wrapColorTag(this._emptyText, "gray"));
++      return lines.join("\n");
++    }
++    const bodyRowsBudget = Math.max(1, height - lines.length);
++    if (this._selectedIndex < this._scrollTop) {
++      this._scrollTop = this._selectedIndex;
++    } else if (this._selectedIndex >= this._scrollTop + bodyRowsBudget) {
++      this._scrollTop = this._selectedIndex - bodyRowsBudget + 1;
++    }
++    this._scrollTop = Math.max(
++      0,
++      Math.min(this._scrollTop, Math.max(0, this._rows.length - bodyRowsBudget))
++    );
++    const visibleSlice = this._rows.slice(
++      this._scrollTop,
++      this._scrollTop + bodyRowsBudget
++    );
++    visibleSlice.forEach((row, offset) => {
++      const actualIdx = this._scrollTop + offset;
++      const isSelected = this._interactive && actualIdx === this._selectedIndex;
++      const rowText = this._columns.map((col, cIdx) => {
++        const raw = String(row[col.key] ?? "");
++        const cellVal = isSelected ? stripBlessedTags(raw) : raw;
++        return padTaggedText(
++          cellVal,
++          colWidths[cIdx] ?? 4,
++          col.align ?? "left"
++        );
++      }).join(gapStr);
++      if (isSelected) {
++        lines.push(
++          `{inverse}{bold}${padTaggedText(rowText, width, "left")}{/bold}{/inverse}`
++        );
++      } else {
++        lines.push(rowText);
++      }
++    });
++    return lines.join("\n");
++  }
++};
++function datagrid(options) {
++  return new DataGrid(options);
++}
++datagrid.DataGrid = DataGrid;
++var datagrid_default = datagrid;
++
+ // lib/widget.ts
+ var widget = {};
+ widget.classes = [
+@@ -16058,7 +17787,16 @@ widget.classes = [
+   "ANSIImage",
+   "OverlayImage",
+   "Video",
+-  "Layout"
++  "Layout",
++  "BrailleCanvas",
++  "Sparkline",
++  "BarChart",
++  "StackedBar",
++  "LineChart",
++  "Gauge",
++  "Donut",
++  "Heatmap",
++  "DataGrid"
+ ];
+ var widgetMap = {
+   node: node_default,
+@@ -16094,7 +17832,16 @@ var widgetMap = {
+   ansiimage: ansiimage_default,
+   overlayimage: overlayimage_default,
+   video: video_default,
+-  layout: layout_default
++  layout: layout_default,
++  braillecanvas: braillecanvas_default,
++  sparkline: sparkline_default,
++  barchart: barchart_default,
++  stackedbar: stackedbar_default,
++  linechart: linechart_default,
++  gauge: gauge_default,
++  donut: donut_default,
++  heatmap: heatmap_default,
++  datagrid: datagrid_default
+ };
+ widget.classes.forEach(function(name) {
+   var file = name.toLowerCase();
+@@ -16128,6 +17875,32 @@ var scrollabletext = widget_default.scrollabletext;
+ var log2 = widget_default.log;
+ var textbox2 = widget_default.textbox;
+ var textarea2 = widget_default.textarea;
++var bigtext2 = widget_default.bigtext;
++var form2 = widget_default.form;
++var input2 = widget_default.input;
++var button2 = widget_default.button;
++var progressbar = widget_default.progressbar;
++var filemanager = widget_default.filemanager;
++var checkbox2 = widget_default.checkbox;
++var radioset = widget_default.radioset;
++var radiobutton = widget_default.radiobutton;
++var prompt2 = widget_default.prompt;
++var question2 = widget_default.question;
++var message2 = widget_default.message;
++var loading2 = widget_default.loading;
++var listbar2 = widget_default.listbar;
++var table2 = widget_default.table;
++var listtable = widget_default.listtable;
++var layout2 = widget_default.layout;
++var braillecanvas2 = widget_default.braillecanvas;
++var sparkline2 = widget_default.sparkline;
++var barchart2 = widget_default.barchart;
++var stackedbar2 = widget_default.stackedbar;
++var linechart2 = widget_default.linechart;
++var gauge2 = widget_default.gauge;
++var donut2 = widget_default.donut;
++var heatmap2 = widget_default.heatmap;
++var datagrid2 = widget_default.datagrid;
+ function blessed() {
+   return blessed.program.apply(null, arguments);
+ }
+@@ -16137,22 +17910,65 @@ blessed.widget = widget_default;
+ blessed.colors = colors_exports;
+ blessed.unicode = unicode_exports;
+ blessed.helpers = helpers_exports;
++blessed.canvas = canvas_exports;
+ blessed.helpers.sprintf = sprintf;
+ blessed.helpers.tryRead = tryRead;
+ blessed.helpers.merge(blessed, blessed.helpers);
+ blessed.helpers.merge(blessed, blessed.widget);
+ var blessed_default = blessed;
+ 
++exports.BrailleCanvas = BrailleCanvas;
++exports.HORIZONTAL_BLOCKS = HORIZONTAL_BLOCKS;
++exports.SHADE_BLOCKS = SHADE_BLOCKS;
++exports.VERTICAL_BLOCKS = VERTICAL_BLOCKS;
++exports.allocateProportionalWidths = allocateProportionalWidths;
++exports.barchart = barchart2;
++exports.bigtext = bigtext2;
+ exports.box = box2;
++exports.braillecanvas = braillecanvas2;
++exports.button = button2;
++exports.checkbox = checkbox2;
++exports.computeNiceTicks = computeNiceTicks;
++exports.datagrid = datagrid2;
+ exports.default = blessed_default;
++exports.donut = donut2;
++exports.filemanager = filemanager;
++exports.form = form2;
++exports.formatCompactNumber = formatCompactNumber;
++exports.gauge = gauge2;
++exports.heatmap = heatmap2;
++exports.input = input2;
++exports.layout = layout2;
+ exports.line = line2;
++exports.linechart = linechart2;
+ exports.list = list2;
++exports.listbar = listbar2;
++exports.listtable = listtable;
++exports.loading = loading2;
+ exports.log = log2;
++exports.message = message2;
++exports.padTaggedText = padTaggedText;
++exports.progressbar = progressbar;
++exports.prompt = prompt2;
++exports.question = question2;
++exports.radiobutton = radiobutton;
++exports.radioset = radioset;
++exports.renderHorizontalSmoothBar = renderHorizontalSmoothBar;
++exports.renderMultiRowSparkline = renderMultiRowSparkline;
++exports.renderSparklineRow = renderSparklineRow;
++exports.resampleSeries = resampleSeries;
+ exports.screen = screen;
+ exports.scrollablebox = scrollablebox;
+ exports.scrollabletext = scrollabletext;
++exports.sparkline = sparkline2;
++exports.stackedbar = stackedbar2;
++exports.stripBlessedTags = stripBlessedTags;
++exports.table = table2;
+ exports.text = text2;
+ exports.textarea = textarea2;
+ exports.textbox = textbox2;
++exports.truncateTaggedText = truncateTaggedText;
++exports.visibleWidth = visibleWidth;
++exports.wrapColorTag = wrapColorTag;
+ //# sourceMappingURL=blessed.js.map
+ //# sourceMappingURL=blessed.js.map
+\ No newline at end of file
+diff --git a/dist/blessed.mjs b/dist/blessed.mjs
+index b91a710c833440686a870780e501d186944976bc..b541173bbf200bbe30635de278005a3376145a57 100644
+--- a/dist/blessed.mjs
++++ b/dist/blessed.mjs
+@@ -3752,7 +3752,7 @@ var require_keys = __commonJS({
+     function listenerCount(stream, event) {
+       return stream.listenerCount ? stream.listenerCount(event) : stream.listeners(event).length;
+     }
+-    function emitKeypressEvents(stream) {
++    function emitKeypressEvents2(stream) {
+       if (stream._keypressDecoder) return;
+       stream._keypressDecoder = new StringDecoder("utf8");
+       function onData(b) {
+@@ -3776,7 +3776,7 @@ var require_keys = __commonJS({
+         stream.on("newListener", onNewListener);
+       }
+     }
+-    exports.emitKeypressEvents = emitKeypressEvents;
++    exports.emitKeypressEvents = emitKeypressEvents2;
+     var metaKeyCodeReAnywhere = /(?:\x1b)([a-zA-Z0-9])/;
+     var metaKeyCodeRe = new RegExp("^" + metaKeyCodeReAnywhere.source + "$");
+     var functionKeyCodeReAnywhere = new RegExp(
+@@ -4356,11 +4356,12 @@ function merge2(out) {
+   });
+   return out;
+ }
+-var slice, nextTick, program_default;
++var keys, slice, nextTick, program_default;
+ var init_program = __esm({
+   "lib/program.ts"() {
+     init_tput();
+     init_colors();
++    keys = __toESM(require_keys());
+     slice = Array.prototype.slice;
+     nextTick = global.setImmediate || process.nextTick.bind(process);
+     Program.global = null;
+@@ -4563,7 +4564,7 @@ var init_program = __esm({
+       }
+     };
+     Program.prototype._listenInput = function() {
+-      var keys = require_keys(), self = this;
++      var self = this;
+       if (this.input && typeof this.input.on === "function") {
+         this.input.on(
+           "keypress",
+@@ -4715,7 +4716,7 @@ var init_program = __esm({
+       });
+     };
+     Program.prototype._bindMouse = function(s, buf) {
+-      var self = this, key, parts, b, x, y, mod, params, down, page, button2;
++      var self = this, key, parts, b, x, y, mod, params, down, page, button3;
+       key = {
+         name: void 0,
+         ctrl: false,
+@@ -4767,8 +4768,8 @@ var init_program = __esm({
+           delete this._lastButton;
+         } else {
+           key.action = "mousedown";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+           this._lastButton = key.button;
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+@@ -4807,8 +4808,8 @@ var init_program = __esm({
+           delete this._lastButton;
+         } else {
+           key.action = "mousedown";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+           this._lastButton = key.button;
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+@@ -4840,8 +4841,8 @@ var init_program = __esm({
+           key.button = "middle";
+         } else {
+           key.action = down ? "mousedown" : "mouseup";
+-          button2 = b & 3;
+-          key.button = button2 === 0 ? "left" : button2 === 1 ? "middle" : button2 === 2 ? "right" : "unknown";
++          button3 = b & 3;
++          key.button = button3 === 0 ? "left" : button3 === 1 ? "middle" : button3 === 2 ? "right" : "unknown";
+         }
+         if (b === 35 || b === 39 || b === 51 || b === 43 || this.isVTE && (b === 32 || b === 36 || b === 48 || b === 40)) {
+           delete key.button;
+@@ -10996,7 +10997,7 @@ var init_screen = __esm({
+         file = "file://" + file;
+       }
+       var args = ["w3m", "-T", "text/html"];
+-      var input2 = '<title>press q to exit</title><img align="center" src="' + file + '">';
++      var input3 = '<title>press q to exit</title><img align="center" src="' + file + '">';
+       var opt = {
+         stdio: ["pipe", 1, 2],
+         env: process.env,
+@@ -11012,7 +11013,7 @@ var init_screen = __esm({
+         if (code !== 0) return callback(new Error("Exit Code: " + code));
+         return callback(null, code === 0);
+       });
+-      ps.stdin.write(input2 + "\n");
++      ps.stdin.write(input3 + "\n");
+       ps.stdin.end();
+     };
+     Screen.prototype.setEffects = function(el, fel, over, out, effects, temp) {
+@@ -11411,11 +11412,11 @@ function Node(options) {
+       process.nextTick(function() {
+         if (!self.parent) {
+           const isTestEnv = process.env.NODE_ENV === "test" || process.env.VITEST === "true" || typeof global.expect !== "undefined";
+-          const message2 = "Element (" + self.type + ") was not appended synchronously after the screen's creation. Please set a `parent` or `screen` option in the element's constructor if you are going to use multiple screens and append the element later.";
++          const message3 = "Element (" + self.type + ") was not appended synchronously after the screen's creation. Please set a `parent` or `screen` option in the element's constructor if you are going to use multiple screens and append the element later.";
+           if (isTestEnv) {
+-            console.warn("Warning:", message2);
++            console.warn("Warning:", message3);
+           } else {
+-            throw new Error(message2);
++            throw new Error(message3);
+           }
+         }
+       });
+@@ -15365,14 +15366,14 @@ var OverlayImage = class _OverlayImage extends Box19 {
+         }
+       );
+       var width = this.width * ratio.tw | 0, height = this.height * ratio.th | 0, aleft = this.aleft * ratio.tw | 0, atop = this.atop * ratio.th | 0;
+-      var input2 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
++      var input3 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
+       this._props = {
+         aleft,
+         atop,
+         width,
+         height
+       };
+-      ps.stdin.write(input2);
++      ps.stdin.write(input3);
+       ps.stdin.end();
+     });
+   }
+@@ -15416,11 +15417,11 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       width += 10;
+       height += 10;
+     }
+-    var input2 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
++    var input3 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
+     delete this.file;
+     delete this._props;
+     delete this._lastSize;
+-    ps.stdin.write(input2);
++    ps.stdin.write(input3);
+     ps.stdin.end();
+   }
+   imageSize(callback) {
+@@ -15467,8 +15468,8 @@ var OverlayImage = class _OverlayImage extends Box19 {
+         height: +size[1]
+       });
+     });
+-    var input2 = "5;" + img + "\n";
+-    ps.stdin.write(input2);
++    var input3 = "5;" + img + "\n";
++    ps.stdin.write(input3);
+     ps.stdin.end();
+   }
+   termSize(callback) {
+@@ -15552,7 +15553,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+     this.file = _file;
+     this._lastSize = _lastSize;
+     var width = this.width * ratio.tw | 0, height = this.height * ratio.th | 0, aleft = this.aleft * ratio.tw | 0, atop = this.atop * ratio.th | 0;
+-    var input2 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
++    var input3 = "0;1;" + aleft + ";" + atop + ";" + width + ";" + height + ";;;;;" + img + "\n4;\n3;\n";
+     this._props = {
+       aleft,
+       atop,
+@@ -15563,7 +15564,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       cp5.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -15584,7 +15585,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       width += 10;
+       height += 10;
+     }
+-    var input2 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
++    var input3 = "6;" + aleft + ";" + atop + ";" + width + ";" + height + "\n4;\n3;\n";
+     delete this.file;
+     delete this._props;
+     delete this._lastSize;
+@@ -15592,7 +15593,7 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       cp5.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -15608,12 +15609,12 @@ var OverlayImage = class _OverlayImage extends Box19 {
+       throw new Error("No image.");
+     }
+     var buf = "";
+-    var input2 = "5;" + img + "\n";
++    var input3 = "5;" + img + "\n";
+     try {
+       buf = cp5.execFileSync(_OverlayImage.w3mdisplay, [], {
+         env: process.env,
+         encoding: "utf8",
+-        input: input2,
++        input: input3,
+         timeout: 1e3
+       });
+     } catch (e) {
+@@ -15990,6 +15991,1734 @@ function layout(options) {
+ layout.Layout = Layout;
+ var layout_default = layout;
+ 
++// lib/canvas.ts
++var canvas_exports = {};
++__export(canvas_exports, {
++  BrailleCanvas: () => BrailleCanvas,
++  HORIZONTAL_BLOCKS: () => HORIZONTAL_BLOCKS,
++  SHADE_BLOCKS: () => SHADE_BLOCKS,
++  VERTICAL_BLOCKS: () => VERTICAL_BLOCKS,
++  allocateProportionalWidths: () => allocateProportionalWidths,
++  computeNiceTicks: () => computeNiceTicks,
++  formatCompactNumber: () => formatCompactNumber,
++  padTaggedText: () => padTaggedText,
++  renderHorizontalSmoothBar: () => renderHorizontalSmoothBar,
++  renderMultiRowSparkline: () => renderMultiRowSparkline,
++  renderSparklineRow: () => renderSparklineRow,
++  resampleSeries: () => resampleSeries,
++  stripBlessedTags: () => stripBlessedTags,
++  truncateTaggedText: () => truncateTaggedText,
++  visibleWidth: () => visibleWidth,
++  wrapColorTag: () => wrapColorTag
++});
++init_unicode();
++var BRAILLE_BASE = 10240;
++var BRAILLE_MAP = [
++  [1, 2, 4, 64],
++  [8, 16, 32, 128]
++];
++var HORIZONTAL_BLOCKS = [
++  " ",
++  "\u258F",
++  "\u258E",
++  "\u258D",
++  "\u258C",
++  "\u258B",
++  "\u258A",
++  "\u2589",
++  "\u2588"
++];
++var VERTICAL_BLOCKS = [
++  " ",
++  "\u2581",
++  "\u2582",
++  "\u2583",
++  "\u2584",
++  "\u2585",
++  "\u2586",
++  "\u2587",
++  "\u2588"
++];
++var SHADE_BLOCKS = ["\xB7", "\u2591", "\u2592", "\u2593", "\u2588"];
++function wrapColorTag(text3, color, bold = false) {
++  if (!text3) return "";
++  let out = text3;
++  if (color && color.trim() !== "") {
++    const clean = color.trim();
++    const tag = clean.endsWith("-fg") || clean.endsWith("-bg") ? clean : `${clean}-fg`;
++    out = `{${tag}}${out}{/${tag}}`;
++  }
++  if (bold) {
++    out = `{bold}${out}{/bold}`;
++  }
++  return out;
++}
++function stripBlessedTags(text3) {
++  if (!text3) return "";
++  return text3.replace(/\{(?:\{[^{}]*\}|[^{}])*\}/g, (match2) => {
++    if (match2 === "{open}") return "{";
++    if (match2 === "{close}") return "}";
++    return "";
++  });
++}
++function visibleWidth(text3) {
++  return strWidth(stripBlessedTags(text3));
++}
++function truncateTaggedText(text3, maxCols, ellipsis = "\u2026") {
++  if (maxCols <= 0) return "";
++  if (visibleWidth(text3) <= maxCols) return text3;
++  const plain = stripBlessedTags(text3);
++  const ellipsisWidth = strWidth(ellipsis);
++  if (maxCols <= ellipsisWidth) {
++    return ellipsis.slice(0, maxCols);
++  }
++  const budget = maxCols - ellipsisWidth;
++  let used = 0;
++  let out = "";
++  for (const ch of plain) {
++    const w = strWidth(ch);
++    if (used + w > budget) break;
++    out += ch;
++    used += w;
++  }
++  return out + ellipsis;
++}
++function padTaggedText(text3, targetCols, align = "left") {
++  if (targetCols <= 0) return "";
++  const fitted = visibleWidth(text3) > targetCols ? truncateTaggedText(text3, targetCols) : text3;
++  const diff = Math.max(0, targetCols - visibleWidth(fitted));
++  if (diff === 0) return fitted;
++  if (align === "right") return " ".repeat(diff) + fitted;
++  if (align === "center") {
++    const left = Math.floor(diff / 2);
++    const right = diff - left;
++    return " ".repeat(left) + fitted + " ".repeat(right);
++  }
++  return fitted + " ".repeat(diff);
++}
++function formatCompactNumber(value) {
++  if (!Number.isFinite(value)) return "0";
++  const abs = Math.abs(value);
++  if (abs >= 1e6)
++    return `${(value / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
++  if (abs >= 1e4) return `${Math.round(value / 1e3)}k`;
++  if (abs >= 1e3) return `${(value / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
++  if (Number.isInteger(value)) return String(value);
++  return value.toFixed(1).replace(/\.0$/, "");
++}
++function computeNiceTicks(min, max, tickCount = 4) {
++  const safeCount = Math.max(2, tickCount);
++  if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
++  if (max <= min) {
++    const top = min <= 0 ? 1 : min * 2;
++    return [0, top];
++  }
++  const span = max - min;
++  const rawStep = span / (safeCount - 1);
++  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
++  const norm = rawStep / mag;
++  let niceNorm = 10;
++  if (norm <= 1) niceNorm = 1;
++  else if (norm <= 2) niceNorm = 2;
++  else if (norm <= 5) niceNorm = 5;
++  const step = niceNorm * mag;
++  const niceMin = Math.floor(min / step) * step;
++  const niceMax = Math.ceil(max / step) * step;
++  const ticks = [];
++  for (let v = niceMin; v <= niceMax + step * 1e-3; v += step) {
++    ticks.push(Number(v.toPrecision(10)));
++  }
++  return ticks.length >= 2 ? ticks : [niceMin, niceMin + step];
++}
++function allocateProportionalWidths(values, totalWidth, minNonZeroWidth = 1) {
++  const safeTotal = Math.max(0, Math.floor(totalWidth));
++  if (values.length === 0) return [];
++  const clean = values.map((v) => Number.isFinite(v) && v > 0 ? v : 0);
++  const sum = clean.reduce((acc, v) => acc + v, 0);
++  if (sum <= 0 || safeTotal === 0) {
++    return clean.map(() => 0);
++  }
++  const nonZeroIndices = clean.map((v, idx) => v > 0 ? idx : -1).filter((idx) => idx >= 0);
++  const widths = new Array(clean.length).fill(0);
++  if (minNonZeroWidth > 0 && nonZeroIndices.length * minNonZeroWidth >= safeTotal) {
++    for (let i = 0; i < safeTotal; i++) {
++      const targetIdx = nonZeroIndices[i % nonZeroIndices.length];
++      if (targetIdx !== void 0) {
++        widths[targetIdx] = (widths[targetIdx] ?? 0) + 1;
++      }
++    }
++    return widths;
++  }
++  const remainders = [];
++  let allocated = 0;
++  for (let i = 0; i < clean.length; i++) {
++    const val = clean[i] ?? 0;
++    if (val <= 0) continue;
++    const exact = val / sum * safeTotal;
++    const base = Math.max(minNonZeroWidth, Math.floor(exact));
++    widths[i] = base;
++    allocated += base;
++    remainders.push({ idx: i, rem: exact - Math.floor(exact) });
++  }
++  while (allocated > safeTotal) {
++    let widestIdx = -1;
++    let widestVal = minNonZeroWidth;
++    for (let i = 0; i < widths.length; i++) {
++      const w = widths[i] ?? 0;
++      if (w > widestVal) {
++        widestVal = w;
++        widestIdx = i;
++      }
++    }
++    if (widestIdx === -1) break;
++    widths[widestIdx] = (widths[widestIdx] ?? 1) - 1;
++    allocated -= 1;
++  }
++  remainders.sort((a, b) => b.rem - a.rem || a.idx - b.idx);
++  let cursor = 0;
++  while (allocated < safeTotal && remainders.length > 0) {
++    const pick = remainders[cursor % remainders.length];
++    if (pick) {
++      widths[pick.idx] = (widths[pick.idx] ?? 0) + 1;
++      allocated += 1;
++    }
++    cursor += 1;
++  }
++  return widths;
++}
++function renderHorizontalSmoothBar(ratio, width, options = {}) {
++  const safeWidth = Math.max(0, Math.floor(width));
++  if (safeWidth === 0) return "";
++  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
++  const totalEighths = Math.round(clamped * safeWidth * 8);
++  const fullCells = Math.floor(totalEighths / 8);
++  const partialEighths = totalEighths % 8;
++  let filled = "\u2588".repeat(fullCells);
++  let usedCells = fullCells;
++  if (partialEighths > 0 && usedCells < safeWidth) {
++    filled += HORIZONTAL_BLOCKS[partialEighths] ?? "";
++    usedCells += 1;
++  }
++  const remaining = Math.max(0, safeWidth - usedCells);
++  const trackChar = options.trackChar ?? "\u2591";
++  const track = remaining > 0 ? trackChar.repeat(remaining) : "";
++  const coloredFilled = filled ? wrapColorTag(filled, options.color) : "";
++  const coloredTrack = track && trackChar !== " " ? wrapColorTag(track, options.trackColor ?? "gray") : track;
++  return coloredFilled + coloredTrack;
++}
++function resampleSeries(values, targetLength) {
++  const len = Math.max(0, Math.floor(targetLength));
++  if (len === 0) return [];
++  if (values.length === 0) return new Array(len).fill(0);
++  const clean = values.map((v) => Number.isFinite(v) ? v : 0);
++  if (clean.length === 1) return new Array(len).fill(clean[0] ?? 0);
++  if (clean.length === len) return [...clean];
++  const out = [];
++  for (let i = 0; i < len; i++) {
++    const pos = i * (clean.length - 1) / Math.max(1, len - 1);
++    const left = Math.floor(pos);
++    const right = Math.min(clean.length - 1, Math.ceil(pos));
++    const t = pos - left;
++    const vLeft = clean[left] ?? 0;
++    const vRight = clean[right] ?? 0;
++    out.push(vLeft + (vRight - vLeft) * t);
++  }
++  return out;
++}
++function renderMultiRowSparkline(values, width, height = 1, options = {}) {
++  const cols = Math.max(1, Math.floor(width));
++  const rows = Math.max(1, Math.floor(height));
++  if (values.length === 0) {
++    const emptyLine = wrapColorTag(
++      (options.emptyChar ?? "\xB7").repeat(cols),
++      "gray"
++    );
++    return Array.from(
++      { length: rows },
++      (_, idx) => idx === rows - 1 ? emptyLine : " ".repeat(cols)
++    );
++  }
++  const sampled = resampleSeries(values, cols);
++  const rawMin = options.min ?? Math.min(0, ...sampled);
++  const rawMax = options.max ?? Math.max(...sampled);
++  const span = rawMax - rawMin;
++  const maxSubSteps = rows * 8;
++  const colSubHeights = sampled.map((v) => {
++    if (span <= 0)
++      return v > 0 ? Math.max(1, Math.round(maxSubSteps * 0.5)) : 0;
++    const norm = Math.max(0, Math.min(1, (v - rawMin) / span));
++    if (v > rawMin && norm > 0) {
++      return Math.max(1, Math.round(norm * maxSubSteps));
++    }
++    return 0;
++  });
++  const lines = [];
++  for (let r = 0; r < rows; r++) {
++    const rowFromBottom = rows - 1 - r;
++    const rowBaseSub = rowFromBottom * 8;
++    let line3 = "";
++    for (let c = 0; c < cols; c++) {
++      const subH = colSubHeights[c] ?? 0;
++      const val = sampled[c] ?? 0;
++      const localEighths = Math.max(0, Math.min(8, subH - rowBaseSub));
++      if (localEighths === 0) {
++        const ch = rowFromBottom === 0 ? options.emptyChar ?? "\xB7" : " ";
++        line3 += ch === " " ? " " : wrapColorTag(ch, "gray");
++      } else {
++        const glyph = VERTICAL_BLOCKS[localEighths] ?? "\u2588";
++        const useHigh = options.highColor !== void 0 && options.highThreshold !== void 0 && val >= options.highThreshold;
++        line3 += wrapColorTag(
++          glyph,
++          useHigh ? options.highColor : options.color
++        );
++      }
++    }
++    lines.push(line3);
++  }
++  return lines;
++}
++function renderSparklineRow(values, width, options = {}) {
++  return renderMultiRowSparkline(values, width, 1, options)[0] ?? "";
++}
++var BrailleCanvas = class {
++  cellWidth;
++  cellHeight;
++  pixelWidth;
++  pixelHeight;
++  masks;
++  colors;
++  overlays;
++  constructor(cellWidth, cellHeight) {
++    this.cellWidth = Math.max(1, Math.floor(cellWidth));
++    this.cellHeight = Math.max(1, Math.floor(cellHeight));
++    this.pixelWidth = this.cellWidth * 2;
++    this.pixelHeight = this.cellHeight * 4;
++    const totalCells = this.cellWidth * this.cellHeight;
++    this.masks = new Uint8Array(totalCells);
++    this.colors = new Array(totalCells);
++    this.overlays = new Array(totalCells);
++  }
++  clear() {
++    this.masks.fill(0);
++    this.colors.fill(void 0);
++    this.overlays.fill(void 0);
++  }
++  setPixel(px, py, color) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight) return;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    this.masks[idx] = (this.masks[idx] ?? 0) | BRAILLE_MAP[subX][subY];
++    if (color !== void 0) {
++      this.colors[idx] = color;
++    }
++  }
++  unsetPixel(px, py) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight) return;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    this.masks[idx] = (this.masks[idx] ?? 0) & ~BRAILLE_MAP[subX][subY];
++  }
++  drawLine(x0, y0, x1, y1, color) {
++    let cx = Math.round(x0);
++    let cy = Math.round(y0);
++    const tx = Math.round(x1);
++    const ty = Math.round(y1);
++    const dx = Math.abs(tx - cx);
++    const sx = cx < tx ? 1 : -1;
++    const dy = -Math.abs(ty - cy);
++    const sy = cy < ty ? 1 : -1;
++    let err = dx + dy;
++    for (let guard = 0; guard <= this.pixelWidth + this.pixelHeight + 4; guard++) {
++      this.setPixel(cx, cy, color);
++      if (cx === tx && cy === ty) break;
++      const e2 = 2 * err;
++      if (e2 >= dy) {
++        err += dy;
++        cx += sx;
++      }
++      if (e2 <= dx) {
++        err += dx;
++        cy += sy;
++      }
++    }
++  }
++  fillBelowLine(x0, y0, x1, y1, bottomPy, color, step = 2) {
++    const startX = Math.round(Math.min(x0, x1));
++    const endX = Math.round(Math.max(x0, x1));
++    const span = x1 - x0;
++    const floorY = Math.min(this.pixelHeight - 1, Math.round(bottomPy));
++    const stride = Math.max(1, Math.floor(step));
++    for (let px = startX; px <= endX; px += stride) {
++      const t = span === 0 ? 0 : (px - x0) / span;
++      const topY = Math.round(y0 + (y1 - y0) * t);
++      for (let py = Math.max(0, topY); py <= floorY; py += stride) {
++        if (!this.hasPixel(px, py)) {
++          this.setPixel(px, py, color);
++        }
++      }
++    }
++  }
++  hasPixel(px, py) {
++    const x = Math.round(px);
++    const y = Math.round(py);
++    if (x < 0 || y < 0 || x >= this.pixelWidth || y >= this.pixelHeight)
++      return false;
++    const cellX = x >> 1;
++    const cellY = y >> 2;
++    const subX = x & 1;
++    const subY = y & 3;
++    const idx = cellY * this.cellWidth + cellX;
++    return ((this.masks[idx] ?? 0) & BRAILLE_MAP[subX][subY]) !== 0;
++  }
++  drawRect(x, y, width, height, color) {
++    const x1 = x + Math.max(0, width - 1);
++    const y1 = y + Math.max(0, height - 1);
++    this.drawLine(x, y, x1, y, color);
++    this.drawLine(x1, y, x1, y1, color);
++    this.drawLine(x1, y1, x, y1, color);
++    this.drawLine(x, y1, x, y, color);
++  }
++  drawCircle(cx, cy, radius, color) {
++    const r = Math.max(1, radius);
++    const steps = Math.max(24, Math.ceil(2 * Math.PI * r * 2));
++    for (let i = 0; i < steps; i++) {
++      const angle = i / steps * Math.PI * 2;
++      this.setPixel(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, color);
++    }
++  }
++  /**
++   * Filled ring sector in sub-cell pixel space.
++   * Note: Terminal cells are ~1:2 aspect ratio, while Braille pixels are 2x4 per cell,
++   * which naturally yields a 1:1 square sub-pixel aspect ratio!
++   */
++  drawRingSlice(cx, cy, outerRadius, innerRadius, startAngleRad, endAngleRad, color) {
++    if (outerRadius <= 0 || endAngleRad <= startAngleRad) return;
++    const rOutSq = outerRadius * outerRadius;
++    const rInSq = Math.max(0, innerRadius) * Math.max(0, innerRadius);
++    const minX = Math.max(0, Math.floor(cx - outerRadius - 1));
++    const maxX = Math.min(this.pixelWidth - 1, Math.ceil(cx + outerRadius + 1));
++    const minY = Math.max(0, Math.floor(cy - outerRadius - 1));
++    const maxY = Math.min(
++      this.pixelHeight - 1,
++      Math.ceil(cy + outerRadius + 1)
++    );
++    const sweep = endAngleRad - startAngleRad;
++    const fullCircle = sweep >= Math.PI * 2 - 1e-4;
++    for (let py = minY; py <= maxY; py++) {
++      const dy = py - cy;
++      for (let px = minX; px <= maxX; px++) {
++        const dx = px - cx;
++        const distSq = dx * dx + dy * dy;
++        if (distSq > rOutSq || distSq < rInSq) continue;
++        if (!fullCircle) {
++          let angle = Math.atan2(dy, dx);
++          while (angle < startAngleRad) angle += Math.PI * 2;
++          while (angle >= startAngleRad + Math.PI * 2) angle -= Math.PI * 2;
++          if (angle > endAngleRad) continue;
++        }
++        this.setPixel(px, py, color);
++      }
++    }
++  }
++  drawText(cellX, cellY, text3, color) {
++    const row = Math.floor(cellY);
++    if (row < 0 || row >= this.cellHeight) return;
++    const plain = stripBlessedTags(text3);
++    let col = Math.floor(cellX);
++    for (const ch of plain) {
++      const w = Math.max(1, strWidth(ch));
++      if (col >= this.cellWidth) break;
++      if (col >= 0 && col + w <= this.cellWidth) {
++        const idx = row * this.cellWidth + col;
++        const overlay = color !== void 0 ? { char: ch, color } : { char: ch };
++        this.overlays[idx] = overlay;
++        if (w === 2 && col + 1 < this.cellWidth) {
++          this.overlays[idx + 1] = { char: "", continuation: true };
++        }
++      }
++      col += w;
++    }
++  }
++  toLines() {
++    const lines = [];
++    for (let y = 0; y < this.cellHeight; y++) {
++      let rowStr = "";
++      let activeColor;
++      let runBuffer = "";
++      const flushRun = () => {
++        if (!runBuffer) return;
++        rowStr += activeColor ? wrapColorTag(runBuffer, activeColor) : runBuffer;
++        runBuffer = "";
++      };
++      for (let x = 0; x < this.cellWidth; x++) {
++        const idx = y * this.cellWidth + x;
++        const overlay = this.overlays[idx];
++        if (overlay) {
++          if (overlay.continuation) continue;
++          const cellColor2 = overlay.color;
++          if (cellColor2 !== activeColor) {
++            flushRun();
++            activeColor = cellColor2;
++          }
++          runBuffer += overlay.char;
++          continue;
++        }
++        const mask = this.masks[idx] ?? 0;
++        const ch = mask === 0 ? " " : String.fromCodePoint(BRAILLE_BASE + mask);
++        const cellColor = mask === 0 ? void 0 : this.colors[idx];
++        if (cellColor !== activeColor) {
++          flushRun();
++          activeColor = cellColor;
++        }
++        runBuffer += ch;
++      }
++      flushRun();
++      lines.push(rowStr);
++    }
++    return lines;
++  }
++  toString() {
++    return this.toLines().join("\n");
++  }
++};
++
++// lib/widgets/chart-base.ts
++init_scrollablebox();
++var ScrollableBox4 = scrollablebox_default.ScrollableBox;
++function normalizeWidgetOptions(options) {
++  if (!options || typeof options !== "object" || Array.isArray(options)) {
++    return {};
++  }
++  return options;
++}
++var ChartWidgetBase = class extends ScrollableBox4 {
++  _lastRenderWidth = -1;
++  _lastRenderHeight = -1;
++  _chartDirty = true;
++  _fallbackWidth;
++  _fallbackHeight;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({
++      ...safe,
++      tags: safe.tags ?? true,
++      wrap: safe.wrap ?? false
++    });
++    this._fallbackWidth = safe.fallbackWidth ?? 48;
++    this._fallbackHeight = safe.fallbackHeight ?? 10;
++    this.on("prerender", () => {
++      const { width, height } = this.getPlotAreaSize();
++      if (this._chartDirty || width !== this._lastRenderWidth || height !== this._lastRenderHeight) {
++        this._syncRenderedChart(width, height);
++      }
++    });
++  }
++  getPlotAreaSize() {
++    const insetW = typeof this.iwidth === "number" && Number.isFinite(this.iwidth) ? this.iwidth : this.border ? 2 : 0;
++    const insetH = typeof this.iheight === "number" && Number.isFinite(this.iheight) ? this.iheight : this.border ? 2 : 0;
++    let outerW;
++    let outerH;
++    if (!this.detached) {
++      try {
++        const w = this.width;
++        const h = this.height;
++        if (typeof w === "number" && Number.isFinite(w) && w > 0) outerW = w;
++        if (typeof h === "number" && Number.isFinite(h) && h > 0) outerH = h;
++      } catch {
++      }
++    }
++    if (outerW === void 0 && typeof this.options?.width === "number") {
++      outerW = this.options.width;
++    }
++    if (outerH === void 0 && typeof this.options?.height === "number") {
++      outerH = this.options.height;
++    }
++    const innerW = outerW !== void 0 ? outerW - insetW : this._fallbackWidth;
++    const innerH = outerH !== void 0 ? outerH - insetH : this._fallbackHeight;
++    return {
++      width: Math.max(4, Math.floor(innerW)),
++      height: Math.max(1, Math.floor(innerH))
++    };
++  }
++  markChartDirty() {
++    this._chartDirty = true;
++    const { width, height } = this.getPlotAreaSize();
++    this._syncRenderedChart(width, height);
++  }
++  _syncRenderedChart(width, height) {
++    this._lastRenderWidth = width;
++    this._lastRenderHeight = height;
++    this._chartDirty = false;
++    const output = this.buildChartContent(width, height);
++    this.setContent(output);
++  }
++};
++
++// lib/widgets/braillecanvas.ts
++var BrailleCanvasElement = class extends ChartWidgetBase {
++  type = "braille-canvas";
++  canvas;
++  _drawCallback;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super(safe);
++    this._drawCallback = safe.onDraw;
++    const { width, height } = this.getPlotAreaSize();
++    this.canvas = new BrailleCanvas(width, height);
++    this.markChartDirty();
++  }
++  setDrawCallback(callback) {
++    this._drawCallback = callback;
++    this.markChartDirty();
++    return this;
++  }
++  clearCanvas() {
++    this.canvas.clear();
++    this.setContent(this.canvas.toString());
++    return this;
++  }
++  flushCanvas() {
++    this.setContent(this.canvas.toString());
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this.canvas.cellWidth !== width || this.canvas.cellHeight !== height) {
++      this.canvas = new BrailleCanvas(width, height);
++    }
++    if (this._drawCallback) {
++      this.canvas.clear();
++      this._drawCallback(this.canvas, width, height);
++    }
++    return this.canvas.toString();
++  }
++};
++function braillecanvas(options) {
++  return new BrailleCanvasElement(options);
++}
++braillecanvas.BrailleCanvas = BrailleCanvasElement;
++var braillecanvas_default = braillecanvas;
++
++// lib/widgets/sparkline.ts
++var Sparkline = class extends ChartWidgetBase {
++  type = "sparkline";
++  _series = [];
++  _color;
++  _highColor;
++  _highThreshold;
++  _min;
++  _max;
++  _showStats;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackHeight: 3, ...safe });
++    this._color = safe.color ?? "cyan";
++    this._highColor = safe.highColor;
++    this._highThreshold = safe.highThreshold;
++    this._min = safe.min;
++    this._max = safe.max;
++    this._showStats = safe.showStats ?? false;
++    this._emptyText = safe.emptyText ?? "No trend data";
++    if (safe.series && safe.series.length > 0) {
++      this._series = safe.series.map((item) => ({
++        ...item,
++        data: [...item.data]
++      }));
++    } else if (safe.data) {
++      this._series = [{ data: [...safe.data], color: this._color }];
++    }
++    this.markChartDirty();
++  }
++  setData(data) {
++    if (Array.isArray(data) && (data.length === 0 || typeof data[0] === "number")) {
++      this._series = [{ data: [...data], color: this._color }];
++    } else {
++      this._series = data.map((item) => ({
++        ...item,
++        data: [...item.data]
++      }));
++    }
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this._series.length === 0 || this._series.every((entry) => entry.data.length === 0)) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    if (this._series.length === 1) {
++      const only = this._series[0];
++      const lines2 = [];
++      let chartHeight = height;
++      let footerLine;
++      if (this._showStats && height >= 2 && only.data.length > 0) {
++        chartHeight = height - 1;
++        const minVal = Math.min(...only.data);
++        const maxVal = Math.max(...only.data);
++        const lastVal = only.data[only.data.length - 1] ?? 0;
++        const prefix = only.label ? `${wrapColorTag(only.label, void 0, true)} ` : "";
++        footerLine = `${prefix}${wrapColorTag(`last ${formatCompactNumber(lastVal)} \xB7 min ${formatCompactNumber(minVal)} \xB7 max ${formatCompactNumber(maxVal)}`, "gray")}`;
++      }
++      const sparkRows = renderMultiRowSparkline(only.data, width, chartHeight, {
++        min: this._min,
++        max: this._max,
++        color: only.color ?? this._color,
++        highColor: only.highColor ?? this._highColor,
++        highThreshold: only.highThreshold ?? this._highThreshold
++      });
++      lines2.push(...sparkRows);
++      if (footerLine) lines2.push(footerLine);
++      return lines2.join("\n");
++    }
++    const labelWidth = Math.min(
++      Math.floor(width * 0.35),
++      Math.max(0, ...this._series.map((s) => visibleWidth(s.label ?? "")))
++    );
++    const lines = [];
++    for (const entry of this._series) {
++      const lastVal = entry.data[entry.data.length - 1] ?? 0;
++      const statSuffix = this._showStats ? ` ${padTaggedText(formatCompactNumber(lastVal), 5, "right")}` : "";
++      const suffixCols = this._showStats ? 6 : 0;
++      const prefixCols = labelWidth > 0 ? labelWidth + 1 : 0;
++      const sparkWidth = Math.max(4, width - prefixCols - suffixCols);
++      const labelPart = labelWidth > 0 ? `${padTaggedText(entry.label ?? "", labelWidth, "left")} ` : "";
++      const rowSpark = renderSparklineRow(entry.data, sparkWidth, {
++        min: this._min,
++        max: this._max,
++        color: entry.color ?? this._color,
++        highColor: entry.highColor ?? this._highColor,
++        highThreshold: entry.highThreshold ?? this._highThreshold
++      });
++      lines.push(`${labelPart}${rowSpark}${statSuffix}`);
++    }
++    return lines.join("\n");
++  }
++};
++function sparkline(options) {
++  return new Sparkline(options);
++}
++sparkline.Sparkline = Sparkline;
++var sparkline_default = sparkline;
++
++// lib/widgets/barchart.ts
++var BarChart = class extends ChartWidgetBase {
++  type = "bar-chart";
++  _items = [];
++  _orientation;
++  _barColor;
++  _trackChar;
++  _maxValue;
++  _showPercentage;
++  _totalValue;
++  _barColWidth;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ scrollable: true, keys: true, vi: true, mouse: true, ...safe });
++    this._items = (safe.data ?? []).map((item) => ({ ...item }));
++    this._orientation = safe.orientation ?? "horizontal";
++    this._barColor = safe.barColor ?? "cyan";
++    this._trackChar = safe.trackChar ?? "\u2591";
++    this._maxValue = safe.maxValue;
++    this._showPercentage = safe.showPercentage ?? false;
++    this._totalValue = safe.totalValue;
++    this._barColWidth = safe.barWidth ?? 3;
++    this._emptyText = safe.emptyText ?? "No data";
++    this.markChartDirty();
++  }
++  setData(items, options) {
++    this._items = items.map((item) => ({ ...item }));
++    if (options?.maxValue !== void 0) this._maxValue = options.maxValue;
++    if (options?.totalValue !== void 0)
++      this._totalValue = options.totalValue;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    if (this._items.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    if (this._orientation === "vertical") {
++      return this._renderVertical(width, height);
++    }
++    return this._renderHorizontal(width);
++  }
++  _renderHorizontal(width) {
++    const computedMax = Math.max(
++      this._maxValue ?? 0,
++      ...this._items.map((item) => Number.isFinite(item.value) ? item.value : 0)
++    );
++    const total = this._totalValue ?? this._items.reduce(
++      (sum, item) => sum + (Number.isFinite(item.value) && item.value > 0 ? item.value : 0),
++      0
++    );
++    const formattedStats = this._items.map((item) => {
++      if (item.suffix !== void 0) return item.suffix;
++      const valStr = formatCompactNumber(item.value);
++      if (!this._showPercentage) return valStr;
++      const pct = total > 0 ? Math.round(Math.max(0, item.value) / total * 100) : 0;
++      return `${valStr} (${pct}%)`;
++    });
++    const statWidth = Math.max(1, ...formattedStats.map((s) => visibleWidth(s)));
++    const maxLabelBudget = Math.max(6, Math.floor(width * 0.38));
++    const labelWidth = Math.min(
++      maxLabelBudget,
++      Math.max(4, ...this._items.map((item) => visibleWidth(item.label)))
++    );
++    const barTrackWidth = Math.max(4, width - labelWidth - statWidth - 2);
++    return this._items.map((item, idx) => {
++      const ratio = computedMax > 0 ? Math.max(0, item.value) / computedMax : 0;
++      const label = padTaggedText(item.label, labelWidth, "left");
++      const bar = renderHorizontalSmoothBar(ratio, barTrackWidth, {
++        color: item.color ?? this._barColor,
++        trackChar: this._trackChar
++      });
++      const stat2 = padTaggedText(
++        formattedStats[idx] ?? "",
++        statWidth,
++        "right"
++      );
++      return `${label} ${bar} ${stat2}`;
++    }).join("\n");
++  }
++  _renderVertical(width, height) {
++    const colWidth = Math.max(2, this._barColWidth);
++    const gap = 1;
++    const maxCols = Math.max(1, Math.floor((width + gap) / (colWidth + gap)));
++    const shown = this._items.slice(0, maxCols);
++    const computedMax = Math.max(
++      this._maxValue ?? 0,
++      ...shown.map((item) => Number.isFinite(item.value) ? item.value : 0)
++    );
++    const hasValueRow = height >= 3;
++    const hasLabelRow = height >= 2;
++    const plotRows = Math.max(
++      1,
++      height - (hasValueRow ? 1 : 0) - (hasLabelRow ? 1 : 0)
++    );
++    const maxSubSteps = plotRows * 8;
++    const lines = [];
++    if (hasValueRow) {
++      const valueRow = shown.map(
++        (item) => wrapColorTag(
++          padTaggedText(formatCompactNumber(item.value), colWidth, "center"),
++          "gray"
++        )
++      ).join(" ".repeat(gap));
++      lines.push(valueRow);
++    }
++    const subHeights = shown.map((item) => {
++      if (computedMax <= 0 || item.value <= 0) return 0;
++      return Math.max(1, Math.round(item.value / computedMax * maxSubSteps));
++    });
++    for (let r = 0; r < plotRows; r++) {
++      const rowFromBottom = plotRows - 1 - r;
++      const baseSub = rowFromBottom * 8;
++      const cells = shown.map((item, idx) => {
++        const local = Math.max(
++          0,
++          Math.min(8, (subHeights[idx] ?? 0) - baseSub)
++        );
++        if (local === 0) {
++          return rowFromBottom === 0 ? wrapColorTag("\xB7".repeat(colWidth), "gray") : " ".repeat(colWidth);
++        }
++        const glyph = VERTICAL_BLOCKS[local] ?? "\u2588";
++        return wrapColorTag(
++          glyph.repeat(colWidth),
++          item.color ?? this._barColor
++        );
++      });
++      lines.push(cells.join(" ".repeat(gap)));
++    }
++    if (hasLabelRow) {
++      const labelRow = shown.map((item) => padTaggedText(item.label, colWidth, "center")).join(" ".repeat(gap));
++      lines.push(labelRow);
++    }
++    return lines.join("\n");
++  }
++};
++function barchart(options) {
++  return new BarChart(options);
++}
++barchart.BarChart = BarChart;
++var barchart_default = barchart;
++
++// lib/widgets/stackedbar.ts
++var DEFAULT_PALETTE = [
++  "green",
++  "cyan",
++  "yellow",
++  "red",
++  "magenta",
++  "blue",
++  "white"
++];
++var StackedBar = class extends ChartWidgetBase {
++  type = "stacked-bar";
++  _rows = [];
++  _showLegend;
++  _showCounts;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ scrollable: true, keys: true, vi: true, mouse: true, ...safe });
++    this._showLegend = safe.showLegend ?? true;
++    this._showCounts = safe.showCounts ?? true;
++    this._emptyText = safe.emptyText ?? "No data";
++    if (safe.rows && safe.rows.length > 0) {
++      this._rows = safe.rows.map((r) => ({
++        ...r,
++        segments: r.segments.map((s) => ({ ...s }))
++      }));
++    } else if (safe.segments && safe.segments.length > 0) {
++      this._rows = [
++        { label: "", segments: safe.segments.map((s) => ({ ...s })) }
++      ];
++    }
++    this.markChartDirty();
++  }
++  setSegments(segments) {
++    this._rows = [{ label: "", segments: segments.map((s) => ({ ...s })) }];
++    this.markChartDirty();
++    return this;
++  }
++  setRows(rows) {
++    this._rows = rows.map((r) => ({
++      ...r,
++      segments: r.segments.map((s) => ({ ...s }))
++    }));
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, _height) {
++    if (this._rows.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const hasLabels = this._rows.some((r) => r.label.trim() !== "");
++    const rowTotals = this._rows.map(
++      (r) => r.segments.reduce(
++        (acc, s) => acc + (Number.isFinite(s.value) && s.value > 0 ? s.value : 0),
++        0
++      )
++    );
++    const suffixes = this._rows.map((r, idx) => {
++      if (r.suffix !== void 0) return r.suffix;
++      return this._showCounts ? formatCompactNumber(rowTotals[idx] ?? 0) : "";
++    });
++    const labelWidth = hasLabels ? Math.min(
++      Math.max(6, Math.floor(width * 0.34)),
++      Math.max(4, ...this._rows.map((r) => visibleWidth(r.label)))
++    ) : 0;
++    const suffixWidth = suffixes.some(Boolean) ? Math.max(1, ...suffixes.map((s) => visibleWidth(s))) : 0;
++    const barWidth = Math.max(
++      6,
++      width - (labelWidth > 0 ? labelWidth + 1 : 0) - (suffixWidth > 0 ? suffixWidth + 1 : 0)
++    );
++    const lines = [];
++    const legendOrder = [];
++    const legendMap = /* @__PURE__ */ new Map();
++    for (let rIdx = 0; rIdx < this._rows.length; rIdx++) {
++      const row = this._rows[rIdx];
++      const total = rowTotals[rIdx] ?? 0;
++      const segColors = row.segments.map(
++        (s, sIdx) => s.color ?? DEFAULT_PALETTE[sIdx % DEFAULT_PALETTE.length]
++      );
++      row.segments.forEach((seg, sIdx) => {
++        const color = segColors[sIdx];
++        const existing = legendMap.get(seg.label);
++        const val = Number.isFinite(seg.value) && seg.value > 0 ? seg.value : 0;
++        if (existing) {
++          existing.total += val;
++        } else {
++          const entry = { label: seg.label, color, total: val };
++          legendMap.set(seg.label, entry);
++          legendOrder.push(entry);
++        }
++      });
++      let barStr = "";
++      if (total <= 0) {
++        barStr = wrapColorTag("\u2591".repeat(barWidth), "gray");
++      } else {
++        const widths = allocateProportionalWidths(
++          row.segments.map((s) => s.value),
++          barWidth,
++          1
++        );
++        barStr = widths.map(
++          (w, sIdx) => w > 0 ? wrapColorTag("\u2588".repeat(w), segColors[sIdx]) : ""
++        ).join("");
++      }
++      const prefix = labelWidth > 0 ? `${padTaggedText(row.label, labelWidth, "left")} ` : "";
++      const suffix = suffixWidth > 0 ? ` ${padTaggedText(suffixes[rIdx] ?? "", suffixWidth, "right")}` : "";
++      lines.push(`${prefix}${barStr}${suffix}`);
++    }
++    if (this._showLegend && legendOrder.length > 0) {
++      const grandTotal = legendOrder.reduce((acc, item) => acc + item.total, 0);
++      const chips = legendOrder.map((item) => {
++        const dot = wrapColorTag("\u25A0", item.color);
++        if (!this._showCounts) return `${dot} ${item.label}`;
++        const pct = !hasLabels && grandTotal > 0 ? ` (${Math.round(item.total / grandTotal * 100)}%)` : "";
++        return `${dot} ${item.label}: ${formatCompactNumber(item.total)}${pct}`;
++      });
++      let currentLine = "";
++      const legendLines = [];
++      for (const chip of chips) {
++        const sep = currentLine ? "  " : "";
++        if (currentLine && visibleWidth(currentLine) + sep.length + visibleWidth(chip) > width) {
++          legendLines.push(currentLine);
++          currentLine = chip;
++        } else {
++          currentLine += sep + chip;
++        }
++      }
++      if (currentLine) legendLines.push(currentLine);
++      if (legendLines.length > 0) {
++        lines.push(...legendLines);
++      }
++    }
++    return lines.join("\n");
++  }
++};
++function stackedbar(options) {
++  return new StackedBar(options);
++}
++stackedbar.StackedBar = StackedBar;
++var stackedbar_default = stackedbar;
++
++// lib/widgets/linechart.ts
++var SERIES_COLORS = ["cyan", "green", "yellow", "magenta", "blue", "red"];
++var LineChart = class extends ChartWidgetBase {
++  type = "line-chart";
++  _series = [];
++  _labels = [];
++  _minY;
++  _maxY;
++  _showLegend;
++  _showGrid;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 56, fallbackHeight: 12, ...safe });
++    this._series = (safe.series ?? []).map((s) => ({ ...s, data: [...s.data] }));
++    this._labels = [...safe.labels ?? []];
++    this._minY = safe.minY;
++    this._maxY = safe.maxY;
++    this._showLegend = safe.showLegend ?? true;
++    this._showGrid = safe.showGrid ?? true;
++    this._emptyText = safe.emptyText ?? "No trend data";
++    this.markChartDirty();
++  }
++  setData(series, labels) {
++    this._series = series.map((s) => ({ ...s, data: [...s.data] }));
++    if (labels !== void 0) this._labels = [...labels];
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const maxLen = Math.max(0, ...this._series.map((s) => s.data.length));
++    if (this._series.length === 0 || maxLen === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const allVals = [];
++    for (const s of this._series) {
++      for (const v of s.data) {
++        if (Number.isFinite(v)) allVals.push(v);
++      }
++    }
++    const rawMin = this._minY ?? Math.min(0, ...allVals);
++    const rawMax = this._maxY ?? Math.max(1, ...allVals);
++    const ticks = computeNiceTicks(
++      rawMin,
++      rawMax,
++      Math.min(5, Math.max(2, Math.floor(height / 2)))
++    );
++    const yMin = this._minY ?? ticks[0] ?? 0;
++    const yMax = this._maxY ?? ticks[ticks.length - 1] ?? 1;
++    const ySpan = yMax > yMin ? yMax - yMin : 1;
++    const showLegendRow = this._showLegend && height >= 4;
++    const showXAxisRow = this._labels.length > 0 && height >= 3;
++    const plotCellHeight = Math.max(
++      1,
++      height - (showLegendRow ? 1 : 0) - (showXAxisRow ? 1 : 0)
++    );
++    const tickStrings = [
++      formatCompactNumber(yMax),
++      formatCompactNumber(yMin + ySpan / 2),
++      formatCompactNumber(yMin)
++    ];
++    const yGutter = Math.max(3, ...tickStrings.map((s) => visibleWidth(s))) + 1;
++    const plotCellWidth = Math.max(4, width - yGutter - 1);
++    const canvas = new BrailleCanvas(plotCellWidth, plotCellHeight);
++    const pxMax = canvas.pixelWidth - 1;
++    const pyMax = canvas.pixelHeight - 1;
++    const toPy = (val) => {
++      const clamped = Math.max(
++        yMin,
++        Math.min(yMax, Number.isFinite(val) ? val : yMin)
++      );
++      const norm = (clamped - yMin) / ySpan;
++      return Math.round(pyMax - norm * pyMax);
++    };
++    if (this._showGrid && plotCellHeight >= 3) {
++      const midPy = Math.round(pyMax / 2);
++      for (let px = 0; px <= pxMax; px += 4) {
++        canvas.setPixel(px, midPy, "gray");
++        canvas.setPixel(px, pyMax, "gray");
++      }
++    }
++    this._series.forEach((series, sIdx) => {
++      const color = series.color ?? SERIES_COLORS[sIdx % SERIES_COLORS.length];
++      const pts = series.data;
++      if (pts.length === 0) return;
++      if (pts.length === 1) {
++        const py = toPy(pts[0] ?? 0);
++        canvas.drawLine(0, py, pxMax, py, color);
++        if (series.fillArea) {
++          canvas.fillBelowLine(0, py, pxMax, py, pyMax, color, 2);
++        }
++        return;
++      }
++      for (let i = 0; i < pts.length - 1; i++) {
++        const x0 = Math.round(i / (pts.length - 1) * pxMax);
++        const x1 = Math.round((i + 1) / (pts.length - 1) * pxMax);
++        const y0 = toPy(pts[i] ?? 0);
++        const y1 = toPy(pts[i + 1] ?? 0);
++        if (series.fillArea) {
++          canvas.fillBelowLine(x0, y0, x1, y1, pyMax, color, 2);
++        }
++        canvas.drawLine(x0, y0, x1, y1, color);
++      }
++    });
++    const outLines = [];
++    if (showLegendRow) {
++      const legendText = this._series.map((s, idx) => {
++        const color = s.color ?? SERIES_COLORS[idx % SERIES_COLORS.length];
++        const lastVal = s.data[s.data.length - 1] ?? 0;
++        return `${wrapColorTag("\u2501", color)} ${s.label} (${formatCompactNumber(lastVal)})`;
++      }).join("   ");
++      outLines.push(padTaggedText(legendText, width, "left"));
++    }
++    const canvasRows = canvas.toLines();
++    for (let r = 0; r < plotCellHeight; r++) {
++      let tickLabel = "";
++      if (r === 0) tickLabel = formatCompactNumber(yMax);
++      else if (r === plotCellHeight - 1) tickLabel = formatCompactNumber(yMin);
++      else if (plotCellHeight >= 5 && r === Math.floor(plotCellHeight / 2)) {
++        tickLabel = formatCompactNumber(yMin + ySpan / 2);
++      }
++      const axisText = wrapColorTag(
++        `${padTaggedText(tickLabel, yGutter - 1, "right")}\u2502`,
++        "gray"
++      );
++      outLines.push(`${axisText}${canvasRows[r] ?? ""}`);
++    }
++    if (showXAxisRow) {
++      const firstLabel = this._labels[0] ?? "";
++      const midLabel = this._labels.length >= 3 ? this._labels[Math.floor((this._labels.length - 1) / 2)] ?? "" : "";
++      const lastLabel = this._labels.length >= 2 ? this._labels[this._labels.length - 1] ?? "" : "";
++      let axisRow = " ".repeat(yGutter);
++      const firstW = visibleWidth(firstLabel);
++      const lastW = visibleWidth(lastLabel);
++      const midW = visibleWidth(midLabel);
++      if (plotCellWidth >= firstW + lastW + 2) {
++        const middleSpace = plotCellWidth - firstW - lastW;
++        if (midLabel && middleSpace >= midW + 2) {
++          const leftGap = Math.floor((middleSpace - midW) / 2);
++          const rightGap = middleSpace - midW - leftGap;
++          axisRow += `${firstLabel}${" ".repeat(leftGap)}${midLabel}${" ".repeat(rightGap)}${lastLabel}`;
++        } else {
++          axisRow += `${firstLabel}${" ".repeat(middleSpace)}${lastLabel}`;
++        }
++      } else {
++        axisRow += padTaggedText(firstLabel, plotCellWidth, "left");
++      }
++      outLines.push(wrapColorTag(axisRow, "gray"));
++    }
++    return outLines.join("\n");
++  }
++};
++function linechart(options) {
++  return new LineChart(options);
++}
++linechart.LineChart = LineChart;
++var linechart_default = linechart;
++
++// lib/widgets/gauge.ts
++var Gauge = class extends ChartWidgetBase {
++  type = "gauge";
++  _percent;
++  _variant;
++  _gaugeLabel;
++  _valueText;
++  _color;
++  _trackColor;
++  _thresholds;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 30, fallbackHeight: 6, ...safe });
++    this._percent = this._clampPercent(safe.percent ?? 0);
++    this._variant = safe.variant ?? "bar";
++    this._gaugeLabel = safe.label;
++    this._valueText = safe.valueText;
++    this._color = safe.color ?? "cyan";
++    this._trackColor = safe.trackColor ?? "gray";
++    this._thresholds = [...safe.thresholds ?? []].sort(
++      (a, b) => a.upTo - b.upTo
++    );
++    this.markChartDirty();
++  }
++  _clampPercent(raw) {
++    if (!Number.isFinite(raw)) return 0;
++    const normalized = raw > 0 && raw <= 1 ? raw * 100 : raw;
++    return Math.max(0, Math.min(100, normalized));
++  }
++  _activeColor() {
++    for (const threshold of this._thresholds) {
++      if (this._percent <= threshold.upTo) return threshold.color;
++    }
++    return this._color;
++  }
++  setPercent(percent, valueText) {
++    this._percent = this._clampPercent(percent);
++    if (valueText !== void 0) this._valueText = valueText;
++    this.markChartDirty();
++    return this;
++  }
++  setData(data) {
++    this._percent = this._clampPercent(data.percent);
++    if (data.label !== void 0) this._gaugeLabel = data.label;
++    if (data.valueText !== void 0) this._valueText = data.valueText;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const color = this._activeColor();
++    const displayVal = this._valueText ?? `${Math.round(this._percent)}%`;
++    if (this._variant === "arc" && height >= 4 && width >= 12) {
++      const hasFooter = Boolean(this._gaugeLabel) && height >= 5;
++      const canvasHeight = hasFooter ? height - 1 : height;
++      const canvas = new BrailleCanvas(width, canvasHeight);
++      const cx = canvas.pixelWidth / 2;
++      const cy = canvas.pixelHeight * 0.72;
++      const maxR = Math.min(cx - 2, cy - 1);
++      const outerR = Math.max(4, maxR);
++      const innerR = Math.max(2, outerR * 0.64);
++      const startAngle = Math.PI * 0.85;
++      const fullSweep = Math.PI * 1.3;
++      const endTrack = startAngle + fullSweep;
++      const endFill = startAngle + fullSweep * (this._percent / 100);
++      canvas.drawRingSlice(
++        cx,
++        cy,
++        outerR,
++        innerR,
++        startAngle,
++        endTrack,
++        this._trackColor
++      );
++      if (this._percent > 0) {
++        canvas.drawRingSlice(
++          cx,
++          cy,
++          outerR,
++          innerR,
++          startAngle,
++          endFill,
++          color
++        );
++      }
++      const textCol = Math.max(
++        0,
++        Math.floor((width - visibleWidth(displayVal)) / 2)
++      );
++      const textRow = Math.min(
++        canvasHeight - 1,
++        Math.max(0, Math.floor(canvasHeight * 0.65))
++      );
++      canvas.drawText(textCol, textRow, displayVal, color);
++      const lines2 = canvas.toLines();
++      if (hasFooter && this._gaugeLabel) {
++        lines2.push(
++          wrapColorTag(padTaggedText(this._gaugeLabel, width, "center"), "gray")
++        );
++      }
++      return lines2.join("\n");
++    }
++    const lines = [];
++    if (this._gaugeLabel && height >= 2) {
++      const rightStat = displayVal;
++      const leftBudget = Math.max(1, width - visibleWidth(rightStat) - 1);
++      lines.push(
++        `${padTaggedText(this._gaugeLabel, leftBudget, "left")} ${wrapColorTag(rightStat, color, true)}`
++      );
++      lines.push(
++        renderHorizontalSmoothBar(this._percent / 100, width, {
++          color,
++          trackColor: this._trackColor
++        })
++      );
++      return lines.join("\n");
++    }
++    const statWidth = visibleWidth(displayVal);
++    const barWidth = Math.max(4, width - statWidth - 1);
++    const bar = renderHorizontalSmoothBar(this._percent / 100, barWidth, {
++      color,
++      trackColor: this._trackColor
++    });
++    return `${bar} ${wrapColorTag(displayVal, color, true)}`;
++  }
++};
++function gauge(options) {
++  return new Gauge(options);
++}
++gauge.Gauge = Gauge;
++var gauge_default = gauge;
++
++// lib/widgets/donut.ts
++var SLICE_PALETTE = [
++  "cyan",
++  "green",
++  "yellow",
++  "magenta",
++  "blue",
++  "red",
++  "white"
++];
++var Donut = class extends ChartWidgetBase {
++  type = "donut";
++  _slices = [];
++  _centerText;
++  _showLegend;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 44, fallbackHeight: 9, ...safe });
++    this._slices = (safe.slices ?? []).map((s) => ({ ...s }));
++    this._centerText = safe.centerText;
++    this._showLegend = safe.showLegend ?? true;
++    this._emptyText = safe.emptyText ?? "No data";
++    this.markChartDirty();
++  }
++  setData(slices, centerText) {
++    this._slices = slices.map((s) => ({ ...s }));
++    if (centerText !== void 0) this._centerText = centerText;
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const active = this._slices.filter(
++      (s) => Number.isFinite(s.value) && s.value > 0
++    );
++    const total = active.reduce((sum, s) => sum + s.value, 0);
++    if (active.length === 0 || total <= 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const canShowRing = height >= 5 && width >= 16;
++    if (!canShowRing) {
++      return active.map((s, idx) => {
++        const color = s.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++        const pct = Math.round(s.value / total * 100);
++        return `${wrapColorTag("\u25CF", color)} ${s.label}: ${formatCompactNumber(s.value)} (${pct}%)`;
++      }).join("\n");
++    }
++    const ringDiameterPx = Math.min(
++      height * 4 - 2,
++      (this._showLegend ? Math.floor(width * 0.44) : width) * 2 - 2
++    );
++    const ringCellWidth = Math.max(8, Math.ceil((ringDiameterPx + 4) / 2));
++    const canvas = new BrailleCanvas(ringCellWidth, height);
++    const cx = canvas.pixelWidth / 2;
++    const cy = canvas.pixelHeight / 2;
++    const outerR = Math.max(4, ringDiameterPx / 2);
++    const innerR = Math.max(2, outerR * 0.56);
++    let cursorAngle = -Math.PI / 2;
++    active.forEach((slice3, idx) => {
++      const color = slice3.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++      const sweep = idx === active.length - 1 ? -Math.PI / 2 + Math.PI * 2 - cursorAngle : slice3.value / total * Math.PI * 2;
++      canvas.drawRingSlice(
++        cx,
++        cy,
++        outerR,
++        innerR,
++        cursorAngle,
++        cursorAngle + sweep,
++        color
++      );
++      cursorAngle += sweep;
++    });
++    const center = this._centerText ?? formatCompactNumber(total);
++    if (visibleWidth(center) <= Math.floor(innerR)) {
++      const textCol = Math.max(
++        0,
++        Math.floor((ringCellWidth - visibleWidth(center)) / 2)
++      );
++      const textRow = Math.floor(height / 2);
++      canvas.drawText(textCol, textRow, center);
++    }
++    const ringLines = canvas.toLines();
++    if (!this._showLegend || width - ringCellWidth < 12) {
++      return ringLines.join("\n");
++    }
++    const legendBudget = width - ringCellWidth - 2;
++    const legendRows = active.slice(0, height).map((slice3, idx) => {
++      const color = slice3.color ?? SLICE_PALETTE[idx % SLICE_PALETTE.length];
++      const pct = `${Math.round(slice3.value / total * 100)}%`;
++      const countStr = formatCompactNumber(slice3.value);
++      const rightText = `${countStr} ${padTaggedText(pct, 4, "right")}`;
++      const labelBudget = Math.max(
++        4,
++        legendBudget - visibleWidth(rightText) - 3
++      );
++      return `${wrapColorTag("\u25CF", color)} ${padTaggedText(slice3.label, labelBudget, "left")} ${wrapColorTag(rightText, "gray")}`;
++    });
++    const startRow = Math.max(0, Math.floor((height - legendRows.length) / 2));
++    return ringLines.map((ringRow, rowIdx) => {
++      const legendIdx = rowIdx - startRow;
++      const legendLine = legendIdx >= 0 && legendIdx < legendRows.length ? `  ${legendRows[legendIdx]}` : "";
++      return `${ringRow}${legendLine}`;
++    }).join("\n");
++  }
++};
++function donut(options) {
++  return new Donut(options);
++}
++donut.Donut = Donut;
++var donut_default = donut;
++
++// lib/widgets/heatmap.ts
++var DEFAULT_HEAT_COLORS = ["gray", "cyan", "blue", "green", "yellow"];
++var Heatmap = class extends ChartWidgetBase {
++  type = "heatmap";
++  _matrix = [];
++  _rowLabels = [];
++  _columnLabels = [];
++  _colors;
++  _glyphs;
++  _cellWidth;
++  _showLegend;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    super({ fallbackWidth: 52, fallbackHeight: 9, ...safe });
++    this._matrix = (safe.matrix ?? []).map((row) => [...row]);
++    this._rowLabels = [...safe.rowLabels ?? []];
++    this._columnLabels = [...safe.columnLabels ?? []];
++    this._colors = safe.colors ?? [...DEFAULT_HEAT_COLORS];
++    this._glyphs = safe.glyphs ?? [...SHADE_BLOCKS];
++    this._cellWidth = Math.max(1, safe.cellWidth ?? 2);
++    this._showLegend = safe.showLegend ?? true;
++    this._emptyText = safe.emptyText ?? "No activity data";
++    this.markChartDirty();
++  }
++  setData(matrix, labels) {
++    this._matrix = matrix.map((row) => [...row]);
++    if (labels?.rowLabels !== void 0)
++      this._rowLabels = [...labels.rowLabels];
++    if (labels?.columnLabels !== void 0) {
++      this._columnLabels = [...labels.columnLabels];
++    }
++    this.markChartDirty();
++    return this;
++  }
++  buildChartContent(width, height) {
++    const rowCount = this._matrix.length;
++    const totalCols = Math.max(0, ...this._matrix.map((r) => r.length));
++    if (rowCount === 0 || totalCols === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const rowLabelWidth = this._rowLabels.length > 0 ? Math.min(
++      10,
++      Math.max(0, ...this._rowLabels.map((l) => visibleWidth(l)))
++    ) + 1 : 0;
++    const availableGridWidth = Math.max(2, width - rowLabelWidth);
++    const visibleCols = Math.max(
++      1,
++      Math.min(totalCols, Math.floor(availableGridWidth / this._cellWidth))
++    );
++    const startCol = Math.max(0, totalCols - visibleCols);
++    let maxVal = 0;
++    let totalSum = 0;
++    for (const row of this._matrix) {
++      for (let c = startCol; c < startCol + visibleCols; c++) {
++        const v = row[c] ?? 0;
++        if (Number.isFinite(v) && v > 0) {
++          totalSum += v;
++          if (v > maxVal) maxVal = v;
++        }
++      }
++    }
++    const levels = Math.max(
++      2,
++      Math.min(this._colors.length, this._glyphs.length)
++    );
++    const lines = [];
++    if (this._columnLabels.length > 0 && height >= rowCount + 2) {
++      let header = " ".repeat(rowLabelWidth);
++      let cursor = 0;
++      for (let c = 0; c < visibleCols; c++) {
++        const colPos = c * this._cellWidth;
++        const lbl = this._columnLabels[startCol + c] ?? "";
++        if (lbl && colPos >= cursor && colPos + visibleWidth(lbl) <= visibleCols * this._cellWidth) {
++          header += " ".repeat(colPos - cursor) + lbl;
++          cursor = colPos + visibleWidth(lbl);
++        }
++      }
++      lines.push(wrapColorTag(header, "gray"));
++    }
++    for (let r = 0; r < rowCount; r++) {
++      const row = this._matrix[r] ?? [];
++      const prefix = rowLabelWidth > 0 ? wrapColorTag(
++        `${padTaggedText(this._rowLabels[r] ?? "", rowLabelWidth - 1, "left")} `,
++        "gray"
++      ) : "";
++      let cells = "";
++      for (let c = startCol; c < startCol + visibleCols; c++) {
++        const val = row[c] ?? 0;
++        let level = 0;
++        if (val > 0 && maxVal > 0) {
++          level = Math.min(
++            levels - 1,
++            Math.max(1, Math.ceil(val / maxVal * (levels - 1)))
++          );
++        }
++        const glyph = (this._glyphs[level] ?? "\u2588").slice(0, 1);
++        const cellText = this._cellWidth > 1 ? `${glyph}${" ".repeat(this._cellWidth - 1)}` : glyph;
++        cells += wrapColorTag(cellText, this._colors[level]);
++      }
++      lines.push(`${prefix}${cells}`);
++    }
++    if (this._showLegend && height >= lines.length + 1) {
++      const ramp = Array.from(
++        { length: levels },
++        (_, idx) => wrapColorTag(this._glyphs[idx] ?? "\u2588", this._colors[idx])
++      ).join(" ");
++      const legend = `${wrapColorTag("Less", "gray")} ${ramp} ${wrapColorTag(`More (peak ${formatCompactNumber(maxVal)} \xB7 total ${formatCompactNumber(totalSum)})`, "gray")}`;
++      lines.push(legend);
++    }
++    return lines.join("\n");
++  }
++};
++function heatmap(options) {
++  return new Heatmap(options);
++}
++heatmap.Heatmap = Heatmap;
++var heatmap_default = heatmap;
++
++// lib/widgets/datagrid.ts
++var DataGrid = class extends ChartWidgetBase {
++  type = "data-grid";
++  _columns = [];
++  _rows = [];
++  _selectedIndex = 0;
++  _scrollTop = 0;
++  _interactive;
++  _headerColor;
++  _columnGap;
++  _emptyText;
++  constructor(options) {
++    const safe = normalizeWidgetOptions(options);
++    const interactive = safe.interactive ?? true;
++    super({
++      keys: safe.keys ?? interactive,
++      vi: safe.vi ?? interactive,
++      mouse: safe.mouse ?? interactive,
++      fallbackWidth: 64,
++      fallbackHeight: 12,
++      ...safe,
++      scrollable: false
++    });
++    this._columns = (safe.columns ?? []).map((c) => ({ ...c }));
++    this._rows = (safe.rows ?? []).map((r) => ({ ...r }));
++    this._selectedIndex = Math.max(0, safe.selectedIndex ?? 0);
++    this._interactive = interactive;
++    this._headerColor = safe.headerColor ?? "cyan";
++    this._columnGap = Math.max(1, safe.columnGap ?? 2);
++    this._emptyText = safe.emptyText ?? "No rows";
++    if (this._interactive) {
++      this._bindGridNavigation();
++    }
++    this.markChartDirty();
++  }
++  get selected() {
++    return this._selectedIndex;
++  }
++  _bindGridNavigation() {
++    this.on(
++      "keypress",
++      (_ch, key) => {
++        if (!key?.name || this._rows.length === 0) return;
++        if (key.name === "up" || key.name === "k") {
++          this.select(this._selectedIndex - 1);
++        } else if (key.name === "down" || key.name === "j") {
++          this.select(this._selectedIndex + 1);
++        } else if (key.name === "pageup") {
++          this.select(this._selectedIndex - 5);
++        } else if (key.name === "pagedown") {
++          this.select(this._selectedIndex + 5);
++        } else if (key.name === "home" || key.name === "g" && !key.shift) {
++          this.select(0);
++        } else if (key.name === "end" || key.name === "g" && key.shift) {
++          this.select(this._rows.length - 1);
++        } else if (key.name === "enter" || key.name === "return") {
++          const current = this._rows[this._selectedIndex];
++          if (current) {
++            this.emit("selectRow", current, this._selectedIndex);
++          }
++        }
++      }
++    );
++    this.on("wheelup", () => {
++      if (this._rows.length > 0) this.select(this._selectedIndex - 1);
++    });
++    this.on("wheeldown", () => {
++      if (this._rows.length > 0) this.select(this._selectedIndex + 1);
++    });
++  }
++  select(index) {
++    if (this._rows.length === 0) {
++      this._selectedIndex = 0;
++      this._scrollTop = 0;
++      return this;
++    }
++    const next = Math.max(0, Math.min(this._rows.length - 1, index));
++    if (next === this._selectedIndex) return this;
++    this._selectedIndex = next;
++    this.markChartDirty();
++    const current = this._rows[this._selectedIndex];
++    if (current) {
++      this.emit("highlightRow", current, this._selectedIndex);
++    }
++    if (this.screen && typeof this.screen.render === "function") {
++      this.screen.render();
++    }
++    return this;
++  }
++  setData(rows, columns) {
++    if (columns) this._columns = columns.map((c) => ({ ...c }));
++    this._rows = rows.map((r) => ({ ...r }));
++    this._selectedIndex = this._rows.length > 0 ? Math.min(this._selectedIndex, this._rows.length - 1) : 0;
++    this.markChartDirty();
++    return this;
++  }
++  _computeColumnWidths(totalWidth) {
++    const colCount = this._columns.length;
++    if (colCount === 0) return [];
++    const totalGaps = Math.max(0, colCount - 1) * this._columnGap;
++    const budget = Math.max(colCount * 2, totalWidth - totalGaps);
++    const naturalWidths = this._columns.map((col) => {
++      if (col.width !== void 0) return Math.max(1, col.width);
++      const cellMax = Math.max(
++        visibleWidth(col.header),
++        ...this._rows.map((row) => visibleWidth(String(row[col.key] ?? "")))
++      );
++      const minW = col.minWidth ?? 3;
++      const maxW = col.maxWidth ?? Math.max(16, Math.floor(budget * 0.45));
++      return Math.max(minW, Math.min(maxW, cellMax));
++    });
++    let currentSum = naturalWidths.reduce((acc, w) => acc + w, 0);
++    if (currentSum < budget) {
++      const flexIndices = this._columns.map((c, idx) => (c.flex ?? (idx === 0 ? 1 : 0)) > 0 ? idx : -1).filter((idx) => idx >= 0);
++      const targets = flexIndices.length > 0 ? flexIndices : [0];
++      const extra = budget - currentSum;
++      targets.forEach((tIdx, i) => {
++        const add = i === targets.length - 1 ? extra - Math.floor(extra / targets.length) * i : Math.floor(extra / targets.length);
++        naturalWidths[tIdx] = (naturalWidths[tIdx] ?? 1) + add;
++      });
++    } else if (currentSum > budget) {
++      while (currentSum > budget) {
++        let widestIdx = -1;
++        let widest = 3;
++        for (let i = 0; i < naturalWidths.length; i++) {
++          const minAllowed = this._columns[i]?.minWidth ?? 3;
++          const w = naturalWidths[i] ?? 0;
++          if (w > minAllowed && w >= widest) {
++            widest = w;
++            widestIdx = i;
++          }
++        }
++        if (widestIdx === -1) break;
++        naturalWidths[widestIdx] = (naturalWidths[widestIdx] ?? 4) - 1;
++        currentSum -= 1;
++      }
++    }
++    return naturalWidths;
++  }
++  buildChartContent(width, height) {
++    if (this._columns.length === 0) {
++      return wrapColorTag(this._emptyText, "gray");
++    }
++    const colWidths = this._computeColumnWidths(width);
++    const gapStr = " ".repeat(this._columnGap);
++    const headerCells = this._columns.map(
++      (col, idx) => wrapColorTag(
++        padTaggedText(col.header, colWidths[idx] ?? 4, col.align ?? "left"),
++        this._headerColor,
++        true
++      )
++    );
++    const separatorLine = wrapColorTag(
++      colWidths.map((w) => "\u2500".repeat(w)).join("\u2500".repeat(this._columnGap)),
++      "gray"
++    );
++    const lines = [headerCells.join(gapStr)];
++    const hasSep = height >= 3;
++    if (hasSep) lines.push(separatorLine);
++    if (this._rows.length === 0) {
++      lines.push(wrapColorTag(this._emptyText, "gray"));
++      return lines.join("\n");
++    }
++    const bodyRowsBudget = Math.max(1, height - lines.length);
++    if (this._selectedIndex < this._scrollTop) {
++      this._scrollTop = this._selectedIndex;
++    } else if (this._selectedIndex >= this._scrollTop + bodyRowsBudget) {
++      this._scrollTop = this._selectedIndex - bodyRowsBudget + 1;
++    }
++    this._scrollTop = Math.max(
++      0,
++      Math.min(this._scrollTop, Math.max(0, this._rows.length - bodyRowsBudget))
++    );
++    const visibleSlice = this._rows.slice(
++      this._scrollTop,
++      this._scrollTop + bodyRowsBudget
++    );
++    visibleSlice.forEach((row, offset) => {
++      const actualIdx = this._scrollTop + offset;
++      const isSelected = this._interactive && actualIdx === this._selectedIndex;
++      const rowText = this._columns.map((col, cIdx) => {
++        const raw = String(row[col.key] ?? "");
++        const cellVal = isSelected ? stripBlessedTags(raw) : raw;
++        return padTaggedText(
++          cellVal,
++          colWidths[cIdx] ?? 4,
++          col.align ?? "left"
++        );
++      }).join(gapStr);
++      if (isSelected) {
++        lines.push(
++          `{inverse}{bold}${padTaggedText(rowText, width, "left")}{/bold}{/inverse}`
++        );
++      } else {
++        lines.push(rowText);
++      }
++    });
++    return lines.join("\n");
++  }
++};
++function datagrid(options) {
++  return new DataGrid(options);
++}
++datagrid.DataGrid = DataGrid;
++var datagrid_default = datagrid;
++
+ // lib/widget.ts
+ var widget = {};
+ widget.classes = [
+@@ -16026,7 +17755,16 @@ widget.classes = [
+   "ANSIImage",
+   "OverlayImage",
+   "Video",
+-  "Layout"
++  "Layout",
++  "BrailleCanvas",
++  "Sparkline",
++  "BarChart",
++  "StackedBar",
++  "LineChart",
++  "Gauge",
++  "Donut",
++  "Heatmap",
++  "DataGrid"
+ ];
+ var widgetMap = {
+   node: node_default,
+@@ -16062,7 +17800,16 @@ var widgetMap = {
+   ansiimage: ansiimage_default,
+   overlayimage: overlayimage_default,
+   video: video_default,
+-  layout: layout_default
++  layout: layout_default,
++  braillecanvas: braillecanvas_default,
++  sparkline: sparkline_default,
++  barchart: barchart_default,
++  stackedbar: stackedbar_default,
++  linechart: linechart_default,
++  gauge: gauge_default,
++  donut: donut_default,
++  heatmap: heatmap_default,
++  datagrid: datagrid_default
+ };
+ widget.classes.forEach(function(name) {
+   var file = name.toLowerCase();
+@@ -16096,6 +17843,32 @@ var scrollabletext = widget_default.scrollabletext;
+ var log2 = widget_default.log;
+ var textbox2 = widget_default.textbox;
+ var textarea2 = widget_default.textarea;
++var bigtext2 = widget_default.bigtext;
++var form2 = widget_default.form;
++var input2 = widget_default.input;
++var button2 = widget_default.button;
++var progressbar = widget_default.progressbar;
++var filemanager = widget_default.filemanager;
++var checkbox2 = widget_default.checkbox;
++var radioset = widget_default.radioset;
++var radiobutton = widget_default.radiobutton;
++var prompt2 = widget_default.prompt;
++var question2 = widget_default.question;
++var message2 = widget_default.message;
++var loading2 = widget_default.loading;
++var listbar2 = widget_default.listbar;
++var table2 = widget_default.table;
++var listtable = widget_default.listtable;
++var layout2 = widget_default.layout;
++var braillecanvas2 = widget_default.braillecanvas;
++var sparkline2 = widget_default.sparkline;
++var barchart2 = widget_default.barchart;
++var stackedbar2 = widget_default.stackedbar;
++var linechart2 = widget_default.linechart;
++var gauge2 = widget_default.gauge;
++var donut2 = widget_default.donut;
++var heatmap2 = widget_default.heatmap;
++var datagrid2 = widget_default.datagrid;
+ function blessed() {
+   return blessed.program.apply(null, arguments);
+ }
+@@ -16105,12 +17878,13 @@ blessed.widget = widget_default;
+ blessed.colors = colors_exports;
+ blessed.unicode = unicode_exports;
+ blessed.helpers = helpers_exports;
++blessed.canvas = canvas_exports;
+ blessed.helpers.sprintf = sprintf;
+ blessed.helpers.tryRead = tryRead;
+ blessed.helpers.merge(blessed, blessed.helpers);
+ blessed.helpers.merge(blessed, blessed.widget);
+ var blessed_default = blessed;
+ 
+-export { box2 as box, blessed_default as default, line2 as line, list2 as list, log2 as log, program_default as program, screen, scrollablebox, scrollabletext, text2 as text, textarea2 as textarea, textbox2 as textbox, tput_default as tput };
++export { BrailleCanvas, HORIZONTAL_BLOCKS, SHADE_BLOCKS, VERTICAL_BLOCKS, allocateProportionalWidths, barchart2 as barchart, bigtext2 as bigtext, box2 as box, braillecanvas2 as braillecanvas, button2 as button, checkbox2 as checkbox, computeNiceTicks, datagrid2 as datagrid, blessed_default as default, donut2 as donut, filemanager, form2 as form, formatCompactNumber, gauge2 as gauge, heatmap2 as heatmap, input2 as input, layout2 as layout, line2 as line, linechart2 as linechart, list2 as list, listbar2 as listbar, listtable, loading2 as loading, log2 as log, message2 as message, padTaggedText, program_default as program, progressbar, prompt2 as prompt, question2 as question, radiobutton, radioset, renderHorizontalSmoothBar, renderMultiRowSparkline, renderSparklineRow, resampleSeries, screen, scrollablebox, scrollabletext, sparkline2 as sparkline, stackedbar2 as stackedbar, stripBlessedTags, table2 as table, text2 as text, textarea2 as textarea, textbox2 as textbox, tput_default as tput, truncateTaggedText, visibleWidth, wrapColorTag };
+ //# sourceMappingURL=blessed.mjs.map
+ //# sourceMappingURL=blessed.mjs.map
+\ No newline at end of file

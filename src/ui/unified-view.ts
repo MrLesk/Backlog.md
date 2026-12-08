@@ -253,7 +253,7 @@ export async function getDuplicateTaskStartupWarning(core: Core): Promise<string
 	return groups.length > 0 ? formatDuplicateTaskIdSummary(groups) : undefined;
 }
 
-type ViewResult = "switch" | "exit" | { switchSubproject: string };
+type ViewResult = "switch" | "statistics" | "exit" | { switchSubproject: string };
 
 export function getEmptyUnifiedViewMessage(initialView: ViewType, parentTaskId?: string): string | null {
 	if (parentTaskId) return `No child tasks found for parent task ${parentTaskId}.`;
@@ -499,6 +499,9 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<strin
 				const onTabPress = async () => {
 					result = "switch";
 				};
+				const onStatisticsPress = async () => {
+					result = "statistics";
+				};
 
 				renderBoardTui(kanbanTasks, statuses, layout, maxColumnWidth, {
 					core: options.core,
@@ -506,6 +509,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<strin
 						selectedTask = task;
 					},
 					onTabPress,
+					onStatisticsPress,
 					projectBadge:
 						resolvedSwitcher && resolvedBadge ? `Projects · [Kanban] · Tasks · ${resolvedBadge}` : resolvedBadge,
 					superprojectSwitcher: resolvedSwitcher,
@@ -596,7 +600,24 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<strin
 			}
 
 			// Handle the result
-			if (result === "switch") {
+			if (result === "statistics") {
+				const { loadSingleProjectStatistics, loadWorkspaceStatistics } = await import("../core/statistics-loader.ts");
+				const { renderStatisticsTui } = await import("./statistics-tui.ts");
+				const snapshot = envSuperRoot
+					? await loadWorkspaceStatistics(envSuperRoot)
+					: await loadSingleProjectStatistics(options.core);
+				const outcome = await renderStatisticsTui(snapshot, {
+					root: envSuperRoot ?? options.core.filesystem.rootDir,
+					canGoBack: true,
+					reloadSnapshot: (days) =>
+						envSuperRoot
+							? loadWorkspaceStatistics(envSuperRoot, { windowDays: days })
+							: loadSingleProjectStatistics(options.core, { windowDays: days }),
+				});
+				if (outcome === "quit") {
+					isRunning = false;
+				}
+			} else if (result === "switch") {
 				// User pressed Tab, switch to the next view
 				switch (currentView) {
 					case "task-list":

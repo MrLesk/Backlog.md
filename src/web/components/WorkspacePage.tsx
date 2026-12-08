@@ -23,6 +23,7 @@ import BrowserFrame from "./BrowserFrame";
 import ArchitecturePage from "./ArchitecturePage";
 import { PageHeader } from "./PageHeader";
 import SideNavigation from "./SideNavigation";
+import Statistics from "./Statistics";
 import SuperprojectTasksView from "./SuperprojectTasksView";
 import WorkspaceOverview from "./WorkspaceOverview";
 import WorkspaceRecords from "./WorkspaceRecords";
@@ -32,7 +33,7 @@ function ScopeBreadcrumbBar({
 	subTabSuffix,
 }: {
 	scopeId?: string;
-	subTabSuffix: "" | "/tasks" | "/architecture";
+	subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics";
 }) {
 	const { t } = useI18n();
 	const { projects, rootName } = useWorkspace()!;
@@ -143,11 +144,14 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
 	const isAllTasks = !workspaceRecords && location.pathname === `${scopeBase}/tasks`;
 	const isArchitecture = !workspaceRecords && location.pathname === `${scopeBase}/architecture`;
-	const subTabSuffix: "" | "/tasks" | "/architecture" = isAllTasks
+	const isStatistics = !workspaceRecords && location.pathname === `${scopeBase}/statistics`;
+	const subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics" = isAllTasks
 		? "/tasks"
 		: isArchitecture
 			? "/architecture"
-			: "";
+			: isStatistics
+				? "/statistics"
+				: "";
 	const scopedDescendants = descendantProjectsOfScope(projects, scopeId);
 	const scopedSubtree = subtreeProjectsOfScope(projects, scopeId);
 	const leafCount = countLeafReposInSubtree(projects, scopeId);
@@ -157,7 +161,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 			<main tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus-ring">
 				<div inert={Boolean(hasValidOwner && route)} className="flex min-h-0 flex-1 flex-col">
 					<ScopeBreadcrumbBar scopeId={scopeId} subTabSuffix={subTabSuffix} />
-					{!workspaceRecords && !isAllTasks && !isArchitecture && (
+					{!workspaceRecords && !isAllTasks && !isArchitecture && !isStatistics && (
 						<PageHeader
 							title={headerName ? t("nav.namedOverview", { name: headerName }) : t("nav.overview")}
 							count={tPlural(leafCount, "overview.projectOne", "overview.projectOther")}
@@ -170,6 +174,14 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 							<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />
 						) : isArchitecture ? (
 							<ArchitecturePage projectId={scopeId} />
+						) : isStatistics ? (
+							<Statistics
+								workspaceMode
+								scopeId={scopeId}
+								statuses={["To Do", "In Progress", "Done"]}
+								headerTitle={headerName ? t("stats.namedTitle", { name: headerName }) : t("nav.statistics")}
+								headerCount={tPlural(leafCount, "overview.projectOne", "overview.projectOther")}
+							/>
 						) : (
 							<WorkspaceOverview
 								projects={scopedDescendants}

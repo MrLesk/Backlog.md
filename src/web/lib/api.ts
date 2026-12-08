@@ -7,7 +7,11 @@ import {
 } from "../../core/record-lifecycle.ts";
 import { evaluateTaskGoverningDecisions } from "../../core/record-links.ts";
 import { SearchIndex } from "../../core/search-service.ts";
-import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
+import {
+	computeBrowserSnapshotStatistics,
+	type StatisticsSnapshot,
+	type TaskStatistics,
+} from "../../core/statistics.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
 import type {
@@ -197,11 +201,12 @@ export interface BrowserSearchOptions {
 	limit?: number;
 }
 
-/** What fetchStatistics returns: getTaskStatistics, with its two maps turned into objects for JSON. */
-export type BrowserStatistics = Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
-	statusCounts: Record<string, number>;
-	priorityCounts: Record<string, number>;
-};
+/** What fetchStatistics returns: the full 2.0 StatisticsSnapshot (with legacy 1.x fields kept coherent). */
+export type BrowserStatistics = Partial<Omit<StatisticsSnapshot, keyof TaskStatistics>> &
+	Omit<TaskStatistics, "statusCounts" | "priorityCounts"> & {
+		statusCounts: Record<string, number>;
+		priorityCounts: Record<string, number>;
+	};
 
 function searchValues(values: string | string[] = []): string[] {
 	return Array.isArray(values) ? values : [values];
@@ -975,20 +980,44 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchStatistics(): Promise<BrowserStatistics> {
+	async fetchStatistics(windowDays?: number): Promise<BrowserStatistics> {
 		if (this.snapshot) {
-			const { config, tasks = [], archivedDependencyStatuses = [] } = this.snapshot;
-			const statistics = getTaskStatistics(tasks, [], publishedStatuses(config), config.priorities, [
-				...tasks,
-				...archivedDependencyStatuses,
-			]);
-			return {
-				...statistics,
-				statusCounts: Object.fromEntries(statistics.statusCounts),
-				priorityCounts: Object.fromEntries(statistics.priorityCounts),
-			};
+			const {
+				config,
+				tasks = [],
+				archivedDependencyStatuses = [],
+				milestones = [],
+				docs = [],
+				decisions = [],
+			} = this.snapshot;
+			return computeBrowserSnapshotStatistics({
+				config: { ...config, statuses: publishedStatuses(config) },
+				tasks,
+				archivedDependencyStatuses,
+				milestones,
+				docs,
+				decisions,
+				windowDays,
+			});
 		}
-		return this.fetchJson<BrowserStatistics>(`${API_BASE}/statistics`);
+		const query = windowDays && windowDays > 0 ? `?days=${encodeURIComponent(String(windowDays))}` : "";
+		return this.fetchJson<BrowserStatistics>(`${API_BASE}/statistics${query}`);
+	}
+
+	async fetchWorkspaceStatistics(options?: { scopeId?: string; windowDays?: number }): Promise<StatisticsSnapshot> {
+		const params = new URLSearchParams();
+		if (options?.windowDays && options.windowDays > 0) params.set("days", String(options.windowDays));
+		if (options?.scopeId) {
+			const base = projectPageBase(options.scopeId);
+			const suffix = params.size ? `?${params}` : "";
+			const response = await fetch(`${base}/api/statistics${suffix}`);
+			if (!response.ok) throw await toApiError(response, "Failed to fetch workspace statistics");
+			return response.json();
+		}
+		const suffix = params.size ? `?${params}` : "";
+		const response = await fetch(`/workspace/api/statistics${suffix}`);
+		if (!response.ok) throw await toApiError(response, "Failed to fetch workspace statistics");
+		return response.json();
 	}
 
 	async checkStatus(): Promise<InitializationStatus> {

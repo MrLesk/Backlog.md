@@ -288,6 +288,7 @@ export async function renderBoardTui(
 		viewSwitcher?: import("./view-switcher.ts").ViewSwitcher;
 		onTaskSelect?: (task: Task) => void;
 		onTabPress?: () => Promise<void>;
+		onStatisticsPress?: () => Promise<void>;
 		projectBadge?: string;
 		superprojectSwitcher?: {
 			currentId: string;
@@ -1055,6 +1056,7 @@ export async function renderBoardTui(
 			} else {
 				const base = getBoardFooterContent({
 					hasRepoSwitcher: Boolean(options?.superprojectSwitcher),
+					hasStats: Boolean(options?.onStatisticsPress),
 				});
 				const label = sharedFilters.needsFeedback ? "Needs feedback" : "Filtered";
 				setFooterContent(hasActiveSharedFilters() ? ` {yellow-fg}${label}{/} |${base}` : base);
@@ -1979,6 +1981,14 @@ export async function renderBoardTui(
 					filterPopupOpen = false;
 					screen.render();
 				}
+			});
+		}
+
+		if (options?.onStatisticsPress) {
+			const openStats = options.onStatisticsPress;
+			screen.key(["s", "S"], async () => {
+				if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
+				await closeBoard(openStats);
 			});
 		}
 

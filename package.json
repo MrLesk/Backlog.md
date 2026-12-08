@@ -99,7 +99,8 @@
     "node-pty"
   ],
   "patchedDependencies": {
-    "gray-matter@4.0.3": "patches/gray-matter@4.0.3.patch"
+    "gray-matter@4.0.3": "patches/gray-matter@4.0.3.patch",
+    "neo-neo-bblessed@1.0.11": "patches/neo-neo-bblessed@1.0.11.patch"
   },
   "overrides": {
     "js-yaml": "4.3.2"

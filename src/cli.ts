@@ -6695,6 +6695,59 @@ program
 		}
 	});
 
+addHelpSchema(
+	program
+		.command("statistics")
+		.alias("stats")
+		.description("query project or workspace statistics as interactive TUI, --plain text, or --json")
+		.option("--plain", "print plain text statistics output")
+		.option("--json", "print versioned machine-readable JSON output")
+		.option("--days <days>", "velocity window in days (default: 30, or 'all')"),
+	{
+		examples: [
+			"backlog statistics",
+			"backlog statistics --plain",
+			"backlog statistics --json",
+			"backlog statistics --days 90 --plain",
+			"backlog --project commerce statistics --json",
+		],
+	},
+).action(async (options: ReadOutputOptions & { days?: string }) => {
+	try {
+		const outputMode = getReadOutputMode(options);
+		if (!outputMode) return;
+		const { parseStatisticsWindowDays, runStatisticsCommand } = await import("./commands/statistics.ts");
+		const windowDays = parseStatisticsWindowDays(options.days);
+		if (windowDays === null) {
+			console.error(`Invalid --days value "${options.days}". Provide a positive integer (1-3650) or "all".`);
+			process.exitCode = 1;
+			return;
+		}
+
+		const context = await findBacklogContext(await requireRuntimeCwd());
+		if (!context) {
+			console.error("No Backlog.md project found. Run `backlog init` to initialize.");
+			process.exit(1);
+		}
+		if (context.kind === "project") {
+			const config = await new Core(context.root).filesystem.loadConfig();
+			if (!config) {
+				console.error("No backlog project found. Initialize one first with: backlog init");
+				process.exit(1);
+			}
+		}
+
+		await runStatisticsCommand({
+			kind: context.kind,
+			root: context.root,
+			outputMode,
+			windowDays,
+		});
+	} catch (err) {
+		reportCommandFailure("Failed to compute statistics", err);
+	}
+});
+
 registerWorkspaceCommands(program);
 
 // Completion command group

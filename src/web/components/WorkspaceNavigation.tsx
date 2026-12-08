@@ -106,6 +106,7 @@ function ScopedSuperprojectLinks({
 	const inScopeOverview = !workspaceRecords && (pathname === base || pathname === `${base}/`);
 	const inScopeTasks = !workspaceRecords && pathname === `${base}/tasks`;
 	const inScopeArch = !workspaceRecords && pathname === `${base}/architecture`;
+	const inScopeStats = !workspaceRecords && pathname === `${base}/statistics`;
 	const subRow =
 		"flex min-h-7 items-center gap-2 rounded-control px-2 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink focus-ring";
 	const activeSubRow = " bg-surface font-medium text-ink ring-1 ring-inset ring-line";
@@ -145,6 +146,15 @@ function ScopedSuperprojectLinks({
 					</a>
 				</li>
 			)}
+			<li>
+				<a
+					href={`${base}/statistics`}
+					aria-current={inScopeStats ? "page" : undefined}
+					className={subRow + (inScopeStats ? activeSubRow : "")}
+				>
+					<span>{t("nav.statistics")}</span>
+				</a>
+			</li>
 			{sharedRecordPages.map(({ labelKey, path }) => {
 				const active = workspaceRecords && pathname.startsWith(path);
 				return (
@@ -180,6 +190,8 @@ export default function WorkspaceNavigation({ collapsed, tasksPath, children }: 
 	const inAllTasks = !workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/tasks";
 	const inArchitecture =
 		!workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/architecture";
+	const inStatistics =
+		!workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/statistics";
 
 	const row = `flex items-center gap-[9px] rounded-control px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink focus-ring lg:text-[13px] ${collapsed ? "min-h-11 justify-center" : "min-h-11 lg:min-h-[30px]"}`;
 	const activeRow = " bg-surface font-medium text-ink ring-1 ring-inset ring-line";
@@ -354,6 +366,23 @@ export default function WorkspaceNavigation({ collapsed, tasksPath, children }: 
 					<span className={collapsed ? "sr-only" : ""}>{t("nav.architecture")}</span>
 				</a>
 			)}
+
+			<a
+				href="/statistics"
+				aria-current={inStatistics ? "page" : undefined}
+				title={t("nav.statistics")}
+				className={row + (inStatistics ? activeRow : "")}
+			>
+				<svg
+					aria-hidden="true"
+					viewBox="0 0 24 24"
+					className="size-4 shrink-0 fill-none stroke-current"
+					strokeWidth="2"
+				>
+					<path strokeLinecap="round" strokeLinejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+				</svg>
+				<span className={collapsed ? "sr-only" : ""}>{t("nav.statistics")}</span>
+			</a>
 
 			{sharedRecordPages.map(({ labelKey, path, icon }) => {
 				const selected = !workspace.scopeId && workspaceRecords && pathname.startsWith(path);

@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
+import type { StatisticsSnapshot } from "../core/statistics.ts";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import type {
 	Decision,
@@ -416,6 +417,24 @@ export function searchJson(
 		publicResults.push({ type: "decision", data: toDecisionSummaryJson(result.decision) });
 	}
 	return { schemaVersion: 1, kind: "search" as const, results: publicResults, ...cutListJson(page) };
+}
+
+export function statisticsJson(snapshot: StatisticsSnapshot) {
+	return {
+		schemaVersion: 1,
+		kind: "statistics" as const,
+		scope: snapshot.scope,
+		summary: snapshot.summary,
+		waiting: snapshot.waiting,
+		trends: snapshot.trends,
+		timings: snapshot.timings,
+		bottlenecks: snapshot.bottlenecks,
+		distributions: snapshot.distributions,
+		delivery: snapshot.delivery,
+		rigor: snapshot.rigor,
+		records: snapshot.records,
+		...(snapshot.portfolio ? { portfolio: snapshot.portfolio } : {}),
+	};
 }
 
 export function formatJson(value: unknown): string {

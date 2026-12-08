@@ -19,7 +19,13 @@ interface WorkspaceRouteSelection {
 function resolveSuperprojectSubPath(path: string, projectId: string): WorkspaceRouteSelection | null {
 	const base = projectPageBase(projectId);
 	const subPath = path === base ? "/" : path.startsWith(`${base}/`) ? path.slice(base.length) : "/";
-	if (subPath === "/" || subPath === "/tasks" || subPath.startsWith("/tasks/") || subPath === "/architecture") {
+	if (
+		subPath === "/" ||
+		subPath === "/tasks" ||
+		subPath.startsWith("/tasks/") ||
+		subPath === "/architecture" ||
+		subPath === "/statistics"
+	) {
 		return { overview: true, workspaceRecords: false, scopeId: projectId };
 	}
 	if (
@@ -61,7 +67,8 @@ async function openPage() {
 	const path = window.location.pathname;
 	const selectedId = projectIdFromPath(path);
 	const workspaceRecords = path.startsWith("/workspace/");
-	const workspaceTopLevel = path === "/" || path === "/tasks" || path === "/architecture";
+	const workspaceTopLevel =
+		path === "/" || path === "/tasks" || path === "/architecture" || path === "/statistics";
 	if (!browserSnapshot && (workspaceTopLevel || selectedId || workspaceRecords)) {
 		const workspace = await fetchBrowserWorkspace();
 		if (workspace.mode === "workspace") {

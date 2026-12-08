@@ -14,6 +14,7 @@ export type WorkspaceProjectsTabResult =
 	| { type: "tab-kanban" }
 	| { type: "tasks" }
 	| { type: "search" }
+	| { type: "statistics" }
 	| { type: "reload"; notice?: string }
 	| { type: "open-repo"; projectId: string; view: "kanban" | "task-detail"; task?: Task };
 
@@ -128,7 +129,7 @@ export async function renderWorkspaceProjectsTab(
 			width: "100%",
 			height: 2,
 			tags: true,
-			content: ` {cyan-fg}[Tab]{/} Kanban | {cyan-fg}[Enter]{/} Open | {cyan-fg}[A]{/} Add | {cyan-fg}[X]{/} Remove | {cyan-fg}[T]{/} All Tasks | {cyan-fg}[/]{/} Search${backHint} | {cyan-fg}[q]{/} Quit`,
+			content: ` {cyan-fg}[Tab]{/} Kanban | {cyan-fg}[Enter]{/} Open | {cyan-fg}[S]{/} Stats | {cyan-fg}[A]{/} Add | {cyan-fg}[X]{/} Remove | {cyan-fg}[T]{/} All Tasks | {cyan-fg}[/]{/} Search${backHint} | {cyan-fg}[q]{/} Quit`,
 		});
 
 		const navList = list({
@@ -209,6 +210,9 @@ export async function renderWorkspaceProjectsTab(
 		}
 		screen.key(["t", "T"], () => {
 			if (!modalOpen) finish({ type: "tasks" });
+		});
+		screen.key(["s", "S"], () => {
+			if (!modalOpen) finish({ type: "statistics" });
 		});
 		screen.key(["/"], () => {
 			if (!modalOpen) finish({ type: "search" });

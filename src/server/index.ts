@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
+import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { collectSuperprojectDecisions, collectSuperprojectDocuments } from "../core/superproject-queries.ts";
 import {
 	demoteWorkspaceDecision,
@@ -298,6 +299,24 @@ export class BacklogServer {
 		if (workspaceTarget) {
 			routes["/tasks"] = spaIndexHtml;
 			routes["/architecture"] = spaIndexHtml;
+			routes["/statistics"] = spaIndexHtml;
+			addHandlers("/workspace/api/statistics", {
+				GET: async (req) => {
+					try {
+						const rawDays = new URL(req.url).searchParams.get("days");
+						const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
+						const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+						const scopeSelector = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
+						return Response.json(await loadWorkspaceStatistics(workspaceTarget, { scopeSelector, windowDays }));
+					} catch (error) {
+						console.error("Error getting workspace statistics:", error);
+						return Response.json(
+							{ error: error instanceof Error ? error.message : "Failed to get workspace statistics" },
+							{ status: 500 },
+						);
+					}
+				},
+			});
 			const getCore = () => openWorkspaceRecords(workspaceTarget);
 			addHandlers("/workspace/api/record-events", {
 				GET: (req) => {
@@ -427,6 +446,31 @@ export class BacklogServer {
 			}
 			for (const path of projectPagePaths) routes[base + path] = spaIndexHtml;
 			for (const [path, methods] of Object.entries(project.routes())) addHandlers(base + path, methods, project);
+			if (workspaceTarget && base && project.id && entryById.get(project.id)?.isSuperproject) {
+				const scopeId = project.id;
+				addHandlers(
+					`${base}/api/statistics`,
+					{
+						GET: async (req) => {
+							try {
+								const rawDays = new URL(req.url).searchParams.get("days");
+								const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
+								const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+								return Response.json(
+									await loadWorkspaceStatistics(workspaceTarget, { scopeSelector: scopeId, windowDays }),
+								);
+							} catch (error) {
+								console.error("Error getting scoped workspace statistics:", error);
+								return Response.json(
+									{ error: error instanceof Error ? error.message : "Failed to get statistics" },
+									{ status: 500 },
+								);
+							}
+						},
+					},
+					project,
+				);
+			}
 		}
 		return routes;
 	}

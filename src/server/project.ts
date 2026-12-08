@@ -6,7 +6,7 @@ import type { ContentStore } from "../core/content-store.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import type { SearchService } from "../core/search-service.ts";
-import { getTaskStatistics } from "../core/statistics.ts";
+import { computeProjectStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
@@ -377,7 +377,7 @@ export class BrowserProject {
 				POST: async (req: Request) => await this.handleCleanupExecute(req),
 			},
 			"/api/statistics": {
-				GET: async () => await this.handleGetStatistics(),
+				GET: async (req: Request) => await this.handleGetStatistics(req),
 			},
 			"/api/status": {
 				GET: async () => await this.handleGetStatus(),
@@ -1528,8 +1528,12 @@ export class BrowserProject {
 		}
 	}
 
-	private async handleGetStatistics(): Promise<Response> {
+	private async handleGetStatistics(req?: Request): Promise<Response> {
 		try {
+			const rawDays = req ? new URL(req.url).searchParams.get("days") : null;
+			const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
+			const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+
 			const servicesWereReady = this.servicesInitialized;
 			const store = await this.getContentStoreInstance();
 			const currentConfig = await this.core.filesystem.loadConfig();
@@ -1537,22 +1541,39 @@ export class BrowserProject {
 			if (servicesWereReady) await this.core.refreshTasksForTaskRead();
 			const corpus = store.getTaskCorpusSnapshot();
 			const corpusConfig = corpus.config ?? currentConfig;
-			const drafts = await this.core.filesystem.listDrafts();
+			const [drafts, milestones, archivedMilestones, activeDocs, archivedDocs, activeDecisions, archivedDecisions] =
+				await Promise.all([
+					this.core.filesystem.listDrafts(),
+					this.core.filesystem.listMilestones(),
+					this.core.filesystem.listArchivedMilestones(),
+					this.core.filesystem.listDocuments(),
+					this.core.filesystem.listArchivedDocuments(),
+					this.core.filesystem.listDecisions(),
+					this.core.filesystem.listArchivedDecisions(),
+				]);
 			const statuses = (corpusConfig?.statuses || DEFAULT_STATUSES) as string[];
 			const tasks = corpus.identityIndex?.getTasks(true) ?? corpus.activeTasks;
 			const priorities = currentConfig?.priorities ?? corpusConfig?.priorities ?? [];
 
-			// Calculate statistics using the exact same function as CLI
-			const statistics = getTaskStatistics(tasks, drafts, statuses, priorities);
+			const statistics = computeProjectStatistics({
+				projectId: this.id,
+				projectName: corpusConfig?.projectName ?? currentConfig?.projectName ?? "Project",
+				projectPath: this.core.filesystem.rootDir,
+				tasks,
+				drafts,
+				statuses,
+				priorities,
+				types: currentConfig?.types ?? corpusConfig?.types,
+				decisionStatuses: currentConfig?.decisionStatuses ?? corpusConfig?.decisionStatuses,
+				ambiguousIds: corpus.identityIndex?.getContestedIds(),
+				milestones,
+				archivedMilestones,
+				documents: [...activeDocs, ...archivedDocs],
+				decisions: [...activeDecisions, ...archivedDecisions],
+				windowDays,
+			});
 
-			// Convert Maps to objects for JSON serialization
-			const response = {
-				...statistics,
-				statusCounts: Object.fromEntries(statistics.statusCounts),
-				priorityCounts: Object.fromEntries(statistics.priorityCounts),
-			};
-
-			return Response.json(response);
+			return Response.json(statistics);
 		} catch (error) {
 			console.error("Error getting statistics:", error);
 			return Response.json({ error: "Failed to get statistics" }, { status: 500 });

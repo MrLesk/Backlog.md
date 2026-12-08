@@ -57,6 +57,17 @@ async function applyProjectsTabResult(state: SessionState, tabResult: WorkspaceP
 			await runSuperprojectSearchTui(state.currentScopeRoot, "", {});
 			return false;
 		}
+		case "statistics": {
+			const { loadWorkspaceStatistics } = await import("../core/statistics-loader.ts");
+			const { renderStatisticsTui } = await import("./statistics-tui.ts");
+			const snapshot = await loadWorkspaceStatistics(state.currentScopeRoot);
+			const outcome = await renderStatisticsTui(snapshot, {
+				root: state.currentScopeRoot,
+				canGoBack: true,
+				reloadSnapshot: (days) => loadWorkspaceStatistics(state.currentScopeRoot, { windowDays: days }),
+			});
+			return outcome === "back";
+		}
 		case "reload":
 			state.pendingNotice = tabResult.notice;
 			return true;

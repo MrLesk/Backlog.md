@@ -44,6 +44,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 		lines.push(sectionTitle("Workspace:", color));
 		lines.push(commandLine("backlog board", "Open the 3-tab Projects / Kanban / Tasks TUI"));
 		lines.push(commandLine("backlog overview", "Open Workspace Projects Home & Waiting for You"));
+		lines.push(commandLine("backlog statistics --plain", "Summarize workspace metrics and portfolio health"));
 		lines.push(commandLine("backlog workspace list", "List workspace projects and task counts"));
 		lines.push(commandLine("backlog workspace add <path>", "Add a Backlog project to this workspace"));
 		lines.push(commandLine("backlog task list", "Browse or stream tasks across all projects"));
@@ -59,6 +60,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 	} else {
 		lines.push(sectionTitle("Common workflow:", color));
 		lines.push(commandLine('backlog search "query" --plain', "Search tasks, docs, and decisions"));
+		lines.push(commandLine("backlog statistics --plain", "Inspect project flow, velocity, and bottlenecks"));
 		lines.push(commandLine("backlog task list --plain", "List tasks"));
 		lines.push(commandLine(renderConfiguredTaskIds("backlog task view {{TASK_ID:123}} --plain"), "Read task context"));
 		lines.push(commandLine('backlog task create "Title" -d "Description"', "Create a task"));
