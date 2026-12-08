@@ -262,4 +262,48 @@ describe("duplicate repair server boundary", () => {
 		expect(searchResults.some((result) => result.type === "task" && result.task.title === "Alpha")).toBe(true);
 		expect(((await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan).groups).toEqual([]);
 	});
+
+	it("previews and atomically repairs duplicate doc-N and decision-N IDs via /api/tasks/duplicates", async () => {
+		const docsDir = setupCore.filesystem.docsDir;
+		const decisionsDir = setupCore.filesystem.decisionsDir;
+		await mkdir(docsDir, { recursive: true });
+		await mkdir(decisionsDir, { recursive: true });
+		await Bun.write(
+			join(docsDir, "doc-1 - Spec.md"),
+			"---\nid: doc-1\ntitle: Spec\ncreated_date: '2026-01-01'\n---\nPrimary spec.\n",
+		);
+		await Bun.write(
+			join(docsDir, "doc-01 - Duplicate-spec.md"),
+			"---\nid: doc-01\ntitle: Duplicate spec\ncreated_date: '2026-01-02'\n---\nDuplicate spec.\n",
+		);
+		await Bun.write(
+			join(decisionsDir, "decision-1 - Format.md"),
+			"---\nid: decision-1\ntitle: Format\ndate: '2026-01-01'\nstatus: accepted\n---\n## Decision\nMarkdown.\n",
+		);
+		await Bun.write(
+			join(decisionsDir, "decision-01 - Duplicate-format.md"),
+			"---\nid: decision-01\ntitle: Duplicate format\ndate: '2026-01-02'\nstatus: proposed\n---\n## Decision\nYAML.\n",
+		);
+
+		const preview = (await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan;
+		expect(preview.groups).toHaveLength(1);
+		expect(preview.contentGroups).toHaveLength(2);
+		expect(preview.repairable).toBe(true);
+		expect(preview.changes.map((c) => c.newId)).toEqual(["TASK-2", "TASK-3", "doc-2", "decision-2"]);
+
+		const repairResponse = await request("/api/tasks/duplicates", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ fingerprint: preview.fingerprint }),
+		});
+		expect(repairResponse.status).toBe(200);
+		const repaired = (await repairResponse.json()) as DuplicateRepairResult;
+		expect(repaired.repairedFiles).toBe(4);
+		expect(repaired.remainingGroups).toEqual([]);
+		expect(repaired.remainingContentGroups).toEqual([]);
+
+		const after = (await (await request("/api/tasks/duplicates")).json()) as DuplicateRepairPlan;
+		expect(after.groups).toEqual([]);
+		expect(after.contentGroups).toEqual([]);
+	});
 });

@@ -782,4 +782,24 @@ export const it = {
 	"taskDetails.decisionRejectedWarning": "La decisione di riferimento {id} è stata rifiutata.",
 	"taskDetails.decisionArchivedWarning": "La decisione di riferimento {id} è archiviata.",
 	"taskDetails.decisionMissingWarning": "Impossibile trovare la decisione di riferimento {id}.",
+
+	"milestones.archivedMilestones": "Milestone archiviate",
+	"milestones.confirmRestore": 'Ripristinare la milestone "{name}" tra le milestone attive?',
+	"milestones.restoredSuccess": 'Milestone "{name}" ripristinata',
+	"milestones.deletedSuccess": 'Milestone archiviata "{name}" eliminata',
+
+	"drafts.noArchivedDrafts": "Nessuna bozza archiviata",
+	"recordArchive.commitFailedRestoreTask":
+		"L'elemento è stato ripristinato, ma il commit della modifica non è riuscito. Controlla il repository prima di riprovare.",
+	"recordArchive.commitFailedDeleteTask":
+		"L'elemento è stato eliminato, ma il commit della modifica non è riuscito. Controlla il repository prima di riprovare.",
+
+	"duplicates.bannerRecordHeading": "ID elemento duplicati:",
+	"duplicates.bannerRecordSummaryOne": "{groups} gruppo in {files} file. Alcuni elementi potrebbero essere nascosti.",
+	"duplicates.bannerRecordSummaryOther": "{groups} gruppi in {files} file. Alcuni elementi potrebbero essere nascosti.",
+	"duplicates.modalRecordTitle": "Ripara ID elemento duplicati",
+	"duplicates.confirmRenameRecordOne":
+		"Rinominare {count} file ora? Il contenuto viene preservato; cambiano solo il nome del file e l'ID del frontmatter.",
+	"duplicates.confirmRenameRecordOther":
+		"Rinominare {count} file ora? Il contenuto viene preservato; cambiano solo i nomi dei file e gli ID del frontmatter.",
 } as const satisfies TranslationDictionary;

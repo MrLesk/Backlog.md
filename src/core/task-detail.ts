@@ -1,6 +1,4 @@
 import type { LinkedDecisionSummary, Task, TaskDecisionNotice } from "../types/index.ts";
-import { decisionIdsEqual } from "../utils/decision-id.ts";
-import { decisionMatchesAnswer } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
@@ -8,6 +6,12 @@ import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
 import { evaluateTaskGoverningDecisions } from "./record-links.ts";
+import {
+	type ResolvedTaskQuestion,
+	resolveTaskCapabilities,
+	resolveTaskQuestions,
+	type TaskCapabilities,
+} from "./task-lifecycle.ts";
 
 /**
  * The records a read is allowed to resolve relationships against, loaded once and shared by every
@@ -110,7 +114,9 @@ export type TaskListItem = Task & { isReady: boolean };
 export type TaskDetail = Task & {
 	dependencyGraph: DependencyGraph;
 	readiness: TaskReadiness;
+	capabilities: TaskCapabilities;
 	questionDecisionLinks?: Record<number, string>;
+	resolvedQuestions?: ResolvedTaskQuestion[];
 	resolvedDecisions?: LinkedDecisionSummary[];
 	decisionNotices?: TaskDecisionNotice[];
 };
@@ -121,11 +127,14 @@ export type TaskDetail = Task & {
  * Readiness and the dependency graph are answered from the same corpus in the same call, so the
  * two can never describe different records of the same project.
  */
-export function toTaskDetail(task: Task, corpus: TaskCorpus): TaskDetail {
+export function toTaskDetail(task: Task, corpus: TaskCorpus, options: { readOnly?: boolean } = {}): TaskDetail {
+	const capabilities = resolveTaskCapabilities(task, options);
 	return {
 		...task,
 		dependencyGraph: buildDependencyGraph(task, corpus),
 		readiness: getTaskReadiness(task, createReadinessGraph(corpus)),
+		capabilities,
+		...(task.questions?.length ? { resolvedQuestions: resolveTaskQuestions(task, [], [], capabilities) } : {}),
 	};
 }
 
@@ -152,25 +161,24 @@ export async function loadTaskDetail(
 	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
 ): Promise<TaskDetail> {
 	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
-	const linkedQuestions = task.questions?.filter((q) => q.decisionId) ?? [];
+	const hasLinkedQuestions = task.questions?.some((q) => q.decisionId) ?? false;
 	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
-	if (!linkedQuestions.length && !hasGoverningDecisions) return detail;
+	if (!hasLinkedQuestions && !hasGoverningDecisions) return detail;
 
 	const [active, archived] = await Promise.all([
 		core.filesystem.listDecisions(),
 		core.filesystem.listArchivedDecisions(),
 	]);
-	if (linkedQuestions.length > 0) {
-		const decisions = [...active, ...archived];
-		detail.questionDecisionLinks = {};
-		for (const question of linkedQuestions) {
-			const id = question.decisionId;
-			if (!id) continue;
-			const matches = decisions.filter((d) => decisionIdsEqual(d.id, id));
-			if (matches.length === 1 && decisionMatchesAnswer(matches[0], task.id, question)) {
-				detail.questionDecisionLinks[question.index] = id;
+	if (task.questions?.length) {
+		const resolvedQuestions = resolveTaskQuestions(task, active, archived, detail.capabilities);
+		detail.resolvedQuestions = resolvedQuestions;
+		const links: Record<number, string> = {};
+		for (const resolved of resolvedQuestions) {
+			if (resolved.status === "promoted" && resolved.linkedDecision) {
+				links[resolved.index] = resolved.linkedDecision.id;
 			}
 		}
+		detail.questionDecisionLinks = links;
 	}
 	if (hasGoverningDecisions) {
 		const evaluated = evaluateTaskGoverningDecisions(task, active, archived);

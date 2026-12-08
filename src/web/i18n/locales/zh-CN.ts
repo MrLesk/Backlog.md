@@ -762,4 +762,22 @@ export const zhCN = {
 	"taskDetails.decisionRejectedWarning": "关联决策 {id} 已被拒绝。",
 	"taskDetails.decisionArchivedWarning": "关联决策 {id} 已归档。",
 	"taskDetails.decisionMissingWarning": "未找到关联决策 {id}。",
+
+	"milestones.archivedMilestones": "已归档里程碑",
+	"milestones.confirmRestore": "要将里程碑“{name}”恢复为活跃里程碑吗？",
+	"milestones.restoredSuccess": "已恢复里程碑“{name}”",
+	"milestones.deletedSuccess": "已删除归档里程碑“{name}”",
+
+	"drafts.noArchivedDrafts": "无已归档草稿",
+	"recordArchive.commitFailedRestoreTask": "记录已恢复，但提交更改失败。请在重试前检查仓库状态。",
+	"recordArchive.commitFailedDeleteTask": "记录已删除，但提交更改失败。请在重试前检查仓库状态。",
+
+	"duplicates.bannerRecordHeading": "重复记录 ID：",
+	"duplicates.bannerRecordSummaryOne": "{files} 个文件中存在 {groups} 组重复。部分记录可能被隐藏。",
+	"duplicates.bannerRecordSummaryOther": "{files} 个文件中存在 {groups} 组重复。部分记录可能被隐藏。",
+	"duplicates.modalRecordTitle": "修复重复记录 ID",
+	"duplicates.confirmRenameRecordOne":
+		"立即重命名 {count} 个记录文件吗？记录内容将被保留，仅更改文件名和前置元数据 ID。",
+	"duplicates.confirmRenameRecordOther":
+		"立即重命名 {count} 个记录文件吗？记录内容将被保留，仅更改文件名和前置元数据 ID。",
 } as const satisfies TranslationDictionary;

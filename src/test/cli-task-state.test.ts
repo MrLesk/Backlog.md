@@ -261,6 +261,33 @@ describe("CLI Integration", () => {
 			const { readdir } = await import("node:fs/promises");
 			const archiveFiles = await readdir(join(TEST_DIR, "backlog", "archive", "drafts"));
 			expect(archiveFiles.some((f) => f.startsWith(draft.id.toLowerCase()))).toBe(true);
+
+			// List archived drafts via CLI and view read-only archived draft
+			const listArchived = await $`bun ${CLI_PATH} draft list --archived --plain`.cwd(TEST_DIR).quiet();
+			expect(listArchived.exitCode).toBe(0);
+			expect(listArchived.stdout.toString()).toContain("Archived drafts:");
+			expect(listArchived.stdout.toString()).toContain("DRAFT-1");
+
+			// Creating a new draft while DRAFT-1 is archived reserves DRAFT-1 and allocates DRAFT-2
+			const { task: secondDraft } = await core.createTaskFromInput({ title: "Second draft", status: "Draft" }, false);
+			expect(secondDraft.id).toBe("DRAFT-2");
+
+			// Refuses deleting an active draft before archiving
+			const deleteActive = await $`bun ${CLI_PATH} draft delete DRAFT-2`.cwd(TEST_DIR).quiet().nothrow();
+			expect(deleteActive.exitCode).toBe(1);
+			expect(deleteActive.stderr.toString()).toContain("archive it before deleting");
+
+			// Restore archived DRAFT-1, then archive and permanently delete it
+			const restore = await $`bun ${CLI_PATH} draft restore DRAFT-1`.cwd(TEST_DIR).quiet();
+			expect(restore.exitCode).toBe(0);
+			expect(restore.stdout.toString()).toContain("Restored draft DRAFT-1");
+			expect((await core.filesystem.loadDraft("DRAFT-1"))?.title).toBe(draft.title);
+
+			await $`bun ${CLI_PATH} draft archive DRAFT-1`.cwd(TEST_DIR).quiet();
+			const del = await $`bun ${CLI_PATH} draft delete DRAFT-1`.cwd(TEST_DIR).quiet();
+			expect(del.exitCode).toBe(0);
+			expect(del.stdout.toString()).toContain("Deleted draft DRAFT-1");
+			expect(await core.filesystem.listArchivedDrafts()).toHaveLength(0);
 		});
 
 		it("should handle demoting non-existent task", async () => {

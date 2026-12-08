@@ -783,4 +783,26 @@ export const ja = {
 	"taskDetails.decisionRejectedWarning": "関連する決定事項 {id} は却下されました。",
 	"taskDetails.decisionArchivedWarning": "関連する決定事項 {id} はアーカイブされています。",
 	"taskDetails.decisionMissingWarning": "関連する決定事項 {id} が見つかりませんでした。",
+
+	"milestones.archivedMilestones": "アーカイブされたマイルストーン",
+	"milestones.confirmRestore": "マイルストーン「{name}」をアクティブなマイルストーンに復元しますか？",
+	"milestones.restoredSuccess": "マイルストーン「{name}」を復元しました",
+	"milestones.deletedSuccess": "アーカイブされたマイルストーン「{name}」を削除しました",
+
+	"drafts.noArchivedDrafts": "アーカイブされた下書きはありません",
+	"recordArchive.commitFailedRestoreTask":
+		"項目は復元されましたが、変更のコミットに失敗しました。再試行する前にリポジトリを確認してください。",
+	"recordArchive.commitFailedDeleteTask":
+		"項目は削除されましたが、変更のコミットに失敗しました。再試行する前にリポジトリを確認してください。",
+
+	"duplicates.bannerRecordHeading": "重複したレコード ID:",
+	"duplicates.bannerRecordSummaryOne":
+		"{files} 個のファイルにまたがる {groups} グループ。一部のレコードが非表示になる場合があります。",
+	"duplicates.bannerRecordSummaryOther":
+		"{files} 個のファイルにまたがる {groups} グループ。一部のレコードが非表示になる場合があります。",
+	"duplicates.modalRecordTitle": "重複したレコード ID を修復",
+	"duplicates.confirmRenameRecordOne":
+		"今すぐ {count} 個のレコードファイルの名前を変更しますか？内容は保持され、選択されたファイル名とフロントマター ID のみが変更されます。",
+	"duplicates.confirmRenameRecordOther":
+		"今すぐ {count} 個のレコードファイルの名前を変更しますか？内容は保持され、選択されたファイル名とフロントマター ID のみが変更されます。",
 } as const satisfies TranslationDictionary;

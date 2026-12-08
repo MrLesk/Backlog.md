@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { symlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Core } from "../core/backlog.ts";
+import type { TaskDetail } from "../core/task-detail.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
@@ -289,5 +290,84 @@ describe("BacklogServer draft task endpoints", () => {
 		const write = await put("/api/tasks/DRAFT-9", { title: "Nope" });
 		expect(write.status).toBe(400);
 		expect((await request("/api/tasks/DRAFT-9/archive", { method: "POST" })).status).toBe(404);
+	});
+
+	it("exposes TaskCapabilities, resolvedQuestions view-models, and task/draft restore and delete endpoints", async () => {
+		const { task: upstream } = await core.createTaskFromInput({ title: "Upstream task", status: "To Do" });
+		const { task: dependent } = await core.createTaskFromInput({
+			title: "Dependent task",
+			status: "To Do",
+			dependencies: [upstream.id],
+		});
+		await core.updateTaskFromInput(upstream.id, {
+			askQuestion: { body: "Which protocol?" },
+		});
+		await core.updateTaskFromInput(upstream.id, {
+			answerQuestion: { index: 1, body: "Use HTTP JSON." },
+		});
+		const promotedDecision = await core.promoteTaskAnswer(upstream.id, 1, {
+			title: "Use HTTP JSON",
+			decision: "Use HTTP JSON.",
+		});
+
+		const activeDetail = (await (await request(`/api/tasks/${upstream.id}`)).json()) as TaskDetail;
+		expect(activeDetail.capabilities).toEqual({
+			canEdit: true,
+			canChangeProperties: true,
+			canPromote: false,
+			canDemote: true,
+			canArchive: true,
+			canRestore: false,
+			canDelete: false,
+		});
+		expect(activeDetail.resolvedQuestions).toEqual([
+			{
+				index: 1,
+				status: "promoted",
+				canAnswer: false,
+				canPromote: false,
+				linkedDecision: {
+					id: promotedDecision.id,
+					title: "Use HTTP JSON",
+					status: "proposed",
+					archived: false,
+				},
+			},
+		]);
+
+		// Archive, inspect archived capabilities, restore, re-archive, and delete (cleaning dependent task links).
+		expect((await request(`/api/tasks/${upstream.id}/archive`, { method: "POST" })).status).toBe(200);
+		const archivedDetail = (await (await request(`/api/tasks/${upstream.id}`)).json()) as TaskDetail;
+		expect(archivedDetail.capabilities.readOnlyReason).toBe("archived");
+		expect(archivedDetail.capabilities.canRestore).toBe(true);
+		expect(archivedDetail.capabilities.canDelete).toBe(true);
+
+		expect((await request(`/api/tasks/${upstream.id}/restore`, { method: "POST" })).status).toBe(200);
+		expect((await core.filesystem.loadTask(upstream.id))?.title).toBe("Upstream task");
+
+		expect((await request(`/api/tasks/${upstream.id}/archive`, { method: "POST" })).status).toBe(200);
+		const deleteTaskResponse = await request(`/api/tasks/${upstream.id}/delete`, { method: "POST" });
+		expect(deleteTaskResponse.status).toBe(200);
+		expect((await deleteTaskResponse.json()) as { cleanedTaskIds: string[] }).toMatchObject({
+			cleanedTaskIds: [dependent.id],
+		});
+
+		// Draft archive, list?archived=true, restore, and delete via HTTP
+		const { task: createdDraft } = await core.createTaskFromInput({ title: "Archivable draft", status: "Draft" });
+		expect((await request(`/api/tasks/${createdDraft.id}/archive`, { method: "POST" })).status).toBe(200);
+
+		const archivedDrafts = (await (await request("/api/drafts?archived=true")).json()) as Task[];
+		expect(archivedDrafts.map((item) => item.id)).toEqual([createdDraft.id]);
+
+		const archivedDraftDetail = (await (await request(`/api/tasks/${createdDraft.id}`)).json()) as TaskDetail;
+		expect(archivedDraftDetail.capabilities.readOnlyReason).toBe("archived");
+		expect(archivedDraftDetail.capabilities.canRestore).toBe(true);
+
+		expect((await request(`/api/drafts/${createdDraft.id}/restore`, { method: "POST" })).status).toBe(200);
+		expect((await (await request("/api/drafts")).json()) as Task[]).toHaveLength(1);
+
+		expect((await request(`/api/tasks/${createdDraft.id}/archive`, { method: "POST" })).status).toBe(200);
+		expect((await request(`/api/drafts/${createdDraft.id}/delete`, { method: "POST" })).status).toBe(200);
+		expect((await (await request("/api/drafts?archived=true")).json()) as Task[]).toHaveLength(0);
 	});
 });

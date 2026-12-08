@@ -781,4 +781,24 @@ export const ptBR = {
 	"taskDetails.decisionRejectedWarning": "A decisão orientadora {id} foi rejeitada.",
 	"taskDetails.decisionArchivedWarning": "A decisão orientadora {id} está arquivada.",
 	"taskDetails.decisionMissingWarning": "A decisão orientadora {id} não foi encontrada.",
+
+	"milestones.archivedMilestones": "Marcos arquivados",
+	"milestones.confirmRestore": 'Restaurar o marco "{name}" para os marcos ativos?',
+	"milestones.restoredSuccess": 'Marco "{name}" restaurado',
+	"milestones.deletedSuccess": 'Marco arquivado "{name}" excluído',
+
+	"drafts.noArchivedDrafts": "Nenhum rascunho arquivado",
+	"recordArchive.commitFailedRestoreTask":
+		"O item foi restaurado, mas o commit da alteração falhou. Verifique o repositório antes de tentar novamente.",
+	"recordArchive.commitFailedDeleteTask":
+		"O item foi excluído, mas o commit da alteração falhou. Verifique o repositório antes de tentar novamente.",
+
+	"duplicates.bannerRecordHeading": "IDs de registros duplicados:",
+	"duplicates.bannerRecordSummaryOne": "{groups} grupo em {files} arquivos. Alguns registros podem ficar ocultos.",
+	"duplicates.bannerRecordSummaryOther": "{groups} grupos em {files} arquivos. Alguns registros podem ficar ocultos.",
+	"duplicates.modalRecordTitle": "Reparar IDs de registros duplicados",
+	"duplicates.confirmRenameRecordOne":
+		"Renomear {count} arquivo agora? O conteúdo é preservado; apenas o nome do arquivo e o ID do frontmatter mudam.",
+	"duplicates.confirmRenameRecordOther":
+		"Renomear {count} arquivos agora? O conteúdo é preservado; apenas os nomes dos arquivos e os IDs do frontmatter mudam.",
 } as const satisfies TranslationDictionary;

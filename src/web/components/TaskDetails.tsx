@@ -1,7 +1,6 @@
 import PropertySelect from "./PropertySelect";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  isReadOnlyTask,
   isWorkingCopyTask,
   type AcceptanceCriterion,
   type LinkedDecisionSummary,
@@ -12,6 +11,7 @@ import {
 } from "../../types";
 import { evaluateTaskGoverningDecisions, normalizeDecisionReferenceInput } from "../../core/record-links";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
+import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { decisionIdKey } from "../../utils/decision-id";
 import Modal, { isExpandedCombobox } from "./Modal";
 import { ApiError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
@@ -26,6 +26,7 @@ import { DecisionStatusMark, ReplacementDecisionLink } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import OpenQuestionsMark from "./OpenQuestionsMark";
+import { ArchivedRecordActions } from "./RecordArchive";
 import ChipInput from "./ChipInput";
 import DependencyInput from "./DependencyInput";
 import { DependencyGraphSection } from "./DependencyGraphSection";
@@ -42,6 +43,7 @@ import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
+import { resolveMilestoneId, resolveMilestoneLabel as formatMilestoneLabel } from "../utils/milestones";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
 import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
@@ -225,17 +227,22 @@ export default function TaskDetails({
   const { apiClient, canWrite } = useBrowserAccess();
   const recordLinkIndices = useRecordLinkIndices();
   const isCreateMode = !task;
-  const isReadOnlyRecord = Boolean(task && isReadOnlyTask(task));
-  const isReadOnly = !canWrite || isReadOnlyRecord;
+  const capabilities = useMemo(
+    () => (task ? getTaskCapabilities(task, { readOnly: !canWrite }) : undefined),
+    [task, canWrite],
+  );
+  const readOnlyReason = capabilities?.readOnlyReason;
+  const isReadOnlyRecord = readOnlyReason === "archived" || readOnlyReason === "cross-branch";
+  const isReadOnly = isCreateMode ? !canWrite : Boolean(readOnlyReason) || !canWrite;
   // Promoting a draft replaces it with a new task ID, which the Drafts page does through its own
   // Promote action, so the page shows the draft status without turning the field into a second one.
-  const isOpenDraft = (task?.status ?? "").trim().toLowerCase() === "draft";
+  const isOpenDraft = task ? isDraftTaskRecord(task) : Boolean(isDraftMode);
   const recordIdentity = [task?.id, task?.source, task?.branch, isOpenDraft ? "draft" : "task"].join("\0");
   const recordIdentityRef = useRef(recordIdentity);
   recordIdentityRef.current = recordIdentity;
   const [interactiveMode, setMode] = useState<Mode>(isCreateMode ? "create" : "preview");
   const mode = canWrite ? interactiveMode : "preview";
-  const canEditPreview = mode === "preview" && !isReadOnly;
+  const canEditPreview = mode === "preview" && Boolean(capabilities?.canEdit);
   // The files of a task open in the viewer while the task is being read on a live server (canWrite is false only in a
   // static export, which has no server to read files from). The viewed file is the address's #file= fragment, read from
   // the address bar, because inside the routes the location is the page beneath the task.
@@ -273,7 +280,8 @@ export default function TaskDetails({
   const activeDemotionRequest = useRef<{ identity: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [demoting, setDemoting] = useState(false);
-  const saveBlocked = isReadOnly || demoting || newVersionAvailable || refreshing || hasPendingUpdates;
+  const [lifecycleMutating, setLifecycleMutating] = useState(false);
+  const saveBlocked = isReadOnly || demoting || lifecycleMutating || newVersionAvailable || refreshing || hasPendingUpdates;
   const [error, setError] = useState<string | null>(null);
 
   // Title field for create mode
@@ -304,139 +312,16 @@ export default function TaskDetails({
   const [definitionOfDone, setDefinitionOfDone] = useState<AcceptanceCriterion[]>(initialDefinitionOfDone);
   const priorityOptions = useMemo(() => getPriorityOptions(availablePriorities), [availablePriorities]);
   const typeOptions = useMemo(() => getTaskTypeValues(availableTypes), [availableTypes]);
-  const resolveMilestoneToId = useCallback((value?: string | null): string => {
-    const normalized = (value ?? "").trim();
-    if (!normalized) return "";
-    const key = normalized.toLowerCase();
-    const aliasKeys = new Set<string>([key]);
-    const looksLikeMilestoneId = /^\d+$/.test(normalized) || /^m-\d+$/i.test(normalized);
-    const canonicalInputId = looksLikeMilestoneId
-      ? `m-${String(Number.parseInt(normalized.replace(/^m-/i, ""), 10))}`
-      : null;
-    if (/^\d+$/.test(normalized)) {
-      const numericAlias = String(Number.parseInt(normalized, 10));
-      aliasKeys.add(numericAlias);
-      aliasKeys.add(`m-${numericAlias}`);
-    } else {
-      const idMatch = normalized.match(/^m-(\d+)$/i);
-      if (idMatch?.[1]) {
-        const numericAlias = String(Number.parseInt(idMatch[1], 10));
-        aliasKeys.add(numericAlias);
-        aliasKeys.add(`m-${numericAlias}`);
-      }
-    }
-    const idMatchesAlias = (milestoneId: string): boolean => {
-      const milestoneKey = milestoneId.trim().toLowerCase();
-      if (aliasKeys.has(milestoneKey)) {
-        return true;
-      }
-      const idMatch = milestoneId.trim().match(/^m-(\d+)$/i);
-      if (!idMatch?.[1]) {
-        return false;
-      }
-      const numericAlias = String(Number.parseInt(idMatch[1], 10));
-      return aliasKeys.has(numericAlias) || aliasKeys.has(`m-${numericAlias}`);
-    };
-    const findIdMatch = (milestones: Milestone[]): Milestone | undefined => {
-      const rawExactMatch = milestones.find((milestone) => milestone.id.trim().toLowerCase() === key);
-      if (rawExactMatch) {
-        return rawExactMatch;
-      }
-      if (canonicalInputId) {
-        const canonicalRawMatch = milestones.find(
-          (milestone) => milestone.id.trim().toLowerCase() === canonicalInputId,
-        );
-        if (canonicalRawMatch) {
-          return canonicalRawMatch;
-        }
-      }
-      return milestones.find((milestone) => idMatchesAlias(milestone.id));
-    };
-    const activeMilestones = milestoneEntities ?? [];
-    const archivedMilestones = archivedMilestoneEntities ?? [];
-    const activeIdMatch = findIdMatch(activeMilestones);
-    if (activeIdMatch) {
-      return activeIdMatch.id;
-    }
-    if (looksLikeMilestoneId) {
-      const archivedIdMatch = findIdMatch(archivedMilestones);
-      if (archivedIdMatch) {
-        return archivedIdMatch.id;
-      }
-    }
-    const activeTitleMatches = activeMilestones.filter((milestone) => milestone.title.trim().toLowerCase() === key);
-    if (activeTitleMatches.length === 1) {
-      return activeTitleMatches[0]?.id ?? normalized;
-    }
-    if (activeTitleMatches.length > 1) {
-      return normalized;
-    }
-    const archivedIdMatch = findIdMatch(archivedMilestones);
-    if (archivedIdMatch) {
-      return archivedIdMatch.id;
-    }
-    const archivedTitleMatches = archivedMilestones.filter((milestone) => milestone.title.trim().toLowerCase() === key);
-    if (archivedTitleMatches.length === 1) {
-      return archivedTitleMatches[0]?.id ?? normalized;
-    }
-    return normalized;
-  }, [milestoneEntities, archivedMilestoneEntities]);
-  const resolveMilestoneLabel = useCallback((value?: string | null): string => {
-    const normalized = (value ?? "").trim();
-    if (!normalized) return "";
-    const key = normalized.toLowerCase();
-    const aliasKeys = new Set<string>([key]);
-    const canonicalInputId =
-      /^\d+$/.test(normalized) || /^m-\d+$/i.test(normalized)
-        ? `m-${String(Number.parseInt(normalized.replace(/^m-/i, ""), 10))}`
-        : null;
-    if (/^\d+$/.test(normalized)) {
-      const numericAlias = String(Number.parseInt(normalized, 10));
-      aliasKeys.add(numericAlias);
-      aliasKeys.add(`m-${numericAlias}`);
-    } else {
-      const idMatch = normalized.match(/^m-(\d+)$/i);
-      if (idMatch?.[1]) {
-        const numericAlias = String(Number.parseInt(idMatch[1], 10));
-        aliasKeys.add(numericAlias);
-        aliasKeys.add(`m-${numericAlias}`);
-      }
-    }
-    const idMatchesAlias = (milestoneId: string): boolean => {
-      const milestoneKey = milestoneId.trim().toLowerCase();
-      if (aliasKeys.has(milestoneKey)) {
-        return true;
-      }
-      const idMatch = milestoneId.trim().match(/^m-(\d+)$/i);
-      if (!idMatch?.[1]) {
-        return false;
-      }
-      const numericAlias = String(Number.parseInt(idMatch[1], 10));
-      return aliasKeys.has(numericAlias) || aliasKeys.has(`m-${numericAlias}`);
-    };
-    const findIdMatch = (milestones: Milestone[]): Milestone | undefined => {
-      const rawExactMatch = milestones.find((milestone) => milestone.id.trim().toLowerCase() === key);
-      if (rawExactMatch) {
-        return rawExactMatch;
-      }
-      if (canonicalInputId) {
-        const canonicalRawMatch = milestones.find(
-          (milestone) => milestone.id.trim().toLowerCase() === canonicalInputId,
-        );
-        if (canonicalRawMatch) {
-          return canonicalRawMatch;
-        }
-      }
-      return milestones.find((milestone) => idMatchesAlias(milestone.id));
-    };
-    const allMilestones = [...(milestoneEntities ?? []), ...(archivedMilestoneEntities ?? [])];
-    const idMatch = findIdMatch(allMilestones);
-    if (idMatch) {
-      return idMatch.title;
-    }
-    const titleMatches = allMilestones.filter((milestone) => milestone.title.trim().toLowerCase() === key);
-    return titleMatches.length === 1 ? (titleMatches[0]?.title ?? normalized) : normalized;
-  }, [milestoneEntities, archivedMilestoneEntities]);
+  const resolveMilestoneToId = useCallback(
+    (value?: string | null): string =>
+      resolveMilestoneId(value, milestoneEntities ?? [], archivedMilestoneEntities ?? []),
+    [milestoneEntities, archivedMilestoneEntities],
+  );
+  const resolveMilestoneLabel = useCallback(
+    (value?: string | null): string =>
+      formatMilestoneLabel(value, milestoneEntities ?? [], archivedMilestoneEntities ?? []),
+    [milestoneEntities, archivedMilestoneEntities],
+  );
 
   // Sidebar metadata (inline edit)
   const [status, setStatus] = useState(isDraftMode ? "Draft" : (task?.status || (availableStatuses?.[0] || "To Do")));
@@ -1256,7 +1141,7 @@ export default function TaskDetails({
 	};
 
   const handleArchive = async () => {
-    if (isReadOnly || demoting || !task || !onArchive) return;
+    if (!capabilities?.canArchive || demoting || lifecycleMutating || !task || !onArchive) return;
     if (!window.confirm(t("taskDetails.confirmArchive", { title: task.title }))) return;
     setError(null);
     try {
@@ -1266,16 +1151,81 @@ export default function TaskDetails({
     }
   };
 
+  const handleRestore = async () => {
+    if (!capabilities?.canRestore || lifecycleMutating || !task) return;
+    if (!window.confirm(t("recordArchive.confirmRestore", { title: task.title }))) return;
+    setLifecycleMutating(true);
+    setError(null);
+    try {
+      try {
+        if (isOpenDraft) {
+          await apiClient.restoreDraft(task.id);
+        } else {
+          await apiClient.restoreTask(task.id);
+        }
+      } catch (err) {
+        if (!readMovedFailureState(err, "restoreState")) {
+          setError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        try {
+          window.alert(t("recordArchive.commitFailedRestoreTask"));
+        } catch {
+          // Ignore blocked dialog after record moved on disk.
+        }
+      }
+      await onSaved?.();
+    } finally {
+      setLifecycleMutating(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!capabilities?.canDelete || lifecycleMutating || !task) return;
+    if (!window.confirm(t("recordArchive.confirmDelete", { title: task.title }))) return;
+    setLifecycleMutating(true);
+    setError(null);
+    try {
+      try {
+        if (isOpenDraft) {
+          await apiClient.deleteDraft(task.id);
+        } else {
+          const result = await apiClient.deleteTask(task.id);
+          if (result.cleanedTaskIds.length > 0) {
+            onDependencyCleanup?.(task.id, result.cleanedTaskIds);
+          }
+        }
+      } catch (err) {
+        if (!readMovedFailureState(err, "deleteState")) {
+          setError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        try {
+          window.alert(t("recordArchive.commitFailedDeleteTask"));
+        } catch {
+          // Ignore blocked dialog after record was deleted on disk.
+        }
+      }
+      await onSaved?.();
+      onClose();
+    } finally {
+      setLifecycleMutating(false);
+    }
+  };
+
   const checkedCount = criteria.filter((c) => c.checked).length;
   const definitionCheckedCount = definitionOfDone.filter((c) => c.checked).length;
-  const canDemote = Boolean(task && !isOpenDraft && canEditPreview);
+  const canDemote = mode === "preview" && Boolean(capabilities?.canDemote);
+  const canArchive = mode === "preview" && Boolean(onArchive && capabilities?.canArchive);
+  const canRestore = mode === "preview" && Boolean(capabilities?.canRestore);
+  const canDelete = mode === "preview" && Boolean(capabilities?.canDelete);
   const isEditing = mode === "edit" || mode === "create";
   const isCompactPanelPreview = presentation === "panel" && !isEditing;
   const hasOpenQuestions = Boolean(task?.questions?.some((q) => !q.answer));
   const comments = displayComments;
   const documentation = task?.documentation ?? [];
   // Properties are controls while the task can be changed and plain values otherwise.
-  const canChangeProperties = !isReadOnly;
+  const canChangeProperties = isCreateMode ? canWrite : Boolean(capabilities?.canChangeProperties);
 
   const editActions = (
     <>
@@ -1933,7 +1883,7 @@ export default function TaskDetails({
 
   const moreActions: MenuAction[] = [
     ...(canDemote ? [{ label: t("taskDetails.demoteToDraft"), onSelect: () => void handleDemote() }] : []),
-    ...(onArchive && !isReadOnly ? [{ label: t("common.archive"), onSelect: () => void handleArchive() }] : []),
+    ...(canArchive ? [{ label: t("common.archive"), onSelect: () => void handleArchive() }] : []),
   ];
   const pageActions = isEditing ? (
     editActions
@@ -1951,6 +1901,14 @@ export default function TaskDetails({
         </div>
       )}
     </>
+  ) : canRestore || canDelete ? (
+    <ArchivedRecordActions
+      canRestore={canRestore}
+      canDelete={canDelete}
+      disabled={lifecycleMutating}
+      onRestore={() => void handleRestore()}
+      onDelete={() => void handleDelete()}
+    />
   ) : null;
 
   const notices = (

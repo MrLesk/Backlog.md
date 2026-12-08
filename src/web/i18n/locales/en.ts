@@ -776,6 +776,26 @@ export const en = {
 	"taskDetails.decisionRejectedWarning": "Governing decision {id} was rejected.",
 	"taskDetails.decisionArchivedWarning": "Governing decision {id} is archived.",
 	"taskDetails.decisionMissingWarning": "Governing decision {id} could not be found.",
+
+	"milestones.archivedMilestones": "Archived milestones",
+	"milestones.confirmRestore": 'Restore milestone "{name}" to active milestones?',
+	"milestones.restoredSuccess": 'Restored milestone "{name}"',
+	"milestones.deletedSuccess": 'Deleted archived milestone "{name}"',
+
+	"drafts.noArchivedDrafts": "No archived drafts",
+	"recordArchive.commitFailedRestoreTask":
+		"The record was restored, but committing the change failed. Check the repository before retrying.",
+	"recordArchive.commitFailedDeleteTask":
+		"The record was deleted, but committing the change failed. Check the repository before retrying.",
+
+	"duplicates.bannerRecordHeading": "Duplicate record IDs:",
+	"duplicates.bannerRecordSummaryOne": "{groups} group across {files} files. Some records may be hidden.",
+	"duplicates.bannerRecordSummaryOther": "{groups} groups across {files} files. Some records may be hidden.",
+	"duplicates.modalRecordTitle": "Repair duplicate record IDs",
+	"duplicates.confirmRenameRecordOne":
+		"Rename {count} record file now? Record content is preserved; only each selected filename and frontmatter ID change.",
+	"duplicates.confirmRenameRecordOther":
+		"Rename {count} record files now? Record content is preserved; only each selected filename and frontmatter ID change.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

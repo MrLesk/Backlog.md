@@ -191,6 +191,8 @@ describe("CLI milestone management", () => {
 			["rename", await $`bun ${cliPath} milestone rename --help`.cwd(TEST_DIR).text()],
 			["remove", await $`bun ${cliPath} milestone remove --help`.cwd(TEST_DIR).text()],
 			["archive", await $`bun ${cliPath} milestone archive --help`.cwd(TEST_DIR).text()],
+			["restore", await $`bun ${cliPath} milestone restore --help`.cwd(TEST_DIR).text()],
+			["delete", await $`bun ${cliPath} milestone delete --help`.cwd(TEST_DIR).text()],
 		]);
 
 		for (const [command, help] of helpByCommand) {
@@ -201,6 +203,9 @@ describe("CLI milestone management", () => {
 			}
 		}
 
+		expect(helpByCommand.get("list")?.replace(/\s+/g, " ")).toContain(
+			"list archived milestones instead of active ones",
+		);
 		expect(helpByCommand.get("rename")?.replace(/\s+/g, " ")).toContain(
 			"do not update local tasks that reference the milestone",
 		);
@@ -210,7 +215,7 @@ describe("CLI milestone management", () => {
 		expect(helpByCommand.get("remove")?.replace(/\s+/g, " ")).toContain("--reassign-to <milestone>");
 	});
 
-	it("matches core milestone handler output for shared mutation operations", async () => {
+	it("matches core milestone handler output and structured results for shared mutation operations", async () => {
 		const coreDir = createUniqueTestDir("test-cli-milestone-core-parity");
 		cleanupDirs.push(coreDir);
 		const otherCore = await setupProject(coreDir, "Core Milestone Parity Project");
@@ -218,14 +223,53 @@ describe("CLI milestone management", () => {
 
 		const cliAdd = await $`bun ${cliPath} milestone add "Parity A"`.cwd(TEST_DIR).quiet();
 		const coreAdd = await handlers.addMilestone({ name: "Parity A" });
-		expect(cliAdd.stdout.toString().trim()).toBe(coreAdd.trim());
+		expect(coreAdd.milestone.title).toBe("Parity A");
+		expect(cliAdd.stdout.toString().trim()).toBe(coreAdd.message.trim());
 
 		const cliRename = await $`bun ${cliPath} milestone rename "Parity A" "Parity B"`.cwd(TEST_DIR).quiet();
 		const coreRename = await handlers.renameMilestone({ from: "Parity A", to: "Parity B" });
-		expect(normalizeRenamePaths(cliRename.stdout.toString())).toBe(normalizeRenamePaths(coreRename));
+		expect(coreRename.milestone.title).toBe("Parity B");
+		expect(coreRename.previousTitle).toBe("Parity A");
+		expect(normalizeRenamePaths(cliRename.stdout.toString())).toBe(normalizeRenamePaths(coreRename.message));
 
 		const cliRemove = await $`bun ${cliPath} milestone remove "Parity B" --task-handling keep`.cwd(TEST_DIR).quiet();
 		const coreRemove = await handlers.removeMilestone({ name: "Parity B", taskHandling: "keep" });
-		expect(cliRemove.stdout.toString().trim()).toBe(coreRemove.trim());
+		expect(coreRemove.taskHandling).toBe("keep");
+		expect(cliRemove.stdout.toString().trim()).toBe(coreRemove.message.trim());
+	});
+
+	it("lists, restores, and permanently deletes archived milestones with alias collision and active guards", async () => {
+		const core = new Core(TEST_DIR);
+
+		await $`bun ${cliPath} milestone add "Release Alpha" --due-date 2026-10-15`.cwd(TEST_DIR).quiet();
+		const deleteActive = await $`bun ${cliPath} milestone delete m-0`.cwd(TEST_DIR).quiet().nothrow();
+		expect(deleteActive.exitCode).toBe(1);
+		expect(deleteActive.stderr.toString()).toContain("archive it before deleting");
+
+		const archive = await $`bun ${cliPath} milestone archive m-0`.cwd(TEST_DIR).quiet();
+		expect(archive.exitCode).toBe(0);
+
+		const listArchived = await $`bun ${cliPath} milestone list --archived`.cwd(TEST_DIR).quiet();
+		expect(listArchived.exitCode).toBe(0);
+		expect(listArchived.stdout.toString()).toContain("Archived milestones (1):");
+		expect(listArchived.stdout.toString()).toContain("m-0: Release Alpha, due 2026-10-15");
+
+		// Reusing the archived title on an active milestone prevents restoring until the conflict clears.
+		await $`bun ${cliPath} milestone add "Release Alpha"`.cwd(TEST_DIR).quiet();
+		const restoreConflict = await $`bun ${cliPath} milestone restore m-0`.cwd(TEST_DIR).quiet().nothrow();
+		expect(restoreConflict.exitCode).toBe(1);
+		expect(restoreConflict.stderr.toString()).toContain("Milestone alias conflict");
+
+		await $`bun ${cliPath} milestone rename m-1 "Release Beta"`.cwd(TEST_DIR).quiet();
+		const restore = await $`bun ${cliPath} milestone restore m-0`.cwd(TEST_DIR).quiet();
+		expect(restore.exitCode).toBe(0);
+		expect(restore.stdout.toString()).toContain('Restored milestone "Release Alpha" (m-0).');
+		expect((await core.filesystem.listMilestones()).map((m) => m.id)).toEqual(["m-0", "m-1"]);
+
+		await $`bun ${cliPath} milestone archive m-0`.cwd(TEST_DIR).quiet();
+		const del = await $`bun ${cliPath} milestone delete m-0`.cwd(TEST_DIR).quiet();
+		expect(del.exitCode).toBe(0);
+		expect(del.stdout.toString()).toContain('Deleted archived milestone "Release Alpha" (m-0).');
+		expect(await core.filesystem.listArchivedMilestones()).toHaveLength(0);
 	});
 });

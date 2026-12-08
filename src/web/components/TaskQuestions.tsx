@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { type FormEvent, useMemo, useState } from "react";
+import type { TaskDetail } from "../../core/task-detail";
 import type { Task, TaskQuestion, TaskUpdateInput } from "../../types";
 import { unansweredQuestions } from "../../utils/task-questions.ts";
 import { useI18n } from "../contexts/I18nContext";
@@ -67,6 +68,10 @@ function Byline({ label, entry, dateFormat }: { label: string; entry: Pick<TaskQ
 
 export default function TaskQuestions({ task, canWrite, onSave, onPromoted, dateFormat, theme }: Props) {
 	const { t } = useI18n();
+	const resolvedByIndex = useMemo(
+		() => new Map(((task as Partial<TaskDetail>).resolvedQuestions ?? []).map((item) => [item.index, item])),
+		[task],
+	);
 	// Open questions first, in the order unansweredQuestions gives every view; the answered ones after them, newest first.
 	const open = unansweredQuestions(task);
 	const answered = (task.questions ?? []).filter(q => q.answer).sort((a, b) => b.index - a.index);
@@ -75,27 +80,31 @@ export default function TaskQuestions({ task, canWrite, onSave, onPromoted, date
 	return (
 		<TaskSection title={t("taskDetails.questionsAndAnswers")} detail={questions.length > 0 &&
 			<span className="font-mono text-xs text-ink-3">{t("taskDetails.openAndAnswered", { open: open.length, answered: answered.length })}</span>}>
-			{questions.map(question => (
-				<article key={question.index} id={`q${question.index}`} tabIndex={-1}
-					data-open-question={question.answer ? undefined : ""}
-					aria-label={t("taskDetails.questionNumber", { index: question.index })}
-					className={`min-w-0 space-y-2 rounded-[8px] border border-line px-4 py-3 focus-ring ${!question.answer ? "border-l-[3px] border-l-you" : ""}`}>
-					<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-						<span className={`font-mono text-xs ${question.answer ? "text-ink-3" : "text-you"}`}>Q{question.index} · {question.answer ? t("taskDetails.statusAnswered") : t("taskDetails.statusOpen")}</span>
-						<span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-sm font-semibold text-ink">{question.body}</span>
-					</div>
-					<Byline label={t("taskDetails.asked")} entry={question} dateFormat={dateFormat} />
-					{question.answer ? (
-						<div className="space-y-1 border-l-2 border-accent-strong bg-surface-2 px-3 py-2">
-							<div className="task-markdown [&_.wmde-markdown]:bg-transparent!" data-color-mode={theme}>
-								<MermaidMarkdown source={question.answer.body} theme={theme} />
-							</div>
-							<Byline label={t("taskDetails.answered")} entry={question.answer} dateFormat={dateFormat} />
+			{questions.map(question => {
+				const resolved = resolvedByIndex.get(question.index);
+				const canAnswerQuestion = resolved ? canWrite && resolved.canAnswer : canWrite;
+				return (
+					<article key={question.index} id={`q${question.index}`} tabIndex={-1}
+						data-open-question={question.answer ? undefined : ""}
+						aria-label={t("taskDetails.questionNumber", { index: question.index })}
+						className={`min-w-0 space-y-2 rounded-[8px] border border-line px-4 py-3 focus-ring ${!question.answer ? "border-l-[3px] border-l-you" : ""}`}>
+						<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+							<span className={`font-mono text-xs ${question.answer ? "text-ink-3" : "text-you"}`}>Q{question.index} · {question.answer ? t("taskDetails.statusAnswered") : t("taskDetails.statusOpen")}</span>
+							<span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-sm font-semibold text-ink">{question.body}</span>
 						</div>
-					) : canWrite && <QuestionForm index={question.index} onSave={onSave} />}
-					{question.answer && <QuestionDecision taskId={task.id} question={question} canWrite={canWrite} onPromoted={onPromoted} />}
-				</article>
-			))}
+						<Byline label={t("taskDetails.asked")} entry={question} dateFormat={dateFormat} />
+						{question.answer ? (
+							<div className="space-y-1 border-l-2 border-accent-strong bg-surface-2 px-3 py-2">
+								<div className="task-markdown [&_.wmde-markdown]:bg-transparent!" data-color-mode={theme}>
+									<MermaidMarkdown source={question.answer.body} theme={theme} />
+								</div>
+								<Byline label={t("taskDetails.answered")} entry={question.answer} dateFormat={dateFormat} />
+							</div>
+						) : canAnswerQuestion && <QuestionForm index={question.index} onSave={onSave} />}
+						{question.answer && <QuestionDecision taskId={task.id} question={question} resolved={resolved} canWrite={canWrite} onPromoted={onPromoted} />}
+					</article>
+				);
+			})}
 			{canWrite && <QuestionForm onSave={onSave} />}
 		</TaskSection>
 	);

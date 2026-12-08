@@ -191,7 +191,9 @@ export async function runSuperprojectDraftList(
 		return;
 	}
 
-	const collected = await collectSuperprojectDrafts(workspaceRoot, sortField);
+	const collected = await collectSuperprojectDrafts(workspaceRoot, sortField, {
+		archived: Boolean(options.archived),
+	});
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		printJson({

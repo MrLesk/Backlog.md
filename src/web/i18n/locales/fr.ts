@@ -781,4 +781,25 @@ export const fr = {
 	"taskDetails.decisionRejectedWarning": "La décision directrice {id} a été rejetée.",
 	"taskDetails.decisionArchivedWarning": "La décision directrice {id} est archivée.",
 	"taskDetails.decisionMissingWarning": "La décision directrice {id} est introuvable.",
+
+	"milestones.archivedMilestones": "Jalons archivés",
+	"milestones.confirmRestore": 'Restaurer le jalon "{name}" parmi les jalons actifs ?',
+	"milestones.restoredSuccess": 'Jalon "{name}" restauré',
+	"milestones.deletedSuccess": 'Jalon archivé "{name}" supprimé',
+
+	"drafts.noArchivedDrafts": "Aucun brouillon archivé",
+	"recordArchive.commitFailedRestoreTask":
+		"L'élément a été restauré, mais la validation Git a échoué. Vérifiez le dépôt avant de réessayer.",
+	"recordArchive.commitFailedDeleteTask":
+		"L'élément a été supprimé, mais la validation Git a échoué. Vérifiez le dépôt avant de réessayer.",
+
+	"duplicates.bannerRecordHeading": "ID d'éléments en double :",
+	"duplicates.bannerRecordSummaryOne": "{groups} groupe sur {files} fichiers. Certains éléments peuvent être masqués.",
+	"duplicates.bannerRecordSummaryOther":
+		"{groups} groupes sur {files} fichiers. Certains éléments peuvent être masqués.",
+	"duplicates.modalRecordTitle": "Réparer les ID d'éléments en double",
+	"duplicates.confirmRenameRecordOne":
+		"Renommer {count} fichier maintenant ? Le contenu est conservé ; seuls le nom du fichier et l'ID du frontmatter changent.",
+	"duplicates.confirmRenameRecordOther":
+		"Renommer {count} fichiers maintenant ? Le contenu est conservé ; seuls les noms de fichiers et les ID du frontmatter changent.",
 } as const satisfies TranslationDictionary;

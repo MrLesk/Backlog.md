@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getTaskCapabilities, type TaskCapabilities } from "../../core/task-lifecycle";
 import type { Task } from "../../types";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { readMovedFailureState } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import { NewButton, PageHeader } from "./PageHeader";
 import PriorityBars from "./PriorityBars";
+import { RecordFilterTabs } from "./RecordPage";
 import StatusMark from "./StatusMark";
 import TaskLastChange from "./TaskLastChange";
 import TaskLink, { isTaskOpeningClick, useOpenTask } from "./TaskLink";
@@ -25,35 +28,31 @@ interface DraftsListProps {
 }
 
 /**
- * The Drafts page: every draft as a row in the look of a Tasks list row, in the order `backlog draft list` prints them
- * (priority, then ID), each with Promote to task. Drafts are not part of the task data App holds, so the page reads
- * them itself, and reads them again on every drafts-updated event, which App sends after each refresh.
+ * The Drafts page: active and archived drafts in the look of Tasks list rows, in the order `backlog draft list` prints
+ * them (priority, then ID). Active drafts offer Promote to task; archived drafts offer Restore and Delete.
  */
 export default function DraftsList({ onNewDraft, statuses, priorities, dateFormat }: DraftsListProps) {
-	const { apiClient } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const { t } = useI18n();
 	const openDraft = useOpenTask();
+	const [stateFilter, setStateFilter] = useState<"active" | "archived">("active");
 	// Null until the first read lands. A later read replaces the rows when it lands, so they stay on screen meanwhile.
 	const [drafts, setDrafts] = useState<Task[] | null>(null);
-	// A failed read replaces the rows with its message and Retry; a failed promotion keeps them and shows its message
+	// A failed read replaces the rows with its message and Retry; a failed mutation keeps them and shows its message
 	// above them.
 	const [readError, setReadError] = useState<string | null>(null);
-	const [promotionError, setPromotionError] = useState<string | null>(null);
-	// Each read takes the next number, and only the newest read may change the page: an older read that lands late
-	// would bring back a draft promoted since it started.
+	const [mutationError, setMutationError] = useState<string | null>(null);
+	// Each read takes the next number, and only the newest read may change the page.
 	const newestRead = useRef(0);
-	// One promotion at a time: promotionInFlight turns away a second click before any render, and isPromoting dims
-	// every Promote to task button meanwhile.
-	const promotionInFlight = useRef(false);
-	const [isPromoting, setIsPromoting] = useState(false);
-	// Where keyboard focus can go when a promoted draft leaves the list.
+	const mutationInFlight = useRef(false);
+	const [isMutating, setIsMutating] = useState(false);
 	const newDraftButton = useRef<HTMLButtonElement>(null);
-	const promoteButtons = useRef(new Map<string, HTMLButtonElement>());
+	const primaryButtons = useRef(new Map<string, HTMLButtonElement>());
 
 	const loadDrafts = useCallback(async () => {
 		const read = ++newestRead.current;
 		try {
-			const result = await apiClient.fetchDrafts();
+			const result = await apiClient.fetchDrafts(stateFilter === "archived" ? { archived: true } : undefined);
 			if (read !== newestRead.current) return;
 			setDrafts(result);
 			setReadError(null);
@@ -61,7 +60,7 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 			if (read !== newestRead.current) return;
 			setReadError(error instanceof Error ? error.message : t("drafts.failedToLoad"));
 		}
-	}, [apiClient, t]);
+	}, [apiClient, stateFilter, t]);
 
 	useEffect(() => {
 		void loadDrafts();
@@ -72,42 +71,122 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 
 	const orderedDrafts = drafts === null ? [] : sortTasks(drafts, "priority", priorities);
 
-	const promoteDraft = async (draft: Task) => {
-		if (promotionInFlight.current) return;
-		promotionInFlight.current = true;
-		setIsPromoting(true);
-		setPromotionError(null);
-		// Once the draft has left the list, keyboard focus moves to the row after it, the row before it when it was the
-		// last, or New draft when no draft is left, as the decision page moves focus when Accept and Reject go away.
-		const index = orderedDrafts.findIndex((item) => item.id === draft.id);
+	const focusNeighborAfterRemoval = (draftId: string) => {
+		const index = orderedDrafts.findIndex((item) => item.id === draftId);
 		const neighbor = orderedDrafts[index + 1] ?? orderedDrafts[index - 1];
+		(neighbor ? primaryButtons.current.get(neighbor.id) : newDraftButton.current)?.focus();
+	};
+
+	const promoteDraft = async (draft: Task) => {
+		if (mutationInFlight.current) return;
+		mutationInFlight.current = true;
+		setIsMutating(true);
+		setMutationError(null);
 		try {
 			await apiClient.promoteDraft(draft.id);
-			// The draft is a task now, so the next read no longer lists it.
 			await loadDrafts();
-			(neighbor ? promoteButtons.current.get(neighbor.id) : newDraftButton.current)?.focus();
+			focusNeighborAfterRemoval(draft.id);
 		} catch (error) {
-			setPromotionError(error instanceof Error ? error.message : t("drafts.failedToPromote"));
+			setMutationError(error instanceof Error ? error.message : t("drafts.failedToPromote"));
 		} finally {
-			promotionInFlight.current = false;
-			setIsPromoting(false);
+			mutationInFlight.current = false;
+			setIsMutating(false);
 		}
 	};
 
-	// Each row's Promote to task button hands itself over as it mounts, and null as it unmounts.
-	const rememberPromoteButton = (id: string) => (button: HTMLButtonElement | null) => {
-		if (button) promoteButtons.current.set(id, button);
-		else promoteButtons.current.delete(id);
+	const restoreDraft = async (draft: Task) => {
+		if (mutationInFlight.current) return;
+		if (!window.confirm(t("recordArchive.confirmRestore", { title: draft.title }))) return;
+		mutationInFlight.current = true;
+		setIsMutating(true);
+		setMutationError(null);
+		try {
+			try {
+				await apiClient.restoreDraft(draft.id);
+			} catch (error) {
+				if (!readMovedFailureState(error, "restoreState")) {
+					setMutationError(error instanceof Error ? error.message : String(error));
+					return;
+				}
+				try {
+					window.alert(t("recordArchive.commitFailedRestoreTask"));
+				} catch {
+					// Ignore blocked dialog after move succeeded.
+				}
+			}
+			await loadDrafts();
+			focusNeighborAfterRemoval(draft.id);
+		} finally {
+			mutationInFlight.current = false;
+			setIsMutating(false);
+		}
 	};
 
-	// IDs are drawn in the mono face, so a width in ch of the longest ID lines up the rows, as in TaskList.
+	const deleteDraft = async (draft: Task) => {
+		if (mutationInFlight.current) return;
+		if (!window.confirm(t("recordArchive.confirmDelete", { title: draft.title }))) return;
+		mutationInFlight.current = true;
+		setIsMutating(true);
+		setMutationError(null);
+		try {
+			try {
+				await apiClient.deleteDraft(draft.id);
+			} catch (error) {
+				if (!readMovedFailureState(error, "deleteState")) {
+					setMutationError(error instanceof Error ? error.message : String(error));
+					return;
+				}
+				try {
+					window.alert(t("recordArchive.commitFailedDeleteTask"));
+				} catch {
+					// Ignore blocked dialog after deletion succeeded.
+				}
+			}
+			await loadDrafts();
+			focusNeighborAfterRemoval(draft.id);
+		} finally {
+			mutationInFlight.current = false;
+			setIsMutating(false);
+		}
+	};
+
+	const rememberPrimaryButton = (id: string) => (button: HTMLButtonElement | null) => {
+		if (button) primaryButtons.current.set(id, button);
+		else primaryButtons.current.delete(id);
+	};
+
 	const idWidth = `${Math.max(0, ...orderedDrafts.map((draft) => draft.id.length))}ch`;
+
+	const handleChangeStateFilter = (nextValue: string) => {
+		const nextState = nextValue === "archived" ? "archived" : "active";
+		if (nextState === stateFilter) return;
+		setDrafts(null);
+		setReadError(null);
+		setMutationError(null);
+		setStateFilter(nextState);
+	};
 
 	return (
 		<>
-			<PageHeader title={localizedAppPage(APP_PAGES.drafts, t).label} count={drafts === null || readError ? undefined : drafts.length}>
-				<div className="flex justify-end">
-					<NewButton ref={newDraftButton} label={t("drafts.newDraft")} onClick={onNewDraft} />
+			<PageHeader
+				title={localizedAppPage(APP_PAGES.drafts, t).label}
+				count={drafts === null || readError ? undefined : drafts.length}
+			>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					{canWrite ? (
+						<RecordFilterTabs
+							label={t("recordArchive.stateFilter")}
+							options={[
+								{ value: "active", label: t("common.active") },
+								{ value: "archived", label: t("common.archived") },
+							]}
+							value={stateFilter}
+							onChange={handleChangeStateFilter}
+						/>
+					) : (
+						<span />
+					)}
+					{canWrite && <NewButton ref={newDraftButton} label={t("drafts.newDraft")} onClick={onNewDraft} />}
 				</div>
 			</PageHeader>
 			{readError ? (
@@ -123,30 +202,32 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 				</p>
 			) : (
 				<>
-					{promotionError && (
+					{mutationError && (
 						<p role="alert" className="border-b border-line-soft panel-gutter py-2.5 text-sm text-blocked">
-							{promotionError}
+							{mutationError}
 						</p>
 					)}
 					{orderedDrafts.length === 0 ? (
-						<p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("drafts.emptyList")}</p>
+						<p className="panel-gutter py-10 text-center text-sm text-ink-2">
+							{stateFilter === "archived" ? t("drafts.noArchivedDrafts") : t("drafts.emptyList")}
+						</p>
 					) : (
-						// As in TaskList: role="list" because Safari's VoiceOver drops the list semantics of a list without
-						// bullets, and relative keeps the rows' screen-reader-only labels inside the list. Placed against the
-						// page, they would stretch it and give the window a second scroll bar.
 						<ul role="list" className="relative @container">
 							{orderedDrafts.map((draft) => (
 								<DraftRow
 									key={draft.id}
 									draft={draft}
+									capabilities={getTaskCapabilities(draft, { readOnly: !canWrite })}
 									statuses={statuses}
 									priorities={priorities}
 									idWidth={idWidth}
 									dateFormat={dateFormat}
-									isPromoting={isPromoting}
-									promoteButtonRef={rememberPromoteButton(draft.id)}
+									isMutating={isMutating}
+									primaryButtonRef={rememberPrimaryButton(draft.id)}
 									onOpen={openDraft}
 									onPromote={promoteDraft}
+									onRestore={restoreDraft}
+									onDelete={deleteDraft}
 								/>
 							))}
 						</ul>
@@ -159,50 +240,44 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 
 interface DraftRowProps {
 	draft: Task;
+	capabilities: TaskCapabilities;
 	statuses: string[];
 	priorities?: string[];
-	/** The width of the ID column, the same on every row. */
 	idWidth: string;
 	dateFormat?: string;
-	/** True while a draft is being promoted: Promote to task is dimmed, and a click on it is ignored, not queued. */
-	isPromoting: boolean;
-	/** Receives the row's Promote to task button, so the page can move keyboard focus to it. */
-	promoteButtonRef: (button: HTMLButtonElement | null) => void;
-	/** Opens the draft on a click elsewhere on its row; the row's title is a link that opens it by itself. */
+	isMutating: boolean;
+	primaryButtonRef: (button: HTMLButtonElement | null) => void;
 	onOpen: (draft: Task) => void;
 	onPromote: (draft: Task) => void;
+	onRestore: (draft: Task) => void;
+	onDelete: (draft: Task) => void;
 }
 
-/**
- * One draft in the look of a top-level row of the Tasks list (TaskRow in TaskList), built from the same parts and the
- * same grid: priority, ID, status mark and title, then DraftRowDetails. A list of 64rem or more shows the row on one
- * line and cuts a long title; a narrower list wraps the title and puts the details on a second line, under the ID.
- */
+const ROW_ACTION_BUTTON =
+	"inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-[6px] px-1.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-line hover:text-ink focus-ring aria-disabled:opacity-50";
+
 function DraftRow({
 	draft,
+	capabilities,
 	statuses,
 	priorities,
 	idWidth,
 	dateFormat,
-	isPromoting,
-	promoteButtonRef,
+	isMutating,
+	primaryButtonRef,
 	onOpen,
 	onPromote,
+	onRestore,
+	onDelete,
 }: DraftRowProps) {
-	const { t } = useI18n();
 	return (
-		// The line above the first row is the page header's.
 		<li className="border-t border-line-soft first:border-t-0">
-			{/* As on a Tasks row, the title link is the keyboard path to the draft and the way to open it in a new tab; a
-			    plain click anywhere else on the row is a shortcut for the mouse. */}
 			<div
 				onClick={(event) => {
 					if (isTaskOpeningClick(event)) onOpen(draft);
 				}}
 				className={`grid cursor-pointer items-start gap-x-2.5 gap-y-1 panel-gutter transition-colors duration-200 hover:bg-hover ${ROW_PADDING} ${ROW_LAYOUTS.topLevel.grid}`}
 			>
-				{/* Every cell of the first line is one title line tall, the details too, so the cells line up with the first
-				    line of a title that wraps. */}
 				<span className="flex h-5 items-center">
 					<PriorityBars priority={draft.priority} priorities={priorities} />
 				</span>
@@ -210,49 +285,66 @@ function DraftRow({
 					{draft.id}
 				</span>
 				<span className="flex h-5 items-center">
-					{/* Draft is not a workflow status, so this is the dashed ring that marks a draft, as on its own page. */}
 					<StatusMark status={draft.status} statuses={statuses} />
 				</span>
-				<div className="flex min-w-0">
-					<TaskLink
-						task={draft}
-						title={draft.title}
-						aria-label={taskLinkLabel(draft, t)}
-						className="min-w-0 max-w-fit rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:truncate"
-					>
-						{draft.title}
-					</TaskLink>
-				</div>
+				<DraftRowTitle draft={draft} />
 				<DraftRowDetails
 					draft={draft}
+					capabilities={capabilities}
 					dateFormat={dateFormat}
-					isPromoting={isPromoting}
-					promoteButtonRef={promoteButtonRef}
+					isMutating={isMutating}
+					primaryButtonRef={primaryButtonRef}
 					onPromote={onPromote}
+					onRestore={onRestore}
+					onDelete={onDelete}
 				/>
 			</div>
 		</li>
 	);
 }
 
-/**
- * The details of a draft row, at its right or on its second line in a narrow list, as TaskRowDetails draws a task's:
- * tags, the first assignee and the last change, then Promote to task.
- */
+function DraftRowTitle({ draft }: { draft: Task }) {
+	const { t } = useI18n();
+	return (
+		<div className="flex min-w-0">
+			<TaskLink
+				task={draft}
+				title={draft.title}
+				aria-label={taskLinkLabel(draft, t)}
+				className="min-w-0 max-w-fit rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:truncate"
+			>
+				{draft.title}
+			</TaskLink>
+		</div>
+	);
+}
+
 function DraftRowDetails({
 	draft,
+	capabilities,
 	dateFormat,
-	isPromoting,
-	promoteButtonRef,
+	isMutating,
+	primaryButtonRef,
 	onPromote,
-}: Pick<DraftRowProps, "draft" | "dateFormat" | "isPromoting" | "promoteButtonRef" | "onPromote">) {
+	onRestore,
+	onDelete,
+}: Pick<
+	DraftRowProps,
+	| "draft"
+	| "capabilities"
+	| "dateFormat"
+	| "isMutating"
+	| "primaryButtonRef"
+	| "onPromote"
+	| "onRestore"
+	| "onDelete"
+>) {
 	const { t } = useI18n();
 	const [firstAssignee, ...otherAssignees] = draft.assignee;
 	return (
 		<div
 			className={`flex flex-wrap items-center gap-x-3 gap-y-1 @5xl:min-h-5 @5xl:flex-nowrap @5xl:justify-end ${ROW_LAYOUTS.topLevel.details}`}
 		>
-			{/* Hidden while empty, so a draft without tags starts its details under the ID, as the others do. */}
 			<div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden @5xl:flex-nowrap @5xl:justify-end">
 				<TaskTags task={draft} />
 			</div>
@@ -266,23 +358,52 @@ function DraftRowDetails({
 			<span className="whitespace-nowrap text-xs text-ink-3 @5xl:w-20 @5xl:text-right">
 				<TaskLastChange task={draft} dateFormat={dateFormat} />
 			</span>
-			{/* Quiet, so it does not outweigh the title: no frame, and a hover fill that stands out from the row's. One title
-			    line tall, so the row keeps the height of a Tasks row. aria-disabled, not disabled: the pressed button keeps
-			    keyboard focus while the promotion runs. Screen readers hear the draft's ID after the label. */}
-			<button
-				ref={promoteButtonRef}
-				type="button"
-				aria-disabled={isPromoting || undefined}
-				onClick={(event) => {
-					// The click is the button's alone: on the row it would also open the draft.
-					event.stopPropagation();
-					onPromote(draft);
-				}}
-				className="ml-auto inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-[6px] px-1.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-line hover:text-ink focus-ring aria-disabled:opacity-50"
-			>
-				{t("drafts.promote")}
-				<span className="sr-only"> {draft.id}</span>
-			</button>
+			<div className="ml-auto flex shrink-0 items-center gap-1">
+				{capabilities.canPromote && (
+					<button
+						ref={primaryButtonRef}
+						type="button"
+						aria-disabled={isMutating || undefined}
+						onClick={(event) => {
+							event.stopPropagation();
+							onPromote(draft);
+						}}
+						className={ROW_ACTION_BUTTON}
+					>
+						{t("drafts.promote")}
+						<span className="sr-only"> {draft.id}</span>
+					</button>
+				)}
+				{capabilities.canRestore && (
+					<button
+						ref={primaryButtonRef}
+						type="button"
+						aria-disabled={isMutating || undefined}
+						onClick={(event) => {
+							event.stopPropagation();
+							onRestore(draft);
+						}}
+						className={ROW_ACTION_BUTTON}
+					>
+						{t("common.restore")}
+						<span className="sr-only"> {draft.id}</span>
+					</button>
+				)}
+				{capabilities.canDelete && (
+					<button
+						type="button"
+						aria-disabled={isMutating || undefined}
+						onClick={(event) => {
+							event.stopPropagation();
+							onDelete(draft);
+						}}
+						className={`${ROW_ACTION_BUTTON} text-blocked hover:text-blocked`}
+					>
+						{t("common.delete")}
+						<span className="sr-only"> {draft.id}</span>
+					</button>
+				)}
+			</div>
 		</div>
 	);
 }

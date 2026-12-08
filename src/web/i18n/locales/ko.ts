@@ -778,4 +778,24 @@ export const ko = {
 	"taskDetails.decisionRejectedWarning": "기준 결정 {id} 항목이 반려되었습니다.",
 	"taskDetails.decisionArchivedWarning": "기준 결정 {id} 항목이 보관되었습니다.",
 	"taskDetails.decisionMissingWarning": "기준 결정 {id} 항목을 찾을 수 없습니다.",
+
+	"milestones.archivedMilestones": "보관된 마일스톤",
+	"milestones.confirmRestore": '마일스톤 "{name}" 항목을 활성 마일스톤으로 복원하시겠습니까?',
+	"milestones.restoredSuccess": '마일스톤 "{name}" 복원됨',
+	"milestones.deletedSuccess": '보관된 마일스톤 "{name}" 삭제됨',
+
+	"drafts.noArchivedDrafts": "보관된 초안 없음",
+	"recordArchive.commitFailedRestoreTask":
+		"항목이 복원되었으나 변경 사항 커밋에 실패했습니다. 다시 시도하기 전에 저장소를 확인하세요.",
+	"recordArchive.commitFailedDeleteTask":
+		"항목이 삭제되었으나 변경 사항 커밋에 실패했습니다. 다시 시도하기 전에 저장소를 확인하세요.",
+
+	"duplicates.bannerRecordHeading": "중복된 레코드 ID:",
+	"duplicates.bannerRecordSummaryOne": "파일 {files}개에 걸친 그룹 {groups}개. 일부 항목이 숨겨질 수 있습니다.",
+	"duplicates.bannerRecordSummaryOther": "파일 {files}개에 걸친 그룹 {groups}개. 일부 항목이 숨겨질 수 있습니다.",
+	"duplicates.modalRecordTitle": "중복된 레코드 ID 복구",
+	"duplicates.confirmRenameRecordOne":
+		"지금 파일 {count}개의 이름을 변경하시겠습니까? 내용은 보존되며 파일 이름과 프런트매터 ID만 변경됩니다.",
+	"duplicates.confirmRenameRecordOther":
+		"지금 파일 {count}개의 이름을 변경하시겠습니까? 내용은 보존되며 파일 이름과 프런트매터 ID만 변경됩니다.",
 } as const satisfies TranslationDictionary;

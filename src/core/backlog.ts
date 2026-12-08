@@ -129,11 +129,13 @@ import {
 	applyDuplicateTaskIdRepair,
 	type ContentDuplicateRepairPlan,
 	type ContentDuplicateRepairResult,
+	combineDuplicateRepairPlans,
 	type DuplicateRepairPlan,
 	type DuplicateRepairResult,
 	previewDuplicateContentIdRepair,
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
+import { attachMutationState, type DemotionFailureCause, type MutationStateKey } from "./mutation-state.ts";
 import {
 	assertNoDecisionSupersessionCycle,
 	buildDecisionLineage,
@@ -278,15 +280,10 @@ const VACATED_ID_CLEANUP_LOCK_ATTEMPTS = 5;
  */
 function markRecordAlreadyMoved(
 	error: unknown,
-	state: "archiveState" | "demotionState",
-	demotionFailureCause?: "cleanup" | "commit",
+	state: MutationStateKey,
+	demotionFailureCause?: DemotionFailureCause,
 ): Error {
-	const failure = error instanceof Error ? error : new Error(String(error));
-	(failure as Error & Record<string, unknown>)[state] = "moved";
-	if (state === "demotionState" && demotionFailureCause) {
-		(failure as Error & Record<string, unknown>).demotionFailureCause = demotionFailureCause;
-	}
-	return failure;
+	return attachMutationState(error, state, "moved", demotionFailureCause);
 }
 
 /**
@@ -841,6 +838,57 @@ export class Core {
 			await this.contentStore.refreshContentRecords();
 		}
 		return result;
+	}
+
+	async previewProjectDuplicateIdRepair(): Promise<DuplicateRepairPlan> {
+		const [taskPlan, contentPlan] = await Promise.all([
+			this.previewDuplicateTaskIdRepair(),
+			this.previewDuplicateContentIdRepair(),
+		]);
+		return combineDuplicateRepairPlans(taskPlan, contentPlan);
+	}
+
+	async repairProjectDuplicateIds(expectedFingerprint: string): Promise<DuplicateRepairResult> {
+		if (!expectedFingerprint.includes(":")) {
+			const contentPlan = await this.previewDuplicateContentIdRepair();
+			if (contentPlan.groups.length > 0) {
+				throw new Error(
+					"Duplicate document or decision files changed after the preview. Reload the repair preview before repairing.",
+				);
+			}
+			const taskResult = await this.repairDuplicateTaskIds(expectedFingerprint);
+			return { ...taskResult, remainingContentGroups: [] };
+		}
+
+		const [taskFp = "", contentFp = ""] = expectedFingerprint.split(":", 2);
+		const [taskPlan, contentPlan] = await Promise.all([
+			this.previewDuplicateTaskIdRepair(),
+			this.previewDuplicateContentIdRepair(),
+		]);
+		if (taskPlan.fingerprint !== taskFp || contentPlan.fingerprint !== contentFp) {
+			throw new Error("Duplicate record files changed after the preview. Reload the repair preview before repairing.");
+		}
+		const combined = combineDuplicateRepairPlans(taskPlan, contentPlan);
+		if (!combined.repairable) {
+			throw new Error(combined.blockedReasons.join("\n") || "No duplicate record IDs are available to repair.");
+		}
+
+		const taskResult =
+			taskPlan.groups.length > 0
+				? await this.repairDuplicateTaskIds(taskFp)
+				: { repairedFiles: 0, changes: [], references: [], remainingGroups: [] };
+		const contentResult =
+			contentPlan.groups.length > 0
+				? await this.repairDuplicateContentIds(contentFp)
+				: { repairedFiles: 0, changes: [], references: [], remainingGroups: [] };
+
+		return {
+			repairedFiles: taskResult.repairedFiles + contentResult.repairedFiles,
+			changes: [...taskResult.changes, ...contentResult.changes],
+			references: combined.references,
+			remainingGroups: taskResult.remainingGroups,
+			remainingContentGroups: contentResult.remainingGroups,
+		};
 	}
 
 	/** Reports draft files whose numeric identities collide, whose frontmatter drifted from their filename, or that are unreadable. */
@@ -4028,10 +4076,13 @@ export class Core {
 		} catch (error) {
 			if (!deletionApplied) throw error;
 			if (failureStep === "committing the change") {
-				throw new ChangeNotCommittedError(`Task ${task.id} was deleted`, error);
+				throw markRecordAlreadyMoved(new ChangeNotCommittedError(`Task ${task.id} was deleted`, error), "deleteState");
 			}
 			const reason = error instanceof Error ? error.message : String(error);
-			throw new TaskDeletionAppliedError(`Task ${task.id} was deleted, but ${failureStep} failed: ${reason}`);
+			throw markRecordAlreadyMoved(
+				new TaskDeletionAppliedError(`Task ${task.id} was deleted, but ${failureStep} failed: ${reason}`),
+				"deleteState",
+			);
 		}
 	}
 
@@ -4067,7 +4118,10 @@ export class Core {
 						await this.git.commitFiles(`backlog: Restore task ${current.id}`, [fromPath, toPath], repoRoot);
 					}
 				} catch (error) {
-					throw new ChangeNotCommittedError(`Task ${current.id} was restored`, error);
+					throw markRecordAlreadyMoved(
+						new ChangeNotCommittedError(`Task ${current.id} was restored`, error),
+						"restoreState",
+					);
 				}
 				return true;
 			}),
@@ -4105,6 +4159,82 @@ export class Core {
 			sourcePath: result.sourcePath,
 			targetPath: result.targetPath,
 			milestone: result.milestone,
+		};
+	}
+
+	async restoreMilestone(
+		identifier: string,
+		autoCommit?: boolean,
+	): Promise<{
+		success: boolean;
+		sourcePath?: string;
+		targetPath?: string;
+		milestone?: Milestone;
+		conflict?: Milestone;
+		targetExists?: boolean;
+	}> {
+		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
+		const result = await this.fs.restoreMilestone(identifier);
+
+		if (result.success && result.sourcePath && result.targetPath && autoCommitEnabled) {
+			const repoRoot = await this.git.stageFileMove(result.sourcePath, result.targetPath);
+			const label = result.milestone?.id ? ` ${result.milestone.id}` : "";
+			const commitPaths = [result.sourcePath, result.targetPath];
+			try {
+				await this.git.commitFiles(`backlog: Restore milestone${label}`, commitPaths, repoRoot);
+			} catch (error) {
+				await this.git.resetPaths(commitPaths, repoRoot);
+				try {
+					await moveFile(result.targetPath, result.sourcePath);
+				} catch {
+					// Ignore rollback failure and propagate original commit error.
+				}
+				throw error;
+			}
+		}
+
+		return result;
+	}
+
+	async deleteArchivedMilestone(
+		identifier: string,
+		autoCommit?: boolean,
+	): Promise<{
+		success: boolean;
+		filePath?: string;
+		milestone?: Milestone;
+		isActive?: boolean;
+	}> {
+		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
+		const result = await this.fs.deleteArchivedMilestone(identifier);
+
+		if (result.success && result.filePath && autoCommitEnabled) {
+			const label = result.milestone?.id ? ` ${result.milestone.id}` : "";
+			const activePath = join(this.fs.milestonesDir, basename(result.filePath));
+			const commitPaths = [result.filePath, activePath];
+			try {
+				for (const path of commitPaths) {
+					await this.stageChangedPath(path);
+				}
+				await this.git.commitFiles(`backlog: Delete milestone${label}`, commitPaths);
+			} catch (error) {
+				await this.git.resetPaths(commitPaths);
+				if (result.content !== undefined) {
+					try {
+						await Bun.write(result.filePath, result.content);
+					} catch {
+						// Ignore rollback failure and propagate original commit error.
+					}
+				}
+				throw error;
+			}
+		}
+
+		return {
+			success: result.success,
+			filePath: result.filePath,
+			milestone: result.milestone,
+			isActive: result.isActive,
 		};
 	}
 
@@ -4311,6 +4441,79 @@ export class Core {
 		}
 
 		return moved !== null;
+	}
+
+	async restoreDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
+		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
+		const normalizedId = normalizeId(draftId, "draft");
+
+		return await this.withCreateLock(async () => {
+			const [archivedPath, activePath] = await Promise.all([
+				this.fs.resolveArchivedDraftFilePath(draftId),
+				this.fs.resolveDraftFilePath(draftId),
+			]);
+			if (!archivedPath) {
+				if (activePath) {
+					throw new RecordRefusedError(`Draft ${normalizedId} is already active.`);
+				}
+				return false;
+			}
+			if (activePath) {
+				throw new RecordRefusedError(`Cannot restore ${normalizedId} because an active draft already uses that ID.`);
+			}
+
+			const moved = await this.fs.restoreDraft(draftId);
+			if (!moved) return false;
+
+			if (autoCommitEnabled) {
+				try {
+					await this.commitWrittenFile(`backlog: Restore draft ${normalizedId}`, [moved.sourcePath], moved.targetPath);
+				} catch (error) {
+					throw markRecordAlreadyMoved(
+						new ChangeNotCommittedError(`Draft ${normalizedId} was restored`, error),
+						"restoreState",
+					);
+				}
+			}
+
+			return true;
+		});
+	}
+
+	async deleteDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
+		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
+		const normalizedId = normalizeId(draftId, "draft");
+
+		return await this.withCreateLock(async () => {
+			const archivedPath = await this.fs.resolveArchivedDraftFilePath(draftId);
+			if (!archivedPath) {
+				if (await this.fs.resolveDraftFilePath(draftId)) {
+					throw new RecordRefusedError(`Draft ${normalizedId} is active; archive it before deleting.`);
+				}
+				return false;
+			}
+
+			const deleted = await this.fs.deleteArchivedDraft(draftId);
+			if (!deleted) return false;
+
+			if (autoCommitEnabled) {
+				try {
+					const activePath = join(await this.fs.getDraftsDir(), basename(deleted.filePath));
+					const changedPaths = [deleted.filePath, activePath];
+					for (const path of changedPaths) {
+						await this.stageChangedPath(path);
+					}
+					await this.git.commitFiles(`backlog: Delete draft ${normalizedId}`, changedPaths);
+				} catch (error) {
+					throw markRecordAlreadyMoved(
+						new ChangeNotCommittedError(`Draft ${normalizedId} was deleted`, error),
+						"deleteState",
+					);
+				}
+			}
+
+			return true;
+		});
 	}
 
 	async promoteDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {

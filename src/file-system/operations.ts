@@ -5,6 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import lockfile from "proper-lockfile";
 import { isMap, isScalar, parseDocument as parseYamlDocument } from "yaml";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
+import { findMilestoneRestoreConflict } from "../core/milestone-lifecycle.ts";
+import { attachMutationState } from "../core/mutation-state.ts";
 import { markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
 import { updateDecisionFrontmatter } from "../markdown/frontmatter.ts";
 import {
@@ -1270,6 +1272,41 @@ export class FileSystem {
 		});
 	}
 
+	async restoreDraft(draftId: string): Promise<{ sourcePath: string; targetPath: string } | null> {
+		const sourcePath = await this.resolveArchivedDraftFilePath(draftId);
+		if (!sourcePath) return null;
+		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
+		if (!canonicalId) return null;
+		const draftsDir = await this.getDraftsDir();
+
+		return await this.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
+			const targetPath = join(draftsDir, basename(sourcePath));
+			const content = await Bun.file(sourcePath).text();
+			await this.ensureDirectoryExists(dirname(targetPath));
+			try {
+				await writeFile(targetPath, content, { flag: "wx" });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
+				throw error;
+			}
+
+			await unlink(sourcePath);
+			return { sourcePath, targetPath };
+		});
+	}
+
+	async deleteArchivedDraft(draftId: string): Promise<{ filePath: string } | null> {
+		const sourcePath = await this.resolveArchivedDraftFilePath(draftId);
+		if (!sourcePath) return null;
+		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
+		if (!canonicalId) return null;
+
+		return await this.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
+			await unlink(sourcePath);
+			return { filePath: sourcePath };
+		});
+	}
+
 	/**
 	 * Parses one exact draft file path without identity validation; whole-file operations
 	 * (archive/promote) are bound by filename and must tolerate frontmatter drift.
@@ -1370,8 +1407,7 @@ export class FileSystem {
 			try {
 				await unlink(savedPath);
 			} catch (cleanupError) {
-				const failure = error instanceof Error ? error : new Error(String(error));
-				(failure as Error & { demotionState?: string }).demotionState = "partial";
+				const failure = attachMutationState(error, "demotionState", "partial");
 				failure.cause = cleanupError;
 				throw failure;
 			}
@@ -1401,6 +1437,18 @@ export class FileSystem {
 			const filePath = await this.resolveDraftFilePath(draftId);
 			if (!filePath) return null;
 			return await this.loadDraftFromFile(filePath);
+		} catch (error) {
+			if (isAmbiguousIdError(error)) throw error;
+			return null;
+		}
+	}
+
+	async loadArchivedDraft(draftId: string): Promise<Task | null> {
+		try {
+			const filePath = await this.resolveArchivedDraftFilePath(draftId);
+			if (!filePath) return null;
+			const draft = await this.loadDraftFromFile(filePath);
+			return draft ? { ...draft, source: "archived" } : null;
 		} catch (error) {
 			if (isAmbiguousIdError(error)) throw error;
 			return null;
@@ -1455,6 +1503,31 @@ export class FileSystem {
 		}
 	}
 
+	async listArchivedDrafts(): Promise<Task[]> {
+		try {
+			const archiveDraftsDir = await this.getArchiveDraftsDir();
+			const taskFiles = (
+				await Array.fromAsync(
+					new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: archiveDraftsDir, followSymlinks: true }),
+				)
+			).sort();
+
+			const tasks: Task[] = [];
+			for (const file of taskFiles) {
+				try {
+					const filepath = join(archiveDraftsDir, file);
+					const content = await Bun.file(filepath).text();
+					const task = normalizeTaskIdentity(parseTask(content));
+					tasks.push({ ...task, filePath: filepath, source: "archived" });
+				} catch {}
+			}
+
+			return sortByTaskId(tasks);
+		} catch {
+			return [];
+		}
+	}
+
 	/**
 	 * The single validation authority for one draft file: parse it and require its frontmatter
 	 * id to agree with its filename under the loose matching rules. Throws with actionable
@@ -1486,17 +1559,11 @@ export class FileSystem {
 		return await this.draftReferenceFromPath(filePath);
 	}
 
-	/**
-	 * Filename-bound resolution for whole-file operations (archive, promote). These move or
-	 * delete the matched file itself, so frontmatter equivalence does not apply; duplicate
-	 * numeric identities still fail closed.
-	 */
-	async resolveDraftFilePath(draftId: string): Promise<string | null> {
-		const draftsDir = await this.getDraftsDir();
+	private async resolveDraftFilePathInDirectory(directory: string, draftId: string): Promise<string | null> {
 		let files: string[] = [];
 		try {
 			files = await Array.fromAsync(
-				new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: draftsDir, followSymlinks: true }),
+				new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: directory, followSymlinks: true }),
 			);
 		} catch {
 			return null;
@@ -1517,18 +1584,52 @@ export class FileSystem {
 			);
 		}
 		const filename = matches.at(0);
-		return filename ? join(draftsDir, filename) : null;
+		return filename ? join(directory, filename) : null;
+	}
+
+	/**
+	 * Filename-bound resolution for whole-file operations (archive, promote). These move or
+	 * delete the matched file itself, so frontmatter equivalence does not apply; duplicate
+	 * numeric identities still fail closed.
+	 */
+	async resolveDraftFilePath(draftId: string): Promise<string | null> {
+		return await this.resolveDraftFilePathInDirectory(await this.getDraftsDir(), draftId);
+	}
+
+	async resolveArchivedDraftFilePath(draftId: string): Promise<string | null> {
+		return await this.resolveDraftFilePathInDirectory(await this.getArchiveDraftsDir(), draftId);
+	}
+
+	private async listArchivedDraftFilenames(): Promise<string[]> {
+		try {
+			const archiveDraftsDir = await this.getArchiveDraftsDir();
+			return (
+				await Array.fromAsync(
+					new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: archiveDraftsDir, followSymlinks: true }),
+				)
+			).sort();
+		} catch {
+			return [];
+		}
 	}
 
 	/**
 	 * Every draft ID in use: the stored ID of each draft that can be read and the ID each draft
-	 * file claims through its name. A file that cannot be parsed still reserves the number in its
-	 * name, and does not hide the stored IDs of the files that can be read.
+	 * file claims through its name (across both active and archived drafts). A file that cannot be
+	 * parsed still reserves the number in its name, and does not hide the stored IDs of the files
+	 * that can be read.
 	 */
 	async listOccupiedDraftIds(): Promise<string[]> {
-		const [drafts, filenames] = await Promise.all([this.listHealthyDrafts(), this.listDraftFilenames()]);
-		const idsFromFileNames = filenames.map(extractDraftIdFromFilename).filter((id): id is string => id !== null);
-		return [...drafts.map((draft) => draft.id), ...idsFromFileNames];
+		const [drafts, archivedDrafts, filenames, archivedFilenames] = await Promise.all([
+			this.listHealthyDrafts(),
+			this.listArchivedDrafts(),
+			this.listDraftFilenames(),
+			this.listArchivedDraftFilenames(),
+		]);
+		const idsFromFileNames = [...filenames, ...archivedFilenames]
+			.map(extractDraftIdFromFilename)
+			.filter((id): id is string => id !== null);
+		return [...drafts.map((draft) => draft.id), ...archivedDrafts.map((draft) => draft.id), ...idsFromFileNames];
 	}
 
 	async listDraftFilenames(unreadable?: string[]): Promise<string[]> {
@@ -2561,6 +2662,15 @@ ${description || `Milestone: ${title}`}`,
 		}
 	}
 
+	async loadArchivedMilestone(id: string): Promise<Milestone | null> {
+		try {
+			const milestoneMatch = await this.findMilestoneFile(id, "archived");
+			return milestoneMatch?.milestone ?? null;
+		} catch (_error) {
+			return null;
+		}
+	}
+
 	async archiveMilestone(identifier: string): Promise<{
 		success: boolean;
 		sourcePath?: string;
@@ -2587,6 +2697,97 @@ ${description || `Milestone: ${title}`}`,
 				success: true,
 				sourcePath: milestoneMatch.filepath,
 				targetPath,
+				milestone: milestoneMatch.milestone,
+			};
+		} catch (_error) {
+			return { success: false };
+		}
+	}
+
+	async restoreMilestone(identifier: string): Promise<{
+		success: boolean;
+		sourcePath?: string;
+		targetPath?: string;
+		milestone?: Milestone;
+		conflict?: Milestone;
+		targetExists?: boolean;
+	}> {
+		const normalized = identifier.trim();
+		if (!normalized) {
+			return { success: false };
+		}
+
+		try {
+			const milestoneMatch = await this.findMilestoneFile(normalized, "archived");
+			if (!milestoneMatch) {
+				return { success: false };
+			}
+
+			const activeMilestones = await this.listMilestones();
+			const conflict = findMilestoneRestoreConflict(milestoneMatch.milestone, activeMilestones);
+			if (conflict) {
+				return {
+					success: false,
+					milestone: milestoneMatch.milestone,
+					conflict,
+				};
+			}
+
+			const milestonesDir = await this.getMilestonesDir();
+			const targetPath = join(milestonesDir, milestoneMatch.file);
+			if (await Bun.file(targetPath).exists()) {
+				return {
+					success: false,
+					milestone: milestoneMatch.milestone,
+					targetExists: true,
+				};
+			}
+
+			await this.ensureDirectoryExists(dirname(targetPath));
+			await rename(milestoneMatch.filepath, targetPath);
+
+			return {
+				success: true,
+				sourcePath: milestoneMatch.filepath,
+				targetPath,
+				milestone: milestoneMatch.milestone,
+			};
+		} catch (_error) {
+			return { success: false };
+		}
+	}
+
+	async deleteArchivedMilestone(identifier: string): Promise<{
+		success: boolean;
+		filePath?: string;
+		content?: string;
+		milestone?: Milestone;
+		isActive?: boolean;
+	}> {
+		const normalized = identifier.trim();
+		if (!normalized) {
+			return { success: false };
+		}
+
+		try {
+			const milestoneMatch = await this.findMilestoneFile(normalized, "archived");
+			if (!milestoneMatch) {
+				const activeMatch = await this.findMilestoneFile(normalized, "active");
+				if (activeMatch) {
+					return {
+						success: false,
+						milestone: activeMatch.milestone,
+						isActive: true,
+					};
+				}
+				return { success: false };
+			}
+
+			await unlink(milestoneMatch.filepath);
+			return {
+				success: true,
+				filePath: milestoneMatch.filepath,
+				content: milestoneMatch.content,
 				milestone: milestoneMatch.milestone,
 			};
 		} catch (_error) {

@@ -3,6 +3,8 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import type { TaskDetail } from "../core/task-detail.ts";
+import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import DraftsList from "../web/components/DraftsList.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
@@ -270,6 +272,47 @@ describe("Web drafts list", () => {
 		const listedIds = Array.from(container.querySelectorAll("li"), (row) => idCellOf(row as HTMLElement)?.textContent);
 		expect(listedIds).toEqual(["DRAFT-2", "DRAFT-10", "DRAFT-1", "DRAFT-3"]);
 	});
+
+	it("switches between Active and Archived drafts and restores or deletes archived drafts", async () => {
+		let activeDrafts = [draft("DRAFT-1", "Active draft")];
+		let archivedDrafts: Task[] = [{ ...draft("DRAFT-2", "Archived draft"), source: "archived" }];
+		const calls: string[] = [];
+
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			calls.push(`${init?.method ?? "GET"} ${url}`);
+			if (url === "/api/drafts?archived=true") return Response.json(archivedDrafts);
+			if (url === "/api/drafts") return Response.json(activeDrafts);
+			if (url === "/api/drafts/DRAFT-2/restore" && init?.method === "POST") {
+				const moved = archivedDrafts.find((item) => item.id === "DRAFT-2");
+				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-2");
+				if (moved) activeDrafts = [...activeDrafts, { ...moved, source: "local" }];
+				return Response.json({ success: true });
+			}
+			if (url === "/api/drafts/DRAFT-3/delete" && init?.method === "POST") {
+				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-3");
+				return Response.json({ success: true });
+			}
+			return Response.json([]);
+		}) as unknown as typeof globalThis.fetch;
+
+		const container = await renderDrafts();
+		window.confirm = () => true;
+		expect(container.textContent).toContain("Active draft");
+
+		archivedDrafts.push({ ...draft("DRAFT-3", "Obsolete draft"), source: "archived" });
+		await click(buttonNamed(container, "Archived"));
+		await waitFor(() => container.textContent?.includes("Archived draft") ?? false);
+
+		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Restore DRAFT-2"));
+		await waitFor(() => !container.textContent?.includes("Archived draft"));
+
+		await click(buttonNamed(draftRow(container, "DRAFT-3"), "Delete DRAFT-3"));
+		await waitFor(() => container.textContent?.includes("No archived drafts") ?? false);
+
+		expect(calls).toContain("POST /api/drafts/DRAFT-2/restore");
+		expect(calls).toContain("POST /api/drafts/DRAFT-3/delete");
+	});
 });
 
 describe("Task view status field", () => {
@@ -326,5 +369,59 @@ describe("Task view status field", () => {
 		expect(options).toEqual(["To Do", "In Progress", "Done"]);
 		expect(selected).toBe("To Do");
 		expect(disabled).toBe(false);
+	});
+
+	it("renders Restore and Delete for archived tasks and renders resolvedQuestions without N+1 decision fetches", async () => {
+		const decisionFetches: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/api/decisions")) {
+				decisionFetches.push(url);
+			}
+			return Response.json({ success: true, cleanedTaskIds: [] });
+		}) as unknown as typeof globalThis.fetch;
+
+		const baseTask: Task = {
+			id: "TASK-7",
+			title: "Archived task with promoted question",
+			status: "Done",
+			source: "archived",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-08-15 10:00",
+			questions: [
+				{
+					index: 1,
+					body: "Keep Markdown?",
+					createdDate: "2026-08-15 10:00",
+					answer: { body: "Yes.", createdDate: "2026-08-15 10:05" },
+					decisionId: "decision-4",
+				},
+			],
+		};
+		const detail: TaskDetail = {
+			...toTaskDetail(baseTask, { tasks: [], archivedTasks: [baseTask], statuses: STATUSES }),
+			resolvedQuestions: [
+				{
+					index: 1,
+					status: "promoted",
+					canAnswer: false,
+					canPromote: false,
+					linkedDecision: {
+						id: "decision-4",
+						title: "Keep Markdown files",
+						status: "accepted",
+						archived: false,
+					},
+				},
+			],
+		};
+
+		const container = await renderPage(detail);
+		expect(buttonNamed(container, "Restore")).toBeDefined();
+		expect(buttonNamed(container, "Delete")).toBeDefined();
+		expect(container.textContent).toContain("decision-4 · Keep Markdown files");
+		expect(decisionFetches).toEqual([]);
 	});
 });

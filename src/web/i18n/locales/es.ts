@@ -781,4 +781,24 @@ export const es = {
 	"taskDetails.decisionRejectedWarning": "La decisión rectora {id} fue rechazada.",
 	"taskDetails.decisionArchivedWarning": "La decisión rectora {id} está archivada.",
 	"taskDetails.decisionMissingWarning": "No se encontró la decisión rectora {id}.",
+
+	"milestones.archivedMilestones": "Hitos archivados",
+	"milestones.confirmRestore": '¿Restaurar el hito "{name}" a los hitos activos?',
+	"milestones.restoredSuccess": 'Hito "{name}" restaurado',
+	"milestones.deletedSuccess": 'Hito archivado "{name}" eliminado',
+
+	"drafts.noArchivedDrafts": "No hay borradores archivados",
+	"recordArchive.commitFailedRestoreTask":
+		"El registro fue restaurado, pero falló la confirmación del cambio. Revisa el repositorio antes de reintentar.",
+	"recordArchive.commitFailedDeleteTask":
+		"El registro fue eliminado, pero falló la confirmación del cambio. Revisa el repositorio antes de reintentar.",
+
+	"duplicates.bannerRecordHeading": "IDs de registros duplicados:",
+	"duplicates.bannerRecordSummaryOne": "{groups} grupo en {files} archivos. Algunos registros pueden estar ocultos.",
+	"duplicates.bannerRecordSummaryOther": "{groups} grupos en {files} archivos. Algunos registros pueden estar ocultos.",
+	"duplicates.modalRecordTitle": "Reparar IDs de registros duplicados",
+	"duplicates.confirmRenameRecordOne":
+		"¿Renombrar {count} archivo ahora? Se conserva el contenido; solo cambian el nombre de archivo y el ID del frontmatter.",
+	"duplicates.confirmRenameRecordOther":
+		"¿Renombrar {count} archivos ahora? Se conserva el contenido; solo cambian los nombres de archivo y los IDs del frontmatter.",
 } as const satisfies TranslationDictionary;

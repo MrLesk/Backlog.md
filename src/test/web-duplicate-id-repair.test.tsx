@@ -222,4 +222,85 @@ describe("DuplicateIdWarning", () => {
 		const actionRow = buttonWithText(container, "Cancel").parentElement;
 		expect(actionRow?.className).toContain("flex-wrap");
 	});
+
+	it("surfaces and repairs duplicate doc-N and decision-N IDs even when task IDs have no duplicates", async () => {
+		let requestBody = "";
+		let repairedCalls = 0;
+		globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+			requestBody = String(init?.body ?? "");
+			return new Response(
+				JSON.stringify({
+					repairedFiles: 2,
+					changes: [],
+					references: [],
+					remainingGroups: [],
+					remainingContentGroups: [],
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		}) as typeof fetch;
+
+		const contentOnlyPlan = makePlan({
+			groups: [],
+			contentGroups: [
+				{
+					kind: "document",
+					id: "doc-1",
+					keeperPath: "backlog/docs/doc-1 - Architecture.md",
+					records: [
+						{ id: "doc-1", title: "Architecture", projectPath: "backlog/docs/doc-1 - Architecture.md", archived: false },
+						{ id: "doc-01", title: "Architecture copy", projectPath: "backlog/docs/doc-01 - Architecture-copy.md", archived: false },
+					],
+				},
+				{
+					kind: "decision",
+					id: "decision-1",
+					keeperPath: "backlog/decisions/decision-1 - Storage.md",
+					records: [
+						{ id: "decision-1", title: "Storage", projectPath: "backlog/decisions/decision-1 - Storage.md", archived: false },
+						{ id: "decision-01", title: "Storage copy", projectPath: "backlog/decisions/decision-01 - Storage-copy.md", archived: false },
+					],
+				},
+			],
+			changes: [
+				{
+					kind: "document",
+					sourcePath: "backlog/docs/doc-01 - Architecture-copy.md",
+					targetPath: "backlog/docs/doc-2 - Architecture-copy.md",
+					oldId: "doc-01",
+					newId: "doc-2",
+					title: "Architecture copy",
+					location: "active",
+					sourceHash: "doc-hash",
+				},
+				{
+					kind: "decision",
+					sourcePath: "backlog/decisions/decision-01 - Storage-copy.md",
+					targetPath: "backlog/decisions/decision-2 - Storage-copy.md",
+					oldId: "decision-01",
+					newId: "decision-2",
+					title: "Storage copy",
+					location: "active",
+					sourceHash: "dec-hash",
+				},
+			],
+			fingerprint: "task-fp:content-fp",
+		});
+
+		const container = renderWarning(contentOnlyPlan, async () => {
+			repairedCalls += 1;
+		});
+		expect(container.textContent).toContain("Duplicate record IDs:");
+		expect(container.textContent).toContain("2 groups across 4 files");
+
+		await click(buttonWithText(container, "Review repair"));
+		expect(container.textContent).toContain("Repair duplicate record IDs");
+		expect(container.textContent).toContain("doc-01");
+		expect(container.textContent).toContain("decision-01");
+
+		await click(buttonWithText(container, "Continue"));
+		await click(buttonWithText(container, "Repair 2 files"));
+		expect(JSON.parse(requestBody)).toEqual({ fingerprint: "task-fp:content-fp" });
+		expect(repairedCalls).toBe(1);
+	});
 });

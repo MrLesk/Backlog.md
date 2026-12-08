@@ -1,4 +1,5 @@
 import type { Core, EditorFile } from "../core/backlog.ts";
+import { type MutationProgressState, type MutationStateKey, readMutationState } from "../core/mutation-state.ts";
 import { ProjectFileError } from "../file-system/operations.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 
@@ -12,12 +13,8 @@ export function projectFileErrorResponse(error: ProjectFileError, path?: string)
  * response carries it so a client refreshes and reports what happened instead of retrying a move
  * that already took place.
  */
-export function readMovedState(
-	error: unknown,
-	key: "archiveState" | "demotionState" | "restoreState" | "deleteState",
-): "moved" | "partial" | undefined {
-	const state = typeof error === "object" && error !== null ? (error as Record<string, unknown>)[key] : undefined;
-	return state === "moved" || state === "partial" ? state : undefined;
+export function readMovedState(error: unknown, key: MutationStateKey): MutationProgressState | undefined {
+	return readMutationState(error, key);
 }
 
 export async function openInEditor(core: Core, target: EditorFile): Promise<Response> {

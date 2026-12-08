@@ -1,4 +1,5 @@
 import { type InputHTMLAttributes, type ReactNode, useEffect, useId, useState } from "react";
+import { isValidPortNumber, isValidProjectName } from "../../core/config-schema";
 import type { BacklogConfig } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { type TranslateFn, useI18n } from "../contexts/I18nContext";
@@ -58,8 +59,8 @@ function taskPrefixOf(config: BacklogConfig): string {
  */
 function validationErrorsOf(config: BacklogConfig, t: TranslateFn): Record<string, string> {
 	const errors: Record<string, string> = {};
-	if (!config.projectName.trim()) errors.projectName = t("settings.projectNameRequired");
-	if (config.defaultPort && (config.defaultPort < 1 || config.defaultPort > 65535)) {
+	if (!isValidProjectName(config.projectName)) errors.projectName = t("settings.projectNameRequired");
+	if (config.defaultPort !== undefined && config.defaultPort !== 0 && !isValidPortNumber(config.defaultPort)) {
 		errors.defaultPort = t("settings.portRangeError");
 	}
 	return errors;

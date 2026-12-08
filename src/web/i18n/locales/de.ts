@@ -785,4 +785,26 @@ export const de = {
 	"taskDetails.decisionRejectedWarning": "Maßgebliche Entscheidung {id} wurde abgelehnt.",
 	"taskDetails.decisionArchivedWarning": "Maßgebliche Entscheidung {id} ist archiviert.",
 	"taskDetails.decisionMissingWarning": "Maßgebliche Entscheidung {id} wurde nicht gefunden.",
+
+	"milestones.archivedMilestones": "Archivierte Meilensteine",
+	"milestones.confirmRestore": 'Meilenstein "{name}" wiederherstellen?',
+	"milestones.restoredSuccess": 'Meilenstein "{name}" wiederhergestellt',
+	"milestones.deletedSuccess": 'Archivierter Meilenstein "{name}" gelöscht',
+
+	"drafts.noArchivedDrafts": "Keine archivierten Entwürfe",
+	"recordArchive.commitFailedRestoreTask":
+		"Der Eintrag wurde wiederhergestellt, aber der Commit ist fehlgeschlagen. Prüfe das Repository vor einem erneuten Versuch.",
+	"recordArchive.commitFailedDeleteTask":
+		"Der Eintrag wurde gelöscht, aber der Commit ist fehlgeschlagen. Prüfe das Repository vor einem erneuten Versuch.",
+
+	"duplicates.bannerRecordHeading": "Doppelte Datensatz-IDs:",
+	"duplicates.bannerRecordSummaryOne":
+		"{groups} Gruppe über {files} Dateien. Einige Einträge sind möglicherweise ausgeblendet.",
+	"duplicates.bannerRecordSummaryOther":
+		"{groups} Gruppen über {files} Dateien. Einige Einträge sind möglicherweise ausgeblendet.",
+	"duplicates.modalRecordTitle": "Doppelte Datensatz-IDs reparieren",
+	"duplicates.confirmRenameRecordOne":
+		"{count} Datei jetzt umbenennen? Der Inhalt bleibt erhalten; es ändern sich nur Dateiname und Frontmatter-ID.",
+	"duplicates.confirmRenameRecordOther":
+		"{count} Dateien jetzt umbenennen? Der Inhalt bleibt erhalten; es ändern sich nur Dateinamen und Frontmatter-IDs.",
 } as const satisfies TranslationDictionary;

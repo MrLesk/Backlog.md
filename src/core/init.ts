@@ -9,6 +9,7 @@ import { normalizeProjectBacklogDirectory } from "../utils/backlog-directory.ts"
 import { normalizeBrowserHostname } from "../utils/browser-host.ts";
 import { getTaskPrefixError } from "../utils/prefix-config.ts";
 import type { Core } from "./backlog.ts";
+import { applyFilesystemOnlyCascade } from "./config-schema.ts";
 
 export function formatAgentInstructionResults(results: AgentInstructionWriteResult[]): string {
 	const labels: Array<[AgentInstructionWriteResult["action"], string]> = [
@@ -77,13 +78,7 @@ export async function initializeProject(
 	const projectRoot = core.filesystem.rootDir;
 	const effectiveFilesystemOnly = filesystemOnly || existingConfig?.filesystemOnly === true;
 	const normalizedAdvancedConfig = effectiveFilesystemOnly
-		? {
-				...advancedConfig,
-				checkActiveBranches: false,
-				remoteOperations: false,
-				bypassGitHooks: false,
-				autoCommit: false,
-			}
+		? applyFilesystemOnlyCascade(advancedConfig, true)
 		: advancedConfig;
 	const hasDefaultEditorOverride = Object.hasOwn(normalizedAdvancedConfig, "defaultEditor");
 	const hasZeroPaddedIdsOverride = Object.hasOwn(normalizedAdvancedConfig, "zeroPaddedIds");

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Decision, TaskQuestion } from "../../types";
+import type { ResolvedTaskQuestion } from "../../core/task-lifecycle";
+import type { Decision, LinkedDecisionSummary, TaskQuestion } from "../../types";
 import { formatSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -18,11 +19,13 @@ function QuestionDecisionLink({
 	taskId,
 	index,
 	created,
+	resolved,
 }: {
 	id: string;
 	taskId: string;
 	index: number;
 	created?: Decision;
+	resolved?: ResolvedTaskQuestion;
 }) {
 	const { apiClient, canWrite } = useBrowserAccess();
 	const { t } = useI18n();
@@ -31,29 +34,50 @@ function QuestionDecisionLink({
 	useEffect(() => {
 		if (created) link.current?.focus();
 	}, [created]);
-	const [found, setFound] = useState<Decision | null | undefined>(created);
+
+	const preResolved: LinkedDecisionSummary | Decision | null | undefined = created
+		? created
+		: resolved
+			? resolved.status === "promoted" && resolved.linkedDecision
+				? resolved.linkedDecision
+				: null
+			: undefined;
+
+	const [fetched, setFetched] = useState<Decision | null | undefined>(undefined);
 	useEffect(() => {
-		if (created) return;
+		if (preResolved !== undefined) return;
 		let current = true;
 		apiClient.fetchDecision(id).then(
 			(record) => {
-				if (current) setFound(record);
+				if (current) setFetched(record);
 			},
 			() => {
-				if (current) setFound(null);
+				if (current) setFetched(null);
 			},
 		);
 		return () => {
 			current = false;
 		};
-	}, [apiClient, created, id]);
+	}, [apiClient, id, preResolved]);
+
 	const source = { taskId, index };
-	if (!found || !sameSourceQuestion(found.sourceQuestion, source)) {
-		return canWrite && found !== undefined ? (
+	let validTarget: { id: string; title: string } | null | undefined;
+	if (created) {
+		validTarget = sameSourceQuestion(created.sourceQuestion, source) ? created : null;
+	} else if (resolved !== undefined) {
+		validTarget = resolved.status === "promoted" && resolved.linkedDecision ? resolved.linkedDecision : null;
+	} else if (fetched === undefined) {
+		validTarget = undefined;
+	} else {
+		validTarget = fetched && sameSourceQuestion(fetched.sourceQuestion, source) ? fetched : null;
+	}
+
+	if (!validTarget) {
+		return canWrite && validTarget === null ? (
 			<span className="text-xs text-ink-3">{t("taskDetails.projectDecisionUnavailable")}</span>
 		) : null;
 	}
-	const path = createRecordUrlPath("/decisions", found);
+	const path = createRecordUrlPath("/decisions", validTarget);
 	const query = new URLSearchParams({ fromQuestion: formatSourceQuestion(source) });
 	return (
 		<Link
@@ -62,7 +86,7 @@ function QuestionDecisionLink({
 			reloadDocument={Boolean(project)}
 			className="rounded font-medium text-accent-text underline-offset-2 hover:underline focus-ring"
 		>
-			{found.id} · {found.title}
+			{validTarget.id} · {validTarget.title}
 		</Link>
 	);
 }
@@ -71,11 +95,13 @@ function QuestionDecisionLink({
 export function QuestionDecision({
 	taskId,
 	question,
+	resolved,
 	canWrite,
 	onPromoted,
 }: {
 	taskId: string;
 	question: TaskQuestion;
+	resolved?: ResolvedTaskQuestion;
 	canWrite: boolean;
 	onPromoted?: () => void;
 }) {
@@ -99,9 +125,16 @@ export function QuestionDecision({
 	const decisionId = question.decisionId ?? created?.id;
 	if (decisionId)
 		return (
-			<QuestionDecisionLink key={decisionId} id={decisionId} index={question.index} taskId={taskId} created={created} />
+			<QuestionDecisionLink
+				key={decisionId}
+				id={decisionId}
+				index={question.index}
+				taskId={taskId}
+				created={created}
+				resolved={resolved}
+			/>
 		);
-	if (!canWrite) return null;
+	if (!canWrite || (resolved && !resolved.canPromote)) return null;
 	if (!edit)
 		return (
 			<button

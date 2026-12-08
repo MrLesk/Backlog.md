@@ -13,9 +13,21 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 	const [dismissed, setDismissed] = useState(false);
 	const [isRepairOpen, setIsRepairOpen] = useState(false);
 
-	if (!plan || !Array.isArray(plan.groups) || plan.groups.length === 0 || dismissed) return null;
+	const taskGroups = Array.isArray(plan?.groups) ? plan.groups : [];
+	const contentGroups = Array.isArray(plan?.contentGroups) ? plan.contentGroups : [];
+	const totalGroups = taskGroups.length + contentGroups.length;
 
-	const duplicateTaskCount = plan.groups.reduce((count, group) => count + group.tasks.length, 0);
+	if (!plan || totalGroups === 0 || dismissed) return null;
+
+	const duplicateTaskCount = taskGroups.reduce((count, group) => count + group.tasks.length, 0);
+	const duplicateContentCount = contentGroups.reduce((count, group) => count + group.records.length, 0);
+	const totalDuplicateFiles = duplicateTaskCount + duplicateContentCount;
+	const hasContentDuplicates = contentGroups.length > 0;
+	const headingKey = hasContentDuplicates ? "duplicates.bannerRecordHeading" : "duplicates.bannerHeading";
+	const summaryOneKey = hasContentDuplicates ? "duplicates.bannerRecordSummaryOne" : "duplicates.bannerSummaryOne";
+	const summaryOtherKey = hasContentDuplicates
+		? "duplicates.bannerRecordSummaryOther"
+		: "duplicates.bannerSummaryOther";
 
 	return (
 		<>
@@ -33,10 +45,10 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 							/>
 						</svg>
 						<p className="truncate text-sm">
-							<span className="font-semibold">{t("duplicates.bannerHeading")}</span>{" "}
-							{tPlural(plan.groups.length, "duplicates.bannerSummaryOne", "duplicates.bannerSummaryOther", {
-								groups: plan.groups.length,
-								files: duplicateTaskCount,
+							<span className="font-semibold">{t(headingKey)}</span>{" "}
+							{tPlural(totalGroups, summaryOneKey, summaryOtherKey, {
+								groups: totalGroups,
+								files: totalDuplicateFiles,
 							})}
 						</p>
 					</div>

@@ -37,6 +37,13 @@ import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/wo
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
 import {
+	applyCliConfigSet,
+	CONFIG_GET_KEYS,
+	CONFIG_SET_KEYS,
+	formatConfigGetValue,
+	formatConfigListLines,
+} from "./core/config-schema.ts";
+import {
 	type ContentDuplicateRepairPlan,
 	type DuplicateRepairPlan,
 	findLocalDuplicateTaskIds,
@@ -113,7 +120,6 @@ import { scrollableViewer } from "./ui/tui.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
-import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
 import { documentSelector } from "./utils/document-id.ts";
 import {
@@ -145,7 +151,7 @@ import {
 	isReservedTaskPrefix,
 	normalizeId,
 } from "./utils/prefix-config.ts";
-import { formatValidPriorityValues, getPriorityOptions, resolvePriorityValue } from "./utils/priority-config.ts";
+import { formatValidPriorityValues, resolvePriorityValue } from "./utils/priority-config.ts";
 import { type ReadOutputMode, type ReadOutputOptions, resolveReadOutputMode } from "./utils/read-output-mode.ts";
 import { BACKLOG_CWD_ENV, resolveRuntimeCwd } from "./utils/runtime-cwd.ts";
 import { formatValidStatuses, getCanonicalStatus, getCanonicalStatuses, getValidStatuses } from "./utils/status.ts";
@@ -168,53 +174,10 @@ import {
 	taskNotFoundMessage,
 } from "./utils/task-path.ts";
 import { sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
-import { formatValidTaskTypeValues, getTaskTypeValues, resolveTaskTypeValues } from "./utils/task-type-config.ts";
+import { formatValidTaskTypeValues, resolveTaskTypeValues } from "./utils/task-type-config.ts";
 import { getTerminalStatus } from "./utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "./utils/utc-date-display.ts";
 import { getVersion } from "./utils/version.ts";
-
-const CONFIG_GET_KEYS = [
-	"defaultEditor",
-	"projectName",
-	"defaultAssignee",
-	"defaultStatus",
-	"statuses",
-	"decisionStatuses",
-	"labels",
-	"priorities",
-	"types",
-	"milestones",
-	"definitionOfDone",
-	"dateFormat",
-	"maxColumnWidth",
-	"defaultPort",
-	"autoOpenBrowser",
-	"remoteOperations",
-	"autoCommit",
-	"filesystemOnly",
-	"bypassGitHooks",
-	"zeroPaddedIds",
-	"checkActiveBranches",
-	"activeBranchDays",
-] as const;
-
-const CONFIG_SET_KEYS = [
-	"defaultEditor",
-	"projectName",
-	"defaultAssignee",
-	"defaultStatus",
-	"dateFormat",
-	"maxColumnWidth",
-	"autoOpenBrowser",
-	"defaultPort",
-	"remoteOperations",
-	"autoCommit",
-	"filesystemOnly",
-	"bypassGitHooks",
-	"zeroPaddedIds",
-	"checkActiveBranches",
-	"activeBranchDays",
-] as const;
 
 const DOCUMENT_SEARCH_QUERY_MAX_LENGTH = 200;
 const DOCUMENT_SEARCH_LIMIT_MAX = 100;
@@ -462,15 +425,17 @@ function printDependencyDefectsReport(defects: DependencyDefects): void {
 	}
 }
 
-async function runMilestoneMutation(action: (handlers: MilestoneHandlers) => Promise<string>): Promise<void> {
+async function runMilestoneMutation(
+	action: (handlers: MilestoneHandlers) => Promise<{ message: string }>,
+): Promise<void> {
 	const cwd = await requireProjectRoot();
 	const core = new Core(cwd);
 	const handlers = new MilestoneHandlers(core);
 
 	try {
-		const text = await action(handlers);
-		if (text) {
-			console.log(text);
+		const result = await action(handlers);
+		if (result.message) {
+			console.log(result.message);
 		}
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
@@ -3616,7 +3581,7 @@ taskCmd
 
 async function viewDraftById(core: Core, taskId: string, options?: { plain?: boolean }): Promise<void> {
 	try {
-		const draft = await core.filesystem.loadDraft(taskId);
+		const draft = (await core.filesystem.loadDraft(taskId)) ?? (await core.filesystem.loadArchivedDraft(taskId));
 		if (!draft) {
 			console.error(`Draft ${taskId} not found.`);
 			process.exitCode = 1;
@@ -3641,14 +3606,20 @@ async function viewDraftById(core: Core, taskId: string, options?: { plain?: boo
 const draftCmd = program.command("draft").description("capture, list, edit, and promote draft ideas");
 
 const draftListCommand = addHelpSchema(draftCmd.command("list"), {
-	examples: ["backlog draft list", "backlog draft list --json", "backlog draft list --sort id --max-count 20"],
+	examples: [
+		"backlog draft list",
+		"backlog draft list --archived --plain",
+		"backlog draft list --json",
+		"backlog draft list --sort id --max-count 20",
+	],
 })
 	.description("list all drafts")
+	.option("--archived", "list archived drafts instead of active ones")
 	.option("--sort <field>", `sort drafts by field (${TASK_SORT_FIELD_LIST}; default: priority)`);
 addListWindowOptions(draftListCommand)
 	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.option("--json", "print versioned machine-readable JSON output")
-	.action(async (options: ListWindowOptions & { plain?: boolean; sort?: string }) => {
+	.action(async (options: ListWindowOptions & { plain?: boolean; sort?: string; archived?: boolean }) => {
 		const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, draftListCommand);
 		if (!listOutput) return;
 		const initialContext = await findBacklogContext(await requireRuntimeCwd());
@@ -3667,7 +3638,7 @@ addListWindowOptions(draftListCommand)
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		await core.ensureConfigLoaded();
-		const drafts = await core.filesystem.listDrafts();
+		const drafts = options.archived ? await core.filesystem.listArchivedDrafts() : await core.filesystem.listDrafts();
 		const config = await core.filesystem.loadConfig();
 		const sortedDrafts = sortTasks(drafts, sortField, config?.priorities);
 
@@ -3677,14 +3648,14 @@ addListWindowOptions(draftListCommand)
 			return;
 		}
 
-		if (outputMode !== "interactive" || sortedDrafts.length === 0) {
-			// Plain text output for non-interactive environments
+		if (outputMode !== "interactive" || options.archived || sortedDrafts.length === 0) {
+			// Plain text output for non-interactive environments (and archived drafts)
 			printListWindow(sortedDrafts, listWindow, (windowDrafts) => {
 				if (windowDrafts.length === 0) {
-					console.log("No drafts found.");
+					console.log(options.archived ? "No archived drafts found." : "No drafts found.");
 					return;
 				}
-				console.log("Drafts:");
+				console.log(options.archived ? "Archived drafts:" : "Drafts:");
 				for (const draft of windowDrafts) {
 					const priorityIndicator = draft.priority ? `[${draft.priority.toUpperCase()}] ` : "";
 					console.log(`  ${priorityIndicator}${draft.id} - ${draft.title}`);
@@ -3759,8 +3730,10 @@ configureEditCommand(draftEditCommand).action(async (taskId: string | undefined,
 	await runEditCommand(draftEditTarget, taskId ? [taskId] : [], options);
 });
 
-draftCmd
-	.command("archive <taskId>")
+addHelpSchema(draftCmd.command("archive <taskId>"), {
+	arguments: [{ name: "taskId", description: "Active draft ID to archive" }],
+	examples: ["backlog draft archive DRAFT-1"],
+})
 	.description("archive a draft")
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
@@ -3770,6 +3743,48 @@ draftCmd
 			// target a different file when a draft filename and its ID have drifted apart.
 			if (await core.archiveDraft(taskId)) {
 				console.log(`Archived draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
+			} else {
+				console.error(`Draft ${taskId} not found.`);
+				process.exitCode = 1;
+			}
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+		}
+	});
+
+addHelpSchema(draftCmd.command("restore <taskId>"), {
+	arguments: [{ name: "taskId", description: "Archived draft ID to restore" }],
+	examples: ["backlog draft restore DRAFT-1"],
+})
+	.description("restore an archived draft")
+	.action(async (taskId: string) => {
+		const cwd = await requireProjectRoot();
+		const core = new Core(cwd);
+		try {
+			if (await core.restoreDraft(taskId)) {
+				console.log(`Restored draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
+			} else {
+				console.error(`Draft ${taskId} not found.`);
+				process.exitCode = 1;
+			}
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+		}
+	});
+
+addHelpSchema(draftCmd.command("delete <taskId>"), {
+	arguments: [{ name: "taskId", description: "Archived draft ID to delete permanently" }],
+	examples: ["backlog draft delete DRAFT-1"],
+})
+	.description("permanently delete an archived draft")
+	.action(async (taskId: string) => {
+		const cwd = await requireProjectRoot();
+		const core = new Core(cwd);
+		try {
+			if (await core.deleteDraft(taskId)) {
+				console.log(`Deleted draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
 			} else {
 				console.error(`Draft ${taskId} not found.`);
 				process.exitCode = 1;
@@ -3830,13 +3845,18 @@ const milestoneCmd = program
 	.description("group tasks into milestones and track progress");
 
 const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
-	examples: ["backlog milestone list", "backlog milestone list --show-completed --max-count 10"],
+	examples: [
+		"backlog milestone list",
+		"backlog milestone list --show-completed --max-count 10",
+		"backlog milestone list --archived",
+	],
 })
 	.description("list milestones with completion status")
-	.option("--show-completed", "include completed milestones");
+	.option("--show-completed", "include completed milestones")
+	.option("--archived", "list archived milestones instead of active ones");
 addListWindowOptions(milestoneListCommand)
 	.option("--plain", "print plain text output (default)")
-	.action(async (options: ListWindowOptions & { showCompleted?: boolean; plain?: boolean }) => {
+	.action(async (options: ListWindowOptions & { showCompleted?: boolean; archived?: boolean; plain?: boolean }) => {
 		const listOutput = resolveListOutput(options, milestoneListCommand, { alwaysText: true });
 		if (!listOutput) return;
 		// Milestones have no interactive view, so every output mode prints text.
@@ -3844,6 +3864,19 @@ addListWindowOptions(milestoneListCommand)
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		await core.ensureConfigLoaded();
+
+		if (options.archived) {
+			const archivedMilestones = await core.filesystem.listArchivedMilestones();
+			const formatArchivedMilestone = (milestone: (typeof archivedMilestones)[number]) => {
+				const dueDate = milestone.dueDate ? `, due ${formatUtcDateForDisplay(milestone.dueDate)}` : "";
+				return `  ${milestone.id}: ${milestone.title}${dueDate}`;
+			};
+			printListWindow(archivedMilestones, listWindow, (listed) => {
+				const rows = archivedMilestones.length === 0 ? ["  (none)"] : listed.map(formatArchivedMilestone);
+				console.log([`Archived milestones (${archivedMilestones.length}):`, ...rows].join("\n"));
+			});
+			return;
+		}
 
 		const [tasks, milestones, archivedMilestones, config] = await Promise.all([
 			core.queryTasks({ includeCrossBranch: false }),
@@ -3973,6 +4006,24 @@ addHelpSchema(milestoneCmd.command("archive <name>"), {
 	.description("archive a milestone by id or title")
 	.action(async (name: string) => {
 		await runMilestoneMutation((handlers) => handlers.archiveMilestone({ name }));
+	});
+
+addHelpSchema(milestoneCmd.command("restore <name>"), {
+	arguments: [{ name: "name", description: "Archived milestone ID or title to restore" }],
+	examples: ["backlog milestone restore m-1", 'backlog milestone restore "Release 1.0"'],
+})
+	.description("restore an archived milestone by id or title")
+	.action(async (name: string) => {
+		await runMilestoneMutation((handlers) => handlers.restoreMilestone({ name }));
+	});
+
+addHelpSchema(milestoneCmd.command("delete <name>"), {
+	arguments: [{ name: "name", description: "Archived milestone ID or title to delete permanently" }],
+	examples: ["backlog milestone delete m-1"],
+})
+	.description("permanently delete an archived milestone")
+	.action(async (name: string) => {
+		await runMilestoneMutation((handlers) => handlers.deleteMilestone({ name }));
 	});
 
 const boardCmd = program.command("board");
@@ -5124,9 +5175,6 @@ function registerRecordCommands(parent: Command) {
 registerRecordCommands(program);
 
 // Config command group
-const CONFIG_AVAILABLE_KEYS =
-	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
-
 const configCmd = addHelpSchema(program.command("config"), {
 	notes: [
 		"Running 'backlog config' without a subcommand opens the interactive configuration wizard (requires a TTY). In non-interactive shells, use 'config list', 'config get', or 'config set'.",
@@ -5229,93 +5277,15 @@ addHelpSchema(configCmd.command("get <key>"), {
 				process.exit(1);
 			}
 
-			// Handle specific config keys
-			switch (key) {
-				case "defaultEditor":
-					if (config.defaultEditor) {
-						console.log(config.defaultEditor);
-					} else {
-						console.log("defaultEditor is not set");
-						process.exit(1);
-					}
-					break;
-				case "projectName":
-					console.log(config.projectName);
-					break;
-				case "defaultAssignee":
-					console.log(config.defaultAssignee?.join(", ") || "");
-					break;
-				case "defaultStatus":
-					console.log(config.defaultStatus || "");
-					break;
-				case "statuses":
-					console.log(config.statuses.join(", "));
-					break;
-				case "decisionStatuses":
-					console.log(getDecisionStatusValues(config).join(", "));
-					break;
-				case "labels":
-					console.log(config.labels.join(", "));
-					break;
-				case "priorities":
-					console.log(
-						getPriorityOptions(config)
-							.map((priority) => priority.label)
-							.join(", "),
-					);
-					break;
-				case "types":
-					console.log(getTaskTypeValues(config).join(", "));
-					break;
-				case "milestones": {
-					const milestones = await core.filesystem.listMilestones();
-					console.log(milestones.map((milestone) => milestone.id).join(", "));
-					break;
-				}
-				case "definitionOfDone":
-					console.log(config.definitionOfDone?.join(", ") || "");
-					break;
-				case "dateFormat":
-					console.log(config.dateFormat);
-					break;
-				case "maxColumnWidth":
-					console.log(config.maxColumnWidth?.toString() || "");
-					break;
-				case "defaultPort":
-					console.log(config.defaultPort?.toString() || "");
-					break;
-				case "autoOpenBrowser":
-					console.log(config.autoOpenBrowser?.toString() || "");
-					break;
-				case "hideEmptyColumns":
-					console.log(config.hideEmptyColumns?.toString() || "false");
-					break;
-				case "remoteOperations":
-					console.log(config.remoteOperations?.toString() || "");
-					break;
-				case "autoCommit":
-					console.log(config.autoCommit?.toString() || "");
-					break;
-				case "filesystemOnly":
-					console.log(config.filesystemOnly?.toString() || "false");
-					break;
-				case "bypassGitHooks":
-					console.log(config.bypassGitHooks?.toString() || "");
-					break;
-				case "zeroPaddedIds":
-					console.log(config.zeroPaddedIds?.toString() || "(disabled)");
-					break;
-				case "checkActiveBranches":
-					console.log(config.checkActiveBranches?.toString() || "true");
-					break;
-				case "activeBranchDays":
-					console.log(config.activeBranchDays?.toString() || "30");
-					break;
-				default:
-					console.error(`Unknown config key: ${key}`);
-					console.error(CONFIG_AVAILABLE_KEYS);
-					process.exit(1);
+			const milestoneIds =
+				key === "milestones" ? (await core.filesystem.listMilestones()).map((milestone) => milestone.id) : undefined;
+			const result = formatConfigGetValue(config, key, { milestoneIds });
+			if (!result.ok) {
+				if (result.stdoutMessage) console.log(result.stdoutMessage);
+				for (const line of result.errorLines) console.error(line);
+				process.exit(1);
 			}
+			console.log(result.output);
 		} catch (err) {
 			reportCommandFailure("Failed to get config value", err);
 		}
@@ -5344,208 +5314,22 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 				process.exit(1);
 			}
 
-			// Handle specific config keys
-			switch (key) {
-				case "defaultEditor": {
-					// An explicitly empty value means "no editor" and skips executable validation
-					if (value) {
-						// Validate that the editor command exists
-						const { isEditorAvailable } = await import("./utils/editor.ts");
-						const isAvailable = await isEditorAvailable(value);
-						if (!isAvailable) {
-							console.error(`Editor command not found: ${value}`);
-							console.error("Please ensure the editor is installed and available in your PATH");
-							process.exit(1);
-						}
-					}
-					config.defaultEditor = value;
-					break;
-				}
-				case "projectName":
-					config.projectName = value;
-					break;
-				case "defaultAssignee":
-					// An empty value clears the default; comma-separated values set several assignees.
-					config.defaultAssignee = parseDelimitedStringList(value);
-					break;
-				case "defaultStatus":
-					config.defaultStatus = value;
-					break;
-				case "dateFormat":
-					config.dateFormat = value;
-					break;
-				case "maxColumnWidth": {
-					const width = Number.parseInt(value, 10);
-					if (Number.isNaN(width) || width <= 0) {
-						console.error("maxColumnWidth must be a positive number");
-						process.exit(1);
-					}
-					config.maxColumnWidth = width;
-					break;
-				}
-				case "autoOpenBrowser": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.autoOpenBrowser = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.autoOpenBrowser = false;
-					} else {
-						console.error("autoOpenBrowser must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "hideEmptyColumns": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.hideEmptyColumns = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.hideEmptyColumns = false;
-					} else {
-						console.error("hideEmptyColumns must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "defaultPort": {
-					const port = Number.parseInt(value, 10);
-					if (Number.isNaN(port) || port < 1 || port > 65535) {
-						console.error("defaultPort must be a valid port number (1-65535)");
-						process.exit(1);
-					}
-					config.defaultPort = port;
-					break;
-				}
-				case "remoteOperations": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.remoteOperations = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.remoteOperations = false;
-					} else {
-						console.error("remoteOperations must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "autoCommit": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.autoCommit = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.autoCommit = false;
-					} else {
-						console.error("autoCommit must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "filesystemOnly": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.filesystemOnly = true;
-						config.checkActiveBranches = false;
-						config.remoteOperations = false;
-						config.autoCommit = false;
-						config.bypassGitHooks = false;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.filesystemOnly = false;
-					} else {
-						console.error("filesystemOnly must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "bypassGitHooks": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.bypassGitHooks = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.bypassGitHooks = false;
-					} else {
-						console.error("bypassGitHooks must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "zeroPaddedIds": {
-					const padding = Number.parseInt(value, 10);
-					if (Number.isNaN(padding) || padding < 0) {
-						console.error("zeroPaddedIds must be a non-negative number.");
-						process.exit(1);
-					}
-					// Set to undefined if 0 to remove it from config
-					config.zeroPaddedIds = padding > 0 ? padding : undefined;
-					break;
-				}
-				case "checkActiveBranches": {
-					const boolValue = value.toLowerCase();
-					if (boolValue === "true" || boolValue === "1" || boolValue === "yes") {
-						config.checkActiveBranches = true;
-					} else if (boolValue === "false" || boolValue === "0" || boolValue === "no") {
-						config.checkActiveBranches = false;
-					} else {
-						console.error("checkActiveBranches must be true or false");
-						process.exit(1);
-					}
-					break;
-				}
-				case "activeBranchDays": {
-					const days = Number.parseInt(value, 10);
-					if (Number.isNaN(days) || days < 0) {
-						console.error("activeBranchDays must be a non-negative number.");
-						process.exit(1);
-					}
-					config.activeBranchDays = days;
-					break;
-				}
-				case "projects":
-					console.error("projects cannot be set directly.");
-					console.error(
-						"Manage workspace projects with `backlog workspace add`, `backlog workspace list`, and `backlog workspace remove`.",
-					);
-					process.exit(1);
-					break;
-				case "statuses":
-				case "decisionStatuses":
-				case "labels":
-				case "types":
-				case "priorities":
-				case "milestones":
-				case "definitionOfDone":
-					if (key === "milestones") {
-						console.error("milestones cannot be set directly.");
-						console.error(
-							"Use milestone files via milestone commands (e.g. `backlog milestone list`, `backlog milestone add`).",
-						);
-					} else if (key === "definitionOfDone") {
-						console.error("definitionOfDone cannot be set directly.");
-						console.error(
-							"Use `backlog config` for interactive editing, update the project config file (`backlog/config.yml`, `.backlog/config.yml`, or `backlog.config.yml`), or use Web UI Settings.",
-						);
-					} else {
-						console.error(`${key} cannot be set directly. View current values with 'backlog config get ${key}'.`);
-						console.error(
-							"Edit the list in the project config file (`backlog/config.yml`, `.backlog/config.yml`, or `backlog.config.yml`) directly.",
-						);
-					}
-					process.exit(1);
-					break;
-				case "taskPrefix":
-				case "prefixes":
-					console.error("Task prefix cannot be changed after initialization.");
-					console.error(
-						"The prefix is set during 'backlog init' and is permanent to avoid breaking existing task IDs.",
-					);
-					process.exit(1);
-					break;
-				default:
-					console.error(`Unknown config key: ${key}`);
-					console.error(CONFIG_AVAILABLE_KEYS);
-					process.exit(1);
+			const applied = applyCliConfigSet(config, key, value);
+			if (!applied.ok) {
+				for (const line of applied.errorLines) console.error(line);
+				process.exit(1);
 			}
 
-			await core.filesystem.saveConfig(config);
+			if (applied.requiresEditorValidation) {
+				const { isEditorAvailable } = await import("./utils/editor.ts");
+				if (!(await isEditorAvailable(applied.requiresEditorValidation))) {
+					console.error(`Editor command not found: ${applied.requiresEditorValidation}`);
+					console.error("Please ensure the editor is installed and available in your PATH");
+					process.exit(1);
+				}
+			}
+
+			await core.filesystem.saveConfig(applied.next);
 			console.log(`Set ${key} = ${value}`);
 		} catch (err) {
 			reportCommandFailure("Failed to set config value", err);
@@ -5567,36 +5351,12 @@ addHelpSchema(configCmd.command("list"), {
 				process.exit(1);
 			}
 
-			console.log("Configuration:");
-			console.log(`  projectName: ${config.projectName}`);
-			console.log(`  defaultEditor: ${config.defaultEditor || "(not set)"}`);
-			console.log(`  defaultAssignee: [${(config.defaultAssignee ?? []).join(", ")}]`);
-			console.log(`  defaultStatus: ${config.defaultStatus || "(not set)"}`);
-			console.log(`  statuses: [${config.statuses.join(", ")}]`);
-			console.log(`  decisionStatuses: [${getDecisionStatusValues(config).join(", ")}]`);
-			console.log(`  labels: [${config.labels.join(", ")}]`);
-			console.log(
-				`  priorities: [${getPriorityOptions(config)
-					.map((priority) => priority.label)
-					.join(", ")}]`,
-			);
-			console.log(`  types: [${getTaskTypeValues(config).join(", ")}]`);
 			const milestones = await core.filesystem.listMilestones();
-			console.log(`  milestones: [${milestones.map((milestone) => milestone.id).join(", ")}]`);
-			console.log(`  definitionOfDone: [${(config.definitionOfDone ?? []).join(", ")}]`);
-			console.log(`  dateFormat: ${config.dateFormat}`);
-			console.log(`  maxColumnWidth: ${config.maxColumnWidth || "(not set)"}`);
-			console.log(`  autoOpenBrowser: ${config.autoOpenBrowser ?? "(not set)"}`);
-			console.log(`  hideEmptyColumns: ${config.hideEmptyColumns ?? "(not set)"}`);
-			console.log(`  defaultPort: ${config.defaultPort ?? "(not set)"}`);
-			console.log(`  remoteOperations: ${config.remoteOperations ?? "(not set)"}`);
-			console.log(`  autoCommit: ${config.autoCommit ?? "(not set)"}`);
-			console.log(`  filesystemOnly: ${config.filesystemOnly ?? "false"}`);
-			console.log(`  bypassGitHooks: ${config.bypassGitHooks ?? "(not set)"}`);
-			console.log(`  zeroPaddedIds: ${config.zeroPaddedIds ?? "(disabled)"}`);
-			console.log(`  taskPrefix: ${config.prefixes?.task || "task"} (read-only)`);
-			console.log(`  checkActiveBranches: ${config.checkActiveBranches ?? "true"}`);
-			console.log(`  activeBranchDays: ${config.activeBranchDays ?? "30"}`);
+			for (const line of formatConfigListLines(config, {
+				milestoneIds: milestones.map((milestone) => milestone.id),
+			})) {
+				console.log(line);
+			}
 		} catch (err) {
 			reportCommandFailure("Failed to list config values", err);
 		}

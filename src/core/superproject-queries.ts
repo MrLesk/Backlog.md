@@ -382,6 +382,7 @@ export async function collectSuperprojectSearchHits(
 export async function collectSuperprojectDrafts(
 	superprojectRoot: string,
 	sortField = "priority",
+	options: { archived?: boolean } = {},
 ): Promise<ScopedDraft[]> {
 	const scopes = await loadReadableScopes(superprojectRoot);
 	const collected: ScopedDraft[] = [];
@@ -389,7 +390,7 @@ export async function collectSuperprojectDrafts(
 		try {
 			const core = new Core(scope.root);
 			const config = await core.filesystem.loadConfig({ useCache: false });
-			const drafts = await core.filesystem.listDrafts();
+			const drafts = options.archived ? await core.filesystem.listArchivedDrafts() : await core.filesystem.listDrafts();
 			for (const draft of sortTasks(drafts, sortField, config?.priorities)) {
 				collected.push({
 					subproject: scope.id,

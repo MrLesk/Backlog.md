@@ -6,7 +6,14 @@ import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
-import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey, summarizeMilestoneTasks } from "../utils/milestones";
+import {
+	buildMilestoneBuckets,
+	collectArchivedMilestoneKeys,
+	findMilestoneAliasConflict,
+	milestoneKey,
+	resolveMilestoneCapabilities,
+	summarizeMilestoneTasks,
+} from "../utils/milestones";
 import ActionsMenu from "./ActionsMenu";
 import MilestoneDialog from "./MilestoneDialog";
 import MilestoneProgress from "./MilestoneProgress";
@@ -46,6 +53,7 @@ const OPEN_MILESTONE_TASK_LIMIT = 8;
 // The key of the Completed milestones group among the open groups, named like core's key for the tasks without a
 // milestone ("__none").
 const COMPLETED_GROUP_KEY = "__completed";
+const ARCHIVED_GROUP_KEY = "__archived";
 
 // An action in the line under a group's rows, such as Show all.
 const NOTE_ACTION = "rounded-[4px] font-medium text-ink-2 transition-colors duration-200 hover:text-ink hover:underline focus-ring";
@@ -74,6 +82,7 @@ export default function MilestonesPage({
 	const [openInSearchByKey, setOpenInSearchByKey] = useState<Record<string, boolean>>({});
 	const [showAllWithoutMilestone, setShowAllWithoutMilestone] = useState(false);
 	const completedListId = useId();
+	const archivedListId = useId();
 
 	const [draggedTask, setDraggedTask] = useState<Task | null>(null);
 
@@ -81,6 +90,7 @@ export default function MilestonesPage({
 	// A failed archive or move, under the header until the next action succeeds or the person dismisses it.
 	const [pageError, setPageError] = useState<string | null>(null);
 	const [archiving, setArchiving] = useState<MilestoneBucket | null>(null);
+	const [archivedBusyId, setArchivedBusyId] = useState<string | null>(null);
 
 	const [milestoneDialog, setMilestoneDialog] = useState<MilestoneDialogState | null>(null);
 
@@ -247,17 +257,6 @@ export default function MilestonesPage({
 		await onRefreshData?.();
 	};
 
-	const findDuplicateMilestone = (title: string, currentMilestoneId?: string): Milestone | undefined => {
-		const titleKey = milestoneKey(title);
-		if (!titleKey) return undefined;
-		return milestoneEntities.find((milestone) => {
-			if (currentMilestoneId && milestoneKey(milestone.id) === milestoneKey(currentMilestoneId)) {
-				return false;
-			}
-			return milestoneKey(milestone.title) === titleKey || milestoneKey(milestone.id) === titleKey;
-		});
-	};
-
 	const updateMilestone = async (bucket: MilestoneBucket, name: string, dueDate: string) => {
 		if (!bucket.milestone) return;
 		// Saving the name and due date the milestone already has changes nothing, so it sends nothing.
@@ -266,7 +265,7 @@ export default function MilestonesPage({
 			return;
 		}
 
-		const duplicate = findDuplicateMilestone(name, bucket.milestone);
+		const duplicate = findMilestoneAliasConflict(name, milestoneEntities, bucket.milestone);
 		if (duplicate) throw new Error(t("milestones.alreadyExists", { title: duplicate.title }));
 
 		await apiClient.updateMilestone(bucket.milestone, name, dueDate || null);
@@ -346,6 +345,37 @@ export default function MilestonesPage({
 		}
 	};
 
+	const handleRestoreMilestone = async (milestone: Milestone) => {
+		if (!window.confirm(t("milestones.confirmRestore", { name: milestone.title }))) return;
+		setArchivedBusyId(milestone.id);
+		try {
+			await apiClient.restoreMilestone(milestone.id);
+			showSuccess(t("milestones.restoredSuccess", { name: milestone.title }));
+			await onRefreshData?.();
+		} catch (err) {
+			setPageError(err instanceof Error ? err.message : "Failed to restore milestone.");
+		} finally {
+			setArchivedBusyId(null);
+		}
+	};
+
+	const handleDeleteMilestone = async (milestone: Milestone) => {
+		if (!window.confirm(t("recordArchive.confirmDelete", { title: milestone.title }))) return;
+		setArchivedBusyId(milestone.id);
+		try {
+			await apiClient.deleteMilestone(milestone.id);
+			showSuccess(t("milestones.deletedSuccess", { name: milestone.title }));
+			await onRefreshData?.();
+		} catch (err) {
+			setPageError(err instanceof Error ? err.message : "Failed to delete milestone.");
+		} finally {
+			setArchivedBusyId(null);
+		}
+	};
+
+	const activeCapabilities = resolveMilestoneCapabilities({ archived: false, readOnly: !canWrite });
+	const archivedCapabilities = resolveMilestoneCapabilities({ archived: true, readOnly: !canWrite });
+
 	const renderRow = (task: Task) => (
 		<MilestoneTaskRow
 			key={task.id}
@@ -386,16 +416,22 @@ export default function MilestonesPage({
 							<TaskLayoutIcon layout="board" />
 							{t("tasks.board")}
 						</Link>
-						{canWrite && (
+						{(activeCapabilities.canEdit || activeCapabilities.canArchive || activeCapabilities.canRemove) && (
 							<div className="relative">
 								<ActionsMenu
 									label={t("common.moreActions")}
 									disabled={archiving?.key === bucket.key}
 									menuClassName="absolute right-0 top-full mt-1 w-max min-w-40"
 									actions={[
-										{ label: t("common.edit"), onSelect: () => setMilestoneDialog({ mode: "edit", bucket }) },
-										{ label: t("common.archive"), onSelect: () => void handleArchiveMilestone(bucket) },
-										{ label: t("common.remove"), onSelect: () => openRemoveModal(bucket) },
+										...(activeCapabilities.canEdit
+											? [{ label: t("common.edit"), onSelect: () => setMilestoneDialog({ mode: "edit", bucket }) }]
+											: []),
+										...(activeCapabilities.canArchive
+											? [{ label: t("common.archive"), onSelect: () => void handleArchiveMilestone(bucket) }]
+											: []),
+										...(activeCapabilities.canRemove
+											? [{ label: t("common.remove"), onSelect: () => openRemoveModal(bucket) }]
+											: []),
 									]}
 								/>
 							</div>
@@ -459,7 +495,9 @@ export default function MilestonesPage({
 	};
 
 	const completedToggle = groupToggle(COMPLETED_GROUP_KEY, false);
-	const noMilestones = !isSearchActive && milestoneCount === 0;
+	const archivedToggle = groupToggle(ARCHIVED_GROUP_KEY, false);
+	const showsArchivedMilestones = !isSearchActive && archivedMilestones.length > 0;
+	const noMilestones = !isSearchActive && milestoneCount === 0 && archivedMilestones.length === 0;
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
 	const editedBucket = milestoneDialog?.mode === "edit" ? milestoneDialog.bucket : undefined;
 	const milestonesTitle = localizedAppPage(APP_PAGES.milestones, t).label;
@@ -544,6 +582,20 @@ export default function MilestonesPage({
 									</div>
 								)}
 							</div>
+						)}
+						{showsArchivedMilestones && (
+							<ArchivedMilestonesSection
+								milestones={archivedMilestones}
+								listId={archivedListId}
+								isOpen={archivedToggle.isOpen}
+								onToggle={archivedToggle.onToggle}
+								canRestore={archivedCapabilities.canRestore}
+								canDelete={archivedCapabilities.canDelete}
+								busyId={archivedBusyId}
+								dateFormat={dateFormat}
+								onRestore={(milestone) => void handleRestoreMilestone(milestone)}
+								onDelete={(milestone) => void handleDeleteMilestone(milestone)}
+							/>
 						)}
 					</div>
 				)}
@@ -797,5 +849,108 @@ function Chevron({ isOpen }: { isOpen: boolean }) {
 		>
 			<path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
 		</svg>
+	);
+}
+
+interface ArchivedMilestonesSectionProps {
+	milestones: Milestone[];
+	listId: string;
+	isOpen: boolean;
+	onToggle: () => void;
+	canRestore: boolean;
+	canDelete: boolean;
+	busyId: string | null;
+	dateFormat?: string;
+	onRestore: (milestone: Milestone) => void;
+	onDelete: (milestone: Milestone) => void;
+}
+
+function ArchivedMilestonesSection({
+	milestones,
+	listId,
+	isOpen,
+	onToggle,
+	canRestore,
+	canDelete,
+	busyId,
+	dateFormat,
+	onRestore,
+	onDelete,
+}: ArchivedMilestonesSectionProps) {
+	const { t } = useI18n();
+	return (
+		<div className="border-t border-line-soft first:border-t-0">
+			<GroupBar
+				name={t("milestones.archivedMilestones")}
+				count={milestones.length}
+				controls={listId}
+				isOpen={isOpen}
+				onToggle={onToggle}
+			/>
+			{isOpen && (
+				<ul id={listId} role="list" className="border-t border-line-soft">
+					{milestones.map((milestone) => (
+						<ArchivedMilestoneRow
+							key={milestone.id}
+							milestone={milestone}
+							canRestore={canRestore}
+							canDelete={canDelete}
+							isBusy={busyId === milestone.id}
+							dateFormat={dateFormat}
+							onRestore={onRestore}
+							onDelete={onDelete}
+						/>
+					))}
+				</ul>
+			)}
+		</div>
+	);
+}
+
+function ArchivedMilestoneRow({
+	milestone,
+	canRestore,
+	canDelete,
+	isBusy,
+	dateFormat,
+	onRestore,
+	onDelete,
+}: {
+	milestone: Milestone;
+	canRestore: boolean;
+	canDelete: boolean;
+	isBusy: boolean;
+	dateFormat?: string;
+	onRestore: (milestone: Milestone) => void;
+	onDelete: (milestone: Milestone) => void;
+}) {
+	const { t } = useI18n();
+	return (
+		<li className="flex min-h-[36px] flex-wrap items-center justify-between gap-3 border-t border-line-soft panel-gutter py-1.5 first:border-t-0">
+			<div className="flex min-w-0 items-center gap-2.5">
+				<span className="font-mono text-xs text-ink-3">{milestone.id}</span>
+				<span className="truncate text-sm font-medium text-ink">{milestone.title}</span>
+				<MilestoneDueDate dueDate={milestone.dueDate} dateFormat={dateFormat} />
+			</div>
+			{(canRestore || canDelete) && (
+				<div className="flex shrink-0 items-center gap-1.5">
+					{canRestore && (
+						<button type="button" disabled={isBusy} onClick={() => onRestore(milestone)} className={QUIET_CONTROL}>
+							{t("common.restore")}
+						</button>
+					)}
+					{canDelete && (
+						<button
+							type="button"
+							disabled={isBusy}
+							onClick={() => onDelete(milestone)}
+							className={`${QUIET_CONTROL} text-blocked`}
+						>
+							{t("common.delete")}
+						</button>
+					)}
+				</div>
+			)}
+		</li>
 	);
 }

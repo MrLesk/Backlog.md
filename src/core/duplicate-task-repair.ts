@@ -13,6 +13,7 @@ import type { TaskCorpusSnapshot } from "./content-store.ts";
 export type DuplicateTaskLocation = "active" | "archived";
 
 export interface DuplicateRepairChange {
+	kind?: "task" | ContentRecordKind;
 	sourcePath: string;
 	targetPath: string;
 	oldId: string;
@@ -42,6 +43,7 @@ export interface CrossBranchDuplicateFinding {
 
 export interface DuplicateRepairPlan {
 	groups: DuplicateGroup[];
+	contentGroups?: ContentDuplicateGroup[];
 	crossBranchFindings: CrossBranchDuplicateFinding[];
 	changes: DuplicateRepairChange[];
 	references: DuplicateReferenceReview[];
@@ -56,6 +58,7 @@ export interface DuplicateRepairResult {
 	changes: DuplicateRepairChange[];
 	references: DuplicateReferenceReview[];
 	remainingGroups: DuplicateGroup[];
+	remainingContentGroups?: ContentDuplicateGroup[];
 }
 
 export interface ContentDuplicateRecordItem {
@@ -1066,4 +1069,55 @@ export async function applyDuplicateContentIdRepair(
 			remainingGroups,
 		};
 	});
+}
+
+function mergeDuplicateReferences(
+	left: DuplicateReferenceReview[],
+	right: DuplicateReferenceReview[],
+): DuplicateReferenceReview[] {
+	const byLine = new Map<string, DuplicateReferenceReview>();
+	for (const reference of [...left, ...right]) {
+		const key = `${reference.path}:${reference.line}`;
+		const existing = byLine.get(key);
+		if (!existing) {
+			byLine.set(key, { ...reference, ids: [...reference.ids] });
+			continue;
+		}
+		for (const id of reference.ids) {
+			if (!existing.ids.includes(id)) {
+				existing.ids.push(id);
+			}
+		}
+	}
+	return [...byLine.values()];
+}
+
+export function combineDuplicateRepairPlans(
+	taskPlan: DuplicateRepairPlan,
+	contentPlan: ContentDuplicateRepairPlan,
+): DuplicateRepairPlan {
+	if (contentPlan.groups.length === 0) {
+		return {
+			...taskPlan,
+			contentGroups: [],
+		};
+	}
+
+	const taskBlocked = taskPlan.groups.length > 0 ? taskPlan.blockedReasons : [];
+	const blockedReasons = [...new Set([...taskBlocked, ...contentPlan.blockedReasons])];
+	const totalGroups = taskPlan.groups.length + contentPlan.groups.length;
+	const referenceScanComplete =
+		(taskPlan.groups.length === 0 || taskPlan.referenceScanComplete) && contentPlan.referenceScanComplete;
+
+	return {
+		groups: taskPlan.groups,
+		contentGroups: contentPlan.groups,
+		crossBranchFindings: taskPlan.crossBranchFindings,
+		changes: [...taskPlan.changes, ...contentPlan.changes],
+		references: mergeDuplicateReferences(taskPlan.references, contentPlan.references),
+		referenceScanComplete,
+		blockedReasons,
+		repairable: totalGroups > 0 && blockedReasons.length === 0,
+		fingerprint: `${taskPlan.fingerprint}:${contentPlan.fingerprint}`,
+	};
 }

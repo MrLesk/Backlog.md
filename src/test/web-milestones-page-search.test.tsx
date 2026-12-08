@@ -49,6 +49,8 @@ let activeRoot: Root | null = null;
 const originalUpdateMilestone = apiClient.updateMilestone.bind(apiClient);
 const originalRemoveMilestone = apiClient.removeMilestone.bind(apiClient);
 const originalArchiveMilestone = apiClient.archiveMilestone.bind(apiClient);
+const originalRestoreMilestone = apiClient.restoreMilestone.bind(apiClient);
+const originalDeleteMilestone = apiClient.deleteMilestone.bind(apiClient);
 const originalUpdateTask = apiClient.updateTask.bind(apiClient);
 
 /** Shows where the page navigated, for the rows that open a task. */
@@ -97,6 +99,7 @@ const renderPage = (
 		onRefreshData?: () => Promise<void>;
 		dateFormat?: string;
 		showLocation?: boolean;
+		archivedMilestones?: Milestone[];
 	} = {},
 ): HTMLElement => {
 	setupDom();
@@ -110,7 +113,7 @@ const renderPage = (
 					tasks={tasks}
 					statuses={["To Do", "In Progress", "Done"]}
 					milestoneEntities={milestoneEntities}
-					archivedMilestones={[]}
+					archivedMilestones={options.archivedMilestones ?? []}
 					onRefreshData={options.onRefreshData}
 					dateFormat={options.dateFormat}
 				/>
@@ -219,6 +222,8 @@ afterEach(() => {
 	apiClient.updateMilestone = originalUpdateMilestone;
 	apiClient.removeMilestone = originalRemoveMilestone;
 	apiClient.archiveMilestone = originalArchiveMilestone;
+	apiClient.restoreMilestone = originalRestoreMilestone;
+	apiClient.deleteMilestone = originalDeleteMilestone;
 	apiClient.updateTask = originalUpdateTask;
 });
 
@@ -459,6 +464,63 @@ describe("Web milestones page search", () => {
 		await chooseMilestoneAction(container, "Archive");
 		expect(archivedIds).toEqual(["m-1"]);
 		expect(refreshCount).toBe(1);
+	});
+
+	it("restores and deletes archived milestones from the collapsible Archived milestones group", async () => {
+		const restoredIds: string[] = [];
+		const deletedIds: string[] = [];
+		let refreshCount = 0;
+		apiClient.restoreMilestone = async (id: string) => {
+			restoredIds.push(id);
+			return { success: true };
+		};
+		apiClient.deleteMilestone = async (id: string) => {
+			deletedIds.push(id);
+			return { success: true };
+		};
+
+		const archivedMilestone: Milestone = {
+			id: "m-0",
+			title: "Legacy Release",
+			description: "",
+			rawContent: "",
+			dueDate: "2026-06-01",
+		};
+		const container = renderPage(baseTasks, {
+			archivedMilestones: [archivedMilestone],
+			onRefreshData: async () => {
+				refreshCount += 1;
+			},
+		});
+
+		const archivedToggle = Array.from(container.querySelectorAll("button")).find((button) =>
+			button.textContent?.includes("Archived milestones"),
+		);
+		expect(archivedToggle).toBeTruthy();
+		clickElement(archivedToggle as HTMLButtonElement);
+		expect(container.textContent).toContain("Legacy Release");
+
+		const restoreButton = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent === "Restore",
+		);
+		const deleteButton = Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent === "Delete",
+		);
+		expect(restoreButton).toBeTruthy();
+		expect(deleteButton).toBeTruthy();
+
+		window.confirm = () => false;
+		await clickElementAsync(restoreButton as HTMLButtonElement);
+		await clickElementAsync(deleteButton as HTMLButtonElement);
+		expect(restoredIds).toEqual([]);
+		expect(deletedIds).toEqual([]);
+
+		window.confirm = () => true;
+		await clickElementAsync(restoreButton as HTMLButtonElement);
+		await clickElementAsync(deleteButton as HTMLButtonElement);
+		expect(restoredIds).toEqual(["m-0"]);
+		expect(deletedIds).toEqual(["m-0"]);
+		expect(refreshCount).toBe(2);
 	});
 
 	it("moves a task dragged onto another milestone and sends nothing for a drop on its own milestone", async () => {

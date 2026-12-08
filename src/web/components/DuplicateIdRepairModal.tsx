@@ -46,18 +46,29 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 		}
 	};
 
+	const contentGroups = Array.isArray(plan.contentGroups) ? plan.contentGroups : [];
+	const totalGroupCount = plan.groups.length + contentGroups.length;
+	const hasContentDuplicates = contentGroups.length > 0;
+	const modalTitleKey = hasContentDuplicates ? "duplicates.modalRecordTitle" : "duplicates.modalTitle";
+	const confirmRenameOneKey = hasContentDuplicates
+		? "duplicates.confirmRenameRecordOne"
+		: "duplicates.confirmRenameOne";
+	const confirmRenameOtherKey = hasContentDuplicates
+		? "duplicates.confirmRenameRecordOther"
+		: "duplicates.confirmRenameOther";
+
 	return (
 		<Modal
 			isOpen={isOpen}
 			onClose={handleClose}
-			title={t("duplicates.modalTitle")}
+			title={t(modalTitleKey)}
 			maxWidthClass="max-w-4xl"
 			disableEscapeClose={isRepairing}
 			initialFocusRef={cancelButtonRef}
 		>
 			<div className="space-y-5">
 				<p className="text-sm text-ink-2">
-					{tPlural(plan.groups.length, "duplicates.modalIntroOne", "duplicates.modalIntroOther")}
+					{tPlural(totalGroupCount, "duplicates.modalIntroOne", "duplicates.modalIntroOther")}
 				</p>
 
 				<div>
@@ -118,7 +129,7 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 					<div className="rounded-control border border-you bg-you-bg p-4">
 						<h3 className="text-sm font-semibold text-you">{t("duplicates.confirmRepair")}</h3>
 						<p className="mt-1 text-sm text-you">
-							{tPlural(plan.changes.length, "duplicates.confirmRenameOne", "duplicates.confirmRenameOther")}
+							{tPlural(plan.changes.length, confirmRenameOneKey, confirmRenameOtherKey)}
 						</p>
 					</div>
 				)}
