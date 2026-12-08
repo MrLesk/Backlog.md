@@ -1,11 +1,6 @@
 import { lstat, mkdir, rename as moveFile, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import {
-	ARCHIVED_TASK_DIRECTORIES,
-	DEFAULT_DIRECTORIES,
-	DEFAULT_STATUSES,
-	FALLBACK_STATUS,
-} from "../constants/index.ts";
+import { DEFAULT_DIRECTORIES, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
 import {
 	type DraftFileReference,
 	DraftIdentityError,
@@ -18,7 +13,7 @@ import {
 } from "../file-system/operations.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations } from "../git/operations.ts";
 import { FrontmatterReferenceError } from "../markdown/frontmatter.ts";
-import { parseTask } from "../markdown/parser.ts";
+import { parseDecision, parseDocument, parseTask } from "../markdown/parser.ts";
 import { serializeDecision } from "../markdown/serializer.ts";
 import {
 	assertSectionInputHasNoMarkerLines,
@@ -27,22 +22,28 @@ import {
 } from "../markdown/structured-sections.ts";
 import {
 	type AcceptanceCriterion,
+	type AssetSaveInput,
 	type BacklogConfig,
 	type ContentRecord,
 	type ContentRecordKind,
 	type Decision,
 	type DecisionCreateInput,
+	type DecisionDetail,
+	type DecisionSupersedeResult,
+	type DecisionSupersedeTarget,
 	type DecisionUpdateInput,
-	DOCUMENT_TYPE_VALUES,
 	type Document,
+	type DocumentAdoptInput,
 	type DocumentCreateInput,
+	type DocumentDetail,
 	type DocumentSelectorKind,
-	type DocumentType,
 	type DocumentUpdateInput,
 	EntityType,
 	isReadOnlyTask,
 	isWorkingCopyTask,
+	type ManagedDocument,
 	type Milestone,
+	type SavedAsset,
 	type SearchFilters,
 	type Task,
 	type TaskCommentInput,
@@ -71,9 +72,8 @@ import {
 	detectContentIdentityIssues,
 } from "../utils/duplicate-detection.ts";
 import { openInEditor, startEditorWithoutTerminal } from "../utils/editor.ts";
-import { isAmbiguousIdError } from "../utils/entity-id.ts";
+import { isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
-import { generateNextDecisionId, generateNextDocId } from "../utils/id-generators.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import {
 	buildGlobPattern,
@@ -84,12 +84,6 @@ import {
 	normalizeId,
 } from "../utils/prefix-config.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
-import {
-	formatValidProjectValues,
-	getProjectValues,
-	noProjectsConfiguredMessage,
-	resolveProjectValue,
-} from "../utils/project-config.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -128,15 +122,28 @@ import { upsertTaskUpdatedDate } from "../utils/task-updated-date.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcTimestamp, normalizeStoredTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { moveWithoutReplacing } from "./archived-task-move.ts";
-import { migrateConfig, needsMigration } from "./config-migration.ts";
+import { writeAssetToDirectory } from "./assets.ts";
 import { ContentStore, type TaskCorpusSnapshot } from "./content-store.ts";
 import {
+	applyDuplicateContentIdRepair,
 	applyDuplicateTaskIdRepair,
+	type ContentDuplicateRepairPlan,
+	type ContentDuplicateRepairResult,
 	type DuplicateRepairPlan,
 	type DuplicateRepairResult,
+	previewDuplicateContentIdRepair,
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
-import { migrateDraftPrefixes, needsDraftPrefixMigration } from "./prefix-migration.ts";
+import {
+	assertNoDecisionSupersessionCycle,
+	buildDecisionLineage,
+	normalizeValidatedDocumentAdoptInput,
+	normalizeValidatedDocumentCreateInput,
+	normalizeValidatedDocumentUpdateChanges,
+	resolveDecisionCapabilities,
+	resolveDocumentCapabilities,
+} from "./record-lifecycle.ts";
+import { computeDecisionBacklinks, computeDocumentBacklinks, normalizeDecisionReferenceList } from "./record-links.ts";
 import {
 	calculateBlockOrdinals,
 	calculateNewOrdinal,
@@ -330,6 +337,7 @@ function buildUpdatedDateComparableTask(task: Task): Record<string, unknown> {
 		dependencies: task.dependencies ?? [],
 		references: task.references ?? [],
 		documentation: task.documentation ?? [],
+		decisions: task.decisions ?? [],
 		modifiedFiles: task.modifiedFiles ?? [],
 		rawContent: task.rawContent ?? "",
 		description: task.description,
@@ -344,7 +352,6 @@ function buildUpdatedDateComparableTask(task: Task): Record<string, unknown> {
 		subtasks: task.subtasks ?? [],
 		priority: task.priority,
 		type: task.type,
-		project: task.project,
 		onStatusChange: task.onStatusChange,
 	};
 }
@@ -358,16 +365,6 @@ function hasUpdatedDateRelevantChanges(originalTask: Task | null, nextTask: Task
 		JSON.stringify(buildUpdatedDateComparableTask(originalTask)) !==
 		JSON.stringify(buildUpdatedDateComparableTask(nextTask))
 	);
-}
-
-function normalizeDocumentTypeInput(type: unknown): DocumentType | undefined {
-	if (type === undefined) {
-		return undefined;
-	}
-	if (typeof type === "string" && (DOCUMENT_TYPE_VALUES as readonly string[]).includes(type)) {
-		return type as DocumentType;
-	}
-	throw new Error(`Document type must be one of: ${DOCUMENT_TYPE_VALUES.join(", ")}.`);
 }
 
 function formatAvailableIndexHint(items: AcceptanceCriterion[], emptyMessage: string): string {
@@ -440,7 +437,7 @@ function assertSectionInputsSafe(input: {
  * Core refused an operation because of the state the record is in: a task, a document or a
  * decision. The message is the answer for the caller, so every interface reports it as it is.
  */
-export class RecordRefusedError extends Error {}
+export { RecordRefusedError };
 
 export class DocumentNotFoundError extends Error {}
 
@@ -736,14 +733,27 @@ export class Core {
 			recordsDirectory
 				? {
 						directory: recordsDirectory,
-						config: migrateConfig({ projectName: "Workspace", filesystemOnly: true, remoteOperations: false }),
+						config: {
+							projectName: "Workspace",
+							statuses: [...DEFAULT_STATUSES],
+							labels: [],
+							dateFormat: "yyyy-mm-dd",
+							filesystemOnly: true,
+							remoteOperations: false,
+							autoCommit: false,
+							bypassGitHooks: false,
+							checkActiveBranches: false,
+							activeBranchDays: 30,
+							autoOpenBrowser: false,
+							defaultPort: 6420,
+						},
 					}
 				: undefined,
 		);
 		this.git = new GitOperations(projectRoot, null, () => this.fs.loadConfig());
 		this.branchTaskLoader = new BranchTaskLoader(this.git);
 		// Disable watchers by default for CLI commands (non-interactive)
-		// Interactive modes (TUI, browser, MCP) should explicitly pass enableWatchers: true
+		// Interactive modes (TUI, browser) should explicitly pass enableWatchers: true
 		this.enableWatchers = options?.enableWatchers ?? false;
 		// Note: Config is loaded lazily when needed since constructor can't be async
 	}
@@ -817,6 +827,18 @@ export class Core {
 		const result = await applyDuplicateTaskIdRepair(this, expectedFingerprint);
 		if (this.contentStore) {
 			await this.contentStore.refreshTasks();
+		}
+		return result;
+	}
+
+	async previewDuplicateContentIdRepair(): Promise<ContentDuplicateRepairPlan> {
+		return await previewDuplicateContentIdRepair(this);
+	}
+
+	async repairDuplicateContentIds(expectedFingerprint: string): Promise<ContentDuplicateRepairResult> {
+		const result = await applyDuplicateContentIdRepair(this, expectedFingerprint);
+		if (this.contentStore) {
+			await this.contentStore.refreshContentRecords();
 		}
 		return result;
 	}
@@ -1230,22 +1252,6 @@ export class Core {
 		return canonical;
 	}
 
-	private async normalizeProject(value: string | undefined): Promise<string | undefined> {
-		if (value === undefined || value === "") {
-			return undefined;
-		}
-		const config = await this.fs.loadConfig();
-		const configuredProjects = getProjectValues(config);
-		if (configuredProjects.length === 0) {
-			throw new Error(noProjectsConfiguredMessage(this.fs.configFilePath));
-		}
-		const canonical = resolveProjectValue(value, config);
-		if (!canonical) {
-			throw new Error(`Invalid project: ${value}. Valid projects are: ${formatValidProjectValues(config)}`);
-		}
-		return canonical;
-	}
-
 	/**
 	 * Collect the records that name a task ID which demoting or deleting is about to vacate.
 	 *
@@ -1476,9 +1482,6 @@ export class Core {
 			if (filters?.type) {
 				searchFilters.type = filters.type;
 			}
-			if (filters?.project) {
-				searchFilters.project = filters.project;
-			}
 			if (filters?.priority) {
 				searchFilters.priority = filters.priority;
 			}
@@ -1678,8 +1681,16 @@ export class Core {
 		return this.fs.listDecisions();
 	}
 
+	listArchivedDecisions(): Promise<Decision[]> {
+		return this.fs.listArchivedDecisions();
+	}
+
 	listDocuments(): Promise<Document[]> {
 		return this.fs.listDocuments();
+	}
+
+	listArchivedDocuments(): Promise<Document[]> {
+		return this.fs.listArchivedDocuments();
 	}
 
 	/**
@@ -1742,6 +1753,38 @@ export class Core {
 			if (!isAmbiguousIdError(error)) throw error;
 		}
 		return { ...decision, sourceQuestion: undefined };
+	}
+
+	async getDecisionDetail(decisionId: string, options: { readOnly?: boolean } = {}): Promise<DecisionDetail | null> {
+		const decision = await this.getDecisionForView(decisionId);
+		if (!decision) return null;
+		const [statuses, activeDecisions, archivedDecisions, referencedBy] = await Promise.all([
+			this.getDecisionStatuses(),
+			this.fs.listDecisions(),
+			this.fs.listArchivedDecisions(),
+			computeDecisionBacklinks(this, decision),
+		]);
+		return {
+			decision,
+			capabilities: resolveDecisionCapabilities(decision, statuses, options.readOnly ?? false),
+			lineage: buildDecisionLineage(decision, [...activeDecisions, ...archivedDecisions]),
+			referencedBy,
+		};
+	}
+
+	async getDocumentDetail(
+		selector: string,
+		kind?: DocumentSelectorKind,
+		options: { readOnly?: boolean } = {},
+	): Promise<DocumentDetail | null> {
+		const document = await this.getDocument(selector, kind);
+		if (!document) return null;
+		const referencedBy = await computeDocumentBacklinks(this, document);
+		return {
+			document,
+			capabilities: resolveDocumentCapabilities(document, options.readOnly ?? false),
+			referencedBy,
+		};
 	}
 
 	/**
@@ -1843,206 +1886,6 @@ export class Core {
 		return this.git;
 	}
 
-	// Config migration
-	private parseLegacyInlineArray(value: string): string[] {
-		const items: string[] = [];
-		let current = "";
-		let quote: '"' | "'" | null = null;
-
-		const pushCurrent = () => {
-			const normalized = current.trim().replace(/\\(['"])/g, "$1");
-			if (normalized) {
-				items.push(normalized);
-			}
-			current = "";
-		};
-
-		for (let i = 0; i < value.length; i += 1) {
-			const ch = value[i];
-			const prev = i > 0 ? value[i - 1] : "";
-			if (quote) {
-				if (ch === quote && prev !== "\\") {
-					quote = null;
-					continue;
-				}
-				current += ch;
-				continue;
-			}
-			if (ch === '"' || ch === "'") {
-				quote = ch;
-				continue;
-			}
-			if (ch === ",") {
-				pushCurrent();
-				continue;
-			}
-			current += ch;
-		}
-		pushCurrent();
-		return items;
-	}
-
-	private stripYamlComment(value: string): string {
-		let quote: '"' | "'" | null = null;
-		for (let i = 0; i < value.length; i += 1) {
-			const ch = value[i];
-			const prev = i > 0 ? value[i - 1] : "";
-			if (quote) {
-				if (ch === quote && prev !== "\\") {
-					quote = null;
-				}
-				continue;
-			}
-			if (ch === '"' || ch === "'") {
-				quote = ch;
-				continue;
-			}
-			if (ch === "#") {
-				return value.slice(0, i).trimEnd();
-			}
-		}
-		return value;
-	}
-
-	private parseLegacyYamlValue(value: string): string {
-		const trimmed = this.stripYamlComment(value).trim();
-		const singleQuoted = trimmed.match(/^'(.*)'$/);
-		if (singleQuoted?.[1] !== undefined) {
-			return singleQuoted[1].replace(/''/g, "'");
-		}
-		const doubleQuoted = trimmed.match(/^"(.*)"$/);
-		if (doubleQuoted?.[1] !== undefined) {
-			return doubleQuoted[1].replace(/\\"/g, '"').replace(/\\'/g, "'");
-		}
-		return trimmed;
-	}
-
-	private async extractLegacyConfigMilestones(): Promise<string[]> {
-		try {
-			const configPath = this.fs.configFilePath;
-			const content = await Bun.file(configPath).text();
-			const lines = content.split("\n");
-			for (let i = 0; i < lines.length; i += 1) {
-				const line = lines[i] ?? "";
-				const match = line.match(/^(\s*)milestones\s*:\s*(.*)$/);
-				if (!match) {
-					continue;
-				}
-
-				const milestoneIndent = (match[1] ?? "").length;
-				const trailing = this.stripYamlComment(match[2] ?? "").trim();
-				if (trailing.startsWith("[")) {
-					let combined = trailing;
-					let closed = trailing.endsWith("]");
-					let j = i + 1;
-					while (!closed && j < lines.length) {
-						const segment = this.stripYamlComment(lines[j] ?? "").trim();
-						combined += segment;
-						if (segment.includes("]")) {
-							closed = true;
-							break;
-						}
-						j += 1;
-					}
-					if (closed) {
-						const openIndex = combined.indexOf("[");
-						const closeIndex = combined.lastIndexOf("]");
-						if (openIndex !== -1 && closeIndex > openIndex) {
-							const parsed = this.parseLegacyInlineArray(combined.slice(openIndex + 1, closeIndex));
-							return parsed.map((item) => this.parseLegacyYamlValue(item)).filter(Boolean);
-						}
-					}
-				}
-				if (trailing.length > 0) {
-					const single = this.parseLegacyYamlValue(trailing);
-					return single ? [single] : [];
-				}
-
-				const values: string[] = [];
-				for (let j = i + 1; j < lines.length; j += 1) {
-					const nextLine = lines[j] ?? "";
-					if (!nextLine.trim()) {
-						continue;
-					}
-					const nextIndent = nextLine.match(/^\s*/)?.[0].length ?? 0;
-					if (nextIndent <= milestoneIndent) {
-						break;
-					}
-					const trimmed = nextLine.trim();
-					if (!trimmed.startsWith("-")) {
-						continue;
-					}
-					const itemValue = this.parseLegacyYamlValue(trimmed.slice(1));
-					if (itemValue) {
-						values.push(itemValue);
-					}
-				}
-				return values;
-			}
-			return [];
-		} catch {
-			return [];
-		}
-	}
-
-	private async migrateLegacyConfigMilestonesToFiles(legacyMilestones: string[]): Promise<void> {
-		if (legacyMilestones.length === 0) {
-			return;
-		}
-		const existingMilestones = await this.fs.listMilestones();
-		const existingKeys = new Set<string>();
-		for (const milestone of existingMilestones) {
-			const idKey = milestone.id.trim().toLowerCase();
-			const titleKey = milestone.title.trim().toLowerCase();
-			if (idKey) {
-				existingKeys.add(idKey);
-			}
-			if (titleKey) {
-				existingKeys.add(titleKey);
-			}
-		}
-		for (const name of legacyMilestones) {
-			const normalized = name.trim();
-			const key = normalized.toLowerCase();
-			if (!normalized || existingKeys.has(key)) {
-				continue;
-			}
-			const created = await this.fs.createMilestone(normalized);
-			const createdIdKey = created.id.trim().toLowerCase();
-			const createdTitleKey = created.title.trim().toLowerCase();
-			if (createdIdKey) {
-				existingKeys.add(createdIdKey);
-			}
-			if (createdTitleKey) {
-				existingKeys.add(createdTitleKey);
-			}
-		}
-	}
-
-	async ensureConfigMigrated(): Promise<void> {
-		await this.ensureConfigLoaded();
-		const legacyMilestones = await this.extractLegacyConfigMilestones();
-		let config = await this.fs.loadConfig();
-		const needsSchemaMigration = !config || needsMigration(config);
-
-		if (needsSchemaMigration) {
-			config = migrateConfig(config || {});
-		}
-		if (legacyMilestones.length > 0) {
-			await this.migrateLegacyConfigMilestonesToFiles(legacyMilestones);
-		}
-		if (config && (needsSchemaMigration || legacyMilestones.length > 0)) {
-			// Rewrite config to apply schema defaults and strip legacy milestones key after successful migration.
-			await this.fs.saveConfig(config);
-		}
-
-		// Run draft prefix migration if needed (one-time migration)
-		// This renames task-*.md files in drafts/ to draft-*.md
-		if (needsDraftPrefixMigration(config)) {
-			await migrateDraftPrefixes(this.fs);
-		}
-	}
-
 	// ID generation
 	/**
 	 * Generates the next ID for a given entity type.
@@ -2070,7 +1913,12 @@ export class Core {
 			return generateNextSubtaskId(allIds, normalizedParent, prefix, config?.zeroPaddedIds);
 		}
 
-		return generateNextPrefixedId(allIds, prefix, config?.zeroPaddedIds);
+		const nextId = generateNextPrefixedId(allIds, prefix, config?.zeroPaddedIds);
+		return type === EntityType.Document || type === EntityType.Decision ? nextId.toLowerCase() : nextId;
+	}
+
+	async getOccupiedIds(type: EntityType): Promise<string[]> {
+		return await this.getExistingIdsForType(type);
 	}
 
 	/**
@@ -2118,10 +1966,7 @@ export class Core {
 		const globPattern = buildGlobPattern(taskPrefix.toLowerCase());
 		const directories: Array<{ path: string; type: "task" | "archived" }> = [
 			{ path: join(projectRoot, backlogDir, DEFAULT_DIRECTORIES.TASKS), type: "task" },
-			...ARCHIVED_TASK_DIRECTORIES.map((directory) => ({
-				path: join(projectRoot, backlogDir, directory),
-				type: "archived" as const,
-			})),
+			{ path: join(projectRoot, backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS), type: "archived" },
 		];
 		const entries: BranchTaskStateEntry[] = [];
 
@@ -2184,24 +2029,132 @@ export class Core {
 				return this.fs.listOccupiedDraftIds();
 			}
 			case EntityType.Document: {
-				// An archived document keeps its ID, so that ID is taken too.
-				const [documents, archivedDocuments] = await Promise.all([
-					this.fs.listDocuments(),
-					this.fs.listArchivedDocuments(),
-				]);
-				return [...documents, ...archivedDocuments].map((d) => d.id);
+				return this.getOccupiedContentRecordIds("document");
 			}
 			case EntityType.Decision: {
-				// An archived decision keeps its ID, so that ID is taken too.
-				const [decisions, archivedDecisions] = await Promise.all([
-					this.fs.listDecisions(),
-					this.fs.listArchivedDecisions(),
-				]);
-				return [...decisions, ...archivedDecisions].map((d) => d.id);
+				return this.getOccupiedContentRecordIds("decision");
 			}
 			default:
 				return [];
 		}
+	}
+
+	private async collectWorktreeContentIds(
+		worktreeProjectRoot: string,
+		backlogDir: string,
+		kind: ContentRecordKind,
+		prefix: string,
+	): Promise<string[]> {
+		const folders =
+			kind === "document"
+				? [DEFAULT_DIRECTORIES.DOCS, DEFAULT_DIRECTORIES.ARCHIVE_DOCS]
+				: [DEFAULT_DIRECTORIES.DECISIONS, DEFAULT_DIRECTORIES.ARCHIVE_DECISIONS];
+		const globPattern = kind === "document" ? "**/*.md" : "*.md";
+		const collected: string[] = [];
+
+		for (const folder of folders) {
+			const dirPath = join(worktreeProjectRoot, backlogDir, folder);
+			let files: string[];
+			try {
+				files = await Array.fromAsync(new Bun.Glob(globPattern).scan({ cwd: dirPath, followSymlinks: true }));
+			} catch {
+				continue;
+			}
+			for (const file of files) {
+				const fromName = extractIdFromFilename(basename(file), prefix);
+				if (fromName) collected.push(fromName);
+				try {
+					const text = await Bun.file(join(dirPath, ...file.split("/"))).text();
+					const parsed = kind === "document" ? parseDocument(text, file) : parseDecision(text);
+					if (parsed.id) collected.push(parsed.id);
+				} catch {
+					// Filename reservation above still protects unreadable sibling-worktree files.
+				}
+			}
+		}
+		return collected;
+	}
+
+	private async getOccupiedContentRecordIds(kind: ContentRecordKind): Promise<string[]> {
+		const config = await this.fs.loadConfig();
+		const prefix = kind === "document" ? "doc" : "decision";
+		const folders =
+			kind === "document"
+				? [DEFAULT_DIRECTORIES.DOCS, DEFAULT_DIRECTORIES.ARCHIVE_DOCS]
+				: [DEFAULT_DIRECTORIES.DECISIONS, DEFAULT_DIRECTORIES.ARCHIVE_DECISIONS];
+		const unreadableFiles: string[] = [];
+		const localRecords: Array<{ id: string; path?: string }> =
+			kind === "document"
+				? [
+						...(await this.fs.listDocuments(unreadableFiles)),
+						...(await this.fs.listArchivedDocuments(unreadableFiles)),
+					].filter((doc) => doc.kind !== "file")
+				: [
+						...(await this.fs.listDecisions(unreadableFiles)),
+						...(await this.fs.listArchivedDecisions(unreadableFiles)),
+					];
+
+		const occupied = new Set<string>();
+		for (const record of localRecords) {
+			if (record.id) occupied.add(record.id);
+			const fromName = record.path ? extractIdFromFilename(basename(record.path), prefix) : null;
+			if (fromName) occupied.add(fromName);
+		}
+		for (const unreadablePath of unreadableFiles) {
+			const fromName = extractIdFromFilename(basename(unreadablePath), prefix);
+			if (fromName) occupied.add(fromName);
+		}
+
+		const backlogDir = await this.getBacklogDirectoryName();
+		const projectRoot = this.fs.rootDir;
+		const [repoRoot, worktreeRoots] = await Promise.all([this.git.getRepositoryRoot(), this.git.listWorktreePaths()]);
+		if (repoRoot) {
+			const projectRelativePath = relative(repoRoot, projectRoot);
+			if (!projectRelativePath.startsWith("..") && !isAbsolute(projectRelativePath)) {
+				for (const worktreeRoot of worktreeRoots) {
+					const worktreeProjectRoot = projectRelativePath ? join(worktreeRoot, projectRelativePath) : worktreeRoot;
+					if (worktreeProjectRoot === projectRoot) continue;
+					for (const id of await this.collectWorktreeContentIds(worktreeProjectRoot, backlogDir, kind, prefix)) {
+						occupied.add(id);
+					}
+				}
+			}
+		}
+
+		if (config?.filesystemOnly !== true) {
+			if (config?.remoteOperations !== false) {
+				try {
+					await this.git.fetch();
+				} catch {
+					// Keep scanning local branches when a configured remote cannot be reached.
+				}
+			}
+			try {
+				const branches = await this.git.listAllBranches();
+				const idPattern = new RegExp(`${prefix}-(\\d+)`, "i");
+				const branchResults = await Promise.all(
+					branches.map(async (branch) => {
+						const files: string[] = [];
+						for (const folder of folders) {
+							files.push(...(await this.git.listFilesInTree(branch, `${backlogDir}/${folder}`)));
+						}
+						return files
+							.map((file) => {
+								const match = file.match(idPattern);
+								return match ? `${prefix}-${match[1]}` : null;
+							})
+							.filter((id): id is string => id !== null);
+					}),
+				);
+				for (const branchIds of branchResults) {
+					for (const id of branchIds) occupied.add(id);
+				}
+			} catch {
+				// Non-Git directories rely on working-copy IDs above.
+			}
+		}
+
+		return [...occupied];
 	}
 
 	private async writePreparedTask(task: Task, isDraft: boolean): Promise<string> {
@@ -2300,6 +2253,7 @@ export class Core {
 		const normalizedDependencies = parseDelimitedStringList(input.dependencies) ?? [];
 		const normalizedReferences = normalizeStringList(input.references) ?? [];
 		const normalizedDocumentation = normalizeStringList(input.documentation) ?? [];
+		const normalizedDecisions = normalizeDecisionReferenceList(normalizeStringList(input.decisions));
 		const normalizedModifiedFiles = normalizeStringList(input.modifiedFiles) ?? [];
 		const dueDate = normalizeDueDate(input.dueDate, "Due date");
 
@@ -2314,7 +2268,6 @@ export class Core {
 
 		const priority = await this.normalizePriority(input.priority);
 		const type = await this.normalizeTaskType(input.type);
-		const project = await this.normalizeProject(input.project);
 		const createdDate = formatUtcTimestamp();
 		if (
 			input.ordinal !== undefined &&
@@ -2379,6 +2332,7 @@ export class Core {
 				dependencies: validDependencies,
 				references: normalizedReferences,
 				documentation: normalizedDocumentation,
+				...(normalizedDecisions.length > 0 && { decisions: normalizedDecisions }),
 				modifiedFiles: normalizedModifiedFiles,
 				rawContent: input.rawContent ?? "",
 				createdDate,
@@ -2386,7 +2340,6 @@ export class Core {
 				...(parentTaskId && { parentTaskId }),
 				...(priority && { priority }),
 				...(type && { type }),
-				...(project && { project }),
 				...(typeof ordinal === "number" && { ordinal }),
 				...(typeof input.milestone === "string" &&
 					input.milestone.trim().length > 0 && {
@@ -2618,18 +2571,6 @@ export class Core {
 			}
 		}
 
-		if (input.project !== undefined) {
-			const normalizedProject = input.project === null ? undefined : await this.normalizeProject(input.project);
-			if ((task.project ?? undefined) !== normalizedProject) {
-				if (normalizedProject === undefined) {
-					delete task.project;
-				} else {
-					task.project = normalizedProject;
-				}
-				mutated = true;
-			}
-		}
-
 		if (input.milestone !== undefined) {
 			const normalizedMilestone =
 				input.milestone === null ? undefined : input.milestone.trim().length > 0 ? input.milestone.trim() : undefined;
@@ -2816,6 +2757,43 @@ export class Core {
 		};
 
 		resolveDocumentation();
+
+		const resolveDecisions = (): void => {
+			let currentDecisions = normalizeDecisionReferenceList(task.decisions);
+			if (input.decisions !== undefined) {
+				const sanitizedDecisions = normalizeDecisionReferenceList(normalizeStringList(input.decisions));
+				if (!stringArraysEqual(sanitizedDecisions, currentDecisions)) {
+					task.decisions = sanitizedDecisions;
+					mutated = true;
+				}
+				currentDecisions = sanitizedDecisions;
+			}
+
+			const decisionsToAdd = normalizeDecisionReferenceList(normalizeStringList(input.addDecisions));
+			if (decisionsToAdd.length > 0) {
+				const existingSet = new Set(currentDecisions);
+				for (const decId of decisionsToAdd) {
+					if (!existingSet.has(decId)) {
+						currentDecisions.push(decId);
+						existingSet.add(decId);
+						mutated = true;
+					}
+				}
+				task.decisions = currentDecisions;
+			}
+
+			const decisionsToRemove = normalizeDecisionReferenceList(normalizeStringList(input.removeDecisions));
+			if (decisionsToRemove.length > 0) {
+				const removalSet = new Set(decisionsToRemove);
+				const filtered = currentDecisions.filter((decId) => !removalSet.has(decId));
+				if (!stringArraysEqual(filtered, currentDecisions)) {
+					task.decisions = filtered;
+					mutated = true;
+				}
+			}
+		};
+
+		resolveDecisions();
 
 		const resolveModifiedFiles = (): void => {
 			if (input.modifiedFiles === undefined) {
@@ -4671,6 +4649,8 @@ export class Core {
 					if (!replacement) throw new RecordRefusedError(`Replacement decision ${input.supersededBy} not found.`);
 					if (decisionIdKey(replacement.id) === decisionIdKey(existing.id))
 						throw new RecordRefusedError("A decision cannot supersede itself.");
+					const allDecisions = [...(await this.fs.listDecisions()), ...(await this.fs.listArchivedDecisions())];
+					assertNoDecisionSupersessionCycle(existing.id, replacement.id, allDecisions);
 					updated.supersededBy = decisionIdKey(replacement.id) ?? replacement.id;
 				}
 			}
@@ -4696,7 +4676,7 @@ export class Core {
 	private async newDecision(input: DecisionCreateInput): Promise<Decision> {
 		assertDecisionInput(input, "create");
 		return {
-			id: await generateNextDecisionId(this),
+			id: await this.generateNextId(EntityType.Decision),
 			title: input.title,
 			date: formatUtcTimestamp(),
 			status: await this.resolveDecisionWriteStatus(input.status),
@@ -4712,8 +4692,149 @@ export class Core {
 		return await this.withCreateLock(async () => {
 			const decision = await this.newDecision(input);
 			await this.createDecision(decision, autoCommit);
+			this.contentStore?.addDecision(decision);
 			return decision;
 		});
+	}
+
+	async acceptDecision(decisionId: string, autoCommit?: boolean): Promise<Decision> {
+		const statuses = await this.getDecisionStatuses();
+		const existing = await this.getDecision(decisionId);
+		if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+		if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
+		const capabilities = resolveDecisionCapabilities(existing, statuses);
+		if (!capabilities.acceptedStatus) {
+			throw new RecordRefusedError(
+				`Decision status "accepted" is not configured. Configured statuses: ${statuses.join(", ")}.`,
+			);
+		}
+		if (existing.status.trim().toLowerCase() === "superseded" || existing.supersededBy) {
+			throw new RecordRefusedError(
+				`Decision ${existing.id} is superseded${existing.supersededBy ? ` by ${existing.supersededBy}` : ""} and cannot be accepted.`,
+			);
+		}
+		return await this.updateDecisionFromInput(existing.id, { status: capabilities.acceptedStatus }, autoCommit);
+	}
+
+	async rejectDecision(decisionId: string, autoCommit?: boolean): Promise<Decision> {
+		const statuses = await this.getDecisionStatuses();
+		const existing = await this.getDecision(decisionId);
+		if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+		if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
+		const capabilities = resolveDecisionCapabilities(existing, statuses);
+		if (!capabilities.rejectedStatus) {
+			throw new RecordRefusedError(
+				`Decision status "rejected" is not configured. Configured statuses: ${statuses.join(", ")}.`,
+			);
+		}
+		if (existing.status.trim().toLowerCase() === "superseded" || existing.supersededBy) {
+			throw new RecordRefusedError(
+				`Decision ${existing.id} is superseded${existing.supersededBy ? ` by ${existing.supersededBy}` : ""} and cannot be rejected.`,
+			);
+		}
+		return await this.updateDecisionFromInput(existing.id, { status: capabilities.rejectedStatus }, autoCommit);
+	}
+
+	async supersedeDecision(
+		decisionId: string,
+		target: DecisionSupersedeTarget,
+		autoCommit?: boolean,
+	): Promise<DecisionSupersedeResult> {
+		const statuses = await this.getDecisionStatuses();
+		const supersededStatus = statuses.find((item) => item.trim().toLowerCase() === "superseded");
+		if (!supersededStatus) {
+			throw new RecordRefusedError(
+				`Decision status "superseded" is not configured. Configured statuses: ${statuses.join(", ")}.`,
+			);
+		}
+
+		if ("existingId" in target) {
+			const trimmedTarget = typeof target.existingId === "string" ? target.existingId.trim() : "";
+			if (!trimmedTarget) {
+				throw new RecordRefusedError("Replacement decision ID is required.");
+			}
+			const precheck = await this.getDecision(decisionId);
+			if (!precheck) throw new Error(decisionNotFoundMessage(decisionId));
+			if (precheck.archived) throw new ContentRecordArchivedError("decision", precheck.id);
+			if (precheck.status.trim().toLowerCase() === "rejected") {
+				throw new RecordRefusedError(`Rejected decision ${precheck.id} cannot be superseded.`);
+			}
+			const replacement = await this.getDecision(trimmedTarget);
+			if (!replacement) throw new RecordRefusedError(`Replacement decision ${trimmedTarget} not found.`);
+			if (replacement.archived) {
+				throw new RecordRefusedError(`Archived decision ${replacement.id} cannot supersede ${precheck.id}.`);
+			}
+			if (replacement.status.trim().toLowerCase() === "rejected") {
+				throw new RecordRefusedError(`Rejected decision ${replacement.id} cannot supersede ${precheck.id}.`);
+			}
+			const superseded = await this.updateDecisionFromInput(
+				precheck.id,
+				{ status: supersededStatus, supersededBy: replacement.id },
+				autoCommit,
+			);
+			return { superseded, successor: replacement, createdSuccessor: false };
+		}
+
+		const acceptedDefault = statuses.find((item) => item.trim().toLowerCase() === "accepted");
+		const createPayload: DecisionCreateInput = {
+			...target,
+			status: target.status ?? acceptedDefault,
+		};
+		assertDecisionInput(createPayload, "create");
+
+		return await this.withCreateLock(() =>
+			this.fs.withContentRecordLock("decision", decisionId, async () => {
+				const existing = await this.getDecision(decisionId);
+				if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+				if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
+				if (existing.status.trim().toLowerCase() === "rejected") {
+					throw new RecordRefusedError(`Rejected decision ${existing.id} cannot be superseded.`);
+				}
+				if (existing.status.trim().toLowerCase() === "superseded" || existing.supersededBy) {
+					throw new RecordRefusedError(
+						`Decision ${existing.id} is already superseded${existing.supersededBy ? ` by ${existing.supersededBy}` : ""}.`,
+					);
+				}
+
+				const commit = await this.shouldAutoCommit(autoCommit);
+				const successor = await this.newDecision(createPayload);
+				if (commit) {
+					await this.checkDecisionCommitPath(existing);
+					await this.checkDecisionCommitPath(successor);
+				}
+				const { filepath: successorPath } = await this.fs
+					.saveDecision(successor)
+					.catch(refuseBrokenFrontmatterReference);
+				const updatedOld: Decision = {
+					...existing,
+					status: supersededStatus,
+					supersededBy: decisionIdKey(successor.id) ?? successor.id,
+					date: normalizeStoredTimestamp(existing.date),
+					updatedDate: formatUtcTimestamp(),
+				};
+				const { filepath: oldPath, movedFrom } = await this.fs
+					.saveDecision(updatedOld)
+					.catch(refuseBrokenFrontmatterReference);
+
+				this.contentStore?.addDecision(successor);
+				this.contentStore?.addDecision(updatedOld);
+
+				if (commit) {
+					await this.commitWrittenFile(
+						`backlog: Supersede ${existing.id} with ${successor.id}`,
+						movedFrom ? [movedFrom] : [],
+						successorPath,
+						[oldPath],
+					);
+				}
+
+				return {
+					superseded: (await this.getDecision(updatedOld.id)) ?? updatedOld,
+					successor: (await this.getDecision(successor.id)) ?? successor,
+					createdSuccessor: true,
+				};
+			}),
+		);
 	}
 
 	/** The task records the allocated ID before writing a decision. A retry can finish an
@@ -4831,30 +4952,96 @@ export class Core {
 	}
 
 	async createDocumentFromInput(input: DocumentCreateInput, autoCommit?: boolean): Promise<Document> {
-		const title = input.title.trim();
-		if (!title) {
-			throw new Error("Title is required to create a document.");
-		}
-
-		const subPath = normalizeDocumentSubPath(input.path);
-		const tags = normalizeStringList(input.tags);
-		const type = normalizeDocumentTypeInput(input.type) ?? "other";
+		const { title, content, type, subPath, tags } = normalizeValidatedDocumentCreateInput(input);
 		const document = await this.withCreateLock(async () => {
-			const id = normalizeDocumentId(await generateNextDocId(this));
+			const id = normalizeDocumentId(await this.generateNextId(EntityType.Document));
 			const document: Document = {
 				id,
 				title,
 				type,
 				createdDate: formatUtcTimestamp(),
-				rawContent: input.content ?? "",
+				rawContent: content,
 				...(tags && tags.length > 0 && { tags }),
 			};
 
 			await this.createDocument(document, autoCommit, subPath);
+			this.contentStore?.addDocument(document);
 			return document;
 		});
 
 		return (await this.getDocument(document.id)) ?? document;
+	}
+
+	async adoptDocument(
+		identifier: string,
+		input: DocumentAdoptInput = {},
+		autoCommit?: boolean,
+	): Promise<ManagedDocument> {
+		const trimmed = identifier.trim();
+		if (!trimmed) {
+			throw new RecordRefusedError("Provide a Markdown file path relative to the docs folder.");
+		}
+		const selector = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
+		const options = normalizeValidatedDocumentAdoptInput(input);
+
+		return await this.withCreateLock(() =>
+			this.fs.withContentRecordLock(
+				"document",
+				selector,
+				async () => {
+					const existing = await this.getDocument(selector);
+					if (!existing) {
+						throw new DocumentNotFoundError(documentNotFoundMessage(selector));
+					}
+					if (existing.archived) {
+						throw new ContentRecordArchivedError("document", existing.id);
+					}
+					if (existing.kind !== "file") {
+						throw new RecordRefusedError(`Document ${existing.id} is already managed.`);
+					}
+
+					const commit = await this.shouldAutoCommit(autoCommit);
+					const id = normalizeDocumentId(await this.generateNextId(EntityType.Document));
+					const subPath = existing.path.includes("/") ? existing.path.slice(0, existing.path.lastIndexOf("/")) : "";
+					const adopted: ManagedDocument = {
+						id,
+						title: options.title ?? existing.title,
+						type: options.type ?? "other",
+						createdDate: formatUtcTimestamp(),
+						rawContent: existing.rawContent,
+						...(options.tags && options.tags.length > 0 && { tags: options.tags }),
+					};
+
+					const { movedFrom, absolutePath } = await this.fs
+						.adoptDocumentFile(existing, adopted, subPath)
+						.catch(refuseBrokenFrontmatterReference);
+					this.contentStore?.removeDocument(existing.path);
+					this.contentStore?.addDocument(adopted);
+
+					if (commit) {
+						await this.commitWrittenFile(
+							`backlog: Adopt document ${existing.path} as ${adopted.id}`,
+							movedFrom ? [movedFrom] : [],
+							absolutePath,
+						);
+					}
+
+					const reloaded = await this.getDocument(adopted.id, "managed");
+					return reloaded && reloaded.kind !== "file" ? reloaded : adopted;
+				},
+				selector,
+			),
+		);
+	}
+
+	async saveAsset(input: AssetSaveInput, autoCommit?: boolean): Promise<SavedAsset> {
+		const assetsDir = join(this.fs.backlogDir, "assets");
+		const commit = await this.shouldAutoCommit(autoCommit);
+		const saved = await writeAssetToDirectory(assetsDir, input);
+		if (commit && !saved.deduplicated) {
+			await this.commitWrittenFile(`backlog: Add asset ${saved.filename}`, [], saved.absolutePath);
+		}
+		return saved;
 	}
 
 	/**
@@ -4902,13 +5089,10 @@ export class Core {
 
 	private async applyDocumentChanges(
 		existingDoc: Document,
-		input: Omit<DocumentUpdateInput, "id" | "selectorKind">,
+		rawInput: Omit<DocumentUpdateInput, "id" | "selectorKind">,
 		autoCommit?: boolean,
 	): Promise<Document> {
-		const normalizedTitle = input.title?.trim();
-		if (input.title !== undefined && !normalizedTitle) {
-			throw new Error("Document title cannot be empty.");
-		}
+		const input = normalizeValidatedDocumentUpdateChanges(rawInput);
 
 		if (existingDoc.kind === "file") {
 			if (input.tags !== undefined || input.type !== undefined || input.path !== undefined) {
@@ -4917,7 +5101,7 @@ export class Core {
 			if (input.title === undefined && input.content === undefined) return existingDoc;
 			const commit = await this.shouldAutoCommit(autoCommit);
 			const updated = await this.fs
-				.updateDocumentFile(existingDoc, { title: normalizedTitle, content: input.content })
+				.updateDocumentFile(existingDoc, { title: input.title, content: input.content })
 				.catch(refuseBrokenFrontmatterReference);
 			this.contentStore?.addDocument(updated);
 			if (commit) {
@@ -4929,16 +5113,13 @@ export class Core {
 			}
 			return updated;
 		}
-		const tags = input.tags !== undefined ? normalizeStringList(input.tags) : existingDoc.tags;
-		const type = normalizeDocumentTypeInput(input.type) ?? existingDoc.type;
-		const subPath =
-			input.path === undefined
-				? getDocumentSubPathFromRelativePath(existingDoc.path)
-				: normalizeDocumentSubPath(input.path);
+		const tags = input.tags !== undefined ? input.tags : existingDoc.tags;
+		const type = input.type ?? existingDoc.type;
+		const subPath = input.path === undefined ? getDocumentSubPathFromRelativePath(existingDoc.path) : input.path;
 		const updatedDoc: Document = {
 			...existingDoc,
 			id: normalizeDocumentId(existingDoc.id),
-			title: normalizedTitle ?? existingDoc.title,
+			title: input.title ?? existingDoc.title,
 			type,
 			rawContent: input.content ?? existingDoc.rawContent,
 			updatedDate: formatUtcTimestamp(),
@@ -4946,6 +5127,7 @@ export class Core {
 		};
 
 		await this.createDocument(updatedDoc, autoCommit, subPath);
+		this.contentStore?.addDocument(updatedDoc);
 		return (await this.getDocument(existingDoc.id, "managed")) ?? updatedDoc;
 	}
 
@@ -5167,11 +5349,7 @@ export class Core {
 		return [...new Set(ids)];
 	}
 
-	async listTasksWithMetadata(
-		includeBranchMeta = false,
-		filesystem = this.fs,
-		git = this.git,
-	): Promise<Array<Task & { lastModified?: Date; branch?: string }>> {
+	async listTasksWithMetadata(filesystem = this.fs): Promise<Array<Task & { lastModified?: Date }>> {
 		const tasks = await filesystem.listTasks();
 		return await Promise.all(
 			tasks.map(async (task) => {
@@ -5183,10 +5361,6 @@ export class Core {
 					return {
 						...task,
 						lastModified: new Date(stats.mtime),
-						// Only include branch if explicitly requested
-						...(includeBranchMeta && {
-							branch: (await git.getFileLastModifiedBranch(filePath)) || undefined,
-						}),
 					};
 				}
 				return task;
@@ -5615,7 +5789,7 @@ export class Core {
 
 		// Load local filesystem tasks first (needed for optimization)
 		const [localTasks, archivedTasks] = await Promise.all([
-			this.listTasksWithMetadata(false, filesystem, git),
+			this.listTasksWithMetadata(filesystem),
 			filesystem.listArchivedTasks(),
 		]);
 		if (projectChanged()) return await retryForCurrentProject();

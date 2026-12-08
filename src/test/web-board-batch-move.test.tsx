@@ -7,6 +7,7 @@ import type { Milestone, Task } from "../types/index.ts";
 import Board from "../web/components/Board.tsx";
 import { apiClient, type MoveTasksPayload } from "../web/lib/api.ts";
 import { createUnfilteredNesting } from "../web/lib/task-nesting.ts";
+import { selectComboboxOption } from "./react-dom-input.ts";
 
 const STATUSES = ["To Do", "In Progress", "Done"];
 
@@ -309,13 +310,9 @@ describe("Web board batch move", () => {
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 			await clickCard(getCard(container, "TASK-3"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
 			expect(select).toBeTruthy();
-			await act(async () => {
-				select.value = "Done";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			await selectComboboxOption(select, "Done");
 
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
@@ -421,12 +418,8 @@ describe("Web board batch move", () => {
 			const container = renderMilestoneBoard();
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
-			await act(async () => {
-				select.value = "Done";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
+			await selectComboboxOption(select, "Done");
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 				await Promise.resolve();
@@ -620,12 +613,8 @@ describe("Web board batch move", () => {
 			const container = renderBoard();
 			await clickCard(getCard(container, "TASK-1"), { ctrlKey: true });
 
-			const select = container.querySelector("#batch-move-status") as HTMLSelectElement;
-			await act(async () => {
-				select.value = "To Do";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-				await Promise.resolve();
-			});
+			const select = container.querySelector("#batch-move-status") as HTMLElement;
+			await selectComboboxOption(select, "To Do");
 			await act(async () => {
 				findButton(container, "Move").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 				await Promise.resolve();

@@ -1,0 +1,33 @@
+# Overview
+
+Backlog.md is a Markdown-native task manager for people and AI coding agents. It keeps scope, plans, acceptance criteria, notes, decisions, and outcomes in plain-text Markdown files inside your repository so work is readable before implementation, visible while it happens, and preserved as project history afterwards.
+
+## Core loop
+
+```text
+capture intent -> review scope -> plan -> review -> execute -> verify -> preserve the record
+```
+
+## Workflow
+
+1. `backlog init` sets up `backlog/` (or `.backlog/`) and installs the short Backlog workflow block in `AGENTS.md` (and `CLAUDE.md` when present).
+2. `backlog browser` opens the local web interface (`127.0.0.1:6420` by default) for Kanban boards, task lists, documents, decisions, milestones, statistics, and multi-repo workspace overviews.
+3. `backlog board` opens the interactive terminal Kanban and task viewer.
+4. `backlog search <query>` finds tasks, documents, and decisions across the project or workspace (`--plain` for text, `--json` for scripts).
+5. Change records through the `backlog` CLI, terminal UI, or web UI rather than editing Backlog-managed Markdown files directly:
+   - `backlog task` creates, lists, views, edits, asks/answers questions, archives, restores, and deletes tasks.
+   - `backlog draft` captures exploratory ideas and promotes them into tasks when ready.
+   - `backlog doc` and `backlog decision` manage project documentation and architecture decision records.
+   - `backlog milestone` groups tasks into release or delivery milestones.
+   - `backlog workspace` mounts child repositories in `backlog/config.yml` (`projects:`) so one workspace aggregates tasks, search, and boards; pass `--project <project>` to target a specific project.
+6. `backlog cleanup` archives finished tasks off the board while preserving their IDs and links, and `backlog doctor` diagnoses and repairs duplicate IDs or broken dependencies.
+
+## Rules of engagement
+
+- Do not edit Backlog task, draft, document, decision, or milestone files by hand; CLI commands keep IDs, filenames, frontmatter, and relationships consistent.
+- Every command explains its flags and output with `backlog <command> --help`.
+- Tasks stay local-first in Markdown; Git is optional and provides reviewable history when present.
+
+## More instructions
+
+Run `backlog instructions authoring` for command patterns and authoring details. Run `backlog agent-instructions` for the agent workflow guides.

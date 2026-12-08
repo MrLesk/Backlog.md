@@ -227,7 +227,6 @@ describe("BacklogServer task SPA fallback", () => {
 			projectName: "Task SPA Fallback",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: ["web"],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			prefixes: { task: "BACK" },

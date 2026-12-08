@@ -52,7 +52,7 @@ Backlog.md itself. The full task ledger lives in this repo's [backlog folder](ba
 
 ## Features
 
-* 🤖 **AI-ready** -- works with Claude Code, Gemini CLI, Codex, Kiro & any other MCP or CLI compatible AI assistant
+* 🤖 **AI-ready** -- works out of the box with Claude Code, Codex, Kiro, Cursor, Gemini CLI, Copilot & any CLI-capable AI coding agent
 
 * 📝 **Markdown-native tasks** -- every task is a plain `.md` file in your repo
 
@@ -82,8 +82,11 @@ npm i -g backlog.md
 # or: brew install backlog-md
 # or: nix run github:MrLesk/Backlog.md
 
-# Initialize in any Git repo
+# Initialize in any Git repo from the CLI
 backlog init "My Awesome Project"
+
+# Or launch the Web UI directly in an uninitialized folder to set up visually
+backlog browser
 
 # Or initialize without Git for local/non-code projects
 backlog init "Personal Planning" --no-git
@@ -113,12 +116,7 @@ with an SSE4.2 minimum and automatic CPU-specific paths. Pre-AVX2 compatibility
 is checked under Ivy Bridge emulation. Intel macOS users can use the npm, Bun,
 or Homebrew installation instead.
 
-The init wizard will ask how you want to connect AI tools:
-- **CLI instructions** (recommended): creates a short instruction file that tells agents to run `backlog instructions overview`.
-- **MCP connector**: optionally auto-configures Claude Code, Codex, Gemini CLI, Kiro or Cursor for teams that prefer MCP.
-- **Skip**: no AI setup; use Backlog.md purely as a task manager.
-
-For Cursor with CLI instructions, select AGENTS.md or pass `--agent-instructions cursor`; both use the same AGENTS.md target. Backlog.md preserves existing AGENTS.md content and does not migrate or remove unrelated user-managed `.cursor/rules` files.
+`backlog init` writes a short managed workflow block into `AGENTS.md` (and also updates `CLAUDE.md` when `CLAUDE.md` already exists in the repository), preserving your existing file contents. Agents then run `backlog agent-instructions` on startup, while humans can run `backlog instructions` anytime to open the shipped human guides.
 
 Everything is stored as human-readable Markdown in a project-local backlog folder such as `backlog/`, `.backlog/`, or a custom project-relative path configured through `backlog.config.yml` (e.g. `backlog_directory: my-backlog`). Task IDs use a configurable prefix (`backlog init --task-prefix`): the default produces `TASK-1`-style IDs, while this repository uses `back`, so examples below show `BACK-1`-style IDs. Git is optional: `backlog init --no-git` creates a filesystem-only project.
 
@@ -132,7 +130,7 @@ Backlog.md reads record metadata as YAML between `---` lines at the top of each 
 ## Working with AI agents
 
 This is the recommended flow for Claude Code, Codex, Gemini CLI, Kiro and similar tools, following the **spec‑driven AI development** approach.
-After running `backlog init`, agents should start by running `backlog instructions overview`. Work in this loop:
+After running `backlog init`, agents should start by running `backlog agent-instructions`. Work in this loop:
 
 **Step 1: Describe your idea.** Tell the agent what you want to build and ask it to split the work into small tasks with clear descriptions and acceptance criteria.
 
@@ -183,7 +181,7 @@ backlog board
 backlog browser
 ```
 
-You can switch between AI-assisted and manual workflows at any time; both operate on the same Markdown task files. Just prefer Backlog.md commands (CLI/MCP/Web) over hand-editing task files, so field types and metadata stay consistent.
+You can switch between AI-assisted and manual workflows at any time; both operate on the same Markdown task files. Just prefer Backlog.md commands (CLI/TUI/Web) over hand-editing task files, so field types and metadata stay consistent.
 
 Read commands support stable, versioned JSON for scripts and integrations. Use `--json` with `task list`, `task view`, the `task <id>` shorthand, `draft list`, `decision list`, and `search`. JSON mode is noninteractive and keeps successful stdout machine-readable. Add `--watch` to `task list --json` for an initial full list followed by changed full replacements, using the exact same JSON format. Read successive complete JSON values; each response replaces the previous list.
 
@@ -247,40 +245,39 @@ backlog browser --port 8080
 # Don't open browser automatically
 backlog browser --no-open
 
-# Open the projects listed in a workspace file
-backlog browser --file ~/work/backlog-workspace.yml
+# Open a superproject directory or config path
+backlog browser --file ~/work/platform
 ```
 
-When the current directory contains `backlog-workspace.yml`, `backlog browser`
-opens that workspace. Otherwise it opens the current project. Each workspace
-project has its own address, settings, and live updates. If you move a project's
-Backlog folder or change its `backlog_directory`, restart the workspace browser
-so it can verify which project owns each folder.
+Running `backlog browser` in an uninitialized folder opens the Backlog 2.0 Web initialization screen so you can configure the project name and optional settings in one step while Backlog automatically updates `AGENTS.md` (and `CLAUDE.md` when present).
 
-A workspace can own documents and decisions of its own. Use `backlog workspace doc` and
-`backlog workspace decision` with the same commands as their project counterparts.
-For example, `backlog workspace decision create "Use UTC" --decision "Store timestamps in UTC"`
-creates a shared decision. Set `backlog_directory: .backlog` or another relative folder in
-`backlog-workspace.yml` to choose where to store these records. The default is `backlog/` next
-to the manifest. Choose a folder separate from any project's Backlog data.
+### Multi-repo Workspaces
 
-`backlog workspace decision promote api decision-1` moves the decision out of the project
-with key `api` and prints its new workspace ID. Opening that project on its own shows only
-its own records. When working in the workspace, a project-specific decision takes priority
-for that project if it differs from shared guidance. IDs are local to each owner.
+List relative repository paths under `projects` in `backlog.config.yml` (or `backlog/config.yml`), or run `backlog workspace add ./services/api ./apps/web`, to turn a directory into a **workspace**:
 
-**Features**
+```yaml
+project_name: "Platform"
+projects:
+  - ./services/api
+  - ./apps/web
+  - ./packages
+```
 
-- Use **Ready** in List or Board to find tasks in the first configured status whose dependencies are complete. The CLI uses the same rule with `backlog task list --ready`.
-- Open ordinary Markdown files in the Docs folder. Editing the title or body keeps the original filename.
-- Interactive Kanban board with drag-and-drop
-- Multi-select cards to move several tasks to one column
-- Task creation and editing with forms
-- Interactive acceptance criteria editor with checklists
-- Real-time updates across all views
-- Responsive design for desktop and mobile
-- Task archiving with confirmation dialogs
-- Seamless CLI integration - all changes sync with markdown files
+When `backlog browser` opens a workspace, it discovers nested projects recursively and serves:
+- **Workspace Overview**: cross-repository **Waiting for you** inbox (agent questions + proposed architecture decisions), active tasks across repos, and hierarchical project roll-ups.
+- **All Tasks**: unified filterable task list across every project with repository lineage badges.
+- **Per-project scope**: switch into any project from the sidebar switcher without restarting the server.
+
+From the CLI, run `backlog board` (or `backlog overview`) for the unified 3-tab terminal view (`Projects`, `Kanban`, `Tasks`), pass `--project <project>` to run commands inside a specific project (`backlog task list --project api`), and use `backlog doc` / `backlog decision` at the workspace root to manage shared documentation and decisions (`backlog decision promote decision-1 --project api` and `backlog decision demote decision-1`).
+
+**Web UI Highlights**
+
+- **Waiting for you inbox**: dedicated sidebar view collecting open agent questions (`backlog task ask`) and proposed decisions so human review never gets buried.
+- **Kanban Board & List**: tonal status columns with drag-and-drop, multi-card batch moves, column sorting (priority, due date, creation date), milestone swimlanes, and inline `+ Add task` creation inside any column.
+- **Ready filter**: toggle **Ready** in List or Board to show tasks in the first status whose dependencies are complete (`backlog task list --ready`).
+- **Embedded Groma Architecture tab**: when a project contains a `groma/` architecture bundle (and `groma` is installed), the Web UI embeds the live C4 architecture map directly in the sidebar.
+- **9 built-in UI languages**: switch between English, Español, Français, Deutsch, Português (Brasil), Italiano, 日本語, 简体中文, and 한국어 from the sidebar footer, Settings, or Initialization screen (stored per browser in `localStorage`; CLI output stays canonical English).
+- **Docs & Decisions**: read and edit ordinary Markdown files in the Docs folder, review proposed decisions with one-click **Accept** / **Reject**, and inspect live Mermaid diagrams.
 
 Click a task to open it in a side panel. Share the address bar URL to open the same task and filters, for example
 `/board?label=bug&task=TASK-42`. Choose **Expand** to see the full task page, or middle-click a task link to open that page in a new tab.
@@ -311,97 +308,11 @@ Check the output before sharing it. To update the snapshot, run the command agai
 
 ---
 
-## 🔧 MCP Integration (Model Context Protocol)
-
-CLI instructions are the default AI setup. MCP remains supported for AI coding assistants like Claude Code, Codex, Gemini CLI and Kiro when you explicitly prefer an MCP connector.
-You can run `backlog init` (even if you already initialized Backlog.md) and choose MCP integration, or follow the manual steps below.
-
-### Client guides
-
-<details>
-  <summary><strong>Claude Code</strong></summary>
-
-  ```bash
-  claude mcp add backlog --scope user -- backlog mcp start
-  ```
-
-</details>
-
-<details>
-  <summary><strong>Codex</strong></summary>
-
-  ```bash
-  codex mcp add backlog -- backlog mcp start
-  ```
-
-</details>
-
-<details>
-  <summary><strong>Gemini CLI</strong></summary>
-
-  ```bash
-  gemini mcp add backlog -s user backlog mcp start
-  ```
-
-</details>
-
-<details>
-  <summary><strong>Kiro</strong></summary>
-
-  ```bash
-  kiro-cli mcp add --scope global --name backlog --command backlog --args mcp,start
-  ```
-
-</details>
-
-<details>
-  <summary><strong>Cursor / other MCP clients</strong></summary>
-
-  Use the manual JSON config below in your client's MCP settings.
-
-</details>
-
-Use the shared `backlog` server name everywhere. The server finds the active project from your client's MCP roots, and re-resolves when you switch workspace or worktree. A single user-scope server covers every repo.
-
-<details>
-  <summary><strong>Manual config</strong></summary>
-
-```json
-{
-  "mcpServers": {
-    "backlog": {
-      "command": "backlog",
-      "args": ["mcp", "start"],
-      "env": {
-        "BACKLOG_CWD": "/absolute/path/to/your/project"
-      }
-    }
-  }
-}
-```
-
-Set `BACKLOG_CWD` to pin the server to one project and stop workspace following. Use it to always target the same backlog, or when your client can't report MCP roots.
-If your IDE supports custom args but not env vars, you can also use `["mcp", "start", "--cwd", "/absolute/path/to/your/project"]`.
-Until the server finds an initialized project, it serves `backlog://init-required`.
-
-</details>
-
-> [!IMPORTANT]
-> When adding the MCP server manually, add a short instruction to your CLAUDE.md/AGENTS.md files telling agents to read `backlog://workflow/overview`.
-> This step is not required when using `backlog init` as it adds these instructions automatically.
-> For CLI-based setups, use `backlog instructions overview` to fetch the current workflow guidance.
-
-
-Once connected, agents can read the Backlog.md workflow instructions via `backlog://workflow/overview`, with detailed guides at `backlog://workflow/task-creation`, `backlog://workflow/task-execution`, and `backlog://workflow/task-finalization`.
-Use `/mcp` command in your AI tool (Claude Code, Codex, Kiro) to verify if the connection is working.
-
----
-
 ## <img src="./.github/cli-reference-256.png" alt="CLI Reference" width="28" height="28" align="center"> CLI reference
 
 Full command reference covering task management, search, board, docs, decisions, and more: **[CLI-INSTRUCTIONS.md](CLI-INSTRUCTIONS.md)**
 
-Quick examples: `backlog`, `backlog instructions`, `backlog task create`, `backlog task list`, `backlog task edit`, `backlog milestone add`, `backlog milestone rename`, `backlog milestone remove`, `backlog search`, `backlog board`, `backlog browser`.
+Quick examples: `backlog`, `backlog instructions`, `backlog agent-instructions`, `backlog task create`, `backlog task list`, `backlog task edit`, `backlog milestone add`, `backlog milestone rename`, `backlog milestone remove`, `backlog search`, `backlog board`, `backlog browser`.
 
 Full help: `backlog --help`
 
@@ -413,7 +324,7 @@ Backlog.md works with zero configuration. Settings merge from CLI flags, then th
 
 Run `backlog config` with no arguments to launch the interactive wizard (the same experience triggered from `backlog init` advanced setup). It walks through cross-branch accuracy (`checkActiveBranches`, `remoteOperations`, `activeBranchDays`), Git workflow (`autoCommit`, `bypassGitHooks`), ID formatting (`zeroPaddedIds`), editor integration (`defaultEditor`), Definition of Done defaults, and Web UI defaults (`defaultPort`, `autoOpenBrowser`). Skipping the wizard applies the safe built-in defaults, and rerunning `backlog init` or `backlog config` pre-populates prompts with your current values.
 
-For filesystem-only projects (`backlog init --no-git`), the saved config forces `checkActiveBranches=false`, `remoteOperations=false`, and `autoCommit=false` so CLI, Web, and MCP local-file workflows do not depend on a Git repository.
+For filesystem-only projects (`backlog init --no-git`), the saved config forces `checkActiveBranches=false`, `remoteOperations=false`, and `autoCommit=false` so CLI, TUI, and Web local-file workflows do not depend on a Git repository.
 
 ### Definition of Done defaults
 

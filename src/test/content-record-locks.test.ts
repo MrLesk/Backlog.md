@@ -3,8 +3,6 @@ import { mkdir, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerDocumentTools } from "../mcp/tools/documents/index.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { ContentRecordKind } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -49,7 +47,7 @@ describe("document and decision mutation locks", () => {
 		await mkdir(lock, { recursive: true });
 		const result =
 			kind === "document"
-				? await $`bun ${cli} doc update doc-1 --content Changed`.cwd(directory).quiet().nothrow()
+				? await $`bun ${cli} doc edit doc-1 --content Changed`.cwd(directory).quiet().nothrow()
 				: await $`bun ${cli} decision edit decision-1 -s accepted`.cwd(directory).quiet().nothrow();
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stderr.toString()).toContain(busy);
@@ -74,27 +72,6 @@ describe("document and decision mutation locks", () => {
 			await server.stop();
 		}
 		expect(await Bun.file(file).text()).toBe(before);
-	});
-
-	it("returns a document_update MCP error for an occupied record", async () => {
-		await mkdir(join(core.fs.backlogDir, ".locks", "document-doc-1"), { recursive: true });
-		const mcp = new McpServer(directory, "Tests");
-		try {
-			const config = await mcp.fs.loadConfig();
-			if (!config) throw new Error("Fixture config missing");
-			registerDocumentTools(mcp, config);
-			const result = await mcp.testInterface.callTool({
-				params: {
-					name: "document_update",
-					arguments: { id: "doc-1", content: "Changed" },
-				},
-			});
-			expect(result.isError).toBe(true);
-			expect(JSON.stringify(result.content)).toContain(busy);
-			expect((await core.getDocument("doc-1"))?.rawContent).toBe("Original");
-		} finally {
-			await mcp.stop();
-		}
 	});
 
 	it.each(["document", "decision"] as const)(

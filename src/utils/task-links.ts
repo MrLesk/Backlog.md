@@ -1,6 +1,5 @@
 import type { Task } from "../types/index.ts";
 import { extractAnyPrefix } from "./prefix-config.ts";
-import { stringArraysEqual } from "./task-builders.ts";
 import { taskIdsEqual } from "./task-id.ts";
 
 /**
@@ -69,7 +68,7 @@ export function withoutVacatedTaskLinks(task: Task, vacatedTaskId: string): Task
 	const sanitizedDependencies = dependencies.filter((dependency) => !taskIdsEqual(dependency, vacatedTaskId));
 	const sanitizedReferences = references.filter((reference) => !isExactTaskReference(reference, vacatedTaskId));
 
-	if (stringArraysEqual(dependencies, sanitizedDependencies) && stringArraysEqual(references, sanitizedReferences)) {
+	if (sanitizedDependencies.length === dependencies.length && sanitizedReferences.length === references.length) {
 		return null;
 	}
 

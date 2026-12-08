@@ -16,31 +16,59 @@ import {
 	decisionStatusType,
 	getCliTaskTypeValues,
 	priorityType,
-	projectType,
 	statusType,
 	taskType,
 } from "./commands/help-schema.ts";
 import { registerInstructionsCommand } from "./commands/instructions.ts";
-import { registerMcpCommand } from "./commands/mcp.ts";
+import {
+	resolveSuperprojectDecisionForView,
+	resolveSuperprojectDocumentForView,
+	resolveSuperprojectTaskForView,
+	runSuperprojectDecisionList,
+	runSuperprojectDecisionSearch,
+	runSuperprojectDocumentList,
+	runSuperprojectDocumentSearch,
+	runSuperprojectDraftList,
+	runSuperprojectSearch,
+	runSuperprojectTaskList,
+} from "./commands/subproject-read.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
-import { registerWorkspaceCommand, resolveWorkspaceFile } from "./commands/workspace.ts";
+import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
-import { type ArchivedTaskMovePlan, moveArchivedTasks, previewArchivedTaskMove } from "./core/archived-task-move.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
-import { type DuplicateRepairPlan, findLocalDuplicateTaskIds } from "./core/duplicate-task-repair.ts";
+import {
+	type ContentDuplicateRepairPlan,
+	type DuplicateRepairPlan,
+	findLocalDuplicateTaskIds,
+} from "./core/duplicate-task-repair.ts";
 import { initializeProject } from "./core/init.ts";
-import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey } from "./core/milestones.ts";
+import {
+	buildMilestoneBuckets,
+	collectArchivedMilestoneKeys,
+	MilestoneHandlers,
+	type MilestoneRemoveArgs,
+	milestoneKey,
+} from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
-import { openWorkspaceRecords, promoteWorkspaceDecision } from "./core/workspace-records.ts";
+import {
+	demoteWorkspaceDecision,
+	demoteWorkspaceDocument,
+	openWorkspaceRecords,
+	promoteWorkspaceDecision,
+	promoteWorkspaceDocument,
+} from "./core/workspace-records.ts";
 import { isConfigValueError } from "./file-system/operations.ts";
-import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "./file-system/workspace.ts";
-import { rememberWorkspaceFile } from "./file-system/workspace-location.ts";
+import { readWorkspaceProjects } from "./file-system/workspace.ts";
 import { formatDecisionPlainText } from "./formatters/decision-plain-text.ts";
 import {
 	decisionListJson,
+	decisionSearchJson,
 	decisionViewJson,
+	documentListJson,
+	documentSearchJson,
+	documentViewJson,
 	draftListJson,
 	formatJson,
 	printJson,
@@ -51,23 +79,17 @@ import {
 } from "./formatters/json-output.ts";
 import { formatTaskPlainText } from "./formatters/task-plain-text.ts";
 import {
-	type AgentInstructionFile,
-	addAgentInstructions,
 	Core,
-	type EnsureMcpGuidelinesResult,
-	ensureMcpGuidelines,
 	exportKanbanBoardToFile,
 	initializeGitRepository,
-	installClaudeAgent,
 	isGitRepository,
 	updateReadmeWithBoard,
 } from "./index.ts";
-import { MilestoneHandlers, type MilestoneRemoveArgs } from "./mcp/tools/milestones/handlers.ts";
-import type { CallToolResult } from "./mcp/types.ts";
 import type { BrowserExportSections } from "./server/browser-export.ts";
 import {
 	type BacklogConfig,
 	type ContentRecordKind,
+	type DecisionSearchResult,
 	type DecisionUpdateInput,
 	DOCUMENT_TYPE_VALUES,
 	type Document as DocType,
@@ -89,10 +111,8 @@ import { createLoadingScreen } from "./ui/loading.ts";
 import { viewMarkdownDocument } from "./ui/markdown-document.ts";
 import { viewTaskEnhanced } from "./ui/task-viewer-with-search.ts";
 import { scrollableViewer } from "./ui/tui.ts";
-import { type AgentSelectionValue, processAgentSelection } from "./utils/agent-selection.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
-import { launchBrowser } from "./utils/browser-launch.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
 import { getDecisionStatusValues } from "./utils/decision-status.ts";
 import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
@@ -105,9 +125,10 @@ import {
 	hasDraftIdentityFindings,
 } from "./utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
-import { backlogContextAt, findBacklogContext } from "./utils/find-backlog-root.ts";
+import { BACKLOG_FORCE_PROJECT_ROOT_ENV, findBacklogContext } from "./utils/find-backlog-root.ts";
 import {
 	addListWindowOptions,
+	formatListWindowFooter,
 	LIST_WINDOW_HELP_FIELDS,
 	LIST_WINDOW_OUTPUT_HELP,
 	type ListWindow,
@@ -119,13 +140,6 @@ import {
 	quoteShellArgument,
 	selectListWindow,
 } from "./utils/list-window.ts";
-import {
-	formatMcpClientSetupCommand,
-	getMcpClientSetupCommand,
-	isMcpClientSetupKey,
-	type McpClientSetupKey,
-	runMcpClientSetupCommand,
-} from "./utils/mcp-client-setup.ts";
 import { resolveMilestoneInputForStorage } from "./utils/milestone-storage.ts";
 import {
 	DRAFT_PREFIX,
@@ -135,12 +149,6 @@ import {
 	normalizeId,
 } from "./utils/prefix-config.ts";
 import { formatValidPriorityValues, getPriorityOptions, resolvePriorityValue } from "./utils/priority-config.ts";
-import {
-	formatValidProjectValues,
-	getProjectValues,
-	noProjectsConfiguredMessage,
-	resolveProjectValues,
-} from "./utils/project-config.ts";
 import { type ReadOutputMode, type ReadOutputOptions, resolveReadOutputMode } from "./utils/read-output-mode.ts";
 import { BACKLOG_CWD_ENV, resolveRuntimeCwd } from "./utils/runtime-cwd.ts";
 import { formatValidStatuses, getCanonicalStatus, getCanonicalStatuses, getValidStatuses } from "./utils/status.ts";
@@ -168,8 +176,6 @@ import { getTerminalStatus } from "./utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "./utils/utc-date-display.ts";
 import { getVersion } from "./utils/version.ts";
 
-type IntegrationMode = "mcp" | "cli" | "none";
-
 const CONFIG_GET_KEYS = [
 	"defaultEditor",
 	"projectName",
@@ -180,7 +186,6 @@ const CONFIG_GET_KEYS = [
 	"labels",
 	"priorities",
 	"types",
-	"projects",
 	"milestones",
 	"definitionOfDone",
 	"dateFormat",
@@ -214,80 +219,10 @@ const CONFIG_SET_KEYS = [
 	"activeBranchDays",
 ] as const;
 
-function normalizeIntegrationOption(value: string): IntegrationMode | null {
-	const normalized = value.trim().toLowerCase();
-	if (
-		normalized === "mcp" ||
-		normalized === "connector" ||
-		normalized === "model-context-protocol" ||
-		normalized === "model_context_protocol"
-	) {
-		return "mcp";
-	}
-	if (
-		normalized === "cli" ||
-		normalized === "legacy" ||
-		normalized === "commands" ||
-		normalized === "command" ||
-		normalized === "instructions" ||
-		normalized === "instruction" ||
-		normalized === "agent" ||
-		normalized === "agents"
-	) {
-		return "cli";
-	}
-	if (
-		normalized === "none" ||
-		normalized === "skip" ||
-		normalized === "manual" ||
-		normalized === "later" ||
-		normalized === "no" ||
-		normalized === "off"
-	) {
-		return "none";
-	}
-	return null;
-}
-
-// Always use "backlog" as the global MCP server name so fallback mode works when the project isn't initialized.
-const MCP_SERVER_NAME = "backlog";
-
-const MCP_CLIENT_INSTRUCTION_MAP: Record<string, AgentInstructionFile> = {
-	claude: "CLAUDE.md",
-	codex: "AGENTS.md",
-	gemini: "GEMINI.md",
-	kiro: "AGENTS.md",
-	guide: "AGENTS.md",
-};
-
 const DOCUMENT_SEARCH_QUERY_MAX_LENGTH = 200;
 const DOCUMENT_SEARCH_LIMIT_MAX = 100;
 const TASK_SORT_FIELD_LIST = TASK_SORT_FIELDS.join(", ");
 const TASK_TYPE_EXAMPLE = JSON.stringify(getCliTaskTypeValues()[0] ?? "<configured-type>");
-
-async function openUrlInBrowser(url: string): Promise<void> {
-	try {
-		await launchBrowser(url);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.warn(`  ⚠️  Unable to open browser automatically (${message}). Please visit ${url}`);
-	}
-}
-
-async function runMcpClientCommand(client: McpClientSetupKey, serverName = MCP_SERVER_NAME): Promise<string> {
-	const { label, command, args } = getMcpClientSetupCommand(client, serverName);
-	console.log(`    Configuring ${label}...`);
-	try {
-		await runMcpClientSetupCommand(command, args, { stdout: "inherit", stderr: "inherit" });
-		console.log(`    ✓ Added Backlog MCP server to ${label}`);
-		return label;
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.warn(`    ⚠️ Unable to configure ${label} automatically (${message}).`);
-		console.warn(`       Run manually: ${formatMcpClientSetupCommand(command, args)}`);
-		return `${label} (manual setup required)`;
-	}
-}
 
 // Helper function for accumulating multiple CLI option values
 function createMultiValueAccumulator() {
@@ -380,41 +315,6 @@ async function normalizeCliTaskTypes(core: Core, values: string[], optionName: s
 	return canonicalTypes;
 }
 
-async function normalizeCliProjects(core: Core, values: string[], optionName: string): Promise<string[] | null> {
-	const config = await core.filesystem.loadConfig();
-	if (getProjectValues(config).length === 0) {
-		console.error(noProjectsConfiguredMessage(core.filesystem.configFilePath));
-		process.exitCode = 1;
-		return null;
-	}
-	const { values: canonicalProjects, invalid } = resolveProjectValues(values, config);
-	if (invalid.length > 0) {
-		console.error(
-			`Invalid ${optionName}: ${invalid.join(", ")}. Valid projects are: ${formatValidProjectValues(config)}`,
-		);
-		process.exitCode = 1;
-		return null;
-	}
-	return canonicalProjects;
-}
-
-function formatToolResultText(result: CallToolResult): string {
-	return result.content
-		.map((item) => (item.type === "text" ? item.text : ""))
-		.filter(Boolean)
-		.join("\n");
-}
-
-function printToolResult(result: CallToolResult): void {
-	const text = formatToolResultText(result);
-	if (text) {
-		console.log(text);
-	}
-	if (result.isError) {
-		process.exitCode = 1;
-	}
-}
-
 async function printDuplicateIntegrityWarning(core: Core): Promise<boolean> {
 	const groups = await findLocalDuplicateTaskIds(core);
 	if (groups.length === 0) return false;
@@ -468,52 +368,18 @@ function pluralizeFiles(count: number, noun: string): string {
 	return `${count} ${noun} ${count === 1 ? "file" : "files"}`;
 }
 
-/** Archived task files stored outside the archive folder: what `--fix` moves and what it cannot. */
-function printArchivedTaskMovePlan(plan: ArchivedTaskMovePlan, duplicateIdsPending: boolean): void {
-	const previewLimit = 5;
-	if (plan.moves.length > 0) {
-		console.log(`\n${pluralizeFiles(plan.moves.length, "archived task")} stored outside ${plan.archiveDirectory}:`);
-		for (const move of plan.moves.slice(0, previewLimit)) console.log(`  ${move.sourcePath}`);
-		if (plan.moves.length > previewLimit) console.log(`  ... and ${plan.moves.length - previewLimit} more`);
-		for (const { directory, realDirectory } of plan.linkedSources) {
-			console.log(
-				`${directory} is a link to ${realDirectory}, outside the backlog directory. The files are moved out of that folder.`,
-			);
-		}
-		if (plan.linkedDestination) {
-			const { directory, realDirectory } = plan.linkedDestination;
-			console.log(
-				`${directory} is a link to ${realDirectory}, outside the backlog directory. The files are moved into that folder.`,
-			);
-		}
-		console.log(
-			duplicateIdsPending
-				? `They are moved into ${plan.archiveDirectory} once the duplicate task IDs above are repaired. File names and task IDs stay the same.`
-				: `'backlog doctor --fix' moves them into ${plan.archiveDirectory}. File names and task IDs stay the same.`,
-		);
-	}
-	if (plan.blocked.length > 0) {
-		console.log(
-			`\n${pluralizeFiles(plan.blocked.length, "archived task")} cannot be moved because ${plan.archiveDirectory} already has a file with the same name:`,
-		);
-		for (const path of plan.blocked) console.log(`  ${path}`);
-		if (!duplicateIdsPending) console.log("Rename or remove one file of each pair by hand.");
-	}
-}
-
-function printContentIdentityReport(report: ContentIdentityReport): void {
+function printContentIdentityReport(report: ContentIdentityReport, repairPlan?: ContentDuplicateRepairPlan): void {
 	const sections = [
 		["document", report.documents],
 		["decision", report.decisions],
 	] as const;
 	for (const [label, issues] of sections) {
 		if (issues.duplicates.length > 0) {
-			console.log(`\nDuplicate ${label} IDs (diagnostic only):`);
+			console.log(`\nDuplicate ${label} IDs:`);
 			for (const group of issues.duplicates) {
 				console.log(`  ${group.id}:`);
 				for (const path of group.paths) console.log(`    - ${path}`);
 			}
-			console.log(`Give each file a unique id; ${label} lookups for these IDs stay blocked until then.`);
 		}
 		if (issues.missingIds.length > 0) {
 			console.log(`\nMalformed ${label} files without an id in frontmatter:`);
@@ -525,6 +391,32 @@ function printContentIdentityReport(report: ContentIdentityReport): void {
 			for (const path of issues.unreadable) console.log(`  - ${path}`);
 			console.log(`Repair the frontmatter or file permissions; identity could not be checked for these ${label}s.`);
 		}
+	}
+	if (!repairPlan || repairPlan.groups.length === 0) return;
+	if (repairPlan.changes.length > 0) {
+		console.log("\nDocument and decision repair preview (no files changed):");
+		for (const change of repairPlan.changes) {
+			console.log(
+				`  ${change.sourcePath} (keeps ${repairPlan.groups.find((g) => g.kind === change.kind && g.id === change.oldId.toLowerCase())?.keeperPath ?? "first record"})`,
+			);
+			console.log(`    ${change.oldId} -> ${change.newId}`);
+			console.log(`    new path: ${change.targetPath}`);
+		}
+	}
+	if (repairPlan.references.length > 0) {
+		console.log("\nDocument and decision references requiring human review after repair:");
+		for (const reference of repairPlan.references) {
+			console.log(`  ${reference.path}:${reference.line} [${reference.ids.join(", ")}]`);
+			if (reference.text) console.log(`    ${reference.text}`);
+		}
+		console.log("These references are not changed automatically because the original ID is ambiguous.");
+	}
+	if (!repairPlan.referenceScanComplete) {
+		console.log("\nReference scan incomplete; repair is blocked. See the failures below.");
+	}
+	if (repairPlan.blockedReasons.length > 0) {
+		console.log("\nDocument and decision repair is blocked:");
+		for (const reason of repairPlan.blockedReasons) console.log(`  - ${reason}`);
 	}
 }
 
@@ -573,13 +465,16 @@ function printDependencyDefectsReport(defects: DependencyDefects): void {
 	}
 }
 
-async function runMilestoneMutation(action: (handlers: MilestoneHandlers) => Promise<CallToolResult>): Promise<void> {
+async function runMilestoneMutation(action: (handlers: MilestoneHandlers) => Promise<string>): Promise<void> {
 	const cwd = await requireProjectRoot();
 	const core = new Core(cwd);
 	const handlers = new MilestoneHandlers(core);
 
 	try {
-		printToolResult(await action(handlers));
+		const text = await action(handlers);
+		if (text) {
+			console.log(text);
+		}
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;
@@ -606,7 +501,6 @@ function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 			options.labels !== undefined ||
 			options.priority !== undefined ||
 			options.type !== undefined ||
-			options.project !== undefined ||
 			options.ordinal !== undefined ||
 			options.milestone !== undefined ||
 			options.dueDate !== undefined ||
@@ -624,6 +518,7 @@ function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 			options.dep !== undefined ||
 			options.ref !== undefined ||
 			options.doc !== undefined ||
+			options.decision !== undefined ||
 			options.modifiedFile !== undefined,
 	);
 }
@@ -638,7 +533,6 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.label !== undefined ||
 			options.priority !== undefined ||
 			options.type !== undefined ||
-			options.project !== undefined ||
 			options.ordinal !== undefined ||
 			options.milestone !== undefined ||
 			options.clearMilestone ||
@@ -678,6 +572,10 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.addDoc !== undefined ||
 			options.removeDoc !== undefined ||
 			options.clearDocs ||
+			options.decision !== undefined ||
+			options.addDecision !== undefined ||
+			options.removeDecision !== undefined ||
+			options.clearDecisions ||
 			options.modifiedFile !== undefined,
 	);
 }
@@ -852,6 +750,31 @@ function validateTaskListFlags(
 			setterFlags: "--remove-doc",
 			clearFlag: clearFlag("--clear-docs"),
 			subject: "documentation",
+		}) ??
+		validateClearableListInput({
+			rawValues: toStringArray(options.decision),
+			cleared: Boolean(options.clearDecisions),
+			isBlank: isBlankListValue,
+			setterFlags: "--decision",
+			clearFlag: clearFlag("--clear-decisions"),
+			subject: "decisions",
+			emptyClears: supportsClearFlags,
+		}) ??
+		validateClearableListInput({
+			rawValues: toStringArray(options.addDecision),
+			cleared: Boolean(options.clearDecisions),
+			isBlank: isBlankListValue,
+			setterFlags: "--add-decision",
+			clearFlag: clearFlag("--clear-decisions"),
+			subject: "decisions",
+		}) ??
+		validateClearableListInput({
+			rawValues: toStringArray(options.removeDecision),
+			cleared: Boolean(options.clearDecisions),
+			isBlank: isBlankListValue,
+			setterFlags: "--remove-decision",
+			clearFlag: clearFlag("--clear-decisions"),
+			subject: "decisions",
 		})
 	);
 }
@@ -900,7 +823,7 @@ async function requireRuntimeCwd(): Promise<string> {
 }
 
 const PROJECT_SELECTION_REQUIRED =
-	"Choose a project with --workspace-project <key>. Run backlog workspace list to see the project keys.";
+	"Choose a project with --project <project> (or --project . for this workspace root). Run backlog workspace list to see available projects.";
 
 /**
  * Resolves the Backlog.md project root from the current working directory.
@@ -915,6 +838,13 @@ async function requireProjectRoot(): Promise<string> {
 			? PROJECT_SELECTION_REQUIRED
 			: "No Backlog.md project found. Run `backlog init` to initialize.",
 	);
+	process.exit(1);
+}
+
+async function requireProjectOrSuperprojectRoot(): Promise<string> {
+	const context = await findBacklogContext(await requireRuntimeCwd());
+	if (context) return context.root;
+	console.error("No Backlog.md project found. Run `backlog init` to initialize.");
 	process.exit(1);
 }
 
@@ -1040,56 +970,53 @@ try {
 	// Fall through to normal CLI parsing on any root entry error.
 }
 
-async function migrateInitializedProject(core: Core): Promise<void> {
-	try {
-		if (await core.filesystem.loadConfig()) await core.ensureConfigMigrated();
-	} catch {
-		// Automatic migration has always been best effort at CLI startup.
-	}
-}
-
 const program = new Command();
 program
 	.name("backlog")
 	.description("Backlog.md - Project management CLI")
-	.option("--workspace-project <key>", "run this command in the project listed under this workspace key")
-	.option("--workspace-file <path>", "use this workspace manifest instead of backlog-workspace.yml")
+	.option("--project <project>", "run this command in the named workspace project (or . for the workspace root)")
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see accepted fields and examples.");
 
-// Resolve an explicit project before Commander renders its help or starts the command. From here on,
-// every existing entry point, including interactive views and subprocesses, uses the ordinary project path.
-program.hook("preSubcommand", async (_program, command) => {
-	const { workspaceProject, workspaceFile } = program.opts();
-	if (workspaceProject === undefined) return;
-	if (command.name() === "workspace") {
-		throw new Error("Choose a workspace command or a project command with --workspace-project.");
-	}
-	const project = await selectWorkspaceProject(await resolveWorkspaceFile(workspaceFile), workspaceProject);
-	process.env[BACKLOG_CWD_ENV] = project.path;
-});
-
 program.hook("preAction", async (_program, command) => {
 	let top = command;
 	while (top.parent && top.parent !== program) top = top.parent;
-	if (top.name() === "workspace" || top.name() === "init") return;
+	if (top.name() === "init") return;
 	const opts = program.opts();
-	const workspaceEntry = command === browserCmd || ["instructions", "agents", "mcp"].includes(top.name());
-	if (opts.workspaceFile && !opts.workspaceProject && !workspaceEntry) {
-		throw new Error(PROJECT_SELECTION_REQUIRED);
+	const targetProject: string | undefined = opts.project;
+	const isWorkspaceRecordMove =
+		(top.name() === "decision" || top.name() === "doc") &&
+		(command.name() === "promote" || command.name() === "demote");
+	if (targetProject !== undefined && !isWorkspaceRecordMove) {
+		const workspaceRoot = await resolveWorkspaceTarget();
+		process.env.BACKLOG_SUPERPROJECT_ROOT = workspaceRoot;
+		if (targetProject === ".") {
+			process.env[BACKLOG_CWD_ENV] = workspaceRoot;
+			if (top.name() !== "workspace") {
+				process.env.BACKLOG_ACTIVE_SUBPROJECT = ".";
+				process.env[BACKLOG_FORCE_PROJECT_ROOT_ENV] = "1";
+			}
+		} else {
+			const project = await selectWorkspaceProject(workspaceRoot, targetProject);
+			process.env.BACKLOG_ACTIVE_SUBPROJECT = project.id;
+			process.env[BACKLOG_CWD_ENV] = project.path;
+		}
 	}
-	// The browser and MCP handle their own entry modes, including explicit workspace files.
+	if (top.name() === "workspace") return;
+	const workspaceEntry =
+		command === browserCmd ||
+		["instructions", "agent-instructions", "doc", "decision", "config", "search", "completion", "overview"].includes(
+			top.name(),
+		) ||
+		(top.name() === "board" && command.name() !== "export") ||
+		(top.name() === "task" && (command.name() === "list" || command.name() === "view" || command === taskCmd)) ||
+		(top.name() === "draft" && command.name() === "list");
 	if (top === browserCmd) return;
-	const mcpCwd = top.name() === "mcp" ? command.opts().cwd : undefined;
-	if (mcpCwd && opts.workspaceProject) throw new Error("Choose either --cwd or --workspace-project.");
-	const { cwd } = await resolveRuntimeCwd({ cwd: mcpCwd });
-	const context = await findBacklogContext(cwd, opts.workspaceProject ? undefined : opts.workspaceFile);
-	if (context?.kind === "workspace" && !workspaceEntry && top.name() !== "completion") {
+	const { cwd } = await resolveRuntimeCwd();
+	const context = await findBacklogContext(cwd);
+	if (context?.kind === "workspace" && !workspaceEntry) {
 		throw new Error(PROJECT_SELECTION_REQUIRED);
-	}
-	if (context?.kind === "project") {
-		await migrateInitializedProject(new Core(context.root));
 	}
 });
 
@@ -1097,37 +1024,25 @@ addHelpSchema(program.command("init [projectName]"), {
 	required: [],
 	optional: [
 		{ name: "projectName", type: "String", description: "Project name; prompted when omitted" },
-		{
-			name: "--integration-mode",
-			type: `${choiceType(["cli", "mcp", "none"])} (default: cli)`,
-			description: "AI integration mode; CLI instructions are recommended",
-		},
-		{
-			name: "--agent-instructions",
-			type: choiceType(["claude", "agents", "gemini", "copilot", "cursor", "none"], { multiple: true }),
-			description: "Instruction files to create; cursor writes AGENTS.md; comma-separated",
-		},
 		{ name: "--backlog-dir", type: "Project-relative path", description: "backlog, .backlog, or custom path" },
+		{ name: "--config-location", type: choiceType(["folder", "root"]), description: "Where config.yml is stored" },
 		{
 			name: "--task-prefix",
 			type: "String (letters only; default: task)",
 			description: "Task ID prefix; draft, doc, and decision are reserved",
 		},
 		{ name: "--no-git", type: "Boolean", description: "Initialize without Git integration" },
+		{ name: "--defaults", type: "Boolean", description: "Use default values for all prompts" },
 	],
-	writes: "Backlog directory, config file, optional agent instruction files, and optional git commit",
-	output: "Initialization summary with selected integration and config; defaults to CLI instructions",
+	writes: "Backlog directory, config file, AGENTS.md (plus CLAUDE.md when present), and optional git commit",
+	output: "Initialization summary with configuration and updated agent instruction files",
 	examples: [
 		'backlog init "My Project" --defaults',
-		'backlog init "My Project" --defaults --integration-mode cli',
-		'backlog init "My Project" --defaults --agent-instructions agents,claude',
+		'backlog init "My Project" --defaults --no-git',
+		'backlog init "My Project" --defaults --task-prefix back',
 	],
 })
 	.description("initialize backlog project in the current directory (or BACKLOG_CWD when set)")
-	.option(
-		"--agent-instructions <instructions>",
-		"comma-separated agent instructions to create. Valid: claude, agents, gemini, copilot, cursor (writes AGENTS.md), none. Use 'none' to skip; when combined with others, 'none' is ignored.",
-	)
 	.option("--check-branches <boolean>", "check task states across active branches (default: true)")
 	.option("--include-remote <boolean>", "include remote branches when checking (default: true)")
 	.option("--branch-days <number>", "days to consider branch active (default: 30)")
@@ -1136,11 +1051,6 @@ addHelpSchema(program.command("init [projectName]"), {
 	.option("--default-editor <editor>", "default editor command")
 	.option("--web-port <number>", "default web UI port (default: 6420)")
 	.option("--auto-open-browser <boolean>", "auto-open browser for web UI (default: true)")
-	.option("--install-claude-agent <boolean>", "install Claude Code agent (default: false)")
-	.option(
-		"--integration-mode <mode>",
-		"choose AI integration mode: cli, mcp, or none (default: cli; cli instructions are recommended)",
-	)
 	.option("--backlog-dir <path>", "backlog folder for init: backlog, .backlog, or a custom project-relative path")
 	.option("--config-location <location>", "config location for init: folder or root")
 	.option(
@@ -1153,7 +1063,6 @@ addHelpSchema(program.command("init [projectName]"), {
 		async (
 			projectName: string | undefined,
 			options: {
-				agentInstructions?: string;
 				checkBranches?: string;
 				includeRemote?: string;
 				branchDays?: string;
@@ -1162,8 +1071,6 @@ addHelpSchema(program.command("init [projectName]"), {
 				defaultEditor?: string;
 				webPort?: string;
 				autoOpenBrowser?: string;
-				installClaudeAgent?: string;
-				integrationMode?: string;
 				backlogDir?: string;
 				configLocation?: string;
 				taskPrefix?: string;
@@ -1252,13 +1159,9 @@ addHelpSchema(program.command("init [projectName]"), {
 					clack.cancel(message);
 					process.exitCode = 1;
 				}
-				function cancelInitialization(message = "Initialization cancelled.") {
-					clack.cancel(message);
-				}
 
 				// Non-interactive mode when any flag is provided or --defaults is used
 				const isNonInteractive = !!(
-					options.agentInstructions ||
 					options.defaults ||
 					options.checkBranches ||
 					options.includeRemote ||
@@ -1268,8 +1171,6 @@ addHelpSchema(program.command("init [projectName]"), {
 					options.defaultEditor !== undefined ||
 					options.webPort ||
 					options.autoOpenBrowser ||
-					options.installClaudeAgent ||
-					options.integrationMode ||
 					options.backlogDir ||
 					options.configLocation ||
 					options.taskPrefix ||
@@ -1484,258 +1385,14 @@ addHelpSchema(program.command("init [projectName]"), {
 					return result;
 				};
 
-				const integrationOption = options.integrationMode
-					? normalizeIntegrationOption(options.integrationMode)
-					: undefined;
-				if (options.integrationMode && !integrationOption) {
-					console.error(`Invalid integration mode: ${options.integrationMode}. Valid options are: mcp, cli, none`);
-					process.exit(1);
-				}
-
-				let integrationMode: IntegrationMode | null = integrationOption ?? (isNonInteractive ? "cli" : null);
-				const mcpServerName = MCP_SERVER_NAME;
-				type AgentSelection = AgentSelectionValue;
-				let agentFiles: AgentInstructionFile[] = [];
-				let agentInstructionsSkipped = false;
-				let mcpClientSetupSummary: string | undefined;
-				const mcpGuideUrl = "https://github.com/MrLesk/Backlog.md#-mcp-integration-model-context-protocol";
-
-				if (
-					!integrationOption &&
-					integrationMode === "mcp" &&
-					(options.agentInstructions || options.installClaudeAgent)
-				) {
-					integrationMode = "cli";
-				}
-
-				if (integrationMode === "mcp" && (options.agentInstructions || options.installClaudeAgent)) {
-					console.error(
-						"The MCP connector option cannot be combined with --agent-instructions or --install-claude-agent.",
-					);
-					process.exit(1);
-				}
-
-				if (integrationMode === "none" && (options.agentInstructions || options.installClaudeAgent)) {
-					console.error(
-						"Skipping AI integration cannot be combined with --agent-instructions or --install-claude-agent.",
-					);
-					process.exit(1);
-				}
-
-				let integrationTipShown = false;
-				mainSelection: while (true) {
-					if (integrationMode === null) {
-						if (!integrationTipShown) {
-							clack.note("CLI instructions are recommended for AI tool integration.", "AI setup tip");
-							integrationTipShown = true;
-						}
-						const integrationPrompt = await clack.select({
-							message: "How would you like your AI tools to connect to Backlog.md?",
-							initialValue: "cli",
-							options: [
-								{
-									label: "via CLI instructions (recommended)",
-									value: "cli",
-								},
-								{
-									label: "via MCP connector (optional for Claude Code, Codex, Gemini CLI, Kiro, Cursor, etc.)",
-									value: "mcp",
-								},
-								{
-									label: "Skip for now (I am not using Backlog.md with AI tools)",
-									value: "none",
-								},
-							],
-						});
-
-						if (clack.isCancel(integrationPrompt)) {
-							cancelInitialization();
-							return;
-						}
-
-						const selectedMode = integrationPrompt ? normalizeIntegrationOption(String(integrationPrompt)) : null;
-						integrationMode = selectedMode ?? "mcp";
-						console.log("");
-					}
-
-					if (integrationMode === "cli") {
-						if (options.agentInstructions) {
-							const nameMap: Record<string, AgentSelection> = {
-								cursor: "AGENTS.md",
-								claude: "CLAUDE.md",
-								agents: "AGENTS.md",
-								gemini: "GEMINI.md",
-								copilot: ".github/copilot-instructions.md",
-								none: "none",
-								"CLAUDE.md": "CLAUDE.md",
-								"AGENTS.md": "AGENTS.md",
-								"GEMINI.md": "GEMINI.md",
-								".github/copilot-instructions.md": ".github/copilot-instructions.md",
-							};
-
-							const requestedInstructions = options.agentInstructions.split(",").map((f) => f.trim().toLowerCase());
-							const mappedFiles: AgentSelection[] = [];
-
-							for (const instruction of requestedInstructions) {
-								const mappedFile = nameMap[instruction];
-								if (!mappedFile) {
-									console.error(`Invalid agent instruction: ${instruction}`);
-									console.error("Valid options are: cursor, claude, agents, gemini, copilot, none");
-									process.exit(1);
-								}
-								mappedFiles.push(mappedFile);
-							}
-
-							const { files, needsRetry, skipped } = processAgentSelection({ selected: mappedFiles });
-							if (needsRetry) {
-								console.error("Please select at least one agent instruction file before continuing.");
-								process.exit(1);
-							}
-							agentFiles = files;
-							agentInstructionsSkipped = skipped;
-						} else if (isNonInteractive) {
-							agentFiles = ["AGENTS.md"];
-						} else {
-							while (true) {
-								const response = await clack.multiselect({
-									message: "Select instruction files for CLI-based AI tools (space toggles selections; enter accepts)",
-									options: [
-										{ label: "CLAUDE.md — Claude Code", value: "CLAUDE.md" },
-										{
-											label: "AGENTS.md — Codex, Cursor, Zed, Warp, Aider, RooCode, etc.",
-											value: "AGENTS.md",
-										},
-										{ label: "GEMINI.md — Google Gemini Code Assist CLI", value: "GEMINI.md" },
-										{
-											label: "Copilot instructions — GitHub Copilot",
-											value: ".github/copilot-instructions.md",
-										},
-									],
-									required: false,
-								});
-
-								if (clack.isCancel(response)) {
-									integrationMode = null;
-									console.log("");
-									continue mainSelection;
-								}
-
-								const selected = Array.isArray(response) ? (response as AgentSelection[]) : [];
-								const { files, needsRetry, skipped } = processAgentSelection({ selected });
-								if (needsRetry) {
-									console.log("Please select at least one agent instruction file before continuing.");
-									continue;
-								}
-								agentFiles = files;
-								agentInstructionsSkipped = skipped;
-								break;
-							}
-						}
-
-						break;
-					}
-
-					if (integrationMode === "mcp") {
-						if (isNonInteractive) {
-							mcpClientSetupSummary = "skipped (non-interactive)";
-							break;
-						}
-
-						console.log(`  MCP server name: ${mcpServerName}`);
-						while (true) {
-							const clientResponse = await clack.multiselect({
-								message: "Which AI tools should we configure right now? (space toggles items; enter confirms)",
-								options: [
-									{ label: "Claude Code", value: "claude" },
-									{ label: "OpenAI Codex", value: "codex" },
-									{ label: "Gemini CLI", value: "gemini" },
-									{ label: "Kiro", value: "kiro" },
-									{ label: "Other (open setup guide)", value: "guide" },
-								],
-								required: true,
-							});
-
-							if (clack.isCancel(clientResponse)) {
-								integrationMode = null;
-								console.log("");
-								continue mainSelection;
-							}
-
-							const selectedClients = Array.isArray(clientResponse) ? clientResponse : [];
-							if (selectedClients.length === 0) {
-								console.log("Please select at least one AI tool before continuing.");
-								continue;
-							}
-
-							const results: string[] = [];
-							const mcpGuidelineUpdates: EnsureMcpGuidelinesResult[] = [];
-							const recordGuidelinesForClient = async (clientKey: string) => {
-								const instructionFile = MCP_CLIENT_INSTRUCTION_MAP[clientKey];
-								if (!instructionFile) {
-									return;
-								}
-								const nudgeResult = await ensureMcpGuidelines(cwd, instructionFile);
-								if (nudgeResult.changed) {
-									mcpGuidelineUpdates.push(nudgeResult);
-								}
-							};
-							const uniq = (values: string[]) => [...new Set(values)];
-
-							for (const client of selectedClients) {
-								if (isMcpClientSetupKey(client)) {
-									const result = await runMcpClientCommand(client, mcpServerName);
-									results.push(result);
-									await recordGuidelinesForClient(client);
-									continue;
-								}
-								if (client === "guide") {
-									console.log("    Opening MCP setup guide in your browser...");
-									await openUrlInBrowser(mcpGuideUrl);
-									results.push("Setup guide opened");
-									await recordGuidelinesForClient(client);
-								}
-							}
-
-							if (mcpGuidelineUpdates.length > 0) {
-								const createdFiles = uniq(
-									mcpGuidelineUpdates.filter((entry) => entry.created).map((entry) => entry.fileName),
-								);
-								const updatedFiles = uniq(
-									mcpGuidelineUpdates.filter((entry) => !entry.created).map((entry) => entry.fileName),
-								);
-								if (createdFiles.length > 0) {
-									console.log(`    Created MCP reminder file(s): ${createdFiles.join(", ")}`);
-								}
-								if (updatedFiles.length > 0) {
-									console.log(`    Added MCP reminder to ${updatedFiles.join(", ")}`);
-								}
-							}
-
-							mcpClientSetupSummary = results.join(", ");
-							break;
-						}
-
-						break;
-					}
-
-					if (integrationMode === "none") {
-						agentFiles = [];
-						agentInstructionsSkipped = false;
-						break;
-					}
-				}
-
 				let advancedConfig: Partial<BacklogConfig> = { ...defaultAdvancedConfig };
 				let advancedConfigured = false;
-				let installClaudeAgentSelection = false;
 				let installShellCompletionsSelection = false;
 				let completionInstallResult: CompletionInstallResult | null = null;
 				let completionInstallError: string | null = null;
 
 				if (isNonInteractive) {
 					advancedConfig = applyAdvancedOptionOverrides();
-					installClaudeAgentSelection =
-						integrationMode === "cli" ? parseBoolean(options.installClaudeAgent, false) : false;
 				} else {
 					const advancedPrompt = await clack.confirm({
 						message: "Configure advanced settings now? (Runs the advanced backlog config wizard)",
@@ -1750,10 +1407,8 @@ addHelpSchema(program.command("init [projectName]"), {
 						const wizardResult = await runAdvancedConfigWizard({
 							existingConfig,
 							cancelMessage: "Aborting initialization.",
-							includeClaudePrompt: integrationMode === "cli",
 						});
 						advancedConfig = { ...defaultAdvancedConfig, ...wizardResult.config };
-						installClaudeAgentSelection = integrationMode === "cli" ? wizardResult.installClaudeAgent : false;
 						installShellCompletionsSelection = wizardResult.installShellCompletions;
 						if (wizardResult.installShellCompletions) {
 							try {
@@ -1780,10 +1435,6 @@ addHelpSchema(program.command("init [projectName]"), {
 					backlogDirectory,
 					backlogDirectorySource,
 					configLocation,
-					integrationMode: integrationMode || "none",
-					mcpClients: [], // MCP clients are handled separately in CLI with interactive prompts
-					agentInstructions: agentFiles,
-					installClaudeAgent: installClaudeAgentSelection,
 					advancedConfig: {
 						checkActiveBranches: advancedConfig.checkActiveBranches,
 						remoteOperations: advancedConfig.remoteOperations,
@@ -1842,25 +1493,9 @@ addHelpSchema(program.command("init [projectName]"), {
 				summaryLines.push(
 					`${label("Git integration:")} ${gitIntegrationDisabled ? muted("disabled (filesystem-only)") : good("enabled")}`,
 				);
-				if (integrationMode === "cli") {
-					summaryLines.push(`${label("AI Integration:")} ${good("CLI instructions")}`);
-					if (agentFiles.length > 0) {
-						summaryLines.push(`${label("Agent instructions:")} ${agentFiles.join(", ")}`);
-					} else if (agentInstructionsSkipped) {
-						summaryLines.push(`${label("Agent instructions:")} ${muted("skipped")}`);
-					} else {
-						summaryLines.push(`${label("Agent instructions:")} ${muted("none")}`);
-					}
-				} else if (integrationMode === "mcp") {
-					summaryLines.push(`${label("AI Integration:")} ${good("MCP connector")}`);
-					summaryLines.push(
-						`${label("Agent instruction files:")} ${muted("guidance is provided through the MCP connector.")}`,
-					);
-					summaryLines.push(`${label("MCP server name:")} ${mcpServerName}`);
-					summaryLines.push(`${label("MCP client setup:")} ${mcpClientSetupSummary ?? muted("skipped")}`);
-				} else {
-					summaryLines.push(`${label("AI integration:")} ${muted("skipped (configure later via `backlog init`)")}`);
-				}
+				summaryLines.push(
+					`${label("Agent instructions:")} ${good(initResult.agentInstructionResults.map((entry) => entry.fileName).join(", "))}`,
+				);
 				let completionSummary: string;
 				if (completionInstallResult) {
 					completionSummary = `${good("installed")} to ${completionInstallResult.installPath}`;
@@ -1925,18 +1560,8 @@ addHelpSchema(program.command("init [projectName]"), {
 					clack.outro(`Initialized backlog project: ${name}`);
 				}
 
-				// Log agent files result from shared init
-				if (integrationMode === "cli") {
-					if (initResult.mcpResults?.agentFiles) {
-						clack.log.info(initResult.mcpResults.agentFiles);
-					} else if (agentInstructionsSkipped) {
-						clack.log.info("Skipping agent instruction files per selection.");
-					}
-				}
-
-				// Log Claude agent result from shared init
-				if (integrationMode === "cli" && initResult.mcpResults?.claudeAgent) {
-					clack.log.info(`Claude Code Backlog.md agent ${initResult.mcpResults.claudeAgent}`);
+				if (initResult.agentFilesSummary) {
+					clack.log.info(initResult.agentFilesSummary);
 				}
 
 				// Final warning if remote operations were enabled but no git remotes are configured
@@ -2007,7 +1632,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		},
 		{ name: "priority", type: priorityType, description: "Task priority" },
 		{ name: "type", type: taskType, description: "Task type; case-insensitive" },
-		{ name: "project", type: projectType, description: "Task project; case-insensitive" },
 		{ name: "due-date", type: "date", description: "Optional due date (YYYY-MM-DD)" },
 		{
 			name: "acceptanceCriteria",
@@ -2027,6 +1651,11 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			name: "final-summary",
 			type: "Markdown",
 			description: "Only for finished, verified work created directly in a configured terminal status",
+		},
+		{
+			name: "decision",
+			type: "Comma-separated decision IDs",
+			description: "Link governing decisions (for example decision-1); repeatable",
 		},
 	],
 	writes: "Creates a task or draft markdown file through Backlog.md",
@@ -2048,7 +1677,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("-l, --labels <labels>", "add task labels (comma-separated or repeatable)", createMultiValueAccumulator())
 	.option("--priority <priority>", "set task priority (configured priorities)")
 	.option("--type <type>", "set task type (configured task types)")
-	.option("--project <project>", "set task project (configured projects)")
 	.option("--due-date <date>", "set due date (YYYY-MM-DD)")
 	.option("--plain", "use plain text output after creating")
 	.option(
@@ -2105,6 +1733,11 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			return [...soFar, value];
 		},
 	)
+	.option(
+		"--decision <decisions>",
+		"link governing decision IDs (comma-separated or repeatable)",
+		createMultiValueAccumulator(),
+	)
 	.action(async (title: string | undefined, options) => {
 		const shouldUseWizard = hasInteractiveTTY && title === undefined && !hasCreateFieldFlags(options);
 		if (!shouldUseWizard && (title === undefined || title.trim().length === 0)) {
@@ -2123,7 +1756,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				statuses,
 				priorities: config?.priorities,
 				types: config?.types,
-				projects: config?.projects,
 			});
 			if (!wizardInput) {
 				clack.cancel("Task create cancelled.");
@@ -2179,11 +1811,11 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				dependencies,
 				references: parseDelimitedStringList(options.ref),
 				documentation: parseDelimitedStringList(options.doc),
+				decisions: parseDelimitedStringList(options.decision),
 				modifiedFiles: parseDelimitedStringList(options.modifiedFile),
 				parentTaskId: options.parent ? String(options.parent) : undefined,
 				priority: options.priority ? String(options.priority) : undefined,
 				type: options.type !== undefined ? String(options.type) : undefined,
-				project: options.project !== undefined ? String(options.project) : undefined,
 				...(ordinalValue !== undefined ? { ordinal: ordinalValue } : {}),
 				milestone,
 				implementationPlan: options.plan ? String(options.plan) : undefined,
@@ -2240,11 +1872,6 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		},
 		{ name: "priority", type: priorityType, description: "Filter task results by priority" },
 		{
-			name: "project",
-			type: () => projectType({ multiple: true }),
-			description: "Filter task results by one or more configured projects; repeat or comma-separate values",
-		},
-		{
 			name: "modified-file",
 			type: "Project-root-relative path",
 			description: "Filter by modified file path substring",
@@ -2282,11 +1909,6 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 	)
 	.option("--priority <priority>", "filter task results by priority (configured priorities)")
 	.option(
-		"--project <project>",
-		"filter task results by configured project (repeatable or comma-separated)",
-		createMultiValueAccumulator(),
-	)
-	.option(
 		"--modified-file <path>",
 		"filter task results by modified file path substring",
 		createMultiValueAccumulator(),
@@ -2298,6 +1920,11 @@ addListWindowOptions(searchCommand)
 	.action(async (query: string | undefined, options) => {
 		const listOutput = resolveListOutput(options, searchCommand);
 		if (!listOutput) return;
+		const initialContext = await findBacklogContext(await requireRuntimeCwd());
+		if (initialContext?.kind === "workspace") {
+			await runSuperprojectSearch(initialContext.root, query, options, listOutput);
+			return;
+		}
 		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -2315,7 +1942,6 @@ addListWindowOptions(searchCommand)
 
 		const modifiedFileFilters = parseDelimitedStringList(options.modifiedFile);
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
-		const rawSearchProjects = parseDelimitedStringList(options.project) ?? [];
 		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
 		const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
 		const types = rawTypes
@@ -2328,17 +1954,11 @@ addListWindowOptions(searchCommand)
 						}
 						return true;
 					})
-			: modifiedFileFilters?.length || rawTaskTypes.length > 0 || rawSearchProjects.length > 0
+			: modifiedFileFilters?.length || rawTaskTypes.length > 0
 				? ["task"]
 				: allowedTypes;
 		if (rawTaskTypes.length > 0 && rawTypes && !types.includes("task")) {
 			console.error("--task-type filters task results. Include --type task or omit --type.");
-			cleanup();
-			process.exitCode = 1;
-			return;
-		}
-		if (rawSearchProjects.length > 0 && rawTypes && !types.includes("task")) {
-			console.error("--project filters task results. Include --type task or omit --type.");
 			cleanup();
 			process.exitCode = 1;
 			return;
@@ -2348,7 +1968,6 @@ addListWindowOptions(searchCommand)
 			status?: string | string[];
 			excludeStatus?: string[];
 			type?: string[];
-			project?: string[];
 			priority?: SearchPriorityFilter;
 			modifiedFiles?: string[];
 		} = {};
@@ -2371,14 +1990,6 @@ addListWindowOptions(searchCommand)
 				return;
 			}
 			filters.type = canonicalTaskTypes;
-		}
-		if (rawSearchProjects.length > 0) {
-			const canonicalProjects = await normalizeCliProjects(core, rawSearchProjects, "project");
-			if (!canonicalProjects) {
-				cleanup();
-				return;
-			}
-			filters.project = canonicalProjects;
 		}
 		if (options.priority) {
 			const priority = await normalizeCliPriority(core, String(options.priority));
@@ -2465,7 +2076,6 @@ addListWindowOptions(searchCommand)
 					status: statusFilter,
 					excludeStatus: filters.excludeStatus,
 					type: filters.type,
-					project: filters.project,
 					priority: priorityFilter,
 					query: query ?? "",
 					modifiedFiles: modifiedFileFilters ?? [],
@@ -2473,7 +2083,6 @@ addListWindowOptions(searchCommand)
 				status: statusFilter,
 				excludeStatus: filters.excludeStatus,
 				type: filters.type,
-				project: filters.project,
 				priority: priorityFilter,
 				searchQuery: query ?? "", // Pre-populate search with the query
 			},
@@ -2511,7 +2120,6 @@ function buildSearchFilterDescription(filters: {
 	status?: string | string[];
 	excludeStatus?: string[];
 	type?: string[];
-	project?: string[];
 	priority?: SearchPriorityFilter;
 	query?: string;
 	modifiedFiles?: string[];
@@ -2529,9 +2137,6 @@ function buildSearchFilterDescription(filters: {
 	}
 	if (filters.type?.length) {
 		parts.push(`Type: ${filters.type.join(", ")}`);
-	}
-	if (filters.project?.length) {
-		parts.push(`Project: ${filters.project.join(", ")}`);
 	}
 	if (filters.priority) {
 		parts.push(`Priority: ${filters.priority}`);
@@ -2643,35 +2248,64 @@ function isDocumentSearchResult(result: SearchResult): result is DocumentSearchR
 	return result.type === "document";
 }
 
+function isDecisionSearchResult(result: SearchResult): result is DecisionSearchResult {
+	return result.type === "decision";
+}
+
+function printDecisionSearchResults(
+	results: DecisionSearchResult[],
+	query: string,
+	command = "backlog decision",
+): void {
+	if (results.length === 0) {
+		console.log(`No decisions found for "${query}".`);
+		return;
+	}
+
+	console.log("Decisions:");
+	for (const result of results) {
+		const { decision } = result;
+		const scoreText = formatScore(result.score);
+		const statusText = decision.status ? ` (${decision.status})` : "";
+		const replacementText = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
+		console.log(`  ${decision.id} - ${decision.title}${statusText}${replacementText}${scoreText}`);
+		console.log(`    View: ${command} view ${quoteShellArgument(decision.id)}`);
+	}
+}
+
 /**
  * Prints the sections of a plain task list: each status under its heading, or the one section of
  * a flat priority list under its own heading with the status on every row.
  */
-function printTaskSections(tasks: Task[], sortField: string | undefined, statuses: string[]): void {
-	// Use the stdout stream, as JSON output does, so pending pipe writes keep the CLI alive.
+function formatTaskSections(tasks: Task[], sortField: string | undefined, statuses: string[]): string {
+	const chunks: string[] = [];
 	for (const section of sectionTasks(tasks, sortField, statuses)) {
 		if (section.status === null) {
-			process.stdout.write("Tasks (sorted by priority):\n");
+			chunks.push("Tasks (sorted by priority):\n");
 			for (const task of section.tasks) {
-				process.stdout.write(`${formatPlainTaskListRow(task, { includeStatus: true })}\n`);
+				chunks.push(`${formatPlainTaskListRow(task, { includeStatus: true })}\n`);
 			}
 			continue;
 		}
-		process.stdout.write(`${section.status || "No Status"}:\n`);
+		chunks.push(`${section.status || "No Status"}:\n`);
 		for (const task of section.tasks) {
-			process.stdout.write(`${formatPlainTaskListRow(task)}\n`);
+			chunks.push(`${formatPlainTaskListRow(task)}\n`);
 		}
-		process.stdout.write("\n");
+		chunks.push("\n");
 	}
+	return chunks.join("");
 }
 
-async function runTaskList(
-	options: OptionValues,
-	emitJson: (value: ReturnType<typeof taskListJson>) => void = printJson,
-) {
+async function runTaskList(options: OptionValues, emitOutput?: (text: string) => void) {
 	// The read options merge in `--json` and `--plain` given to the parent `task` command.
-	const listOutput = resolveListOutput({ ...options, ...taskReadOptions(options) }, taskListCommand);
+	const mergedOptions = { ...options, ...taskReadOptions(options) };
+	const listOutput = resolveListOutput(mergedOptions, taskListCommand);
 	if (!listOutput) return;
+	const initialContext = await findBacklogContext(await requireRuntimeCwd());
+	if (initialContext?.kind === "workspace") {
+		await runSuperprojectTaskList(initialContext.root, mergedOptions, listOutput);
+		return;
+	}
 	const { outputMode, listWindow } = listOutput;
 	const cwd = await requireProjectRoot();
 	const core = new Core(cwd);
@@ -2729,15 +2363,6 @@ async function runTaskList(
 			return;
 		}
 		baseFilters.type = canonicalTaskTypes;
-	}
-	const rawProjects = parseDelimitedStringList(options.project) ?? [];
-	if (rawProjects.length > 0) {
-		const canonicalProjects = await normalizeCliProjects(core, rawProjects, "project");
-		if (!canonicalProjects) {
-			cleanup();
-			return;
-		}
-		baseFilters.project = canonicalProjects;
 	}
 
 	const labelFilters = parseDelimitedStringList(options.labels) ?? [];
@@ -2829,7 +2454,9 @@ async function runTaskList(
 		const readyRows = options.ready ? readinessRows.filter((row) => row.isReady) : readinessRows;
 		if (outputMode === "json") {
 			const page = selectListWindow(narrowForDisplay(readyRows), listWindow);
-			emitJson(taskListJson(page.items, page));
+			const formatted = formatJson(taskListJson(page.items, page));
+			if (emitOutput) emitOutput(formatted);
+			else process.stdout.write(formatted);
 			cleanup();
 			return;
 		}
@@ -2838,17 +2465,23 @@ async function runTaskList(
 		// The window is taken from the sorted list, as it is for JSON, so both formats select the same
 		// tasks. Only the selected tasks are then split into the sections plain output prints.
 		const statuses = config?.statuses || [];
-		printListWindow(displayTasks, listWindow, (windowTasks) => {
-			if (windowTasks.length === 0) {
-				if (resolvedParentId) {
-					process.stdout.write(`No child tasks found for parent task ${parentDisplayId}.\n`);
-				} else {
-					process.stdout.write("No tasks found.\n");
-				}
-				return;
+		const page = selectListWindow(displayTasks, listWindow);
+		let formatted = "";
+		if (listWindow.count) {
+			formatted = `${page.items.length}\n`;
+		} else {
+			if (page.items.length === 0 && page.total === 0) {
+				formatted = resolvedParentId
+					? `No child tasks found for parent task ${parentDisplayId}.\n`
+					: "No tasks found.\n";
+			} else if (page.items.length > 0) {
+				formatted = formatTaskSections(page.items, options.sort, statuses);
 			}
-			printTaskSections(windowTasks, options.sort, statuses);
-		});
+			const footer = formatListWindowFooter(page, listWindow);
+			if (footer) formatted += `${footer}\n`;
+		}
+		if (emitOutput) emitOutput(formatted);
+		else process.stdout.write(formatted);
 		cleanup();
 		return;
 	}
@@ -2874,10 +2507,6 @@ async function runTaskList(
 		const taskTypes = Array.isArray(baseFilters.type) ? baseFilters.type : [baseFilters.type];
 		activeFilters.push(`Type: ${taskTypes.join(", ")}`);
 	}
-	if (baseFilters.project) {
-		const projects = Array.isArray(baseFilters.project) ? baseFilters.project : [baseFilters.project];
-		activeFilters.push(`Project: ${projects.join(", ")}`);
-	}
 	if (labelFilters.length > 0) activeFilters.push(`Labels: ${labelFilters.join(", ")}`);
 	if (searchQuery) activeFilters.push(`Search: ${searchQuery}`);
 	if (taskLimit !== undefined) activeFilters.push(`Limit: ${taskLimit}`);
@@ -2893,7 +2522,6 @@ async function runTaskList(
 		assignee?: string;
 		milestone?: string;
 		type?: string[];
-		project?: string[];
 		priority?: string;
 		sort?: string;
 		labels?: string[];
@@ -2911,11 +2539,6 @@ async function runTaskList(
 		assignee: options.assignee,
 		milestone: options.milestone,
 		type: Array.isArray(baseFilters.type) ? baseFilters.type : baseFilters.type ? [baseFilters.type] : undefined,
-		project: Array.isArray(baseFilters.project)
-			? baseFilters.project
-			: baseFilters.project
-				? [baseFilters.project]
-				: undefined,
 		priority: baseFilters.priority,
 		sort: options.sort,
 		labels: labelFilters,
@@ -3009,11 +2632,6 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 			description: "Filter by one or more configured task types; repeat or comma-separate values",
 		},
 		{
-			name: "project",
-			type: () => projectType({ multiple: true }),
-			description: "Filter by one or more configured projects; repeat or comma-separate values",
-		},
-		{
 			name: "labels",
 			type: "Comma-separated strings",
 			description: "Require every listed label; repeat --labels or use label1,label2",
@@ -3038,13 +2656,14 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 			name: "watch",
 			type: "Boolean",
 			description:
-				"Requires --json; emit an initial full list and changed replacements until stopped or the process that started it ends",
+				"Requires --plain or --json; emit an initial full list and changed replacements until stopped or the process that started it ends",
 		},
 	],
-	output: `Interactive task list, plain text with --plain, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip. With --json --watch, successive complete JSON values use the same formatting; replace the previous list with each value. Restart for a fresh snapshot; intermediate edits may be coalesced.`,
+	output: `Interactive task list, plain text with --plain, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip. With --watch (--plain or --json), successive snapshots are emitted whenever the list changes; intermediate edits may be coalesced.`,
 	examples: [
 		'backlog task list --status "<todo status>" --plain',
 		"backlog task list --ready --plain",
+		"backlog task list --needs-feedback --plain --watch",
 		"backlog task list --json --watch",
 		'backlog task list --status "<todo status>" --json',
 		"backlog task list --parent {{TASK_ID:1}}",
@@ -3076,11 +2695,6 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 		createMultiValueAccumulator(),
 	)
 	.option(
-		"--project <project>",
-		"filter tasks by configured project (repeatable or comma-separated)",
-		createMultiValueAccumulator(),
-	)
-	.option(
 		"-l, --labels <labels>",
 		"filter tasks by labels; require every comma-separated label (repeatable)",
 		createMultiValueAccumulator(),
@@ -3093,15 +2707,23 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 addListWindowOptions(taskListCommand)
 	.option("--plain", "use plain text output instead of interactive UI")
 	.option("--json", "print versioned machine-readable JSON output")
-	.option("--watch", "keep emitting changed full JSON lists (requires --json)")
+	.option("--watch", "keep emitting changed full lists (requires --plain or --json)")
 	.action(async (options) => {
 		if (!options.watch) {
 			await runTaskList(options);
 			return;
 		}
-		if (getTaskReadOutputMode(options) !== "json") {
-			console.error("--watch requires --json and cannot be combined with --plain.");
+		const mergedOptions = { ...options, ...taskReadOptions(options) };
+		if (!mergedOptions.json && !mergedOptions.plain) {
+			console.error("--watch requires --plain or --json.");
 			process.exitCode = 1;
+			return;
+		}
+		const listOutput = resolveListOutput(mergedOptions, taskListCommand);
+		if (!listOutput) return;
+		const initialContext = await findBacklogContext(await requireRuntimeCwd());
+		if (initialContext?.kind === "workspace") {
+			await runSuperprojectTaskList(initialContext.root, mergedOptions, listOutput);
 			return;
 		}
 		const cwd = await requireProjectRoot();
@@ -3118,8 +2740,8 @@ addListWindowOptions(taskListCommand)
 		];
 		await watchJson([filesystem.backlogDir, dirname(filesystem.configFilePath)], inputs, async () => {
 			let result: string | undefined;
-			await runTaskList(options, (value) => {
-				result = formatJson(value);
+			await runTaskList(options, (text) => {
+				result = text;
 			});
 			return result;
 		});
@@ -3309,7 +2931,6 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 			statuses,
 			priorities: config?.priorities,
 			types: config?.types,
-			projects: config?.projects,
 		});
 		if (!wizardInput) {
 			clack.cancel(`${target.label} edit cancelled.`);
@@ -3517,7 +3138,15 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		process.exitCode = 1;
 		return;
 	}
-	// These three read as clearable lists: an absent flag keeps the current list, and an explicit
+
+	if (options.decision !== undefined && (options.addDecision !== undefined || options.removeDecision !== undefined)) {
+		console.error(
+			"Cannot combine --decision with --add-decision or --remove-decision. Use --decision a,b for the final full decision set, or use add/remove flags without --decision.",
+		);
+		process.exitCode = 1;
+		return;
+	}
+	// These four read as clearable lists: an absent flag keeps the current list, and an explicit
 	// empty value produces [], which the assignments below apply as the same clear as --clear-deps.
 	const dependencyValues = parseClearableStringList([
 		...toStringArray(options.dependsOn),
@@ -3530,6 +3159,9 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	const normalizedDocumentation = parseClearableStringList(options.doc);
 	const addDocumentationValues = parseDelimitedStringList(options.addDoc) ?? [];
 	const removeDocumentationValues = parseDelimitedStringList(options.removeDoc) ?? [];
+	const normalizedDecisions = parseClearableStringList(options.decision);
+	const addDecisionValues = parseDelimitedStringList(options.addDecision) ?? [];
+	const removeDecisionValues = parseDelimitedStringList(options.removeDecision) ?? [];
 	const normalizedModifiedFiles = parseDelimitedStringList(options.modifiedFile);
 
 	const planAppendValues = toStringArray(options.appendPlan);
@@ -3553,9 +3185,6 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 	if (options.type !== undefined) {
 		editArgs.type = String(options.type);
-	}
-	if (options.project !== undefined) {
-		editArgs.project = String(options.project);
 	}
 	if (ordinalValue !== undefined) {
 		editArgs.ordinal = ordinalValue;
@@ -3608,6 +3237,17 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 	if (removeDocumentationValues.length > 0) {
 		editArgs.removeDocumentation = removeDocumentationValues;
+	}
+	if (normalizedDecisions) {
+		editArgs.decisions = normalizedDecisions;
+	} else if (options.clearDecisions) {
+		editArgs.decisions = [];
+	}
+	if (addDecisionValues.length > 0) {
+		editArgs.addDecisions = addDecisionValues;
+	}
+	if (removeDecisionValues.length > 0) {
+		editArgs.removeDecisions = removeDecisionValues;
 	}
 	if (normalizedModifiedFiles && normalizedModifiedFiles.length > 0) {
 		editArgs.modifiedFiles = normalizedModifiedFiles;
@@ -3729,7 +3369,6 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option("--priority <priority>", "set task priority (configured priorities)")
 		.option("--type <type>", "set task type (configured task types; pass an empty value to clear)")
-		.option("--project <project>", "set task project (configured projects; pass an empty value to clear)")
 		.option("--due-date <date>", "set due date (YYYY-MM-DD)")
 		.option("--clear-due-date", "clear task due date")
 		.option("--ordinal <number>", "set task ordinal for custom ordering")
@@ -3866,7 +3505,26 @@ function configureEditCommand(cmd: Command) {
 			"remove documentation without replacing others (comma-separated or repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option("--clear-docs", "remove all documentation (cannot combine with --doc/--add-doc/--remove-doc)");
+		.option("--clear-docs", "remove all documentation (cannot combine with --doc/--add-doc/--remove-doc)")
+		.option(
+			"--decision <decisions>",
+			'replace all governing decisions (comma-separated or repeatable; cannot combine with --add-decision/--remove-decision); pass "" to clear them',
+			createMultiValueAccumulator(),
+		)
+		.option(
+			"--add-decision <decisions>",
+			"add governing decisions without replacing existing ones (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option(
+			"--remove-decision <decisions>",
+			"remove governing decisions without replacing others (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option(
+			"--clear-decisions",
+			"remove all governing decisions (cannot combine with --decision/--add-decision/--remove-decision)",
+		);
 }
 
 const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
@@ -3888,11 +3546,6 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		{ name: "description", type: "Markdown", description: "Replacement description" },
 		{ name: "status", type: statusType, description: "Project task status; case-insensitive" },
 		{ name: "type", type: taskType, description: "Replacement task type; case-insensitive" },
-		{
-			name: "project",
-			type: projectType,
-			description: "Replacement task project; case-insensitive; pass an empty value to clear",
-		},
 		{ name: "due-date", type: "date", description: "Set the task due date (YYYY-MM-DD)" },
 		{ name: "clear-due-date", type: "Boolean", description: "Clear the task due date" },
 		{
@@ -3954,6 +3607,27 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 			name: "clear-docs",
 			type: "Boolean",
 			description: "Remove all documentation; cannot combine with --doc, --add-doc, or --remove-doc",
+		},
+		{
+			name: "decision",
+			type: "Comma-separated decision IDs",
+			description: 'Replace all governing decisions; pass "" to clear them',
+		},
+		{
+			name: "add-decision",
+			type: "Comma-separated decision IDs",
+			description: "Add governing decisions; repeat --add-decision or use decision-1,decision-2",
+		},
+		{
+			name: "remove-decision",
+			type: "Comma-separated decision IDs",
+			description: "Remove governing decisions; repeat --remove-decision or use decision-1,decision-2",
+		},
+		{
+			name: "clear-decisions",
+			type: "Boolean",
+			description:
+				"Remove all governing decisions; cannot combine with --decision, --add-decision, or --remove-decision",
 		},
 		{ name: "plan", type: "Markdown", description: "Replacement implementation plan" },
 		{
@@ -4033,6 +3707,40 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 		console.log(`Answered Q${index} on ${task.id}.`);
 	});
 
+async function handleSuperprojectTaskView(
+	superprojectRoot: string,
+	taskId: string,
+	outputMode: ReadOutputMode,
+): Promise<void> {
+	const resolved = await resolveSuperprojectTaskForView(superprojectRoot, taskId);
+	if (resolved.kind === "not-found") {
+		console.error(`Task ${taskId} not found across workspace projects.`);
+		process.exitCode = 1;
+		return;
+	}
+	if (resolved.kind === "ambiguous") {
+		console.error(
+			`Task ${taskId} exists in multiple projects (${resolved.subprojects.join(", ")}). Pass --project <project> to choose one.`,
+		);
+		process.exitCode = 1;
+		return;
+	}
+	if (outputMode === "json") {
+		printJson({
+			project: resolved.scope.id,
+			treePath: resolved.scope.treePath,
+			...taskViewJson(await loadTaskDetail(resolved.core, resolved.task), resolved.scope.root),
+		});
+		return;
+	}
+	if (outputMode === "plain") {
+		console.log(formatTaskPlainText(await loadTaskDetail(resolved.core, resolved.task)));
+		return;
+	}
+	const { openSubprojectUnifiedSession } = await import("./ui/superproject-session.ts");
+	await openSubprojectUnifiedSession(superprojectRoot, resolved.scope.id, "task-detail", resolved.task);
+}
+
 addHelpSchema(taskCmd.command("view <taskId>"), {
 	reads: "Task metadata, description, plan, notes, questions and answers, comments, final summary, AC, and DoD",
 	required: [{ name: "taskId", type: "Task ID", description: "Task to display" }],
@@ -4049,6 +3757,11 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 	.action(async (taskId: string, options) => {
 		const outputMode = getTaskReadOutputMode(options);
 		if (!outputMode) return;
+		const initialContext = await findBacklogContext(await requireRuntimeCwd());
+		if (initialContext?.kind === "workspace") {
+			await handleSuperprojectTaskView(initialContext.root, taskId, outputMode);
+			return;
+		}
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		const localTasks = await core.fs.listTasks();
@@ -4218,9 +3931,6 @@ taskCmd
 	.action(async (taskId: string | undefined, options: { json?: boolean; plain?: boolean }) => {
 		const outputMode = getReadOutputMode(options);
 		if (!outputMode) return;
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-
 		// Don't handle commands that should be handled by specific command handlers
 		const reservedCommands = ["create", "list", "edit", "view", "archive", "delete", "restore", "demote"];
 		if (taskId && reservedCommands.includes(taskId)) {
@@ -4234,6 +3944,14 @@ taskCmd
 			taskCmd.help();
 			return;
 		}
+
+		const initialContext = await findBacklogContext(await requireRuntimeCwd());
+		if (initialContext?.kind === "workspace") {
+			await handleSuperprojectTaskView(initialContext.root, taskId, outputMode);
+			return;
+		}
+		const cwd = await requireProjectRoot();
+		const core = new Core(cwd);
 
 		const localTasks = await core.fs.listTasks();
 		const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
@@ -4314,6 +4032,11 @@ addListWindowOptions(draftListCommand)
 	.action(async (options: ListWindowOptions & { plain?: boolean; sort?: string }) => {
 		const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, draftListCommand);
 		if (!listOutput) return;
+		const initialContext = await findBacklogContext(await requireRuntimeCwd());
+		if (initialContext?.kind === "workspace") {
+			await runSuperprojectDraftList(initialContext.root, options, listOutput);
+			return;
+		}
 		const { outputMode, listWindow } = listOutput;
 		// The draft list keeps its own default: drafts are sorted by priority unless --sort is given.
 		const sortField = options.sort ? options.sort.toLowerCase() : "priority";
@@ -4407,11 +4130,6 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ name: "description", type: "Markdown", description: "Replacement description" },
 		{ name: "status", type: "String", description: 'Only "Draft" is valid; drafts cannot change status' },
 		{ name: "type", type: taskType, description: "Replacement task type; case-insensitive" },
-		{
-			name: "project",
-			type: projectType,
-			description: "Replacement task project; case-insensitive; pass an empty value to clear",
-		},
 		{ name: "due-date", type: "date", description: "Set the due date (YYYY-MM-DD)" },
 		{ name: "clear-due-date", type: "Boolean", description: "Clear the due date" },
 		{
@@ -4464,6 +4182,18 @@ const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
 		{ name: "doc", type: "Comma-separated strings", description: 'Replace all documentation; pass "" to clear' },
 		{ name: "add-doc", type: "Comma-separated strings", description: "Add documentation; repeatable" },
 		{ name: "remove-doc", type: "Comma-separated strings", description: "Remove documentation; repeatable" },
+		{
+			name: "decision",
+			type: "Comma-separated decision IDs",
+			description: 'Replace all governing decisions; pass "" to clear',
+		},
+		{ name: "add-decision", type: "Comma-separated decision IDs", description: "Add governing decisions; repeatable" },
+		{
+			name: "remove-decision",
+			type: "Comma-separated decision IDs",
+			description: "Remove governing decisions; repeatable",
+		},
+		{ name: "clear-decisions", type: "Boolean", description: "Remove all governing decisions" },
 		{ name: "modified-file", type: "Comma-separated strings", description: "Set modified file paths; repeatable" },
 		{ name: "clear-docs", type: "Boolean", description: "Remove all documentation" },
 		{ name: "plain", type: "Boolean", description: "Use plain text output after editing" },
@@ -4744,6 +4474,33 @@ function addBoardOptions(cmd: Command) {
 }
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {
+	const initialContext = await findBacklogContext(await requireRuntimeCwd());
+	if (initialContext?.kind === "workspace") {
+		if (!process.stdout.isTTY || !process.stdin.isTTY) {
+			throw new Error(PROJECT_SELECTION_REQUIRED);
+		}
+		const { runSuperprojectBoardTui } = await import("./ui/superproject-session.ts");
+		await runSuperprojectBoardTui(initialContext.root, options);
+		return;
+	}
+	if (
+		process.env.BACKLOG_SUPERPROJECT_ROOT &&
+		process.env.BACKLOG_ACTIVE_SUBPROJECT &&
+		process.env.BACKLOG_ACTIVE_SUBPROJECT !== "."
+	) {
+		if (!process.stdout.isTTY || !process.stdin.isTTY) {
+			throw new Error("Board view requires an interactive terminal.");
+		}
+		const { openSubprojectUnifiedSession } = await import("./ui/superproject-session.ts");
+		await openSubprojectUnifiedSession(
+			process.env.BACKLOG_SUPERPROJECT_ROOT,
+			process.env.BACKLOG_ACTIVE_SUBPROJECT,
+			"kanban",
+			undefined,
+			options.milestones,
+		);
+		return;
+	}
 	const cwd = await requireProjectRoot();
 	const core = new Core(cwd);
 	const config = await core.filesystem.loadConfig();
@@ -4935,28 +4692,131 @@ boardCmd
 		}
 	});
 
-function registerRecordCommands(parent: Command, workspace = false) {
+function registerRecordCommands(parent: Command) {
 	const docCmd = parent.command("doc");
 	const decisionCmd = parent.command("decision");
-	if (workspace) {
-		for (const group of [docCmd, decisionCmd]) group.option("--file <path>", "workspace manifest path");
+	async function getCore() {
+		const context = await findBacklogContext(await requireRuntimeCwd());
+		if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
+		if (process.env.BACKLOG_SUPERPROJECT_ROOT && process.env.BACKLOG_ACTIVE_SUBPROJECT === ".") {
+			return await openWorkspaceRecords(process.env.BACKLOG_SUPERPROJECT_ROOT);
+		}
+		return new Core(await requireProjectRoot());
 	}
-	function manifestFile(group: Command) {
-		const options = group.optsWithGlobals();
-		return resolveWorkspaceFile(options.file ?? options.workspaceFile);
-	}
-	async function getCore(group: Command) {
-		return workspace ? await openWorkspaceRecords(await manifestFile(group)) : new Core(await requireProjectRoot());
-	}
-	if (workspace) {
-		decisionCmd
-			.command("promote <project> <decisionId>")
-			.description("move a project decision to this workspace")
-			.action(async (project: string, decisionId: string) => {
-				const decision = await promoteWorkspaceDecision(await manifestFile(decisionCmd), project, decisionId);
-				console.log(`Moved ${project}/${decisionId} to the workspace as ${decision.id}.`);
-			});
-	}
+
+	addHelpSchema(decisionCmd.command("promote <decisionId>"), {
+		required: [
+			{
+				name: "decisionId",
+				type: "Decision ID",
+				description: "Decision in the source project to move up to this workspace",
+			},
+		],
+		optional: [{ name: "project", type: "Workspace project ID", description: "Source project holding the decision" }],
+		writes: "Moves the decision file from the source project into the workspace decisions directory",
+		output: "Confirmation with source project, original ID, and workspace decision ID",
+		examples: ["backlog decision promote decision-1 --project shop-fe"],
+	})
+		.description("move a project decision up into this workspace")
+		.action(async (decisionId: string) => {
+			const project = program.opts().project;
+			if (typeof project !== "string" || !project.trim() || project.trim() === ".") {
+				throw new Error("Pass --project <project> to name the source project.");
+			}
+			const decision = await promoteWorkspaceDecision(await resolveWorkspaceTarget(), project, decisionId);
+			console.log(`Promoted ${project}/${decisionId} to workspace as ${decision.id}.`);
+		});
+
+	addHelpSchema(decisionCmd.command("demote <decisionId>"), {
+		required: [
+			{
+				name: "decisionId",
+				type: "Decision ID",
+				description: "Workspace decision to move down into a workspace project",
+			},
+		],
+		optional: [
+			{
+				name: "project",
+				type: "Workspace project ID",
+				description: "Destination project; defaults to source_project when previously promoted",
+			},
+		],
+		writes: "Moves the decision file from the workspace decisions directory into the target project",
+		output: "Confirmation with workspace ID, destination project, and project decision ID",
+		examples: ["backlog decision demote decision-1", "backlog decision demote decision-1 --project shop-fe"],
+	})
+		.description("move a workspace decision down into a workspace project")
+		.action(async (decisionId: string) => {
+			const project = program.opts().project;
+			if (project === ".") {
+				throw new Error("Pass a child workspace project with --project <project>, not --project .");
+			}
+			const result = await demoteWorkspaceDecision(
+				await resolveWorkspaceTarget(),
+				decisionId,
+				typeof project === "string" && project.trim() ? project : undefined,
+			);
+			console.log(`Demoted ${decisionId} to ${result.projectId}/${result.decision.id}.`);
+		});
+
+	addHelpSchema(docCmd.command("promote <docId>"), {
+		required: [
+			{
+				name: "docId",
+				type: "Document ID",
+				description: "Managed document in the source project to move up to this workspace",
+			},
+		],
+		optional: [{ name: "project", type: "Workspace project ID", description: "Source project holding the document" }],
+		writes:
+			"Moves the managed document file and any exclusively referenced backlog/assets files from the source project into the workspace docs directory",
+		output: "Confirmation with source project, original ID, and workspace document ID",
+		examples: ["backlog doc promote doc-1 --project shop-fe"],
+	})
+		.description("move a project document up into this workspace")
+		.action(async (docId: string) => {
+			const project = program.opts().project;
+			if (typeof project !== "string" || !project.trim() || project.trim() === ".") {
+				throw new Error("Pass --project <project> to name the source project.");
+			}
+			const document = await promoteWorkspaceDocument(await resolveWorkspaceTarget(), project, docId);
+			console.log(`Promoted ${project}/${docId} to workspace as ${document.id}.`);
+		});
+
+	addHelpSchema(docCmd.command("demote <docId>"), {
+		required: [
+			{
+				name: "docId",
+				type: "Document ID",
+				description: "Workspace managed document to move down into a workspace project",
+			},
+		],
+		optional: [
+			{
+				name: "project",
+				type: "Workspace project ID",
+				description: "Destination project; defaults to source_project when previously promoted",
+			},
+		],
+		writes:
+			"Moves the managed document file and any exclusively referenced backlog/assets files from the workspace docs directory into the target project",
+		output: "Confirmation with workspace ID, destination project, and project document ID",
+		examples: ["backlog doc demote doc-1", "backlog doc demote doc-1 --project shop-fe"],
+	})
+		.description("move a workspace document down into a workspace project")
+		.action(async (docId: string) => {
+			const project = program.opts().project;
+			if (project === ".") {
+				throw new Error("Pass a child workspace project with --project <project>, not --project .");
+			}
+			const result = await demoteWorkspaceDocument(
+				await resolveWorkspaceTarget(),
+				docId,
+				typeof project === "string" && project.trim() ? project : undefined,
+			);
+			console.log(`Demoted ${docId} to ${result.projectId}/${result.document.id}.`);
+		});
 
 	addHelpSchema(docCmd.command("create <title>"), {
 		required: [{ name: "title", type: "String", description: "Document title" }],
@@ -4967,23 +4827,28 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				description: "Subdirectory under backlog/docs; absolute paths and .. are rejected",
 			},
 			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
+			{ name: "tags", type: "Comma-separated strings", description: "Document tags" },
+			{ name: "content", type: "Markdown", description: "Initial document body" },
 			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
 		writes: "Creates a document markdown file under the configured docs directory",
 		output: "Created document ID and path",
-		examples: ['backlog doc create "API Guidelines" -p guides/api'],
+		examples: ['backlog doc create "API Guidelines" -p guides/api -c "# API Guidelines"'],
 	})
 		.option("-p, --path <path>")
 		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option("-c, --content <content>", "initial markdown body")
 		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {
-			const core = await getCore(docCmd);
+			const core = await getCore();
 			const document = await core.createDocumentFromInput({
 				title: title as string,
 				type: (options.type || "other") as DocType["type"],
 				path: options.path,
-				content: "",
+				content: typeof options.content === "string" ? options.content : "",
+				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
 			});
 			console.log(`Created document ${document.id}`);
 			if (document.path) {
@@ -4991,7 +4856,7 @@ function registerRecordCommands(parent: Command, workspace = false) {
 			}
 		});
 
-	addHelpSchema(docCmd.command("update <docId>"), {
+	addHelpSchema(docCmd.command("edit <docId>"), {
 		required: [
 			{
 				name: "docId",
@@ -5005,24 +4870,26 @@ function registerRecordCommands(parent: Command, workspace = false) {
 			{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
 			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
 			{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
+			{ name: "plain", type: "Boolean", description: "Use plain text output" },
 		],
 		writes:
 			"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
 		output: "Updated document ID or docs-relative filename, and path",
 		examples: [
-			'backlog doc update doc-1 --content "Updated markdown"',
-			'backlog doc update ./guides/README.md --title "Guide"',
-			"backlog doc update doc-1 -p guides",
+			'backlog doc edit doc-1 --content "Updated markdown"',
+			'backlog doc edit ./guides/README.md --title "Guide"',
+			"backlog doc edit doc-1 -p guides",
 		],
 	})
-		.description("update a document")
+		.description("edit a document")
 		.option("--title <title>", "update document title")
 		.option("--content <content>", "replace document markdown content")
 		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
 		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option("--plain", "use plain text output")
 		.action(async (docId: string, options) => {
-			const core = await getCore(docCmd);
+			const core = await getCore();
 			const document = await core.updateDocumentFromInput({
 				id: docId,
 				title: options.title,
@@ -5038,6 +4905,43 @@ function registerRecordCommands(parent: Command, workspace = false) {
 			}
 		});
 
+	addHelpSchema(docCmd.command("adopt <filePath>"), {
+		required: [
+			{
+				name: "filePath",
+				type: "Docs-relative Markdown path",
+				description: "Ordinary Markdown file under backlog/docs (for example ./guides/README.md)",
+			},
+		],
+		optional: [
+			{ name: "title", type: "String", description: "Override adopted document title" },
+			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
+			{ name: "tags", type: "Comma-separated strings", description: "Initial tags" },
+			{ name: "plain", type: "Boolean", description: "Use plain text output" },
+		],
+		writes:
+			"Assigns a managed doc-N ID, writes standard frontmatter while preserving unknown frontmatter keys, and renames the file to doc-N - Title.md in its folder",
+		output: "Adopted document ID and path",
+		examples: ["backlog doc adopt ./guides/README.md", 'backlog doc adopt ./notes.md --title "Architecture" -t guide'],
+	})
+		.description("adopt an ordinary Markdown file in docs as an ID-managed document")
+		.option("--title <title>", "set adopted document title")
+		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
+		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option("--plain", "use plain text output")
+		.action(async (filePath: string, options) => {
+			const core = await getCore();
+			const document = await core.adoptDocument(filePath, {
+				title: options.title,
+				type: options.type,
+				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
+			});
+			console.log(`Adopted document ${document.id}`);
+			if (document.path) {
+				console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
+			}
+		});
+
 	/**
 	 * The action of `doc archive|restore|delete` and `decision archive|restore|delete`: runs the core
 	 * operation for the kind and prints the lines core describes for the change. An ID that no record
@@ -5048,7 +4952,7 @@ function registerRecordCommands(parent: Command, workspace = false) {
 		operation: "archive" | "restore" | "delete",
 		id: string,
 	): Promise<void> {
-		const core = await getCore(kind === "document" ? docCmd : decisionCmd);
+		const core = await getCore();
 		const operations = {
 			archive: () => core.archiveContentRecord(kind, id),
 			restore: () => core.restoreContentRecord(kind, id),
@@ -5078,7 +4982,7 @@ function registerRecordCommands(parent: Command, workspace = false) {
 		required: [{ name: "docId", type: "Document ID", description: "Archived document to restore" }],
 		optional: [],
 		writes:
-			"Moves an archived document's file, unchanged, from backlog/archive/docs back to the same relative path under backlog/docs. It keeps its ID and can be listed, searched and updated again. A file already at that path is never replaced. No task or draft is changed.",
+			"Moves an archived document's file, unchanged, from backlog/archive/docs back to the same relative path under backlog/docs. It keeps its ID and can be listed, searched and edited again. A file already at that path is never replaced. No task or draft is changed.",
 		output:
 			"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
 		examples: ["backlog doc restore doc-1"],
@@ -5115,23 +5019,72 @@ function registerRecordCommands(parent: Command, workspace = false) {
 	}
 
 	const docListCommand = addHelpSchema(docCmd.command("list"), {
-		reads: "Documents under the configured docs directory",
+		reads: "Documents under the configured docs directory (or across workspace projects at a workspace root)",
 		required: [],
 		optional: [
+			{ name: "archived", type: "Boolean", description: "List archived documents instead of active ones" },
+			{
+				name: "type",
+				type: choiceType(DOCUMENT_TYPE_VALUES, { multiple: true }),
+				description: "Filter by document type",
+			},
+			{ name: "search", type: "String", description: "Filter by substring in ID, title, tags, or content" },
 			...LIST_WINDOW_HELP_FIELDS,
 			{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
-		output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title. ${LIST_WINDOW_OUTPUT_HELP}`,
-		examples: ["backlog doc list --plain", "backlog doc list --max-count 20 --plain"],
+		output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
+		examples: [
+			"backlog doc list --plain",
+			"backlog doc list --json",
+			"backlog doc list --archived --plain",
+			"backlog doc list --max-count 20 --plain",
+		],
 	});
 	addListWindowOptions(docListCommand)
+		.option("--archived", "list archived documents instead of active ones")
+		.option(
+			"-t, --type <type>",
+			"filter by document type (repeatable or comma-separated)",
+			createMultiValueAccumulator(),
+		)
+		.option("--search <query>", "filter documents by text in selector, title, tags, or content")
 		.option("--plain", "use plain text output instead of interactive UI")
+		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (options) => {
-			const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, docListCommand);
+			const listOutput = resolveListOutput(
+				{ ...options, ...(options.json ? {} : { plain: isPlainRequested(options) }) },
+				docListCommand,
+			);
 			if (!listOutput) return;
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				await runSuperprojectDocumentList(initialContext.root, options, listOutput);
+				return;
+			}
 			const { outputMode, listWindow } = listOutput;
-			const core = await getCore(docCmd);
-			const docs = await core.listDocuments();
+			const core = await getCore();
+			let docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
+			const wantedTypes = (parseDelimitedStringList(options.type) ?? []).map((t) => t.toLowerCase());
+			if (wantedTypes.length > 0) {
+				docs = docs.filter((doc) => doc.type && wantedTypes.includes(doc.type.toLowerCase()));
+			}
+			const searchNeedle = typeof options.search === "string" ? options.search.trim().toLowerCase() : "";
+			if (searchNeedle) {
+				docs = docs.filter((doc) =>
+					[documentSelector(doc), doc.title, ...(doc.tags ?? []), doc.rawContent ?? ""]
+						.join(" ")
+						.toLowerCase()
+						.includes(searchNeedle),
+				);
+			}
+
+			if (outputMode === "json") {
+				const page = selectListWindow(docs, listWindow);
+				const docsDir = options.archived ? core.filesystem.archiveDocsDir : core.filesystem.docsDir;
+				printJson(documentListJson(page.items, core.filesystem.rootDir, docsDir, page));
+				return;
+			}
 
 			// Plain text output for non-interactive environments
 			if (outputMode !== "interactive" || docs.length === 0) {
@@ -5162,15 +5115,20 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				description: `Maximum matching documents to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
 			},
 			...LIST_WINDOW_HELP_FIELDS,
+			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
-		output: `Plain text Documents list with selector, title, score, and a follow-up doc view command. Managed documents also show path, type and tags. ${LIST_WINDOW_OUTPUT_HELP}`,
+		output: `Plain text Documents list with selector, title, score, and a follow-up doc view command, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
 		examples: [
 			'backlog doc search "architecture"',
+			'backlog doc search "architecture" --json',
 			'backlog doc search "runbook" --limit 5',
 			'backlog doc search "runbook" --max-count 5 --skip 5',
 		],
 	}).option("-l, --limit <number>", `limit results returned (1-${DOCUMENT_SEARCH_LIMIT_MAX})`);
 	addListWindowOptions(docSearchCommand)
+		.option("--plain", "use plain text output")
+		.option("--json", "print versioned machine-readable JSON output")
 		.description("search documents using the shared fuzzy index")
 		.action(async (query: string, options) => {
 			const normalizedQuery = query.trim();
@@ -5191,10 +5149,14 @@ function registerRecordCommands(parent: Command, workspace = false) {
 			}
 			const listOutput = resolveListOutput(options, docSearchCommand);
 			if (!listOutput) return;
-			// Document search always prints text.
-			const { listWindow } = listOutput;
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				await runSuperprojectDocumentSearch(initialContext.root, normalizedQuery, { limit }, listOutput);
+				return;
+			}
+			const { outputMode, listWindow } = listOutput;
 
-			const core = await getCore(docCmd);
+			const core = await getCore();
 			const searchService = await core.getSearchService();
 			const contentStore = await core.getContentStore();
 			const cleanup = () => {
@@ -5202,9 +5164,7 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				contentStore.dispose();
 			};
 
-			const command = workspace
-				? `backlog workspace doc --file ${quoteShellArgument(await manifestFile(docCmd))}`
-				: "backlog doc";
+			const command = "backlog doc";
 			const results = searchService
 				.search({
 					query: normalizedQuery,
@@ -5212,6 +5172,13 @@ function registerRecordCommands(parent: Command, workspace = false) {
 					types: ["document"],
 				})
 				.filter(isDocumentSearchResult);
+
+			if (outputMode === "json") {
+				const page = selectListWindow(results, listWindow);
+				printJson(documentSearchJson(page.items, core.filesystem.rootDir, core.filesystem.docsDir, page));
+				cleanup();
+				return;
+			}
 
 			printListWindow(results, listWindow, (windowResults) =>
 				printDocumentSearchResults(windowResults, normalizedQuery, command),
@@ -5229,15 +5196,75 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				description: "Use a managed ID or prefix the exact docs-relative file path with ./",
 			},
 		],
-		optional: [{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" }],
-		output: "Document metadata and markdown content",
-		examples: ["backlog doc view doc-1", "backlog doc view ./guides/README.md --plain"],
+		optional: [
+			{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		],
+		output: "Document metadata and markdown content, or versioned JSON with --json",
+		examples: [
+			"backlog doc view doc-1",
+			"backlog doc view doc-1 --json",
+			"backlog doc view ./guides/README.md --plain",
+		],
 	})
 		.description("view a document")
 		.option("--plain", "use plain text output instead of interactive UI")
+		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (docId: string, options) => {
-			const core = await getCore(docCmd);
+			if (options.plain && options.json) {
+				getReadOutputMode(options);
+				return;
+			}
 			try {
+				const initialContext = await findBacklogContext(await requireRuntimeCwd());
+				if (initialContext?.kind === "workspace") {
+					const resolved = await resolveSuperprojectDocumentForView(initialContext.root, docId);
+					if (resolved.kind === "not-found") {
+						console.error(`Document ${docId} not found across workspace projects.`);
+						process.exitCode = 1;
+						return;
+					}
+					if (resolved.kind === "ambiguous") {
+						console.error(
+							`Document ${docId} exists in multiple projects (${resolved.subprojects.join(", ")}). Pass --project <project> to choose one.`,
+						);
+						process.exitCode = 1;
+						return;
+					}
+					if (options.json) {
+						const detail = await resolved.core.getDocumentDetail(docId);
+						if (!detail) {
+							console.error(`Document ${docId} not found across workspace projects.`);
+							process.exitCode = 1;
+							return;
+						}
+						const docsDir = detail.document.archived
+							? resolved.core.filesystem.archiveDocsDir
+							: resolved.core.filesystem.docsDir;
+						printJson({
+							project: resolved.scope.id,
+							treePath: resolved.scope.treePath,
+							projectName: resolved.projectName,
+							...documentViewJson(detail, resolved.scope.root, docsDir),
+						});
+						return;
+					}
+					await showDocument(resolved.core, docId, isPlainRequested(options) || shouldAutoPlain);
+					return;
+				}
+
+				const core = await getCore();
+				if (options.json) {
+					const detail = await core.getDocumentDetail(docId);
+					if (!detail) {
+						console.error(`Document ${docId} not found.`);
+						process.exitCode = 1;
+						return;
+					}
+					const docsDir = detail.document.archived ? core.filesystem.archiveDocsDir : core.filesystem.docsDir;
+					printJson(documentViewJson(detail, core.filesystem.rootDir, docsDir));
+					return;
+				}
 				if (!(await showDocument(core, docId, isPlainRequested(options) || shouldAutoPlain))) {
 					console.error(`Document ${docId} not found.`);
 					process.exitCode = 1;
@@ -5294,7 +5321,7 @@ function registerRecordCommands(parent: Command, workspace = false) {
 		.option("-s, --status <status>", "set decision status")
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {
-			const core = await getCore(decisionCmd);
+			const core = await getCore();
 			const decision = await core.createDecisionFromInput({
 				title,
 				status: options.status,
@@ -5351,9 +5378,112 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				process.exitCode = 1;
 				return;
 			}
-			const core = await getCore(decisionCmd);
+			const core = await getCore();
 			const decision = await core.updateDecisionFromInput(decisionId, input);
 			console.log(`Updated decision ${decision.id}`);
+		});
+
+	addHelpSchema(decisionCmd.command("accept <decisionId>"), {
+		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to mark accepted" }],
+		optional: [{ name: "plain", type: "Boolean", description: "Use plain text output" }],
+		writes: "Transitions the decision to accepted status and clears any superseded_by link",
+		output: "Accepted decision ID",
+		examples: ["backlog decision accept decision-1"],
+	})
+		.description("transition an active decision to accepted")
+		.option("--plain", "use plain text output")
+		.action(async (decisionId: string) => {
+			const core = await getCore();
+			const decision = await core.acceptDecision(decisionId);
+			console.log(`Accepted decision ${decision.id}`);
+		});
+
+	addHelpSchema(decisionCmd.command("reject <decisionId>"), {
+		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to mark rejected" }],
+		optional: [{ name: "plain", type: "Boolean", description: "Use plain text output" }],
+		writes: "Transitions the decision to rejected status and clears any superseded_by link",
+		output: "Rejected decision ID",
+		examples: ["backlog decision reject decision-1"],
+	})
+		.description("transition an active decision to rejected")
+		.option("--plain", "use plain text output")
+		.action(async (decisionId: string) => {
+			const core = await getCore();
+			const decision = await core.rejectDecision(decisionId);
+			console.log(`Rejected decision ${decision.id}`);
+		});
+
+	addDecisionSectionOptions(
+		addHelpSchema(decisionCmd.command("supersede <decisionId> [newTitle]"), {
+			required: [{ name: "decisionId", type: "Decision ID", description: "Decision being superseded" }],
+			optional: [
+				{
+					name: "newTitle",
+					type: "String",
+					description: "Title of a new replacement decision to create atomically (mutually exclusive with --with)",
+				},
+				{
+					name: "with",
+					type: "Decision ID",
+					description: "Existing replacement decision ID (mutually exclusive with newTitle)",
+				},
+				{
+					name: "status",
+					type: decisionStatusType,
+					description: "Status for a newly created replacement decision (defaults to accepted when configured)",
+				},
+				...decisionSectionHelpFields,
+				{ name: "plain", type: "Boolean", description: "Use plain text output" },
+			],
+			writes:
+				"Atomically creates or links the replacement decision, prevents supersession cycles, and marks the target decision superseded",
+			output: "Superseded decision ID and replacement decision ID",
+			examples: [
+				"backlog decision supersede decision-1 --with decision-2",
+				'backlog decision supersede decision-1 "Use SQLite for embedded mode" --decision "Use SQLite"',
+			],
+		}),
+	)
+		.description("supersede a decision with an existing or newly created replacement decision")
+		.option("--with <existingDecisionId>", "supersede with an existing decision ID")
+		.option("-s, --status <status>", "status for newly created replacement decision")
+		.option("--plain", "use plain text output")
+		.action(async (decisionId: string, newTitle: string | undefined, options) => {
+			const hasNewFields =
+				options.status !== undefined ||
+				options.context !== undefined ||
+				options.decision !== undefined ||
+				options.consequences !== undefined ||
+				options.alternatives !== undefined;
+			if (options.with !== undefined && (newTitle !== undefined || hasNewFields)) {
+				console.error(
+					"Choose either --with <existingDecisionId> or a new replacement title and section flags, not both.",
+				);
+				process.exitCode = 1;
+				return;
+			}
+			if (options.with === undefined && !newTitle?.trim()) {
+				console.error(
+					"Provide either --with <existingDecisionId> or a new replacement title. For example: backlog decision supersede decision-1 --with decision-2",
+				);
+				process.exitCode = 1;
+				return;
+			}
+			const core = await getCore();
+			const result =
+				options.with !== undefined
+					? await core.supersedeDecision(decisionId, { existingId: String(options.with) })
+					: await core.supersedeDecision(decisionId, {
+							title: String(newTitle),
+							status: options.status,
+							context: options.context,
+							decision: options.decision,
+							consequences: options.consequences,
+							alternatives: options.alternatives,
+						});
+			console.log(
+				`Superseded decision ${result.superseded.id} with ${result.successor.id}${result.createdSuccessor ? " (created)" : ""}`,
+			);
 		});
 
 	addHelpSchema(decisionCmd.command("view <decisionId>"), {
@@ -5364,7 +5494,8 @@ function registerRecordCommands(parent: Command, workspace = false) {
 			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
 		writes: "None; this is a read-only command",
-		output: "ID, title, date, status, replacement link, last update and content; archived records are marked read-only",
+		output:
+			"ID, title, date, status, lineage, backlinks, last update and content; archived records are marked read-only",
 		examples: ["backlog decision view decision-1 --plain", "backlog decision view decision-1 --json"],
 	})
 		.description("view an active or archived decision")
@@ -5373,15 +5504,43 @@ function registerRecordCommands(parent: Command, workspace = false) {
 		.action(async (decisionId: string, options) => {
 			const mode = getReadOutputMode(options);
 			if (!mode) return;
-			const core = await getCore(decisionCmd);
-			const decision = await core.getDecisionForView(decisionId);
-			if (!decision) {
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				const resolved = await resolveSuperprojectDecisionForView(initialContext.root, decisionId);
+				if (resolved.kind === "not-found") {
+					console.error(`Decision ${decisionId} not found across workspace projects.`);
+					process.exitCode = 1;
+					return;
+				}
+				if (resolved.kind === "ambiguous") {
+					console.error(
+						`Decision ${decisionId} exists in multiple projects (${resolved.subprojects.join(", ")}). Pass --project <project> to choose one.`,
+					);
+					process.exitCode = 1;
+					return;
+				}
+				const detail = (await resolved.core.getDecisionDetail(resolved.decision.id)) ?? resolved.decision;
+				if (mode === "json") {
+					printJson({
+						project: resolved.scope.id,
+						treePath: resolved.scope.treePath,
+						projectName: resolved.projectName,
+						...decisionViewJson(detail),
+					});
+				} else {
+					console.log(formatDecisionPlainText(detail));
+				}
+				return;
+			}
+			const core = await getCore();
+			const detail = await core.getDecisionDetail(decisionId);
+			if (!detail) {
 				console.error(`Decision ${decisionId} not found.`);
 				process.exitCode = 1;
 				return;
 			}
-			if (mode === "json") printJson(decisionViewJson(decision));
-			else console.log(formatDecisionPlainText(decision));
+			if (mode === "json") printJson(decisionViewJson(detail));
+			else console.log(formatDecisionPlainText(detail));
 		});
 
 	addHelpSchema(decisionCmd.command("archive <decisionId>"), {
@@ -5420,26 +5579,68 @@ function registerRecordCommands(parent: Command, workspace = false) {
 		.action((decisionId: string) => changeContentRecord("decision", "delete", decisionId));
 
 	const decisionListCommand = addHelpSchema(decisionCmd.command("list"), {
-		reads: "Decisions under the configured decisions directory",
+		reads: "Decisions under the configured decisions directory (or across workspace projects at a workspace root)",
 		writes: "None; this is a read-only command",
 		required: [],
 		optional: [
+			{ name: "archived", type: "Boolean", description: "List archived decisions instead of active ones" },
+			{ name: "status", type: decisionStatusType, description: "Filter by decision status" },
+			{ name: "search", type: "String", description: "Filter by substring in ID, title, status, or content" },
 			...LIST_WINDOW_HELP_FIELDS,
 			{ name: "plain", type: "Boolean", description: "Use plain text output, which is the default for this command" },
 			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
 		output: `Decision list with IDs, titles, and statuses, ordered by ID; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
-		examples: ["backlog decision list --plain", "backlog decision list --json", "backlog decision list --max-count 20"],
+		examples: [
+			"backlog decision list --plain",
+			"backlog decision list --json",
+			"backlog decision list --archived --plain",
+			"backlog decision list --max-count 20",
+		],
 	}).description("list decisions");
 	addListWindowOptions(decisionListCommand)
+		.option("--archived", "list archived decisions instead of active ones")
+		.option(
+			"-s, --status <status>",
+			"filter by decision status (repeatable or comma-separated)",
+			createMultiValueAccumulator(),
+		)
+		.option("--search <query>", "filter decisions by text in ID, title, status, or content")
 		.option("--plain", "use plain text output")
 		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (options) => {
 			const listOutput = resolveListOutput(options, decisionListCommand);
 			if (!listOutput) return;
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				await runSuperprojectDecisionList(initialContext.root, options, listOutput);
+				return;
+			}
 			const { outputMode, listWindow } = listOutput;
-			const core = await getCore(decisionCmd);
-			const decisions = await core.listDecisions();
+			const core = await getCore();
+			let decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
+			const wantedStatuses = (parseDelimitedStringList(options.status) ?? []).map((s) => s.toLowerCase());
+			if (wantedStatuses.length > 0) {
+				decisions = decisions.filter((dec) => wantedStatuses.includes(dec.status.trim().toLowerCase()));
+			}
+			const searchNeedle = typeof options.search === "string" ? options.search.trim().toLowerCase() : "";
+			if (searchNeedle) {
+				decisions = decisions.filter((dec) =>
+					[
+						dec.id,
+						dec.title,
+						dec.status,
+						dec.context,
+						dec.decision,
+						dec.consequences,
+						dec.alternatives ?? "",
+						dec.rawContent,
+					]
+						.join(" ")
+						.toLowerCase()
+						.includes(searchNeedle),
+				);
+			}
 
 			if (outputMode === "json") {
 				const page = selectListWindow(decisions, listWindow);
@@ -5457,90 +5658,110 @@ function registerRecordCommands(parent: Command, workspace = false) {
 				}
 			});
 		});
+
+	const decisionSearchCommand = addHelpSchema(decisionCmd.command("search <query>"), {
+		reads: "Decisions under the configured decisions directory using the shared fuzzy search index",
+		writes: "None; this is a read-only command",
+		required: [{ name: "query", type: "String", description: "Search text, 1-200 characters" }],
+		optional: [
+			{
+				name: "limit",
+				type: "Integer",
+				description: `Maximum matching decisions to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
+			},
+			{ name: "status", type: decisionStatusType, description: "Filter by decision status" },
+			...LIST_WINDOW_HELP_FIELDS,
+			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
+			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		],
+		output: `Plain text Decisions list with ID, title, status, score, and a follow-up decision view command, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
+		examples: [
+			'backlog decision search "postgres"',
+			'backlog decision search "postgres" --json',
+			'backlog decision search "auth" -s accepted --limit 5',
+		],
+	})
+		.option("-l, --limit <number>", `limit results returned (1-${DOCUMENT_SEARCH_LIMIT_MAX})`)
+		.option(
+			"-s, --status <status>",
+			"filter by decision status (repeatable or comma-separated)",
+			createMultiValueAccumulator(),
+		);
+	addListWindowOptions(decisionSearchCommand)
+		.option("--plain", "use plain text output")
+		.option("--json", "print versioned machine-readable JSON output")
+		.description("search decisions using the shared fuzzy index")
+		.action(async (query: string, options) => {
+			const normalizedQuery = query.trim();
+			if (normalizedQuery.length === 0) {
+				console.error('Query is required. Provide non-empty text, for example: backlog decision search "postgres"');
+				process.exitCode = 1;
+				return;
+			}
+			if (normalizedQuery.length > DOCUMENT_SEARCH_QUERY_MAX_LENGTH) {
+				console.error(`Query must be ${DOCUMENT_SEARCH_QUERY_MAX_LENGTH} characters or fewer.`);
+				process.exitCode = 1;
+				return;
+			}
+
+			const limit = parseDocumentSearchLimit(options.limit);
+			if (limit === null) {
+				return;
+			}
+			const listOutput = resolveListOutput(options, decisionSearchCommand);
+			if (!listOutput) return;
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				await runSuperprojectDecisionSearch(
+					initialContext.root,
+					normalizedQuery,
+					{ limit, status: options.status },
+					listOutput,
+				);
+				return;
+			}
+			const { outputMode, listWindow } = listOutput;
+			const core = await getCore();
+			const searchService = await core.getSearchService();
+			const contentStore = await core.getContentStore();
+			const cleanup = () => {
+				searchService.dispose();
+				contentStore.dispose();
+			};
+
+			const wantedStatuses = (parseDelimitedStringList(options.status) ?? []).map((s) => s.toLowerCase());
+			let results = searchService
+				.search({
+					query: normalizedQuery,
+					types: ["decision"],
+				})
+				.filter(isDecisionSearchResult);
+			if (wantedStatuses.length > 0) {
+				results = results.filter((hit) => wantedStatuses.includes(hit.decision.status.trim().toLowerCase()));
+			}
+			if (limit !== undefined) {
+				results = results.slice(0, limit);
+			}
+
+			if (outputMode === "json") {
+				const page = selectListWindow(results, listWindow);
+				printJson(decisionSearchJson(page.items, page));
+				cleanup();
+				return;
+			}
+
+			printListWindow(results, listWindow, (windowResults) =>
+				printDecisionSearchResults(windowResults, normalizedQuery, "backlog decision"),
+			);
+			cleanup();
+		});
 }
 
 registerRecordCommands(program);
 
-// Agents command group
-const agentsCmd = addHelpSchema(program.command("agents"), {
-	reads: "Project config and existing agent instruction files when updating",
-	required: [],
-	optional: [
-		{
-			name: "--update-instructions",
-			type: "Boolean",
-			description: "Interactively select instruction files and refresh the short Backlog.md CLI nudge",
-		},
-	],
-	writes:
-		"Creates or updates the managed Backlog.md CLI nudge in selected instruction files; preserves existing content outside the managed block. Workspace setup records a custom manifest filename in .backlog-workspace beside the manifest.",
-	output: "Interactive file selection followed by created, updated, or unchanged file summary",
-	examples: ["backlog agents --update-instructions"],
-});
-
-agentsCmd
-	.description("manage the short Backlog.md CLI nudge in agent instruction files")
-	.option(
-		"--update-instructions",
-		"update the Backlog.md CLI nudge in agent instruction files while preserving existing content",
-	)
-	.action(async (options) => {
-		if (!options.updateInstructions) {
-			agentsCmd.help();
-			return;
-		}
-		try {
-			const { cwd: start } = await resolveRuntimeCwd();
-			const { workspaceFile, workspaceProject } = program.opts();
-			const context = await findBacklogContext(start, workspaceProject ? undefined : workspaceFile);
-			if (!context) throw new Error("No Backlog project or workspace found.");
-			const cwd = context.kind === "workspace" ? dirname(context.file) : context.root;
-			if (context.kind === "workspace") {
-				if ((await backlogContextAt(cwd))?.kind === "project") {
-					throw new Error(
-						"This folder opens as a project. Use a separate workspace folder to install workspace startup instructions.",
-					);
-				}
-				await readWorkspaceProjects(context.file);
-			}
-			const core = context.kind === "project" ? new Core(cwd) : undefined;
-			const config = await core?.filesystem.loadConfig();
-			if (core && !config) throw new Error("No backlog project found. Initialize one first with: backlog init");
-
-			const selected = await clack.multiselect({
-				message: "Select agent instruction files to update (space toggles selections; enter confirms)",
-				required: false,
-				options: [
-					{ label: "CLAUDE.md (Claude Code)", value: "CLAUDE.md" },
-					{
-						label: "AGENTS.md (Codex, Antigravity, Jules, Amp, Cursor, Zed, Warp, Aider, GitHub, RooCode)",
-						value: "AGENTS.md",
-					},
-					{ label: "GEMINI.md (Google CLI)", value: "GEMINI.md" },
-					{ label: "Copilot (GitHub Copilot)", value: ".github/copilot-instructions.md" },
-				],
-			});
-			if (clack.isCancel(selected)) {
-				clack.log.info("Agent instruction update cancelled.");
-				return;
-			}
-
-			const files: AgentInstructionFile[] = Array.isArray(selected) ? (selected as AgentInstructionFile[]) : [];
-			if (files.length > 0) {
-				if (context.kind === "workspace") await rememberWorkspaceFile(context.file);
-				await addAgentInstructions(cwd, core?.gitOps, files, config?.autoCommit ?? false);
-				console.log(`Updated ${files.length} agent instruction file(s): ${files.join(", ")}`);
-			} else {
-				console.log("No files selected for update.");
-			}
-		} catch (err) {
-			reportCommandFailure("Failed to update agent instructions", err);
-		}
-	});
-
 // Config command group
 const CONFIG_AVAILABLE_KEYS =
-	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, projects, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
+	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
 
 const configCmd = addHelpSchema(program.command("config"), {
 	reads: "Project Backlog.md configuration",
@@ -5562,11 +5783,7 @@ const configCmd = addHelpSchema(program.command("config"), {
 				process.exit(1);
 			}
 
-			const {
-				mergedConfig,
-				installClaudeAgent: shouldInstallClaude,
-				installShellCompletions: shouldInstallCompletions,
-			} = await configureAdvancedSettings(core);
+			const { mergedConfig, installShellCompletions: shouldInstallCompletions } = await configureAdvancedSettings(core);
 
 			let completionResult: CompletionInstallResult | null = null;
 			let completionError: string | null = null;
@@ -5600,10 +5817,6 @@ const configCmd = addHelpSchema(program.command("config"), {
 			}
 			if (mergedConfig.defaultEditor) {
 				console.log(`  Default editor: ${mergedConfig.defaultEditor}`);
-			}
-			if (shouldInstallClaude) {
-				await installClaudeAgent(cwd);
-				console.log("✓ Claude Code Backlog.md agent installed to .claude/agents/");
 			}
 			if (completionResult) {
 				const instructions = completionResult.instructions.trim();
@@ -5641,7 +5854,7 @@ addHelpSchema(configCmd.command("get <key>"), {
 	.description("get a configuration value")
 	.action(async (key: string) => {
 		try {
-			const cwd = await requireProjectRoot();
+			const cwd = await requireProjectOrSuperprojectRoot();
 			const core = new Core(cwd);
 			const config = await core.filesystem.loadConfig();
 
@@ -5687,9 +5900,6 @@ addHelpSchema(configCmd.command("get <key>"), {
 					break;
 				case "types":
 					console.log(getTaskTypeValues(config).join(", "));
-					break;
-				case "projects":
-					console.log(getProjectValues(config).join(", "));
 					break;
 				case "milestones": {
 					const milestones = await core.filesystem.listMilestones();
@@ -5762,7 +5972,7 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 	.description("set a configuration value")
 	.action(async (key: string, value: string) => {
 		try {
-			const cwd = await requireProjectRoot();
+			const cwd = await requireProjectOrSuperprojectRoot();
 			const core = new Core(cwd);
 			const config = await core.filesystem.loadConfig();
 
@@ -5926,12 +6136,18 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 					config.activeBranchDays = days;
 					break;
 				}
+				case "projects":
+					console.error("projects cannot be set directly.");
+					console.error(
+						"Manage workspace projects with `backlog workspace add`, `backlog workspace list`, and `backlog workspace remove`.",
+					);
+					process.exit(1);
+					break;
 				case "statuses":
 				case "decisionStatuses":
 				case "labels":
 				case "types":
 				case "priorities":
-				case "projects":
 				case "milestones":
 				case "definitionOfDone":
 					if (key === "milestones") {
@@ -5983,7 +6199,7 @@ addHelpSchema(configCmd.command("list"), {
 	.description("list all configuration values")
 	.action(async () => {
 		try {
-			const cwd = await requireProjectRoot();
+			const cwd = await requireProjectOrSuperprojectRoot();
 			const core = new Core(cwd);
 			const config = await core.filesystem.loadConfig();
 
@@ -6006,7 +6222,6 @@ addHelpSchema(configCmd.command("list"), {
 					.join(", ")}]`,
 			);
 			console.log(`  types: [${getTaskTypeValues(config).join(", ")}]`);
-			console.log(`  projects: [${getProjectValues(config).join(", ")}]`);
 			const milestones = await core.filesystem.listMilestones();
 			console.log(`  milestones: [${milestones.map((milestone) => milestone.id).join(", ")}]`);
 			console.log(`  definitionOfDone: [${(config.definitionOfDone ?? []).join(", ")}]`);
@@ -6034,20 +6249,18 @@ addHelpSchema(program.command("doctor"), {
 		{
 			name: "fix",
 			type: "Boolean",
-			description: "Apply the displayed duplicate-ID repair and move archived tasks into the archive folder",
+			description: "Apply the displayed duplicate-ID repair",
 		},
 		{ name: "yes", type: "Boolean", description: "Confirm --fix without an interactive prompt" },
 	],
 	writes:
-		"With --fix, atomically renames duplicate task files and updates only their frontmatter IDs; ambiguous references are reported for human review. Archived task files stored outside the archive folder are then moved into it without changing IDs or replacing files",
+		"With --fix, atomically renames duplicate task, document, and decision files and updates only their frontmatter IDs; ambiguous references are reported for human review",
 	output:
-		"Duplicate-ID diagnosis for tasks, documents, decisions, and drafts, a deterministic task repair preview, a reference-review report, a report of self-referential and cyclic task dependencies, and the archived task files stored outside the archive folder",
+		"Duplicate-ID diagnosis and deterministic repair preview for tasks, documents, and decisions, draft identity diagnosis, a reference-review report, and a report of self-referential and cyclic task dependencies",
 	examples: ["backlog doctor", "backlog doctor --fix", "backlog doctor --fix --yes"],
 })
-	.description(
-		"diagnose duplicate task, document, and decision IDs, report self-referential and cyclic dependencies, safely repair duplicate task IDs, and move archived tasks into the archive folder",
-	)
-	.option("--fix", "apply the displayed duplicate task ID repair and archived task move")
+	.description("diagnose and safely repair duplicate task, document, and decision IDs and report dependency defects")
+	.option("--fix", "apply the displayed duplicate task, document, and decision ID repairs")
 	.option("--yes", "confirm --fix without prompting")
 	.action(async (options: { fix?: boolean; yes?: boolean }) => {
 		if (options.yes && !options.fix) {
@@ -6078,15 +6291,17 @@ addHelpSchema(program.command("doctor"), {
 
 			const plan = await core.previewDuplicateTaskIdRepair({ includeBranches: true });
 			const contentIdentity = await core.diagnoseContentIdentity();
+			const contentPlan = await core.previewDuplicateContentIdRepair();
 			const contentIdentityBroken = hasContentIdentityIssues(contentIdentity);
+			const nonRepairableContentIssues =
+				contentIdentity.documents.missingIds.length > 0 ||
+				contentIdentity.documents.unreadable.length > 0 ||
+				contentIdentity.decisions.missingIds.length > 0 ||
+				contentIdentity.decisions.unreadable.length > 0;
 			const draftIdentity = await core.filesystem.diagnoseDraftIdentity();
 			const draftIdentityBroken = hasDraftIdentityFindings(draftIdentity);
 			const dependencyDefects = await findDependencyDefects(core);
 			const dependenciesBroken = dependencyDefects.selfDependencies.length > 0 || dependencyDefects.cycles.length > 0;
-			const archivedTaskMove = await previewArchivedTaskMove(core);
-			const archivedTasksOutsideArchive = archivedTaskMove.moves.length + archivedTaskMove.blocked.length;
-			// Archived tasks stored outside the archive folder work as they are; reporting them is
-			// not a failure, unlike the findings below.
 			const hasFindings =
 				plan.groups.length > 0 ||
 				plan.crossBranchFindings.length > 0 ||
@@ -6096,34 +6311,32 @@ addHelpSchema(program.command("doctor"), {
 			if (!hasFindings && !reservedTaskPrefix) {
 				console.log("No duplicate IDs, self-referential dependencies, or dependency cycles found.");
 			}
-			if (!hasFindings && archivedTasksOutsideArchive === 0) return;
+			if (!hasFindings) return;
 
-			const repairsDuplicates = plan.groups.length > 0;
+			const repairsTaskDuplicates = plan.groups.length > 0;
+			const repairsContentDuplicates = contentPlan.groups.length > 0;
+			const anyDuplicateRepair = repairsTaskDuplicates || repairsContentDuplicates;
+			const allDuplicatesRepairable =
+				(!repairsTaskDuplicates || plan.repairable) && (!repairsContentDuplicates || contentPlan.repairable);
 			printDuplicateRepairPlan(plan);
-			printContentIdentityReport(contentIdentity);
+			printContentIdentityReport(contentIdentity, contentPlan);
 			printDraftIdentityReport(draftIdentity);
 			printDependencyDefectsReport(dependencyDefects);
-			printArchivedTaskMovePlan(archivedTaskMove, repairsDuplicates);
 			if (!options.fix) {
-				if (repairsDuplicates && plan.repairable) {
+				if (anyDuplicateRepair && allDuplicatesRepairable) {
 					console.log("\nRun 'backlog doctor --fix' to apply this repair after reviewing the preview.");
-				} else if (repairsDuplicates) {
+				} else if (anyDuplicateRepair) {
 					console.log("\nResolve the blocked reasons above, then run 'backlog doctor' again.");
 				}
 				if (hasFindings) process.exitCode = 1;
 				return;
 			}
-			// Repairing duplicates can free a file name in the archive folder, so the move is
-			// attempted after a repair even when the preview could not move anything yet.
-			const movesArchivedTasks = repairsDuplicates
-				? archivedTasksOutsideArchive > 0
-				: archivedTaskMove.moves.length > 0;
-			if (!repairsDuplicates && !movesArchivedTasks) {
+			if (!anyDuplicateRepair) {
 				console.error("The reported findings cannot be repaired automatically; resolve them by hand.");
 				process.exitCode = 1;
 				return;
 			}
-			if (repairsDuplicates && !plan.repairable) {
+			if (!allDuplicatesRepairable) {
 				process.exitCode = 1;
 				return;
 			}
@@ -6136,11 +6349,12 @@ addHelpSchema(program.command("doctor"), {
 					return;
 				}
 				const actions: string[] = [];
-				if (repairsDuplicates) actions.push(`rename ${pluralizeFiles(plan.changes.length, "duplicate task")}`);
-				if (movesArchivedTasks) {
-					actions.push(
-						`move ${pluralizeFiles(archivedTasksOutsideArchive, "archived task")} into ${archivedTaskMove.archiveDirectory}`,
-					);
+				if (repairsTaskDuplicates) actions.push(`rename ${pluralizeFiles(plan.changes.length, "duplicate task")}`);
+				const docChangesCount = contentPlan.changes.filter((change) => change.kind === "document").length;
+				const decisionChangesCount = contentPlan.changes.filter((change) => change.kind === "decision").length;
+				if (docChangesCount > 0) actions.push(`rename ${pluralizeFiles(docChangesCount, "duplicate document")}`);
+				if (decisionChangesCount > 0) {
+					actions.push(`rename ${pluralizeFiles(decisionChangesCount, "duplicate decision")}`);
 				}
 				const question = actions.join(" and ");
 				const confirmation = await clack.confirm({
@@ -6154,7 +6368,7 @@ addHelpSchema(program.command("doctor"), {
 				return;
 			}
 
-			if (repairsDuplicates) {
+			if (repairsTaskDuplicates) {
 				const result = await core.repairDuplicateTaskIds(plan.fingerprint);
 				console.log(`\nRepaired ${pluralizeFiles(result.repairedFiles, "duplicate task")}.`);
 				for (const change of result.changes) {
@@ -6167,20 +6381,30 @@ addHelpSchema(program.command("doctor"), {
 				}
 				console.log("Verification passed: no duplicate task IDs remain.");
 			}
-			if (movesArchivedTasks) {
-				const moved = await moveArchivedTasks(core);
-				console.log(`\nMoved ${pluralizeFiles(moved.moves.length, "archived task")} into ${moved.archiveDirectory}.`);
-				if (moved.blocked.length > 0) {
-					printArchivedTaskMovePlan({ ...moved, moves: [] }, false);
-					process.exitCode = 1;
+			if (repairsContentDuplicates) {
+				const result = await core.repairDuplicateContentIds(contentPlan.fingerprint);
+				const docRepaired = result.changes.filter((change) => change.kind === "document").length;
+				const decisionRepaired = result.changes.filter((change) => change.kind === "decision").length;
+				const summaryParts: string[] = [];
+				if (docRepaired > 0) summaryParts.push(pluralizeFiles(docRepaired, "duplicate document"));
+				if (decisionRepaired > 0) summaryParts.push(pluralizeFiles(decisionRepaired, "duplicate decision"));
+				console.log(`\nRepaired ${summaryParts.join(" and ")}.`);
+				for (const change of result.changes) {
+					console.log(`  ${change.sourcePath} -> ${change.targetPath} (${change.oldId} -> ${change.newId})`);
 				}
+				if (result.references.length > 0) {
+					console.log(
+						`Review the ${result.references.length} reported reference ${result.references.length === 1 ? "line" : "lines"}; they were intentionally not changed.`,
+					);
+				}
+				console.log("Verification passed: no duplicate document or decision IDs remain.");
 			}
 			if (plan.crossBranchFindings.length > 0) {
 				console.log("Cross-branch findings remain diagnostic-only and still require branch-by-branch review.");
 				process.exitCode = 1;
 			}
-			if (contentIdentityBroken) {
-				console.log("Document and decision findings remain diagnostic-only and still require manual review.");
+			if (nonRepairableContentIssues) {
+				console.log("Malformed or unreadable document and decision findings still require manual review.");
 				process.exitCode = 1;
 			}
 			if (draftIdentityBroken) {
@@ -6302,20 +6526,26 @@ addHelpSchema(program.command("cleanup"), {
 		}
 	});
 
-async function resolveBrowserTarget(file?: string) {
+async function resolveBrowserTarget() {
 	const cwd = await requireRuntimeCwd();
-	const { workspaceFile, workspaceProject } = program.opts();
-	if (file && workspaceProject) throw new Error("Choose either browser --file or --workspace-project.");
-	const context = await findBacklogContext(cwd, file ?? (workspaceProject ? undefined : workspaceFile));
-	if (context?.kind === "workspace") return { file: context.file, projects: await readWorkspaceProjects(context.file) };
-	return requireProjectRoot();
+	const targetProject: string | undefined = program.opts().project;
+	const context = await findBacklogContext(cwd);
+	if (context?.kind === "workspace") {
+		return { root: context.root, file: context.file, projects: await readWorkspaceProjects(context.root) };
+	}
+	if (context?.kind === "project") {
+		return context.root;
+	}
+	if (targetProject) {
+		return requireProjectRoot();
+	}
+	return cwd;
 }
 
 const browserCmd = program
 	.command("browser")
 	.description("open browser interface (default host: 127.0.0.1; press Ctrl+C or Cmd+C to stop)")
 	.option("-p, --port <port>", "port to run server on")
-	.option("--file <path>", `workspace file (default: ${DEFAULT_WORKSPACE_FILE} in the current directory)`)
 	.option(
 		"--host <hostname>",
 		"listening hostname or IP for this run. DANGER: remote access is unauthenticated; see warning below",
@@ -6325,13 +6555,12 @@ const browserCmd = program
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const target = await resolveBrowserTarget(options.file);
+			const target = await resolveBrowserTarget();
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
 			const server = new BacklogServer(target);
 			const core = server.standaloneProject?.core;
-			if (core) await migrateInitializedProject(core);
 			const config = await core?.filesystem.loadConfig();
 			const defaultPort = config?.defaultPort ?? 6420;
 			const host = await resolveBrowserHost(options.host ?? config?.browserHostname);
@@ -6421,16 +6650,12 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 	.option("--milestones", "include milestones")
 	.action(async (directory: string, options: BrowserExportSections) => {
 		try {
-			if (browserCmd.opts().file !== undefined) {
-				throw new Error("Browser export uses one project. Run it in the project you want to publish.");
-			}
 			const sections =
 				options.tasks || options.docs || options.decisions || options.milestones
 					? options
 					: { tasks: true, docs: true, decisions: true, milestones: true };
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
-			await migrateInitializedProject(core);
 			if (sections.tasks && (await printDuplicateIntegrityWarning(core))) return;
 			const { exportBrowserSite } = await import("./server/browser-export.ts");
 			const output = resolve(cwd, directory);
@@ -6447,6 +6672,12 @@ program
 	.description("display project statistics and metrics")
 	.action(async () => {
 		try {
+			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			if (initialContext?.kind === "workspace") {
+				const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
+				await runSuperprojectOverviewTui(initialContext.root);
+				return;
+			}
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
 			const config = await core.filesystem.loadConfig();
@@ -6464,16 +6695,13 @@ program
 		}
 	});
 
-registerRecordCommands(registerWorkspaceCommand(program), true);
+registerWorkspaceCommands(program);
 
 // Completion command group
 registerCompletionCommand(program);
 
 // Instructions command group
 registerInstructionsCommand(program);
-
-// MCP command group
-registerMcpCommand(program);
 
 program
 	.parseAsync(process.argv)

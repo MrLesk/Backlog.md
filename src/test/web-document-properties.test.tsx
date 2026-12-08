@@ -7,6 +7,7 @@ import type { ManagedDocument } from "../types";
 import DocumentationDetail from "../web/components/DocumentationDetail";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
 import { apiClient, ApiError } from "../web/lib/api";
+import { comboboxValue, findCombobox, selectComboboxOption } from "./react-dom-input";
 
 const initial: ManagedDocument = {
 	id: "doc-1",
@@ -77,20 +78,15 @@ it("saves only the chosen property and leaves the document text intact", async (
 	});
 	try {
 		await render();
-		const type = main.querySelector<HTMLSelectElement>('select[aria-label="Type"]')!;
-		await act(async () => {
-			type.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
+		const type = findCombobox(main, "Type");
+		await selectComboboxOption(type, "guide");
 		expect(write).not.toHaveBeenCalled();
-		await act(async () => {
-			type.value = "specification";
-			type.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
+		await selectComboboxOption(type, "specification");
 		expect(write).toHaveBeenNthCalledWith(1, "doc-1", { type: "specification" }, "managed");
 		await act(async () => main.querySelector<HTMLButtonElement>('button[aria-label="Remove service"]')!.click());
 		expect(write).toHaveBeenNthCalledWith(2, "doc-1", { tags: [] }, "managed");
 		expect(main.querySelector("[data-record-prose]")?.textContent).toContain("Read this.");
-		expect(type.value).toBe("specification");
+		expect(comboboxValue(type)).toBe("specification");
 	} finally {
 		read.mockRestore();
 		write.mockRestore();
@@ -102,12 +98,9 @@ it("keeps the stored type visible and reports a refused property change", async 
 	const write = spyOn(apiClient, "updateDoc").mockRejectedValue(new Error("Could not write document"));
 	try {
 		await render();
-		const type = main.querySelector<HTMLSelectElement>('select[aria-label="Type"]')!;
-		await act(async () => {
-			type.value = "specification";
-			type.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
-		expect(type.value).toBe("guide");
+		const type = findCombobox(main, "Type");
+		await selectComboboxOption(type, "specification");
+		expect(comboboxValue(type)).toBe("guide");
 		expect(main.querySelector('[role="alert"]')?.textContent).toBe("Could not write document");
 	} finally {
 		read.mockRestore();
@@ -121,10 +114,10 @@ it("removes editing controls when a live update makes the open document ID ambig
 		.mockRejectedValueOnce(new ApiError("doc-1 and doc-01 both claim this ID.", 409));
 	try {
 		await render();
-		expect(main.querySelector('select[aria-label="Type"]')).not.toBeNull();
+		expect(main.querySelector('[role="combobox"][aria-label="Type"]')).not.toBeNull();
 		await render(1);
 		expect(main.querySelector('[role="alert"]')?.textContent).toContain("doc-01");
-		expect(main.querySelector('select[aria-label="Type"]')).toBeNull();
+		expect(main.querySelector('[role="combobox"][aria-label="Type"]')).toBeNull();
 		expect(main.querySelector("[data-record-prose]")).toBeNull();
 	} finally {
 		read.mockRestore();

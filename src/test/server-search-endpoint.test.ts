@@ -87,7 +87,6 @@ describe("BacklogServer search endpoint", () => {
 			labels: [],
 			types: ["Bug", "Feature", "Customer Request"],
 			priorities: ["Very High", "High", "Medium", "Low", "Very Low"],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});

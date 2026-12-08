@@ -16,7 +16,6 @@ import {
 	NO_MILESTONE_FILTER_VALUE,
 } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
-import { getProjectValues, resolveProjectValues } from "../utils/project-config.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { compareTaskIds, sortTasks } from "../utils/task-sorting.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
@@ -25,12 +24,15 @@ import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
-import { openMultiSelectFilterPopup, openSingleSelectFilterPopup } from "./components/filter-popup.ts";
+import {
+	type FilterPopupChoice,
+	openMultiSelectFilterPopup,
+	openSingleSelectFilterPopup,
+} from "./components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
 import { formatFooterContent, getBoardFooterContent } from "./footer-content.ts";
-import { formatProjectBadge } from "./project.ts";
 import { getStatusIcon } from "./status-icon.ts";
 import { archiveTaskFromTui, formatArchiveNotice, formatReadOnlyNotice } from "./task-lifecycle.ts";
 import { createTaskRowPrefix, type TaskRowPrefix } from "./task-row-prefix.ts";
@@ -53,7 +55,6 @@ type BoardSharedFilters = {
 	needsFeedback?: boolean;
 	excludeStatus?: string[];
 	typeFilter?: string[];
-	projectFilter?: string[];
 	priorityFilter: string;
 	labelFilter: string[];
 	milestoneFilter: string;
@@ -65,7 +66,6 @@ export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolea
 		filters.searchQuery.trim() ||
 			filters.needsFeedback ||
 			(filters.typeFilter?.length ?? 0) > 0 ||
-			(filters.projectFilter?.length ?? 0) > 0 ||
 			filters.priorityFilter ||
 			filters.labelFilter.length > 0 ||
 			filters.milestoneFilter ||
@@ -155,7 +155,6 @@ export function formatTaskListItem(
 	task: Task,
 	isMoving = false,
 	dateFormat?: string,
-	configuredProjects?: string[],
 	// Board columns already name the status, so the prefix here is progress alone. Rendering a
 	// lone row aligns it against itself.
 	formatPrefix: TaskRowPrefix = createTaskRowPrefix([task], { showStatus: false }),
@@ -167,8 +166,6 @@ export function formatTaskListItem(
 	const dueDate = task.dueDate ? ` {gray-fg}(due ${formatUtcDateForDisplay(task.dueDate, { dateFormat })}){/}` : "";
 	const typeBadge = formatTaskTypeBadge(task.type);
 	const type = typeBadge ? ` ${typeBadge}` : "";
-	const projectBadge = formatProjectBadge(task.project, configuredProjects);
-	const project = projectBadge ? ` ${projectBadge}` : "";
 	const isCrossBranch = Boolean((task as Task & { branch?: string }).branch);
 	const branch = isCrossBranch ? ` {green-fg}(${(task as Task & { branch?: string }).branch}){/}` : "";
 	// The prefix stays outside the row-level color tags: its own {/} would close them, and
@@ -176,7 +173,7 @@ export function formatTaskListItem(
 	const prefix = formatPrefix(task);
 
 	// Cross-branch tasks are dimmed to indicate read-only status
-	const content = `{bold}${task.id}{/bold}${type}${project}${dueDate} - ${task.title}${assignee}${labels}${branch}`;
+	const content = `{bold}${task.id}{/bold}${type}${dueDate} - ${task.title}${assignee}${labels}${branch}`;
 	if (isMoving) {
 		return `${prefix}{magenta-fg}► ${content}{/}`;
 	}
@@ -190,11 +187,10 @@ function buildRenderedTaskListItems(
 	tasks: Task[],
 	movingTaskIds?: ReadonlySet<string>,
 	dateFormat?: string,
-	configuredProjects?: string[],
 ): { rich: string[]; plain: string[] } {
 	const formatPrefix = createTaskRowPrefix(tasks, { showStatus: false });
 	const rich = tasks.map((task) =>
-		formatTaskListItem(task, movingTaskIds?.has(task.id) ?? false, dateFormat, configuredProjects, formatPrefix),
+		formatTaskListItem(task, movingTaskIds?.has(task.id) ?? false, dateFormat, formatPrefix),
 	);
 	return {
 		rich,
@@ -292,13 +288,18 @@ export async function renderBoardTui(
 		viewSwitcher?: import("./view-switcher.ts").ViewSwitcher;
 		onTaskSelect?: (task: Task) => void;
 		onTabPress?: () => Promise<void>;
+		projectBadge?: string;
+		superprojectSwitcher?: {
+			currentId: string;
+			loadChoices: () => Promise<FilterPopupChoice[]>;
+		};
+		onSwitchSubproject?: (nextProjectId: string) => void;
 		subscribeUpdates?: (update: (nextTasks: Task[], nextStatuses: string[]) => void) => void;
 		filters?: {
 			searchQuery: string;
 			needsFeedback?: boolean;
 			excludeStatus?: string[];
 			typeFilter?: string[];
-			projectFilter?: string[];
 			priorityFilter: string;
 			labelFilter: string[];
 			labelMatch?: LabelMatchMode;
@@ -311,13 +312,11 @@ export async function renderBoardTui(
 		/** The `--sort` value of the task list this board was opened from. It orders the tasks a limit keeps. */
 		sort?: string;
 		types?: string[];
-		projects?: string[];
 		onFilterChange?: (filters: {
 			searchQuery: string;
 			needsFeedback?: boolean;
 			excludeStatus?: string[];
 			typeFilter: string[];
-			projectFilter: string[];
 			priorityFilter: string;
 			labelFilter: string[];
 			labelMatch?: LabelMatchMode;
@@ -413,13 +412,11 @@ export async function renderBoardTui(
 			return fallbackCore;
 		};
 		const configuredTaskTypes = getTaskTypeValues(options?.types);
-		const configuredProjects = getProjectValues(options?.projects);
 		const sharedFilters = {
 			searchQuery: options?.filters?.searchQuery ?? "",
 			needsFeedback: options?.filters?.needsFeedback ?? false,
 			excludeStatus: [...(options?.filters?.excludeStatus ?? [])],
 			typeFilter: resolveTaskTypeValues(options?.filters?.typeFilter ?? [], configuredTaskTypes).values,
-			projectFilter: resolveProjectValues(options?.filters?.projectFilter ?? [], configuredProjects).values,
 			priorityFilter: options?.filters?.priorityFilter ?? "",
 			labelFilter: [...(options?.filters?.labelFilter ?? [])],
 			labelMatch: options?.filters?.labelMatch ?? "any",
@@ -460,7 +457,6 @@ export async function renderBoardTui(
 					sharedFilters.needsFeedback ||
 					sharedFilters.excludeStatus.length > 0 ||
 					sharedFilters.typeFilter.length > 0 ||
-					sharedFilters.projectFilter.length > 0 ||
 					sharedFilters.priorityFilter ||
 					sharedFilters.labelFilter.length > 0 ||
 					sharedFilters.milestoneFilter ||
@@ -473,7 +469,6 @@ export async function renderBoardTui(
 				needsFeedback: sharedFilters.needsFeedback,
 				excludeStatus: [...sharedFilters.excludeStatus],
 				typeFilter: [...sharedFilters.typeFilter],
-				projectFilter: [...sharedFilters.projectFilter],
 				priorityFilter: sharedFilters.priorityFilter,
 				labelFilter: [...sharedFilters.labelFilter],
 				labelMatch: sharedFilters.labelMatch,
@@ -494,7 +489,6 @@ export async function renderBoardTui(
 						needsFeedback: sharedFilters.needsFeedback,
 						excludeStatus: sharedFilters.excludeStatus,
 						type: sharedFilters.typeFilter,
-						project: sharedFilters.projectFilter,
 						priority: sharedFilters.priorityFilter || undefined,
 						labels: sharedFilters.labelFilter,
 						labelMatch: sharedFilters.labelMatch,
@@ -659,12 +653,7 @@ export async function renderBoardTui(
 		};
 
 		const getFormattedItems = (tasks: Task[]) =>
-			buildRenderedTaskListItems(
-				tasks,
-				moveOp ? new Set(getMoveSetIds(moveOp)) : undefined,
-				options?.dateFormat,
-				configuredProjects,
-			);
+			buildRenderedTaskListItems(tasks, moveOp ? new Set(getMoveSetIds(moveOp)) : undefined, options?.dateFormat);
 
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
@@ -877,7 +866,7 @@ export async function renderBoardTui(
 			return columns;
 		};
 
-		const focusFilterControl = (filterId: "search" | "type" | "project" | "priority" | "milestone" | "labels") => {
+		const focusFilterControl = (filterId: "search" | "type" | "priority" | "milestone" | "labels") => {
 			if (!filterHeader) return;
 			switch (filterId) {
 				case "search":
@@ -885,9 +874,6 @@ export async function renderBoardTui(
 					break;
 				case "type":
 					filterHeader.focusType();
-					break;
-				case "project":
-					filterHeader.focusProject();
 					break;
 				case "priority":
 					filterHeader.focusPriority();
@@ -901,7 +887,7 @@ export async function renderBoardTui(
 			}
 		};
 
-		const openFilterPicker = async (filterId: "type" | "project" | "priority" | "milestone" | "labels") => {
+		const openFilterPicker = async (filterId: "type" | "priority" | "milestone" | "labels") => {
 			if (filterPopupOpen || modalOpen || moveOp || !filterHeader) {
 				return;
 			}
@@ -917,22 +903,6 @@ export async function renderBoardTui(
 					if (nextTypes !== null) {
 						sharedFilters.typeFilter = nextTypes;
 						filterHeader.setFilters({ taskTypes: nextTypes });
-						emitFilterChange();
-						renderView();
-					}
-					return;
-				}
-
-				if (filterId === "project") {
-					const nextProjects = await openMultiSelectFilterPopup({
-						screen,
-						title: "Project Filter",
-						items: configuredProjects,
-						selectedItems: sharedFilters.projectFilter,
-					});
-					if (nextProjects !== null) {
-						sharedFilters.projectFilter = nextProjects;
-						filterHeader.setFilters({ projects: nextProjects });
 						emitFilterChange();
 						renderView();
 					}
@@ -1003,18 +973,11 @@ export async function renderBoardTui(
 			statuses: [],
 			availableLabels: configuredLabels,
 			availableMilestones,
-			visibleFilters: [
-				"search",
-				"type",
-				...(configuredProjects.length > 0 ? (["project"] as const) : []),
-				"priority",
-				"milestone",
-				"labels",
-			],
+			projectBadge: options?.projectBadge,
+			visibleFilters: ["search", "type", "priority", "milestone", "labels"],
 			initialFilters: {
 				search: sharedFilters.searchQuery,
 				taskTypes: sharedFilters.typeFilter,
-				projects: sharedFilters.projectFilter,
 				priority: sharedFilters.priorityFilter,
 				labels: sharedFilters.labelFilter,
 				milestone: sharedFilters.milestoneFilter,
@@ -1023,7 +986,6 @@ export async function renderBoardTui(
 				const labelsChanged = !areLabelSelectionsEqual(sharedFilters.labelFilter, filters.labels);
 				sharedFilters.searchQuery = filters.search;
 				sharedFilters.typeFilter = filters.taskTypes;
-				sharedFilters.projectFilter = filters.projects;
 				sharedFilters.priorityFilter = filters.priority;
 				sharedFilters.labelFilter = filters.labels;
 				if (labelsChanged) {
@@ -1091,7 +1053,9 @@ export async function renderBoardTui(
 					" {green-fg}MOVE MODE{/} | {cyan-fg}[←→]{/} Change Column | {cyan-fg}[↑↓]{/} Reorder | {cyan-fg}[Shift+↑↓]{/} Highlight | {cyan-fg}[Shift+M]{/} Select | {cyan-fg}[Enter]{/} Confirm | {cyan-fg}[Esc]{/} Cancel",
 				);
 			} else {
-				const base = getBoardFooterContent({ hasProjects: configuredProjects.length > 0 });
+				const base = getBoardFooterContent({
+					hasRepoSwitcher: Boolean(options?.superprojectSwitcher),
+				});
 				const label = sharedFilters.needsFeedback ? "Needs feedback" : "Filtered";
 				setFooterContent(hasActiveSharedFilters() ? ` {yellow-fg}${label}{/} |${base}` : base);
 			}
@@ -1256,7 +1220,6 @@ export async function renderBoardTui(
 						statuses: configuredWorkflowStatuses,
 						types: options?.types,
 						priorities: options?.priorities,
-						projects: options?.projects,
 						persist: async (input) => {
 							if (options?.createTask) return options.createTask(input);
 							const core = await getCore();
@@ -1310,16 +1273,6 @@ export async function renderBoardTui(
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			void openFilterPicker("type");
 		});
-
-		if (configuredProjects.length > 0) {
-			// "v"/"V", not "g"/"G": kept consistent with the task-list view's project filter
-			// shortcut, which had to move off "g"/"G" to avoid colliding with that view's
-			// detail-pane scroll-to-top/bottom keys.
-			screen.key(["v", "V"], () => {
-				if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
-				void openFilterPicker("project");
-			});
-		}
 
 		screen.key(["f", "F"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
@@ -1556,7 +1509,6 @@ export async function renderBoardTui(
 			const popup = await createTaskPopup(screen, task, {
 				resolveMilestoneLabel,
 				dateFormat: options?.dateFormat,
-				configuredProjects,
 				configuredPriorities: options?.priorities,
 				configuredStatuses: configuredWorkflowStatuses,
 			});
@@ -2003,9 +1955,36 @@ export async function renderBoardTui(
 			}
 		});
 
+		if (options?.superprojectSwitcher) {
+			const switcher = options.superprojectSwitcher;
+			screen.key(["r", "R"], async () => {
+				if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
+				filterPopupOpen = true;
+				try {
+					const choices = await switcher.loadChoices();
+					const chosen = await openSingleSelectFilterPopup({
+						screen,
+						title: "Switch Repository",
+						choices,
+						selectedValue: switcher.currentId,
+					});
+					if (chosen && chosen !== switcher.currentId) {
+						filterPopupOpen = false;
+						await closeBoard(async () => {
+							options?.onSwitchSubproject?.(chosen);
+						});
+						return;
+					}
+				} finally {
+					filterPopupOpen = false;
+					screen.render();
+				}
+			});
+		}
+
 		screen.key(["?"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
-			await runWithModalGuard(() => openHelpPopup(screen, "board", { hasProjects: configuredProjects.length > 0 }));
+			await runWithModalGuard(() => openHelpPopup(screen, "board"));
 		});
 
 		screen.key(["y", "Y"], async () => {

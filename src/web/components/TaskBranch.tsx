@@ -1,13 +1,16 @@
+import { useI18n } from "../contexts/I18nContext";
+
 interface TaskBranchProps {
 	branch: string;
 }
 
 /** The branch a task was read from, for tasks that live on another branch and are read-only here. */
 export default function TaskBranch({ branch }: TaskBranchProps) {
+	const { t } = useI18n();
 	return (
 		<span
 			className="inline-flex min-w-0 items-center gap-1 font-mono text-[11.5px] font-medium text-ink-2"
-			title={`Read-only task from the ${branch} branch`}
+			title={t("tasks.readOnlyBranch", { branch })}
 		>
 			<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
 				<path
@@ -17,7 +20,7 @@ export default function TaskBranch({ branch }: TaskBranchProps) {
 					strokeWidth="1.4"
 				/>
 			</svg>
-			<span className="sr-only">Branch: </span>
+			<span className="sr-only">{t("common.branch")}: </span>
 			<span className="truncate">{branch}</span>
 		</span>
 	);

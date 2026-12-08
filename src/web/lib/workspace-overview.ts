@@ -17,6 +17,7 @@ export interface ProjectOverview {
 	statusCounts: Map<string, number>;
 	inProgress: WorkspaceOverviewTask[];
 	upNext: WorkspaceOverviewTask[];
+	upNextTotal?: number;
 	/** One entry per task waiting for an answer, in task-list order, with the question it names (newestOpenQuestion). */
 	questionEntries: Array<{ task: WorkspaceOverviewTask; question: TaskQuestion; more: number }>;
 	proposed: Decision[];
@@ -27,6 +28,7 @@ export interface WorkspaceProjectView extends WorkspaceProject {
 	projectName?: string;
 	openTasks?: number;
 	draftCount?: number;
+	allTasks?: WorkspaceOverviewTask[];
 	overview?: ProjectOverview;
 }
 
@@ -61,10 +63,12 @@ export async function readWorkspaceProject(
 	const resolveStatus = createStatusResolver(config.statuses);
 	const ordered = sortTasks(tasks, undefined, config.priorities);
 	const oldest = drafts.toSorted((a, b) => a.createdDate.localeCompare(b.createdDate) || a.id.localeCompare(b.id))[0];
+	const readyTasks = ordered.filter((task) => task.isReady);
 	return {
 		...project,
 		name: project.name ?? config.projectName,
 		openTasks,
+		allTasks: ordered,
 		overview: {
 			branch,
 			taskPrefix: getPrefixForType(EntityType.Task, config),
@@ -72,7 +76,8 @@ export async function readWorkspaceProject(
 			workflow: config.statuses,
 			statusCounts: new Map(statusCounts),
 			inProgress: ordered.filter((task) => intermediate.includes(resolveStatus(task.status))),
-			upNext: ordered.filter((task) => task.isReady).slice(0, 3),
+			upNext: readyTasks.slice(0, 3),
+			upNextTotal: readyTasks.length,
 			questionEntries: ordered.flatMap((task) => {
 				const open = newestOpenQuestion(task);
 				return open ? [{ task, ...open }] : [];
@@ -87,7 +92,16 @@ export async function readWorkspaceProject(
 
 // A color follows the manifest key when a project is renamed, moved or reordered. A project served without a workspace
 // file has no key and takes the first color, the teal of the logo.
-const PROJECT_COLORS = ["var(--color-accent-strong)", "#1D9E75", "#7C5CD6", "#E0782A"] as const;
+const PROJECT_COLORS = [
+	"var(--color-accent-strong)",
+	"#2563EB",
+	"#7C5CD6",
+	"#D97706",
+	"#0D9488",
+	"#DB2777",
+	"#4F46E5",
+	"#EA580C",
+] as const;
 export function projectColor(id: string | undefined): string {
 	if (id === undefined) return PROJECT_COLORS[0];
 	let hash = 0;

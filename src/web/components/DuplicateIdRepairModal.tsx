@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import Modal from "./Modal";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
 
 interface DuplicateIdRepairModalProps {
 	isOpen: boolean;
@@ -12,6 +14,7 @@ interface DuplicateIdRepairModalProps {
 
 export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: DuplicateIdRepairModalProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t, tPlural } = useI18n();
 	const [showConfirmation, setShowConfirmation] = useState(false);
 	const [isRepairing, setIsRepairing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -47,19 +50,18 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 		<Modal
 			isOpen={isOpen}
 			onClose={handleClose}
-			title="Repair duplicate task IDs"
+			title={t("duplicates.modalTitle")}
 			maxWidthClass="max-w-4xl"
 			disableEscapeClose={isRepairing}
 			initialFocusRef={cancelButtonRef}
 		>
 			<div className="space-y-5">
 				<p className="text-sm text-ink-2">
-					Backlog.md found {plan.groups.length} duplicate ID {plan.groups.length === 1 ? "group" : "groups"}. The
-					repair keeps one file in each group at its current ID and assigns new incremental IDs to the others.
+					{tPlural(plan.groups.length, "duplicates.modalIntroOne", "duplicates.modalIntroOther")}
 				</p>
 
 				<div>
-					<h3 className="mb-2 text-sm font-semibold text-ink">Files to rename</h3>
+					<h3 className="mb-2 text-sm font-semibold text-ink">{t("duplicates.filesToRename")}</h3>
 					<div className="max-h-64 overflow-y-auto rounded-control border border-line">
 						<ul className="divide-y divide-line-soft">
 							{plan.changes.map((change) => (
@@ -81,13 +83,13 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 				<div className="rounded-control border border-you bg-you-bg p-4">
 					<h3 className="text-sm font-semibold text-you">
 						{plan.referenceScanComplete
-							? `References requiring review: ${plan.references.length}`
-							: "Reference scan incomplete"}
+							? t("duplicates.referencesRequiringReview", { count: plan.references.length })
+							: t("duplicates.referenceScanIncomplete")}
 					</h3>
 					<p className="mt-1 text-sm text-you">
 						{plan.referenceScanComplete
-							? "References are not changed automatically because an old duplicate ID does not identify which task was meant."
-							: "Backlog.md could not inspect every Markdown file, so automatic repair is blocked until the failures below are resolved."}
+							? t("duplicates.referencesExplanation")
+							: t("duplicates.scanIncompleteExplanation")}
 					</p>
 					{plan.references.length > 0 && (
 						<ul className="mt-3 max-h-40 space-y-2 overflow-y-auto text-xs text-you">
@@ -103,7 +105,7 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 
 				{plan.blockedReasons.length > 0 && (
 					<div className="rounded-control border border-blocked bg-blocked-bg p-4">
-						<h3 className="text-sm font-semibold text-blocked">Automatic repair is blocked</h3>
+						<h3 className="text-sm font-semibold text-blocked">{t("duplicates.repairBlocked")}</h3>
 						<ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-blocked">
 							{plan.blockedReasons.map((reason) => (
 								<li key={reason}>{reason}</li>
@@ -114,10 +116,9 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 
 				{showConfirmation && plan.repairable && (
 					<div className="rounded-control border border-you bg-you-bg p-4">
-						<h3 className="text-sm font-semibold text-you">Confirm repair</h3>
+						<h3 className="text-sm font-semibold text-you">{t("duplicates.confirmRepair")}</h3>
 						<p className="mt-1 text-sm text-you">
-							Rename {plan.changes.length} task {plan.changes.length === 1 ? "file" : "files"} now? Task content is
-							preserved; only each selected filename and frontmatter ID change.
+							{tPlural(plan.changes.length, "duplicates.confirmRenameOne", "duplicates.confirmRenameOther")}
 						</p>
 					</div>
 				)}
@@ -128,23 +129,23 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 					</div>
 				)}
 
-				<div className="flex flex-wrap justify-end gap-3">
+				<div className="flex flex-wrap justify-end gap-2">
 					<button
 						ref={cancelButtonRef}
 						type="button"
 						onClick={handleClose}
 						disabled={isRepairing}
-						className="rounded-control bg-surface-2 px-4 py-2 text-sm font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50"
+						className={SECONDARY_BUTTON}
 					>
-						Cancel
+						{t("common.cancel")}
 					</button>
 					{plan.repairable && !showConfirmation && (
 						<button
 							type="button"
 							onClick={() => setShowConfirmation(true)}
-							className="rounded-control bg-ink px-4 py-2 text-sm font-semibold text-on-ink hover:opacity-90 focus-ring"
+							className={PRIMARY_BUTTON}
 						>
-							Continue
+							{t("common.continue")}
 						</button>
 					)}
 					{plan.repairable && showConfirmation && (
@@ -153,9 +154,11 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 							type="button"
 							onClick={handleRepair}
 							disabled={isRepairing}
-							className="rounded-control bg-ink px-4 py-2 text-sm font-semibold text-on-ink hover:opacity-90 focus-ring disabled:opacity-50"
+							className={PRIMARY_BUTTON}
 						>
-							{isRepairing ? "Repairing…" : `Repair ${plan.changes.length} ${plan.changes.length === 1 ? "file" : "files"}`}
+							{isRepairing
+								? t("duplicates.repairing")
+								: tPlural(plan.changes.length, "duplicates.repairFilesOne", "duplicates.repairFilesOther")}
 						</button>
 					)}
 				</div>

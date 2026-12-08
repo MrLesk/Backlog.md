@@ -1,7 +1,10 @@
 import { type InputHTMLAttributes, type ReactNode, useEffect, useId, useState } from "react";
 import type { BacklogConfig } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { type TranslateFn, useI18n } from "../contexts/I18nContext";
+import { SUPPORTED_LOCALES } from "../i18n";
 import { APP_PAGES } from "../lib/app-pages";
+import LanguageSwitcher from "./LanguageSwitcher";
 import { PageHeader } from "./PageHeader";
 import { TaskPrefix } from "./ProjectMark";
 import PropertySelect from "./PropertySelect";
@@ -38,10 +41,10 @@ function configToSave(config: BacklogConfig): BacklogConfig {
  * offered as it is, as a task's status is, and a setting with nothing stored is offered as None. Pass the stored value,
  * not the edited one, so that choice stays offered while the setting is edited.
  */
-function choicesIncluding(stored: string | undefined, values: string[]) {
+function choicesIncluding(stored: string | undefined, values: string[], noneLabel: string) {
 	const storedChoice = stored ?? "";
 	const listed = values.includes(storedChoice) ? values : [storedChoice, ...values];
-	return listed.map((item) => ({ value: item, label: item || "None" }));
+	return listed.map((item) => ({ value: item, label: item || noneLabel }));
 }
 
 /** The project's task prefix; a config without one uses the default, task. */
@@ -53,17 +56,18 @@ function taskPrefixOf(config: BacklogConfig): string {
  * The messages Save shows under the fields it refuses, keyed by field ID. They follow the order of the page, so the
  * first key names the first invalid field.
  */
-function validationErrorsOf(config: BacklogConfig): Record<string, string> {
+function validationErrorsOf(config: BacklogConfig, t: TranslateFn): Record<string, string> {
 	const errors: Record<string, string> = {};
-	if (!config.projectName.trim()) errors.projectName = "Project name is required";
+	if (!config.projectName.trim()) errors.projectName = t("settings.projectNameRequired");
 	if (config.defaultPort && (config.defaultPort < 1 || config.defaultPort > 65535)) {
-		errors.defaultPort = "Port must be between 1 and 65535";
+		errors.defaultPort = t("settings.portRangeError");
 	}
 	return errors;
 }
 
 const Settings = () => {
 	const { apiClient, canWrite } = useBrowserAccess();
+	const { t } = useI18n();
 	const [config, setConfig] = useState<BacklogConfig | null>(null);
 	const [originalConfig, setOriginalConfig] = useState<BacklogConfig | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -123,7 +127,7 @@ const Settings = () => {
 
 	const handleSave = async () => {
 		if (!config) return;
-		const errors = validationErrorsOf(config);
+		const errors = validationErrorsOf(config, t);
 		setValidationErrors(errors);
 		const firstInvalidField = Object.keys(errors)[0];
 		if (firstInvalidField) {
@@ -142,7 +146,7 @@ const Settings = () => {
 			setTimeout(() => setShowSuccess(false), 3000);
 			setSaveError(null);
 		} catch (err) {
-			setSaveError(err instanceof Error ? err.message : "Failed to save configuration");
+			setSaveError(err instanceof Error ? err.message : t("settings.failedToSave"));
 		} finally {
 			setSaving(false);
 		}
@@ -172,10 +176,10 @@ const Settings = () => {
 			)}
 			<div className="flex gap-1.5">
 				<button type="button" onClick={handleCancel} disabled={!hasUnsavedChanges || saving} className={SECONDARY_BUTTON}>
-					Cancel
+					{t("common.cancel")}
 				</button>
 				<button type="button" onClick={handleSave} disabled={!hasUnsavedChanges || saving} className={PRIMARY_BUTTON}>
-					{saving ? "Saving…" : "Save"}
+					{saving ? t("common.savingEllipsis") : t("common.save")}
 				</button>
 			</div>
 		</div>
@@ -185,7 +189,7 @@ const Settings = () => {
 		return (
 			<SettingsPage toolbar={toolbar}>
 				<p role="status" className="text-sm text-ink-2">
-					Loading settings…
+					{t("settings.loadingSettings")}
 				</p>
 			</SettingsPage>
 		);
@@ -195,7 +199,7 @@ const Settings = () => {
 		return (
 			<SettingsPage toolbar={toolbar}>
 				<p role="alert" className="text-sm text-blocked">
-					Failed to load configuration
+					{t("settings.failedToLoad")}
 				</p>
 			</SettingsPage>
 		);
@@ -216,9 +220,9 @@ const Settings = () => {
 	return (
 		<>
 			<SettingsPage toolbar={toolbar}>
-				<SettingsSection title="Project">
+				<SettingsSection title={t("settings.projectSection")}>
 					<SettingRows>
-						<SettingRow label="Project name" labelFor="projectName">
+						<SettingRow label={t("settings.projectName")} labelFor="projectName">
 							<input
 								id="projectName"
 								type="text"
@@ -230,11 +234,11 @@ const Settings = () => {
 							/>
 							<FieldError id="projectName-error" message={validationErrors.projectName} />
 						</SettingRow>
-						<SettingRow label="Date display format">
+						<SettingRow label={t("settings.dateDisplayFormat")}>
 							<PropertySelect
-								label="Date display format"
+								label={t("settings.dateDisplayFormat")}
 								value={config.dateFormat}
-								choices={choicesIncluding(storedConfig.dateFormat, DATE_FORMATS)}
+								choices={choicesIncluding(storedConfig.dateFormat, DATE_FORMATS, t("common.none"))}
 								onChange={(value) => handleInputChange("dateFormat", value)}
 							>
 								<span className="truncate font-mono text-xs">{config.dateFormat}</span>
@@ -243,25 +247,25 @@ const Settings = () => {
 					</SettingRows>
 				</SettingsSection>
 
-				<SettingsSection title="Workflow">
+				<SettingsSection title={t("settings.workflowSection")}>
 					<SettingRows>
 						<CheckboxSetting
 							id="autoCommit"
-							label="Auto commit"
+							label={t("settings.autoCommit")}
 							checked={config.autoCommit}
 							onChange={(checked) => handleInputChange("autoCommit", checked)}
 						/>
 						<CheckboxSetting
 							id="remoteOperations"
-							label="Remote operations"
+							label={t("settings.remoteOperations")}
 							checked={config.remoteOperations}
 							onChange={(checked) => handleInputChange("remoteOperations", checked)}
 						/>
-						<SettingRow label="Default status">
+						<SettingRow label={t("settings.defaultStatus")}>
 							<PropertySelect
-								label="Default status"
+								label={t("settings.defaultStatus")}
 								value={config.defaultStatus ?? ""}
-								choices={choicesIncluding(storedConfig.defaultStatus, statuses)}
+								choices={choicesIncluding(storedConfig.defaultStatus, statuses, t("common.none"))}
 								// None is the empty choice: back to nothing stored, so choosing it again leaves nothing to save.
 								onChange={(value) => handleInputChange("defaultStatus", value || undefined)}
 							>
@@ -271,7 +275,7 @@ const Settings = () => {
 					</SettingRows>
 				</SettingsSection>
 
-				<SettingsSection title="Definition of Done defaults">
+				<SettingsSection title={t("settings.dodDefaultsSection")}>
 					{definitionOfDone.length > 0 && (
 						<ul className="flex flex-col gap-2">
 							{definitionOfDone.map((item, index) => (
@@ -284,9 +288,9 @@ const Settings = () => {
 											next[index] = e.target.value;
 											handleInputChange("definitionOfDone", next);
 										}}
-										aria-label={`Definition of Done item ${index + 1}`}
+										aria-label={t("settings.dodItemLabel", { index: index + 1 })}
 										autoFocus={index === addedItemIndex}
-										placeholder="Checklist item"
+										placeholder={t("settings.checklistItemPlaceholder")}
 										className={ITEM_FIELD}
 									/>
 									<button
@@ -297,10 +301,10 @@ const Settings = () => {
 												definitionOfDone.filter((_, idx) => idx !== index),
 											)
 										}
-										aria-label={`Remove Definition of Done item ${index + 1}`}
+										aria-label={t("settings.removeDodItemLabel", { index: index + 1 })}
 										className="inline-flex compact-control shrink-0 items-center px-2 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-blocked focus-ring"
 									>
-										Remove
+										{t("common.remove")}
 									</button>
 								</li>
 							))}
@@ -317,13 +321,16 @@ const Settings = () => {
 						<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
 							<path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
 						</svg>
-						Add item
+						{t("settings.addDodItem")}
 					</button>
 				</SettingsSection>
 
-				<SettingsSection title="Web UI">
+				<SettingsSection title={t("settings.webUiSection")}>
 					<SettingRows>
-						<SettingRow label="Default port" labelFor="defaultPort">
+						<SettingRow label={t("settings.language")} labelFor="uiLanguage">
+							<LanguageSwitcher variant="field" id="uiLanguage" />
+						</SettingRow>
+						<SettingRow label={t("settings.defaultPort")} labelFor="defaultPort">
 							<NumberField
 								id="defaultPort"
 								min="1"
@@ -337,22 +344,22 @@ const Settings = () => {
 						</SettingRow>
 						<CheckboxSetting
 							id="autoOpenBrowser"
-							label="Auto open browser"
+							label={t("settings.autoOpenBrowser")}
 							checked={config.autoOpenBrowser}
 							onChange={(checked) => handleInputChange("autoOpenBrowser", checked)}
 						/>
 						<CheckboxSetting
 							id="hideEmptyColumns"
-							label="Hide empty columns"
+							label={t("settings.hideEmptyColumns")}
 							checked={config.hideEmptyColumns}
 							onChange={(checked) => handleInputChange("hideEmptyColumns", checked)}
 						/>
 					</SettingRows>
 				</SettingsSection>
 
-				<SettingsSection title="Advanced">
+				<SettingsSection title={t("settings.advancedSection")}>
 					<SettingRows>
-						<SettingRow label="Max column width" labelFor="maxColumnWidth">
+						<SettingRow label={t("settings.maxColumnWidth")} labelFor="maxColumnWidth">
 							<NumberField
 								id="maxColumnWidth"
 								min="20"
@@ -361,7 +368,7 @@ const Settings = () => {
 								onChange={(e) => handleInputChange("maxColumnWidth", parseInt(e.target.value) || 80)}
 							/>
 						</SettingRow>
-						<SettingRow label="Zero-padded IDs" labelFor="zeroPaddedIds">
+						<SettingRow label={t("settings.zeroPaddedIds")} labelFor="zeroPaddedIds">
 							<NumberField
 								id="zeroPaddedIds"
 								min="0"
@@ -369,12 +376,12 @@ const Settings = () => {
 								value={config.zeroPaddedIds || 0}
 								onChange={(e) => handleInputChange("zeroPaddedIds", parseInt(e.target.value) || 0)}
 							/>
-							<span className="text-xs text-ink-3">digits</span>
+							<span className="text-xs text-ink-3">{t("settings.digits")}</span>
 						</SettingRow>
-						<SettingRow label="Task prefix">
+						<SettingRow label={t("settings.taskPrefix")}>
 							<TaskPrefix prefix={taskPrefixOf(config)} />
 							<p className="basis-full text-xs text-balance text-ink-3">
-								Changing it in config.yml breaks existing task IDs.
+								{t("settings.taskPrefixWarning")}
 							</p>
 						</SettingRow>
 					</SettingRows>
@@ -382,7 +389,7 @@ const Settings = () => {
 			</SettingsPage>
 
 			{showSuccess && (
-				<SuccessToast message="Settings saved successfully!" onDismiss={() => setShowSuccess(false)} />
+				<SuccessToast message={t("settings.savedSuccess")} onDismiss={() => setShowSuccess(false)} />
 			)}
 		</>
 	);
@@ -396,29 +403,31 @@ const Settings = () => {
  * (src/server/browser-export.ts), which this list then shows.
  */
 function PublishedSettings({ config, statuses }: { config: BacklogConfig; statuses: string[] }) {
+	const { locale, t } = useI18n();
+	const currentLanguage = SUPPORTED_LOCALES.find((entry) => entry.code === locale)?.nativeName ?? locale;
 	const definitionOfDone = config.definitionOfDone ?? [];
 	return (
 		<>
-			<SettingsSection title="Project">
+			<SettingsSection title={t("settings.projectSection")}>
 				<SettingRows>
-					<SettingRow label="Project name">
+					<SettingRow label={t("settings.projectName")}>
 						<SettingValue value={config.projectName} />
 					</SettingRow>
-					<SettingRow label="Date display format">
+					<SettingRow label={t("settings.dateDisplayFormat")}>
 						<SettingValue value={config.dateFormat} mono />
 					</SettingRow>
 				</SettingRows>
 			</SettingsSection>
 
-			<SettingsSection title="Workflow">
+			<SettingsSection title={t("settings.workflowSection")}>
 				<SettingRows>
-					<SettingRow label="Default status">
+					<SettingRow label={t("settings.defaultStatus")}>
 						<DefaultStatus status={config.defaultStatus} statuses={statuses} />
 					</SettingRow>
 				</SettingRows>
 			</SettingsSection>
 
-			<SettingsSection title="Definition of Done defaults">
+			<SettingsSection title={t("settings.dodDefaultsSection")}>
 				{definitionOfDone.length > 0 ? (
 					<ul className="flex flex-col gap-1.5 text-sm text-ink">
 						{definitionOfDone.map((item, index) => (
@@ -434,24 +443,27 @@ function PublishedSettings({ config, statuses }: { config: BacklogConfig; status
 				)}
 			</SettingsSection>
 
-			<SettingsSection title="Web UI">
+			<SettingsSection title={t("settings.webUiSection")}>
 				<SettingRows>
-					<SettingRow label="Hide empty columns">
-						<SettingValue value={config.hideEmptyColumns ? "Yes" : "No"} />
+					<SettingRow label={t("settings.language")}>
+						<SettingValue value={currentLanguage} />
+					</SettingRow>
+					<SettingRow label={t("settings.hideEmptyColumns")}>
+						<SettingValue value={config.hideEmptyColumns ? t("common.yes") : t("common.no")} />
 					</SettingRow>
 				</SettingRows>
 			</SettingsSection>
 
-			<SettingsSection title="Advanced">
+			<SettingsSection title={t("settings.advancedSection")}>
 				<SettingRows>
-					<SettingRow label="Max column width">
+					<SettingRow label={t("settings.maxColumnWidth")}>
 						<SettingValue value={config.maxColumnWidth} mono />
 					</SettingRow>
-					<SettingRow label="Zero-padded IDs">
+					<SettingRow label={t("settings.zeroPaddedIds")}>
 						<SettingValue value={config.zeroPaddedIds ?? 0} mono />
-						<span className="text-xs text-ink-3">digits</span>
+						<span className="text-xs text-ink-3">{t("settings.digits")}</span>
 					</SettingRow>
-					<SettingRow label="Task prefix">
+					<SettingRow label={t("settings.taskPrefix")}>
 						<TaskPrefix prefix={taskPrefixOf(config)} />
 					</SettingRow>
 				</SettingRows>
@@ -473,9 +485,10 @@ interface SettingsPageProps {
  * reach. The column frames every field of the form, as the dialog that creates a task does (data-framed-fields).
  */
 function SettingsPage({ toolbar, children }: SettingsPageProps) {
+	const { t } = useI18n();
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
-			<PageHeader title={APP_PAGES.settings.label}>{toolbar}</PageHeader>
+			<PageHeader title={t(APP_PAGES.settings.labelKey)}>{toolbar}</PageHeader>
 			<div className="panel-gutter pt-5 pb-10 md:min-h-0 md:flex-1 md:overflow-y-auto">
 				<div data-framed-fields className="flex max-w-xl flex-col divide-y divide-line-soft">
 					{children}
@@ -577,7 +590,8 @@ function DefaultStatus({ status, statuses }: { status?: string; statuses: string
  * mono, and an empty value as None.
  */
 function SettingValue({ value, mono = false }: { value?: string | number; mono?: boolean }) {
-	if (value === undefined || value === "") return <span className="font-mono text-xs text-ink-3">None</span>;
+	const { t } = useI18n();
+	if (value === undefined || value === "") return <span className="font-mono text-xs text-ink-3">{t("common.none")}</span>;
 	return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs text-ink-2" : "font-medium"}`}>{value}</span>;
 }
 

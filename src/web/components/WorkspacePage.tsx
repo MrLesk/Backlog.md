@@ -1,29 +1,95 @@
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
+import {
+	countLeafReposInSubtree,
+	descendantProjectsOfScope,
+	sessionScopeBreadcrumbs,
+	subtreeProjectsOfScope,
+} from "../../utils/subproject-tree";
 import { AppContent } from "../App";
 import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { I18nProvider, useI18n } from "../contexts/I18nContext";
 import { ThemeProvider } from "../contexts/ThemeContext";
 import { type ReportDependencyCleanup, useDependencyCleanupNotice } from "../hooks/useDependencyCleanupNotice";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { overviewTaskProject, readTaskRouteState, type TaskPresentation, taskRouteOf } from "../lib/task-links";
+import { projectPageBase } from "../lib/workspace";
 import { TaskPageLayer } from "./Layout";
+import { ProjectMark } from "./ProjectMark";
 import { useCloseTaskRoute } from "./TaskLink";
 import TaskPageLayout from "./TaskPageLayout";
 import TaskRouteNotice from "./TaskRouteNotice";
 import BrowserFrame from "./BrowserFrame";
+import ArchitecturePage from "./ArchitecturePage";
 import { PageHeader } from "./PageHeader";
 import SideNavigation from "./SideNavigation";
+import SuperprojectTasksView from "./SuperprojectTasksView";
 import WorkspaceOverview from "./WorkspaceOverview";
 import WorkspaceRecords from "./WorkspaceRecords";
 
-export default function WorkspacePage({ workspaceRecords = false }: { workspaceRecords?: boolean }) {
+function ScopeBreadcrumbBar({
+	scopeId,
+	subTabSuffix,
+}: {
+	scopeId?: string;
+	subTabSuffix: "" | "/tasks" | "/architecture";
+}) {
+	const { t } = useI18n();
+	const { projects, rootName } = useWorkspace()!;
+	const trail = sessionScopeBreadcrumbs(projects, rootName ?? t("nav.overview"), scopeId);
+	if (trail.length <= 1) return null;
+
 	return (
-		<BrowserRouter basename={workspaceRecords ? "/workspace" : undefined} useTransitions={false}>
-			<ThemeProvider>
-				<BrowserAccessProvider workspaceRecords={workspaceRecords}>
-					<OverviewScreen />
-				</BrowserAccessProvider>
-			</ThemeProvider>
+		<nav
+			aria-label={t("common.breadcrumb")}
+			className="flex items-center gap-1.5 border-b border-line-soft bg-surface/50 px-5 py-1.5 text-xs text-ink-2"
+		>
+			{trail.map((crumb, index) => {
+				const isCurrent = index === trail.length - 1;
+				const targetHref =
+					crumb.href === "/"
+						? subTabSuffix || "/"
+						: `${crumb.href}${subTabSuffix}`;
+				return (
+					<span key={crumb.id ?? "root"} className="inline-flex min-w-0 items-center gap-1.5">
+						{index > 0 && <span aria-hidden="true" className="text-ink-3">/</span>}
+						{isCurrent ? (
+							<span aria-current="page" className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink">
+								{crumb.id && <ProjectMark id={crumb.id} />}
+								<span className="truncate">{crumb.name}</span>
+							</span>
+						) : (
+							<a href={targetHref} className="truncate rounded-control hover:text-ink hover:underline focus-ring">
+								{crumb.name}
+							</a>
+						)}
+					</span>
+				);
+			})}
+		</nav>
+	);
+}
+
+export default function WorkspacePage({
+	workspaceRecords = false,
+	scopeId,
+}: {
+	workspaceRecords?: boolean;
+	scopeId?: string;
+}) {
+	const routerBase = workspaceRecords ? (scopeId ? projectPageBase(scopeId) : "/workspace") : undefined;
+	return (
+		<BrowserRouter basename={routerBase} useTransitions={false}>
+			<I18nProvider>
+				<ThemeProvider>
+					<BrowserAccessProvider
+						workspaceRecords={workspaceRecords}
+						projectId={workspaceRecords ? scopeId : undefined}
+					>
+						<OverviewScreen scopeId={scopeId} />
+					</BrowserAccessProvider>
+				</ThemeProvider>
+			</I18nProvider>
 		</BrowserRouter>
 	);
 }
@@ -53,41 +119,79 @@ function OverviewTask({ id, presentation, onClose, onDependencyCleanup }: {
 	return <AppContent overviewTask onDependencyCleanup={onDependencyCleanup} />;
 }
 
-function OverviewScreen() {
+function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
-	const { projects } = useWorkspace()!;
+	const { t, tPlural } = useI18n();
+	const { projects, rootName } = useWorkspace()!;
 	const location = useLocation();
 	const navigate = useNavigate();
 	const { workspaceRecords } = useBrowserAccess();
 	const route = workspaceRecords ? null : taskRouteOf(location);
 	const selectedId = route ? overviewTaskProject(location) : undefined;
-	const project = selectedId ? projects.find((entry) => entry.id === selectedId) : undefined;
-	const error = route && !project
-		? (selectedId ? `Workspace project "${selectedId}" was not found.` : "This task link needs a workspace project.")
+	const isRootTask = selectedId === ".";
+	const project = selectedId && !isRootTask ? projects.find((entry) => entry.id === selectedId) : undefined;
+	const hasValidOwner = Boolean(project || isRootTask);
+	const error = route && !hasValidOwner
+		? (selectedId ? t("overview.projectNotFound", { id: selectedId }) : t("overview.taskLinkNeedsProject"))
 		: readTaskRouteState(location.state).taskRouteError;
 	const closeSelection = useCloseTaskRoute(selectedId);
 	const dismissNotice = () => {
 		if (route) closeSelection();
 		else navigate(location, { replace: true, state: null });
 	};
+	const scopeEntry = scopeId ? projects.find((entry) => entry.id === scopeId) : undefined;
+	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
+	const isAllTasks = !workspaceRecords && location.pathname === `${scopeBase}/tasks`;
+	const isArchitecture = !workspaceRecords && location.pathname === `${scopeBase}/architecture`;
+	const subTabSuffix: "" | "/tasks" | "/architecture" = isAllTasks
+		? "/tasks"
+		: isArchitecture
+			? "/architecture"
+			: "";
+	const scopedDescendants = descendantProjectsOfScope(projects, scopeId);
+	const scopedSubtree = subtreeProjectsOfScope(projects, scopeId);
+	const leafCount = countLeafReposInSubtree(projects, scopeId);
+	const headerName = scopeEntry ? (scopeEntry.name ?? scopeEntry.id) : rootName;
 	return (
 		<BrowserFrame navigation={(drawer) => <SideNavigation {...drawer} />}>
-			{/* Focusable like the main of a project page: closing a task returns focus here when the entry that opened it
-			    has gone, as answering the last open question of a Waiting for you entry does. */}
 			<main tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus-ring">
-				<div inert={Boolean(project && route)} className="flex min-h-0 flex-1 flex-col">
-					{/* The Overview's header stays in place while the Overview scrolls below it. */}
-					{!workspaceRecords && (
-						<PageHeader title="Overview" count={`${projects.length} ${projects.length === 1 ? "project" : "projects"}`} />
+				<div inert={Boolean(hasValidOwner && route)} className="flex min-h-0 flex-1 flex-col">
+					<ScopeBreadcrumbBar scopeId={scopeId} subTabSuffix={subTabSuffix} />
+					{!workspaceRecords && !isAllTasks && !isArchitecture && (
+						<PageHeader
+							title={headerName ? t("nav.namedOverview", { name: headerName }) : t("nav.overview")}
+							count={tPlural(leafCount, "overview.projectOne", "overview.projectOther")}
+						/>
 					)}
 					<div className="min-h-0 flex-1 overflow-auto">
-						{workspaceRecords ? <WorkspaceRecords /> : <WorkspaceOverview projects={projects} />}
+						{workspaceRecords ? (
+							<WorkspaceRecords />
+						) : isAllTasks ? (
+							<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />
+						) : isArchitecture ? (
+							<ArchitecturePage projectId={scopeId} />
+						) : (
+							<WorkspaceOverview
+								projects={scopedDescendants}
+								scopeEntry={scopeEntry}
+								scopeId={scopeId}
+							/>
+						)}
 					</div>
 				</div>
-				{project && route && (
+				{hasValidOwner && route && (
 					<TaskPageLayer presentation={route.presentation}>
-						<BrowserAccessProvider key={project.id} projectId={project.id}>
-							<OverviewTask id={route.taskId} presentation={route.presentation} onClose={closeSelection} onDependencyCleanup={onDependencyCleanup} />
+						<BrowserAccessProvider
+							key={selectedId}
+							projectId={isRootTask ? undefined : project?.id}
+							workspaceRecords={isRootTask}
+						>
+							<OverviewTask
+								id={route.taskId}
+								presentation={route.presentation}
+								onClose={closeSelection}
+								onDependencyCleanup={onDependencyCleanup}
+							/>
 						</BrowserAccessProvider>
 					</TaskPageLayer>
 				)}

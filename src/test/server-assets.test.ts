@@ -31,7 +31,6 @@ describe("BacklogServer asset serving", () => {
 			projectName: "Server Assets",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});

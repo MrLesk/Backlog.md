@@ -27,7 +27,6 @@ describe("BacklogServer Definition of Done index updates", () => {
 			projectName: "Server Definition of Done",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			checkActiveBranches: false,

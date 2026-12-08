@@ -39,8 +39,6 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/cli-json-watch.test.ts",
 	"src/test/cli-pipe-output.test.ts",
 	"src/test/watch-json.test.ts",
-	"src/test/mcp-server.test.ts",
-	"src/test/mcp-stdio-exit.test.ts",
 	"src/test/server-browser-open.test.ts",
 	"src/test/server-hostname.test.ts",
 	"src/test/server-init.test.ts",

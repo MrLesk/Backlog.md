@@ -5,8 +5,6 @@ import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { parseMarkdown, parseTask } from "../markdown/parser.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { BacklogServer } from "../server/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
@@ -38,7 +36,6 @@ const BODY =
 let root: string;
 let filesystem: FileSystem;
 let server: BacklogServer | undefined;
-let mcp: McpServer | undefined;
 
 async function writeRecord(id = "TASK-1", metadata = METADATA, owned = ""): Promise<string> {
 	const draft = id.startsWith("DRAFT-");
@@ -69,8 +66,6 @@ describe("task and draft unknown frontmatter", () => {
 			projectName: "Task frontmatter",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
-			projects: ["app"],
 			prefixes: { task: "task" },
 			dateFormat: "YYYY-MM-DD",
 			filesystemOnly: true,
@@ -82,13 +77,11 @@ describe("task and draft unknown frontmatter", () => {
 	afterEach(async () => {
 		await server?.stop();
 		server = undefined;
-		await mcp?.stop();
-		mcp = undefined;
 		await safeCleanup(root);
 	});
 
 	it("keeps the #918 approval block through actual CLI creation and repeated status edits", async () => {
-		await $`bun ${CLI_PATH} init Repro --defaults --no-git --integration-mode none`.cwd(root).quiet();
+		await $`bun ${CLI_PATH} init Repro --defaults --no-git`.cwd(root).quiet();
 		await $`bun ${CLI_PATH} task create "Chase deposit refund" --description test`.cwd(root).quiet();
 		const path = join(filesystem.tasksDir, "task-1 - Chase-deposit-refund.md");
 		const original = await Bun.file(path).text();
@@ -110,9 +103,9 @@ describe("task and draft unknown frontmatter", () => {
 			const path = await writeRecord(
 				id,
 				METADATA,
-				"due_date: 2026-02-01\nreferences: [old]\ndocumentation: [old]\nmodified_files: []\ntype: bug\nproject: app\nreporter: ''\nparent_task_id: ''\nsubtasks: []\npriority: ''\nonStatusChange: ''\n",
+				"due_date: 2026-02-01\nreferences: [old]\ndocumentation: [old]\nmodified_files: []\ntype: bug\nreporter: ''\nparent_task_id: ''\nsubtasks: []\npriority: ''\nonStatusChange: ''\n",
 			);
-			await $`bun ${CLI_PATH} ${command} edit ${id} --clear-due-date --clear-refs --clear-docs --type ${""} --project ${""} --label changed`
+			await $`bun ${CLI_PATH} ${command} edit ${id} --clear-due-date --clear-refs --clear-docs --type ${""} --label changed`
 				.cwd(root)
 				.quiet();
 			const saved = await expectMetadata(path);
@@ -123,7 +116,6 @@ describe("task and draft unknown frontmatter", () => {
 				"documentation",
 				"modified_files",
 				"type",
-				"project",
 				"reporter",
 				"parent_task_id",
 				"subtasks",
@@ -197,31 +189,6 @@ describe("task and draft unknown frontmatter", () => {
 		await put(promoted.id, { title: "Demoted", status: "Draft" });
 	});
 
-	it("keeps metadata through MCP task/draft edits and both status transitions", async () => {
-		await writeRecord();
-		await writeRecord("DRAFT-1");
-		mcp = new McpServer(root, "Test instructions");
-		const config = await mcp.filesystem.loadConfig();
-		if (!config) throw new Error("Missing config");
-		registerTaskTools(mcp, config);
-		for (const [id, updates] of [
-			["TASK-1", { labels: ["mcp"] }],
-			["DRAFT-1", { title: "MCP draft" }],
-			["DRAFT-1", { title: "MCP task", status: "In Progress" }],
-			["TASK-2", { title: "MCP demoted", status: "Draft" }],
-		] as const) {
-			const result = await mcp.testInterface.callTool({
-				params: { name: "task_edit", arguments: { id, ...updates } },
-			});
-			expect(result.isError).not.toBe(true);
-			expect(JSON.stringify(result)).not.toContain("example-capture");
-			for (const record of [...(await filesystem.listTasks()), ...(await filesystem.listDrafts())]) {
-				if (!record.filePath) throw new Error("Missing record path");
-				await expectMetadata(record.filePath);
-			}
-		}
-	});
-
 	it("keeps metadata when the TUI closes an edited task or draft", async () => {
 		const core = new Core(root);
 		let edit = false;
@@ -283,17 +250,6 @@ describe("task and draft unknown frontmatter", () => {
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stderr.toString()).toContain('prevents applying the requested change to "due_date"');
 		expect(await Bun.file(path).text()).toBe(source);
-	});
-
-	it("keeps metadata through the automatic legacy draft-prefix migration", async () => {
-		const path = join(await filesystem.getDraftsDir(), "task-1 - Original.md");
-		await Bun.write(path, `---\nid: TASK-1\ntitle: Original\nstatus: Draft\n${METADATA}---\n${BODY}`);
-		const config = await filesystem.loadConfig();
-		if (!config) throw new Error("Missing config");
-		await filesystem.saveConfig({ ...config, prefixes: undefined });
-		await $`bun ${CLI_PATH} draft list --plain`.cwd(root).quiet();
-		expect(await Bun.file(path).exists()).toBe(false);
-		await expectMetadata(join(await filesystem.getDraftsDir(), "draft-1 - Original.md"));
 	});
 
 	it("keeps metadata on linked tasks, archived tasks and drafts during permanent-delete cleanup", async () => {

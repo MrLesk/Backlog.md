@@ -14,7 +14,6 @@ const config: BacklogConfig = {
 	projectName: "Loader test",
 	statuses: ["To Do", "In Progress", "Done"],
 	labels: [],
-	milestones: [],
 	dateFormat: "YYYY-MM-DD",
 	checkActiveBranches: true,
 	activeBranchDays: 30,
@@ -210,7 +209,7 @@ describe("shared immutable branch task loading", () => {
 			id: "TASK-001",
 			title: "Completed lifecycle",
 			status: "Done",
-			filePath: "/tmp/working-copy-task-corpus-test/backlog/completed/task-1 - Shared.md",
+			filePath: "/tmp/working-copy-task-corpus-test/backlog/archive/tasks/task-1 - Shared.md",
 		};
 		core.fs.listTasks = async () => [active];
 		core.fs.listArchivedTasks = async () => [completed];
@@ -969,7 +968,7 @@ describe("shared immutable branch task loading", () => {
 			createdDate: "2026-08-10",
 			labels: [],
 			dependencies: [],
-			filePath: "/tmp/hidden-local-completed/backlog/completed/task-1 - Shared.md",
+			filePath: "/tmp/hidden-local-completed/backlog/archive/tasks/task-1 - Shared.md",
 		};
 		core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
 		core.fs.listArchivedTasks = async () => [completedTask];
@@ -1165,7 +1164,7 @@ describe("shared immutable branch task loading", () => {
 		const alphaCommit = "3".repeat(40);
 		const betaCommit = "4".repeat(40);
 		const gammaCommit = "5".repeat(40);
-		const path = "backlog/completed/task-1 - Shared.md";
+		const path = "backlog/archive/tasks/task-1 - Shared.md";
 		const showCalls = new Map<string, number>();
 		const started = new Map([
 			[alphaCommit, deferred()],
@@ -1255,10 +1254,6 @@ describe("shared immutable branch task loading", () => {
 			return null;
 		};
 		core.git.listRecentBranches = async () => {
-			branchEnumerationCalls += 1;
-			return [];
-		};
-		core.git.listRecentRemoteBranches = async () => {
 			branchEnumerationCalls += 1;
 			return [];
 		};

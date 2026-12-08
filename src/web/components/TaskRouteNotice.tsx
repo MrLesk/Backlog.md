@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
+import { useI18n } from "../contexts/I18nContext";
 
 /** A task link can fail on any originating page, including the workspace Overview. */
 export default function TaskRouteNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+	const { t } = useI18n();
 	const alert = useRef<HTMLDivElement>(null);
 	useEffect(() => { alert.current?.focus(); }, [message]);
 	return (
@@ -13,7 +15,7 @@ export default function TaskRouteNotice({ message, onDismiss }: { message: strin
 		>
 			<span>{message}</span>
 			<button type="button" className="shrink-0 font-medium underline decoration-blocked underline-offset-2 hover:no-underline focus-ring" onClick={onDismiss}>
-				Dismiss
+				{t("common.dismiss")}
 			</button>
 		</div>
 	);

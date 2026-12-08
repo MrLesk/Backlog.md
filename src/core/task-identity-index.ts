@@ -1,10 +1,11 @@
 import { isAbsolute, relative } from "node:path";
-import { ARCHIVED_TASK_DIRECTORIES } from "../constants/index.ts";
+import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { Task } from "../types/index.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, taskIdsEqual } from "../utils/task-path.ts";
 import { compareTaskIds } from "../utils/task-sorting.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
-import type { TaskDirectoryType } from "./cross-branch-tasks.ts";
+
+export type TaskDirectoryType = "task" | "draft" | "archived";
 
 export interface TaskIdentityRecord {
 	id: string;
@@ -63,11 +64,9 @@ export function normalizeTaskIdentityPath(path: string, backlogDirectory: string
 		const directory = path.slice(0, path.length - filename.length);
 		normalizedPath = `${directory}${canonicalTaskId(taskId).toLowerCase()}${filename.slice(separator)}`;
 	}
-	for (const lifecycleDirectory of ARCHIVED_TASK_DIRECTORIES) {
-		const lifecyclePrefix = `${backlogDirectory}/${lifecycleDirectory}/`;
-		if (normalizedPath.startsWith(lifecyclePrefix)) {
-			return `${backlogDirectory}/tasks/${normalizedPath.slice(lifecyclePrefix.length)}`;
-		}
+	const archivePrefix = `${backlogDirectory}/${DEFAULT_DIRECTORIES.ARCHIVE_TASKS}/`;
+	if (normalizedPath.startsWith(archivePrefix)) {
+		return `${backlogDirectory}/tasks/${normalizedPath.slice(archivePrefix.length)}`;
 	}
 	return normalizedPath;
 }

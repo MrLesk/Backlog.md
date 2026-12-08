@@ -75,12 +75,12 @@ describe("Enhanced init command", () => {
 
 	test("preserves a manually configured browser hostname on re-init", async () => {
 		const core = new Core(tmpDir);
-		await initializeProject(core, { projectName: "Hostname", integrationMode: "none", filesystemOnly: true });
+		await initializeProject(core, { projectName: "Hostname", filesystemOnly: true });
 		const config = await core.filesystem.loadConfig();
 		if (!config) throw new Error("Missing fixture config");
 		await core.filesystem.saveConfig({ ...config, browserHostname: "::1" });
 		const existingConfig = await core.filesystem.loadConfig();
-		await initializeProject(core, { projectName: "Hostname", integrationMode: "none", existingConfig });
+		await initializeProject(core, { projectName: "Hostname", existingConfig });
 		expect((await core.filesystem.loadConfig())?.browserHostname).toBe("::1");
 	});
 
@@ -92,7 +92,6 @@ describe("Enhanced init command", () => {
 			projectName: "Editor Test Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
@@ -117,7 +116,6 @@ describe("Enhanced init command", () => {
 			projectName: "Legacy Project",
 			statuses: ["To Do", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 		};
@@ -140,7 +138,6 @@ describe("Enhanced init command", () => {
 			projectName: "Custom Project",
 			statuses: ["Backlog", "In Progress", "Review", "Done"],
 			labels: ["bug", "feature", "enhancement"],
-			milestones: ["v1.0", "v2.0"],
 			defaultStatus: "Backlog",
 			dateFormat: "dd/mm/yyyy",
 			maxColumnWidth: 30,
@@ -174,13 +171,6 @@ describe("Enhanced init command", () => {
 			defaultReporter: "@bot",
 			includeDateTimeInDates: true,
 			onStatusChange: "echo changed",
-			mcp: {
-				http: {
-					host: "127.0.0.1",
-					port: 7777,
-					auth: { type: "none" },
-				},
-			},
 		};
 
 		await core.filesystem.ensureBacklogStructure();
@@ -191,7 +181,6 @@ describe("Enhanced init command", () => {
 
 		await initializeProject(core, {
 			projectName: "Preserve Fields Project Updated",
-			integrationMode: "none",
 			existingConfig,
 		});
 
@@ -202,8 +191,6 @@ describe("Enhanced init command", () => {
 		expect(reloaded?.defaultReporter).toBe("@bot");
 		expect(reloaded?.includeDateTimeInDates).toBe(true);
 		expect(reloaded?.onStatusChange).toBe("echo changed");
-		expect(reloaded?.mcp?.http?.host).toBe("127.0.0.1");
-		expect(reloaded?.mcp?.http?.port).toBe(7777);
 	});
 
 	test("initializeProject should persist advanced Definition of Done defaults and allow clearing them", async () => {
@@ -211,7 +198,6 @@ describe("Enhanced init command", () => {
 
 		await initializeProject(core, {
 			projectName: "Definition Defaults Init",
-			integrationMode: "none",
 			advancedConfig: {
 				definitionOfDone: ["  Run tests  ", "", "Update docs", 1, null] as unknown as string[],
 			},
@@ -222,7 +208,6 @@ describe("Enhanced init command", () => {
 
 		await initializeProject(core, {
 			projectName: "Definition Defaults Init",
-			integrationMode: "none",
 			existingConfig: loaded,
 			advancedConfig: {
 				definitionOfDone: [],
@@ -241,7 +226,6 @@ describe("Enhanced init command", () => {
 			projectName: "Padded Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
@@ -270,7 +254,6 @@ describe("Enhanced init command", () => {
 			projectName: "Non-Padded Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
@@ -299,7 +282,6 @@ describe("Enhanced init command", () => {
 			projectName: "Test Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
@@ -340,14 +322,12 @@ describe("Enhanced init command", () => {
 			projectName: "JIRA Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
 			autoCommit: false,
 			prefixes: {
 				task: "JIRA",
-				draft: "draft",
 			},
 		};
 
@@ -367,14 +347,12 @@ describe("Enhanced init command", () => {
 			projectName: "Custom Prefix Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			defaultStatus: "To Do",
 			dateFormat: "yyyy-mm-dd",
 			backlogDirectory: "backlog",
 			autoCommit: false,
 			prefixes: {
 				task: "BUG",
-				draft: "draft",
 			},
 		};
 
@@ -396,7 +374,6 @@ describe("Enhanced init command", () => {
 			await expect(
 				initializeProject(core, {
 					projectName: "Reserved Prefix Init",
-					integrationMode: "none",
 					advancedConfig: { taskPrefix },
 				}),
 			).rejects.toThrow(/reserved for drafts, docs, or decisions/);
@@ -408,7 +385,6 @@ describe("Enhanced init command", () => {
 		const core = new Core(tmpDir);
 		await initializeProject(core, {
 			projectName: "Legacy Reserved Prefix",
-			integrationMode: "none",
 			advancedConfig: { taskPrefix: "JIRA" },
 		});
 		const existingConfig = await core.filesystem.loadConfig();
@@ -418,7 +394,6 @@ describe("Enhanced init command", () => {
 
 		const result = await initializeProject(core, {
 			projectName: "Legacy Reserved Prefix",
-			integrationMode: "none",
 			existingConfig,
 			advancedConfig: { taskPrefix: "task" },
 		});
@@ -431,7 +406,6 @@ describe("Enhanced init command", () => {
 		await expect(
 			initializeProject(core, {
 				projectName: "Legacy Reserved Prefix",
-				integrationMode: "none",
 				existingConfig,
 				advancedConfig: { taskPrefix: "doc" },
 			}),
@@ -444,7 +418,6 @@ describe("Enhanced init command", () => {
 		// Initialize project with custom prefix via initializeProject function
 		const result = await initializeProject(core, {
 			projectName: "JIRA Init Test",
-			integrationMode: "none",
 			advancedConfig: {
 				taskPrefix: "JIRA",
 			},
@@ -464,7 +437,6 @@ describe("Enhanced init command", () => {
 		// First init with custom prefix
 		await initializeProject(core, {
 			projectName: "Re-Init Test",
-			integrationMode: "none",
 			advancedConfig: {
 				taskPrefix: "ISSUE",
 			},
@@ -477,7 +449,6 @@ describe("Enhanced init command", () => {
 		// Re-initialize (simulating re-init with different taskPrefix - should be ignored)
 		const result = await initializeProject(core, {
 			projectName: "Re-Init Test Updated",
-			integrationMode: "none",
 			existingConfig: initialConfig,
 			advancedConfig: {
 				taskPrefix: "CHANGED", // This should be ignored since existingConfig has prefixes
@@ -494,7 +465,6 @@ describe("Enhanced init command", () => {
 		// Initialize without custom prefix
 		const result = await initializeProject(core, {
 			projectName: "Default Prefix Init",
-			integrationMode: "none",
 		});
 
 		expect(result.success).toBe(true);
@@ -507,7 +477,6 @@ describe("Enhanced init command", () => {
 		// Initialize with custom prefix
 		await initializeProject(core1, {
 			projectName: "Disk Persistence Test",
-			integrationMode: "none",
 			advancedConfig: {
 				taskPrefix: "PERSIST",
 			},
@@ -529,7 +498,6 @@ describe("Enhanced init command", () => {
 			projectName: "Hidden Backlog Init",
 			backlogDirectory: ".backlog",
 			backlogDirectorySource: ".backlog",
-			integrationMode: "none",
 		});
 
 		const configExists = await Bun.file(join(tmpDir, ".backlog", "config.yml")).exists();
@@ -543,7 +511,6 @@ describe("Enhanced init command", () => {
 		await initializeProject(core, {
 			projectName: "Hidden Backlog Source Only",
 			backlogDirectorySource: ".backlog",
-			integrationMode: "none",
 		});
 
 		expect(await Bun.file(join(tmpDir, ".backlog", "config.yml")).exists()).toBe(true);
@@ -557,7 +524,6 @@ describe("Enhanced init command", () => {
 			backlogDirectory: "planning/backlog-data",
 			backlogDirectorySource: "custom",
 			configLocation: "root",
-			integrationMode: "none",
 		});
 
 		const rootConfigPath = join(tmpDir, "backlog.config.yml");
@@ -579,7 +545,6 @@ describe("Enhanced init command", () => {
 			projectName: "Custom Backlog Default Root",
 			backlogDirectory: "planning/backlog-data",
 			backlogDirectorySource: "custom",
-			integrationMode: "none",
 		});
 
 		const rootConfigPath = join(tmpDir, "backlog.config.yml");
@@ -594,7 +559,6 @@ describe("Enhanced init command", () => {
 		await initializeProject(core, {
 			projectName: "Custom Backlog Inferred Source",
 			backlogDirectory: "planning/backlog-data",
-			integrationMode: "none",
 		});
 
 		const rootConfigPath = join(tmpDir, "backlog.config.yml");
@@ -612,7 +576,6 @@ describe("Enhanced init command", () => {
 				backlogDirectory: "planning/backlog-data",
 				backlogDirectorySource: "custom",
 				configLocation: "folder",
-				integrationMode: "none",
 			}),
 		).rejects.toThrow("Custom backlog directories require root config discovery.");
 	});
@@ -624,7 +587,6 @@ describe("Enhanced init command", () => {
 				projectName: "Mismatched Backlog Source",
 				backlogDirectory: "planning/backlog-data",
 				backlogDirectorySource: ".backlog",
-				integrationMode: "none",
 			}),
 		).rejects.toThrow("Backlog directory source and backlog directory value must agree.");
 	});

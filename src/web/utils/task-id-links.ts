@@ -1,8 +1,21 @@
-import type { Task } from "../../types/index.ts";
+import type { Decision, Document, Task } from "../../types/index.ts";
+import { decisionIdKey } from "../../utils/decision-id.ts";
+import { documentIdKey } from "../../utils/document-id.ts";
 import { canonicalTaskId } from "../../utils/task-id.ts";
+import { createRecordUrlPath } from "./urlHelpers.ts";
 
 /** Canonical task ID -> the task it identifies. */
 export type TaskIdIndex = Map<string, Task>;
+export type DocumentIdIndex = Map<string, Document>;
+export type DecisionIdIndex = Map<string, Decision>;
+
+export interface RecordLinkIndices {
+	tasks: TaskIdIndex;
+	docs: DocumentIdIndex;
+	decisions: DecisionIdIndex;
+	ambiguousDocKeys?: ReadonlySet<string>;
+	ambiguousDecisionKeys?: ReadonlySet<string>;
+}
 
 /**
  * Index tasks by canonical ID. Canonical collisions (BACK-1 and BACK-01 both loaded) are
@@ -29,6 +42,49 @@ export function resolveTaskReference(index: TaskIdIndex, reference: string): Tas
 	return index.get(canonicalTaskId(reference));
 }
 
+export function buildDocumentIdIndex(docs: readonly Document[]): {
+	index: DocumentIdIndex;
+	ambiguousKeys: Set<string>;
+} {
+	const index: DocumentIdIndex = new Map();
+	const seen = new Set<string>();
+	const ambiguousKeys = new Set<string>();
+	for (const doc of docs) {
+		if (doc.kind === "file") continue;
+		const key = documentIdKey(doc.id);
+		if (!key) continue;
+		if (seen.has(key)) {
+			index.delete(key);
+			ambiguousKeys.add(key);
+			continue;
+		}
+		seen.add(key);
+		index.set(key, doc);
+	}
+	return { index, ambiguousKeys };
+}
+
+export function buildDecisionIdIndex(decisions: readonly Decision[]): {
+	index: DecisionIdIndex;
+	ambiguousKeys: Set<string>;
+} {
+	const index: DecisionIdIndex = new Map();
+	const seen = new Set<string>();
+	const ambiguousKeys = new Set<string>();
+	for (const decision of decisions) {
+		const key = decisionIdKey(decision.id);
+		if (!key) continue;
+		if (seen.has(key)) {
+			index.delete(key);
+			ambiguousKeys.add(key);
+			continue;
+		}
+		seen.add(key);
+		index.set(key, decision);
+	}
+	return { index, ambiguousKeys };
+}
+
 /** Minimal mdast shape: only the fields this transform reads or writes. */
 type MarkdownNode = {
 	type: string;
@@ -48,7 +104,55 @@ const FOLLOWING_REJECT = /^[\p{L}\p{N}\p{M}_-]|^\.[\p{L}\p{N}\p{M}]/u;
 /** Text inside these nodes already points somewhere; never rewrite it. */
 const SKIPPED_NODES = new Set(["link", "linkReference", "definition"]);
 
-function splitTaskIds(value: string, index: TaskIdIndex): MarkdownNode[] | null {
+function toRecordLinkIndices(input: TaskIdIndex | RecordLinkIndices): RecordLinkIndices {
+	if (input instanceof Map) {
+		return {
+			tasks: input,
+			docs: new Map(),
+			decisions: new Map(),
+		};
+	}
+	return input;
+}
+
+function resolveCandidateLink(
+	candidate: string,
+	indices: RecordLinkIndices,
+): { url: string; hProperties: Record<string, string> } | null {
+	const task = resolveTaskReference(indices.tasks, candidate);
+	if (task) {
+		return {
+			url: `/tasks/${task.id}`,
+			hProperties: { dataTaskId: task.id },
+		};
+	}
+
+	if (/^doc-\d+$/i.test(candidate)) {
+		const key = documentIdKey(candidate);
+		if (!key || indices.ambiguousDocKeys?.has(key)) return null;
+		const doc = indices.docs.get(key);
+		const url = createRecordUrlPath("/documentation", doc ?? { id: key, title: "" });
+		return {
+			url,
+			hProperties: { dataRecordPath: url },
+		};
+	}
+
+	if (/^decision-\d+$/i.test(candidate)) {
+		const key = decisionIdKey(candidate);
+		if (!key || indices.ambiguousDecisionKeys?.has(key)) return null;
+		const decision = indices.decisions.get(key);
+		const url = createRecordUrlPath("/decisions", decision ?? { id: key, title: "" });
+		return {
+			url,
+			hProperties: { dataRecordPath: url },
+		};
+	}
+
+	return null;
+}
+
+function splitRecordIds(value: string, indices: RecordLinkIndices): MarkdownNode[] | null {
 	let parts: MarkdownNode[] | null = null;
 	let cursor = 0;
 
@@ -61,17 +165,20 @@ function splitTaskIds(value: string, index: TaskIdIndex): MarkdownNode[] | null 
 		// Slices, not single characters, so boundary tests see whole code points.
 		const preceding = value.slice(Math.max(0, start - 2), start);
 		const following = value.slice(end, end + 3);
-		const task = resolveTaskReference(index, candidate);
+		const target =
+			!PRECEDING_REJECT.test(preceding) && !FOLLOWING_REJECT.test(following)
+				? resolveCandidateLink(candidate, indices)
+				: null;
 
-		if (task && !PRECEDING_REJECT.test(preceding) && !FOLLOWING_REJECT.test(following)) {
+		if (target) {
 			parts ??= [];
 			if (start > cursor) {
 				parts.push({ type: "text", value: value.slice(cursor, start) });
 			}
 			parts.push({
 				type: "link",
-				url: `/tasks/${task.id}`,
-				data: { hProperties: { dataTaskId: task.id } },
+				url: target.url,
+				data: { hProperties: target.hProperties },
 				children: [{ type: "text", value: candidate }],
 			});
 			cursor = end;
@@ -87,7 +194,7 @@ function splitTaskIds(value: string, index: TaskIdIndex): MarkdownNode[] | null 
 	return parts;
 }
 
-function linkTaskIds(node: MarkdownNode, index: TaskIdIndex): void {
+function linkRecordIds(node: MarkdownNode, indices: RecordLinkIndices): void {
 	const children = node.children;
 	if (!children) return;
 
@@ -95,14 +202,14 @@ function linkTaskIds(node: MarkdownNode, index: TaskIdIndex): void {
 	let changed = false;
 	for (const child of children) {
 		if (child.type === "text" && typeof child.value === "string") {
-			const parts = splitTaskIds(child.value, index);
+			const parts = splitRecordIds(child.value, indices);
 			if (parts) {
 				rewritten.push(...parts);
 				changed = true;
 				continue;
 			}
 		} else if (!SKIPPED_NODES.has(child.type)) {
-			linkTaskIds(child, index);
+			linkRecordIds(child, indices);
 		}
 		rewritten.push(child);
 	}
@@ -113,14 +220,12 @@ function linkTaskIds(node: MarkdownNode, index: TaskIdIndex): void {
 }
 
 /**
- * Remark plugin that turns known task IDs in markdown text into links to their task. Each link carries its task's ID,
- * so MermaidMarkdown can draw it as a TaskLink; the plain `/tasks/:id` address is what a copy of the HTML keeps.
+ * Remark plugin that turns known task IDs and doc-N / decision-N references in markdown text into links.
  * Code fences and inline code hold no text children in mdast, so they are excluded by construction.
  */
-export function createTaskIdLinkPlugin(index: TaskIdIndex) {
+export function createTaskIdLinkPlugin(indexOrIndices: TaskIdIndex | RecordLinkIndices) {
+	const indices = toRecordLinkIndices(indexOrIndices);
 	return () => (tree: MarkdownNode) => {
-		if (index.size > 0) {
-			linkTaskIds(tree, index);
-		}
+		linkRecordIds(tree, indices);
 	};
 }

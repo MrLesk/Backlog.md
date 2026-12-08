@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
+import { useI18n } from "../contexts/I18nContext";
 import BrandMark from "./BrandMark";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
@@ -18,6 +19,7 @@ export default function BrowserFrame({
 }) {
 	// The address bar, not the page on screen: opening a task from the drawer, or another task from an open one, closes it.
 	const addressBarLocation = useAddressBarLocation();
+	const { t } = useI18n();
 	const drawer = useRef<HTMLDialogElement>(null);
 	const [useDrawer, setUseDrawer] = useState(() => window.matchMedia?.(DRAWER_MEDIA_QUERY).matches ?? false);
 
@@ -53,7 +55,7 @@ export default function BrowserFrame({
 					<dialog
 						ref={drawer}
 						id="backlog-navigation"
-						aria-label="Navigation menu"
+						aria-label={t("nav.menu")}
 						className="fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-hidden border-r border-line bg-paper p-0 text-ink backdrop:bg-black/40"
 						onClick={(event) => {
 							if (event.target === event.currentTarget) closeDrawer();
@@ -65,7 +67,7 @@ export default function BrowserFrame({
 						<button
 							type="button"
 							onClick={openDrawer}
-							aria-label="Open navigation"
+							aria-label={t("nav.openMenu")}
 							aria-haspopup="dialog"
 							aria-controls="backlog-navigation"
 							className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover hover:text-ink focus-ring"

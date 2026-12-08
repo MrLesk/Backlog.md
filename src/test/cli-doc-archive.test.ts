@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { $ } from "bun";
-import { AGENT_GUIDELINES } from "../guidelines/index.ts";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
@@ -177,7 +176,7 @@ describe("backlog doc archive", () => {
 
 		const archive = await backlog("doc", "archive", "1");
 		const view = await backlog("doc", "view", "1", "--plain");
-		const update = await backlog("doc", "update", "1", "--title", "Changed");
+		const update = await backlog("doc", "edit", "1", "--title", "Changed");
 
 		for (const refused of [archive, view, update]) {
 			expect(refused.exitCode).toBe(1);
@@ -206,7 +205,7 @@ describe("backlog doc archive", () => {
 		expect(doctor.exitCode).toBe(1);
 		expect(doctor.stdout).toContain(
 			[
-				"Duplicate document IDs (diagnostic only):",
+				"Duplicate document IDs:",
 				"  doc-1:",
 				`    - backlog/archive/docs/guides/${name}`,
 				`    - backlog/docs/guides/${name}`,
@@ -247,12 +246,12 @@ describe("backlog doc archive", () => {
 		expect(created.stdout).toContain("Created document doc-10\n");
 	});
 
-	it("keeps an archived document read-only for doc update", async () => {
+	it("keeps an archived document read-only for doc edit", async () => {
 		await createDocument("Read-only while archived", "guides");
 		expect((await backlog("doc", "archive", "1")).exitCode).toBe(0);
 		const before = await backlogSnapshot();
 
-		const update = await backlog("doc", "update", "doc-1", "--title", "Must not change", "--content", "New body");
+		const update = await backlog("doc", "edit", "doc-1", "--title", "Must not change", "--content", "New body");
 
 		expect(update.exitCode).toBe(1);
 		expect(update.stderr).toBe(`${READ_ONLY_MESSAGE("doc-1")}\n`);
@@ -336,7 +335,7 @@ describe("backlog doc archive", () => {
 		expect(activeView.stdout).not.toContain(ARCHIVED_LINE);
 		for (const args of [
 			["doc", "archive", "doc-1"],
-			["doc", "update", "1", "--content", "Changed"],
+			["doc", "edit", "1", "--content", "Changed"],
 		]) {
 			const refused = await backlog(...args);
 			expect(refused.exitCode).toBe(1);
@@ -421,10 +420,10 @@ describe("backlog doc archive", () => {
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("instructions", "task-execution")).stdout;
+		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, AGENT_GUIDELINES, cliInstructions]) {
+		for (const guide of [executionGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc archive doc-1");
 			// Where the file goes, what happens to the ID, and what an archived document still allows.
 			expect(guide).toContain("backlog/archive/docs/");

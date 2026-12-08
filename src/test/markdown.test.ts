@@ -161,7 +161,7 @@ created_date: 2025-06-08
 			expect(task.createdDate).toBe("2025-06-08");
 		});
 
-		it("should parse created_date in short format", () => {
+		it("leaves ambiguous two-digit year dates untouched instead of guessing a century", () => {
 			const content = `---
 id: task-6
 title: "Short"
@@ -170,7 +170,7 @@ created_date: 08-06-25
 
 			const task = parseTask(content);
 
-			expect(task.createdDate).toBe("2025-06-08");
+			expect(task.createdDate).toBe("08-06-25");
 		});
 
 		it("should preserve frontmatter when title contains dollar-sign digit sequences", () => {

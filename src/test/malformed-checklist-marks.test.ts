@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { AcceptanceCriteriaManager, DefinitionOfDoneManager } from "../markdown/structured-sections.ts";
-import { McpServer } from "../mcp/server.ts";
-import { TaskHandlers } from "../mcp/tools/tasks/handlers.ts";
 import { BrowserProject } from "../server/project.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
@@ -161,24 +159,6 @@ describe("malformed checklist edits preserve task bytes", () => {
 				),
 			).rejects.toThrow(`Invalid ${family.title} checkbox mark`);
 			await expectUnchanged(original);
-		});
-
-		it(`MCP ${family.family} indexed edits reject the same row`, async () => {
-			const original = taskMarkdown(checklist(family, mixedRows));
-			await Bun.write(taskPath, original);
-			const server = new McpServer(testDir, "Test instructions");
-			try {
-				const handlers = new TaskHandlers(server);
-				await expect(
-					handlers.editTask({
-						id: "TASK-1",
-						...(family.family === "AC" ? { acceptanceCriteriaCheck: [2] } : { definitionOfDoneCheck: [2] }),
-					}),
-				).rejects.toThrow(`Invalid ${family.title} checkbox mark`);
-				await expectUnchanged(original);
-			} finally {
-				await server.stop();
-			}
 		});
 	}
 

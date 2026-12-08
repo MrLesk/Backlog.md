@@ -3,8 +3,6 @@ import { lstat, mkdir, readdir, realpath, rename, rm, symlink } from "node:fs/pr
 import { dirname, join, relative } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeTestProject, isWindows, safeCleanup } from "./test-utils.ts";
 
@@ -33,29 +31,7 @@ const changeTaskWithCli: ChangeTask = async (change) => {
 	return { ok: result.exitCode === 0, error: result.stderr };
 };
 
-const changeTaskWithMcp: ChangeTask = async (change) => {
-	const server = new McpServer(TEST_DIR, "Test instructions");
-	try {
-		const config = await server.filesystem.loadConfig();
-		if (!config) throw new Error("Expected the project config");
-		await server.ensureConfigLoaded();
-		registerTaskTools(server, config);
-		const call =
-			change === "append-notes"
-				? { name: "task_edit", arguments: { id: "task-1", notesAppend: ["Edited through the link"] } }
-				: { name: `task_${change}`, arguments: { id: "task-1" } };
-		const result = await server.testInterface.callTool({ params: call });
-		const text = (result.content?.[0] as { text?: string } | undefined)?.text ?? "";
-		return { ok: result.isError !== true, error: result.isError ? text : "" };
-	} finally {
-		await server.stop().catch(() => {});
-	}
-};
-
-const INTERFACES = [
-	["the CLI", changeTaskWithCli],
-	["MCP", changeTaskWithMcp],
-] as const;
+const INTERFACES = [["the CLI", changeTaskWithCli]] as const;
 
 const git = async (...args: string[]) => (await $`git ${args}`.cwd(TEST_DIR).quiet().text()).trim();
 
@@ -272,7 +248,7 @@ describe.skipIf(isWindows())("auto-commit of record files reached through a symb
 		);
 
 		// The link itself does not change. The edit lands in the file it points to.
-		expect((await backlog("doc", "update", "doc-1", "--content", "Edited through the link")).exitCode).toBe(0);
+		expect((await backlog("doc", "edit", "doc-1", "--content", "Edited through the link")).exitCode).toBe(0);
 		expect(await lastCommit()).toEqual(["M\tnotes/doc.md"]);
 		expect(await git("status", "--porcelain")).toBe("");
 	});

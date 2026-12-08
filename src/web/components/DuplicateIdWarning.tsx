@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
+import { useI18n } from "../contexts/I18nContext";
 import { DuplicateIdRepairModal } from "./DuplicateIdRepairModal";
 
 interface DuplicateIdWarningProps {
@@ -8,6 +9,7 @@ interface DuplicateIdWarningProps {
 }
 
 export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps) {
+	const { t, tPlural } = useI18n();
 	const [dismissed, setDismissed] = useState(false);
 	const [isRepairOpen, setIsRepairOpen] = useState(false);
 
@@ -31,7 +33,11 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 							/>
 						</svg>
 						<p className="truncate text-sm">
-							<span className="font-semibold">Duplicate task IDs:</span> {plan.groups.length} {plan.groups.length === 1 ? "group" : "groups"} across {duplicateTaskCount} files. Some tasks may be hidden.
+							<span className="font-semibold">{t("duplicates.bannerHeading")}</span>{" "}
+							{tPlural(plan.groups.length, "duplicates.bannerSummaryOne", "duplicates.bannerSummaryOther", {
+								groups: plan.groups.length,
+								files: duplicateTaskCount,
+							})}
 						</p>
 					</div>
 					<div className="ml-auto flex shrink-0 items-center gap-2">
@@ -40,13 +46,13 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 							onClick={() => setIsRepairOpen(true)}
 							className="rounded-control bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink hover:opacity-90 focus-ring"
 						>
-							Review repair
+							{t("duplicates.reviewRepair")}
 						</button>
 						<button
 							type="button"
 							onClick={() => setDismissed(true)}
 							className="inline-flex h-8 w-8 items-center justify-center rounded-control text-you hover:bg-hover focus-ring"
-							aria-label="Dismiss duplicate task ID warning"
+							aria-label={t("duplicates.dismissWarning")}
 						>
 							<span aria-hidden="true" className="text-xl leading-none">×</span>
 						</button>

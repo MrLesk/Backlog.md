@@ -7,6 +7,7 @@ import type { Task } from "../types/index.ts";
 import TaskColumn from "../web/components/TaskColumn.tsx";
 import type { ReorderTaskPayload } from "../web/lib/api.ts";
 import { createUnfilteredNesting } from "../web/lib/task-nesting.ts";
+import { setNativeInputValue } from "./react-dom-input.ts";
 
 const createTask = (overrides: Partial<Task>): Task => ({
 	id: "TASK-1",
@@ -32,7 +33,13 @@ const setupDom = () => {
 const renderTaskColumn = (
 	tasks: Task[],
 	onTaskReorder: (payload: ReorderTaskPayload) => void,
-	options: { title?: string; onCleanup?: () => void; priorityOrder?: string[] } = {},
+	options: {
+		title?: string;
+		onCleanup?: () => void;
+		priorityOrder?: string[];
+		targetMilestone?: string | null;
+		onQuickCreateTask?: (status: string, title: string, targetMilestone?: string | null) => Promise<void>;
+	} = {},
 ): HTMLElement => {
 	setupDom();
 	const container = document.getElementById("root");
@@ -51,6 +58,8 @@ const renderTaskColumn = (
 					onTaskReorder={onTaskReorder}
 					onCleanup={options.onCleanup}
 					priorityOrder={options.priorityOrder}
+					targetMilestone={options.targetMilestone}
+					onQuickCreateTask={options.onQuickCreateTask}
 				/>
 			</MemoryRouter>,
 		);
@@ -242,5 +251,64 @@ describe("TaskColumn cleanup affordance", () => {
 
 		await clickElement(cleanupButton as Element);
 		expect(cleanupCalls).toBe(1);
+	});
+});
+
+describe("TaskColumn due-date sorting and inline quick-add", () => {
+	it("sorts earliest due date first and places tasks without due dates last", async () => {
+		const payloads: ReorderTaskPayload[] = [];
+		const container = renderTaskColumn(
+			[
+				createTask({ id: "TASK-3", title: "No due date" }),
+				createTask({ id: "TASK-2", title: "Later due", dueDate: "2026-09-15" }),
+				createTask({ id: "TASK-1", title: "Earlier due", dueDate: "2026-08-01" }),
+			],
+			(payload) => payloads.push(payload),
+		);
+
+		await openActionsMenu(container);
+		await clickElement(findMenuButton(container, "Sort by Due Date"));
+
+		expect(payloads).toEqual([
+			{
+				taskId: "TASK-1",
+				targetStatus: "To Do",
+				orderedTaskIds: ["TASK-1", "TASK-2", "TASK-3"],
+			},
+		]);
+	});
+
+	it("creates a task directly in the column on Enter and dismisses on Escape", async () => {
+		const created: Array<{ status: string; title: string; targetMilestone?: string | null }> = [];
+		const container = renderTaskColumn([], () => {}, {
+			title: "In Progress",
+			targetMilestone: "m-1",
+			onQuickCreateTask: async (status, title, targetMilestone) => {
+				created.push({ status, title, targetMilestone });
+			},
+		});
+		(globalThis as { HTMLElement?: typeof window.HTMLElement }).HTMLElement = window.HTMLElement;
+		(globalThis as { HTMLTextAreaElement?: typeof window.HTMLTextAreaElement }).HTMLTextAreaElement =
+			window.HTMLTextAreaElement;
+
+		await clickElement(findMenuButton(container, "Add task"));
+		const textarea = container.querySelector("textarea[aria-label='Add task to In Progress']") as HTMLTextAreaElement;
+		expect(textarea).toBeTruthy();
+
+		await act(async () => {
+			setNativeInputValue(textarea, "Ship inline card composer");
+		});
+		await act(async () => {
+			textarea.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+
+		expect(created).toEqual([{ status: "In Progress", title: "Ship inline card composer", targetMilestone: "m-1" }]);
+
+		await act(async () => {
+			textarea.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			await Promise.resolve();
+		});
+		expect(container.querySelector("textarea")).toBeNull();
 	});
 });

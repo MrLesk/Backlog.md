@@ -1,5 +1,6 @@
 import { type DragEvent, type ReactNode, useState } from "react";
 import { isReadOnlyTask, type Task } from "../../types";
+import { useI18n } from "../contexts/I18nContext";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import PriorityBars from "./PriorityBars";
@@ -35,6 +36,7 @@ const COLUMNS = "grid-cols-[14px_auto_14px_minmax(0,1fr)]";
  * one line and cuts a long title with an ellipsis; a narrower list wraps the title.
  */
 export default function MilestoneTaskRow({ task, statuses, priorities, idWidth, drag }: MilestoneTaskRowProps) {
+	const { t } = useI18n();
 	const openTask = useOpenTask();
 	const [isDragging, setIsDragging] = useState(false);
 	// A task from another branch, or an archived one, cannot change here, so its row does not drag, as the Board card of
@@ -61,7 +63,7 @@ export default function MilestoneTaskRow({ task, statuses, priorities, idWidth, 
 				task={task}
 				draggable={false}
 				title={task.title}
-				aria-label={taskLinkLabel(task)}
+				aria-label={taskLinkLabel(task, t)}
 				className={TASK_ROW_TITLE_LINK}
 			>
 				{task.title}

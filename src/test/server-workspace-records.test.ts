@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import { openWorkspaceRecords } from "../core/workspace-records.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
 let root: string;
+let workspaceDir: string;
 let file: string;
 let origin: string;
 let server: BacklogServer;
@@ -19,16 +21,17 @@ let project: Core;
 beforeEach(async () => {
 	root = await createTestDirOutsideRepository("workspace-record-web");
 	const checkout = join(root, "api");
-	const workspace = join(root, "team");
-	file = join(workspace, "workspace.yml");
-	await Promise.all([mkdir(workspace), mkdir(checkout)]);
-	await writeFile(file, "backlog_directory: records\nprojects:\n  api: {path: ../api}\n");
+	workspaceDir = join(root, "team");
+	file = join(workspaceDir, "backlog.config.yml");
+	await Promise.all([mkdir(workspaceDir), mkdir(checkout)]);
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../api\n");
 	project = new Core(checkout);
 	await initializeFilesystemTestProject(project, "API");
-	server = new BacklogServer({ file, projects: await readWorkspaceProjects(file) });
+	server = new BacklogServer({ root: workspaceDir, file, projects: await readWorkspaceProjects(workspaceDir) });
 	await server.start(0, false);
 	origin = `http://127.0.0.1:${server.getPort()}`;
 });
+
 afterEach(async () => {
 	await Promise.all([server?.stop(), standalone?.stop()]);
 	standalone = undefined;
@@ -36,6 +39,7 @@ afterEach(async () => {
 	project?.disposeContentStore();
 	await safeCleanup(root);
 });
+
 function post(path: string, value?: unknown) {
 	return fetch(origin + path, {
 		method: "POST",
@@ -43,7 +47,8 @@ function post(path: string, value?: unknown) {
 		body: JSON.stringify(value),
 	});
 }
-it("reads and edits workspace records separately and moves only the selected project's decision", async () => {
+
+it("reads and edits superproject records separately and moves only the selected project's decision", async () => {
 	const source = await project.createDecisionFromInput({
 		title: "API convention",
 		decision: "Keep the original outcome",
@@ -101,8 +106,7 @@ it("validates a moved decision's question in its original project and original d
 	await mkdir(peerPath);
 	const peer = new Core(peerPath);
 	await initializeFilesystemTestProject(peer, "Peer");
-	const peerEntry = "  peer: {path: ../peer}\n";
-	await writeFile(file, `backlog_directory: records\nprojects:\n  api: {path: ../api}\n${peerEntry}`);
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../api\n  - ../peer\n");
 
 	const source = await promoteAnswer(project);
 	const decoy = await promoteAnswer(peer);
@@ -123,7 +127,7 @@ it("validates a moved decision's question in its original project and original d
 		sourceDecisionId: source.id,
 	});
 	if (!source.sourceQuestion) throw new Error("Missing promoted question.");
-	const plain = await $`bun ${getTestCliPath()} workspace decision view ${moved.id} --file ${file} --plain`.text();
+	const plain = await $`bun ${getTestCliPath()} decision view ${moved.id} --plain`.cwd(workspaceDir).text();
 	expect(plain).toContain(`Source question: api/${source.sourceQuestion.taskId}#q1`);
 
 	const task = await project.filesystem.loadTask(source.sourceQuestion.taskId);
@@ -137,57 +141,34 @@ it("validates a moved decision's question in its original project and original d
 
 	await project.filesystem.saveTask(task);
 	expect((await read()).sourceQuestion).toEqual(source.sourceQuestion);
-	await writeFile(file, `backlog_directory: records\nprojects:\n${peerEntry}`);
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../peer\n");
 	expect((await read()).sourceQuestion).toBeUndefined();
-	const stored = await (await openWorkspaceRecords(file)).getDecision(moved.id);
+	const stored = await (await openWorkspaceRecords(workspaceDir)).getDecision(moved.id);
 	expect(stored?.sourceQuestion).toEqual(source.sourceQuestion);
 });
 
-it("never opens a replacement question even after both project IDs were reused and moved again", async () => {
-	const first = await promoteAnswer(project);
-	const moved = await promoteWorkspaceDecision(file, "api", first.id);
-	if (!first.sourceQuestion) throw new Error("Missing promoted question.");
-	const originalTaskId = first.sourceQuestion.taskId;
-	const cli = getTestCliPath();
-	const sourceShown = async (manifest: string, id: string) => {
-		const view = await $`bun ${cli} workspace decision view ${id} --file ${manifest} --json`.json();
-		return view.decision.sourceQuestion;
-	};
-	const owner = await openWorkspaceRecords(file);
-	await owner.updateDecisionFromInput(moved.id, { title: "Revised workspace title" });
-	await project.updateTaskFromInput(originalTaskId, { title: "New task title" }, false, { includeCrossBranch: false });
-	expect(await sourceShown(file, moved.id)).toEqual(first.sourceQuestion);
+it("serves shared docs and decisions for an intermediate superproject without creating task folders", async () => {
+	await server.stop();
+	const domainDir = join(root, "domain");
+	await mkdir(join(domainDir, "backlog"), { recursive: true });
+	await writeFile(
+		join(domainDir, "backlog", "config.yml"),
+		"project_name: Domain\nfilesystem_only: true\nprojects:\n  - ../api\n",
+	);
+	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../domain\n");
+	server = new BacklogServer({ root: workspaceDir, file, projects: await readWorkspaceProjects(workspaceDir) });
+	await server.start(0, false);
+	origin = `http://127.0.0.1:${server.getPort()}`;
 
-	await project.archiveTask(originalTaskId, false, { includeCrossBranch: false });
-	await project.deleteTask(originalTaskId, false, { includeCrossBranch: false });
-	const replacement = await promoteAnswer(project);
-	expect(replacement.id).toBe(first.id);
-	expect(replacement.sourceQuestion).toEqual(first.sourceQuestion);
-	expect(await sourceShown(file, moved.id)).toBeUndefined();
-
-	const other = join(root, "other.yml");
-	await writeFile(other, "backlog_directory: shared-records\nprojects:\n  api: {path: api}\n");
-	const second = await promoteWorkspaceDecision(other, "api", replacement.id);
-	expect(await sourceShown(other, second.id)).toEqual(replacement.sourceQuestion);
-	expect(await sourceShown(file, moved.id)).toBeUndefined();
-});
-
-it("keeps an untagged project question readable and its unverified origin in the moved file", async () => {
-	const decision = await promoteAnswer(project);
-	const source = decision.sourceQuestion;
-	if (!source) throw new Error("Missing promoted question.");
-	const task = await project.filesystem.loadTask(source.taskId);
-	if (!task?.questions?.[0]) throw new Error("Missing task question.");
-	// Simulate the documented two-way link in files which predate promotion IDs.
-	await project.filesystem.saveTask({ ...task, questions: [{ ...task.questions[0], promotionId: undefined }] });
-	const path = project.filesystem.contentRecordFilePath("decision", decision);
-	const original = await Bun.file(path).text();
-	await writeFile(path, original.replace(/^answer_promotion: .+\r?\n/m, ""));
-
-	expect((await project.getDecisionForView(decision.id))?.sourceQuestion).toEqual(source);
-	expect((await project.promoteTaskAnswer(task.id, 1)).id).toBe(decision.id);
-	const moved = await promoteWorkspaceDecision(file, "api", decision.id);
-	const workspace = await openWorkspaceRecords(file);
-	expect((await workspace.getDecision(moved.id))?.sourceQuestion).toEqual(source);
-	expect((await workspace.getDecisionForView(moved.id))?.sourceQuestion).toBeUndefined();
+	const createdDoc = await post("/projects/domain/api/docs", {
+		title: "Domain Charter",
+		content: "Scoped to domain.",
+	});
+	expect(createdDoc.status).toBe(201);
+	const indexResponse = await fetch(`${origin}/projects/domain/api/record-index`);
+	expect(indexResponse.status).toBe(200);
+	const index = await indexResponse.json();
+	expect(index.docs.map((doc: { title: string }) => doc.title)).toEqual(["Domain Charter"]);
+	expect(existsSync(join(domainDir, "backlog", "tasks"))).toBe(false);
+	expect(existsSync(join(domainDir, "backlog", "drafts"))).toBe(false);
 });

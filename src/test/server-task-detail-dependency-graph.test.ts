@@ -30,7 +30,6 @@ describe("BacklogServer task detail dependency graph", () => {
 			projectName: "Task detail graph",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			checkActiveBranches: false,

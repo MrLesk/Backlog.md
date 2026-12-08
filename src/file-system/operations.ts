@@ -3,16 +3,10 @@ import type { Dirent } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
-import { isMap, parseDocument as parseYamlDocument } from "yaml";
-import {
-	ARCHIVED_TASK_DIRECTORIES,
-	DEFAULT_DIRECTORIES,
-	DEFAULT_FILES,
-	DEFAULT_STATUSES,
-	FALLBACK_STATUS,
-} from "../constants/index.ts";
+import { isMap, isScalar, parseDocument as parseYamlDocument } from "yaml";
+import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
 import { markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
-import { parseFrontmatter, updateDecisionFrontmatter } from "../markdown/frontmatter.ts";
+import { updateDecisionFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
 	parseDocument,
@@ -27,10 +21,10 @@ import type {
 	ContentRecordKind,
 	Decision,
 	Document,
+	ManagedDocument,
 	MarkdownDocumentFile,
 	Milestone,
 	Task,
-	TaskListFilter,
 } from "../types/index.ts";
 import type { BacklogConfigSource } from "../utils/backlog-directory.ts";
 import {
@@ -62,8 +56,6 @@ import {
 	idForFilename,
 	normalizeId,
 } from "../utils/prefix-config.ts";
-import { matchesProjectFilter } from "../utils/project-config.ts";
-import { normalizeStatusSet, statusMatchesSet } from "../utils/status-filter.ts";
 import { withoutVacatedTaskLinks } from "../utils/task-links.ts";
 import {
 	AmbiguousTaskIdError,
@@ -78,9 +70,8 @@ import {
 } from "../utils/task-path.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
-import { matchesTaskTypeFilter } from "../utils/task-type-config.ts";
 import { normalizeStoredTimestamp } from "../utils/utc-timestamp.ts";
-import { normalizeLegacyEditorConfig, serializeConfig } from "./config-serialization.ts";
+import { serializeConfig } from "./config-serialization.ts";
 
 export interface WorkingCopyTaskLists {
 	activeTasks: Task[];
@@ -120,55 +111,8 @@ type ConfigListKey =
 	| "types"
 	| "priorities"
 	| "projects"
-	| "default_assignee";
-
-/**
- * A mapping key line, whatever characters the name uses. Keys Backlog does not read still end the
- * previous key's block, so an unrelated `custom-setting:` cannot fold its value into the block being
- * extracted. A sequence item is not a key even when its text contains a colon.
- */
-const CONFIG_KEY_LINE_PATTERN = /^\s*(?!-\s)[^\s#][^:]*:/;
-
-/**
- * Extract the YAML block that carries one config key's value: its `key:` line plus the lines that
- * continue it, stopping at the next key written at the same or lower indentation. Returns nothing
- * when the key is absent. The last occurrence wins, which is what YAML does with a repeated key.
- *
- * Use the root mapping's indentation when known, excluding nested mappings and block scalars.
- * For malformed legacy YAML, prefer column 0 and fall back to an indented key when absent there.
- */
-function extractConfigKeyYaml(content: string, key: string, rootIndent?: number): string | undefined {
-	const lines = content.split(/\r?\n/);
-	const keyPattern = new RegExp(`^(\\s*)${key}\\s*:`);
-	const keyIndent = (line: string) => line.match(keyPattern)?.[1]?.length;
-	const indent = rootIndent ?? (lines.some((line) => keyIndent(line) === 0) ? 0 : undefined);
-	const startIndex = lines.findLastIndex((line) =>
-		indent === undefined ? keyIndent(line) !== undefined : keyIndent(line) === indent,
-	);
-	if (startIndex === -1) {
-		return undefined;
-	}
-
-	const startIndent = keyIndent(lines[startIndex] ?? "") ?? 0;
-	const collected: string[] = [];
-
-	for (let index = startIndex; index < lines.length; index++) {
-		const line = lines[index] ?? "";
-		const trimmed = line.trim();
-		const indent = line.length - line.trimStart().length;
-		const isNextKey =
-			index > startIndex && trimmed.length > 0 && indent <= startIndent && CONFIG_KEY_LINE_PATTERN.test(line);
-
-		if (isNextKey) {
-			break;
-		}
-
-		// Keep legacy indented keys readable with Bun's stricter YAML parser.
-		collected.push(line.slice(Math.min(startIndent, indent)));
-	}
-
-	return collected.join("\n");
-}
+	| "default_assignee"
+	| "definition_of_done";
 
 const CONFIG_VALUE_ERROR_NAME = "ConfigValueError";
 
@@ -176,6 +120,16 @@ const CONFIG_VALUE_ERROR_NAME = "ConfigValueError";
 function configValueError(configPath: string, key: string, problem: string, remedy: string): Error {
 	const error = new Error(
 		`Backlog could not start because ${configPath} has an invalid value for "${key}"${problem ? `: ${problem}` : ""}. ${remedy}`,
+	);
+	error.name = CONFIG_VALUE_ERROR_NAME;
+	return error;
+}
+
+/** Reports a config file that YAML could not parse as a mapping document. */
+function configDocumentSyntaxError(configPath: string, reason: unknown): Error {
+	const detail = (reason instanceof Error ? reason.message : String(reason)).split("\n")[0]?.trim();
+	const error = new Error(
+		`Backlog could not start because ${configPath} is not valid YAML${detail ? `: ${detail}` : ""}. Edit the file so it is valid YAML, then run the command again.`,
 	);
 	error.name = CONFIG_VALUE_ERROR_NAME;
 	return error;
@@ -223,58 +177,44 @@ export function isConfigValueError(error: unknown): error is Error {
 	return error instanceof Error && error.name === CONFIG_VALUE_ERROR_NAME;
 }
 
-/** Read one key from a YAML document, reporting the parse error instead of a value when invalid. */
-function readYamlKey(document: string, key: string): { value: unknown } | { error: unknown } {
-	try {
-		return { value: (Bun.YAML.parse(document) as Record<string, unknown> | null)?.[key] };
-	} catch (error) {
-		return { error };
-	}
-}
-
-/**
- * Parse one list-valued config key as YAML, so quoting, escapes, block sequences, and trailing
- * comments are handled by the parser instead of by hand. The key's own block is what gets parsed, so a
- * malformed value for one key cannot change how another key reads; only a block YAML rejects outright
- * is reread in document context, where aliases resolve. Throws when neither read succeeds, and when the
- * value YAML read is not a shape the key can hold, so callers fail fast rather than proceed with a
- * guessed value. Returns nothing when the key is absent or carries no value; `default_assignee` also
- * accepts a single scalar name.
- */
-function parseConfigListValue(
-	content: string,
-	key: ConfigListKey,
-	configPath: string,
-	rootIndent?: number,
-): string[] | undefined {
-	const block = extractConfigKeyYaml(content, key, rootIndent);
-	if (block === undefined) {
+function findOffendingYamlKey(
+	document: ReturnType<typeof parseYamlDocument>,
+	error: { code?: string; pos?: [number, number] },
+): string | undefined {
+	if (error.code === "TAB_AS_INDENT" || !error.pos || !isMap(document.contents)) {
 		return undefined;
 	}
-
-	const fromBlock = readYamlKey(block, key);
-	let parsed: unknown;
-	if ("value" in fromBlock) {
-		parsed = fromBlock.value;
-	} else {
-		// An alias resolves only against the anchors defined elsewhere in the file, so a block YAML
-		// rejects on its own gets one more read in document context before it counts as broken. The
-		// document is never read first: doing that is what let one broken key change how another reads.
-		const fromDocument = readYamlKey(content, key);
-		if (!("value" in fromDocument)) {
-			throw configSyntaxError(configPath, key, fromBlock.error);
+	const errorPos = error.pos[0];
+	let offendingKey: string | undefined;
+	for (const pair of document.contents.items) {
+		if (isScalar(pair.key) && typeof pair.key.value === "string" && pair.key.range && pair.key.range[0] <= errorPos) {
+			offendingKey = pair.key.value;
 		}
-		parsed = fromDocument.value;
 	}
+	return offendingKey;
+}
 
-	// `key:` with no value, including the first line of a block sequence.
+function readConfigListValue(
+	parsedMap: Map<unknown, unknown>,
+	key: ConfigListKey,
+	configPath: string,
+): string[] | undefined {
+	if (!parsedMap.has(key)) {
+		return undefined;
+	}
+	const parsed = parsedMap.get(key);
 	if (parsed === null) {
-		return key === "default_assignee" ? [] : undefined;
+		return key === "default_assignee" || key === "definition_of_done" ? [] : undefined;
 	}
 	if (Array.isArray(parsed)) {
+		if (key === "definition_of_done") {
+			return parsed
+				.filter((item): item is string => typeof item === "string")
+				.map((item) => item.trim())
+				.filter((item) => item.length > 0);
+		}
 		return parsed.map((item) => String(item).trim()).filter((item) => item.length > 0);
 	}
-	// A single name is the legacy spelling of a one-entry default_assignee.
 	if (typeof parsed === "string" && key === "default_assignee") {
 		const assignee = parsed.trim();
 		return assignee ? [assignee] : [];
@@ -695,31 +635,12 @@ export class FileSystem {
 		return join(backlogDir, DEFAULT_DIRECTORIES.MILESTONES);
 	}
 
-	/**
-	 * The directories archived tasks are read from, each real directory once, together with the
-	 * real directory each one resolves to.
-	 *
-	 * A directory that does not exist has nothing to read. Two entries that resolve to the same
-	 * real directory (one linked to the other) are read once, so a link between them can neither
-	 * report every archived task as a duplicate nor send a reader around a symlink cycle.
-	 */
-	async getArchivedTaskLocations(): Promise<Array<{ directory: string; realDirectory: string }>> {
-		const backlogDir = await this.getBacklogDir();
-		const locations: Array<{ directory: string; realDirectory: string }> = [];
-		const realDirectories = new Set<string>();
-		for (const relativeDirectory of ARCHIVED_TASK_DIRECTORIES) {
-			const directory = join(backlogDir, relativeDirectory);
-			const realDirectory = await realpath(directory).catch(() => null);
-			if (realDirectory === null || realDirectories.has(realDirectory)) continue;
-			realDirectories.add(realDirectory);
-			locations.push({ directory, realDirectory });
-		}
-		return locations;
-	}
-
-	/** The directories of {@link getArchivedTaskLocations}, for readers that only need the paths. */
+	/** Returns the project's `archive/tasks` directory when it exists on disk. */
 	async getArchivedTaskDirs(): Promise<string[]> {
-		return (await this.getArchivedTaskLocations()).map((location) => location.directory);
+		const backlogDir = await this.getBacklogDir();
+		const directory = join(backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS);
+		const realDirectory = await realpath(directory).catch(() => null);
+		return realDirectory === null ? [] : [directory];
 	}
 
 	async ensureBacklogStructure(): Promise<void> {
@@ -824,12 +745,8 @@ export class FileSystem {
 		};
 	}
 
-	// Uses a maintained lockfile with stale-lock recovery; USE_GLOBAL_TASK_ID_LOCK=false restores legacy behavior.
+	// Uses a maintained lockfile with stale-lock recovery.
 	async withCreateLock<T>(fn: () => Promise<T>, options: CreateLockOptions = {}): Promise<T> {
-		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") {
-			return await fn();
-		}
-
 		const backlogDir = await this.getBacklogDir();
 		const lockTarget = await this.getCreateLockTarget(backlogDir);
 		const timeoutMs = options.timeoutMs ?? DEFAULT_CREATE_LOCK_TIMEOUT_MS;
@@ -857,13 +774,9 @@ export class FileSystem {
 	 * clobber concurrent locks held by one process. Unlike the create lock, the lockfile
 	 * lives under this project's backlog directory rather than the shared git common dir:
 	 * an edit protects one file, so sibling worktrees editing their own copy of a task must
-	 * not fail each other. USE_GLOBAL_TASK_ID_LOCK=false bypasses it like the create lock.
+	 * not fail each other.
 	 */
 	async withTaskLock<T>(task: Pick<Task, "id" | "filePath">, fn: () => Promise<T>): Promise<T> {
-		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") {
-			return await fn();
-		}
-
 		const filePath = task.filePath?.trim();
 		if (!filePath) {
 			throw new Error(`Cannot lock task ${task.id} for editing without its file path.`);
@@ -877,9 +790,6 @@ export class FileSystem {
 	 * while two editors of the same draft file still fail fast against each other.
 	 */
 	async withDraftLock<T>(reference: DraftFileReference, fn: () => Promise<T>): Promise<T> {
-		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") {
-			return await fn();
-		}
 		return await this.withEntityLock("draft", reference.canonicalId, fn, reference.filePath);
 	}
 
@@ -890,7 +800,6 @@ export class FileSystem {
 		fn: () => Promise<T>,
 		documentFilePath?: string,
 	): Promise<T> {
-		if (process.env.USE_GLOBAL_TASK_ID_LOCK?.toLowerCase() === "false") return await fn();
 		const key = documentFilePath
 			? `file:${documentFilePath}`
 			: kind === "document"
@@ -1258,7 +1167,7 @@ export class FileSystem {
 		return tasks.filter((task): task is Task => task !== undefined);
 	}
 
-	async listTasks(filter?: TaskListFilter): Promise<Task[]> {
+	async listTasks(): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let tasksDir: string;
 		try {
@@ -1279,7 +1188,7 @@ export class FileSystem {
 			return [];
 		}
 
-		let tasks = await this.readTaskFiles(
+		const tasks = await this.readTaskFiles(
 			tasksDir,
 			taskFiles,
 			{
@@ -1288,31 +1197,6 @@ export class FileSystem {
 			},
 			cacheEpoch,
 		);
-
-		if (filter?.status) {
-			// Any of the given statuses, matching the content store.
-			const wanted = normalizeStatusSet(filter.status);
-			if (wanted.size > 0) {
-				tasks = tasks.filter((t) => statusMatchesSet(wanted, t.status));
-			}
-		}
-		if (filter?.excludeStatus) {
-			const excluded = normalizeStatusSet(filter.excludeStatus);
-			if (excluded.size > 0) {
-				tasks = tasks.filter((t) => !statusMatchesSet(excluded, t.status));
-			}
-		}
-		if (filter?.type) {
-			tasks = tasks.filter((task) => matchesTaskTypeFilter(task.type, filter.type));
-		}
-		if (filter?.project) {
-			tasks = tasks.filter((task) => matchesProjectFilter(task.project, filter.project));
-		}
-
-		if (filter?.assignee) {
-			const assignee = filter.assignee;
-			tasks = tasks.filter((t) => t.assignee.includes(assignee));
-		}
 
 		return sortByTaskId(tasks);
 	}
@@ -1778,6 +1662,32 @@ export class FileSystem {
 		return { relativePath, movedFrom };
 	}
 
+	async adoptDocumentFile(
+		sourceFile: MarkdownDocumentFile,
+		adopted: ManagedDocument,
+		subPath = "",
+	): Promise<{ relativePath: string; movedFrom: string | undefined; absolutePath: string }> {
+		const docsDir = await this.getDocsDir();
+		const canonicalId = normalizeDocumentId(adopted.id);
+		const filename = requireRecordFilename(`${canonicalId} - ${this.sanitizeFilename(adopted.title)}.md`, "Document");
+		adopted.id = canonicalId;
+		const normalizedSubPath = normalizeDocumentSubPath(subPath);
+		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
+		const filepath = join(docsDir, ...relativePath.split("/"));
+		const loadedFromPath = this.contentRecordFilePath("document", sourceFile);
+		const rawOriginal = await this.readDocumentSource(sourceFile);
+		const originalWithHeader = markdownHeader(rawOriginal) ? rawOriginal : undefined;
+
+		normalizeRecordTimestamps(adopted);
+		const movedFrom = await this.writeRecordFile(
+			filepath,
+			serializeDocument(adopted, originalWithHeader),
+			loadedFromPath,
+		);
+		adopted.path = relativePath;
+		return { relativePath, movedFrom, absolutePath: filepath };
+	}
+
 	/** Publish at the destination before consuming the exact source. The temporary receipt makes an interrupted move retryable across volumes. */
 	async moveDecisionToWorkspace(
 		record: Decision | null,
@@ -1838,6 +1748,186 @@ export class FileSystem {
 		const final = updateDecisionFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
 		await this.writeRecordFile(target, final, target);
 		return { ...parseDecision(final), path: decision.path };
+	}
+
+	/** Move a workspace decision down into a mounted project's decisions store and remove the workspace copy atomically. */
+	async moveDecisionFromWorkspace(
+		record: Decision,
+		destination: FileSystem,
+		projectDecisionId: string,
+		targetProjectId: string,
+	): Promise<Decision> {
+		const from = this.contentRecordFilePath("decision", record);
+		const bytes = await readFile(from);
+		const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+		const header = markdownHeader(original);
+		if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
+		const keepQuestionLink = !record.sourceProject || record.sourceProject === targetProjectId;
+		const published =
+			updateDecisionFrontmatter(header, {
+				id: projectDecisionId,
+				source_project: undefined,
+				source_decision: undefined,
+				promotion_pending: undefined,
+				...(!keepQuestionLink ? { source_question: undefined, answer_promotion: undefined } : {}),
+			}) + original.slice(header.length);
+		const name = requireRecordFilename(
+			`${projectDecisionId} - ${destination.sanitizeFilename(record.title)}.md`,
+			"Decision",
+		);
+		const target = join(destination.decisionsDir, name);
+		await destination.writeRecordFile(target, published, undefined);
+		try {
+			if (!(await readFile(from)).equals(bytes)) {
+				throw new Error("The workspace decision changed during demotion. Try again.");
+			}
+			await unlink(from);
+		} catch (error) {
+			await unlink(target).catch(() => {});
+			throw error;
+		}
+		return { ...parseDecision(published), path: basename(target) };
+	}
+
+	/** Publish a managed document at the workspace destination before consuming the project source. */
+	async moveDocumentToWorkspace(
+		record: ManagedDocument | null,
+		destination: FileSystem,
+		workspaceId: string,
+		projectId: string,
+		pending?: ManagedDocument,
+		rewriteBody?: (body: string) => string,
+	): Promise<ManagedDocument> {
+		let target: string;
+		let targetRelativePath: string;
+		let published: string;
+		const from = record ? this.contentRecordFilePath("document", record) : undefined;
+		const bytes = from ? await readFile(from) : undefined;
+		const sourceHash = bytes && createHash("sha256").update(bytes).digest("hex");
+		if (pending) {
+			if (sourceHash && pending.pendingPromotion?.sourceHash !== sourceHash) {
+				throw new Error(
+					`The project document changed after promotion began. Compare it with workspace ${workspaceId} before finishing the move.`,
+				);
+			}
+			target = destination.contentRecordFilePath("document", pending);
+			targetRelativePath = normalizeDocumentRelativePath(pending.path ?? basename(target));
+			published = await readFile(target, "utf8");
+		} else {
+			if (!record || !bytes || !from) throw new Error("A new promotion needs a project document.");
+			const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+			const header = markdownHeader(original);
+			const sourceRelative = normalizeDocumentRelativePath(record.path ?? basename(from));
+			const slashIndex = sourceRelative.lastIndexOf("/");
+			const subPath = slashIndex > 0 ? normalizeDocumentSubPath(sourceRelative.slice(0, slashIndex)) : "";
+			if (header) {
+				const rawSuffix = original.slice(header.length);
+				published =
+					updateDecisionFrontmatter(header, {
+						id: workspaceId,
+						source_project: projectId,
+						source_document: record.id,
+						promotion_pending: { sourceHash, sourceFile: sourceRelative },
+					}) + (rewriteBody ? rewriteBody(rawSuffix) : rawSuffix);
+			} else {
+				published = serializeDocument({
+					...record,
+					id: workspaceId,
+					rawContent: rewriteBody ? rewriteBody(record.rawContent) : record.rawContent,
+					sourceProject: projectId,
+					sourceDocumentId: record.id,
+					pendingPromotion: { sourceHash: sourceHash ?? "", sourceFile: sourceRelative },
+				});
+			}
+			const name = requireRecordFilename(
+				`${workspaceId} - ${destination.sanitizeFilename(record.title)}.md`,
+				"Document",
+			);
+			targetRelativePath = subPath ? `${subPath}/${name}` : name;
+			target = join(destination.docsDir, ...targetRelativePath.split("/"));
+			await destination.writeRecordFile(target, published, undefined);
+		}
+		if (from && bytes) {
+			try {
+				if (!(await readFile(from)).equals(bytes)) {
+					throw new Error("The project document changed during promotion. Try again.");
+				}
+				await unlink(from);
+			} catch (error) {
+				if (!pending) await unlink(target).catch(() => {});
+				throw error;
+			}
+		}
+		const parsed = parseDocument(published, targetRelativePath);
+		if (parsed.kind === "file") throw new Error(`Moved document ${workspaceId} lost its managed identity.`);
+		return { ...parsed, path: targetRelativePath };
+	}
+
+	/** Clear promotion_pending once source removal (and any configured Git commit) has succeeded. */
+	async finishDocumentPromotion(document: ManagedDocument): Promise<ManagedDocument> {
+		const target = this.contentRecordFilePath("document", document);
+		const published = await readFile(target, "utf8");
+		const header = markdownHeader(published);
+		const final = updateDecisionFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
+		await this.writeRecordFile(target, final, target);
+		const parsed = parseDocument(final, document.path);
+		if (parsed.kind === "file") throw new Error(`Document ${document.id} lost its managed identity.`);
+		return { ...parsed, path: document.path };
+	}
+
+	/** Move a workspace managed document down into a mounted project's docs store atomically. */
+	async moveDocumentFromWorkspace(
+		record: ManagedDocument,
+		destination: FileSystem,
+		projectDocId: string,
+		rewriteBody?: (body: string) => string,
+	): Promise<ManagedDocument> {
+		const from = this.contentRecordFilePath("document", record);
+		const bytes = await readFile(from);
+		const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+		const header = markdownHeader(original);
+		const sourceRelative = normalizeDocumentRelativePath(record.path ?? basename(from));
+		const slashIndex = sourceRelative.lastIndexOf("/");
+		const subPath = slashIndex > 0 ? normalizeDocumentSubPath(sourceRelative.slice(0, slashIndex)) : "";
+		let published: string;
+		if (header) {
+			const rawSuffix = original.slice(header.length);
+			published =
+				updateDecisionFrontmatter(header, {
+					id: projectDocId,
+					source_project: undefined,
+					source_document: undefined,
+					promotion_pending: undefined,
+				}) + (rewriteBody ? rewriteBody(rawSuffix) : rawSuffix);
+		} else {
+			published = serializeDocument({
+				...record,
+				id: projectDocId,
+				rawContent: rewriteBody ? rewriteBody(record.rawContent) : record.rawContent,
+				sourceProject: undefined,
+				sourceDocumentId: undefined,
+				pendingPromotion: undefined,
+			});
+		}
+		const name = requireRecordFilename(
+			`${projectDocId} - ${destination.sanitizeFilename(record.title)}.md`,
+			"Document",
+		);
+		const targetRelativePath = subPath ? `${subPath}/${name}` : name;
+		const target = join(destination.docsDir, ...targetRelativePath.split("/"));
+		await destination.writeRecordFile(target, published, undefined);
+		try {
+			if (!(await readFile(from)).equals(bytes)) {
+				throw new Error("The workspace document changed during demotion. Try again.");
+			}
+			await unlink(from);
+		} catch (error) {
+			await unlink(target).catch(() => {});
+			throw error;
+		}
+		const parsed = parseDocument(published, targetRelativePath);
+		if (parsed.kind === "file") throw new Error(`Document ${projectDocId} lost its managed identity.`);
+		return { ...parsed, path: targetRelativePath };
 	}
 
 	async readDocumentSource(document: Document): Promise<string> {
@@ -2567,7 +2657,7 @@ ${description || `Milestone: ${title}`}`,
 	}
 
 	// Utility methods
-	private sanitizeFilename(filename: string): string {
+	sanitizeFilename(filename: string): string {
 		// Remove path-unsafe characters, then strip noisy punctuation before normalizing whitespace
 		const sanitized = filename
 			.replace(/[<>:"/\\|?*]/g, "-")
@@ -2589,19 +2679,30 @@ ${description || `Milestone: ${title}`}`,
 	}
 
 	parseConfig(source: string): BacklogConfig {
-		const content = normalizeLegacyEditorConfig(source.replace(/^\uFEFF/, ""));
+		const content = source.replace(/^\uFEFF/, "");
 		const document = parseYamlDocument(content, { uniqueKeys: false });
-		// Valid YAML identifies the root mapping. Keep the legacy per-key fallback for malformed files.
-		const rootStart = !document.errors.length && isMap(document.contents) ? document.contents.range?.[0] : undefined;
-		const rootIndent = rootStart === undefined ? undefined : rootStart - content.lastIndexOf("\n", rootStart - 1) - 1;
+		const [firstError] = document.errors;
+		if (firstError) {
+			const offendingKey = findOffendingYamlKey(document, firstError);
+			if (offendingKey) {
+				throw configSyntaxError(this.resolvedConfigPath, offendingKey, firstError);
+			}
+			throw configDocumentSyntaxError(this.resolvedConfigPath, firstError);
+		}
+		if (
+			document.contents !== null &&
+			!(isScalar(document.contents) && document.contents.value === null) &&
+			!isMap(document.contents)
+		) {
+			throw configDocumentSyntaxError(this.resolvedConfigPath, "expected a YAML mapping of settings");
+		}
+		const parsedMap =
+			(document.toJS({ mapAsMap: true }) as Map<unknown, unknown> | null) ?? new Map<unknown, unknown>();
 		const config: Partial<BacklogConfig> = {};
-		const parsedDefinitionOfDone = this.parseDefinitionOfDone(content, rootIndent);
-		const hostnameYaml = extractConfigKeyYaml(content, "browser_hostname", rootIndent);
-		if (hostnameYaml !== undefined) {
-			const parsed = readYamlKey(hostnameYaml, "browser_hostname");
-			if ("error" in parsed) throw configSyntaxError(this.resolvedConfigPath, "browser_hostname", parsed.error);
+
+		if (parsedMap.has("browser_hostname") && parsedMap.get("browser_hostname") !== null) {
 			try {
-				config.browserHostname = normalizeBrowserHostname(parsed.value);
+				config.browserHostname = normalizeBrowserHostname(parsedMap.get("browser_hostname"));
 			} catch (error) {
 				throw configValueError(
 					this.resolvedConfigPath,
@@ -2611,109 +2712,61 @@ ${description || `Milestone: ${title}`}`,
 				);
 			}
 		}
-		// Every list key goes through the same strict parse, which throws rather than guess.
-		const parseListValue = (key: ConfigListKey) =>
-			parseConfigListValue(content, key, this.resolvedConfigPath, rootIndent);
+
+		const parseListValue = (key: ConfigListKey) => readConfigListValue(parsedMap, key, this.resolvedConfigPath);
 		config.statuses = parseListValue("statuses");
 		config.decisionStatuses = parseListValue("decision_statuses");
 		config.labels = parseListValue("labels");
 		config.types = parseListValue("types");
 		config.priorities = parseListValue("priorities");
-		config.projects = parseListValue("projects");
+		config.projects = this.normalizeWorkspaceProjectsConfig(parseListValue("projects"));
 		config.defaultAssignee = parseListValue("default_assignee");
-		const lines = content.split("\n");
+		config.definitionOfDone = parseListValue("definition_of_done");
 
-		for (const line of lines) {
-			if (rootIndent !== undefined && line.length - line.trimStart().length !== rootIndent) continue;
-			const trimmed = line.trim();
-			if (!trimmed || trimmed.startsWith("#")) continue;
+		const readString = (key: string): string | undefined => {
+			if (!parsedMap.has(key)) return undefined;
+			const value = parsedMap.get(key);
+			if (value === null || value === undefined) return "";
+			if (typeof value === "object") return undefined;
+			return String(value);
+		};
+		const readNumber = (key: string): number | undefined => {
+			const raw = readString(key);
+			return raw !== undefined ? Number.parseInt(raw, 10) : undefined;
+		};
+		const readBoolean = (key: string): boolean | undefined => {
+			if (!parsedMap.has(key)) return undefined;
+			const value = parsedMap.get(key);
+			if (typeof value === "boolean") return value;
+			if (value === null || value === undefined) return false;
+			return String(value).toLowerCase() === "true";
+		};
 
-			const colonIndex = trimmed.indexOf(":");
-			if (colonIndex === -1) continue;
-
-			const key = trimmed.substring(0, colonIndex).trim();
-			const readScalar = () => {
-				const rawValue = trimmed.substring(colonIndex + 1).trim();
-				const block = extractConfigKeyYaml(content, key, rootIndent) ?? trimmed;
-				const parsed = readYamlKey(block, key);
-				const resolved = "value" in parsed ? parsed : readYamlKey(content, key);
-				// Decode escaping and comments without rejecting scalar text the legacy reader accepted.
-				return "value" in resolved && resolved.value !== null && typeof resolved.value !== "object"
-					? String(resolved.value ?? "")
-					: rawValue.replace(/^(['"])(.*)\1$/, "$2");
-			};
-
-			switch (key) {
-				case "project_name":
-					config.projectName = readScalar();
-					break;
-				case "default_reporter":
-					config.defaultReporter = readScalar();
-					break;
-				case "default_status":
-					config.defaultStatus = readScalar();
-					break;
-				case "definition_of_done":
-					if (parsedDefinitionOfDone !== undefined) {
-						config.definitionOfDone = parsedDefinitionOfDone;
-					}
-					break;
-				case "date_format":
-					config.dateFormat = readScalar();
-					break;
-				case "max_column_width":
-					config.maxColumnWidth = Number.parseInt(readScalar(), 10);
-					break;
-				case "default_editor":
-					config.defaultEditor = readScalar();
-					break;
-				case "auto_open_browser":
-					config.autoOpenBrowser = readScalar().toLowerCase() === "true";
-					break;
-				case "hide_empty_columns":
-					config.hideEmptyColumns = readScalar().toLowerCase() === "true";
-					break;
-				case "default_port":
-					config.defaultPort = Number.parseInt(readScalar(), 10);
-					break;
-				case "remote_operations":
-					config.remoteOperations = readScalar().toLowerCase() === "true";
-					break;
-				case "auto_commit":
-					config.autoCommit = readScalar().toLowerCase() === "true";
-					break;
-				case "filesystem_only":
-				case "filesystemOnly":
-					config.filesystemOnly = readScalar().toLowerCase() === "true";
-					break;
-				case "zero_padded_ids":
-					config.zeroPaddedIds = Number.parseInt(readScalar(), 10);
-					break;
-				case "bypass_git_hooks":
-					config.bypassGitHooks = readScalar().toLowerCase() === "true";
-					break;
-				case "check_active_branches":
-					config.checkActiveBranches = readScalar().toLowerCase() === "true";
-					break;
-				case "active_branch_days":
-					config.activeBranchDays = Number.parseInt(readScalar(), 10);
-					break;
-				case "onStatusChange":
-				case "on_status_change":
-					config.onStatusChange = readScalar();
-					break;
-				case "task_prefix":
-					config.prefixes = { task: readScalar() };
-					break;
-				case "backlog_directory":
-				case "backlogDirectory":
-					config.backlogDirectory = readScalar();
-					break;
-			}
+		config.projectName = readString("project_name");
+		config.defaultReporter = readString("default_reporter");
+		config.defaultStatus = readString("default_status");
+		config.dateFormat = readString("date_format");
+		config.maxColumnWidth = readNumber("max_column_width");
+		config.defaultEditor = readString("default_editor");
+		config.autoOpenBrowser = readBoolean("auto_open_browser");
+		config.hideEmptyColumns = readBoolean("hide_empty_columns");
+		config.defaultPort = readNumber("default_port");
+		config.remoteOperations = readBoolean("remote_operations");
+		config.autoCommit = readBoolean("auto_commit");
+		config.filesystemOnly = readBoolean("filesystem_only");
+		config.zeroPaddedIds = readNumber("zero_padded_ids");
+		config.bypassGitHooks = readBoolean("bypass_git_hooks");
+		config.checkActiveBranches = readBoolean("check_active_branches");
+		config.activeBranchDays = readNumber("active_branch_days");
+		config.onStatusChange = readString("onStatusChange");
+		const taskPrefix = readString("task_prefix");
+		if (taskPrefix !== undefined) {
+			config.prefixes = { task: taskPrefix };
 		}
+		config.backlogDirectory = readString("backlog_directory");
 
 		return {
-			projectName: config.projectName || "",
+			projectName: config.projectName || (config.projects?.length ? basename(this.projectRoot) : ""),
 			defaultAssignee: config.defaultAssignee,
 			defaultReporter: config.defaultReporter,
 			statuses: config.statuses || [...DEFAULT_STATUSES],
@@ -2744,95 +2797,41 @@ ${description || `Milestone: ${title}`}`,
 		};
 	}
 
-	private parseDefinitionOfDone(content: string, rootIndent?: number): string[] | undefined {
-		const definitionOfDoneYaml = extractConfigKeyYaml(content, "definition_of_done", rootIndent);
-		const legacyEscapedDefinitionOfDoneYaml = definitionOfDoneYaml
-			? this.escapeLegacyDefinitionOfDoneBackslashes(definitionOfDoneYaml)
-			: undefined;
-		if (legacyEscapedDefinitionOfDoneYaml) {
-			const parsedLegacyDefinitionOfDone = this.parseDefinitionOfDoneFromYaml(legacyEscapedDefinitionOfDoneYaml);
-			if (parsedLegacyDefinitionOfDone !== undefined) {
-				return parsedLegacyDefinitionOfDone;
+	private normalizeWorkspaceProjectsConfig(entries: string[] | undefined): string[] | undefined {
+		if (!entries) return undefined;
+		const seen = new Set<string>();
+		const normalized: string[] = [];
+		for (const raw of entries) {
+			const cleaned = raw.trim().replace(/\\/g, "/").replace(/\/+$/g, "");
+			if (!cleaned || /^(?:[a-zA-Z]:)?\//.test(cleaned)) {
+				throw configValueError(
+					this.resolvedConfigPath,
+					"projects",
+					`invalid path "${raw}"`,
+					"Use relative directory paths such as ./shop-fe or ../shared-auth.",
+				);
 			}
+			if (cleaned === ".") {
+				throw configValueError(
+					this.resolvedConfigPath,
+					"projects",
+					'cannot mount "." (the workspace itself)',
+					"List relative child or sibling directories instead.",
+				);
+			}
+			const canonical = cleaned.replace(/^\.\//, "");
+			if (seen.has(canonical)) {
+				throw configValueError(
+					this.resolvedConfigPath,
+					"projects",
+					`duplicate path "${raw}"`,
+					"Keep each project path once.",
+				);
+			}
+			seen.add(canonical);
+			normalized.push(cleaned);
 		}
-
-		const parsedFromDocument = this.parseDefinitionOfDoneFromYaml(content);
-		if (parsedFromDocument !== undefined) {
-			return parsedFromDocument;
-		}
-
-		// Some legacy config values are accepted by the line parser but are not valid YAML.
-		return definitionOfDoneYaml ? this.parseDefinitionOfDoneFromYaml(definitionOfDoneYaml) : undefined;
-	}
-
-	private parseDefinitionOfDoneFromYaml(content: string): string[] | undefined {
-		try {
-			const { data } = parseFrontmatter(`---\n${content.trimEnd()}\n---\n`);
-			if (!Object.hasOwn(data, "definition_of_done")) {
-				return undefined;
-			}
-
-			const definitionOfDone = data.definition_of_done;
-			if (definitionOfDone === null) {
-				return [];
-			}
-
-			return this.normalizeDefinitionOfDone(definitionOfDone);
-		} catch {
-			return undefined;
-		}
-	}
-
-	private escapeLegacyDefinitionOfDoneBackslashes(content: string): string | undefined {
-		let escaped = "";
-		let quote: "'" | '"' | undefined;
-		let changed = false;
-
-		for (let index = 0; index < content.length; index++) {
-			const char = content[index];
-
-			if (quote) {
-				if (quote === '"' && char === "\\") {
-					let slashCount = 1;
-					while (content[index + slashCount] === "\\") {
-						slashCount++;
-					}
-
-					const nextChar = content[index + slashCount];
-					if (nextChar === '"' && slashCount % 2 === 1) {
-						escaped += "\\".repeat(slashCount);
-						escaped += nextChar;
-						index += slashCount;
-						continue;
-					}
-
-					const escapedSlashCount = slashCount % 2 === 1 ? slashCount + 1 : slashCount;
-					escaped += "\\".repeat(escapedSlashCount);
-					changed ||= escapedSlashCount !== slashCount;
-					index += slashCount - 1;
-					continue;
-				}
-
-				if (char === quote) {
-					escaped += char;
-					quote = undefined;
-					continue;
-				}
-
-				escaped += char;
-				continue;
-			}
-
-			if (char === "'" || char === '"') {
-				escaped += char;
-				quote = char;
-				continue;
-			}
-
-			escaped += char;
-		}
-
-		return changed ? escaped : undefined;
+		return normalized;
 	}
 
 	private normalizeDefinitionOfDone(definitionOfDone: unknown): string[] | undefined {

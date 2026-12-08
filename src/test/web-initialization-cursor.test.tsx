@@ -67,8 +67,8 @@ afterEach(() => {
 	apiClient.initializeProject = originalInitializeProject;
 });
 
-describe("Web Cursor initialization", () => {
-	it("identifies Cursor under AGENTS.md and submits the shared target", async () => {
+describe("Web initialization screen", () => {
+	it("prefills project name and initializes in one step without AI integration prompts", async () => {
 		const container = setupDom();
 		let submitted: Parameters<typeof apiClient.initializeProject>[0] | undefined;
 		let initialized = false;
@@ -84,25 +84,14 @@ describe("Web Cursor initialization", () => {
 		});
 
 		const projectName = container.querySelector("input[placeholder='My Awesome Project']") as HTMLInputElement;
-		await setInputValue(projectName, "Cursor Web Init");
-		await click(button(container, "Next"));
+		expect(projectName.value).toBe("cursor-web-init");
+		await setInputValue(projectName, "Zero Prompt Web Init");
 
-		const cliMode = container.querySelector("input[name='integrationMode'][value='cli']") as HTMLInputElement;
-		await click(cliMode);
-		await click(button(container, "Next"));
+		expect(container.querySelector("input[name='integrationMode']")).toBeNull();
 
-		const agentsLabel = Array.from(container.querySelectorAll("label")).find((label) =>
-			label.textContent?.includes("Cursor (uses AGENTS.md)"),
-		);
-		expect(agentsLabel?.textContent).toContain("AGENTS.md");
-		const agentsCheckbox = agentsLabel?.querySelector("input[type='checkbox']") as HTMLInputElement;
-		await click(agentsCheckbox);
-		await click(button(container, "Next"));
-		await click(button(container, "Next"));
 		await click(button(container, "Initialize Project"));
 
-		expect(submitted?.integrationMode).toBe("cli");
-		expect(submitted?.agentInstructions).toEqual(["AGENTS.md"]);
+		expect(submitted?.projectName).toBe("Zero Prompt Web Init");
 		expect(initialized).toBe(true);
 	});
 });

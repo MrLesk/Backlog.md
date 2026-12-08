@@ -3,9 +3,6 @@ import { rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { $ } from "bun";
 import { ChangeNotCommittedError, Core } from "../core/backlog.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerDocumentTools } from "../mcp/tools/documents/index.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -80,42 +77,6 @@ describe("a change whose commit failed, on the CLI", () => {
 		expect(result.stderr).toContain("index.lock");
 		// No success line, because the command did not finish what it does.
 		expect(result.stdout).toBe("");
-	});
-});
-
-describe("a change whose commit failed, through MCP", () => {
-	let mcpServer: McpServer;
-
-	beforeEach(async () => {
-		mcpServer = new McpServer(TEST_DIR, "Test instructions");
-		const config = await mcpServer.filesystem.loadConfig();
-		if (!config) throw new Error("Expected the project config");
-		await mcpServer.ensureConfigLoaded();
-		registerTaskTools(mcpServer, config);
-		registerDocumentTools(mcpServer, config);
-	});
-
-	afterEach(async () => {
-		await mcpServer.stop().catch(() => {});
-	});
-
-	it.each([
-		["task_archive", "task-1", "Task TASK-1 was archived"],
-		["task_restore", "task-2", "Task TASK-2 was restored"],
-		["task_delete", "task-2", "Task TASK-2 was deleted"],
-		["document_archive", "doc-1", "Document doc-1 was archived"],
-		["document_restore", "doc-2", "Document doc-2 was restored"],
-		["document_delete", "doc-2", "Document doc-2 was deleted"],
-	])("%s returns core's sentence instead of an unexpected error", async (tool, id, change) => {
-		await lockIndex();
-
-		const result = await mcpServer.testInterface.callTool({ params: { name: tool, arguments: { id } } });
-
-		const text = (result.content?.[0] as { text?: string } | undefined)?.text ?? "";
-		expect(result.isError).toBe(true);
-		expect((result.structuredContent as { code?: string } | undefined)?.code).toBe("OPERATION_FAILED");
-		expect(text).toContain(`${change}, ${COMMIT_FAILED}`);
-		expect(text).not.toContain("An unexpected error occurred");
 	});
 });
 

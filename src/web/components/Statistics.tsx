@@ -2,8 +2,9 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { Task } from "../../types";
 import { formatPriorityLabel } from "../../utils/priority-config";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { type TranslateFn, useI18n } from "../contexts/I18nContext";
 import type { BrowserStatistics } from "../lib/api.ts";
-import { APP_PAGES } from "../lib/app-pages";
+import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
@@ -37,6 +38,7 @@ const HEALTH_LIST_LENGTH = 3;
  */
 export default function Statistics({ statuses, priorities, isLoading, dateFormat }: StatisticsProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t } = useI18n();
 	const [statistics, setStatistics] = useState<BrowserStatistics | null>(null);
 	const [failed, setFailed] = useState(false);
 	// One request when the page opens, and one more for each Retry.
@@ -66,23 +68,23 @@ export default function Statistics({ statuses, priorities, isLoading, dateFormat
 
 	return (
 		<>
-			<PageHeader title={APP_PAGES.statistics.label} />
+			<PageHeader title={localizedAppPage(APP_PAGES.statistics, t).label} />
 			{failed ? (
 				<div role="alert" className="panel-gutter py-10 text-center text-sm text-ink-2">
-					<p>Failed to load statistics</p>
+					<p>{t("stats.failedToLoad")}</p>
 					<button
 						type="button"
 						onClick={retry}
 						className="mt-3 rounded-control border border-line px-3 py-1.5 text-ink hover:bg-hover focus-ring"
 					>
-						Retry
+						{t("common.retry")}
 					</button>
 				</div>
 			) : statistics && !isLoading ? (
 				<StatisticsReport statistics={statistics} statuses={statuses} priorities={priorities} dateFormat={dateFormat} />
 			) : (
 				<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">
-					Loading statistics…
+					{t("stats.loadingStats")}
 				</p>
 			)}
 		</>
@@ -102,6 +104,7 @@ interface StatisticsReportProps {
  * opened from one of its links returns focus to that link when it closes.
  */
 function StatisticsReport({ statistics, statuses, priorities, dateFormat }: StatisticsReportProps) {
+	const { t } = useI18n();
 	const { totalTasks, completedTasks, completionPercentage, recentActivity, projectHealth } = statistics;
 	const { averageTaskAge, staleTasks, blockedTasks } = projectHealth;
 	const shownStale = staleTasks.slice(0, HEALTH_LIST_LENGTH);
@@ -120,59 +123,61 @@ function StatisticsReport({ statistics, statuses, priorities, dateFormat }: Stat
 				{/* As wide as the figures, so the completion bar reads as theirs. */}
 				<div className="w-fit">
 					<div className="flex flex-wrap gap-x-10 gap-y-4">
-						<Figure value={totalTasks} label="Total tasks" />
-						<Figure value={completedTasks} label="Completed" />
-						<Figure value={totalTasks - completedTasks} label="Remaining" />
-						<Figure value={`${completionPercentage}%`} label="Completion" />
-						<Figure value={statistics.draftCount} label="Drafts" />
+						<Figure value={totalTasks} label={t("stats.totalTasks")} />
+						<Figure value={completedTasks} label={t("stats.completed")} />
+						<Figure value={totalTasks - completedTasks} label={t("stats.remaining")} />
+						<Figure value={`${completionPercentage}%`} label={t("stats.completion")} />
+						<Figure value={statistics.draftCount} label={t("stats.drafts")} />
 					</div>
 					<ShareBar percent={completionPercentage} className="mt-4" />
 				</div>
 			</div>
 
 			<div className={SECTION_PAIR}>
-				<Section title="Status distribution">
+				<Section title={t("stats.statusDistribution")}>
 					<ShareList rows={statusRows(statistics.statusCounts, statuses)} total={totalTasks} />
 				</Section>
-				<Section title="Priority distribution">
-					<ShareList rows={priorityRows(statistics, priorities)} total={totalTasks} />
+				<Section title={t("stats.priorityDistribution")}>
+					<ShareList rows={priorityRows(statistics, priorities, t)} total={totalTasks} />
 				</Section>
 			</div>
 
 			<div className={SECTION_PAIR}>
-				<Section title="Recently created">
+				<Section title={t("stats.recentlyCreated")}>
 					{recentActivity.created.length > 0 ? (
 						<TaskRows tasks={recentActivity.created} date="created" {...rowContext} />
 					) : (
-						<EmptyLine text="None in the last 7 days" />
+						<EmptyLine text={t("stats.noneLast7Days")} />
 					)}
 				</Section>
-				<Section title="Recently updated">
+				<Section title={t("stats.recentlyUpdated")}>
 					{recentActivity.updated.length > 0 ? (
 						<TaskRows tasks={recentActivity.updated} date="lastChange" {...rowContext} />
 					) : (
-						<EmptyLine text="None in the last 7 days" />
+						<EmptyLine text={t("stats.noneLast7Days")} />
 					)}
 				</Section>
 			</div>
 
-			<Section title="Project health">
+			<Section title={t("stats.projectHealth")}>
 				{/* getTaskStatistics keeps at most five stale and five blocked tasks, so these counts stop at five: never
 				    present them as totals. */}
 				<p className="panel-gutter font-mono text-xs text-ink-2">
-					{averageTaskAge}d average age · {staleTasks.length} stale ·{" "}
-					<span className={blockedTasks.length > 0 ? "text-blocked" : undefined}>{blockedTasks.length} blocked</span>
+					{t("stats.averageAge", { days: averageTaskAge })} · {t("stats.staleCount", { count: staleTasks.length })} ·{" "}
+					<span className={blockedTasks.length > 0 ? "text-blocked" : undefined}>
+						{t("stats.blockedCount", { count: blockedTasks.length })}
+					</span>
 				</p>
 				<div className={SECTION_PAIR}>
 					<HealthList
-						title="Stale tasks (>30 days)"
+						title={t("stats.staleTasks")}
 						titleColor="text-ink-2"
 						tasks={shownStale}
 						more={staleTasks.length - shownStale.length}
 						{...rowContext}
 					/>
 					<HealthList
-						title="Blocked tasks"
+						title={t("stats.blockedTasks")}
 						titleColor="text-blocked"
 						tasks={shownBlocked}
 						more={blockedTasks.length - shownBlocked.length}
@@ -243,7 +248,7 @@ function statusRows(statusCounts: Record<string, number>, statuses: string[]): S
 }
 
 /** The priority rows in the order of the statistics, highest first, then the tasks without a priority. */
-function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, priorities?: string[]): ShareRow[] {
+function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, priorities: string[] | undefined, t: TranslateFn): ShareRow[] {
 	// Hidden from screen readers, as the status mark is: the row prints the priority name beside it.
 	const bars = (priority?: string) => (
 		<span aria-hidden="true" className="inline-flex">
@@ -257,7 +262,7 @@ function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, pr
 			label: formatPriorityLabel(priority, priorities),
 			count,
 		})),
-		{ key: "no-priority", mark: bars(), label: "No priority", count: noPriorityCount },
+		{ key: "no-priority", mark: bars(), label: t("tasks.noPriority"), count: noPriorityCount },
 	];
 }
 
@@ -266,8 +271,9 @@ function priorityRows({ priorityCounts, noPriorityCount }: BrowserStatistics, pr
  * and as a bar. Rows without tasks are left out.
  */
 function ShareList({ rows, total }: { rows: ShareRow[]; total: number }) {
+	const { t } = useI18n();
 	const listed = rows.filter((row) => row.count > 0);
-	if (listed.length === 0) return <EmptyLine text="No tasks" />;
+	if (listed.length === 0) return <EmptyLine text={t("stats.noTasks")} />;
 	// role="list": Safari's VoiceOver drops the list semantics of a list without bullets.
 	return (
 		<ul role="list">
@@ -320,6 +326,7 @@ interface TaskRowsProps extends Omit<TaskRowProps, "task"> {
 
 /** Tasks as rows in the look of the Tasks list. */
 function TaskRows({ tasks, more = 0, ...rowProps }: TaskRowsProps) {
+	const { t } = useI18n();
 	return (
 		<>
 			<ul role="list">
@@ -327,7 +334,7 @@ function TaskRows({ tasks, more = 0, ...rowProps }: TaskRowsProps) {
 					<TaskRow key={task.id} task={task} {...rowProps} />
 				))}
 			</ul>
-			{more > 0 && <p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">+{more} more</p>}
+			{more > 0 && <p className="panel-gutter pt-1 pb-2 text-xs text-ink-3">{t("overview.plusMore", { count: more })}</p>}
 		</>
 	);
 }
@@ -348,6 +355,7 @@ interface TaskRowProps {
  * a link with its open questions, and the compact date. It opens the task as a Tasks list row does.
  */
 function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: TaskRowProps) {
+	const { t } = useI18n();
 	const openTask = useOpenTask();
 	return (
 		<li>
@@ -368,7 +376,7 @@ function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: Task
 					<TaskLink
 						task={task}
 						title={task.title}
-						aria-label={taskLinkLabel(task)}
+						aria-label={taskLinkLabel(task, t)}
 						className="min-w-0 truncate rounded-[4px] text-sm font-medium text-ink focus-ring lg:text-[0.8125rem]/5"
 					>
 						{task.title}
@@ -378,7 +386,7 @@ function TaskRow({ task, date, idWidth, statuses, priorities, dateFormat }: Task
 				<span className="whitespace-nowrap text-xs text-ink-3">
 					{date === "created" ? (
 						<>
-							<span className="sr-only">Created </span>
+							<span className="sr-only">{t("common.created")} </span>
 							<StoredDate value={task.createdDate} dateFormat={dateFormat} compact />
 						</>
 					) : (

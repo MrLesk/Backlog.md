@@ -8,7 +8,6 @@ const config: BacklogConfig = {
 	projectName: "Branch loader resilience",
 	statuses: ["To Do", "Done"],
 	labels: [],
-	milestones: [],
 	dateFormat: "YYYY-MM-DD",
 	checkActiveBranches: true,
 	activeBranchDays: 30,

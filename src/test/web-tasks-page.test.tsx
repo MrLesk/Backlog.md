@@ -9,11 +9,11 @@ import TasksPage from "../web/components/TasksPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
 import type { TaskLayout } from "../web/lib/task-view.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
+import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption } from "./react-dom-input.ts";
 import { ORDER_FIXTURE_PRIORITIES, ORDER_FIXTURE_TASKS } from "./task-list-order-fixture.ts";
 
 const STATUSES = ["To Do", "In Progress", "Done"];
 const TYPES = ["Bug", "Docs", "Enhancement"];
-const PROJECTS = ["Web", "API"];
 const MILESTONES: Milestone[] = [
 	{ id: "m-1", title: "Release 1", description: "", rawContent: "" },
 	{ id: "m-2", title: "Release 2", description: "", rawContent: "" },
@@ -40,7 +40,6 @@ const TASKS: Task[] = [
 		milestone: "m-1",
 		priority: "high",
 		type: "Bug",
-		project: "Web",
 	}),
 	createTask({
 		id: "task-102",
@@ -51,7 +50,6 @@ const TASKS: Task[] = [
 		milestone: "m-2",
 		priority: "medium",
 		type: "Docs",
-		project: "API",
 	}),
 	createTask({
 		id: "task-103",
@@ -71,7 +69,6 @@ interface PageOptions {
 	statuses?: string[];
 	priorities?: string[];
 	types?: string[];
-	projects?: string[];
 	isLoading?: boolean;
 	dateFormat?: string;
 	onRefreshData?: () => Promise<void>;
@@ -109,7 +106,6 @@ const renderTaskRoutes = (options: PageOptions) => {
 			archivedMilestones={[]}
 			availablePriorities={options.priorities}
 			availableTypes={options.types ?? TYPES}
-			availableProjects={options.projects ?? PROJECTS}
 			isLoading={options.isLoading ?? false}
 			hideEmptyColumns={false}
 			dateFormat={options.dateFormat}
@@ -147,12 +143,8 @@ const click = async (element: Element) => {
 	});
 };
 
-const setSelectValue = async (select: HTMLSelectElement, value: string) => {
-	await act(async () => {
-		Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set?.call(select, value);
-		select.dispatchEvent(new window.Event("change", { bubbles: true }));
-		await Promise.resolve();
-	});
+const setSelectValue = async (select: HTMLElement, value: string) => {
+	await selectComboboxOption(select, value);
 };
 
 const typeInto = async (input: HTMLInputElement, value: string) => {
@@ -191,11 +183,7 @@ const layoutLink = (container: HTMLElement, name: "List" | "Board"): HTMLAnchorE
 	return link as HTMLAnchorElement;
 };
 
-const select = (container: HTMLElement, name: string): HTMLSelectElement => {
-	const match = container.querySelector(`select[aria-label='${name}']`);
-	expect(match).toBeTruthy();
-	return match as HTMLSelectElement;
-};
+const select = (container: HTMLElement, name: string): HTMLButtonElement => findCombobox(container, name);
 
 const idOf = (openLabel: string | null): string => openLabel?.match(/^Open ([^:]+):/)?.[1] ?? "";
 
@@ -304,8 +292,8 @@ describe("Tasks page layouts", () => {
 		const filterButton = board.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement;
 		expect(filterButton.textContent).toBe("Filter2 active");
 		await click(filterButton);
-		expect(select(board, "Filter by assignee").value).toBe("alice");
-		expect(select(board, "Filter by priority").value).toBe("high");
+		expect(comboboxValue(select(board, "Filter by assignee"))).toBe("alice");
+		expect(comboboxValue(select(board, "Filter by priority"))).toBe("high");
 		act(() => activeRoot?.unmount());
 
 		const list = renderPage("/tasks?status=In%20Progress");
@@ -321,7 +309,6 @@ describe("Tasks page layouts", () => {
 		["unassigned", "assignee=__unassigned__", ["task-104"]],
 		["label in its configured casing", "label=Bug", ["task-101", "task-104"]],
 		["type", "type=Docs", ["task-102"]],
-		["project", "project=Web", ["task-101"]],
 		["priority", "priority=medium", ["task-102", "task-104"]],
 		["milestone", "milestone=m-1", ["task-101", "task-103"]],
 		["no milestone", "milestone=__none", ["task-104"]],
@@ -348,8 +335,12 @@ describe("Tasks page layouts", () => {
 		createTask({ id: "task-204", title: "Labelled otherwise", status: "Done", labels: ["frontend"] }),
 	];
 
-	it("reads every label of the old comma-separated form in both layouts", async () => {
-		await expectSameTasksInBothLayouts("labels=bug&labels=docs,support", ["task-201", "task-202", "task-203"], MATCHING_TASKS);
+	it("reads repeated label query parameters in both layouts", async () => {
+		await expectSameTasksInBothLayouts(
+			"label=bug&label=docs&label=support",
+			["task-201", "task-202", "task-203"],
+			MATCHING_TASKS,
+		);
 	});
 
 	it("matches an assignee in any letter case, but only the whole name, in both layouts", async () => {
@@ -358,13 +349,13 @@ describe("Tasks page layouts", () => {
 		// One option per name: @Alex and @alex select the same tasks, @alexa is another person.
 		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
 		const assignee = select(container, "Filter by assignee");
-		expect(Array.from(assignee.options, (option) => option.textContent)).toEqual([
+		expect(readComboboxChoices(assignee).map((option) => option.label)).toEqual([
 			"All",
 			"Unassigned",
 			"@Alex",
 			"@alexa",
 		]);
-		expect(assignee.value).toBe("@Alex");
+		expect(comboboxValue(assignee)).toBe("@Alex");
 	});
 
 	it("searches task descriptions through the shared task search in both layouts", async () => {
@@ -382,7 +373,7 @@ describe("Tasks page layouts", () => {
 
 	it("writes the configured spelling of filter values once the configuration is known", async () => {
 		const container = renderPage(
-			"/board?type=customer%20request&priority=VeRy%20HiGh&status=in%20progress&labels=bug,docs&excludeStatuses=done",
+			"/board?type=customer%20request&priority=VeRy%20HiGh&status=in%20progress&label=bug&label=docs&excludeStatus=done",
 			{ types: ["Bug", "Customer Request"], priorities: ["Very High", "High", "Medium", "Low"] },
 		);
 
@@ -391,35 +382,23 @@ describe("Tasks page layouts", () => {
 		expect(search().getAll("status")).toEqual(["In Progress"]);
 		expect(search().getAll("label")).toEqual(["bug", "docs"]);
 		expect(search().getAll("excludeStatus")).toEqual(["Done"]);
-		expect(search().has("labels")).toBe(false);
-		expect(search().has("excludeStatuses")).toBe(false);
 		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
 		const priority = select(container, "Filter by priority");
-		expect(Array.from(priority.options, (option) => option.textContent)).toEqual([
+		expect(readComboboxChoices(priority).map((option) => option.label)).toEqual([
 			"All",
 			"Very High",
 			"High",
 			"Medium",
 			"Low",
 		]);
-		expect(priority.value).toBe("very high");
+		expect(comboboxValue(priority)).toBe("very high");
 	});
 
 	it("drops filter values that are not configured", async () => {
-		const container = renderPage("/board?type=unsupported&priority=urgent&project=mobile&view=compact");
+		const container = renderPage("/board?type=unsupported&priority=urgent&view=compact");
 
 		await waitFor(() => window.location.search === "?view=compact");
 		expect(boardTaskIds(container).sort()).toEqual(["task-101", "task-102", "task-103", "task-104"]);
-	});
-
-	it("keeps a project that is not resolved yet when a filter changes before the configuration loads", async () => {
-		const container = renderPage("/tasks?project=Web&status=In%20Progress", { projects: [], isLoading: true });
-
-		await typeInto(container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement, "doc");
-		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		await setSelectValue(select(container, "Filter by priority"), "low");
-
-		expect(window.location.search).toBe("?project=Web&status=In+Progress&search=doc&priority=low");
 	});
 
 	it("says when the filters match nothing, in both layouts and with milestone lanes", async () => {
@@ -555,17 +534,6 @@ describe("Tasks page layouts", () => {
 		expect(container.querySelector("button[aria-controls='task-filters-labels']")?.textContent).toContain("2 selected");
 		await click(button(container, "Clear label filter"));
 		expect(search().has("label")).toBe(false);
-	});
-
-	it("offers the Project filter only while projects are configured", async () => {
-		const withProjects = renderPage("/tasks?project=Web");
-		await click(withProjects.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		expect(select(withProjects, "Filter by project").value).toBe("Web");
-		act(() => activeRoot?.unmount());
-
-		const withoutProjects = renderPage("/tasks", { projects: [] });
-		await click(withoutProjects.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		expect(withoutProjects.querySelector("select[aria-label='Filter by project']")).toBeNull();
 	});
 });
 

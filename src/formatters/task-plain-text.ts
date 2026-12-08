@@ -1,5 +1,5 @@
 import type { TaskDetail } from "../core/task-detail.ts";
-import type { Task } from "../types/index.ts";
+import type { Task, TaskDecisionNotice } from "../types/index.ts";
 import type { ChecklistItem } from "../ui/checklist.ts";
 import { transformCodePathsPlain } from "../ui/code-path.ts";
 import { formatStatusWithIcon } from "../ui/status-icon.ts";
@@ -68,6 +68,25 @@ function formatEntryHeader(label: string, entry: { author?: string; createdDate:
 	return parts.join(" - ");
 }
 
+function formatTaskDecisionNotice(notice: TaskDecisionNotice): string {
+	const label = notice.title ? `${notice.decisionId} (${notice.title})` : notice.decisionId;
+	if (notice.status === "superseded") {
+		if (notice.activeSuccessorId) {
+			const successorLabel = notice.activeSuccessorTitle
+				? `${notice.activeSuccessorId} (${notice.activeSuccessorTitle})`
+				: notice.activeSuccessorId;
+			return `${label} is superseded by ${successorLabel}.`;
+		}
+		if (notice.supersededBy) {
+			return `${label} is superseded by ${notice.supersededBy}.`;
+		}
+		return `${label} is superseded.`;
+	}
+	if (notice.status === "rejected") return `${label} was rejected.`;
+	if (notice.status === "archived") return `${label} is archived.`;
+	return `${label} was not found.`;
+}
+
 /** The graph block task detail renders, with its heading, or no lines at all for an isolated task. */
 function formatDependencyGraphBlock(task: TaskDetail): string[] {
 	const graphLines = formatDependencyGraphLines(task.dependencyGraph);
@@ -98,9 +117,6 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	}
 	if (task.type) {
 		lines.push(`Type: ${task.type}`);
-	}
-	if (task.project) {
-		lines.push(`Project: ${task.project}`);
 	}
 	if (task.ordinal !== undefined) {
 		lines.push(`Ordinal: ${task.ordinal}`);
@@ -156,6 +172,13 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 
 	if (task.documentation?.length) {
 		lines.push(`Documentation: ${task.documentation.join(", ")}`);
+	}
+
+	if (task.decisions?.length) {
+		lines.push(`Decisions: ${task.decisions.join(", ")}`);
+		for (const notice of task.decisionNotices ?? []) {
+			lines.push(`Decision warning: ${formatTaskDecisionNotice(notice)}`);
+		}
 	}
 
 	// Every plain task output is a detail read, so this replaces the raw dependency ID list entirely.

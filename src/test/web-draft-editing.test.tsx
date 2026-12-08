@@ -9,6 +9,7 @@ import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { taskRouteOf } from "../web/lib/task-links.ts";
+import { comboboxValue, findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
 let activeRoot: Root | null = null;
 const originalFetch = globalThis.fetch;
@@ -291,12 +292,11 @@ describe("Task view status field", () => {
 	}
 
 	function statusField(container: HTMLElement): { options: string[]; selected?: string; disabled?: boolean } {
-		const select = container.querySelector("select[aria-label='Task status']") as HTMLSelectElement | null;
-		expect(select).toBeTruthy();
+		const combobox = findCombobox(container, "Task status");
 		return {
-			options: Array.from(select?.options ?? []).map((option) => option.value),
-			selected: select?.value,
-			disabled: select?.disabled,
+			options: readComboboxChoices(combobox).map((option) => option.value),
+			selected: comboboxValue(combobox),
+			disabled: combobox.disabled,
 		};
 	}
 
@@ -305,7 +305,7 @@ describe("Task view status field", () => {
 		const container = await renderPage(draft("DRAFT-1", "Draft under review"));
 
 		// A draft is promoted with Promote to task on the Drafts page, so its status here is shown, not a second way to promote.
-		expect(container.querySelector("select[aria-label='Task status']")).toBeNull();
+		expect(container.querySelector("[role='combobox'][aria-label='Task status']")).toBeNull();
 		const statusRow = Array.from(container.querySelectorAll("dt")).find((term) => term.textContent === "Status");
 		expect(statusRow?.nextElementSibling?.textContent).toBe("Draft");
 	});

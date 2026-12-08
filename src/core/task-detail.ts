@@ -1,4 +1,4 @@
-import type { Task } from "../types/index.ts";
+import type { LinkedDecisionSummary, Task, TaskDecisionNotice } from "../types/index.ts";
 import { decisionIdsEqual } from "../utils/decision-id.ts";
 import { decisionMatchesAnswer } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
@@ -7,6 +7,7 @@ import { canonicalTaskId } from "../utils/task-id.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
+import { evaluateTaskGoverningDecisions } from "./record-links.ts";
 
 /**
  * The records a read is allowed to resolve relationships against, loaded once and shared by every
@@ -110,6 +111,8 @@ export type TaskDetail = Task & {
 	dependencyGraph: DependencyGraph;
 	readiness: TaskReadiness;
 	questionDecisionLinks?: Record<number, string>;
+	resolvedDecisions?: LinkedDecisionSummary[];
+	decisionNotices?: TaskDecisionNotice[];
 };
 
 /**
@@ -149,22 +152,31 @@ export async function loadTaskDetail(
 	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
 ): Promise<TaskDetail> {
 	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
-	const linked = task.questions?.filter((q) => q.decisionId);
-	if (!linked?.length) return detail;
-	// A project decision can be removed and its ID reissued. Expose a followable link
-	// only when exactly one present decision points back to this same question.
+	const linkedQuestions = task.questions?.filter((q) => q.decisionId) ?? [];
+	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
+	if (!linkedQuestions.length && !hasGoverningDecisions) return detail;
+
 	const [active, archived] = await Promise.all([
 		core.filesystem.listDecisions(),
 		core.filesystem.listArchivedDecisions(),
 	]);
-	const decisions = [...active, ...archived];
-	detail.questionDecisionLinks = {};
-	for (const question of linked) {
-		const id = question.decisionId;
-		if (!id) continue;
-		const matches = decisions.filter((d) => decisionIdsEqual(d.id, id));
-		if (matches.length === 1 && decisionMatchesAnswer(matches[0], task.id, question)) {
-			detail.questionDecisionLinks[question.index] = id;
+	if (linkedQuestions.length > 0) {
+		const decisions = [...active, ...archived];
+		detail.questionDecisionLinks = {};
+		for (const question of linkedQuestions) {
+			const id = question.decisionId;
+			if (!id) continue;
+			const matches = decisions.filter((d) => decisionIdsEqual(d.id, id));
+			if (matches.length === 1 && decisionMatchesAnswer(matches[0], task.id, question)) {
+				detail.questionDecisionLinks[question.index] = id;
+			}
+		}
+	}
+	if (hasGoverningDecisions) {
+		const evaluated = evaluateTaskGoverningDecisions(task, active, archived);
+		detail.resolvedDecisions = evaluated.resolvedDecisions;
+		if (evaluated.decisionNotices.length > 0) {
+			detail.decisionNotices = evaluated.decisionNotices;
 		}
 	}
 	return detail;

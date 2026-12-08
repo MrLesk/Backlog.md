@@ -6,8 +6,6 @@ import { Core } from "../core/backlog.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../core/task-detail.ts";
 import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { searchJson } from "../formatters/json-output.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { BrowserProject } from "../server/project.ts";
 import { generateDetailContent } from "../ui/task-viewer-with-search.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -24,7 +22,6 @@ const CLI_PATH = getTestCliPath();
 describe("readiness agreement across surfaces", () => {
 	let testDir: string;
 	let core: Core;
-	let mcpServer: McpServer;
 	let server: BrowserProject | null;
 	let handlers: {
 		handleGetTask(taskId: string): Promise<Response>;
@@ -78,11 +75,6 @@ describe("readiness agreement across surfaces", () => {
 		// the work is finished.
 		expect(await core.archiveTask("task-1", false)).toBe(true);
 
-		mcpServer = new McpServer(testDir, "Test instructions");
-		const mcpConfig = await mcpServer.filesystem.loadConfig();
-		if (!mcpConfig) throw new Error("Expected MCP test config");
-		registerTaskTools(mcpServer, mcpConfig);
-
 		server = new BrowserProject(testDir);
 		handlers = server as unknown as typeof handlers;
 	});
@@ -90,7 +82,6 @@ describe("readiness agreement across surfaces", () => {
 	afterEach(async () => {
 		await server?.stop();
 		server = null;
-		await mcpServer.stop();
 		core.disposeSearchService();
 		core.disposeContentStore();
 		await safeCleanup(testDir);
@@ -159,15 +150,7 @@ describe("readiness agreement across surfaces", () => {
 		expect(finishedDetail.readiness.isBlocked).toBe(false);
 	});
 
-	it("returns the same verdicts through MCP, the browser detail read, and the interactive corpus", async () => {
-		const mcpResult = await mcpServer.testInterface.callTool({
-			params: { name: "task_list", arguments: { ready: true } },
-		});
-		// One content item per status group, so the whole result is the list.
-		const mcpOutput = (mcpResult.content as Array<{ text?: string }>).map((item) => item.text ?? "").join("\n");
-		for (const id of readyIds) expect(mcpOutput).toContain(id);
-		for (const id of notReadyIds) expect(mcpOutput).not.toContain(id);
-
+	it("returns the same verdicts through the browser detail read and the interactive corpus", async () => {
 		// What the browser is handed when it opens a task: the task page renders this, it does not
 		// resolve anything of its own.
 		for (const [id, isReady] of Object.entries(expectedReadiness)) {

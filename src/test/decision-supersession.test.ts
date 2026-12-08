@@ -138,7 +138,7 @@ describe("decision supersession", () => {
 		const help = (await cli("edit", "--help")).stdout.toString();
 		expect(help).toContain("--superseded-by <id>");
 		expect(help).toContain("empty value to clear");
-		const instructions = await $`bun ${cliPath} instructions overview`.cwd(root).quiet();
+		const instructions = await $`bun ${cliPath} agent-instructions overview`.cwd(root).quiet();
 		expect(instructions.stdout.toString()).toContain("--superseded-by");
 	});
 });

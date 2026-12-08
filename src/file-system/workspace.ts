@@ -1,168 +1,373 @@
-import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { parse } from "yaml";
-import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
-import {
-	hasAutomaticProjectDirectory,
-	normalizeProjectBacklogDirectory,
-	resolveBacklogDirectory,
-} from "../utils/backlog-directory.ts";
-import { isWithin } from "../utils/path-within.ts";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { DEFAULT_DIRECTORIES, DEFAULT_FILES } from "../constants/index.ts";
+import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
+import { FileSystem } from "./operations.ts";
 
-export const DEFAULT_WORKSPACE_FILE = "backlog-workspace.yml";
+const MAX_WORKSPACE_DEPTH = 16;
+
+export interface WorkspaceAncestor {
+	id: string;
+	name: string;
+}
 
 export interface WorkspaceProject {
 	id: string;
 	path: string;
+	relativePath?: string;
+	treePath?: string;
 	name?: string;
+	parentId?: string;
+	domainName?: string;
+	ancestors?: WorkspaceAncestor[];
+	children?: string[];
+	isSuperproject?: boolean;
+	hasOwnRecords?: boolean;
+	hasGroma?: boolean;
 	error?: string;
 }
 
-/** A new project can already have a configuration while its data folder has yet to be created. */
 async function directoryIdentity(path: string): Promise<string> {
 	try {
 		const directory = await stat(path, { bigint: true });
 		if (!directory.isDirectory()) throw new Error(`Not a project directory: ${path}`);
-		// On a case-insensitive volume realpath can preserve two spellings of the same directory.
 		return `${directory.dev}:${directory.ino}`;
 	} catch (error) {
 		const parent = dirname(path);
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw error;
-		// Anchor the missing part at its existing parent, including when that parent is a symlink.
 		return `${await directoryIdentity(parent)}/${basename(path)}`;
 	}
 }
 
-/** Read the explicit project roots once, before opening any Core. Two aliases must never select the same checkout. */
-export async function readWorkspaceFile(
-	filePath: string,
-): Promise<{ projects: WorkspaceProject[]; recordsDirectory: string }> {
-	const contents = await readFile(filePath, "utf8");
-	let document: unknown;
-	try {
-		// The workspace has only text keys and values. Keep plain keys like 123 and true as written.
-		document = parse(contents, { mapAsMap: true, schema: "failsafe" });
-	} catch (error) {
-		throw new Error(`Invalid workspace file ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
-	}
-	if (!(document instanceof Map) || !(document.get("projects") instanceof Map)) {
-		throw new Error(`Invalid workspace file ${filePath}: expected a projects mapping with one key per project.`);
-	}
-
-	const entries: Map<unknown, unknown> = document.get("projects");
-	const configuredDirectory = document.get("backlog_directory");
-	const recordsDirectory =
-		configuredDirectory === undefined
-			? DEFAULT_DIRECTORIES.BACKLOG
-			: typeof configuredDirectory === "string" &&
-				normalizeProjectBacklogDirectory(configuredDirectory.replace(/\\/g, "/"));
-	if (!recordsDirectory)
-		throw new Error(
-			`Invalid workspace file ${filePath}: backlog_directory must be a folder relative to the workspace file.`,
-		);
-	const projects: WorkspaceProject[] = [];
-	const projectDirectories = new Map<string, WorkspaceProject>();
-	for (const [id, entry] of entries) {
-		if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(id)) {
-			throw new Error(
-				`Invalid workspace file ${filePath}: project keys must start with a letter or digit and contain only letters, digits, underscores or hyphens.`,
-			);
-		}
-		const path: unknown = entry instanceof Map ? entry.get("path") : undefined;
-		const name: unknown = entry instanceof Map ? entry.get("name") : undefined;
-		if (typeof path !== "string" || !path.trim()) {
-			throw new Error(`Invalid workspace file ${filePath}: project "${id}" needs a path.`);
-		}
-		if (name !== undefined && (typeof name !== "string" || !name.trim())) {
-			throw new Error(`Invalid workspace file ${filePath}: the name for project "${id}" must be a non-empty string.`);
-		}
-		const project: WorkspaceProject = { id, path: resolve(dirname(filePath), path) };
-		if (typeof name === "string") project.name = name;
-		projects.push(project);
-
-		let identity: string;
-		try {
-			project.path = await realpath(project.path);
-			// Two different checkout roots may configure the same Backlog folder. That is one set of records.
-			const dataDirectory = resolveBacklogDirectory(project.path).backlogPath ?? project.path;
-			identity = await directoryIdentity(dataDirectory);
-		} catch (error) {
-			project.error = error instanceof Error ? error.message : String(error);
-			continue;
-		}
-
-		const first = projectDirectories.get(identity);
-		if (first) {
-			first.error ??= `Same project data directory as "${id}".`;
-			project.error = `Same project data directory as "${first.id}".`;
-		} else {
-			projectDirectories.set(identity, project);
-		}
-	}
-	return { projects, recordsDirectory };
+function slugifyProjectId(raw: string): string {
+	const cleaned = raw
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/g, "-")
+		.replace(/-+/g, "-")
+		.replace(/^[-_]+|[-_]+$/g, "");
+	return cleaned || "project";
 }
 
-export async function readWorkspaceProjects(filePath: string): Promise<WorkspaceProject[]> {
-	return (await readWorkspaceFile(filePath)).projects;
+function formatRelativePath(fromRoot: string, targetPath: string): string {
+	const rel = relative(fromRoot, targetPath).replace(/\\/g, "/");
+	if (!rel) return ".";
+	return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
-/** Resolve existing ancestors too: the first save can create the configured records folder. */
-async function canonicalFolder(path: string): Promise<string> {
-	try {
-		return await realpath(path);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(path) === path) throw error;
-		return join(await canonicalFolder(dirname(path)), basename(path));
-	}
-}
-
-const recordFolders = [
-	"",
-	DEFAULT_DIRECTORIES.DOCS,
-	DEFAULT_DIRECTORIES.DECISIONS,
-	DEFAULT_DIRECTORIES.ARCHIVE_DOCS,
-	DEFAULT_DIRECTORIES.ARCHIVE_DECISIONS,
-];
-
-/** A records folder can be a symlink even when the data root is a distinct ordinary directory. */
-async function recordLocations(data: string) {
-	return await Promise.all(
-		recordFolders.map(async (folder) => {
-			const path = await canonicalFolder(join(data, folder));
-			return { path, identity: await directoryIdentity(path) };
-		}),
+function detectGromaBundle(projectDir: string): boolean {
+	return (
+		existsSync(join(projectDir, "groma", "config.json")) ||
+		existsSync(join(projectDir, "groma", "index.md")) ||
+		existsSync(join(projectDir, ".groma", "config.json")) ||
+		existsSync(join(projectDir, ".groma", "index.md"))
 	);
 }
 
-/** Workspace storage must never expose or accept writes to member records through another scope. */
-export async function workspaceRecordLocation(file: string) {
-	const { projects, recordsDirectory } = await readWorkspaceFile(file);
-	const root = dirname(resolve(file));
-	const workspace = await recordLocations(join(root, recordsDirectory));
-	const roots = new Set([root, ...projects.map((project) => project.path)]);
-	for (const projectRoot of roots) {
-		const project = resolveBacklogDirectory(projectRoot);
-		// Creating backlog/ or .backlog/ next to a root config with no explicit choice can bind the project to it.
-		const dataFolders = hasAutomaticProjectDirectory(projectRoot)
-			? [join(projectRoot, DEFAULT_DIRECTORIES.BACKLOG), join(projectRoot, DEFAULT_DIRECTORIES.HIDDEN_BACKLOG)]
-			: project.configPath && project.backlogPath
-				? [project.backlogPath]
-				: [];
-		for (const dataFolder of dataFolders) {
-			const projectFolders = await recordLocations(dataFolder);
-			for (const data of projectFolders) {
-				if (
-					workspace.some(
-						(store) =>
-							store.identity === data.identity || isWithin(data.path, store.path) || isWithin(store.path, data.path),
-					)
-				) {
-					throw new Error(
-						`Workspace records overlap project storage at ${data.path}. Set backlog_directory in ${file} to a separate folder.`,
-					);
+function detectOwnBacklogRecords(backlogDir: string | null): boolean {
+	if (!backlogDir || !existsSync(backlogDir)) return false;
+	for (const folder of [
+		DEFAULT_DIRECTORIES.TASKS,
+		DEFAULT_DIRECTORIES.DOCS,
+		DEFAULT_DIRECTORIES.DECISIONS,
+		DEFAULT_DIRECTORIES.DRAFTS,
+	]) {
+		if (existsSync(join(backlogDir, folder))) return true;
+	}
+	return false;
+}
+
+/** Accept either a workspace root directory or its config file path (`backlog/config.yml` or `backlog.config.yml`). */
+export function resolveSuperprojectRoot(rootOrConfigPath: string): string {
+	const resolved = resolve(rootOrConfigPath);
+	try {
+		if (statSync(resolved).isDirectory()) return resolved;
+	} catch {
+		// Fall through when pointing at an uncreated or file path.
+	}
+	const parent = dirname(resolved);
+	if (resolveBacklogDirectory(parent).configPath === resolved) {
+		return parent;
+	}
+	const grandparent = dirname(parent);
+	if (resolveBacklogDirectory(grandparent).configPath === resolved) {
+		return grandparent;
+	}
+	return parent;
+}
+
+async function resolveProjectTreeForPaths(rootDir: string, topLevelPaths: string[]): Promise<WorkspaceProject[]> {
+	if (!topLevelPaths.length) return [];
+
+	const rootResolution = resolveBacklogDirectory(rootDir);
+	const rootReal = await realpath(rootDir).catch(() => rootDir);
+	const rootDataDir = rootResolution.backlogPath ?? join(rootReal, DEFAULT_DIRECTORIES.BACKLOG);
+	const rootIdentity = await directoryIdentity(rootDataDir);
+
+	const results: WorkspaceProject[] = [];
+	const usedIds = new Map<string, string>();
+	const usedNames = new Map<string, string>();
+	const mountedAcrossBranches = new Map<string, WorkspaceProject>();
+
+	const visitProjects = async (
+		parentDir: string,
+		projectPaths: string[],
+		parentEntry: WorkspaceProject | null,
+		ancestorIdentities: Set<string>,
+		depth: number,
+	): Promise<void> => {
+		if (depth > MAX_WORKSPACE_DEPTH) return;
+		const siblingsByIdentity = new Map<string, WorkspaceProject>();
+
+		for (const rawRelPath of projectPaths) {
+			const candidatePath = resolve(parentDir, rawRelPath);
+			const id = slugifyProjectId(basename(candidatePath));
+			const treePath = parentEntry?.treePath ? `${parentEntry.treePath}/${id}` : id;
+			const parentAncestors = parentEntry
+				? [...(parentEntry.ancestors ?? []), { id: parentEntry.id, name: parentEntry.name ?? parentEntry.id }]
+				: undefined;
+			const entry: WorkspaceProject = {
+				id,
+				path: candidatePath,
+				relativePath: formatRelativePath(rootReal, candidatePath),
+				treePath,
+				...(parentEntry
+					? {
+							parentId: parentEntry.id,
+							domainName: parentEntry.name ?? parentEntry.id,
+							ancestors: parentAncestors,
+						}
+					: {}),
+			};
+
+			let realTarget: string;
+			try {
+				realTarget = await realpath(candidatePath);
+				const targetStat = await stat(realTarget);
+				if (!targetStat.isDirectory()) {
+					entry.error = `Not a project directory: ${candidatePath}`;
+					results.push(entry);
+					parentEntry?.children?.push(id);
+					continue;
+				}
+				entry.path = realTarget;
+				entry.relativePath = formatRelativePath(rootReal, realTarget);
+			} catch (error) {
+				entry.error = error instanceof Error ? error.message : String(error);
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+
+			const resolution = resolveBacklogDirectory(realTarget);
+			const dataDir = resolution.backlogPath ?? realTarget;
+			const identity = await directoryIdentity(dataDir);
+
+			if (identity === rootIdentity || ancestorIdentities.has(identity)) {
+				entry.error = `Workspace project cycle or storage overlap with "${identity === rootIdentity ? "." : (parentEntry?.id ?? "ancestor")}".`;
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+
+			const duplicateSibling = siblingsByIdentity.get(identity);
+			if (duplicateSibling) {
+				duplicateSibling.error ??= `Same project data directory as "${id}".`;
+				entry.error = `Same project data directory as "${duplicateSibling.id}".`;
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+			siblingsByIdentity.set(identity, entry);
+
+			// Deduplicate diamond mounts to the exact same physical project directory across branches.
+			const existingMount = mountedAcrossBranches.get(identity);
+			if (existingMount) {
+				parentEntry?.children?.push(existingMount.id);
+				continue;
+			}
+
+			const conflictingIdLocation = usedIds.get(id);
+			if (conflictingIdLocation) {
+				entry.error = `Duplicate project name "${id}" (already mounted at ${conflictingIdLocation}). Workspace project names must be unique.`;
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+
+			entry.hasGroma = detectGromaBundle(realTarget);
+			if (!resolution.configPath) {
+				entry.error = `No Backlog project configuration at ${realTarget}.`;
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+
+			let childConfig: Awaited<ReturnType<FileSystem["loadConfig"]>>;
+			try {
+				childConfig = await new FileSystem(realTarget).loadConfig({ useCache: false });
+			} catch (error) {
+				entry.error = error instanceof Error ? error.message : String(error);
+				results.push(entry);
+				parentEntry?.children?.push(id);
+				continue;
+			}
+
+			if (childConfig?.projectName) {
+				entry.name = childConfig.projectName;
+				const normalizedName = childConfig.projectName.trim().toLowerCase();
+				const conflictingNameLocation = normalizedName ? usedNames.get(normalizedName) : undefined;
+				if (conflictingNameLocation) {
+					entry.error = `Duplicate project name "${childConfig.projectName}" (already used at ${conflictingNameLocation}). Workspace project names must be unique.`;
+					results.push(entry);
+					parentEntry?.children?.push(id);
+					continue;
+				}
+				if (normalizedName) {
+					usedNames.set(normalizedName, entry.relativePath ?? entry.path);
 				}
 			}
+
+			usedIds.set(id, entry.relativePath ?? entry.path);
+			entry.hasOwnRecords = detectOwnBacklogRecords(resolution.backlogPath);
+			mountedAcrossBranches.set(identity, entry);
+			results.push(entry);
+			parentEntry?.children?.push(id);
+
+			if (childConfig?.projects?.length) {
+				entry.isSuperproject = true;
+				entry.children = [];
+				const nextAncestors = new Set(ancestorIdentities);
+				nextAncestors.add(identity);
+				await visitProjects(realTarget, childConfig.projects, entry, nextAncestors, depth + 1);
+			}
+		}
+	};
+
+	await visitProjects(rootReal, topLevelPaths, null, new Set([rootIdentity]), 1);
+	return results;
+}
+
+/** Resolve all configured `projects` recursively from a workspace root or config file. */
+export async function resolveSubprojectTree(rootOrConfigPath: string): Promise<WorkspaceProject[]> {
+	const rootDir = resolveSuperprojectRoot(rootOrConfigPath);
+	const rootResolution = resolveBacklogDirectory(rootDir);
+	if (!rootResolution.configPath) {
+		throw new Error(`No Backlog configuration found at ${rootDir}.`);
+	}
+	const rootFs = new FileSystem(rootDir);
+	const rootConfig = await rootFs.loadConfig({ useCache: false });
+	if (!rootConfig?.projects?.length) {
+		return [];
+	}
+	return await resolveProjectTreeForPaths(rootDir, rootConfig.projects);
+}
+
+export async function readWorkspaceProjects(rootOrConfigPath: string): Promise<WorkspaceProject[]> {
+	return await resolveSubprojectTree(rootOrConfigPath);
+}
+
+export async function workspaceRecordLocation(rootOrConfigPath: string): Promise<{
+	root: string;
+	recordsDirectory: string;
+	projects: WorkspaceProject[];
+}> {
+	const root = resolveSuperprojectRoot(rootOrConfigPath);
+	const resolution = resolveBacklogDirectory(root);
+	const projects = await resolveSubprojectTree(root);
+	return {
+		root,
+		recordsDirectory: resolution.backlogDir ?? DEFAULT_DIRECTORIES.BACKLOG,
+		projects,
+	};
+}
+
+export async function addConfiguredSubprojects(rootDir: string, rawPaths: string[]): Promise<string[]> {
+	const resolution = resolveBacklogDirectory(rootDir);
+	const fs = new FileSystem(rootDir);
+	const existing = await fs.loadConfig({ useCache: false });
+	const previousPaths = [...(existing?.projects ?? [])];
+	const current = [...previousPaths];
+	const seen = new Set(current.map((entry) => entry.replace(/^\.\//, "")));
+	const newlyAddedCanonicals = new Set<string>();
+
+	for (const raw of rawPaths) {
+		const target = resolve(rootDir, raw);
+		const targetStat = await stat(target).catch(() => null);
+		if (!targetStat?.isDirectory()) {
+			throw new Error(`Project directory not found: ${raw}`);
+		}
+		if (resolve(target) === resolve(rootDir)) {
+			throw new Error("Cannot mount the current workspace into itself.");
+		}
+		const rel = formatRelativePath(rootDir, target);
+		const canonical = rel.replace(/^\.\//, "");
+		if (!seen.has(canonical)) {
+			seen.add(canonical);
+			newlyAddedCanonicals.add(canonical);
+			current.push(rel);
 		}
 	}
-	return { root, recordsDirectory, projects };
+
+	const baselineErrors = new Set(
+		(await resolveProjectTreeForPaths(rootDir, previousPaths))
+			.filter((entry) => Boolean(entry.error))
+			.map((entry) => `${entry.relativePath}:${entry.error}`),
+	);
+	const preview = await resolveProjectTreeForPaths(rootDir, current);
+	for (const item of preview) {
+		if (!item.error) continue;
+		const sig = `${item.relativePath}:${item.error}`;
+		if (baselineErrors.has(sig)) continue;
+		if (item.error.startsWith("Duplicate project name") || item.error.startsWith("Same project data directory")) {
+			throw new Error(`Cannot add project "${item.relativePath ?? item.id}": ${item.error}`);
+		}
+		const relCanonical = (item.relativePath ?? "").replace(/^\.\//, "");
+		if (newlyAddedCanonicals.has(relCanonical) && item.error.includes("cycle or storage overlap")) {
+			throw new Error(`Cannot add project "${item.relativePath ?? item.id}": ${item.error}`);
+		}
+	}
+
+	if (existing) {
+		await fs.saveConfig({ ...existing, projects: current });
+		return current;
+	}
+
+	const backlogDir = join(rootDir, DEFAULT_DIRECTORIES.BACKLOG);
+	await mkdir(backlogDir, { recursive: true });
+	const lines = [
+		`project_name: ${JSON.stringify(basename(rootDir))}`,
+		"projects:",
+		...current.map((item) => `  - ${JSON.stringify(item)}`),
+		"",
+	];
+	const configPath = resolution.configPath ?? join(backlogDir, DEFAULT_FILES.CONFIG);
+	await writeFile(configPath, lines.join("\n"), "utf8");
+	return current;
+}
+
+export function normalizeSubprojectSelector(selector: string): string {
+	const trimmed = selector.trim().replace(/\\/g, "/");
+	return trimmed.replace(/\/+$/g, "").replace(/^\.\//, "");
+}
+
+export async function removeConfiguredSubproject(rootDir: string, selector: string): Promise<string[]> {
+	const fs = new FileSystem(rootDir);
+	const existing = await fs.loadConfig({ useCache: false });
+	if (!existing?.projects?.length) {
+		throw new Error("No projects are configured in this workspace.");
+	}
+	const normalizedSelector = normalizeSubprojectSelector(selector);
+	const next = existing.projects.filter((entry) => {
+		const canonical = entry.replace(/^\.\//, "");
+		return (
+			canonical !== normalizedSelector && slugifyProjectId(basename(canonical)) !== normalizedSelector.toLowerCase()
+		);
+	});
+	if (next.length === existing.projects.length) {
+		throw new Error(`Project "${selector}" is not configured in ${fs.configFilePath}.`);
+	}
+	await fs.saveConfig({ ...existing, projects: next.length > 0 ? next : undefined });
+	return next;
 }

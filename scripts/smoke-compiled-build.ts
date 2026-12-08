@@ -2,8 +2,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const executablePath = process.argv[2];
 const expectedVersion = process.argv[3];
@@ -69,24 +67,6 @@ async function captureCleanupFailure(
 	} catch (error) {
 		cleanupFailures.push(new Error(label, { cause: error }));
 	}
-}
-
-function waitForTransportClose(transport: StdioClientTransport): Promise<void> {
-	if (transport.pid === null) {
-		return Promise.resolve();
-	}
-
-	const previousOnClose = transport.onclose;
-	return new Promise((resolveClose, reject) => {
-		transport.onclose = () => {
-			try {
-				previousOnClose?.();
-				resolveClose();
-			} catch (error) {
-				reject(error);
-			}
-		};
-	});
 }
 
 function withTimeout<T>(operation: Promise<T>, label: string, timeoutMs: number, details: () => string): Promise<T> {
@@ -236,7 +216,7 @@ try {
 	await run([executable, "--", "workspace", "list"], workspaceRoot);
 	assert((await readFile(legacyConfig, "utf8")) === configBefore, "Listing the workspace migrated its caller.");
 
-	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git", "--integration-mode", "none"], smokeRoot);
+	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git"], smokeRoot);
 	await run(
 		[executable, "task", "create", "Packaged task", "--description", "Persisted", "--priority", "high"],
 		smokeRoot,
@@ -356,59 +336,6 @@ try {
 		browserStderrOutput ? `stderr:\n${browserStderrOutput}` : "",
 	);
 
-	let mcpStderr = "";
-	const transport = new StdioClientTransport({
-		command: executable,
-		args: ["mcp", "start", "--cwd", smokeRoot, "--debug"],
-		cwd: smokeRoot,
-		stderr: "pipe",
-	});
-	transport.stderr?.on("data", (chunk) => {
-		mcpStderr += chunk.toString();
-	});
-
-	const client = new Client({ name: "Compiled MCP Smoke Test", version: "1.0.0" }, { capabilities: {} });
-	let mcpFailure: CapturedFailure | undefined;
-	try {
-		await withTimeout(client.connect(transport), "MCP connect", operationTimeout, () => ` stderr:\n${mcpStderr}`);
-		const tools = await withTimeout(
-			client.listTools(),
-			"MCP listTools",
-			operationTimeout,
-			() => ` stderr:\n${mcpStderr}`,
-		);
-		assert(
-			tools.tools.some((tool) => tool.name === "task_list"),
-			"Compiled MCP server is missing task_list.",
-		);
-		const resources = await withTimeout(
-			client.listResources(),
-			"MCP listResources",
-			operationTimeout,
-			() => ` stderr:\n${mcpStderr}`,
-		);
-		assert(
-			resources.resources.some((resource) => resource.uri === "backlog://workflow/overview"),
-			"Compiled MCP server is missing its workflow overview resource.",
-		);
-	} catch (error) {
-		mcpFailure = { error };
-	}
-
-	const transportClosed = settle(waitForTransportClose(transport));
-	const mcpCleanupFailures: Error[] = [];
-	await captureCleanupFailure(mcpCleanupFailures, "Failed to close compiled MCP client.", async () => {
-		await client.close();
-	});
-	await captureCleanupFailure(mcpCleanupFailures, "Compiled MCP child process did not close.", async () => {
-		await unwrapOutcome(transportClosed, "MCP child close");
-	});
-	throwAfterCleanup(
-		"Compiled MCP smoke check",
-		mcpFailure,
-		mcpCleanupFailures,
-		mcpStderr ? `stderr:\n${mcpStderr}` : "",
-	);
 	// A real filesystem write failure must be reported to callers with a nonzero exit.
 	await rm(tasksDirectory, { recursive: true });
 	await writeFile(tasksDirectory, "This file blocks the task directory.");

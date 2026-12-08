@@ -1,22 +1,26 @@
 import { type Ref, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { type TranslateFn, useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import PropertySelect from "./PropertySelect";
 
-const standardStatuses = new Map([
-	["proposed", { label: "Proposed", badge: "border-you/30 bg-you-bg text-you" }],
-	["accepted", { label: "Accepted", badge: "border-line bg-surface-2 text-ink" }],
-	["rejected", { label: "Rejected", badge: "border-transparent bg-blocked-bg text-blocked" }],
-	["superseded", { label: "Superseded", badge: "border-dashed border-line bg-surface text-ink-3" }],
+const standardStatuses = new Map<string, { label: string; labelKey: TranslationKey; badge: string }>([
+	["proposed", { label: "Proposed", labelKey: "decisions.statusProposed", badge: "border-you/30 bg-you-bg text-you" }],
+	["accepted", { label: "Accepted", labelKey: "decisions.statusAccepted", badge: "border-line bg-surface-2 text-ink" }],
+	["rejected", { label: "Rejected", labelKey: "decisions.statusRejected", badge: "border-transparent bg-blocked-bg text-blocked" }],
+	["superseded", { label: "Superseded", labelKey: "decisions.statusSuperseded", badge: "border-dashed border-line bg-surface text-ink-3" }],
 ]);
 
 export function isStandardDecisionStatus(status: string): boolean {
 	return standardStatuses.has(status.toLowerCase());
 }
 
-export function decisionStatusLabel(status: string): string {
-	return standardStatuses.get(status)?.label ?? status;
+export function decisionStatusLabel(status: string, t?: TranslateFn): string {
+	const entry = standardStatuses.get(status.toLowerCase());
+	if (!entry) return status;
+	return t ? t(entry.labelKey) : entry.label;
 }
 
 /**
@@ -67,7 +71,7 @@ interface DecisionStatusSelectProps {
 	saving?: boolean;
 	describedBy?: string;
 	invalid?: boolean;
-	ref?: Ref<HTMLSelectElement>;
+	ref?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -86,8 +90,9 @@ export function DecisionStatusSelect({
 	ref,
 }: DecisionStatusSelectProps) {
 	const { workspaceRecords } = useBrowserAccess();
-	const defaultLabel = workspaceRecords ? "Workspace default" : "Project default";
-	const choiceLabel = (status: string) => (status ? decisionStatusLabel(status) : defaultLabel);
+	const { t } = useI18n();
+	const defaultLabel = workspaceRecords ? t("decisions.workspaceDefault") : t("decisions.projectDefault");
+	const choiceLabel = (status: string) => (status ? decisionStatusLabel(status, t) : defaultLabel);
 	// Listed once, in its configured spelling when the configuration has it.
 	const storedChoice = configuredDecisionStatus(stored, statuses);
 	const choices = statuses.includes(storedChoice) ? statuses : [storedChoice, ...statuses];
@@ -95,7 +100,7 @@ export function DecisionStatusSelect({
 		<>
 			<PropertySelect
 				ref={ref}
-				label="Decision status"
+				label={t("decisions.decisionStatus")}
 				value={configuredDecisionStatus(value, statuses)}
 				choices={choices.map((status) => ({ value: status, label: choiceLabel(status) }))}
 				onChange={onChange}
@@ -121,19 +126,21 @@ export function DecisionStatusSelect({
  */
 export function DecisionStatusBadge({
 	status,
-	label = decisionStatusLabel(status),
+	label,
 	caret = false,
 }: {
 	status: string;
 	label?: string;
 	caret?: boolean;
 }) {
+	const { t } = useI18n();
+	const resolvedLabel = label ?? decisionStatusLabel(status, t);
 	const badge = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
 	return (
 		<span
 			className={`inline-flex ${caret ? "min-h-5" : "min-h-6"} items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${badge}`}
 		>
-			{label}
+			{resolvedLabel}
 			{caret && (
 				<svg
 					viewBox="0 0 16 16"
@@ -154,8 +161,9 @@ export function DecisionStatusBadge({
 
 /** The small shapes distinguish the four standard decision statuses even when the label column does not fit. */
 export function DecisionStatusMark({ status }: { status: string }) {
+	const { t } = useI18n();
 	const kind = status.toLowerCase();
-	const label = kind === "proposed" ? "Proposed, waiting for a decision" : decisionStatusLabel(status);
+	const label = kind === "proposed" ? t("decisions.proposedWaiting") : decisionStatusLabel(status, t);
 	return (
 		<svg width="12" height="12" viewBox="0 0 12 12" fill="none" role="img" aria-label={label}>
 			<title>{label}</title>

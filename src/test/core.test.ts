@@ -550,9 +550,6 @@ describe("Core", () => {
 			core.git.listRecentBranches = async () => {
 				throw new Error("Statistics must not use the legacy local-branch loader");
 			};
-			core.git.listRecentRemoteBranches = async () => {
-				throw new Error("Statistics must not use the legacy remote-branch loader");
-			};
 			const statistics = (await core.loadAllTasksForStatistics()).tasks;
 			expect(statistics.map((task) => task.title).sort()).toEqual([
 				"Active branch identity",

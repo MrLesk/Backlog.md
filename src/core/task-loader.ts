@@ -9,16 +9,16 @@ import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
  * - Remote branch tasks
  */
 
-import { ARCHIVED_TASK_DIRECTORIES, DEFAULT_DIRECTORIES } from "../constants/index.ts";
+import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { GitBranchTip, GitOperations, GitTreeBlob } from "../git/operations.ts";
 import { parseTask } from "../markdown/parser.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
 import { extractAnyPrefix } from "../utils/prefix-config.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, normalizeTaskIdentity } from "../utils/task-path.ts";
-import type { TaskDirectoryType } from "./cross-branch-tasks.ts";
 import {
 	idsWithDifferentFilenameTitles,
 	normalizeTaskIdentityPath,
+	type TaskDirectoryType,
 	type TaskIdentityRecord,
 } from "./task-identity-index.ts";
 
@@ -54,7 +54,7 @@ function extractConfiguredTaskId(filePath: string, prefix: string): string | nul
 const STATE_DIRECTORIES: Array<{ path: string; type: TaskDirectoryType }> = [
 	{ path: "tasks", type: "task" },
 	{ path: "drafts", type: "draft" },
-	...ARCHIVED_TASK_DIRECTORIES.map((path) => ({ path, type: "archived" as const })),
+	{ path: DEFAULT_DIRECTORIES.ARCHIVE_TASKS, type: "archived" },
 ];
 
 function getTaskTypeFromPath(path: string, backlogDir: string): TaskDirectoryType | null {

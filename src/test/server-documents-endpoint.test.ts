@@ -28,7 +28,6 @@ describe("BacklogServer document endpoints", () => {
 			projectName: "Server Documents",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});
@@ -336,7 +335,6 @@ async function startServerWithColliding(secondDocumentId: string, secondDecision
 		projectName: "Server Content Identity",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 	});

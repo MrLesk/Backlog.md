@@ -16,7 +16,6 @@ function initRequest(body: Record<string, unknown>): Request {
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({
 			projectName: "Server Init",
-			integrationMode: "none",
 			...body,
 		}),
 	});

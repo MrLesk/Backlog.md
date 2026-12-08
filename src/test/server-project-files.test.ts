@@ -84,7 +84,6 @@ beforeEach(async () => {
 		projectName: "Project Files",
 		statuses: ["To Do", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "yyyy-mm-dd",
 		remoteOperations: false,
 		checkActiveBranches: false,

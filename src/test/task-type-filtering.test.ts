@@ -89,13 +89,7 @@ describe("task type filtering", () => {
 		expect(tasks.map((task) => task.title)).toEqual(["Shared API failure"]);
 	});
 
-	it("uses the same type semantics in direct filesystem, content-store, and interactive search helpers", async () => {
-		const filesystemTasks = await core.filesystem.listTasks({ type: ["feature", "SPIKE"] });
-		expect(filesystemTasks.map((task) => task.title).sort()).toEqual([
-			"Shared API capability",
-			"Shared API exploration",
-		]);
-
+	it("uses the same type semantics in content-store and interactive search helpers", async () => {
 		const store = new ContentStore(core.filesystem);
 		try {
 			await store.ensureInitialized();
@@ -168,7 +162,7 @@ describe("task type filtering", () => {
 		expect(searchHelp).toContain("task-type: one or more of configured task types: Bug, Epic");
 		expect(searchHelp).toContain('backlog search "crash" --task-type "Bug" --plain');
 
-		const taskCreationGuide = await $`bun ${cliPath} instructions task-creation`.cwd(testDir).text();
+		const taskCreationGuide = await $`bun ${cliPath} agent-instructions task-creation`.cwd(testDir).text();
 		expect(taskCreationGuide).toContain('backlog task list --type "Bug" --plain');
 		expect(taskCreationGuide).not.toContain("--type bug,spike");
 

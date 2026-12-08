@@ -16,32 +16,32 @@ All examples use the `backlog` command, available after installing the `backlog.
 - **Project name** – identifier for your backlog (defaults to the current directory on re-run).
 - **Backlog folder** – choose `backlog/`, `.backlog/`, or a custom project-relative path.
 - **Config location** – for built-in folders, choose folder-local `config.yml` or root `backlog.config.yml`; custom paths use root `backlog.config.yml`.
-- **Integration choice** – decide whether your AI tools use **CLI instructions** (recommended), the optional **MCP connector**, or no AI setup.
-- **Instruction files (CLI path)** – the CLI setup writes a short nudge to AGENTS.md by default in non-interactive setup. `--agent-instructions cursor` also selects AGENTS.md, and the interactive CLI and Web setup identify Cursor under that shared target. Existing user-managed `.cursor/rules` files may coexist; Backlog.md does not migrate or remove them, and repeated initialization preserves non-Backlog content in AGENTS.md.
-- **Advanced settings prompt** – default answer "No" finishes init immediately; choosing "Yes" jumps straight into the advanced wizard documented in [ADVANCED-CONFIG.md](ADVANCED-CONFIG.md).
+- **Agent instructions** - writes or updates the short `backlog agent-instructions` block in `AGENTS.md` (and also updates `CLAUDE.md` if `CLAUDE.md` already exists in the project root), preserving any non-Backlog content.
+- **Advanced settings prompt** - default answer "No" finishes init immediately; choosing "Yes" jumps straight into the advanced wizard documented in [ADVANCED-CONFIG.md](ADVANCED-CONFIG.md).
 
 The advanced wizard includes interactive Definition of Done defaults editing (add/remove/reorder/clear), so project checklist defaults can be managed without manual YAML edits.
 
-You can rerun the wizard anytime with `backlog config`. All existing CLI flags (for example `--defaults`, `--agent-instructions`) continue to provide fully non-interactive setups, and init also supports `--backlog-dir <path>` plus `--config-location <folder|root>` for scripted configuration.
+You can rerun the wizard anytime with `backlog config`. Scripted setups can pass `--defaults`, `--no-git`, `--task-prefix <prefix>`, `--backlog-dir <path>`, and `--config-location <folder|root>`.
 
-Humans and agents can run `backlog instructions` for workflow guides and `backlog instructions overview` for the overview.
+Humans can run `backlog instructions` (or `backlog instructions authoring`) to read the shipped human guides, and AI agents run `backlog agent-instructions` to read the agent workflow guides.
 
 ## Work with several projects
 
-Keep a `backlog-workspace.yml` file in the folder you open as your workspace. Its `projects` mapping gives each checkout a key and a path relative to the file, or an absolute path. Run `backlog workspace list --plain` to see the keys. For example, `backlog --workspace-project api task view TASK-1 --plain` reads the task from the checkout named `api`. The same selector works with `board` and other project commands. To use a differently named manifest, add `--workspace-file <path>` before the command.
+List child project paths under `projects` in `backlog/config.yml` (or `backlog.config.yml`) or run `backlog workspace add ./services/api ./apps/web` in the folder you open as your workspace. Every project in the workspace tree must have a unique project name. Run `backlog workspace list --plain` to see the project IDs and relative paths. Pass `--project <project>` before or after any command to run inside that project (for example, `backlog task view TASK-1 --project api --plain` or `backlog board --project api`). Pass `--project .` to target records stored directly in the workspace root.
 
-Run `backlog agents --update-instructions` in the workspace folder to install the startup instruction for your tools. The same instruction runs `backlog instructions overview` in the current folder. A person or agent starting inside a project uses the usual project commands and sees only its own records. When both configurations are in one folder, use an explicit manifest to open the workspace.
+Run `backlog init` in the workspace folder to install or refresh the startup instruction in `AGENTS.md` (and `CLAUDE.md` when present). The instruction runs `backlog agent-instructions` in the current folder. A person or agent starting inside a child project uses the usual project commands and sees only its own records.
 
 ## Documentation
 
-Use the document ID for a managed record or the exact path under the configured docs folder for an ordinary Markdown file, including files in hidden folders and nested README files. Prefix the path with `./` to select that file even when a managed document has the same ID. Change its title or body with `doc update`, or press `e` in the interactive document reader. The first edit to a file without front matter saves its displayed title in a new header. Other metadata and the filename stay intact. Lifecycle commands such as archive require a managed ID.
+Use the document ID for a managed record or the exact path under the configured docs folder for an ordinary Markdown file, including files in hidden folders and nested README files. Prefix the path with `./` to select that file even when a managed document has the same ID. Change its title or body with `doc edit`, adopt it into a managed ID with `doc adopt`, or press `e` in the interactive document reader. The first edit to a file without front matter saves its displayed title in a new header. Other metadata and the filename stay intact. Lifecycle commands such as archive, promote, and demote require a managed ID.
 
-- Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree.
+- Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree. At a workspace root, `doc list`, `doc search`, `decision list`, and `decision search` aggregate across the workspace subtree, while `doc view` and `decision view` resolve unique IDs automatically.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
-- Use `backlog doc update doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
-- Use `backlog doc search "query"` to search documents. Each result includes its ID or file selector and a command to open it. Use `--limit <number>` to cap results. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc update`.
-- Use `backlog doc archive doc-1` to archive a document you no longer need. Its file moves unchanged to the same relative path under `backlog/archive/docs/`, and its ID stays reserved, so no new document receives it. An archived document leaves `backlog doc list` and search, stays viewable with `backlog doc view <docId>`, and is read-only: `backlog doc update` on it fails until it is restored. Archiving changes no task. The command prints the tasks and drafts whose documentation list names the moved file, so you can update them.
-- Use `backlog doc restore doc-1` to bring an archived document back. Its file moves unchanged to the same relative path under `backlog/docs/`, and it keeps its ID and can be updated again. A file already at that path is never replaced.
+- Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
+- Use `backlog doc adopt ./guides/README.md` to promote an ordinary Markdown file in `backlog/docs` into an ID-managed `doc-N` record.
+- Use `backlog doc search "query"` to search documents. Each result includes its ID or file selector and a command to open it. Use `--limit <number>` to cap results, or `--json` for structured output. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc edit`.
+- Use `backlog doc archive doc-1` to archive a document you no longer need. Its file moves unchanged to the same relative path under `backlog/archive/docs/`, and its ID stays reserved, so no new document receives it. An archived document leaves `backlog doc list` (use `--archived` to list archived docs) and search, stays viewable with `backlog doc view <docId>`, and is read-only: `backlog doc edit` on it fails until it is restored. Archiving changes no task. The command prints the tasks and drafts whose documentation list names the moved file, so you can update them.
+- Use `backlog doc restore doc-1` to bring an archived document back. Its file moves unchanged to the same relative path under `backlog/docs/`, and it keeps its ID and can be edited again. A file already at that path is never replaced.
 - Removing a document takes two steps: `backlog doc archive doc-1`, then `backlog doc delete doc-1`. Delete works only on an archived document and asks no question. It removes the file from `backlog/archive/docs/` (a file that is a symbolic link is removed as a link) and releases the ID once no other file and no committed file on any branch uses the number. Delete changes no task: it prints the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
 - Document paths are always relative to the docs directory. Absolute paths and traversal segments such as `..` are rejected.
 
@@ -120,11 +120,11 @@ Mark finished work Done (or the configured final status). During periodic cleanu
 
 Deleting a task takes two steps: archive it, then run `backlog task delete`. Delete permanently removes the archived task and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. It asks no question, because archiving is the confirming step. A task that is not archived is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
 
-Projects that still hold tasks in a `completed` folder keep working: those tasks are read as archived tasks. `backlog doctor` reports them, and `backlog doctor --fix` moves them into `archive/tasks` without changing file names or IDs. If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board always keeps its ID.
+If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board always keeps its ID.
 
 ### Task list order
 
-Without `--sort`, `task list` orders tasks by ordinal, then priority, then ID: tasks that have an ordinal come first, lowest ordinal first, and priorities rank in the configured order. `--sort priority`, `--sort id`, and `--sort ordinal` order by that field and then by ID. Plain output groups the ordered tasks by status in the configured status order, except that `--sort priority` prints one flat list; `--json` returns the ordered tasks as one flat array. The interactive list shows the same tasks in the same order and status groups as `--plain` for the same options, and MCP `task_list`, which has no sort option, uses the order without `--sort`.
+Without `--sort`, `task list` orders tasks by ordinal, then priority, then ID: tasks that have an ordinal come first, lowest ordinal first, and priorities rank in the configured order. `--sort priority`, `--sort id`, and `--sort ordinal` order by that field and then by ID. Plain output groups the ordered tasks by status in the configured status order, except that `--sort priority` prints one flat list; `--json` returns the ordered tasks as one flat array. The interactive list shows the same tasks in the same order and status groups as `--plain` for the same options.
 
 ### Paging long lists
 
@@ -173,7 +173,7 @@ Each successful response is one pretty-printed JSON document followed by a newli
 | `decision list --json` | `{ "schemaVersion": 1, "kind": "decision-list", "decisions": [...] }` |
 | `search [query] --json` | `{ "schemaVersion": 1, "kind": "search", "results": [...] }` |
 
-Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `project`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded. `project` reports the task's `project:` frontmatter and is `null` when the task has none. Setting or filtering by it requires a `projects:` list in the project config. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` only for a task on the board in the first configured status whose dependencies all resolve to completed tasks. Started and finished tasks are excluded. Unknown or ambiguous dependencies keep a task out of Ready. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
+Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` only for a task on the board in the first configured status whose dependencies all resolve to completed tasks. Started and finished tasks are excluded. Unknown or ambiguous dependencies keep a task out of Ready. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
 
 Task summaries also include `needsFeedback`, true while any task question has no answer. Draft list entries omit it. Questions live in the task body and have no effect on status, assignee, or readiness.
 
@@ -346,7 +346,7 @@ Manage task dependencies to express execution order:
 
 Task detail shows the whole dependency context around the selected task, under `Dependency Graph`, directly above the description. It is derived and read-only, and it replaces the raw `Dependencies:` ID list in plain output: the graph names the same direct dependencies and resolves their titles, status, and everything behind them.
 
-Every plain task output uses this one layout, so `task create --plain`, `task edit --plain`, `task view --plain`, and the MCP task results all render identically. `--json` is unaffected: `task.dependencies` remains the editable direct list alongside `task.dependencyGraph`.
+Every plain task output uses this one layout, so `task create --plain`, `task edit --plain`, and `task view --plain` all render identically. `--json` is unaffected: `task.dependencies` remains the editable direct list alongside `task.dependencyGraph`.
 
 ```text
 Dependency Graph:
@@ -363,7 +363,7 @@ Dependents (2 direct, 2 total):
 - **Edge direction.** A dependency edge points from the task that declares it to the task it depends on, so the task it points at blocks the task it comes from.
 - **Direct versus transitive.** `Depends on` lists everything the selected task transitively depends on; `Dependents` lists everything that transitively depends on it. Nesting shows the distance: the outermost entries are direct relationships and everything indented below them is transitive. The heading counts both, as `N direct, M total`.
 - **Dependents.** "Dependents" means the tasks this one blocks. It is the reverse of the task's own dependency list, and nothing on it is editable from here; change it on the task that declares it.
-- **Visibility.** The graph resolves against exactly what task detail can already see: the current checkout including archived tasks for the CLI, TUI, and MCP, and the configured cross-branch corpus in the browser. An archived task keeps its ID, so a dependency on it keeps resolving; it reads as `[completed]` only when it is in the final status and keeps blocking otherwise.
+- **Visibility.** The graph resolves against exactly what task detail can already see: the current checkout including archived tasks for the CLI and TUI, and the configured cross-branch corpus in the browser. An archived task keeps its ID, so a dependency on it keeps resolving; it reads as `[completed]` only when it is in the final status and keeps blocking otherwise.
 - **Cycles and repeats.** Every task appears once. A relationship that points back into the branch above it is marked `(cycle)`, and a task already shown elsewhere in the same section is marked `(shown above)` rather than being expanded again.
 - **Unresolved identities.** `unknown task ID` means no visible task claims that ID. `ambiguous task ID` means more than one record claims it, so nothing is chosen. Neither is ever treated as satisfied, and the graph never traverses past one, so anything behind it is left out rather than reported as resolved. Diagnose and repair duplicate IDs with `backlog doctor` before trusting a graph that reports one.
 
@@ -399,13 +399,15 @@ To keep the Web UI running in the background with auto-start on boot, see [Runni
 | Create doc | `backlog doc create "API Guidelines"` |
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
 | Create with type | `backlog doc create "Architecture" -t guide` |
-| Update content | `backlog doc update doc-1 --content "Updated markdown"` |
-| Update metadata/path | `backlog doc update doc-1 --title "Setup Handbook" -t guide --tags setup,runbook -p guides` |
-| List docs | `backlog doc list` |
+| Edit content | `backlog doc edit doc-1 --content "Updated markdown"` |
+| Edit metadata/path | `backlog doc edit doc-1 --title "Setup Handbook" -t guide --tags setup,runbook -p guides` |
+| Adopt Markdown file | `backlog doc adopt "./guides/Team Handbook.md"` |
+| List docs | `backlog doc list` (add `--archived` for archived docs, `--json` for structured output) |
 | Search docs | `backlog doc search "architecture" --limit 5` |
-| View doc | `backlog doc view doc-1` |
+| View doc | `backlog doc view doc-1` (add `--json` for structured output including backlinks) |
 | View a Markdown file | `backlog doc view "./guides/Team Handbook.md" --plain` |
-| Change its title | `backlog doc update "./guides/Team Handbook.md" --title "Team operations"` |
+| Change its title | `backlog doc edit "./guides/Team Handbook.md" --title "Team operations"` |
+| Promote / demote doc | `backlog doc promote doc-1 --project shop-fe` / `backlog doc demote doc-1` |
 | Archive doc | `backlog doc archive doc-1` (move the document to `backlog/archive/docs/`; its ID stays reserved and it becomes read-only) |
 | Restore doc | `backlog doc restore doc-1` (move an archived document back to `backlog/docs/` with the same ID) |
 | Delete doc | `backlog doc delete doc-1` (archived documents only; no prompt; removes the file and releases the ID) |
@@ -421,7 +423,9 @@ Document and decision updates automatically keep unknown top-level YAML frontmat
 | Create with status | `backlog decision create "Migrate to TypeScript" -s proposed` |
 | View decision | `backlog decision view decision-1 --plain` (also reads archived decisions); use `--json` for versioned JSON |
 | Edit content or title | `backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""` |
-| Change status | `backlog decision edit decision-1 -s superseded` (run `backlog config get decisionStatuses` for valid values and edit `decision_statuses` in the project configuration file to change them) |
+| Change status | `backlog decision accept decision-1` / `backlog decision reject decision-1` / `backlog decision edit decision-1 -s superseded` |
+| Supersede decision | `backlog decision supersede decision-1 "New approach" --decision "Use SQLite"` or `backlog decision supersede decision-1 --with decision-2` |
+| Search decisions | `backlog decision search "postgres" --limit 5` |
 | Set replacement | `backlog decision edit decision-1 --superseded-by decision-2` (does not change status; combine with `-s superseded` if needed) |
 | Clear replacement | `backlog decision edit decision-1 --superseded-by ""` |
 | Archive decision | `backlog decision archive decision-1` (move the decision to `backlog/archive/decisions/`; its ID stays reserved and it becomes read-only) |
@@ -434,15 +438,15 @@ The four section flags replace content; an empty value clears that section and o
 - Use `backlog decision restore decision-1` to bring an archived decision back to `backlog/decisions/` with the same ID. A file of that name already there is never replaced.
 - Removing a decision takes two steps: `backlog decision archive decision-1`, then `backlog decision delete decision-1`. Delete works only on an archived decision and asks no question. It removes the file from `backlog/archive/decisions/` (a file that is a symbolic link is removed as a link) and releases the ID once no other file and no committed file on any branch uses the number. Delete changes no task: it prints the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
 
-## Agent Instructions
+## Instructions & Agent Guides
 
 | Action                                          | Example                                              |
 |-------------------------------------------------|------------------------------------------------------|
 | Open the local CLI documentation entry point | `backlog` |
-| List workflow guides | `backlog instructions` |
-| Required first read for task workflow | `backlog instructions overview` |
-| Read a detailed workflow guide | `backlog instructions task-execution` |
-| Update CLI agent instruction files | `backlog agents --update-instructions` (updates CLAUDE.md, AGENTS.md, GEMINI.md, .github/copilot-instructions.md) |
+| Open or print shipped human guides | `backlog instructions` / `backlog instructions authoring --plain` |
+| Print the agent overview and guide table | `backlog agent-instructions` |
+| Read a named agent workflow guide | `backlog agent-instructions task-execution` |
+| Refresh `AGENTS.md` (and `CLAUDE.md` when present) | `backlog init` |
 
 ## Maintenance
 

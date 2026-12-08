@@ -33,23 +33,19 @@ describe("Auto-commit configuration", () => {
 			expect(config?.autoCommit).toBe(false);
 		});
 
-		it("should migrate existing config to include autoCommit", async () => {
-			// Create config without autoCommit
+		it("defaults autoCommit to false when omitted from config", async () => {
 			const oldConfig: BacklogConfig = {
 				projectName: "Test Project",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 			};
 			await core.filesystem.saveConfig(oldConfig);
 
-			// Trigger migration
-			await core.ensureConfigMigrated();
-
-			const migratedConfig = await core.filesystem.loadConfig();
-			expect(migratedConfig).toBeDefined();
-			expect(migratedConfig?.autoCommit).toBe(false);
+			const loadedConfig = await core.filesystem.loadConfig();
+			expect(loadedConfig).toBeDefined();
+			expect(loadedConfig?.autoCommit).toBeUndefined();
+			expect(await core.shouldAutoCommit()).toBe(false);
 		});
 	});
 

@@ -1,4 +1,5 @@
 import type { Task } from "../../types";
+import type { TranslateFn } from "../contexts/I18nContext";
 import { createUrlPath } from "../utils/urlHelpers";
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, taskLayoutOfPath } from "./task-view.ts";
 import { projectIdFromPath, projectPageBase } from "./workspace.ts";
@@ -72,7 +73,9 @@ export function pageBeneath(location: BrowserAddress, overviewProject?: string):
 
 /** Within the global Overview router, a panel names its checkout in the query; an expanded task names it in the path. */
 export function overviewTaskProject({ pathname, search }: PageAddress): string | undefined {
-	if (pathname !== "/") return projectIdFromPath(pathname);
+	if (taskRouteOf({ pathname, search })?.presentation === "page") {
+		return projectIdFromPath(pathname);
+	}
 	const projects = new URLSearchParams(search).getAll("project");
 	return projects.length === 1 ? projects[0] : undefined;
 }
@@ -124,7 +127,10 @@ export function taskLinkTarget(
 }
 
 /** The accessible name of a link that opens a task, the same wherever the link is. */
-export function taskLinkLabel(task: Pick<Task, "id" | "title">): string {
+export function taskLinkLabel(task: Pick<Task, "id" | "title">, t?: TranslateFn): string {
+	if (t) {
+		return task.title ? t("common.openItem", { id: task.id, title: task.title }) : t("common.openId", { id: task.id });
+	}
 	return task.title ? `Open ${task.id}: ${task.title}` : `Open ${task.id}`;
 }
 

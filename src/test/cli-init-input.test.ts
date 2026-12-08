@@ -57,7 +57,7 @@ describe("CLI init with closed stdin", () => {
 
 		test(`accepts a fully specified ${git ? "Git" : "filesystem-only"} initialization`, async () => {
 			if (git) await $`git init -b main`.cwd(testDir).quiet();
-			const args = ["Input Test", "--defaults", "--integration-mode", "none"];
+			const args = ["Input Test", "--defaults"];
 			if (!git) args.push("--no-git");
 
 			const result = await initWithClosedInput(args);

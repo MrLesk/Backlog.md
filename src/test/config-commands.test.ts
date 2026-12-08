@@ -60,11 +60,11 @@ describe("Config commands", () => {
 			expect(saved).toContain(comment);
 	});
 
-	it("keeps comments when replacing or clearing known settings and normalizes their aliases", async () => {
+	it("keeps comments when replacing or clearing known settings", async () => {
 		const path = core.filesystem.configFilePath;
 		await Bun.write(
 			path,
-			'project_name: "Comments"\nstatuses:\n  - To Do # Pending work\n  - Done\nlabels: []\n# Editor preference\ndefault_editor: "code" # Wait for edits\ndefault_editor: "vi"\non_status_change: "old command" # Status hook\nfilesystemOnly: true\n',
+			'project_name: "Comments"\nstatuses:\n  - To Do # Pending work\n  - Done\nlabels: []\n# Editor preference\ndefault_editor: "code" # Wait for edits\ndefault_editor: "vi"\nonStatusChange: "old command" # Status hook\nfilesystem_only: true\n',
 		);
 		const config = await core.filesystem.loadConfig();
 		if (!config) throw new Error("Expected the config");
@@ -155,24 +155,22 @@ describe("Config commands", () => {
 		expect(reloaded?.defaultEditor).toBe("code");
 	});
 
-	it.each([String.raw`C:\tools\nvim\bin\nvim.exe`, String.raw`C:\Users\Alex\editor.exe`])(
-		"preserves a legacy literal editor path %s across an unrelated save",
-		async (editor) => {
-			const path = core.filesystem.configFilePath;
-			await Bun.write(
-				path,
-				`project_name: P\nstatuses: [To Do, Done]\nlabels: []\ndefault_editor: "${editor}" # My editor\n`,
-			);
-			core.filesystem.invalidateConfigCache();
-			const config = await core.filesystem.loadConfig();
-			expect(config?.defaultEditor).toBe(editor);
-			if (!config) throw new Error("Expected the config");
-			await core.filesystem.saveConfig({ ...config, maxColumnWidth: 25 });
-			core.filesystem.invalidateConfigCache();
-			expect((await core.filesystem.loadConfig())?.defaultEditor).toBe(editor);
-			expect(await Bun.file(path).text()).toContain("# My editor");
-		},
-	);
+	it("preserves a single-quoted Windows editor path across an unrelated save", async () => {
+		const editor = String.raw`C:\tools\nvim\bin\nvim.exe`;
+		const path = core.filesystem.configFilePath;
+		await Bun.write(
+			path,
+			`project_name: P\nstatuses: [To Do, Done]\nlabels: []\ndefault_editor: '${editor}' # My editor\n`,
+		);
+		core.filesystem.invalidateConfigCache();
+		const config = await core.filesystem.loadConfig();
+		expect(config?.defaultEditor).toBe(editor);
+		if (!config) throw new Error("Expected the config");
+		await core.filesystem.saveConfig({ ...config, maxColumnWidth: 25 });
+		core.filesystem.invalidateConfigCache();
+		expect((await core.filesystem.loadConfig())?.defaultEditor).toBe(editor);
+		expect(await Bun.file(path).text()).toContain("# My editor");
+	});
 
 	it("preserves custom keys with names inherited by JavaScript objects", async () => {
 		const path = core.filesystem.configFilePath;
@@ -214,13 +212,15 @@ describe("Config commands", () => {
 		expect(await Bun.file(path).text()).toBe(original);
 	});
 
-	it("leaves the config unchanged when preserved YAML cannot be safely written", async () => {
+	it("rejects loading or saving config when custom YAML is malformed", async () => {
 		const path = core.filesystem.configFilePath;
+		const loaded = await core.filesystem.loadConfig();
+		if (!loaded) throw new Error("Expected initial config");
 		const original = `${await Bun.file(path).text()}custom-setting: ["unfinished\n`;
 		await Bun.write(path, original);
-		const config = await core.filesystem.loadConfig();
-		if (!config) throw new Error("Expected recognized settings to remain readable");
-		await expect(core.filesystem.saveConfig({ ...config, maxColumnWidth: 25 })).rejects.toThrow("Cannot save config");
+		core.filesystem.invalidateConfigCache();
+		await expect(core.filesystem.loadConfig()).rejects.toThrow('invalid value for "custom-setting"');
+		await expect(core.filesystem.saveConfig({ ...loaded, maxColumnWidth: 25 })).rejects.toThrow("Cannot save config");
 		expect(await Bun.file(path).text()).toBe(original);
 	});
 
@@ -236,14 +236,12 @@ describe("Config commands", () => {
 			{ editor: "" },
 			{ definitionOfDoneAction: "done" },
 			{ configureWebUI: false },
-			{ installClaudeAgent: false },
 		]);
 
-		const { mergedConfig, installClaudeAgent, installShellCompletions } = await configureAdvancedSettings(core, {
+		const { mergedConfig, installShellCompletions } = await configureAdvancedSettings(core, {
 			promptImpl: promptStub,
 		});
 
-		expect(installClaudeAgent).toBe(false);
 		expect(installShellCompletions).toBe(false);
 		expect(mergedConfig.checkActiveBranches).toBe(true);
 		expect(mergedConfig.remoteOperations).toBe(true);
@@ -278,15 +276,13 @@ describe("Config commands", () => {
 			{ definitionOfDoneAction: "done" },
 			{ configureWebUI: true },
 			{ defaultPort: 7007, autoOpenBrowser: false },
-			{ installClaudeAgent: true },
 		]);
 
-		const { mergedConfig, installClaudeAgent, installShellCompletions } = await configureAdvancedSettings(core, {
+		const { mergedConfig, installShellCompletions } = await configureAdvancedSettings(core, {
 			promptImpl: promptStub,
 			isEditorAvailable: async (editor) => editor === "backlog-test-editor",
 		});
 
-		expect(installClaudeAgent).toBe(true);
 		expect(installShellCompletions).toBe(true);
 		expect(mergedConfig.checkActiveBranches).toBe(true);
 		expect(mergedConfig.remoteOperations).toBe(false);
@@ -333,7 +329,6 @@ describe("Config commands", () => {
 			{ definitionOfDoneItem: "  Final item  " },
 			{ definitionOfDoneAction: "done" },
 			{ configureWebUI: false },
-			{ installClaudeAgent: false },
 		]);
 
 		const { mergedConfig } = await configureAdvancedSettings(core, {
@@ -651,8 +646,7 @@ describe("Config commands", () => {
 		expect(core.filesystem.parseConfig('project_name: "P"\nlabels: ["a, b", "c"]\n').labels).toEqual(["a, b", "c"]);
 	});
 
-	it("reads the config key at column 0, not an indented look-alike inside another key's value", () => {
-		// A nested mapping and a block scalar can both contain a line that looks like a config key.
+	it("reads the root config key, not an indented look-alike inside another key's value", () => {
 		const nested = core.filesystem.parseConfig(
 			'project_name: "P"\nstatuses: [top]\nmeta_thing:\n  statuses: [nested1, nested2]\n',
 		);
@@ -663,47 +657,23 @@ describe("Config commands", () => {
 		);
 		expect(blockScalar.statuses).toEqual(["real"]);
 
-		// A block-sequence top-level key must win over the look-alike too, and a malformed
-		// look-alike must not make the real key unreadable.
 		const blockSequence = core.filesystem.parseConfig(
 			'project_name: "P"\nstatuses:\n  - Top\nmeta_thing:\n  statuses: [nested]\n',
 		);
 		expect(blockSequence.statuses).toEqual(["Top"]);
-		expect(
-			core.filesystem.parseConfig('project_name: "P"\nstatuses: [top]\nmeta_thing:\n  statuses: ["broken\n').statuses,
-		).toEqual(["top"]);
-
-		// Control: with no column-0 occurrence, an indented key is still the only value there is.
-		expect(core.filesystem.parseConfig('project_name: "P"\n\tstatuses: ["tabbed"]\n').statuses).toEqual(["tabbed"]);
-		expect(core.filesystem.parseConfig('project_name: "P"\n\tstatuses:\n\t  - Queued\n\t  - Done\n').statuses).toEqual([
-			"Queued",
-			"Done",
-		]);
-		expect(core.filesystem.parseConfig('project_name: "P"\n  statuses: ["spaced"]\n').statuses).toEqual(["spaced"]);
-	});
-
-	it("does not blame a valid list key for a malformed value under a key Backlog does not read", () => {
-		// Any mapping key ends the previous key's block, whatever characters its name uses. Without that,
-		// the malformed custom-setting line folds into the statuses block and startup blames statuses —
-		// an error the user cannot fix by editing the key it names.
-		for (const unreadKey of ["custom-setting", "my.setting", '"quoted-key"', "2fa"]) {
-			const config = core.filesystem.parseConfig(`project_name: "P"\nstatuses: [Queued, Done]\n${unreadKey}: ["bad]\n`);
-			expect(config.statuses).toEqual(["Queued", "Done"]);
-		}
-
-		// A block-sequence value survives the same shape, and each key is still reported on its own.
-		expect(
-			core.filesystem.parseConfig('project_name: "P"\nstatuses:\n  - Queued\ncustom-setting: ["bad]\n').statuses,
-		).toEqual(["Queued"]);
-		expect(() =>
-			core.filesystem.parseConfig('project_name: "P"\nstatuses: ["Queued]\ncustom-setting: ["bad]\n'),
-		).toThrow('invalid value for "statuses"');
-
-		// A sequence item is not a key even when its text contains a colon, so it must not cut the block.
 		expect(core.filesystem.parseConfig('project_name: "P"\nstatuses:\n- "a: b"\n- Done\n').statuses).toEqual([
 			"a: b",
 			"Done",
 		]);
+	});
+
+	it("fails strictly on malformed YAML anywhere in config.yml, naming the offending key", () => {
+		for (const unreadKey of ["custom-setting", "my.setting", "2fa"]) {
+			expect(() =>
+				core.filesystem.parseConfig(`project_name: "P"\nstatuses: [Queued, Done]\n${unreadKey}: ["bad]\n`),
+			).toThrow(`invalid value for "${unreadKey}"`);
+		}
+		expect(() => core.filesystem.parseConfig('project_name: "P"\n\tstatuses: ["tabbed"]\n')).toThrow("not valid YAML");
 	});
 
 	it("reports a rejected config value without half-applying a draft or milestone mutation", async () => {
@@ -758,9 +728,9 @@ describe("Config commands", () => {
 		const baseConfig = await Bun.file(configPath).text();
 		await Bun.write(configPath, `${baseConfig}statuses: ["To Do]\n`);
 
-		// Bare invocation must not report an initialized project as uninitialized, the empty-list fast
-		// path must not hide the failure, and MCP startup must not bury the message behind a summary.
-		for (const args of [["task", "list", "--plain"], ["--plain"], ["draft", "list", "--plain"], ["mcp", "start"]]) {
+		// Bare invocation must not report an initialized project as uninitialized, and the empty-list fast
+		// path must not hide the failure.
+		for (const args of [["task", "list", "--plain"], ["--plain"], ["draft", "list", "--plain"]]) {
 			const result = await $`bun ${CLI_PATH} ${args}`.cwd(TEST_DIR).nothrow().quiet();
 			const stderr = result.stderr.toString();
 			expect(result.exitCode).not.toBe(0);
@@ -795,12 +765,11 @@ describe("Config commands", () => {
 		await $`git init`.cwd(initDir).quiet();
 
 		const env = { ...process.env, EDITOR: "backlog-sentinel-editor", VISUAL: "backlog-sentinel-editor" };
-		const result =
-			await $`bun ${CLI_PATH} init "Editorless Project" --defaults --default-editor ${""} --integration-mode none`
-				.cwd(initDir)
-				.env(env)
-				.nothrow()
-				.quiet();
+		const result = await $`bun ${CLI_PATH} init "Editorless Project" --defaults --default-editor ${""}`
+			.cwd(initDir)
+			.env(env)
+			.nothrow()
+			.quiet();
 		expect(result.exitCode).toBe(0);
 
 		const initCore = new Core(initDir);
@@ -817,23 +786,18 @@ describe("Config commands", () => {
 
 		// First init without the flag: the EDITOR env fallback must still apply
 		const env = { ...process.env, EDITOR: "backlog-sentinel-editor", VISUAL: "backlog-sentinel-editor" };
-		const initial = await $`bun ${CLI_PATH} init "Editor Project" --defaults --integration-mode none`
-			.cwd(initDir)
-			.env(env)
-			.nothrow()
-			.quiet();
+		const initial = await $`bun ${CLI_PATH} init "Editor Project" --defaults`.cwd(initDir).env(env).nothrow().quiet();
 		expect(initial.exitCode).toBe(0);
 
 		const initCore = new Core(initDir);
 		expect((await initCore.filesystem.loadConfig())?.defaultEditor).toBe("backlog-sentinel-editor");
 
 		// Re-init with an explicitly empty flag: clears the editor instead of keeping the existing value
-		const reinit =
-			await $`bun ${CLI_PATH} init "Editor Project" --defaults --default-editor ${""} --integration-mode none`
-				.cwd(initDir)
-				.env(env)
-				.nothrow()
-				.quiet();
+		const reinit = await $`bun ${CLI_PATH} init "Editor Project" --defaults --default-editor ${""}`
+			.cwd(initDir)
+			.env(env)
+			.nothrow()
+			.quiet();
 		expect(reinit.exitCode).toBe(0);
 		initCore.filesystem.invalidateConfigCache();
 		expect((await initCore.filesystem.loadConfig())?.defaultEditor).toBeUndefined();
@@ -860,7 +824,7 @@ describe("defaultEditor when init runs again", () => {
 	async function runInit(editorEnv: Record<string, string>) {
 		// Only the editor variables a test names reach the CLI, never the developer's own.
 		const { EDITOR: _editor, VISUAL: _visual, ...env } = process.env;
-		const result = await $`bun ${CLI_PATH} init "Editor Project" --defaults --integration-mode none`
+		const result = await $`bun ${CLI_PATH} init "Editor Project" --defaults`
 			.cwd(projectDir)
 			.env({ ...env, ...editorEnv })
 			.nothrow()

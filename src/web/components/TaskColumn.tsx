@@ -4,12 +4,15 @@ import { compareTaskIds, sortByPriority } from '../../utils/task-sorting';
 import type { ReorderTaskPayload } from '../lib/api';
 import type { SubtaskLevels, TaskNesting } from '../lib/task-nesting';
 import { parseStoredUtcDate } from '../../utils/utc-timestamp.ts';
+import { useI18n } from '../contexts/I18nContext';
 import ActionsMenu from './ActionsMenu';
 import CleanupButton from './CleanupButton';
+import ColumnQuickAdd from './ColumnQuickAdd';
 import StatusMark from './StatusMark';
 import TaskCard from './TaskCard';
 
 const SORT_BY_PRIORITY_ICON = 'M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12';
+const SORT_BY_DUE_DATE_ICON = 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z';
 const SORT_BY_OLDEST_ICON =
   'M8 7V3m8 4V3M5 11h14M7 21h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v12a2 2 0 002 2zm5-7v4m0 0l-2-2m2 2l2-2';
 const SORT_BY_NEWEST_ICON =
@@ -39,7 +42,6 @@ interface TaskColumnProps {
   laneId?: string;
   targetMilestone?: string | null;
   priorityOrder?: string[];
-  availableProjects?: string[];
   dateFormat?: string;
   selectedTaskIds?: string[];
   selectionAnchorId?: string | null;
@@ -48,6 +50,7 @@ interface TaskColumnProps {
   onBatchMove?: (targetStatus: string, targetMilestone?: string | null) => void;
   isSelectionDragging?: boolean;
   onSelectionDragChange?: (active: boolean) => void;
+  onQuickCreateTask?: (status: string, title: string, targetMilestone?: string | null) => Promise<void>;
 }
 
 type CreatedDateSortDirection = 'asc' | 'desc';
@@ -78,6 +81,18 @@ const sortByCreatedDate = (tasks: Task[], direction: CreatedDateSortDirection): 
   });
 };
 
+const sortByDueDate = (tasks: Task[]): Task[] => {
+  return tasks.slice().sort((a, b) => {
+    const aDue = a.dueDate?.trim() || null;
+    const bDue = b.dueDate?.trim() || null;
+    if (aDue === null && bDue === null) return compareTaskIds(a.id, b.id);
+    if (aDue === null) return 1;
+    if (bDue === null) return -1;
+    if (aDue !== bDue) return aDue.localeCompare(bDue);
+    return compareTaskIds(a.id, b.id);
+  });
+};
+
 const TaskColumn: React.FC<TaskColumnProps> = ({
   title,
   statuses,
@@ -94,7 +109,6 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   laneId,
   targetMilestone,
   priorityOrder,
-  availableProjects,
   dateFormat,
   selectedTaskIds,
   selectionAnchorId,
@@ -103,8 +117,11 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   onBatchMove,
   isSelectionDragging,
   onSelectionDragChange,
+  onQuickCreateTask,
 }) => {
   const [isDragOver, setIsDragOver] = React.useState(false);
+  const [isQuickAdding, setIsQuickAdding] = React.useState(false);
+  const { t } = useI18n();
   const [draggedTaskId, setDraggedTaskId] = React.useState<string | null>(null);
   const [dropPosition, setDropPosition] = React.useState<{ index: number; position: 'before' | 'after' | 'self' } | null>(null);
   // The space around and between the cards; dragging over it, rather than over a card, clears the insertion point.
@@ -138,6 +155,10 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
 
   const handleSortByCreatedDate = (direction: CreatedDateSortDirection) => {
     emitColumnReorder(sortByCreatedDate(tasks, direction).map(t => t.id));
+  };
+
+  const handleSortByDueDate = () => {
+    emitColumnReorder(sortByDueDate(tasks).map(t => t.id));
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -287,32 +308,50 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
     <div
       role="group"
       aria-labelledby={headingId}
-      className={`h-full min-w-0 border-l border-line-soft px-2.5 pb-3 transition-colors duration-200 first:border-l-0 ${
-        isEmpty ? 'min-h-24' : 'min-h-96'
-      } ${isDropTarget ? 'bg-hover' : ''}`}
+      className={`flex min-h-24 min-w-0 flex-col gap-2 rounded-panel border p-2 transition-colors duration-200 ${
+        isDropTarget
+          ? 'border-accent-strong bg-hover'
+          : 'border-line-soft bg-surface-2/70'
+      }`}
       {...dropEvents}
     >
-      <div className="relative flex h-[42px] items-center gap-2">
+      <div className="relative flex h-8 items-center gap-1.5 px-1">
         <StatusMark status={title} statuses={statuses} decorative />
-        <h3 id={headingId} className="min-w-0 text-sm font-semibold text-ink wrap-anywhere">{title}</h3>
-        <span className="font-mono text-[11.5px] font-medium text-ink-3">{tasks.length}</span>
+        <h3 id={headingId} className="min-w-0 text-[13px] font-semibold text-ink wrap-anywhere">{title}</h3>
+        <span className="rounded-chip border border-line-soft bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-ink-3">
+          {tasks.length}
+        </span>
 
         <span className="ml-auto flex items-center gap-0.5">
+          {onQuickCreateTask && (
+            <button
+              type="button"
+              onClick={() => setIsQuickAdding(true)}
+              aria-label={t('board.addTaskToColumn', { status: title })}
+              title={t('board.addTaskToColumn', { status: title })}
+              className="inline-flex size-7 items-center justify-center rounded-control text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink focus-ring"
+            >
+              <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M8 3.5v9M3.5 8h9" />
+              </svg>
+            </button>
+          )}
           {onCleanup && tasks.length > 0 && <CleanupButton onClick={onCleanup} />}
           {canReorderColumn && (
             <ActionsMenu
-              label="Column actions"
+              label={t('board.columnActions')}
               // As wide as the column header it opens under, so the board's scroll area never cuts it off.
               menuClassName="absolute inset-x-0 top-full"
               actions={[
-                { label: 'Sort by Priority', icon: <SortIcon path={SORT_BY_PRIORITY_ICON} />, onSelect: handleSortByPriority },
+                { label: t('board.sortByPriority'), icon: <SortIcon path={SORT_BY_PRIORITY_ICON} />, onSelect: handleSortByPriority },
+                { label: t('board.sortByDueDate'), icon: <SortIcon path={SORT_BY_DUE_DATE_ICON} />, onSelect: handleSortByDueDate },
                 {
-                  label: 'Sort by Creation Date (oldest first)',
+                  label: t('board.sortByCreatedOldest'),
                   icon: <SortIcon path={SORT_BY_OLDEST_ICON} />,
                   onSelect: () => handleSortByCreatedDate('asc'),
                 },
                 {
-                  label: 'Sort by Creation Date (newest first)',
+                  label: t('board.sortByCreatedNewest'),
                   icon: <SortIcon path={SORT_BY_NEWEST_ICON} />,
                   onSelect: () => handleSortByCreatedDate('desc'),
                 },
@@ -350,7 +389,6 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
               status={title}
               laneId={laneId}
               priorities={priorityOrder}
-              availableProjects={availableProjects}
               dateFormat={dateFormat}
             />
 
@@ -364,18 +402,28 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
         {/* Drop zone indicator - only show in different columns */}
         {isDragOver && dragSourceStatus !== title && (
           <div className="rounded-control border-2 border-dashed border-accent-strong p-4 text-center text-sm font-medium text-accent-text transition-colors duration-200">
-            Drop task here to change status
+            {t('board.dropHereToChangeStatus')}
           </div>
         )}
 
-        {isEmpty && !isDragOver && (
+        {isEmpty && !isDragOver && !isQuickAdding && (
           <div className="py-2 text-center text-xs text-ink-3 transition-colors duration-200">
             {dragSourceStatus && dragSourceStatus !== title
-              ? `Drop to move`
-              : `Empty`}
+              ? t('board.dropToMove')
+              : t('board.emptyColumn')}
           </div>
         )}
       </div>
+
+      {onQuickCreateTask && (
+        <ColumnQuickAdd
+          status={title}
+          isOpen={isQuickAdding}
+          onOpen={() => setIsQuickAdding(true)}
+          onClose={() => setIsQuickAdding(false)}
+          onSubmit={(draftTitle) => onQuickCreateTask(title, draftTitle, targetMilestone)}
+        />
+      )}
     </div>
   );
 };

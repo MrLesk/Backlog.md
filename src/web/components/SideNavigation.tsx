@@ -6,10 +6,12 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { Tooltip } from 'react-tooltip';
 import { type Decision, type Document } from '../../types';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { useI18n } from '../contexts/I18nContext';
 import ErrorBoundary from './ErrorBoundary';
 import { OpenQuestionsIcon } from './OpenQuestionsMark';
 import BrandMark from './BrandMark';
 import SearchDialog, { SearchIcon } from './SearchDialog';
+import LanguageSwitcher from './LanguageSwitcher';
 import ThemeToggle from './ThemeToggle';
 import { getWebVersion } from '../utils/version';
 import { APP_PAGES } from '../lib/app-pages';
@@ -26,15 +28,16 @@ const NavigationCount = ({
 	error?: Error | null;
 	label: string;
 }) => {
+	const { t } = useI18n();
 	if (isLoading) {
 		return (
 			<span
 				className="inline-block h-3 w-5 animate-pulse rounded bg-line align-middle"
-				aria-label={`Loading ${label} count`}
+				aria-label={t('nav.loadingCount', { label })}
 			/>
 		);
 	}
-	return error ? <span aria-label={`${label} count unavailable`}>—</span> : <span className="font-mono">{count}</span>;
+	return error ? <span aria-label={t('nav.countUnavailable', { label })}>—</span> : <span className="font-mono">{count}</span>;
 };
 
 // Icon components for better semantics and performance
@@ -133,6 +136,14 @@ const Icons = {
 			<circle cx="12" cy="12" r="1" strokeWidth={2} />
 		</svg>
 	),
+	Architecture: () => (
+		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 16 16">
+			<rect x="2" y="2" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<rect x="9.5" y="2" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<rect x="5.75" y="10.5" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />
+			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4.25 5.5V8h7.5V5.5M8 8v2.5" />
+		</svg>
+	),
 };
 
 // The look of a sidebar row: its shape, its keyboard focus ring and whether it is the current page, which
@@ -147,6 +158,7 @@ interface SideNavigationProps {
 	taskCount?: number;
 	feedbackCount?: number;
 	milestoneCount?: number;
+	hasArchitecture?: boolean;
 	docs?: Document[];
 	decisions?: Decision[];
 	/** The project's statuses in workflow order, for the status marks of task results in search without a workspace. */
@@ -173,6 +185,7 @@ const SideNavigation = memo(function SideNavigation({
 	const inWorkspace = workspace !== null;
 	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
 	const { canWrite, sections } = useBrowserAccess();
+	const { t } = useI18n();
 	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
 		const saved = localStorage.getItem('sideNavCollapsed');
@@ -225,21 +238,23 @@ const SideNavigation = memo(function SideNavigation({
 			? <NavigationCount count={value ?? 0} isLoading={isLoading} error={error} label={label} />
 			: null;
 	const milestoneLink = {
-		...APP_PAGES.milestones, Icon: Icons.Milestone, visible: sections.milestones,
-		count: inWorkspace ? countBadge(milestoneCount, 'milestone') : null,
+		path: APP_PAGES.milestones.path, label: t(APP_PAGES.milestones.labelKey), Icon: Icons.Milestone, visible: sections.milestones,
+		count: inWorkspace ? countBadge(milestoneCount, t('nav.nounMilestone')) : null,
 	};
 	const draftLink = {
-		...APP_PAGES.drafts, Icon: Icons.Draft, visible: canWrite,
-		count: inWorkspace ? countBadge(selectedProject?.draftCount, 'draft') : null,
+		path: APP_PAGES.drafts.path, label: t(APP_PAGES.drafts.labelKey), Icon: Icons.Draft, visible: canWrite,
+		count: inWorkspace ? countBadge(selectedProject?.draftCount, t('nav.nounDraft')) : null,
 	};
+	const showArchitecture = canWrite;
 	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; count?: ReactNode }> = [
-		{ path: tasksPath, label: APP_PAGES.tasks.label, Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, 'task') },
-		{ path: feedbackPath, label: "Needs feedback", Icon: Icons.Feedback, visible: sections.tasks, count: countBadge(feedbackCount, "tasks needing feedback") },
+		{ path: tasksPath, label: t(APP_PAGES.tasks.labelKey), Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, t('nav.nounTask')) },
+		{ path: feedbackPath, label: t("nav.waitingForYou"), Icon: Icons.Feedback, visible: sections.tasks, count: countBadge(feedbackCount, t("nav.tasksWaitingCount")) },
+		{ path: APP_PAGES.architecture.path, label: t(APP_PAGES.architecture.labelKey), Icon: Icons.Architecture, visible: showArchitecture },
 		...(isCollapsed && !inWorkspace ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
-		{ ...APP_PAGES.documents, Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, 'document') },
-		{ ...APP_PAGES.decisions, Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, 'decision') },
-		{ ...APP_PAGES.statistics, Icon: Icons.Statistics, visible: sections.tasks },
-		{ ...APP_PAGES.settings, Icon: Icons.DocumentSettings, visible: inWorkspace },
+		{ path: APP_PAGES.documents.path, label: t(APP_PAGES.documents.labelKey), Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, t('nav.nounDocument')) },
+		{ path: APP_PAGES.decisions.path, label: t(APP_PAGES.decisions.labelKey), Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, t('nav.nounDecision')) },
+		{ path: APP_PAGES.statistics.path, label: t(APP_PAGES.statistics.labelKey), Icon: Icons.Statistics, visible: sections.tasks },
+		{ path: APP_PAGES.settings.path, label: t(APP_PAGES.settings.labelKey), Icon: Icons.DocumentSettings, visible: inWorkspace },
 	].filter(({ visible }) => visible);
 
 	const expandedRowSize = inWorkspace ? 'px-2 lg:h-7' : 'px-3 py-2 lg:h-[30px] lg:px-2 lg:py-0';
@@ -282,7 +297,7 @@ const SideNavigation = memo(function SideNavigation({
 						type="button"
 						onClick={onCloseDrawer}
 						className="flex size-11 shrink-0 items-center justify-center rounded-control text-xl text-ink-2 hover:bg-hover hover:text-ink focus-ring"
-						aria-label="Close navigation menu"
+						aria-label={t('nav.closeMenu')}
 					>
 						×
 					</button>
@@ -290,8 +305,8 @@ const SideNavigation = memo(function SideNavigation({
 					<button
 						onClick={toggleCollapse}
 						className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink transition-colors duration-200 focus-ring"
-						aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-						title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+						aria-label={isCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+						title={isCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
 					>
 						{isCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronLeft />}
 					</button>
@@ -307,7 +322,7 @@ const SideNavigation = memo(function SideNavigation({
 						onClick={openSearch}
 						aria-haspopup="dialog"
 						className="flex items-center justify-center p-2 text-ink-2 hover:bg-hover hover:text-ink rounded-control transition-colors duration-200 focus-ring"
-						title="Search (⌘K)"
+						title={t('nav.searchShortcut')}
 					>
 						<Icons.Search />
 					</button>
@@ -321,7 +336,7 @@ const SideNavigation = memo(function SideNavigation({
 						className="flex h-11 w-full items-center gap-2 rounded-control border border-line bg-surface pl-3 pr-2 text-left text-sm text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring lg:h-8 lg:text-[13px]"
 					>
 						<SearchIcon />
-						<span className="min-w-0 flex-1 truncate">Search or jump to</span>
+						<span className="min-w-0 flex-1 truncate">{t('nav.searchOrJump')}</span>
 						{/* The drawer is for narrow screens, mostly touch screens, so there the button leaves out the shortcut. */}
 						{!onCloseDrawer && (
 							<kbd className="rounded-[4px] border border-line px-1 py-[3px] font-mono text-[11px] leading-none font-medium text-ink-3">
@@ -342,24 +357,24 @@ const SideNavigation = memo(function SideNavigation({
 							type="button"
 							onClick={onRetry}
 							className="flex w-full items-center justify-center rounded-control bg-blocked-bg p-3 font-bold text-blocked hover:bg-hover focus-ring"
-							aria-label="Failed to load navigation. Retry"
-							title="Failed to load navigation. Retry"
+							aria-label={t('nav.failedToLoadRetry')}
+							title={t('nav.failedToLoadRetry')}
 						>
 							<span aria-hidden="true">!</span>
-							<span className="sr-only">Retry</span>
+							<span className="sr-only">{t('common.retry')}</span>
 						</button>
 					</div>
 				)}
 				{error && !isCollapsed && (
 					<div className="px-4 py-4">
 						<div className="text-center p-4 bg-blocked-bg border border-blocked rounded-control">
-							<p className="text-sm text-blocked mb-2">Failed to load navigation</p>
+							<p className="text-sm text-blocked mb-2">{t('nav.failedToLoad')}</p>
 								{onRetry && (
 									<button
 										onClick={onRetry}
 										className="text-xs px-3 py-1 bg-ink text-on-ink rounded-control hover:opacity-90 transition-colors duration-200 focus-ring"
 									>
-										Retry
+										{t('common.retry')}
 									</button>
 							)}
 						</div>
@@ -383,14 +398,14 @@ const SideNavigation = memo(function SideNavigation({
 						}
 					>
 						<Icons.DocumentSettings />
-						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{APP_PAGES.settings.label}</span>
+						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{t(APP_PAGES.settings.labelKey)}</span>
 					</NavLink>
 				) : (
 					<NavLink
 						to={APP_PAGES.settings.path}
 						data-tooltip-id="sidebar-tooltip"
-						aria-label={APP_PAGES.settings.label}
-						data-tooltip-content={APP_PAGES.settings.label}
+						aria-label={t(APP_PAGES.settings.labelKey)}
+						data-tooltip-content={t(APP_PAGES.settings.labelKey)}
 						className={({ isActive }) =>
 							`flex items-center justify-center p-3 ${navItemClass(isActive)}`
 						}
@@ -401,7 +416,10 @@ const SideNavigation = memo(function SideNavigation({
 					</NavLink>
 				))}
 				<div className={isCollapsed ? 'flex flex-col items-center gap-0.5' : 'flex items-center justify-between'}>
-					<ThemeToggle />
+					<div className={isCollapsed ? 'flex flex-col items-center gap-0.5' : 'flex items-center gap-0.5'}>
+						<ThemeToggle />
+						<LanguageSwitcher variant="sidebar" collapsed={isCollapsed} />
+					</div>
 					{version && (
 						<span className={`font-mono text-ink-3 ${isCollapsed ? 'text-[10px] wrap-anywhere text-center' : 'pr-1 text-xs'}`}>
 							v{version}

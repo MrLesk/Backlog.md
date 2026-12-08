@@ -106,7 +106,6 @@ describe("BacklogServer statistics endpoint", () => {
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
 			priorities: ["Urgent", "Low"],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			checkActiveBranches: false,

@@ -2,6 +2,7 @@ import { type FormEvent, useId } from "react";
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { TaskPanel } from "./TaskPageLayout";
@@ -50,6 +51,7 @@ export default function TaskFileList({
 	fileViewer,
 }: TaskFileListProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t } = useI18n();
 	const inputId = useId();
 	const editor = useOpenInEditor();
 
@@ -82,8 +84,8 @@ export default function TaskFileList({
 										type="button"
 										onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(item))}
 										disabled={editor.pending}
-										aria-label={`Open ${item} in your editor`}
-										title="Open in editor"
+										aria-label={t("taskDetails.openItemInEditor", { item })}
+										title={t("taskDetails.openInEditor")}
 										className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors duration-200 hover:bg-surface-2 hover:text-ink focus-ring disabled:opacity-50"
 									>
 										<EditorIcon />
@@ -93,8 +95,8 @@ export default function TaskFileList({
 									<button
 										type="button"
 										onClick={() => onRemove(index)}
-										aria-label={`Remove ${entryName} ${item}`}
-										title={`Remove ${entryName}`}
+										aria-label={t("taskDetails.removeEntryItem", { entry: entryName, item })}
+										title={t("taskDetails.removeEntry", { entry: entryName })}
 										className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-surface-2 hover:text-blocked focus-visible:opacity-100 focus-ring"
 									>
 										<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
@@ -113,7 +115,7 @@ export default function TaskFileList({
 			{onAdd && (
 				<form onSubmit={addEntry} className="flex gap-1.5">
 					<label htmlFor={inputId} className="sr-only">
-						{`Add ${entryName}`}
+						{t("taskDetails.addEntry", { entry: entryName })}
 					</label>
 					<input
 						id={inputId}
@@ -126,7 +128,7 @@ export default function TaskFileList({
 						type="submit"
 						className="h-8 shrink-0 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
 					>
-						Add
+						{t("common.add")}
 					</button>
 				</form>
 			)}

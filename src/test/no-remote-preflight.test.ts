@@ -27,7 +27,6 @@ describe("Missing git remote preflight", () => {
 			projectName: "Test",
 			statuses: ["To Do", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: true,
 		} as BacklogConfig);
@@ -55,7 +54,6 @@ describe("Missing git remote preflight", () => {
 			projectName: "Test",
 			statuses: ["To Do", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: true,
 		} as BacklogConfig);
@@ -69,7 +67,6 @@ describe("Missing git remote preflight", () => {
 			projectName: "Test",
 			statuses: ["To Do", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			checkActiveBranches: true,
 			remoteOperations: true,

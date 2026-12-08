@@ -34,7 +34,6 @@ describe("BacklogServer draft task endpoints", () => {
 			projectName: "Server Drafts",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 			autoCommit: false,

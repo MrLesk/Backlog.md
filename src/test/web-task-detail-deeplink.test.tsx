@@ -7,7 +7,7 @@ import type { SearchResult, Task } from "../types/index.ts";
 import { buildDependencyGraph } from "../utils/dependency-graph.ts";
 import { isValidTaskId, resolveTaskById } from "../utils/task-id.ts";
 import App from "../web/App.tsx";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { findCombobox, readComboboxChoices, setNativeInputValue } from "./react-dom-input.ts";
 
 const tasks: Task[] = [
 	{
@@ -1271,8 +1271,8 @@ describe("task detail routes", () => {
 		expect(container.textContent).not.toContain(tasks[0]?.title ?? "");
 		expect(new URLSearchParams(window.location.search).get("type")).toBe("Customer Request");
 		await click(container.querySelector("button[aria-controls='task-filters']") as HTMLButtonElement);
-		const typeSelect = container.querySelector("select[aria-label='Filter by type']") as HTMLSelectElement;
-		expect(Array.from(typeSelect.options).map((option) => option.value)).toContain("Customer Request");
+		const typeSelect = findCombobox(container, "Filter by type");
+		expect(readComboboxChoices(typeSelect).map((option) => option.value)).toContain("Customer Request");
 	});
 
 	it("keeps a filtered board query when a search result opens and closes", async () => {
@@ -1329,31 +1329,13 @@ describe("task detail routes", () => {
 	}
 
 	it("tidies the query of a direct task link once the task closes to the Tasks page", async () => {
-		const container = await renderApp("/tasks/BACK-101?labels=web,docs");
+		const container = await renderApp("/tasks/BACK-101?status=to%20do&label=web&label=docs");
 		await click(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
 
 		expect(taskPageOf(container)).toBeNull();
 		expect(window.location.pathname).toBe("/tasks");
+		expect(new URLSearchParams(window.location.search).getAll("status")).toEqual(["To Do"]);
 		expect(new URLSearchParams(window.location.search).getAll("label")).toEqual(["web", "docs"]);
-	});
-
-	it("keeps legacy highlight links while canonicalizing and closing them cleanly", async () => {
-		const container = await renderApp("/?highlight=BACK-101&lane=none&type=bug");
-		assertState(
-			() =>
-				hasTaskPanelUrl("/board", "BACK-101") &&
-				Boolean(taskPageOf(container)),
-			"legacy highlight route",
-		);
-		expect(new URLSearchParams(window.location.search).get("lane")).toBe("none");
-		expect(new URLSearchParams(window.location.search).get("type")).toBe("Bug");
-
-		const closeButton = container.querySelector("button[aria-label='Close task']");
-		expect(closeButton).toBeTruthy();
-		await clickWithHistory(closeButton as HTMLButtonElement);
-		expect(window.location.pathname).toBe("/board");
-		expect(taskPageOf(container)).toBeNull();
-		expect(window.location.search).toBe("?lane=none&type=Bug");
 	});
 
 	it("returns focus to Needs feedback when a live answer removes the row that opened the task", async () => {

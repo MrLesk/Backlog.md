@@ -1,9 +1,20 @@
 import { stripDecisionSectionMarkers } from "../markdown/structured-sections.ts";
-import type { Decision } from "../types/index.ts";
+import type { Decision, DecisionDetail, RecordBacklinks } from "../types/index.ts";
 import { formatSourceQuestion } from "../utils/decision-source-question.ts";
 
+function formatReferencedByLine(referencedBy: RecordBacklinks): string | null {
+	const items = [
+		...referencedBy.tasks.map((task) => task.id),
+		...referencedBy.documents.map((doc) => doc.id),
+		...referencedBy.decisions.map((decision) => decision.id),
+	];
+	return items.length > 0 ? `Referenced by: ${items.join(", ")}` : null;
+}
+
 /** Human-readable decision metadata followed by its full Markdown body. */
-export function formatDecisionPlainText(decision: Decision): string {
+export function formatDecisionPlainText(input: Decision | DecisionDetail): string {
+	const isDetail = "capabilities" in input && "decision" in input;
+	const decision = isDetail ? input.decision : input;
 	const lines = [
 		`${decision.id} - ${decision.title}`,
 		...(decision.archived ? ["Archived — read-only. Restore before editing."] : []),
@@ -15,6 +26,16 @@ export function formatDecisionPlainText(decision: Decision): string {
 		lines.push(`Source question: ${project}${formatSourceQuestion(decision.sourceQuestion)}`);
 	}
 	if (decision.supersededBy) lines.push(`Superseded by: ${decision.supersededBy}`);
+	if (isDetail) {
+		if (input.lineage.supersedes.length > 0) {
+			lines.push(`Supersedes: ${input.lineage.supersedes.map((item) => item.id).join(", ")}`);
+		}
+		if (input.lineage.activeSuccessor && input.lineage.activeSuccessor.id !== decision.supersededBy) {
+			lines.push(`Active successor: ${input.lineage.activeSuccessor.id}`);
+		}
+		const referencedLine = formatReferencedByLine(input.referencedBy);
+		if (referencedLine) lines.push(referencedLine);
+	}
 	if (decision.updatedDate) lines.push(`Updated: ${decision.updatedDate}`);
 	return `${lines.join("\n")}\n\n${stripDecisionSectionMarkers(decision.rawContent)}`;
 }

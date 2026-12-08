@@ -1,5 +1,6 @@
 import type { Task } from "../../types";
 import { unansweredQuestions } from "../../utils/task-questions.ts";
+import { useI18n } from "../contexts/I18nContext";
 
 /** The wording of the mark wherever it appears: "1 open question", "2 open questions". */
 export function describeOpenQuestions(count: number): string {
@@ -43,9 +44,10 @@ interface OpenQuestionsMarkProps {
  * nothing.
  */
 export default function OpenQuestionsMark({ task, onClick }: OpenQuestionsMarkProps) {
+	const { tPlural } = useI18n();
 	const count = unansweredQuestions(task).length;
 	if (count === 0) return null;
-	const wording = describeOpenQuestions(count);
+	const wording = tPlural(count, "tasks.openQuestionOne", "tasks.openQuestionOther");
 	const icon = <OpenQuestionsIcon className="mr-1 inline size-3 align-[-2px]" />;
 	if (onClick) {
 		return (

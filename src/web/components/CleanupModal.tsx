@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CLEANUP_AGE_OPTIONS } from "../../utils/cleanup-age";
-import Modal from "./Modal";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
+import Modal from "./Modal";
 import StoredDate from "./StoredDate";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
 
 interface CleanupModalProps {
 	isOpen: boolean;
@@ -23,8 +26,20 @@ type CleanupSelection =
 	| { phase: "loading"; age: number }
 	| { phase: "preview" | "confirm" | "executing"; age: number; tasks: TaskPreview[] };
 
+const CLEANUP_AGE_KEYS: Record<number, TranslationKey> = {
+	1: "cleanup.age1",
+	7: "cleanup.age7",
+	14: "cleanup.age14",
+	21: "cleanup.age21",
+	30: "cleanup.age30",
+	90: "cleanup.age90",
+	365: "cleanup.age365",
+	0: "cleanup.age0",
+};
+
 const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess, dateFormat }) => {
 	const { apiClient } = useBrowserAccess();
+	const { t, tPlural } = useI18n();
 	const [selection, setSelection] = useState<CleanupSelection>({ phase: "choose" });
 	const [error, setError] = useState<string | null>(null);
 	const requestId = useRef(0);
@@ -109,30 +124,34 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 			isOpen={isOpen}
 			onClose={handleClose}
 			disableEscapeClose={isExecuting}
-			title="Clean Up Completed Tasks"
+			title={t("cleanup.modalTitle")}
 			maxWidthClass="max-w-3xl"
 		>
 			<div className="space-y-6">
 				{/* Age Selector */}
 				<div>
 					<label className="block text-sm font-medium text-ink-2 mb-3">
-						Minimum age for cleanup
+						{t("cleanup.minAge")}
 					</label>
 					<div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-						{CLEANUP_AGE_OPTIONS.map((option) => (
-							<button
-								key={option.value}
-								onClick={() => handleAgeSelect(option.value)}
-								disabled={isExecuting}
-								className={`focus-ring px-4 py-2 rounded-control text-sm font-medium transition-colors duration-200 ${
-									selectedAge === option.value
-										? "bg-ink text-on-ink"
-										: "bg-surface-2 text-ink-2 hover:bg-hover"
-								} disabled:opacity-50`}
-							>
-								{option.label}
-							</button>
-						))}
+						{CLEANUP_AGE_OPTIONS.map((option) => {
+							const ageKey = CLEANUP_AGE_KEYS[option.value];
+							return (
+								<button
+									key={option.value}
+									type="button"
+									onClick={() => handleAgeSelect(option.value)}
+									disabled={isExecuting}
+									className={`focus-ring rounded-control border px-3 py-2 text-[13px] font-medium transition-colors duration-200 ${
+										selectedAge === option.value
+											? "border-accent-strong bg-surface-2 text-ink"
+											: "border-line bg-surface text-ink-2 hover:bg-hover hover:text-ink"
+									} disabled:opacity-50`}
+								>
+									{ageKey ? t(ageKey) : option.label}
+								</button>
+							);
+						})}
 					</div>
 				</div>
 
@@ -146,7 +165,7 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 				{/* Loading Preview */}
 				{isLoadingPreview && (
 					<div className="text-center py-4">
-						<div className="text-ink-2">Loading preview...</div>
+						<div className="text-ink-2">{t("cleanup.loadingPreview")}</div>
 					</div>
 				)}
 
@@ -155,12 +174,12 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 					<div>
 						{previewCount === 0 ? (
 							<div className="text-center py-8 text-ink-3">
-								No finished tasks match this selection.
+								{t("cleanup.noFinishedTasks")}
 							</div>
 						) : (
 							<>
 								<h3 className="text-sm font-medium text-ink-2 mb-3">
-									Found {previewCount} task{previewCount !== 1 ? "s" : ""} to clean up:
+									{tPlural(previewCount, "cleanup.foundOne", "cleanup.foundOther")}
 								</h3>
 								<div className="max-h-64 overflow-y-auto border border-line rounded-control">
 									<ul className="divide-y divide-line-soft">
@@ -184,7 +203,7 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 										))}
 										{previewCount > 10 && (
 											<li className="px-4 py-3 text-sm text-ink-3 italic">
-												... and {previewCount - 10} more
+												{t("cleanup.andMore", { count: previewCount - 10 })}
 											</li>
 										)}
 									</ul>
@@ -197,42 +216,47 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 				{/* Confirmation Section */}
 				{showConfirmation && previewCount > 0 && (
 					<div className="rounded-control bg-you-bg border border-you p-4">
-						<h3 className="text-sm font-medium text-you mb-2">Confirm Cleanup</h3>
+						<h3 className="text-sm font-medium text-you mb-2">{t("cleanup.confirmTitle")}</h3>
 						<p className="text-sm text-you">
-							Are you sure you want to archive {previewCount} task{previewCount !== 1 ? "s" : ""}?
+							{tPlural(previewCount, "cleanup.confirmOne", "cleanup.confirmOther")}
 						</p>
 					</div>
 				)}
 
 				{/* Action Buttons */}
-				<div className="flex justify-end gap-3">
+				<div className="flex justify-end gap-2">
 					<button
+						type="button"
 						onClick={handleClose}
 						disabled={isExecuting}
-						className="focus-ring px-4 py-2 text-sm font-medium text-ink-2 bg-surface-2 rounded-control hover:bg-hover disabled:opacity-50 transition-colors duration-200"
+						className={SECONDARY_BUTTON}
 					>
-						Cancel
+						{t("common.cancel")}
 					</button>
 
 					{selectedAge !== null && previewCount > 0 && (
 						<>
 							{!showConfirmation ? (
 								<button
+									type="button"
 									onClick={() => {
 										if (selection.phase === "preview") setSelection({ ...selection, phase: "confirm" });
 									}}
 									disabled={isLoadingPreview || isExecuting}
-									className="focus-ring px-4 py-2 text-sm font-medium text-on-ink bg-ink rounded-control hover:opacity-90 disabled:opacity-50 transition-colors duration-200"
+									className={PRIMARY_BUTTON}
 								>
-									Continue
+									{t("common.continue")}
 								</button>
 							) : (
 								<button
+									type="button"
 									onClick={handleExecuteCleanup}
 									disabled={isExecuting}
-									className="focus-ring px-4 py-2 text-sm font-medium text-on-ink bg-ink rounded-control hover:opacity-90 disabled:opacity-50 transition-colors duration-200"
+									className={PRIMARY_BUTTON}
 								>
-									{isExecuting ? "Archiving Tasks..." : `Archive ${previewCount} Task${previewCount !== 1 ? "s" : ""}`}
+									{isExecuting
+										? t("cleanup.archiving")
+										: tPlural(previewCount, "cleanup.archiveOne", "cleanup.archiveOther")}
 								</button>
 							)}
 						</>

@@ -1,4 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useI18n } from "../contexts/I18nContext";
+import { POPOVER_ITEM, POPOVER_MENU } from "./ui/controls";
 
 interface LabelFilterDropdownProps {
 	availableLabels: string[];
@@ -19,11 +21,16 @@ export default function LabelFilterDropdown({
 	onChange,
 	menuId,
 	className = "min-w-[200px]",
-	label = "Labels",
-	emptyLabel = "All",
-	noOptionsLabel = "No labels",
-	clearLabel = "Clear label filter",
+	label,
+	emptyLabel,
+	noOptionsLabel,
+	clearLabel,
 }: LabelFilterDropdownProps) {
+	const { t } = useI18n();
+	const effectiveLabel = label ?? t("common.labels");
+	const effectiveEmptyLabel = emptyLabel ?? t("common.all");
+	const effectiveNoOptionsLabel = noOptionsLabel ?? t("tasks.noLabels");
+	const effectiveClearLabel = clearLabel ?? t("tasks.clearLabelFilter");
 	const [isOpen, setIsOpen] = useState(false);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	const menuRef = useRef<HTMLDivElement | null>(null);
@@ -71,13 +78,13 @@ export default function LabelFilterDropdown({
 				className={`${className} h-8 rounded-control border border-line bg-surface px-2.5 text-left text-sm text-ink transition-colors duration-200 hover:bg-hover focus-ring`}
 			>
 				<div className="flex items-center justify-between gap-2">
-					<span>{label}</span>
+					<span>{effectiveLabel}</span>
 					<span className="truncate text-xs text-ink-3">
 						{selectedLabels.length === 0
-							? emptyLabel
+							? effectiveEmptyLabel
 							: selectedLabels.length === 1
 								? selectedLabels[0]
-								: `${selectedLabels.length} selected`}
+								: t("tasks.selectedCount", { count: selectedLabels.length })}
 					</span>
 				</div>
 			</button>
@@ -85,40 +92,43 @@ export default function LabelFilterDropdown({
 				<div
 					id={menuId}
 					ref={menuRef}
-					className="absolute z-50 mt-1 max-h-56 w-[220px] overflow-y-auto rounded-control border border-line bg-surface py-1 shadow-lg"
+					className={`absolute mt-1 max-h-56 w-[220px] ${POPOVER_MENU}`}
 				>
 					{availableLabels.length === 0 ? (
-						<div className="px-3 py-2 text-sm text-ink-3">{noOptionsLabel}</div>
+						<div className="px-2.5 py-1.5 text-[13px] text-ink-3">{effectiveNoOptionsLabel}</div>
 					) : (
-						availableLabels.map((label) => {
-							const isSelected = selectedLabels.includes(label);
+						availableLabels.map((optionLabel) => {
+							const isSelected = selectedLabels.includes(optionLabel);
 							return (
 								<label
-									key={label}
-									className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-ink hover:bg-hover"
+									key={optionLabel}
+									className={POPOVER_ITEM}
 								>
 									<input
 										type="checkbox"
 										checked={isSelected}
-										onChange={() => toggleLabel(label)}
-										className="size-4 accent-accent-strong focus-ring"
+										onChange={() => toggleLabel(optionLabel)}
+										className="checkbox focus-ring"
 									/>
-									<span className="truncate">{label}</span>
+									<span className="truncate">{optionLabel}</span>
 								</label>
 							);
 						})
 					)}
 					{selectedLabels.length > 0 && (
-						<button
-							type="button"
-							className="mt-1 w-full border-t border-line-soft px-3 py-2 text-left text-xs text-accent-text hover:bg-hover focus-ring"
-							onClick={() => {
-								onChange([]);
-								setIsOpen(false);
-							}}
-						>
-							{clearLabel}
-						</button>
+						<>
+							<div className="my-1 border-t border-line-soft" />
+							<button
+								type="button"
+								className={`${POPOVER_ITEM} text-xs text-accent-text focus-ring`}
+								onClick={() => {
+									onChange([]);
+									setIsOpen(false);
+								}}
+							>
+								{effectiveClearLabel}
+							</button>
+						</>
 					)}
 				</div>
 			)}

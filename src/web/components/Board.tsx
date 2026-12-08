@@ -13,10 +13,12 @@ import { collectArchivedMilestoneKeys } from '../utils/milestones';
 import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-status';
 import { resolveTaskById } from '../../utils/task-id';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { useI18n } from '../contexts/I18nContext';
 import { type TaskNesting, useSubtaskLevels } from '../lib/task-nesting';
 import MilestoneProgress from './MilestoneProgress';
 import TaskColumn from './TaskColumn';
 import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
+import SelectPopover from './ui/SelectPopover';
 
 interface BoardProps {
   /** Every task of the page. Lanes are built from all of them, and moves look tasks up here. */
@@ -34,7 +36,6 @@ interface BoardProps {
   archivedMilestones: Milestone[];
   laneMode: LaneMode;
   availablePriorities?: string[];
-  availableProjects?: string[];
   hideEmptyColumns?: boolean;
   dateFormat?: string;
   /** Opens the cleanup dialog from the final column; absent without write access. */
@@ -61,13 +62,13 @@ const Board: React.FC<BoardProps> = ({
   archivedMilestones,
   laneMode,
   availablePriorities,
-  availableProjects,
   hideEmptyColumns = false,
   dateFormat,
   onCleanup,
 }) => {
   const { apiClient, canWrite } = useBrowserAccess();
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const { t } = useI18n();
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   // True while a drag that moves the whole selection is in flight, so every selected card can
@@ -189,7 +190,7 @@ const Board: React.FC<BoardProps> = ({
         onTasksUpdated(movedTasks, requestTask);
       } else if (onRefreshData) await onRefreshData();
     } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : 'Failed to move tasks');
+      setUpdateError(err instanceof Error ? err.message : t('board.failedToMove'));
     }
   };
 
@@ -203,7 +204,7 @@ const Board: React.FC<BoardProps> = ({
       } else if (onRefreshData) await onRefreshData();
       setUpdateError(null);
     } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : 'Failed to reorder task');
+      setUpdateError(err instanceof Error ? err.message : t('board.failedToReorder'));
     }
   };
 
@@ -335,6 +336,24 @@ const Board: React.FC<BoardProps> = ({
     // biome-ignore lint/correctness/useExhaustiveDependencies: isLaneCollapsed is a plain render-scope helper; its inputs are listed.
   }, [canWrite, visibleTasks, laneMode, lanes, visibleTasksByLane, collapsedLanes]);
 
+  const handleQuickCreateTask = async (status: string, title: string, targetMilestone?: string | null) => {
+    setUpdateError(null);
+    try {
+      await apiClient.createTask({
+        title,
+        status,
+        assignee: [],
+        labels: [],
+        dependencies: [],
+        ...(targetMilestone ? { milestone: targetMilestone } : {}),
+      });
+      await onRefreshData?.();
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : t('tasks.failedToLoad'));
+      throw err;
+    }
+  };
+
   const columnActions = canWrite ? {
     onTaskReorder: handleTaskReorder,
     dragSourceStatus,
@@ -348,10 +367,11 @@ const Board: React.FC<BoardProps> = ({
     onBatchMove: handleBatchMove,
     isSelectionDragging,
     onSelectionDragChange: setIsSelectionDragging,
+    onQuickCreateTask: handleQuickCreateTask,
   } : undefined;
 
   const renderColumns = (laneKey: string, targetMilestone?: string | null) => (
-    <div className="grid grow grid-flow-col auto-cols-[minmax(11.5rem,1fr)] overflow-x-auto sm:auto-cols-[minmax(14rem,1fr)] lg:auto-cols-[minmax(16rem,1fr)]">
+    <div className="grid grow grid-flow-col items-start gap-3 overflow-x-auto pb-3 auto-cols-[minmax(13rem,1fr)] sm:auto-cols-[minmax(15rem,1fr)] lg:auto-cols-[minmax(16.5rem,1fr)]">
       {visibleStatuses.map((status) => (
         <TaskColumn
           key={status}
@@ -364,7 +384,6 @@ const Board: React.FC<BoardProps> = ({
           laneId={laneKey}
           targetMilestone={targetMilestone}
           priorityOrder={availablePriorities}
-          availableProjects={availableProjects}
           dateFormat={dateFormat}
           onCleanup={status === terminalStatus ? onCleanup : undefined}
           {...columnActions}
@@ -390,37 +409,33 @@ const Board: React.FC<BoardProps> = ({
         <div
           className="mb-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-surface-2 px-3 py-2"
           role="toolbar"
-          aria-label="Task selection"
+          aria-label={t('board.taskSelection')}
         >
           <span className="text-sm font-medium text-ink">
-            <span className="font-mono">{selectedTaskIds.length}</span> selected
+            {t('board.selectedCount', { count: selectedTaskIds.length })}
           </span>
-          <label className="sr-only" htmlFor="batch-move-status">
-            Move selected tasks to
-          </label>
-          <select
+          <SelectPopover
             id="batch-move-status"
-            className={SELECTION_CONTROL_CLASS}
+            label={t('board.moveSelectedTo')}
             value={batchMoveStatus}
-            onChange={(event) => setBatchMoveStatus(event.target.value)}
-          >
-            <option value="">Move to...</option>
-            {statuses.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </select>
+            choices={[
+              { value: '', label: t('board.moveTo'), dividerAfter: true },
+              ...statuses.map((status) => ({ value: status, label: status })),
+            ]}
+            onChange={setBatchMoveStatus}
+            showCaret
+            triggerClassName={`inline-flex items-center gap-2 ${SELECTION_CONTROL_CLASS}`}
+          />
           <button
             type="button"
             className={SELECTION_CONTROL_CLASS}
             disabled={!batchMoveStatus}
             onClick={() => handleBatchMove(batchMoveStatus)}
           >
-            Move
+            {t('board.move')}
           </button>
           <button type="button" className={SELECTION_CONTROL_CLASS} onClick={clearSelection}>
-            Clear
+            {t('board.clearSelection')}
           </button>
         </div>
       )}
@@ -433,9 +448,14 @@ const Board: React.FC<BoardProps> = ({
             const taskCount = laneTaskCount(lane.key);
             const progress = getLaneProgress(lane.key);
             const isCollapsed = isLaneCollapsed(lane.key);
+            const laneLabel = lane.key === DEFAULT_LANE_KEY
+              ? t('board.allTasksLane')
+              : lane.isNoMilestone
+                ? t('board.noMilestoneLane')
+                : lane.label;
 
             return (
-              <div key={lane.key} role="group" aria-label={lane.label} className="overflow-hidden rounded-panel border border-line">
+              <div key={lane.key} role="group" aria-label={laneLabel} className="overflow-hidden rounded-panel border border-line">
                 {/* Lane header inside the box */}
                 {shouldShowLaneHeaders && (
                   <button
@@ -455,7 +475,7 @@ const Board: React.FC<BoardProps> = ({
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                       </svg>
                       <h3 className="truncate text-sm font-semibold text-ink">
-                        {lane.label}
+                        {laneLabel}
                       </h3>
                       <span className="shrink-0 font-mono text-[11.5px] font-medium text-ink-3">
                         {taskCount}

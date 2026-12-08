@@ -19,6 +19,7 @@ export interface BacklogDirectoryResolution {
 interface BacklogConfigMetadata {
 	projectName: string | null;
 	backlogDirectory: string | null;
+	hasSubprojects: boolean;
 }
 
 function directoryExists(path: string): boolean {
@@ -40,6 +41,7 @@ function fileExists(path: string): boolean {
 function parseBacklogConfigMetadata(content: string): BacklogConfigMetadata {
 	let projectName: string | null = null;
 	let backlogDirectory: string | null = null;
+	let hasSubprojects = false;
 
 	for (const rawLine of content.split(/\r?\n/)) {
 		const line = rawLine.trim();
@@ -55,15 +57,19 @@ function parseBacklogConfigMetadata(content: string): BacklogConfigMetadata {
 			.slice(colonIndex + 1)
 			.trim()
 			.replace(/^['"]|['"]$/g, "");
-		if ((key === "project_name" || key === "projectName") && value) {
+		if (key === "project_name" && value) {
 			projectName = value;
 			continue;
 		}
-		if (key === "backlog_directory" || key === "backlogDirectory") {
+		if (key === "projects") {
+			hasSubprojects = true;
+			continue;
+		}
+		if (key === "backlog_directory") {
 			backlogDirectory = normalizeProjectBacklogDirectory(value);
 		}
 	}
-	return { projectName, backlogDirectory };
+	return { projectName, backlogDirectory, hasSubprojects };
 }
 
 function readRootBacklogConfigMetadata(rootConfigPath: string): BacklogConfigMetadata | null {
@@ -72,7 +78,7 @@ function readRootBacklogConfigMetadata(rootConfigPath: string): BacklogConfigMet
 	}
 	try {
 		const metadata = parseBacklogConfigMetadata(readFileSync(rootConfigPath, "utf8"));
-		return metadata.projectName ? metadata : null;
+		return metadata.projectName || metadata.hasSubprojects ? metadata : null;
 	} catch {
 		return null;
 	}
@@ -137,6 +143,7 @@ function resolveBuiltInBacklogDirectory(projectRoot: string): {
 export function resolveBacklogDirectoryFromRootConfig(
 	projectRoot: string,
 	backlogDirectory: string | null | undefined,
+	allowMissingBuiltIn = false,
 ): BacklogDirectoryResolution {
 	const rootConfigPath = join(projectRoot, DEFAULT_FILES.ROOT_CONFIG);
 	const configuredBacklogDir = normalizeProjectBacklogDirectory(backlogDirectory);
@@ -167,6 +174,19 @@ export function resolveBacklogDirectoryFromRootConfig(
 			backlogDir: builtIn.backlogDir,
 			backlogPath: builtIn.backlogPath,
 			source: builtIn.source,
+			configPath: rootConfigPath,
+			configSource: "root",
+			rootConfigPath,
+			rootConfigExists: true,
+		};
+	}
+
+	if (allowMissingBuiltIn) {
+		return {
+			projectRoot,
+			backlogDir: DEFAULT_DIRECTORIES.BACKLOG,
+			backlogPath: join(projectRoot, DEFAULT_DIRECTORIES.BACKLOG),
+			source: "backlog",
 			configPath: rootConfigPath,
 			configSource: "root",
 			rootConfigPath,
@@ -218,7 +238,7 @@ export function resolveBacklogDirectory(projectRoot: string): BacklogDirectoryRe
 	if (rootConfigExists) {
 		const metadata = readRootBacklogConfigMetadata(rootConfigPath);
 		if (metadata) {
-			return resolveBacklogDirectoryFromRootConfig(projectRoot, metadata.backlogDirectory);
+			return resolveBacklogDirectoryFromRootConfig(projectRoot, metadata.backlogDirectory, metadata.hasSubprojects);
 		}
 	}
 

@@ -10,7 +10,7 @@ import TaskDetails from "../web/components/TaskDetails.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { apiClient, type TaskUpdateRequest } from "../web/lib/api.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 import { STANDALONE_CARD_NESTING } from "./task-card-nesting.ts";
 
 const createTask = (overrides: Partial<Task> = {}): Task => ({
@@ -78,13 +78,8 @@ async function setInputValue(input: HTMLInputElement, value: string): Promise<vo
 	});
 }
 
-async function setSelectValue(select: HTMLSelectElement, value: string): Promise<void> {
-	await act(async () => {
-		const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
-		valueSetter?.call(select, value);
-		select.dispatchEvent(new window.Event("change", { bubbles: true }));
-		await Promise.resolve();
-	});
+async function setSelectValue(select: HTMLElement, value: string): Promise<void> {
+	await selectComboboxOption(select, value);
 }
 
 // A fixed number of event-loop turns is a budget of milliseconds on a fast machine and the
@@ -224,10 +219,10 @@ describe("Web task type UI", () => {
 			await Promise.resolve();
 		});
 
-		const typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement | null;
+		const typeSelect = findCombobox(container, "Task type");
 		expect(typeSelect).toBeTruthy();
-		expect(typeSelect?.value).toBe("");
-		expect(Array.from(typeSelect?.options ?? []).map((option) => option.textContent)).toEqual([
+		expect(comboboxValue(typeSelect)).toBe("");
+		expect(readComboboxChoices(typeSelect).map((option) => option.label)).toEqual([
 			"No type",
 			"Bug",
 			"Customer Request",
@@ -239,7 +234,7 @@ describe("Web task type UI", () => {
 		expect(dueDateInput).toBeTruthy();
 		await setInputValue(titleInput as HTMLInputElement, "Customer interview");
 		await setInputValue(dueDateInput as HTMLInputElement, "2026-08-11");
-		await setSelectValue(typeSelect as HTMLSelectElement, "Customer Request");
+		await setSelectValue(typeSelect, "Customer Request");
 
 		const createButton = Array.from(container.querySelectorAll("button")).find(
 			(button) => button.textContent?.trim() === "Create",
@@ -284,7 +279,7 @@ describe("Web task type UI", () => {
 			await Promise.resolve();
 		});
 
-		const typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
+		const typeSelect = findCombobox(container, "Task type");
 		const titleInput = container.querySelector("input[placeholder='Enter task title']") as HTMLInputElement;
 		await setInputValue(titleInput, "Stale configured type");
 		await setSelectValue(typeSelect, "Feature");
@@ -297,7 +292,7 @@ describe("Web task type UI", () => {
 		});
 		await waitFor(() => container.querySelector("[role='alert']")?.textContent === errorMessage);
 
-		expect(typeSelect.value).toBe("Feature");
+		expect(comboboxValue(typeSelect)).toBe("Feature");
 		expect(closeCalls).toBe(0);
 	});
 
@@ -323,9 +318,9 @@ describe("Web task type UI", () => {
 			await Promise.resolve();
 		});
 
-		let typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
-		expect(typeSelect.value).toBe("Legacy Type");
-		expect(Array.from(typeSelect.options).map((option) => option.textContent)).toEqual([
+		let typeSelect = findCombobox(container, "Task type");
+		expect(comboboxValue(typeSelect)).toBe("Legacy Type");
+		expect(readComboboxChoices(typeSelect).map((option) => option.label)).toEqual([
 			"No type",
 			"Legacy Type",
 			"Bug",
@@ -343,9 +338,9 @@ describe("Web task type UI", () => {
 			await Promise.resolve();
 		});
 
-		typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
-		expect(typeSelect.value).toBe("Legacy Type");
-		expect(Array.from(typeSelect.options).map((option) => option.textContent)).toEqual([
+		typeSelect = findCombobox(container, "Task type");
+		expect(comboboxValue(typeSelect)).toBe("Legacy Type");
+		expect(readComboboxChoices(typeSelect).map((option) => option.label)).toEqual([
 			"No type",
 			"Legacy Type (not configured)",
 			"Bug",
@@ -355,13 +350,13 @@ describe("Web task type UI", () => {
 		await setSelectValue(typeSelect, "Feature");
 		await waitFor(() => receivedUpdates.length === 1);
 		expect(receivedUpdates[0]).toEqual({ type: "Feature" });
-		expect(typeSelect.value).toBe("Feature");
+		expect(comboboxValue(typeSelect)).toBe("Feature");
 
 		await setSelectValue(typeSelect, "");
 		await waitFor(() => receivedUpdates.length === 2);
 
 		expect(receivedUpdates[1]).toEqual({ type: "" });
-		expect(typeSelect.value).toBe("");
+		expect(comboboxValue(typeSelect)).toBe("");
 	});
 
 	it("rolls back a rejected edit type and exposes the server error accessibly", async () => {
@@ -394,13 +389,13 @@ describe("Web task type UI", () => {
 			await Promise.resolve();
 		});
 
-		const typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
+		const typeSelect = findCombobox(container, "Task type");
 		await setSelectValue(typeSelect, "Feature");
 		await waitFor(() => container.querySelector("#task-type-update-error")?.textContent?.trim() === errorMessage);
 
 		expect(updateCalls).toBe(1);
 		expect(savedCalls).toBe(0);
-		expect(typeSelect.value).toBe("Bug");
+		expect(comboboxValue(typeSelect)).toBe("Bug");
 		expect(typeSelect.disabled).toBe(false);
 		expect(typeSelect.getAttribute("aria-invalid")).toBe("true");
 		expect(typeSelect.getAttribute("aria-describedby")).toBe("task-type-update-error");
@@ -447,15 +442,15 @@ describe("Web task type UI", () => {
 
 		activeRoot = createRoot(container);
 		await renderPage(task, ["Bug", "feature"], ["To Do", "Done"]);
-		let typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
+		let typeSelect = findCombobox(container, "Task type");
 		await setSelectValue(typeSelect, "feature");
 		await waitFor(() => updateCalls === 1 && typeSelect.disabled);
 
 		const refreshedTask = { ...task, description: "Refreshed while the type write is pending" };
 		await renderPage(refreshedTask, ["Bug", "Feature"], ["Backlog", "To Do", "Done"]);
-		typeSelect = container.querySelector("select[aria-label='Task type']") as HTMLSelectElement;
+		typeSelect = findCombobox(container, "Task type");
 		expect(typeSelect.disabled).toBe(true);
-		expect(typeSelect.value).toBe("Feature");
+		expect(comboboxValue(typeSelect)).toBe("Feature");
 
 		await setSelectValue(typeSelect, "Bug");
 		expect(updateCalls).toBe(1);
@@ -466,7 +461,7 @@ describe("Web task type UI", () => {
 			await updateResult;
 			await Promise.resolve();
 		});
-		await waitFor(() => !typeSelect.disabled && typeSelect.value === "Feature");
+		await waitFor(() => !typeSelect.disabled && comboboxValue(typeSelect) === "Feature");
 
 		expect(updateCalls).toBe(1);
 		expect(savedCalls).toBe(1);

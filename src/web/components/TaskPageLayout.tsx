@@ -1,5 +1,6 @@
 import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
+import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import { pageLabelOf } from "../lib/app-pages.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
@@ -63,6 +64,7 @@ export default function TaskPageLayout({
 	onKeyDownCapture,
 	file,
 }: TaskPageLayoutProps) {
+	const { t } = useI18n();
 	const isPanel = presentation === "panel";
 	const pageRef = useRef<HTMLElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -167,15 +169,15 @@ export default function TaskPageLayout({
 									<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
 										<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
 									</svg>
-									Expand
+									{t("taskDetails.expand")}
 								</button>
 							)}
 							<button
 								type="button"
 								onClick={onClose}
 								disabled={closeDisabled}
-								aria-label="Close task"
-								title="Close task"
+								aria-label={t("taskDetails.closeTask")}
+								title={t("taskDetails.closeTask")}
 								className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
 							>
 								<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
@@ -221,6 +223,7 @@ export default function TaskPageLayout({
  * links back to the task text and the file's name follows it.
  */
 function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: string }) {
+	const { t } = useI18n();
 	const addressBarLocation = useAddressBarLocation();
 	const overviewProject = useOverviewTaskProject();
 	const page = pageBeneath(addressBarLocation, overviewProject);
@@ -228,7 +231,7 @@ function TaskBreadcrumb({ taskId, fileName }: { taskId: string; fileName?: strin
 		<Breadcrumb
 			// Over the Overview the page beneath is no page of the project, so the trail leads from the project to the task;
 			// Close returns to the Overview.
-			page={overviewProject ? undefined : { label: pageLabelOf(page.pathname) ?? "Back", to: page }}
+			page={overviewProject ? undefined : { label: pageLabelOf(page.pathname, t) ?? t("common.back"), to: page }}
 			recordId={taskId}
 			file={fileName === undefined ? undefined : { name: fileName, backToRecord: taskTextTarget(addressBarLocation) }}
 		/>
@@ -250,6 +253,7 @@ export function TaskColumns({
 	viewingFile?: boolean;
 	presentation?: TaskPresentation;
 }) {
+	const { t } = useI18n();
 	const isPanel = presentation === "panel";
 	const reading = (
 		<div key="reading" className={`flex min-w-0 flex-col gap-[22px] ${isPanel ? "" : "@xl:col-start-1 @xl:row-start-1 @xl:row-span-3"}`}>
@@ -257,7 +261,7 @@ export function TaskColumns({
 		</div>
 	);
 	const propertyList = (
-		<aside key="properties" aria-label="Task properties" className={isPanel ? "min-w-0" : "min-w-0 @xl:col-start-2 @xl:row-start-1"}>
+		<aside key="properties" aria-label={t("taskDetails.taskProperties")} className={isPanel ? "min-w-0" : "min-w-0 @xl:col-start-2 @xl:row-start-1"}>
 			{properties}
 		</aside>
 	);
@@ -306,14 +310,5 @@ function fileNameOf(path: string): string {
 	return path.split("/").filter(Boolean).at(-1) ?? path;
 }
 
-/**
- * The two kinds of small buttons: outlined, and ink for the main action. A button that must keep keyboard focus while
- * it waits is marked aria-disabled instead of disabled, and dims the same way.
- */
-export const SECONDARY_BUTTON =
-	"inline-flex compact-control items-center gap-1.5 border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:opacity-50 aria-disabled:opacity-50";
-/** A quiet control, an icon and a short label without a frame: Expand in the head of a task panel, a milestone's links. */
-export const QUIET_CONTROL =
-	"inline-flex compact-control items-center gap-1 px-1.5 text-xs font-medium text-ink-2 hover:bg-hover focus-ring disabled:opacity-50";
-export const PRIMARY_BUTTON =
-	"inline-flex compact-control items-center bg-ink px-2.5 text-xs font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring disabled:opacity-50 aria-disabled:opacity-50";
+export { DESTRUCTIVE_BUTTON, PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./ui/controls";
+import { QUIET_CONTROL } from "./ui/controls";

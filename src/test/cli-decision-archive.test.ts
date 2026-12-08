@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { $ } from "bun";
-import { AGENT_GUIDELINES } from "../guidelines/index.ts";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
@@ -263,7 +262,7 @@ describe("backlog decision archive, restore and delete", () => {
 		expect(doctor.exitCode).toBe(1);
 		expect(doctor.stdout).toContain(
 			[
-				"Duplicate decision IDs (diagnostic only):",
+				"Duplicate decision IDs:",
 				"  decision-1:",
 				`    - backlog/archive/decisions/${name}`,
 				`    - backlog/decisions/${name}`,
@@ -597,10 +596,10 @@ describe("decision archive, restore and delete help and guides", () => {
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("instructions", "task-execution")).stdout;
+		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, AGENT_GUIDELINES, cliInstructions]) {
+		for (const guide of [executionGuide, cliInstructions]) {
 			expect(guide).toContain("backlog decision archive decision-1");
 			expect(guide).toContain("backlog decision restore decision-1");
 			expect(guide).toContain("backlog decision delete decision-1");

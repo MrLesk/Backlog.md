@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from "react";
+import { useI18n } from "../contexts/I18nContext";
 
 // The open list handles the first Escape before a dialog or edit session closes.
 export function isExpandedCombobox(target: EventTarget | null): boolean {
-	return (target as Element | null)?.matches?.('[role="combobox"][aria-expanded="true"]') ?? false;
+	return ((target as Element | null)?.closest?.('[role="combobox"][aria-expanded="true"], [role="listbox"]') ?? null) !== null;
 }
 
 interface ModalProps {
@@ -48,6 +49,7 @@ const Modal: React.FC<ModalProps> = ({
 	initialFocusRef,
 	placement = "center",
 }) => {
+	const { t } = useI18n();
 	const dialogRef = useRef<HTMLDivElement | null>(null);
 	const onCloseRef = useRef(onClose);
 	const disableEscapeCloseRef = useRef(disableEscapeClose);
@@ -161,10 +163,12 @@ const Modal: React.FC<ModalProps> = ({
 							type="button"
 							onClick={onClose}
 							disabled={disableEscapeClose}
-							className="text-ink-2 hover:text-ink hover:bg-hover rounded-control p-1 transition-colors duration-200 text-2xl leading-none size-11 sm:size-8 flex items-center justify-center focus-ring disabled:cursor-not-allowed disabled:opacity-50"
-							aria-label="Close modal"
+							className="inline-flex size-7 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:cursor-not-allowed disabled:opacity-50"
+							aria-label={t("common.closeModal")}
 						>
-							×
+							<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+								<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+							</svg>
 						</button>
 					</div>
 					{headerNotice && <div className="w-full">{headerNotice}</div>}

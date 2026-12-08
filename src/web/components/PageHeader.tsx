@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
 import { Link, type To } from "react-router-dom";
+import { useI18n } from "../contexts/I18nContext";
 import { type PageProject, usePageOwner } from "../contexts/ProjectContext";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
 
@@ -7,22 +8,41 @@ interface PageHeaderProps {
 	title: string;
 	/** How many records the page shows, such as 12, or "3 of 12" while filters narrow them. */
 	count?: string | number;
+	/** Optional completion progress bar (done out of total). */
+	progress?: { done: number; total: number };
 	/** The page's toolbar, below the title. */
 	children?: ReactNode;
 }
 
-/**
- * The header of a page with a title: the list pages and the Overview. It is the one place that
- * draws a title row, so every such page has one h1, its title, with the count beside it in mono and the page's toolbar
- * below. The line above the title names what the page belongs to.
- */
-export function PageHeader({ title, count, children }: PageHeaderProps) {
+export function PageHeader({ title, count, progress, children }: PageHeaderProps) {
+	const { t } = useI18n();
+	const percent =
+		progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : null;
 	return (
 		<header className="flex shrink-0 flex-col gap-2.5 border-b border-line-soft panel-gutter pt-3.5 pb-3">
 			<OwnerLine />
-			<div className="flex items-baseline gap-2.5">
-				<h1 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
-				{count !== undefined && <span className="font-mono text-[13px] font-medium text-ink-3">{count}</span>}
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+				<div className="flex items-baseline gap-2.5">
+					<h1 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+					{count !== undefined && <span className="font-mono text-[13px] font-medium text-ink-3">{count}</span>}
+				</div>
+				{progress && progress.total > 0 && percent !== null && (
+					<div
+						className="ml-auto flex items-center gap-2 font-mono text-xs text-ink-2"
+						aria-label={t("common.percentCompleted", { percent, done: progress.done, total: progress.total })}
+					>
+						<span className="flex h-1.5 w-24 overflow-hidden rounded-[3px] bg-line">
+							<i
+								className="bg-accent-strong transition-all duration-300"
+								style={{ width: `${percent}%` }}
+							/>
+						</span>
+						<span className="font-medium text-ink">{percent}%</span>
+						<span className="text-ink-3">
+							{t("common.countOfTotal", { visible: progress.done, total: progress.total })}
+						</span>
+					</div>
+				)}
 			</div>
 			{children}
 		</header>
@@ -60,10 +80,11 @@ export function NewButton({ label, onClick, ref }: NewButtonProps) {
  */
 function OwnerLine() {
 	const owner = usePageOwner();
+	const { t } = useI18n();
 	if (owner === null) return null;
 	return (
 		<p className="flex min-h-[22px] min-w-0 items-center gap-1.5 text-[13px] font-medium text-ink-2">
-			{owner === "workspace" && "Workspace"}
+			{owner === "workspace" && t("common.workspace")}
 			{typeof owner === "object" && (
 				<>
 					<ProjectMark id={owner.id} />
@@ -102,8 +123,9 @@ interface BreadcrumbProps {
  */
 export function Breadcrumb({ page, recordId, file }: BreadcrumbProps) {
 	const owner = usePageOwner();
+	const { t } = useI18n();
 	return (
-		<nav aria-label="Breadcrumb" className="min-w-0 flex-[1_1_12rem]">
+		<nav aria-label={t("common.breadcrumb")} className="min-w-0 flex-[1_1_12rem]">
 			{owner !== "loading" && (
 				<ol className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-ink-2">
 					{owner !== null && (
@@ -152,12 +174,13 @@ export function Breadcrumb({ page, recordId, file }: BreadcrumbProps) {
 
 /** The first entry: the project, which leads to its start page, or the workspace, which leads to the Overview. */
 function OwnerCrumb({ owner }: { owner: PageProject | "workspace" }) {
+	const { t } = useI18n();
 	if (owner === "workspace") {
 		return (
 			<li className="shrink-0">
 				{/* The Overview is outside the router of the workspace's records, so this is a plain link. */}
 				<a href="/" className={CRUMB_LINK}>
-					Workspace
+					{t("common.workspace")}
 				</a>
 			</li>
 		);

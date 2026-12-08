@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { type AcceptanceCriterion } from "../../types";
 import { normalizeAcceptanceCriterionText } from "../../utils/acceptance-criteria.ts";
+import { useI18n } from "../contexts/I18nContext";
 
 interface Props {
   criteria: AcceptanceCriterion[];
@@ -14,11 +15,13 @@ interface Props {
 const AcceptanceCriteriaEditor: React.FC<Props> = ({
   criteria: initial,
   onChange,
-  label = "Acceptance Criteria",
+  label,
   preserveIndices = false,
   disableToggle = false,
   singleLine = true,
 }) => {
+  const { t } = useI18n();
+  const resolvedLabel = label ?? t("taskDetails.acceptanceCriteriaTitle");
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>(initial || []);
   const [newCriterion, setNewCriterion] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -113,7 +116,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
           <li key={c.index} className="flex items-center gap-2">
             <input
               type="checkbox"
-              aria-label={`${label} item ${c.index} done`}
+              aria-label={t("taskDetails.checklistItemDone", { label: resolvedLabel, index: c.index })}
               className="shrink-0 checkbox focus-ring"
               checked={c.checked}
               onChange={(e) => handleToggle(c.index, e.target.checked)}
@@ -122,7 +125,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             <textarea
               ref={(el) => { itemRefs.current[c.index] = el; }}
               rows={1}
-              aria-label={`${label} item ${c.index}`}
+              aria-label={t("taskDetails.checklistItem", { label: resolvedLabel, index: c.index })}
               value={c.text}
               onChange={(e) => handleTextChange(c.index, e.target.value)}
               onKeyDown={handleKeyDown}
@@ -135,7 +138,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
               onClick={() => handleRemove(c.index)}
               className="shrink-0 rounded-control px-2 py-1 text-sm text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-blocked focus-ring"
             >
-              Remove
+              {t("common.remove")}
             </button>
           </li>
         ))}
@@ -143,7 +146,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
           <textarea
             ref={newRef}
             rows={1}
-            aria-label={`New ${label} item`}
+            aria-label={t("taskDetails.newChecklistItem", { label: resolvedLabel })}
             value={newCriterion}
             onChange={(e) => {
               if (validateText(e.target.value)) setNewCriterion(e.target.value);
@@ -151,7 +154,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             onInput={(e) => autoResize(e.currentTarget)}
-            placeholder="New criterion"
+            placeholder={t("taskDetails.newCriterion")}
             className="min-w-0 flex-1 resize-none overflow-hidden rounded-control border border-line bg-surface px-2 py-1 text-sm leading-5 text-ink placeholder:text-ink-3 focus-ring"
           />
           <button
@@ -159,7 +162,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             onClick={handleAdd}
             className="shrink-0 rounded-control border border-line bg-surface px-2.5 py-1 text-sm font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
           >
-            Add
+            {t("common.add")}
           </button>
         </li>
       </ul>

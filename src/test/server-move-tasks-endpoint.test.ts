@@ -50,7 +50,6 @@ describe("BacklogServer batch move endpoint", () => {
 			projectName: "Server Move Tasks",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});

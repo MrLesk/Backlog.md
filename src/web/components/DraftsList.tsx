@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Task } from "../../types";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { APP_PAGES } from "../lib/app-pages";
+import { useI18n } from "../contexts/I18nContext";
+import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import { NewButton, PageHeader } from "./PageHeader";
 import PriorityBars from "./PriorityBars";
@@ -20,8 +21,6 @@ interface DraftsListProps {
 	statuses: string[];
 	/** The configured priorities, highest first. */
 	priorities?: string[];
-	/** The configured projects. A draft's project is shown only while projects are configured. */
-	projects?: string[];
 	dateFormat?: string;
 }
 
@@ -30,8 +29,9 @@ interface DraftsListProps {
  * (priority, then ID), each with Promote to task. Drafts are not part of the task data App holds, so the page reads
  * them itself, and reads them again on every drafts-updated event, which App sends after each refresh.
  */
-export default function DraftsList({ onNewDraft, statuses, priorities, projects, dateFormat }: DraftsListProps) {
+export default function DraftsList({ onNewDraft, statuses, priorities, dateFormat }: DraftsListProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t } = useI18n();
 	const openDraft = useOpenTask();
 	// Null until the first read lands. A later read replaces the rows when it lands, so they stay on screen meanwhile.
 	const [drafts, setDrafts] = useState<Task[] | null>(null);
@@ -59,9 +59,9 @@ export default function DraftsList({ onNewDraft, statuses, priorities, projects,
 			setReadError(null);
 		} catch (error) {
 			if (read !== newestRead.current) return;
-			setReadError(error instanceof Error ? error.message : "Failed to load drafts");
+			setReadError(error instanceof Error ? error.message : t("drafts.failedToLoad"));
 		}
-	}, [apiClient]);
+	}, [apiClient, t]);
 
 	useEffect(() => {
 		void loadDrafts();
@@ -87,7 +87,7 @@ export default function DraftsList({ onNewDraft, statuses, priorities, projects,
 			await loadDrafts();
 			(neighbor ? promoteButtons.current.get(neighbor.id) : newDraftButton.current)?.focus();
 		} catch (error) {
-			setPromotionError(error instanceof Error ? error.message : "Failed to promote draft");
+			setPromotionError(error instanceof Error ? error.message : t("drafts.failedToPromote"));
 		} finally {
 			promotionInFlight.current = false;
 			setIsPromoting(false);
@@ -105,21 +105,21 @@ export default function DraftsList({ onNewDraft, statuses, priorities, projects,
 
 	return (
 		<>
-			<PageHeader title={APP_PAGES.drafts.label} count={drafts === null || readError ? undefined : drafts.length}>
+			<PageHeader title={localizedAppPage(APP_PAGES.drafts, t).label} count={drafts === null || readError ? undefined : drafts.length}>
 				<div className="flex justify-end">
-					<NewButton ref={newDraftButton} label="New draft" onClick={onNewDraft} />
+					<NewButton ref={newDraftButton} label={t("drafts.newDraft")} onClick={onNewDraft} />
 				</div>
 			</PageHeader>
 			{readError ? (
 				<div role="alert" className="panel-gutter py-10 text-center text-sm">
 					<p className="text-blocked">{readError}</p>
 					<button type="button" onClick={() => void loadDrafts()} className={`${SECONDARY_BUTTON} mt-3`}>
-						Retry
+						{t("common.retry")}
 					</button>
 				</div>
 			) : drafts === null ? (
 				<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">
-					Loading drafts…
+					{t("drafts.loadingDrafts")}
 				</p>
 			) : (
 				<>
@@ -129,7 +129,7 @@ export default function DraftsList({ onNewDraft, statuses, priorities, projects,
 						</p>
 					)}
 					{orderedDrafts.length === 0 ? (
-						<p className="panel-gutter py-10 text-center text-sm text-ink-2">No drafts</p>
+						<p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("drafts.emptyList")}</p>
 					) : (
 						// As in TaskList: role="list" because Safari's VoiceOver drops the list semantics of a list without
 						// bullets, and relative keeps the rows' screen-reader-only labels inside the list. Placed against the
@@ -141,7 +141,6 @@ export default function DraftsList({ onNewDraft, statuses, priorities, projects,
 									draft={draft}
 									statuses={statuses}
 									priorities={priorities}
-									projects={projects}
 									idWidth={idWidth}
 									dateFormat={dateFormat}
 									isPromoting={isPromoting}
@@ -162,7 +161,6 @@ interface DraftRowProps {
 	draft: Task;
 	statuses: string[];
 	priorities?: string[];
-	projects?: string[];
 	/** The width of the ID column, the same on every row. */
 	idWidth: string;
 	dateFormat?: string;
@@ -184,7 +182,6 @@ function DraftRow({
 	draft,
 	statuses,
 	priorities,
-	projects,
 	idWidth,
 	dateFormat,
 	isPromoting,
@@ -192,6 +189,7 @@ function DraftRow({
 	onOpen,
 	onPromote,
 }: DraftRowProps) {
+	const { t } = useI18n();
 	return (
 		// The line above the first row is the page header's.
 		<li className="border-t border-line-soft first:border-t-0">
@@ -219,7 +217,7 @@ function DraftRow({
 					<TaskLink
 						task={draft}
 						title={draft.title}
-						aria-label={taskLinkLabel(draft)}
+						aria-label={taskLinkLabel(draft, t)}
 						className="min-w-0 max-w-fit rounded-[4px] text-left text-sm font-medium text-ink wrap-anywhere focus-ring lg:text-[0.8125rem]/5 @5xl:truncate"
 					>
 						{draft.title}
@@ -227,7 +225,6 @@ function DraftRow({
 				</div>
 				<DraftRowDetails
 					draft={draft}
-					projects={projects}
 					dateFormat={dateFormat}
 					isPromoting={isPromoting}
 					promoteButtonRef={promoteButtonRef}
@@ -244,12 +241,12 @@ function DraftRow({
  */
 function DraftRowDetails({
 	draft,
-	projects,
 	dateFormat,
 	isPromoting,
 	promoteButtonRef,
 	onPromote,
-}: Pick<DraftRowProps, "draft" | "projects" | "dateFormat" | "isPromoting" | "promoteButtonRef" | "onPromote">) {
+}: Pick<DraftRowProps, "draft" | "dateFormat" | "isPromoting" | "promoteButtonRef" | "onPromote">) {
+	const { t } = useI18n();
 	const [firstAssignee, ...otherAssignees] = draft.assignee;
 	return (
 		<div
@@ -257,7 +254,7 @@ function DraftRowDetails({
 		>
 			{/* Hidden while empty, so a draft without tags starts its details under the ID, as the others do. */}
 			<div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden @5xl:flex-nowrap @5xl:justify-end">
-				<TaskTags task={draft} projects={projects} />
+				<TaskTags task={draft} />
 			</div>
 			<span
 				className="min-w-0 truncate font-mono text-xs text-ink-2 empty:hidden @5xl:w-[6.5rem] @5xl:empty:block"
@@ -283,7 +280,7 @@ function DraftRowDetails({
 				}}
 				className="ml-auto inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-[6px] px-1.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-line hover:text-ink focus-ring aria-disabled:opacity-50"
 			>
-				Promote to task
+				{t("drafts.promote")}
 				<span className="sr-only"> {draft.id}</span>
 			</button>
 		</div>

@@ -10,8 +10,6 @@ import {
 	updateTaskImplementationPlan,
 } from "../markdown/serializer.ts";
 import { extractStructuredSection } from "../markdown/structured-sections.ts";
-import { McpServer } from "../mcp/server.ts";
-import { TaskHandlers } from "../mcp/tools/tasks/handlers.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -21,8 +19,6 @@ const sections = [
 		title: "Description",
 		marker: "DESCRIPTION",
 		flag: "description",
-		mcp: "description",
-		clear: { description: "" },
 		update: updateTaskDescription,
 	},
 	{
@@ -30,8 +26,6 @@ const sections = [
 		title: "Implementation Plan",
 		marker: "PLAN",
 		flag: "plan",
-		mcp: "implementationPlan",
-		clear: { planClear: true },
 		update: updateTaskImplementationPlan,
 	},
 	{
@@ -39,8 +33,6 @@ const sections = [
 		title: "Implementation Notes",
 		marker: "NOTES",
 		flag: "notes",
-		mcp: "notesSet",
-		clear: { notesClear: true },
 		update: updateTaskImplementationNotes,
 	},
 	{
@@ -48,8 +40,6 @@ const sections = [
 		title: "Final Summary",
 		marker: "FINAL_SUMMARY",
 		flag: "final-summary",
-		mcp: "finalSummary",
-		clear: { finalSummaryClear: true },
 		update: updateTaskFinalSummary,
 	},
 ] as const;
@@ -350,51 +340,6 @@ describe("legacy section refusals before persistence", () => {
 				expect(await readdir(core.fs.tasksDir)).toEqual(["task-1 - Legacy-task.md"]);
 			}
 		});
-
-		it(`MCP ${section.mcp} refuses the same replacement without saving`, async () => {
-			const original = taskMarkdown(sectionBlock(section, legacyBody));
-			await Bun.write(taskPath, original);
-			const server = new McpServer(testDir, "Test instructions");
-			try {
-				await expect(
-					new TaskHandlers(server).editTask({ id: "TASK-1", [section.mcp]: "New content", title: "Must not be saved" }),
-				).rejects.toThrow(`Cannot replace ${section.title} without section markers`);
-				expect(await Bun.file(taskPath).text()).toBe(original);
-			} finally {
-				await server.stop();
-			}
-		});
-
-		it(`MCP clearing ${section.title} refuses ambiguous content before saving other fields`, async () => {
-			const original = taskMarkdown(sectionBlock(section, legacyBody));
-			await Bun.write(taskPath, original);
-			const server = new McpServer(testDir, "Test instructions");
-			try {
-				await expect(
-					new TaskHandlers(server).editTask({ id: "TASK-1", ...section.clear, title: "Must not be saved" }),
-				).rejects.toThrow(`Cannot replace ${section.title} without section markers`);
-				expect(await Bun.file(taskPath).text()).toBe(original);
-				expect(await readdir(core.fs.tasksDir)).toEqual(["task-1 - Legacy-task.md"]);
-			} finally {
-				await server.stop();
-			}
-		});
-
-		it(`MCP clearing ${section.title} removes marked and unambiguous legacy bodies`, async () => {
-			for (const marked of [true, false]) {
-				await Bun.write(taskPath, taskMarkdown(sectionBlock(section, "Old content", marked)));
-				const server = new McpServer(testDir, "Test instructions");
-				try {
-					await new TaskHandlers(server).editTask({ id: "TASK-1", ...section.clear });
-					const updated = await Bun.file(taskPath).text();
-					expect(updated).not.toContain(`## ${section.title}`);
-					expect(updated).not.toContain("Old content");
-					expect(updated).toContain(criteria);
-				} finally {
-					await server.stop();
-				}
-			}
-		});
 	}
 
 	it("CLI empty description refuses ambiguous content without applying a combined edit", async () => {
@@ -409,7 +354,7 @@ describe("legacy section refusals before persistence", () => {
 		expect(await Bun.file(taskPath).text()).toBe(original);
 	});
 
-	it("CLI and MCP preserve bytes for paragraph-interrupting tags and empty headings", async () => {
+	it("CLI preserves bytes for paragraph-interrupting tags and empty headings", async () => {
 		for (const body of [
 			`Old content\n<widget>\n${extraSection}`,
 			"Old content\n##\nPROOF-LINE",
@@ -427,15 +372,6 @@ describe("legacy section refusals before persistence", () => {
 					.nothrow();
 			expect(result.exitCode).toBe(1);
 			expect(await Bun.file(taskPath).text()).toBe(original);
-			const server = new McpServer(testDir, "Test instructions");
-			try {
-				await expect(
-					new TaskHandlers(server).editTask({ id: "TASK-1", notesSet: "New notes", title: "Must not be saved" }),
-				).rejects.toThrow("may be a separate section");
-				expect(await Bun.file(taskPath).text()).toBe(original);
-			} finally {
-				await server.stop();
-			}
 		}
 	});
 
@@ -451,49 +387,31 @@ describe("legacy section refusals before persistence", () => {
 		expect(await Bun.file(taskPath).text()).toBe(original);
 	});
 
-	it("CLI and MCP keep later replacements protected after appends and unrelated edits", async () => {
-		for (const surface of ["cli", "mcp"]) {
-			await Bun.write(
-				taskPath,
-				taskMarkdown(
-					`${sectionBlock(sections[0], "Old description", true)}\n\n${sectionBlock(sections[2], legacyBody.replaceAll("\n\n", "\n\n\n"))}`,
-				),
-			);
-			const server = new McpServer(testDir, "Test instructions");
-			try {
-				const handlers = new TaskHandlers(server);
-				if (surface === "cli") {
-					const result =
-						await $`${process.execPath} ${getTestCliPath()} task edit TASK-1 --append-notes "Appended" --description "Updated description"`
-							.cwd(testDir)
-							.quiet()
-							.nothrow();
-					expect(result.exitCode).toBe(0);
-				} else {
-					await handlers.editTask({ id: "TASK-1", notesAppend: ["Appended"], description: "Updated description" });
-				}
-				const appended = await Bun.file(taskPath).text();
-				expect(appended).toContain(extraSection);
-				expect(appended).toContain("Appended");
-				expect(appended).toContain("Updated description");
-				expect(appended).not.toContain("<!-- SECTION:NOTES:BEGIN -->");
-				if (surface === "cli") {
-					const result =
-						await $`${process.execPath} ${getTestCliPath()} task edit TASK-1 --notes "New notes" --title "Must not be saved"`
-							.cwd(testDir)
-							.quiet()
-							.nothrow();
-					expect(result.exitCode).toBe(1);
-				} else {
-					await expect(
-						handlers.editTask({ id: "TASK-1", notesSet: "New notes", title: "Must not be saved" }),
-					).rejects.toThrow("## Verification");
-				}
-				expect(await Bun.file(taskPath).text()).toBe(appended);
-			} finally {
-				await server.stop();
-			}
-		}
+	it("CLI keeps later replacements protected after appends and unrelated edits", async () => {
+		await Bun.write(
+			taskPath,
+			taskMarkdown(
+				`${sectionBlock(sections[0], "Old description", true)}\n\n${sectionBlock(sections[2], legacyBody.replaceAll("\n\n", "\n\n\n"))}`,
+			),
+		);
+		const result =
+			await $`${process.execPath} ${getTestCliPath()} task edit TASK-1 --append-notes "Appended" --description "Updated description"`
+				.cwd(testDir)
+				.quiet()
+				.nothrow();
+		expect(result.exitCode).toBe(0);
+		const appended = await Bun.file(taskPath).text();
+		expect(appended).toContain(extraSection);
+		expect(appended).toContain("Appended");
+		expect(appended).toContain("Updated description");
+		expect(appended).not.toContain("<!-- SECTION:NOTES:BEGIN -->");
+		const rejected =
+			await $`${process.execPath} ${getTestCliPath()} task edit TASK-1 --notes "New notes" --title "Must not be saved"`
+				.cwd(testDir)
+				.quiet()
+				.nothrow();
+		expect(rejected.exitCode).toBe(1);
+		expect(await Bun.file(taskPath).text()).toBe(appended);
 	});
 
 	it("protects draft edits too", async () => {

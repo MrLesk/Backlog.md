@@ -1,9 +1,10 @@
-import { useTaskProjectLabel } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import type { Milestone } from "../../types";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { NO_MILESTONE, type TaskPageFilters, UNASSIGNED } from "../lib/task-filters.ts";
 import { getMilestoneLabel } from "../utils/milestones";
 import LabelFilterDropdown from "./LabelFilterDropdown";
+import SelectPopover from "./ui/SelectPopover";
 
 interface TaskFilterPanelProps {
 	id: string;
@@ -14,8 +15,6 @@ interface TaskFilterPanelProps {
 	assignees: string[];
 	labels: string[];
 	types: string[];
-	/** The configured projects. Without any, the Project filter is not offered. */
-	projects: string[];
 	priorities?: string[];
 	/** Milestone IDs to offer, named through `milestoneEntities`. */
 	milestones: string[];
@@ -36,40 +35,31 @@ interface FilterSelectProps {
 }
 
 /**
- * A select drawn like the dropdown buttons beside it: the filter's name on the left and its choice on the right,
- * "All" when there is none. The native select lies over the whole control, invisible, so a click anywhere opens
- * it and the keyboard and screen readers reach it as usual.
+ * A filter combobox drawn like the dropdown buttons beside it: the filter's name on the left and its choice on the
+ * right, "All" when there is none.
  */
 function FilterSelect({ name, label, value, options, onChange }: FilterSelectProps) {
-	// A saved link can name an archived milestone. Its hidden option keeps the native value in sync,
-	// so choosing All clears the filter even though the old milestone is no longer offered.
+	const { t } = useI18n();
 	const current = options.find((option) => option.value === value);
-	const choice = value === "" ? "All" : (current?.label ?? value);
-	// The keyboard focus ring of the select is drawn on this control. Its color is set before focus, as in the
-	// focus-ring utility, so transition-colors cannot fade the ring in.
+	const choice = value === "" ? t("common.all") : (current?.label ?? value);
+	const choices = [
+		...(value !== "" && !current ? [{ value, label: value, hidden: true }] : []),
+		{ value: "", label: t("common.all") },
+		...options,
+	];
 	return (
-		<div
-			className={`${DROPDOWN_CLASS} relative flex h-8 items-center justify-between gap-2 rounded-control border border-line bg-surface px-2.5 text-sm text-ink outline-accent-strong transition-colors duration-200 hover:bg-hover has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-offset-2`}
+		<SelectPopover
+			label={label}
+			value={value}
+			choices={choices}
+			onChange={onChange}
+			wrapperClassName={`relative ${DROPDOWN_CLASS}`}
+			triggerClassName="flex h-8 w-full items-center justify-between gap-2 rounded-control border border-line bg-surface px-2.5 text-sm text-ink transition-colors duration-200 hover:bg-hover focus-ring"
+			menuClassName="min-w-full max-w-72 max-h-56"
 		>
-			<span aria-hidden="true">{name}</span>
-			<span aria-hidden="true" className="truncate text-xs text-ink-3">
-				{choice}
-			</span>
-			<select
-				aria-label={label}
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				className="absolute inset-0 cursor-pointer opacity-0"
-			>
-				{value !== "" && !current && <option value={value} hidden>{value}</option>}
-				<option value="">All</option>
-				{options.map((option) => (
-					<option key={option.value} value={option.value}>
-						{option.label}
-					</option>
-				))}
-			</select>
-		</div>
+			<span>{name}</span>
+			<span className="truncate text-xs text-ink-3">{choice}</span>
+		</SelectPopover>
 	);
 }
 
@@ -82,12 +72,11 @@ export default function TaskFilterPanel({
 	assignees,
 	labels,
 	types,
-	projects,
 	priorities,
 	milestones,
 	milestoneEntities,
 }: TaskFilterPanelProps) {
-	const taskProjectLabel = useTaskProjectLabel();
+	const { t } = useI18n();
 	// A link may spell the assignee in another letter case than the option that selects the same tasks.
 	const assigneeOption =
 		assignees.find((name) => name.toLowerCase() === filters.assignee.toLowerCase()) ?? filters.assignee;
@@ -100,10 +89,10 @@ export default function TaskFilterPanel({
 				selectedLabels={filters.statuses}
 				onChange={(next) => onChange({ statuses: next })}
 				menuId={`${id}-status`}
-				label="Status"
-				emptyLabel="All"
-				noOptionsLabel="No statuses"
-				clearLabel="Clear status filter"
+				label={t("common.status")}
+				emptyLabel={t("common.all")}
+				noOptionsLabel={t("tasks.noStatuses")}
+				clearLabel={t("tasks.clearStatusFilter")}
 				className={DROPDOWN_CLASS}
 			/>
 			<LabelFilterDropdown
@@ -111,17 +100,17 @@ export default function TaskFilterPanel({
 				selectedLabels={filters.excludedStatuses}
 				onChange={(next) => onChange({ excludedStatuses: next })}
 				menuId={`${id}-exclude-status`}
-				label="Exclude status"
-				emptyLabel="None"
-				noOptionsLabel="No statuses"
-				clearLabel="Clear excluded statuses"
+				label={t("tasks.filterExcludeStatus")}
+				emptyLabel={t("common.none")}
+				noOptionsLabel={t("tasks.noStatuses")}
+				clearLabel={t("tasks.clearExcludedStatuses")}
 				className={DROPDOWN_CLASS}
 			/>
 			<FilterSelect
-				name="Assignee"
-				label="Filter by assignee"
+				name={t("common.assignee")}
+				label={t("tasks.filterByAssignee")}
 				value={assigneeOption}
-				options={[{ value: UNASSIGNED, label: "Unassigned" }, ...valuesAsOptions(assignees)]}
+				options={[{ value: UNASSIGNED, label: t("tasks.unassigned") }, ...valuesAsOptions(assignees)]}
 				onChange={(assignee) => onChange({ assignee })}
 			/>
 			<LabelFilterDropdown
@@ -132,34 +121,25 @@ export default function TaskFilterPanel({
 				className={DROPDOWN_CLASS}
 			/>
 			<FilterSelect
-				name="Type"
-				label="Filter by type"
+				name={t("common.type")}
+				label={t("tasks.filterByType")}
 				value={filters.type}
 				options={valuesAsOptions(types)}
 				onChange={(type) => onChange({ type })}
 			/>
-			{projects.length > 0 && (
-				<FilterSelect
-					name={taskProjectLabel}
-					label={`Filter by ${taskProjectLabel.toLowerCase()}` }
-					value={filters.project}
-					options={valuesAsOptions(projects)}
-					onChange={(project) => onChange({ project })}
-				/>
-			)}
 			<FilterSelect
-				name="Priority"
-				label="Filter by priority"
+				name={t("common.priority")}
+				label={t("tasks.filterByPriority")}
 				value={filters.priority}
 				options={getPriorityOptions(priorities)}
 				onChange={(priority) => onChange({ priority })}
 			/>
 			<FilterSelect
-				name="Milestone"
-				label="Filter by milestone"
+				name={t("common.milestone")}
+				label={t("tasks.filterByMilestone")}
 				value={filters.milestone}
 				options={[
-					{ value: NO_MILESTONE, label: "No milestone" },
+					{ value: NO_MILESTONE, label: t("tasks.noMilestone") },
 					...milestones.map((milestone) => ({ value: milestone, label: getMilestoneLabel(milestone, milestoneEntities) })),
 				]}
 				onChange={(milestone) => onChange({ milestone })}

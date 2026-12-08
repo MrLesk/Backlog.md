@@ -32,7 +32,6 @@ beforeEach(async () => {
 		projectName: "Server dependency error copy",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: false,

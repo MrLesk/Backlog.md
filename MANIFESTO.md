@@ -59,7 +59,6 @@ The product has several interfaces, but they must express one coherent model.
 1. **The CLI is canonical.** It defines the complete, scriptable workflow for humans and agents.
 2. **CLI instructions are the canonical agent workflow.** They are the default way to teach an agent how to use Backlog.md.
 3. **The TUI and browser are human-facing views over the same semantics.** They should make common work clear and pleasant without inventing incompatible behavior.
-4. **MCP is a legacy, optional adapter.** It may remain useful for clients that prefer it, but features must not be designed MCP-first or exist only through MCP.
 
 New capabilities begin in the shared product model and canonical CLI workflow. Other
 surfaces adopt them deliberately. A convenience surface must not silently weaken
@@ -99,7 +98,6 @@ Backlog.md is not:
 - an agent-only orchestration system;
 - a hosted project-management service that owns user data;
 - a JavaScript or TypeScript library API for external consumers;
-- an MCP-first product;
 - a mobile-first web application;
 - a substitute for human product and engineering judgment.
 

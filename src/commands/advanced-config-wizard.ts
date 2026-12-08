@@ -34,14 +34,12 @@ export type EditorAvailabilityChecker = (editor: string) => Promise<boolean>;
 interface WizardOptions {
 	existingConfig?: BacklogConfig | null;
 	cancelMessage: string;
-	includeClaudePrompt?: boolean;
 	promptImpl?: PromptRunner;
 	isEditorAvailable?: EditorAvailabilityChecker;
 }
 
 export interface AdvancedConfigWizardResult {
 	config: Partial<BacklogConfig>;
-	installClaudeAgent: boolean;
 	installShellCompletions: boolean;
 }
 
@@ -199,7 +197,6 @@ const clackPromptRunner: PromptRunner = async (question, options) => {
 export async function runAdvancedConfigWizard({
 	existingConfig,
 	cancelMessage,
-	includeClaudePrompt = false,
 	promptImpl = clackPromptRunner,
 	isEditorAvailable = checkEditorAvailability,
 }: WizardOptions): Promise<AdvancedConfigWizardResult> {
@@ -220,7 +217,6 @@ export async function runAdvancedConfigWizard({
 	let defaultPort = config?.defaultPort ?? 6420;
 	let autoOpenBrowser = config?.autoOpenBrowser ?? true;
 	let definitionOfDone = normalizeDefinitionOfDoneItems(config?.definitionOfDone);
-	let installClaudeAgent = false;
 	let installShellCompletions = false;
 
 	const completionPrompt = await promptImpl(
@@ -620,20 +616,6 @@ export async function runAdvancedConfigWizard({
 		break;
 	}
 
-	if (includeClaudePrompt) {
-		const claudePrompt = await promptImpl(
-			{
-				type: "confirm",
-				name: "installClaudeAgent",
-				message: "Install Claude Code Backlog.md agent?",
-				hint: "Adds configuration under .claude/agents/",
-				initial: false,
-			},
-			{ onCancel },
-		);
-		installClaudeAgent = Boolean(claudePrompt?.installClaudeAgent);
-	}
-
 	return {
 		config: {
 			checkActiveBranches,
@@ -647,7 +629,6 @@ export async function runAdvancedConfigWizard({
 			defaultPort,
 			autoOpenBrowser,
 		},
-		installClaudeAgent,
 		installShellCompletions,
 	};
 }

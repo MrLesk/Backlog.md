@@ -5,7 +5,6 @@ export interface TaskEditArgs {
 	status?: string;
 	priority?: string;
 	type?: string;
-	project?: string;
 	milestone?: string | null;
 	labels?: string[];
 	addLabels?: string[];
@@ -19,6 +18,9 @@ export interface TaskEditArgs {
 	documentation?: string[];
 	addDocumentation?: string[];
 	removeDocumentation?: string[];
+	decisions?: string[];
+	addDecisions?: string[];
+	removeDecisions?: string[];
 	modifiedFiles?: string[];
 	implementationPlan?: string;
 	planSet?: string;

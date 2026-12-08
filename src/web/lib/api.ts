@@ -1,5 +1,11 @@
-import { DEFAULT_STATUSES } from "../../constants/index.ts";
+import { DEFAULT_DECISION_STATUSES, DEFAULT_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
+import {
+	buildDecisionLineage,
+	resolveDecisionCapabilities,
+	resolveDocumentCapabilities,
+} from "../../core/record-lifecycle.ts";
+import { evaluateTaskGoverningDecisions } from "../../core/record-links.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import { getTaskStatistics, type TaskStatistics } from "../../core/statistics.ts";
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
@@ -7,13 +13,22 @@ import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/wo
 import type {
 	BacklogConfig,
 	Decision,
+	DecisionCapabilities,
 	DecisionCreateInput,
+	DecisionLineage,
+	DecisionSupersedeResult,
+	DecisionSupersedeTarget,
 	DecisionUpdateInput,
 	Document,
+	DocumentAdoptInput,
+	DocumentCapabilities,
 	DocumentCreateInput,
 	DocumentSelectorKind,
 	DocumentUpdateInput,
+	ManagedDocument,
 	Milestone,
+	RecordBacklinks,
+	SavedAsset,
 	SearchPriorityFilter,
 	SearchResult,
 	SearchResultType,
@@ -78,7 +93,7 @@ function readMovedFailureData(error: unknown): Record<string, unknown> | null {
 
 export function readMovedFailureState(
 	error: unknown,
-	key: "archiveState" | "demotionState",
+	key: "archiveState" | "demotionState" | "restoreState" | "deleteState",
 ): "moved" | "partial" | null {
 	const state = readMovedFailureData(error)?.[key];
 	return state === "moved" || state === "partial" ? state : null;
@@ -95,12 +110,11 @@ export interface TaskVacancyResponse {
 	cleanedTaskIds: string[];
 }
 
-export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate" | "project"> &
+export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
 	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;
-		project?: string | null;
 		commentsAppend?: string[];
 		commentAuthor?: string;
 	};
@@ -209,6 +223,10 @@ function publishedStatuses(config: BacklogConfig): string[] {
 	return config.statuses.length ? config.statuses : [...DEFAULT_STATUSES];
 }
 
+function publishedDecisionStatuses(config: BacklogConfig): string[] {
+	return config.decisionStatuses?.length ? config.decisionStatuses : [...DEFAULT_DECISION_STATUSES];
+}
+
 function publishedSearchFilters(
 	filters: Omit<BrowserSearchOptions, "query" | "types" | "limit">,
 	config: BacklogConfig,
@@ -229,9 +247,28 @@ function publishedSearchFilters(
 	return { ...filters, excludeStatus: values };
 }
 
+export interface ProjectRecordScope {
+	id: string;
+	treePath: string;
+	projectName: string;
+}
+
+export type DocumentWithDetail = Document & {
+	capabilities?: DocumentCapabilities;
+	referencedBy?: RecordBacklinks;
+	projectScope?: ProjectRecordScope;
+};
+
+export type DecisionWithDetail = Decision & {
+	capabilities?: DecisionCapabilities;
+	lineage?: DecisionLineage;
+	referencedBy?: RecordBacklinks;
+	projectScope?: ProjectRecordScope;
+};
+
 export interface WorkspaceRecordIndex {
-	docs: Document[];
-	decisions: Decision[];
+	docs: DocumentWithDetail[];
+	decisions: DecisionWithDetail[];
 	statuses: string[];
 }
 
@@ -258,6 +295,23 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 	};
 }
 
+function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): TaskDetail {
+	const detail = toTaskDetail(task, corpus);
+	if (!task.decisions?.length) return detail;
+	const evaluated = evaluateTaskGoverningDecisions(task, snapshot.decisions ?? [], []);
+	detail.resolvedDecisions = evaluated.resolvedDecisions;
+	if (evaluated.decisionNotices.length > 0) {
+		detail.decisionNotices = evaluated.decisionNotices;
+	}
+	return detail;
+}
+
+function resolveRouteBase(config: RequestConfig): string {
+	if (config.projectId) return projectPageBase(config.projectId);
+	if (config.workspaceRecords) return "/workspace";
+	return "";
+}
+
 export class ApiClient {
 	private readonly config: RequestConfig;
 	private readonly routeBase: string;
@@ -268,7 +322,7 @@ export class ApiClient {
 		private readonly snapshot?: BrowserSnapshot,
 	) {
 		this.config = { ...DEFAULT_CONFIG, ...config };
-		this.routeBase = config.workspaceRecords ? "/workspace" : config.projectId ? projectPageBase(config.projectId) : "";
+		this.routeBase = resolveRouteBase(config);
 		if (snapshot) {
 			const corpus = publishedTaskCorpus(snapshot);
 			this.snapshotSearch = new SearchIndex({
@@ -423,7 +477,7 @@ export class ApiClient {
 			const result = resolveTaskById(corpus.tasks, id);
 			switch (result.status) {
 				case "found":
-					return toTaskDetail(result.task, corpus);
+					return toPublishedTaskDetail(result.task, corpus, this.snapshot);
 				case "invalid":
 					throw new ApiError(`Invalid task ID: ${id}`, 400);
 				case "ambiguous":
@@ -566,18 +620,42 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<Document> {
+	async fetchDocs(options?: { archived?: boolean }): Promise<DocumentWithDetail[]> {
+		if (this.snapshot) {
+			return options?.archived ? [] : (this.snapshot.docs ?? []);
+		}
+		const query = options?.archived ? "?archived=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/docs${query}`);
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to fetch documents");
+		}
+		return response.json();
+	}
+
+	async fetchDoc(selector: string, kind: DocumentSelectorKind = "managed"): Promise<DocumentWithDetail> {
 		if (this.snapshot) {
 			const docs = this.snapshot.docs ?? [];
-			return requirePublishedRecord(
-				() => findDocumentBySelector(docs, selector, (doc) => doc.path ?? doc.title, kind),
+			const doc = requirePublishedRecord(
+				() => findDocumentBySelector(docs, selector, (item) => item.path ?? item.title, kind),
 				"Document",
 			);
+			return {
+				...doc,
+				capabilities: resolveDocumentCapabilities(doc, true),
+			};
 		}
 		const response = await this.fetchLive(documentEndpoint(selector, kind));
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch document");
 		}
+		return response.json();
+	}
+
+	async adoptDocumentFile(path: string, input: DocumentAdoptInput = {}): Promise<ManagedDocument> {
+		const response = await this.fetchWithoutRetry(documentEndpoint(path, "file", "/adopt"), {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
 		return response.json();
 	}
 
@@ -615,8 +693,57 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/archive`, { method: "POST" });
 	}
 
+	async restoreDoc(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/restore`, { method: "POST" });
+	}
+
+	async deleteDoc(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/delete`, { method: "POST" });
+	}
+
+	async moveDocumentToWorkspace(id: string): Promise<ManagedDocument> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/move-to-workspace`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async demoteWorkspaceDocument(
+		id: string,
+		projectId?: string,
+	): Promise<{ document: ManagedDocument; projectId: string }> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/demote`, {
+			method: "POST",
+			body: JSON.stringify(projectId ? { projectId } : {}),
+		});
+		return response.json();
+	}
+
 	async archiveDecision(id: string): Promise<void> {
 		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/archive`, { method: "POST" });
+	}
+
+	async restoreDecision(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+	}
+
+	async deleteDecision(id: string): Promise<void> {
+		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/delete`, { method: "POST" });
+	}
+
+	async uploadAsset(file: File | Blob, filename?: string): Promise<SavedAsset> {
+		const form = new FormData();
+		const resolvedName = filename ?? ("name" in file && typeof file.name === "string" ? file.name : "asset");
+		form.append("file", file, resolvedName);
+		form.append("filename", resolvedName);
+		const response = await this.fetchLive(`${API_BASE}/assets`, {
+			method: "POST",
+			body: form,
+		});
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to upload asset");
+		}
+		return response.json();
 	}
 
 	/**
@@ -648,18 +775,57 @@ export class ApiClient {
 		});
 	}
 
-	async fetchDecision(id: string): Promise<Decision> {
+	async fetchDecisions(options?: { archived?: boolean }): Promise<DecisionWithDetail[]> {
+		if (this.snapshot) {
+			return options?.archived ? [] : (this.snapshot.decisions ?? []);
+		}
+		const query = options?.archived ? "?archived=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/decisions${query}`);
+		if (!response.ok) {
+			throw await toApiError(response, "Failed to fetch decisions");
+		}
+		return response.json();
+	}
+
+	async fetchDecision(id: string): Promise<DecisionWithDetail> {
 		if (this.snapshot) {
 			const decisions = this.snapshot.decisions ?? [];
-			return requirePublishedRecord(
-				() => findDecisionById(decisions, id, (decision) => decision.path ?? decision.title),
+			const decision = requirePublishedRecord(
+				() => findDecisionById(decisions, id, (item) => item.path ?? item.title),
 				"Decision",
 			);
+			return {
+				...decision,
+				capabilities: resolveDecisionCapabilities(decision, publishedDecisionStatuses(this.snapshot.config), true),
+				lineage: buildDecisionLineage(decision, decisions),
+			};
 		}
 		const response = await this.fetchLive(`${API_BASE}/decisions/${encodeURIComponent(id)}`);
 		if (!response.ok) {
 			throw await toApiError(response, "Failed to fetch decision");
 		}
+		return response.json();
+	}
+
+	async acceptDecision(id: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/accept`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async rejectDecision(id: string): Promise<Decision> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/reject`, {
+			method: "POST",
+		});
+		return response.json();
+	}
+
+	async supersedeDecision(id: string, target: DecisionSupersedeTarget): Promise<DecisionSupersedeResult> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/supersede`, {
+			method: "POST",
+			body: JSON.stringify(target),
+		});
 		return response.json();
 	}
 
@@ -676,8 +842,14 @@ export class ApiClient {
 		}
 	}
 
-	async fetchWorkspaceRecordIndex(): Promise<WorkspaceRecordIndex> {
-		return this.fetchJson<WorkspaceRecordIndex>(`${API_BASE}/record-index`);
+	async fetchWorkspaceRecordIndex(options?: {
+		archived?: boolean;
+		scope?: "own" | "all";
+	}): Promise<WorkspaceRecordIndex> {
+		const params = new URLSearchParams();
+		if (options?.archived) params.set("archived", "true");
+		if (options?.scope) params.set("scope", options.scope);
+		return this.fetchJson<WorkspaceRecordIndex>(`${API_BASE}/record-index${params.size ? `?${params}` : ""}`);
 	}
 
 	async moveDecisionToWorkspace(id: string): Promise<Decision> {
@@ -687,7 +859,16 @@ export class ApiClient {
 		return response.json();
 	}
 
+	async demoteWorkspaceDecision(id: string, projectId?: string): Promise<{ decision: Decision; projectId: string }> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/demote`, {
+			method: "POST",
+			body: JSON.stringify(projectId ? { projectId } : {}),
+		});
+		return response.json();
+	}
+
 	async getDecisionStatuses(): Promise<string[]> {
+		if (this.snapshot) return publishedDecisionStatuses(this.snapshot.config);
 		return this.fetchJson<string[]>(`${API_BASE}/decision-statuses`);
 	}
 
@@ -832,10 +1013,6 @@ export class ApiClient {
 		backlogDirectory?: string;
 		backlogDirectorySource?: "backlog" | ".backlog" | "custom";
 		configLocation?: "folder" | "root";
-		integrationMode: "mcp" | "cli" | "none";
-		mcpClients?: ("claude" | "codex" | "gemini" | "kiro" | "guide")[];
-		agentInstructions?: ("CLAUDE.md" | "AGENTS.md" | "GEMINI.md" | ".github/copilot-instructions.md")[];
-		installClaudeAgent?: boolean;
 		filesystemOnly?: boolean;
 		advancedConfig?: {
 			checkActiveBranches?: boolean;
@@ -848,15 +1025,52 @@ export class ApiClient {
 			defaultPort?: number;
 			autoOpenBrowser?: boolean;
 		};
-	}): Promise<{ success: boolean; projectName: string; mcpResults?: Record<string, string> }> {
-		return this.fetchJson<{ success: boolean; projectName: string; mcpResults?: Record<string, string> }>(
-			`${API_BASE}/init`,
-			{
-				method: "POST",
-				body: JSON.stringify(options),
-			},
-		);
+	}): Promise<{ success: boolean; projectName: string; agentFilesSummary?: string }> {
+		return this.fetchJson<{ success: boolean; projectName: string; agentFilesSummary?: string }>(`${API_BASE}/init`, {
+			method: "POST",
+			body: JSON.stringify(options),
+		});
 	}
 }
 
 export const apiClient = new ApiClient({}, browserSnapshot);
+
+export interface GromaStatusResponse {
+	cliInstalled: boolean;
+	architectureInitialized: boolean;
+	running: boolean;
+	canInstall: boolean;
+	installer: {
+		detectedSource: "bun" | "npm" | "brew" | "binary";
+		manager: "bun" | "npm" | null;
+		command: string | null;
+	};
+	releasesUrl: string;
+}
+
+export interface GromaInstallResponse {
+	success: boolean;
+	command: string;
+	output: string;
+	status: GromaStatusResponse;
+	error?: string;
+}
+
+export async function fetchGromaStatus(projectId?: string): Promise<GromaStatusResponse> {
+	const query = projectId ? `?${new URLSearchParams({ project: projectId }).toString()}` : "";
+	const response = await fetch(`/api/groma/status${query}`);
+	if (!response.ok) {
+		throw ApiError.fromResponse(response, await response.json().catch(() => null));
+	}
+	return (await response.json()) as GromaStatusResponse;
+}
+
+export async function installGromaGlobal(projectId?: string): Promise<GromaInstallResponse> {
+	const query = projectId ? `?${new URLSearchParams({ project: projectId }).toString()}` : "";
+	const response = await fetch(`/api/groma/install${query}`, { method: "POST" });
+	const data = (await response.json().catch(() => null)) as GromaInstallResponse | { error?: string } | null;
+	if (!response.ok && (!data || !("status" in data))) {
+		throw ApiError.fromResponse(response, data);
+	}
+	return data as GromaInstallResponse;
+}

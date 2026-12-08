@@ -9,6 +9,10 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+export const useOptionalTheme = (): ThemeContextType | undefined => {
+	return useContext(ThemeContext);
+};
+
 export const useTheme = () => {
 	const context = useContext(ThemeContext);
 	if (context === undefined) {

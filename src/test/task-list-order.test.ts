@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { $ } from "bun";
 import type { Core } from "../index.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { createOrderFixtureProject, ORDER_FIXTURE_ORDERS, taskIds } from "./task-list-order-fixture.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
@@ -19,18 +17,12 @@ const CLI_PATH = getTestCliPath();
 describe("task list order across surfaces", () => {
 	const projectDir = createUniqueTestDir("task-list-order");
 	let core: Core;
-	let mcpServer: McpServer;
 
 	beforeAll(async () => {
 		core = await createOrderFixtureProject(projectDir);
-		mcpServer = new McpServer(projectDir, "Test instructions");
-		const config = await mcpServer.filesystem.loadConfig();
-		if (!config) throw new Error("Expected the fixture project to have a config");
-		registerTaskTools(mcpServer, config);
 	});
 
 	afterAll(async () => {
-		await mcpServer.stop();
 		core.disposeSearchService();
 		core.disposeContentStore();
 		await safeCleanup(projectDir);
@@ -42,12 +34,6 @@ describe("task list order across surfaces", () => {
 	const jsonIds = async (args: string[]) => {
 		const output = await $`bun ${[CLI_PATH, "task", "list", ...args, "--json"]}`.cwd(projectDir).quiet();
 		return (JSON.parse(output.stdout.toString()) as { tasks: Array<{ id: string }> }).tasks.map((row) => row.id);
-	};
-
-	const mcpTaskList = async (args: Record<string, unknown>) => {
-		const result = await mcpServer.testInterface.callTool({ params: { name: "task_list", arguments: args } });
-		// One content item per status section, so together they are the list.
-		return (result.content as Array<{ text?: string }>).map((item) => item.text ?? "").join("\n");
 	};
 
 	it("orders by ordinal, then priority, then ID without --sort", async () => {
@@ -127,35 +113,5 @@ describe("task list order across surfaces", () => {
 			].join("\n"),
 		);
 		expect(await jsonIds(["--sort", "ordinal"])).toEqual(taskIds(ORDER_FIXTURE_ORDERS.ordinal));
-	});
-
-	it("lists the same sections in the same order through MCP task_list", async () => {
-		expect(await mcpTaskList({})).toBe(
-			[
-				"To Do:",
-				"  [NOW] TASK-3 - Charlie",
-				"  [LATER] TASK-1 - Alpha",
-				"  [NEXT] TASK-6 - Foxtrot",
-				"  TASK-5 - Echo",
-				"In Progress:",
-				"  [NOW] TASK-2 - Bravo",
-				"Done:",
-				"  [NEXT] TASK-4 - Delta",
-			].join("\n"),
-		);
-	});
-
-	it("keeps the MCP limit on the rows as they print, section by section", async () => {
-		expect(await mcpTaskList({ limit: 5 })).toBe(
-			[
-				"To Do:",
-				"  [NOW] TASK-3 - Charlie",
-				"  [LATER] TASK-1 - Alpha",
-				"  [NEXT] TASK-6 - Foxtrot",
-				"  TASK-5 - Echo",
-				"In Progress:",
-				"  [NOW] TASK-2 - Bravo",
-			].join("\n"),
-		);
 	});
 });

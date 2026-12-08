@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useI18n } from '../contexts/I18nContext';
 
 interface ChipInputProps {
   value: string[];
@@ -11,6 +12,7 @@ interface ChipInputProps {
 }
 
 const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, label, name, disabled, suggestions }) => {
+  const { t } = useI18n();
   const [inputValue, setInputValue] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -104,7 +106,7 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
                   type="button"
                   onClick={() => removeChip(index)}
                   className="rounded-[3px] p-0.5 text-ink-3 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
-                  aria-label={`Remove ${item}`}
+                  aria-label={t('common.removeItem', { item })}
                 >
                   <svg className="size-3" viewBox="0 0 16 16" aria-hidden="true">
                     <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />

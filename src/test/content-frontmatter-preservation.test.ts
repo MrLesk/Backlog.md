@@ -5,8 +5,6 @@ import { $ } from "bun";
 import { FileSystem } from "../file-system/operations.ts";
 import { parseDecision, parseDocument, parseMarkdown } from "../markdown/parser.ts";
 import { serializeDocument } from "../markdown/serializer.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerDocumentTools } from "../mcp/tools/documents/index.ts";
 import { BacklogServer } from "../server/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, safeCleanup } from "./test-utils.ts";
@@ -39,7 +37,6 @@ const PREFIX_BODY = "---\nbody_key: stays in the body\n---\n\nFollowing text";
 let root: string;
 let filesystem: FileSystem;
 let server: BacklogServer | undefined;
-let mcp: McpServer | undefined;
 
 async function writeDocument(metadata = METADATA): Promise<string> {
 	const path = join(filesystem.docsDir, "doc-1 - Original.md");
@@ -67,7 +64,6 @@ describe("document and decision unknown frontmatter", () => {
 			projectName: "Frontmatter preservation",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			filesystemOnly: true,
 			remoteOperations: false,
@@ -79,19 +75,17 @@ describe("document and decision unknown frontmatter", () => {
 		setSystemTime();
 		await server?.stop();
 		server = undefined;
-		await mcp?.stop();
-		mcp = undefined;
 		await safeCleanup(root);
 	});
 
 	it("keeps the #1091 metadata through CLI content edits, moves and later tag clears", async () => {
 		const originalPath = await writeDocument();
-		await $`bun ${CLI_PATH} doc update doc-1 --content x`.cwd(root).quiet();
+		await $`bun ${CLI_PATH} doc edit doc-1 --content x`.cwd(root).quiet();
 		const first = await Bun.file(originalPath).text();
 		expect(first).toContain(METADATA);
 		expect(parseDocument(first).rawContent).toBe("x");
 
-		await $`bun ${CLI_PATH} doc update doc-1 --title Renamed --type specification --tags new --path guides`
+		await $`bun ${CLI_PATH} doc edit doc-1 --title Renamed --type specification --tags new --path guides`
 			.cwd(root)
 			.quiet();
 		const movedPath = join(filesystem.docsDir, "guides/doc-1 - Renamed.md");
@@ -105,7 +99,7 @@ describe("document and decision unknown frontmatter", () => {
 			rawContent: "x",
 		});
 
-		await $`bun ${CLI_PATH} doc update doc-1 --tags ${""}`.cwd(root).quiet();
+		await $`bun ${CLI_PATH} doc edit doc-1 --tags ${""}`.cwd(root).quiet();
 		const repeated = await Bun.file(movedPath).text();
 		expect(repeated).toContain(METADATA);
 		expect(repeated.match(/^# external owner$/gm)).toHaveLength(1);
@@ -135,21 +129,15 @@ describe("document and decision unknown frontmatter", () => {
 		}
 	});
 
-	it("keeps metadata and a body starting with --- through repeated document MCP saves", async () => {
+	it("keeps metadata and a body starting with --- through repeated document CLI saves", async () => {
 		await writeDocument();
-		mcp = new McpServer(root, "Test instructions");
-		const config = await mcp.filesystem.loadConfig();
-		if (!config) throw new Error("Missing test config");
-		registerDocumentTools(mcp, config);
-		for (const title of ["MCP", "MCP again"]) {
-			const result = await mcp.testInterface.callTool({
-				params: {
-					name: "document_update",
-					arguments: { id: "doc-1", title, content: PREFIX_BODY, type: "other", path: "mcp", tags: [] },
-				},
-			});
-			expect(result.isError).not.toBe(true);
-			const stored = await Bun.file(join(filesystem.docsDir, `mcp/doc-1 - ${title.replaceAll(" ", "-")}.md`)).text();
+		for (const title of ["CLI", "CLI again"]) {
+			const result =
+				await $`bun ${CLI_PATH} doc edit doc-1 --title ${title} --content ${PREFIX_BODY} --type other --path sub --tags ${""}`
+					.cwd(root)
+					.quiet();
+			expect(result.exitCode).toBe(0);
+			const stored = await Bun.file(join(filesystem.docsDir, `sub/doc-1 - ${title.replaceAll(" ", "-")}.md`)).text();
 			expect(stored).toContain(METADATA);
 			expect(parseDocument(stored).rawContent).toBe(PREFIX_BODY);
 			expect(parseMarkdown(stored).frontmatter).not.toHaveProperty("body_key");
@@ -222,7 +210,7 @@ describe("document and decision unknown frontmatter", () => {
 		expect(await Bun.file(savedPath).text()).toBe(first);
 	});
 
-	it("refuses reference-breaking document CLI, HTTP and MCP saves before a rename or move", async () => {
+	it("refuses reference-breaking document CLI and HTTP saves before a rename or move", async () => {
 		const originalPath = await writeDocument("owner: *title\n");
 		const source = (await Bun.file(originalPath).text()).replace("title: Original", "title: &title Original");
 		await Bun.write(originalPath, source);
@@ -232,7 +220,7 @@ describe("document and decision unknown frontmatter", () => {
 			expect(await Bun.file(originalPath).bytes()).toEqual(originalBytes);
 			expect(await readdir(filesystem.docsDir, { recursive: true })).toEqual(["doc-1 - Original.md"]);
 		};
-		const cli = await $`bun ${CLI_PATH} doc update doc-1 --title Changed --path moved --content Changed`
+		const cli = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --path moved --content Changed`
 			.cwd(root)
 			.quiet()
 			.nothrow();
@@ -248,25 +236,6 @@ describe("document and decision unknown frontmatter", () => {
 		});
 		expect(response.status).toBe(400);
 		expect((await response.json()).error).toContain(refusal);
-		await unchanged();
-
-		mcp = new McpServer(root, "Test instructions");
-		const config = await mcp.filesystem.loadConfig();
-		if (!config) throw new Error("Missing test config");
-		registerDocumentTools(mcp, config);
-		const result = await mcp.testInterface.callTool({
-			params: {
-				name: "document_update",
-				arguments: {
-					id: "doc-1",
-					title: "Changed",
-					path: "moved",
-					content: "Changed",
-				},
-			},
-		});
-		expect(result.isError).toBe(true);
-		expect(JSON.stringify(result.content)).toContain(refusal);
 		await unchanged();
 	});
 
@@ -303,7 +272,7 @@ describe("document and decision unknown frontmatter", () => {
 		await Bun.write(originalPath, source);
 		expect(parseDocument(source).tags).toEqual(["old"]);
 		const originalBytes = await Bun.file(originalPath).bytes();
-		const result = await $`bun ${CLI_PATH} doc update doc-1 --title Changed --path moved --tags ${""}`
+		const result = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --path moved --tags ${""}`
 			.cwd(root)
 			.quiet()
 			.nothrow();

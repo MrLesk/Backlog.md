@@ -1,0 +1,497 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { JSDOM } from "jsdom";
+import { act, type ReactNode, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { type TaskDetail, toTaskDetail } from "../core/task-detail.ts";
+import type { Decision, Document, Task } from "../types/index.ts";
+import DecisionDetail from "../web/components/DecisionDetail.tsx";
+import DecisionLog from "../web/components/DecisionLog.tsx";
+import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
+import DocumentationIndex from "../web/components/DocumentationIndex.tsx";
+import MarkdownEditor from "../web/components/MarkdownEditor.tsx";
+import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
+import TaskDetails from "../web/components/TaskDetails.tsx";
+import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
+import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
+import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import type { DecisionWithDetail, DocumentWithDetail } from "../web/lib/api.ts";
+import { setNativeInputValue } from "./react-dom-input.ts";
+
+const originalFetch = globalThis.fetch;
+const globals = [
+	"window",
+	"document",
+	"navigator",
+	"localStorage",
+	"Element",
+	"HTMLElement",
+	"HTMLInputElement",
+	"HTMLTextAreaElement",
+	"HTMLSelectElement",
+	"Event",
+	"CustomEvent",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+	"IS_REACT_ACT_ENVIRONMENT",
+] as const;
+const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+
+let dom: JSDOM | undefined;
+let root: Root | undefined;
+let container: HTMLElement;
+
+beforeEach(() => {
+	dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+		url: "http://localhost",
+	});
+	const { window } = dom;
+	Object.assign(window.HTMLElement.prototype, {
+		attachEvent() {},
+		detachEvent() {},
+		scrollIntoView() {},
+	});
+	if (!window.matchMedia) {
+		window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;
+	}
+	const bindings: Record<string, unknown> = {
+		window,
+		document: window.document,
+		navigator: window.navigator,
+		localStorage: window.localStorage,
+		Element: window.Element,
+		HTMLElement: window.HTMLElement,
+		HTMLInputElement: window.HTMLInputElement,
+		HTMLTextAreaElement: window.HTMLTextAreaElement,
+		HTMLSelectElement: window.HTMLSelectElement,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		requestAnimationFrame: (cb: FrameRequestCallback) => window.setTimeout(cb, 0),
+		cancelAnimationFrame: (id: number) => window.clearTimeout(id),
+		IS_REACT_ACT_ENVIRONMENT: true,
+	};
+	for (const key of globals) {
+		savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: bindings[key] });
+	}
+	container = window.document.getElementById("root")!;
+	root = createRoot(container);
+});
+
+afterEach(() => {
+	act(() => root?.unmount());
+	root = undefined;
+	dom?.window.close();
+	dom = undefined;
+	globalThis.fetch = originalFetch;
+	for (const [key, descriptor] of savedGlobals) {
+		if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+		else Reflect.deleteProperty(globalThis, key);
+	}
+	savedGlobals.clear();
+});
+
+async function mount(node: ReactNode, initialEntry = "/") {
+	await act(async () => {
+		root?.render(
+			<ThemeProvider>
+				<BrowserAccessProvider>
+					<MemoryRouter initialEntries={[initialEntry]}>{node}</MemoryRouter>
+				</BrowserAccessProvider>
+			</ThemeProvider>,
+		);
+	});
+}
+
+function findButton(label: string): HTMLButtonElement | undefined {
+	return Array.from(container.querySelectorAll("button")).find(
+		(btn) => btn.textContent?.trim() === label,
+	) as HTMLButtonElement | undefined;
+}
+
+describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
+	it("auto-links doc-N and decision-N references outside code/paths and rewrites workspace/standalone asset URLs", () => {
+		const docs: Document[] = [
+			{
+				id: "doc-1",
+				title: "Architecture Guide",
+				type: "guide",
+				createdDate: "2026-01-01",
+				rawContent: "",
+				path: "doc-1.md",
+			},
+		];
+		const decisions: Decision[] = [
+			{
+				id: "decision-4",
+				title: "Use Postgres",
+				date: "2026-01-02",
+				status: "accepted",
+				context: "",
+				decision: "",
+				consequences: "",
+				rawContent: "",
+			},
+		];
+
+		const html = renderToString(
+			<MemoryRouter basename="/workspace" initialEntries={["/workspace/documentation/1"]}>
+				<BrowserAccessProvider workspaceRecords>
+					<TaskIdIndexProvider tasks={[]} docs={docs} decisions={decisions}>
+						<MermaidMarkdown
+							source={
+								"Read doc-1 and DECISION-04 (`doc-1` in code and backlog/docs/doc-1.md stay plain).\n\n![Diagram](assets/arch.png)"
+							}
+						/>
+					</TaskIdIndexProvider>
+				</BrowserAccessProvider>
+			</MemoryRouter>,
+		);
+		const parsed = new JSDOM(html).window.document;
+		const hrefs = Array.from(parsed.querySelectorAll("a"), (a) => a.getAttribute("href"));
+		expect(hrefs).toEqual([
+			"/workspace/documentation/1/architecture-guide",
+			"/workspace/decisions/4/use-postgres",
+		]);
+		expect(parsed.querySelector("img")?.getAttribute("src")).toBe("/workspace/assets/arch.png");
+
+		const standaloneHtml = renderToString(
+			<MemoryRouter initialEntries={["/documentation/1/architecture-guide"]}>
+				<BrowserAccessProvider>
+					<MermaidMarkdown source="![Local](assets/local.png)" />
+				</BrowserAccessProvider>
+			</MemoryRouter>,
+		);
+		const standaloneDoc = new JSDOM(standaloneHtml).window.document;
+		expect(standaloneDoc.querySelector("img")?.getAttribute("src")).toBe("/assets/local.png");
+	});
+
+	it("uploads pasted images into MarkdownEditor, toggles Write/Split/Preview, and guards dirty beforeunload", async () => {
+		let uploads = 0;
+		globalThis.fetch = (async (input) => {
+			if (String(input).endsWith("/api/assets")) {
+				uploads += 1;
+				return Response.json(
+					{
+						filename: "sketch.png",
+						relativePath: "assets/sketch.png",
+						absolutePath: "/tmp/assets/sketch.png",
+						mimeType: "image/png",
+						size: 4,
+						markdown: "![sketch](assets/sketch.png)",
+						deduplicated: false,
+					},
+					{ status: 201 },
+				);
+			}
+			return Response.json({}, { status: 404 });
+		}) as typeof fetch;
+
+		function Harness() {
+			const [value, setValue] = useState("Intro");
+			return <MarkdownEditor value={value} onChange={setValue} height={240} label="Body" />;
+		}
+
+		await mount(<Harness />);
+		const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Body"]')!;
+		expect(textarea.value).toBe("Intro");
+
+		const file = new File([new Uint8Array([1, 2, 3, 4])], "sketch.png", { type: "image/png" });
+		await act(async () => {
+			const pasteEvent = new window.Event("paste", { bubbles: true, cancelable: true });
+			Object.defineProperty(pasteEvent, "clipboardData", {
+				value: { files: [file], items: [] },
+			});
+			textarea.dispatchEvent(pasteEvent);
+		});
+
+		expect(uploads).toBe(1);
+		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Body"]')?.value).toContain(
+			"![sketch](assets/sketch.png)",
+		);
+
+		// Switch to Preview mode and verify the uploaded asset renders as an <img> with /assets/sketch.png
+		await act(async () => findButton("Preview")?.click());
+		expect(container.querySelector("img")?.getAttribute("src")).toBe("/assets/sketch.png");
+
+		// Verify beforeunload listener prevents accidental unload while dirty
+		const unloadEvent = new window.Event("beforeunload", { cancelable: true });
+		window.dispatchEvent(unloadEvent);
+		expect(unloadEvent.defaultPrevented).toBe(true);
+	});
+
+	it("renders document backlinks, adopts an unmanaged file, and restores/deletes archived documents", async () => {
+		let adoptedCalled = false;
+		let restoredCalled = false;
+		window.confirm = () => true;
+
+		const unmanagedFile: DocumentWithDetail = {
+			id: "",
+			kind: "file",
+			path: "notes.md",
+			title: "Notes",
+			type: "other",
+			createdDate: "2026-01-01",
+			rawContent: "Plain notes.",
+			capabilities: {
+				canEdit: true,
+				canEditMetadata: false,
+				canAdopt: true,
+				canArchive: false,
+				canRestore: false,
+				canDelete: false,
+			},
+		};
+		const adoptedDoc: DocumentWithDetail = {
+			id: "doc-7",
+			title: "Notes",
+			type: "other",
+			path: "doc-7 - Notes.md",
+			createdDate: "2026-01-01",
+			rawContent: "Plain notes.",
+			capabilities: {
+				canEdit: true,
+				canEditMetadata: true,
+				canAdopt: false,
+				canArchive: true,
+				canRestore: false,
+				canDelete: false,
+			},
+			referencedBy: {
+				tasks: [{ id: "TASK-3", title: "Write notes", status: "In Progress", relation: "explicit" }],
+				documents: [],
+				decisions: [],
+			},
+		};
+
+		globalThis.fetch = (async (input, init) => {
+			const url = String(input);
+			if (url.includes("/api/document-files/adopt") && init?.method === "POST") {
+				adoptedCalled = true;
+				return Response.json({ success: true, ...adoptedDoc });
+			}
+			if (url.includes("/api/document-files")) {
+				return Response.json(unmanagedFile);
+			}
+			if (url.endsWith("/api/docs/doc-7/restore") && init?.method === "POST") {
+				restoredCalled = true;
+				return Response.json({ success: true });
+			}
+			if (url.endsWith("/api/docs/doc-7")) {
+				return Response.json(
+					restoredCalled || adoptedCalled
+						? adoptedDoc
+						: {
+								...adoptedDoc,
+								archived: true,
+								capabilities: {
+									canEdit: false,
+									canEditMetadata: false,
+									canAdopt: false,
+									canArchive: false,
+									canRestore: true,
+									canDelete: true,
+								},
+							},
+				);
+			}
+			return Response.json({}, { status: 404 });
+		}) as typeof fetch;
+
+		await mount(
+			<Routes>
+				<Route
+					path="/documentation/:id/:title?"
+					element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />}
+				/>
+			</Routes>,
+			"/documentation/file?path=notes.md",
+		);
+
+		expect(findButton("Adopt as doc")).toBeTruthy();
+		await act(async () => findButton("Adopt as doc")?.click());
+		expect(adoptedCalled).toBe(true);
+		expect(container.textContent).toContain("doc-7");
+		expect(container.querySelector('section[aria-label="Referenced by"]')?.textContent).toContain("TASK-3");
+
+		// Now open an archived doc-7 in a fresh router instance and restore it in place
+		adoptedCalled = false;
+		await mount(
+			<Routes key="archived-session">
+				<Route
+					path="/documentation/:id/:title?"
+					element={<DocumentationDetail key="archived-doc" refreshVersion={1} onRefreshData={async () => {}} />}
+				/>
+			</Routes>,
+			"/documentation/7/notes",
+		);
+		expect(findButton("Restore")).toBeTruthy();
+		expect(findButton("Delete")).toBeTruthy();
+		await act(async () => findButton("Restore")?.click());
+		expect(restoredCalled).toBe(true);
+	});
+
+	it("renders decision lineage, supersedes via modal, and filters workspace project scopes", async () => {
+		let supersedePayload: unknown = null;
+		const oldDecision: DecisionWithDetail = {
+			id: "decision-1",
+			title: "Use SQLite",
+			date: "2026-01-01",
+			status: "accepted",
+			context: "Small app",
+			decision: "SQLite",
+			consequences: "Single node",
+			rawContent: "## Context\n\nSmall app\n\n## Decision\n\nSQLite\n\n## Consequences\n\nSingle node",
+			capabilities: {
+				canEdit: true,
+				canAccept: false,
+				canReject: true,
+				canSupersede: true,
+				canArchive: true,
+				canRestore: false,
+				canDelete: false,
+				acceptedStatus: "accepted",
+				rejectedStatus: "rejected",
+				supersededStatus: "superseded",
+			},
+			lineage: {
+				supersedes: [{ id: "decision-0", title: "Flat files", status: "superseded" }],
+			},
+			referencedBy: {
+				tasks: [],
+				documents: [{ id: "doc-2", selector: "doc-2", title: "Storage Spec", type: "specification" }],
+				decisions: [],
+			},
+		};
+		const newDecision: DecisionWithDetail = {
+			id: "decision-2",
+			title: "Use Postgres",
+			date: "2026-02-01",
+			status: "accepted",
+			context: "Multi-node",
+			decision: "Postgres",
+			consequences: "Managed DB",
+			rawContent: "## Context\n\nMulti-node\n\n## Decision\n\nPostgres\n\n## Consequences\n\nManaged DB",
+		};
+
+		globalThis.fetch = (async (input, init) => {
+			const url = String(input);
+			if (url.endsWith("/api/decision-statuses")) {
+				return Response.json(["proposed", "accepted", "rejected", "superseded"]);
+			}
+			if (url.endsWith("/api/decisions/decision-1/supersede") && init?.method === "POST") {
+				supersedePayload = JSON.parse(String(init.body));
+				return Response.json({
+					superseded: { ...oldDecision, status: "superseded", supersededBy: "decision-2" },
+					successor: newDecision,
+					createdSuccessor: true,
+				});
+			}
+			if (url.endsWith("/api/decisions/decision-2")) {
+				return Response.json(newDecision);
+			}
+			return Response.json(oldDecision);
+		}) as typeof fetch;
+
+		await mount(
+			<Routes>
+				<Route
+					path="/decisions/:id/:title?"
+					element={<DecisionDetail decisions={[oldDecision]} onRefreshData={async () => {}} />}
+				/>
+			</Routes>,
+			"/decisions/1/use-sqlite",
+		);
+
+		expect(container.textContent).toContain("Supersedes");
+		expect(container.textContent).toContain("decision-0");
+		expect(container.querySelector('section[aria-label="Referenced by"]')?.textContent).toContain("Storage Spec");
+
+		const moreActions = container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+		await act(async () => moreActions.click());
+		await act(async () => findButton("Supersede")?.click());
+
+		const modalInput = container.querySelector<HTMLInputElement>('form#supersede-decision-form input[type="text"]')!;
+		await act(async () => setNativeInputValue(modalInput, "Use Postgres"));
+		const submitBtn = Array.from(container.querySelectorAll("button")).find(
+			(btn) => btn.getAttribute("form") === "supersede-decision-form",
+		)!;
+		await act(async () => submitBtn.click());
+
+		expect(supersedePayload).toEqual({ title: "Use Postgres" });
+		expect(container.querySelector("h1")?.textContent).toBe("Use Postgres");
+
+		// Verify workspace project scope filtering on DocumentationIndex and DecisionLog
+		const scopedDocs: DocumentWithDetail[] = [
+			{
+				id: "doc-1",
+				title: "Workspace Charter",
+				type: "guide",
+				createdDate: "2026-01-01",
+				rawContent: "",
+				projectScope: { id: ".", treePath: ".", projectName: "Workspace" },
+			},
+			{
+				id: "doc-1",
+				title: "API Guide",
+				type: "guide",
+				createdDate: "2026-01-02",
+				rawContent: "",
+				projectScope: { id: "api", treePath: "api", projectName: "API Service" },
+			},
+		];
+		await mount(<DocumentationIndex docs={scopedDocs} isLoading={false} onRetry={() => {}} />, "/documentation");
+		const scopeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Project scope"]')!;
+		expect(scopeSelect).toBeTruthy();
+		expect(container.querySelector('a[href^="/projects/api/documentation/1"]')).toBeTruthy();
+
+		const scopedDecisions: DecisionWithDetail[] = [
+			{ ...oldDecision, projectScope: { id: ".", treePath: ".", projectName: "Workspace" } },
+			{ ...newDecision, projectScope: { id: "api", treePath: "api", projectName: "API Service" } },
+		];
+		await mount(
+			<DecisionLog decisions={scopedDecisions} statuses={["proposed", "accepted", "superseded"]} />,
+			"/decisions",
+		);
+		expect(container.querySelector('select[aria-label="Project scope"]')).toBeTruthy();
+		expect(container.querySelector('a[href^="/projects/api/decisions/2"]')).toBeTruthy();
+	});
+
+	it("surfaces governing decisions and supersession warnings with active successor link on TaskDetails", async () => {
+		const baseTask: Task = {
+			id: "TASK-12",
+			title: "Migrate storage layer",
+			status: "In Progress",
+			assignee: [],
+			createdDate: "2026-01-10",
+			labels: [],
+			dependencies: [],
+			decisions: ["decision-1"],
+		};
+		const task: TaskDetail = {
+			...toTaskDetail(baseTask, {
+				tasks: [baseTask],
+				archivedTasks: [],
+				statuses: ["To Do", "In Progress", "Done"],
+			}),
+			resolvedDecisions: [{ id: "decision-1", title: "Use SQLite", status: "superseded" }],
+			decisionNotices: [
+				{
+					decisionId: "decision-1",
+					title: "Use SQLite",
+					status: "superseded",
+					supersededBy: "decision-2",
+					activeSuccessorId: "decision-3",
+					activeSuccessorTitle: "Use Managed Postgres",
+				},
+			],
+		};
+
+		await mount(<TaskDetails task={task} onClose={() => {}} />, "/tasks/TASK-12");
+		expect(container.textContent).toContain("Governing decision decision-1 was superseded.");
+		expect(container.textContent).toContain("Use Managed Postgres");
+		expect(container.querySelector('a[href="/decisions/3"]')?.textContent).toBe("decision-3");
+		expect(container.textContent).toContain("Use SQLite");
+	});
+});

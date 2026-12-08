@@ -4,8 +4,6 @@ import { basename } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { isTaskLockError, taskLockErrorMessage } from "../file-system/operations.ts";
-import { McpServer } from "../mcp/server.ts";
-import { TaskHandlers } from "../mcp/tools/tasks/handlers.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -34,12 +32,8 @@ function createDeferred<T>(): Deferred<T> {
 describe("atomic task editing", () => {
 	let testDir: string;
 	let setup: Core;
-	let originalGlobalLockEnv: string | undefined;
 
 	beforeEach(async () => {
-		originalGlobalLockEnv = process.env.USE_GLOBAL_TASK_ID_LOCK;
-		delete process.env.USE_GLOBAL_TASK_ID_LOCK;
-
 		testDir = createUniqueTestDir("atomic-task-edit");
 		await mkdir(testDir, { recursive: true });
 		setup = new Core(testDir);
@@ -48,11 +42,6 @@ describe("atomic task editing", () => {
 
 	afterEach(async () => {
 		setup.disposeContentStore();
-		if (originalGlobalLockEnv === undefined) {
-			delete process.env.USE_GLOBAL_TASK_ID_LOCK;
-		} else {
-			process.env.USE_GLOBAL_TASK_ID_LOCK = originalGlobalLockEnv;
-		}
 		await safeCleanup(testDir);
 	});
 
@@ -362,57 +351,5 @@ describe("atomic task editing", () => {
 			await heldLock;
 			await server.stop();
 		}
-	});
-
-	it("reports an MCP operation error on contention", async () => {
-		const task = await createContendedTask();
-		const mcpServer = new McpServer(testDir, "Test instructions");
-		const handlers = new TaskHandlers(mcpServer);
-
-		const lockEntered = createDeferred<void>();
-		const releaseLock = createDeferred<void>();
-		const heldLock = setup.fs.withTaskLock(task, async () => {
-			lockEntered.resolve();
-			await releaseLock.promise;
-		});
-		await withTimeout(lockEntered.promise, "the lock to be held", 5_000);
-
-		try {
-			await handlers.editTask({ id: CONTENDED_ID, addLabels: ["from-mcp"] });
-			throw new Error("editTask should have failed while the task lock was held");
-		} catch (error) {
-			expect((error as Error).message).toBe(CONTENTION_MESSAGE);
-			expect((error as { code?: string }).code).toBe("OPERATION_FAILED");
-		} finally {
-			releaseLock.resolve();
-			await heldLock;
-			await mcpServer.stop();
-		}
-	});
-
-	it("bypasses the task lock when the legacy escape hatch is set", async () => {
-		const task = await createContendedTask();
-		process.env.USE_GLOBAL_TASK_ID_LOCK = "false";
-
-		const bothEntered = createDeferred<void>();
-		const releaseBoth = createDeferred<void>();
-		let entries = 0;
-		const enter = async (value: string): Promise<string> => {
-			entries += 1;
-			if (entries === 2) bothEntered.resolve();
-			await releaseBoth.promise;
-			return value;
-		};
-
-		const operations = Promise.all([
-			setup.fs.withTaskLock(task, () => enter("first")),
-			setup.fs.withTaskLock(task, () => enter("second")),
-		]);
-		try {
-			await withTimeout(bothEntered.promise, "both operations to enter without serialization", 250);
-		} finally {
-			releaseBoth.resolve();
-		}
-		expect(await operations).toEqual(["first", "second"]);
 	});
 });

@@ -1,4 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
+import { useI18n } from "../contexts/I18nContext";
 import Modal from "./Modal";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 
@@ -18,8 +19,9 @@ interface MilestoneDialogProps {
 
 /** The dialog that creates a milestone, or changes the name and due date of one: the same fields in both modes. */
 export default function MilestoneDialog({ milestone, onClose, onSave }: MilestoneDialogProps) {
+	const { t } = useI18n();
 	const isNew = milestone === undefined;
-	const saveLabel = isNew ? "Create" : "Save";
+	const saveLabel = isNew ? t("common.create") : t("common.save");
 	const [name, setName] = useState(milestone?.name ?? "");
 	const [dueDate, setDueDate] = useState(milestone?.dueDate ?? "");
 	const [error, setError] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 		event.preventDefault();
 		const value = name.trim();
 		if (!value) {
-			setError("Milestone name cannot be empty.");
+			setError(t("milestones.nameRequired"));
 			return;
 		}
 
@@ -50,14 +52,14 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 		<Modal
 			isOpen
 			onClose={onClose}
-			title={isNew ? "New milestone" : "Edit milestone"}
+			title={isNew ? t("milestones.newMilestone") : t("milestones.editMilestone")}
 			maxWidthClass="max-w-md"
 			initialFocusRef={nameField}
 		>
 			<form onSubmit={save} className="space-y-4">
 				<div className="space-y-2">
 					<label htmlFor="milestone-name" className="text-sm font-medium text-ink">
-						Milestone name
+						{t("milestones.milestoneName")}
 					</label>
 					<input
 						ref={nameField}
@@ -68,15 +70,15 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 							setName(event.target.value);
 							setError(null);
 						}}
-						placeholder="e.g. Release 1.0"
+						placeholder={t("milestones.namePlaceholder")}
 						className={DIALOG_FIELD}
 					/>
-					{!isNew && <p className="text-xs text-ink-3">Renaming updates local tasks that reference this milestone.</p>}
+					{!isNew && <p className="text-xs text-ink-3">{t("milestones.renamingHint")}</p>}
 					{error && <p className="text-xs text-blocked">{error}</p>}
 				</div>
 				<div className="space-y-2">
 					<label htmlFor="milestone-due-date" className="text-sm font-medium text-ink">
-						Due
+						{t("common.due")}
 					</label>
 					<input
 						id="milestone-due-date"
@@ -88,10 +90,10 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 				</div>
 				<div className="flex justify-end gap-2">
 					<button type="button" onClick={onClose} className={SECONDARY_BUTTON}>
-						Cancel
+						{t("common.cancel")}
 					</button>
 					<button type="submit" disabled={isSaving || !name.trim()} className={PRIMARY_BUTTON}>
-						{isSaving ? "Saving..." : saveLabel}
+						{isSaving ? t("common.saving") : saveLabel}
 					</button>
 				</div>
 			</form>

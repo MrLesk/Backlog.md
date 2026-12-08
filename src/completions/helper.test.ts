@@ -168,7 +168,7 @@ describe("task and document ID completion", () => {
 		const task = program.command("task");
 		for (const name of ["edit", "archive", "restore", "delete"]) task.command(`${name} <taskId>`);
 		const doc = program.command("doc");
-		for (const name of ["view", "update", "archive", "restore", "delete"]) doc.command(`${name} <docId>`);
+		for (const name of ["view", "edit", "archive", "restore", "delete"]) doc.command(`${name} <docId>`);
 		const line = `backlog ${command} ${subcommand} `;
 		const completions = await getCompletions(program, line, line.length);
 		return completions.filter((completion) => !completion.startsWith("-"));
@@ -186,7 +186,7 @@ describe("task and document ID completion", () => {
 		expect(await idsOfferedFor("doc", subcommand)).toEqual(["doc-2"]);
 	});
 
-	test.each(["view", "update"])("offers active IDs and file paths for doc %s", async (subcommand) => {
+	test.each(["view", "edit"])("offers active IDs and file paths for doc %s", async (subcommand) => {
 		expect(await idsOfferedFor("doc", subcommand)).toEqual(["./README.md", "doc-1"]);
 	});
 

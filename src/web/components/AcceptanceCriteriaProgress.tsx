@@ -1,4 +1,5 @@
 import type { Task } from "../../types";
+import { useI18n } from "../contexts/I18nContext";
 
 interface AcceptanceCriteriaProgressProps {
 	task: Pick<Task, "acceptanceCriteriaItems">;
@@ -70,6 +71,7 @@ export function ProgressRing({ done, total, label, title, density }: ProgressRin
 }
 
 export default function AcceptanceCriteriaProgress({ task, density }: AcceptanceCriteriaProgressProps) {
+	const { t } = useI18n();
 	const progress = getAcceptanceCriteriaProgressCounts(task);
 	if (!progress) return null;
 
@@ -78,8 +80,8 @@ export default function AcceptanceCriteriaProgress({ task, density }: Acceptance
 			<ProgressRing
 				done={progress.checked}
 				total={progress.total}
-				label="Acceptance criteria progress"
-				title={`${progress.checked} of ${progress.total} acceptance criteria checked`}
+				label={t("taskDetails.acProgressLabel")}
+				title={t("taskDetails.acProgressChecked", { checked: progress.checked, total: progress.total })}
 				density={density}
 			/>
 		</span>

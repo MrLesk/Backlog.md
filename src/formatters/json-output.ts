@@ -2,10 +2,14 @@ import { isAbsolute, join, relative } from "node:path";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import type {
 	Decision,
+	DecisionDetail,
 	DecisionSearchResult,
 	Document,
+	DocumentDetail,
 	DocumentSearchResult,
+	LinkedDecisionSummary,
 	Task,
+	TaskDecisionNotice,
 	TaskSearchResult,
 } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
@@ -24,7 +28,6 @@ type CompactTaskJson = {
 	archived: boolean;
 	type: string | null;
 	priority: string | null;
-	project: string | null;
 	assignees: string[];
 	reporter: string | null;
 	labels: string[];
@@ -80,6 +83,9 @@ type TaskDetailsJson = TaskSummaryJson & {
 	/** Why `isReady` above reads the way it does, from the same derivation. */
 	readiness: TaskReadiness;
 	documentation: string[];
+	decisions: string[];
+	resolvedDecisions: LinkedDecisionSummary[];
+	decisionNotices: TaskDecisionNotice[];
 	subtasks: Array<{ id: string; title: string }>;
 	acceptanceCriteria: ChecklistItemJson[];
 	definitionOfDone: ChecklistItemJson[];
@@ -99,6 +105,9 @@ type DocumentSummaryJson =
 			path: string | null;
 	  }
 	| {
+			sourceProject?: string;
+			sourceDocumentId?: string;
+			archived?: boolean;
 			id: string;
 			title: string;
 			type: Document["type"];
@@ -108,9 +117,10 @@ type DocumentSummaryJson =
 			updatedAt: string | null;
 	  };
 
-type DecisionSummaryJson = {
+export type DecisionSummaryJson = {
 	sourceProject?: string;
 	sourceDecisionId?: string;
+	archived?: boolean;
 	id: string;
 	title: string;
 	status: Decision["status"];
@@ -154,7 +164,6 @@ function toCompactTaskJson(task: Task): CompactTaskJson {
 		archived: task.source === "archived",
 		type: nullable(task.type),
 		priority: nullable(task.priority),
-		project: nullable(task.project),
 		assignees: task.assignee ?? [],
 		reporter: nullable(task.reporter),
 		labels: task.labels ?? [],
@@ -205,6 +214,9 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),
 		readiness: task.readiness,
 		documentation: task.documentation ?? [],
+		decisions: task.decisions ?? [],
+		resolvedDecisions: task.resolvedDecisions ?? [],
+		decisionNotices: task.decisionNotices ?? [],
 		subtasks: sortByTaskId(task.subtaskSummaries ?? []),
 		acceptanceCriteria: toChecklistJson(task.acceptanceCriteriaItems),
 		definitionOfDone: toChecklistJson(task.definitionOfDoneItems),
@@ -224,7 +236,7 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 	};
 }
 
-function toDocumentSummaryJson(document: Document, projectRoot: string, docsDir: string): DocumentSummaryJson {
+export function toDocumentSummaryJson(document: Document, projectRoot: string, docsDir: string): DocumentSummaryJson {
 	const path = document.path ? toProjectRelativePath(projectRoot, join(docsDir, document.path)) : null;
 	if (document.kind === "file")
 		return { kind: "file", id: null, selector: documentSelector(document), title: document.title, path };
@@ -236,16 +248,20 @@ function toDocumentSummaryJson(document: Document, projectRoot: string, docsDir:
 		tags: document.tags ?? [],
 		createdAt: normalizePublicDate(document.createdDate),
 		updatedAt: normalizePublicDate(document.updatedDate),
+		...(document.archived && { archived: true }),
+		...(document.sourceProject && { sourceProject: document.sourceProject }),
+		...(document.sourceDocumentId && { sourceDocumentId: document.sourceDocumentId }),
 	};
 }
 
-function toDecisionSummaryJson(decision: Decision): DecisionSummaryJson {
+export function toDecisionSummaryJson(decision: Decision): DecisionSummaryJson {
 	return {
 		id: decision.id,
 		title: decision.title,
 		status: decision.status,
 		date: normalizePublicDate(decision.date),
 		supersededBy: nullable(decision.supersededBy),
+		...(decision.archived && { archived: true }),
 		...(decision.sourceProject && { sourceProject: decision.sourceProject }),
 		...(decision.sourceDecisionId && { sourceDecisionId: decision.sourceDecisionId }),
 	};
@@ -277,7 +293,16 @@ export function taskViewJson(task: TaskDetail, projectRoot: string) {
 	};
 }
 
-export function decisionViewJson(decision: Decision) {
+export function decisionViewJson(input: Decision | DecisionDetail) {
+	const isDetail = "capabilities" in input && "decision" in input;
+	const decision = isDetail ? input.decision : input;
+	const detailFields = isDetail
+		? {
+				capabilities: input.capabilities,
+				lineage: input.lineage,
+				referencedBy: input.referencedBy,
+			}
+		: {};
 	return {
 		schemaVersion: 1,
 		kind: "decision-view" as const,
@@ -287,6 +312,7 @@ export function decisionViewJson(decision: Decision) {
 			updatedAt: normalizePublicDate(decision.updatedDate),
 			archived: Boolean(decision.archived),
 			content: decision.rawContent,
+			...detailFields,
 		},
 	};
 }
@@ -296,6 +322,63 @@ export function decisionListJson(decisions: Decision[], page?: ListPage<unknown>
 		schemaVersion: 1,
 		kind: "decision-list" as const,
 		decisions: decisions.map(toDecisionSummaryJson),
+		...cutListJson(page),
+	};
+}
+
+export function decisionSearchJson(results: DecisionSearchResult[], page?: ListPage<unknown>) {
+	return {
+		schemaVersion: 1,
+		kind: "decision-search" as const,
+		results: results.map((result) => ({
+			score: result.score,
+			decision: toDecisionSummaryJson(result.decision),
+		})),
+		...cutListJson(page),
+	};
+}
+
+export function documentListJson(
+	documents: Document[],
+	projectRoot: string,
+	docsDir: string,
+	page?: ListPage<unknown>,
+) {
+	return {
+		schemaVersion: 1,
+		kind: "document-list" as const,
+		documents: documents.map((doc) => toDocumentSummaryJson(doc, projectRoot, docsDir)),
+		...cutListJson(page),
+	};
+}
+
+export function documentViewJson(detail: DocumentDetail, projectRoot: string, docsDir: string) {
+	return {
+		schemaVersion: 1,
+		kind: "document-view" as const,
+		document: {
+			...toDocumentSummaryJson(detail.document, projectRoot, docsDir),
+			archived: Boolean(detail.document.archived),
+			content: detail.document.rawContent,
+			capabilities: detail.capabilities,
+			referencedBy: detail.referencedBy,
+		},
+	};
+}
+
+export function documentSearchJson(
+	results: DocumentSearchResult[],
+	projectRoot: string,
+	docsDir: string,
+	page?: ListPage<unknown>,
+) {
+	return {
+		schemaVersion: 1,
+		kind: "document-search" as const,
+		results: results.map((result) => ({
+			score: result.score,
+			document: toDocumentSummaryJson(result.document, projectRoot, docsDir),
+		})),
 		...cutListJson(page),
 	};
 }

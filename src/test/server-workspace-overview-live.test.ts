@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { WorkspaceProjectData } from "../core/workspace.ts";
-import { DEFAULT_WORKSPACE_FILE, readWorkspaceProjects } from "../file-system/workspace.ts";
+import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
 import { createTestDirOutsideRepository, safeCleanup, withTimeout } from "./test-utils.ts";
 
@@ -21,9 +21,9 @@ beforeEach(async () => {
 	await mkdir(appBacklog, { recursive: true });
 	await writeFile(join(appBacklog, "config.yml"), appConfig);
 	await writeFile(join(libRoot, "backlog.config.yml"), libConfig);
-	const manifest = join(root, DEFAULT_WORKSPACE_FILE);
-	await writeFile(manifest, "projects:\n  app: {path: lib/app}\n  lib: {path: lib}\n");
-	server = new BacklogServer({ file: manifest, projects: await readWorkspaceProjects(manifest) });
+	const manifest = join(root, "backlog.config.yml");
+	await writeFile(manifest, "projects:\n  - ./lib/app\n  - ./lib\n");
+	server = new BacklogServer({ root, file: manifest, projects: await readWorkspaceProjects(root) });
 	await server.start(0, false);
 });
 

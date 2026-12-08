@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { McpServer } from "../mcp/server.ts";
-import { registerTaskTools } from "../mcp/tools/tasks/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { initializeFilesystemTestProject } from "./test-utils.ts";
 
@@ -42,7 +40,7 @@ describe("promoting an answered question", () => {
 		);
 	}
 
-	it("CLI promotion and an MCP retry retain one decision, its backlink and the original answer", async () => {
+	it("CLI promotion and a repeated promotion retain one decision, its backlink and the original answer", async () => {
 		await answer();
 		const command = getTestCliPath();
 		await $`bun ${command} task promote-answer ${id} 1 --title "Export in UTC" --decision "Store and export dates in UTC."`
@@ -60,21 +58,12 @@ describe("promoting an answered question", () => {
 			status: "proposed",
 		});
 		await core.updateDecisionFromInput("1", { title: "New title" });
-		const mcp = new McpServer(directory, "Test");
-		try {
-			const config = await mcp.fs.loadConfig();
-			if (!config) throw new Error("Missing test config");
-			registerTaskTools(mcp, config);
-			const repeated = await mcp.testInterface.callTool({
-				params: { name: "task_promote_answer", arguments: { id, number: 1, title: "Do not overwrite" } },
-			});
-			expect(repeated.isError).not.toBe(true);
-			expect(repeated.structuredContent).toMatchObject({
-				decision: { id: q.decisionId, title: "New title", sourceQuestion: { taskId: id, index: 1 } },
-			});
-		} finally {
-			await mcp.stop();
-		}
+		const repeated = await core.promoteTaskAnswer(id, 1, { title: "Do not overwrite" });
+		expect(repeated).toMatchObject({
+			id: q.decisionId,
+			title: "New title",
+			sourceQuestion: { taskId: id, index: 1 },
+		});
 		expect(await core.fs.listDecisions()).toHaveLength(1);
 	});
 

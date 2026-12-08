@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { $ } from "bun";
+import { MilestoneHandlers } from "../core/milestones.ts";
 import { Core } from "../index.ts";
-import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
-import type { CallToolResult } from "../mcp/types.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -11,13 +10,6 @@ const cliPath = getTestCliPath();
 
 let TEST_DIR: string;
 let cleanupDirs: string[];
-
-function toolText(result: CallToolResult): string {
-	return result.content
-		.map((item) => (item.type === "text" ? item.text : ""))
-		.filter(Boolean)
-		.join("\n");
-}
 
 function normalizeRenamePaths(text: string): string {
 	return text
@@ -216,22 +208,22 @@ describe("CLI milestone management", () => {
 		expect(helpByCommand.get("remove")).toContain("reassign-to: Milestone ID or title");
 	});
 
-	it("matches MCP milestone handler output for shared mutation operations", async () => {
-		const mcpDir = createUniqueTestDir("test-cli-milestone-mcp-parity");
-		cleanupDirs.push(mcpDir);
-		const mcpCore = await setupProject(mcpDir, "MCP Milestone Parity Project");
-		const mcpHandlers = new MilestoneHandlers(mcpCore);
+	it("matches core milestone handler output for shared mutation operations", async () => {
+		const coreDir = createUniqueTestDir("test-cli-milestone-core-parity");
+		cleanupDirs.push(coreDir);
+		const otherCore = await setupProject(coreDir, "Core Milestone Parity Project");
+		const handlers = new MilestoneHandlers(otherCore);
 
 		const cliAdd = await $`bun ${cliPath} milestone add "Parity A"`.cwd(TEST_DIR).quiet();
-		const mcpAdd = await mcpHandlers.addMilestone({ name: "Parity A" });
-		expect(cliAdd.stdout.toString().trim()).toBe(toolText(mcpAdd).trim());
+		const coreAdd = await handlers.addMilestone({ name: "Parity A" });
+		expect(cliAdd.stdout.toString().trim()).toBe(coreAdd.trim());
 
 		const cliRename = await $`bun ${cliPath} milestone rename "Parity A" "Parity B"`.cwd(TEST_DIR).quiet();
-		const mcpRename = await mcpHandlers.renameMilestone({ from: "Parity A", to: "Parity B" });
-		expect(normalizeRenamePaths(cliRename.stdout.toString())).toBe(normalizeRenamePaths(toolText(mcpRename)));
+		const coreRename = await handlers.renameMilestone({ from: "Parity A", to: "Parity B" });
+		expect(normalizeRenamePaths(cliRename.stdout.toString())).toBe(normalizeRenamePaths(coreRename));
 
 		const cliRemove = await $`bun ${cliPath} milestone remove "Parity B" --task-handling keep`.cwd(TEST_DIR).quiet();
-		const mcpRemove = await mcpHandlers.removeMilestone({ name: "Parity B", taskHandling: "keep" });
-		expect(cliRemove.stdout.toString().trim()).toBe(toolText(mcpRemove).trim());
+		const coreRemove = await handlers.removeMilestone({ name: "Parity B", taskHandling: "keep" });
+		expect(cliRemove.stdout.toString().trim()).toBe(coreRemove.trim());
 	});
 });

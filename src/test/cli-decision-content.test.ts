@@ -118,6 +118,28 @@ describe("decision CLI content and view", () => {
 				supersededBy: "decision-2",
 				archived: false,
 				content: decision?.rawContent,
+				capabilities: {
+					canEdit: true,
+					canAccept: false,
+					canReject: false,
+					canSupersede: false,
+					canArchive: true,
+					canRestore: false,
+					canDelete: false,
+					acceptedStatus: "accepted",
+					rejectedStatus: "rejected",
+					supersededStatus: "superseded",
+				},
+				lineage: {
+					supersedes: [],
+					supersededBy: { id: "decision-2", title: "Replacement", status: "proposed" },
+					activeSuccessor: { id: "decision-2", title: "Replacement", status: "proposed" },
+				},
+				referencedBy: {
+					tasks: [],
+					documents: [],
+					decisions: [],
+				},
 			},
 		});
 		expect((await cli("view", "1", "--plain", "--json")).exitCode).toBe(1);
@@ -230,7 +252,7 @@ describe("decision CLI content and view", () => {
 		const viewHelp = (await cli("view", "--help")).stdout.toString();
 		expect(viewHelp).toContain("--json");
 		expect(viewHelp).toContain("backlog decision view decision-1 --plain");
-		const instructions = await $`bun ${cliPath} instructions overview`.cwd(root).quiet();
+		const instructions = await $`bun ${cliPath} agent-instructions overview`.cwd(root).quiet();
 		for (const command of ["decision create", "decision edit", "decision view"])
 			expect(instructions.stdout.toString()).toContain(command);
 		expect(instructions.stdout.toString()).toContain("--context");

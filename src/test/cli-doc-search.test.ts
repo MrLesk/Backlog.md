@@ -94,7 +94,7 @@ describe("CLI doc search command", () => {
 			data: { kind: "file", id: null, selector, path: `backlog/docs/${path}`, title: "Deployment instructions" },
 		});
 
-		const update = await $`bun ${cliPath} doc update ${selector} --title "Deploy safely"`.cwd(TEST_DIR).quiet();
+		const update = await $`bun ${cliPath} doc edit ${selector} --title "Deploy safely"`.cwd(TEST_DIR).quiet();
 		expect(update.stdout.toString()).toContain(`Updated document ${selector}`);
 		const view = await $`bun ${cliPath} doc view ${selector} --plain`.cwd(TEST_DIR).quiet();
 		expect(view.stdout.toString()).toContain("Deploy safely");

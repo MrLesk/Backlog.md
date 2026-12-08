@@ -8,7 +8,7 @@ import DecisionDetail from "../web/components/DecisionDetail.tsx";
 import DecisionReader from "../web/components/DecisionReader.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const originalFetch = globalThis.fetch;
 const globals = ["window", "document", "navigator", "localStorage", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"];
@@ -137,14 +137,15 @@ function press(target: Element, init: KeyboardEventInit) {
 }
 
 function statusControl() {
-	const result = document.querySelector<HTMLSelectElement>('select[aria-label="Decision status"]');
-	if (!result) throw new Error("Missing Status control");
-	return result;
+	return findCombobox(document, "Decision status");
 }
 
-function choose(select: HTMLSelectElement, value: string) {
-	select.value = value;
-	select.dispatchEvent(new window.Event("change", { bubbles: true }));
+function statusChoices() {
+	return readComboboxChoices(statusControl());
+}
+
+async function choose(control: HTMLElement, value: string) {
+	await selectComboboxOption(control, value);
 }
 
 function properties() {
@@ -162,7 +163,7 @@ it("saves changed decision fields only, then reads the complete saved Markdown",
 	await act(async () => button("Edit").click());
 	// The status is chosen in Properties, with the labels of the reading page.
 	expect(properties().contains(statusControl())).toBe(true);
-	expect(Array.from(statusControl().options, option => [option.value, option.text])).toEqual([
+	expect(statusChoices().map(option => [option.value, option.label])).toEqual([
 		["proposed", "Proposed"],
 		["accepted", "Accepted"],
 		["reviewing", "reviewing"],
@@ -170,8 +171,8 @@ it("saves changed decision fields only, then reads the complete saved Markdown",
 	expect(sectionField("Context").value).toBe("Old context");
 	await act(async () => {
 		setNativeInputValue(sectionField("Context"), "New context");
-		choose(statusControl(), "reviewing");
 	});
+	await choose(statusControl(), "reviewing");
 	await act(async () => button("Save").click());
 	expect(writes).toHaveLength(1);
 	expect(writes[0]?.method).toBe("PUT");
@@ -201,7 +202,7 @@ it("sends nothing when an edit is reverted or canceled", async () => {
 	await act(async () => setNativeInputValue(sectionField("Decision"), "Keep this choice"));
 	expect(button("Save").disabled).toBe(true);
 	// While editing, the Status control changes the edit, not the stored decision.
-	await act(async () => choose(statusControl(), "reviewing"));
+	await choose(statusControl(), "reviewing");
 	expect(button("Save").disabled).toBe(false);
 	await act(async () => button("Cancel").click());
 	expect(writes).toHaveLength(0);
@@ -209,10 +210,10 @@ it("sends nothing when an edit is reverted or canceled", async () => {
 
 it("treats the stored status in another letter case as unchanged while editing", async () => {
 	await openDecision(`${decisionPath}?edit=true`, { stored: proposed, statuses: ["Proposed", "Accepted"] });
-	expect(statusControl().value).toBe("Proposed");
-	await act(async () => choose(statusControl(), "Accepted"));
+	expect(comboboxValue(statusControl())).toBe("Proposed");
+	await choose(statusControl(), "Accepted");
 	expect(button("Save").disabled).toBe(false);
-	await act(async () => choose(statusControl(), "Proposed"));
+	await choose(statusControl(), "Proposed");
 	expect(button("Save").disabled).toBe(true);
 });
 
@@ -246,8 +247,8 @@ it.each([400, 404, 409, 500])("keeps the edit and reports a %i refusal", async s
 it("sends a new decision's entered fields together and keeps them when creation fails", async () => {
 	const { container, writes } = await openDecision("/decisions/new", { refusal: 400 });
 	// Until a status is chosen, Core gives the decision the project's default status.
-	const [defaultChoice] = statusControl().options;
-	expect([defaultChoice?.value, defaultChoice?.text]).toEqual(["", "Project default"]);
+	const [defaultChoice] = statusChoices();
+	expect([defaultChoice?.value, defaultChoice?.label]).toEqual(["", "Project default"]);
 	await act(async () => setNativeInputValue(titleField(), "New decision"));
 	await act(async () => setNativeInputValue(sectionField("Alternatives"), "Try both."));
 	await act(async () => button("Create").click());
@@ -276,24 +277,24 @@ it.each([
 	await act(async () => answer());
 	expect(bodies(writes)).toEqual([{ status }]);
 	expect(container.textContent).not.toContain("Proposed, not decided yet");
-	expect(statusControl().value).toBe(status);
+	expect(comboboxValue(statusControl())).toBe(status);
 	expect(document.activeElement).toBe(statusControl());
 	expect(onRefreshData).toHaveBeenCalledTimes(1);
 });
 
 it("lists the configured statuses by label in the Status control and saves another one, but not the current one", async () => {
 	const { container, writes } = await openDecision(decisionPath, { stored: proposed, statuses: standardStatuses });
-	expect(Array.from(statusControl().options, option => [option.value, option.text])).toEqual([
+	expect(statusChoices().map(option => [option.value, option.label])).toEqual([
 		["proposed", "Proposed"],
 		["accepted", "Accepted"],
 		["rejected", "Rejected"],
 		["superseded", "Superseded"],
 	]);
-	await act(async () => choose(statusControl(), "proposed"));
+	await choose(statusControl(), "proposed");
 	expect(writes).toHaveLength(0);
-	await act(async () => choose(statusControl(), "superseded"));
+	await choose(statusControl(), "superseded");
 	expect(bodies(writes)).toEqual([{ status: "superseded" }]);
-	expect(statusControl().value).toBe("superseded");
+	expect(comboboxValue(statusControl())).toBe("superseded");
 	expect(container.textContent).not.toContain("Proposed, not decided yet");
 });
 
@@ -306,9 +307,9 @@ it("offers Accept and Reject only for statuses the project configures", async ()
 it("matches the stored status to the configured statuses without regard to letter case", async () => {
 	const { writes } = await openDecision(decisionPath, { stored: proposed, statuses: ["Proposed", "Accepted", "Rejected"] });
 	expect(buttonNames()).toEqual(expect.arrayContaining(["Accept", "Reject"]));
-	expect(Array.from(statusControl().options, option => option.value)).toEqual(["Proposed", "Accepted", "Rejected"]);
-	expect(statusControl().value).toBe("Proposed");
-	await act(async () => choose(statusControl(), "Proposed"));
+	expect(statusChoices().map(option => option.value)).toEqual(["Proposed", "Accepted", "Rejected"]);
+	expect(comboboxValue(statusControl())).toBe("Proposed");
+	await choose(statusControl(), "Proposed");
 	expect(writes).toHaveLength(0);
 	await act(async () => button("Accept").click());
 	expect(bodies(writes)).toEqual([{ status: "Accepted" }]);
@@ -316,8 +317,8 @@ it("matches the stored status to the configured statuses without regard to lette
 
 it("keeps a stored status the configuration does not list as the current choice", async () => {
 	await openDecision(decisionPath, { stored: { ...record, status: "Needs counsel" }, statuses: standardStatuses });
-	expect(statusControl().value).toBe("Needs counsel");
-	expect(Array.from(statusControl().options, option => option.value)).toEqual(["Needs counsel", ...standardStatuses]);
+	expect(comboboxValue(statusControl())).toBe("Needs counsel");
+	expect(statusChoices().map(option => option.value)).toEqual(["Needs counsel", ...standardStatuses]);
 });
 
 it("shows a refused status change at the control that made it and keeps the stored status", async () => {
@@ -327,20 +328,20 @@ it("shows a refused status change at the control that made it and keeps the stor
 	expect(alerts).toHaveLength(1);
 	expect(alerts[0]?.textContent).toBe("Server refused this write.");
 	expect(alerts[0]?.previousElementSibling?.textContent).toContain("Proposed, not decided yet");
-	expect(statusControl().value).toBe("proposed");
+	expect(comboboxValue(statusControl())).toBe("proposed");
 
-	await act(async () => choose(statusControl(), "superseded"));
+	await choose(statusControl(), "superseded");
 	alerts = container.querySelectorAll('[role="alert"]');
 	expect(alerts).toHaveLength(1);
 	expect(properties().contains(alerts[0] ?? null)).toBe(true);
 	expect(statusControl().getAttribute("aria-describedby")).toBe(alerts[0]?.id ?? "");
-	expect(statusControl().value).toBe("proposed");
+	expect(comboboxValue(statusControl())).toBe("proposed");
 	expect(container.textContent).toContain("Proposed, not decided yet");
 
 	server.refusal = undefined;
 	await act(async () => button("Reject").click());
 	expect(container.querySelector('[role="alert"]')).toBeNull();
-	expect(statusControl().value).toBe("rejected");
+	expect(comboboxValue(statusControl())).toBe("rejected");
 	expect(writes).toHaveLength(3);
 });
 
@@ -351,7 +352,7 @@ it.each([
 	const { container } = await openDecision(decisionPath, { statuses: standardStatuses, ...options });
 	expect(container.textContent).toContain("Proposed, not decided yet");
 	expect(properties().textContent).toContain("Proposed");
-	expect(container.querySelector("select")).toBeNull();
+	expect(container.querySelector('[role="combobox"]')).toBeNull();
 	expect(buttonNames().filter(name => name === "Accept" || name === "Reject")).toEqual([]);
 });
 

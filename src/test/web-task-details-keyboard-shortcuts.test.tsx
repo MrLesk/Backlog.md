@@ -161,7 +161,7 @@ describe("Task page keyboard shortcuts", () => {
 			["assignee", container.querySelector("#chip-input-assignee"), "e"],
 			["label", container.querySelector("#chip-input-labels"), "E"],
 			["dependency", container.querySelector("#dependency-input"), "e"],
-			["select", container.querySelector("select"), "e"],
+			["combobox", container.querySelector("[role='combobox']"), "e"],
 			["content editable descendant", contentEditableChild, "e"],
 		];
 
@@ -223,7 +223,7 @@ describe("Task page keyboard shortcuts", () => {
 		expect(container.querySelector("button[aria-label='More actions']")).toBeNull();
 		expect(findButton(container, "Demote")).toBeUndefined();
 		// Its properties are plain values, not controls.
-		expect(container.querySelector("select")).toBeNull();
+		expect(container.querySelector("[role='combobox']")).toBeNull();
 		expect(container.querySelector("#chip-input-labels")).toBeNull();
 		const event = await press(taskPageOf(container), "e");
 		expect(event.defaultPrevented).toBe(false);

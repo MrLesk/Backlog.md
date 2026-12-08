@@ -14,8 +14,8 @@ function boundKeys(footer: string): string[] {
 	return filterHintKeys(footer).map((key) => key.toLowerCase());
 }
 
-function helpFilterKeys(context: "board" | "task-list", hasProjects = false): string[] {
-	return getHelpShortcuts(context, { hasProjects })
+function helpFilterKeys(context: "board" | "task-list"): string[] {
+	return getHelpShortcuts(context)
 		.filter((shortcut) => shortcut.desc.startsWith("Filter by "))
 		.map((shortcut) => shortcut.key);
 }
@@ -23,34 +23,21 @@ function helpFilterKeys(context: "board" | "task-list", hasProjects = false): st
 describe("TUI footer filter hint", () => {
 	// The board has no status filter (its columns are the statuses) and uses F for labels
 	// because L navigates columns there. Both views list the letters in filter-header order:
-	// status, type, project, priority, milestone, labels.
+	// status, type, priority, milestone, labels.
 	it("maps to the filter keys each view actually binds", () => {
 		expect(boundKeys(getBoardFooterContent())).toEqual(["t", "p", "i", "f", "u"]);
 		expect(boundKeys(getTaskListFooterContent())).toEqual(["s", "t", "p", "i", "l"]);
 	});
 
-	// The project filter key is only bound when `projects:` is configured, so the footer must
-	// advertise it only then -- the board and task list bind "v"/"V" behind the same check.
-	it("advertises the project filter key only when projects are configured", () => {
-		expect(boundKeys(getBoardFooterContent({ hasProjects: true }))).toEqual(["t", "v", "p", "i", "f", "u"]);
-		expect(boundKeys(getTaskListFooterContent({ hasProjects: true }))).toEqual(["s", "t", "v", "p", "i", "l"]);
-	});
-
 	it("uses the same uppercase slash-separated indicator convention in both views", () => {
-		for (const hasProjects of [false, true]) {
-			for (const footer of [getBoardFooterContent({ hasProjects }), getTaskListFooterContent({ hasProjects })]) {
-				expect(footer).toMatch(/\{cyan-fg\}\[[A-Z](?:\/[A-Z])+\]\{\/\} Filter \|/);
-			}
+		for (const footer of [getBoardFooterContent(), getTaskListFooterContent()]) {
+			expect(footer).toMatch(/\{cyan-fg\}\[[A-Z](?:\/[A-Z])+\]\{\/\} Filter \|/);
 		}
 	});
 
 	it("keeps the help popup filter rows in step with the footer hint", () => {
-		for (const hasProjects of [false, true]) {
-			expect(helpFilterKeys("board", hasProjects)).toEqual(filterHintKeys(getBoardFooterContent({ hasProjects })));
-			expect(helpFilterKeys("task-list", hasProjects)).toEqual(
-				filterHintKeys(getTaskListFooterContent({ hasProjects })),
-			);
-		}
+		expect(helpFilterKeys("board")).toEqual(filterHintKeys(getBoardFooterContent()));
+		expect(helpFilterKeys("task-list")).toEqual(filterHintKeys(getTaskListFooterContent()));
 	});
 });
 

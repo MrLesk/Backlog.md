@@ -100,7 +100,6 @@ describe("CLI JSON output", () => {
 					archived: false,
 					type: "enhancement",
 					priority: "high",
-					project: null,
 					assignees: ["@alex"],
 					reporter: "@sam",
 					labels: ["cli", "json"],

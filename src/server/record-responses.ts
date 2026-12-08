@@ -12,7 +12,10 @@ export function projectFileErrorResponse(error: ProjectFileError, path?: string)
  * response carries it so a client refreshes and reports what happened instead of retrying a move
  * that already took place.
  */
-export function readMovedState(error: unknown, key: "archiveState" | "demotionState"): "moved" | "partial" | undefined {
+export function readMovedState(
+	error: unknown,
+	key: "archiveState" | "demotionState" | "restoreState" | "deleteState",
+): "moved" | "partial" | undefined {
 	const state = typeof error === "object" && error !== null ? (error as Record<string, unknown>)[key] : undefined;
 	return state === "moved" || state === "partial" ? state : undefined;
 }

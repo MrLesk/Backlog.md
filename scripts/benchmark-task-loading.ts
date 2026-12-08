@@ -5,8 +5,6 @@ import { basename, join } from "node:path";
 import { Core } from "../src/core/backlog.ts";
 import { initializeProject } from "../src/core/init.ts";
 import { serializeTask } from "../src/markdown/serializer.ts";
-import { McpServer } from "../src/mcp/server.ts";
-import { TaskHandlers } from "../src/mcp/tools/tasks/handlers.ts";
 import { BacklogServer } from "../src/server/index.ts";
 import type { Task } from "../src/types/index.ts";
 
@@ -36,7 +34,7 @@ const SEMANTIC_OPERATIONS = [
 type SemanticOperation = (typeof SEMANTIC_OPERATIONS)[number];
 type CounterMap = Record<SemanticOperation, number>;
 type OutputFormat = "table" | "json";
-type SurfaceName = "core.loadTasks" | "mcp.taskSearch" | "web.taskList";
+type SurfaceName = "core.loadTasks" | "web.taskList";
 
 interface Options {
 	iterations: number;
@@ -248,7 +246,6 @@ async function populateCorpus(root: string, options: Options): Promise<Corpus> {
 	const setupCore = new Core(projectRoot);
 	await initializeProject(setupCore, {
 		projectName: "Task loading benchmark",
-		integrationMode: "none",
 		advancedConfig: {
 			autoCommit: false,
 			bypassGitHooks: true,
@@ -334,11 +331,6 @@ async function populateCorpus(root: string, options: Options): Promise<Corpus> {
 				requiredTaskIds: [localSentinel, archivedSentinel, branchSentinel],
 				forbiddenTaskIds: [],
 			},
-			"mcp.taskSearch": {
-				taskIds: [...activeTaskIds, ...archivedTaskIds],
-				requiredTaskIds: [localSentinel, archivedSentinel],
-				forbiddenTaskIds: [branchSentinel],
-			},
 			"web.taskList": {
 				taskIds: [...activeTaskIds, ...branchOnlyTaskIds],
 				requiredTaskIds: [localSentinel, branchSentinel],
@@ -372,7 +364,6 @@ function instrumentCore(core: Core): Instrumentation {
 	wrap(core.filesystem, "listArchivedTasks", "archivedTaskScans");
 	wrap(core.gitOps, "fetch", "remoteFetches");
 	wrap(core.gitOps, "listRecentBranchTips", "branchTipSnapshots");
-	wrap(core.gitOps, "listRecentRemoteBranches", "remoteBranchEnumerations");
 	wrap(core.gitOps, "listRecentBranches", "localBranchEnumerations");
 	wrap(core.gitOps, "listTreeBlobs", "treeIndexes");
 	wrap(core.gitOps, "getBranchLastModifiedMap", "historyScans");
@@ -419,19 +410,6 @@ function taskOperationResult(tasks: Task[]): OperationResult {
 	};
 }
 
-function textOperationResult(text: string): OperationResult {
-	const normalized = text.replaceAll("\r\n", "\n").trim();
-	const taskIds = normalized
-		.split("\n")
-		.flatMap((line) => line.match(/^\s+(TASK-\d+)\b/)?.[1] ?? [])
-		.sort((left, right) => left.localeCompare(right));
-	return {
-		count: taskIds.length,
-		digest: createHash("sha256").update(normalized).digest("hex").slice(0, 16),
-		taskIds,
-	};
-}
-
 function validateOperationResult(surface: SurfaceName, result: OperationResult, expected: ExpectedResult): void {
 	const actualIds = new Set(result.taskIds);
 	const expectedIds = new Set(expected.taskIds);
@@ -474,28 +452,6 @@ function coreSurface(projectRoot: string): BenchmarkSurface {
 		async dispose() {
 			core.disposeSearchService();
 			core.disposeContentStore();
-			instrumentation.restore();
-		},
-	};
-}
-
-function mcpSurface(projectRoot: string): BenchmarkSurface {
-	const server = new McpServer(projectRoot, "Task loading benchmark");
-	const handlers = new TaskHandlers(server);
-	const instrumentation = instrumentCore(server);
-	return {
-		async operation() {
-			const result = await handlers.searchTasks({ query: "benchmark-task-loading" });
-			const text = result.content
-				.filter((item): item is Extract<(typeof result.content)[number], { type: "text" }> => item.type === "text")
-				.map((item) => item.text)
-				.join("\n");
-			return textOperationResult(text);
-		},
-		instrumentation,
-		async dispose() {
-			server.disposeSearchService();
-			server.disposeContentStore();
 			instrumentation.restore();
 		},
 	};
@@ -719,7 +675,6 @@ async function main(): Promise<void> {
 		corpus = await createCorpus(options);
 		const definitions: SurfaceDefinition[] = [
 			{ name: "core.loadTasks", create: async (projectRoot) => coreSurface(projectRoot) },
-			{ name: "mcp.taskSearch", create: async (projectRoot) => mcpSurface(projectRoot) },
 			{ name: "web.taskList", create: async (projectRoot) => webSurface(projectRoot) },
 		];
 		const results: BenchmarkResult[] = [];
@@ -745,7 +700,7 @@ async function main(): Promise<void> {
 			methodology: {
 				cold: "fresh in-process surface instance; operating-system caches may already be warm",
 				warm: "repeated read on one long-lived surface after one unmeasured initialization",
-				surfaces: "Core loader, MCP task handler, and Web task handler; transport and rendering excluded",
+				surfaces: "Core loader and Web task handler; transport and rendering excluded",
 				gitProcesses: "top-level Git commands launched through Bun.spawn, including repository detection",
 				correctness:
 					"every invocation must match the fixture's exact task count and ID set plus required/forbidden sentinels",

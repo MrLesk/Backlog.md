@@ -9,7 +9,7 @@ import MilestonesPage from "../web/components/MilestonesPage.tsx";
 import { apiClient } from "../web/lib/api.ts";
 import { taskLinkTarget } from "../web/lib/task-links.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { findCombobox, readComboboxChoices, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const createTask = (overrides: Partial<Task>): Task => ({
 	id: "task-1",
@@ -365,9 +365,13 @@ describe("Web milestones page search", () => {
 		expect(text).toContain("Leave tasks without a milestone");
 		expect(text).toContain("Reassign tasks");
 
-		const select = container.querySelector("select") as HTMLSelectElement | null;
-		expect(select).toBeTruthy();
-		expect(Array.from(select?.options ?? []).map((option) => option.value)).toContain("m-2");
+		const reassignRadio = container.querySelector("input[value='reassign']") as HTMLInputElement | null;
+		expect(reassignRadio).toBeTruthy();
+		const reassignCombobox = findCombobox(container, "Reassign tasks");
+		expect(reassignCombobox.disabled).toBe(true);
+		clickElement(reassignRadio as HTMLInputElement);
+		expect(reassignCombobox.disabled).toBe(false);
+		expect(readComboboxChoices(reassignCombobox).map((option) => option.value)).toContain("m-2");
 	});
 
 	it("submits milestone edits through the API and refreshes data", async () => {
@@ -421,14 +425,8 @@ describe("Web milestones page search", () => {
 		const reassignRadio = container.querySelector("input[value='reassign']") as HTMLInputElement | null;
 		expect(reassignRadio).toBeTruthy();
 		clickElement(reassignRadio as HTMLInputElement);
-		const select = container.querySelector("select") as HTMLSelectElement | null;
-		expect(select).toBeTruthy();
-		act(() => {
-			if (select) {
-				select.value = "m-2";
-				select.dispatchEvent(new window.Event("change", { bubbles: true }));
-			}
-		});
+		const reassignCombobox = findCombobox(container, "Reassign tasks");
+		await selectComboboxOption(reassignCombobox, "m-2");
 		const submitButton = Array.from(container.querySelectorAll("button")).find(
 			(button) => button.textContent === "Remove milestone",
 		);

@@ -9,37 +9,40 @@ import {
   nodesInDirection,
 } from '../../utils/dependency-graph.ts';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
+import { useI18n } from '../contexts/I18nContext';
 import { useTaskIdIndex } from '../contexts/TaskIdIndexContext';
+import type { TranslationKey } from '../i18n';
 import { taskLinkLabel } from '../lib/task-links';
 import { resolveTaskReference } from '../utils/task-id-links';
 import TaskLink from './TaskLink';
 
-const DIRECTIONS: Array<{ direction: DependencyDirection; heading: string }> = [
-  { direction: 'dependencies', heading: 'Depends on' },
-  { direction: 'dependents', heading: 'Dependents' },
+const DIRECTIONS: Array<{ direction: DependencyDirection; headingKey: TranslationKey }> = [
+  { direction: 'dependencies', headingKey: 'taskDetails.dependsOn' },
+  { direction: 'dependents', headingKey: 'taskDetails.dependents' },
 ];
 
 const BADGE_CLASS = 'shrink-0 rounded-chip px-1.5 py-0.5 text-[11px] font-medium';
 
 const NodeBadge: React.FC<{ node: DependencyGraphNode }> = ({ node }) => {
+  const { t } = useI18n();
   if (node.state === 'missing') {
     return (
       <span className={`${BADGE_CLASS} bg-you-bg text-you`}>
-        Unknown ID
+        {t('taskDetails.unknownId')}
       </span>
     );
   }
   if (node.state === 'ambiguous') {
     return (
       <span className={`${BADGE_CLASS} bg-you-bg text-you`}>
-        Ambiguous ID
+        {t('taskDetails.ambiguousId')}
       </span>
     );
   }
   if (node.completed) {
     return (
       <span className={`${BADGE_CLASS} bg-surface-2 text-ink`}>
-        Completed
+        {t('stats.completed')}
       </span>
     );
   }
@@ -50,14 +53,15 @@ const NodeBadge: React.FC<{ node: DependencyGraphNode }> = ({ node }) => {
   );
 };
 
-const REPEAT_LABELS: Record<NonNullable<DependencyTreeNode['repeat']>, string> = {
-  cycle: 'Cycle',
-  repeat: 'Shown above',
+const REPEAT_LABEL_KEYS: Record<NonNullable<DependencyTreeNode['repeat']>, TranslationKey> = {
+  cycle: 'taskDetails.cycle',
+  repeat: 'taskDetails.shownAbove',
 };
 
 const NodeRow: React.FC<{ entry: DependencyTreeNode; direction: DependencyDirection }> = ({ entry, direction }) => {
   const { node } = entry;
   const { canWrite } = useBrowserAccess();
+  const { t } = useI18n();
   const tasks = useTaskIdIndex();
   const canOpen = node.state === 'resolved' && (canWrite || Boolean(resolveTaskReference(tasks, node.id)));
 
@@ -72,7 +76,7 @@ const NodeRow: React.FC<{ entry: DependencyTreeNode; direction: DependencyDirect
         <TaskLink
           task={{ id: node.id, title: node.title ?? '' }}
           className="min-w-0 break-words rounded-[4px] text-sm text-ink hover:underline focus-ring"
-          aria-label={taskLinkLabel({ id: node.id, title: node.title ?? '' })}
+          aria-label={taskLinkLabel({ id: node.id, title: node.title ?? '' }, t)}
         >
           <span className="font-mono text-xs text-ink-3">{node.id}</span>
           {node.title ? <span className="ml-2">{node.title}</span> : null}
@@ -83,7 +87,7 @@ const NodeRow: React.FC<{ entry: DependencyTreeNode; direction: DependencyDirect
       <NodeBadge node={node} />
       {entry.repeat ? (
         <span className={`${BADGE_CLASS} bg-surface-2 text-ink-3`}>
-          {REPEAT_LABELS[entry.repeat]}
+          {t(REPEAT_LABEL_KEYS[entry.repeat])}
         </span>
       ) : null}
     </div>
@@ -113,13 +117,14 @@ const TreeList: React.FC<{ entries: DependencyTreeNode[]; direction: DependencyD
  * once; a diamond or a cycle is marked instead of repeated.
  */
 export const DependencyGraphSection: React.FC<{ graph: DependencyGraph }> = ({ graph }) => {
+  const { t } = useI18n();
   const resolved = graph;
 
-  const sections = DIRECTIONS.map(({ direction, heading }) => {
+  const sections = DIRECTIONS.map(({ direction, headingKey }) => {
     const reached = nodesInDirection(resolved, direction);
     return {
       direction,
-      heading,
+      heading: t(headingKey),
       reached,
       direct: reached.filter((node) => depthInDirection(node, direction) === 1).length,
       tree: buildDependencyTree(resolved, direction),
@@ -137,7 +142,7 @@ export const DependencyGraphSection: React.FC<{ graph: DependencyGraph }> = ({ g
               {section.heading}
             </h4>
             <span className="font-mono text-[11.5px] text-ink-3">
-              {`${section.direct} direct, ${section.reached.length} total`}
+              {t('taskDetails.directAndTotal', { direct: section.direct, total: section.reached.length })}
             </span>
           </div>
           <TreeList entries={section.tree} direction={section.direction} nested={false} />

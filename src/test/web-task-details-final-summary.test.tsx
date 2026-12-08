@@ -8,7 +8,7 @@ import type { Milestone, Task } from "../types/index.ts";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
 import TaskDetails from "../web/components/TaskDetails";
 import { ApiError, apiClient } from "../web/lib/api.ts";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { findCombobox, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 let activeRoot: Root | null = null;
 
@@ -387,12 +387,9 @@ describe("Task view Final summary and comments", () => {
 			};
 			await renderTask(task);
 			await act(async () => { clickElement(findButton(container, "Edit")!); });
-			const priority = container.querySelector<HTMLSelectElement>("select[aria-label='Task priority']")!;
+			const priority = findCombobox(container, "Task priority");
 			const changePriority = async (value: string) => {
-				await act(async () => {
-					priority.value = value;
-					priority.dispatchEvent(new window.Event("change", { bubbles: true }));
-				});
+				await selectComboboxOption(priority, value);
 			};
 			await changePriority("high");
 			await changePriority("low");
@@ -739,9 +736,9 @@ describe("Task view Final summary and comments", () => {
 			</TestApp>,
 		);
 
-		expect(html).toContain('option value="m-1"');
+		expect(html).toContain('data-value="m-1"');
 		expect(html).toContain("Release 1");
-		expect(html).not.toContain('option value="1"');
+		expect(html).not.toContain('data-value="1"');
 	});
 
 	it("resolves zero-padded milestone aliases to canonical milestone IDs in the milestone selector", () => {
@@ -772,8 +769,8 @@ describe("Task view Final summary and comments", () => {
 			</TestApp>,
 		);
 
-		expect(html).toContain('option value="m-1"');
-		expect(html).not.toContain('option value="m-01"');
+		expect(html).toContain('data-value="m-1"');
+		expect(html).not.toContain('data-value="m-01"');
 	});
 
 	it("prefers archived milestone IDs over active title matches for ID-shaped values", () => {
@@ -817,7 +814,8 @@ describe("Task view Final summary and comments", () => {
 			</TestApp>,
 		);
 
-		expect(html).toContain('option value="m-0"');
-		expect(html).not.toContain('option value="m-2" selected');
+		expect(html).toContain('data-value="m-0"');
+		expect(html).toContain("Archived source");
+		expect(html).not.toContain('data-value="m-2"');
 	});
 });

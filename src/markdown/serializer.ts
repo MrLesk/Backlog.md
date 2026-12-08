@@ -69,12 +69,12 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		dependencies: task.dependencies,
 		references: task.references?.length ? task.references : undefined,
 		documentation: task.documentation?.length ? task.documentation : undefined,
+		decisions: task.decisions?.length ? task.decisions : undefined,
 		modified_files: task.modifiedFiles?.length ? task.modifiedFiles : undefined,
 		parent_task_id: task.parentTaskId || undefined,
 		subtasks: task.subtasks?.length ? task.subtasks : undefined,
 		priority: task.priority || undefined,
 		type: task.type || undefined,
-		project: task.project || undefined,
 		ordinal: task.ordinal,
 		onStatusChange: task.onStatusChange || undefined,
 	};
@@ -174,6 +174,7 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 }
 
 export function serializeDocument(document: Document, originalContent = ""): string {
+	const managed = document.kind !== "file" ? document : undefined;
 	const frontmatter = {
 		id: document.id,
 		title: document.title,
@@ -181,6 +182,9 @@ export function serializeDocument(document: Document, originalContent = ""): str
 		created_date: document.createdDate,
 		updated_date: document.updatedDate || undefined,
 		tags: document.tags && document.tags.length > 0 ? document.tags : undefined,
+		source_project: managed?.sourceProject || undefined,
+		source_document: managed?.sourceDocumentId || undefined,
+		promotion_pending: managed?.pendingPromotion || undefined,
 	};
 
 	return stringifyFrontmatter(document.rawContent, frontmatter, originalContent);

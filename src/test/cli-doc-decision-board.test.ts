@@ -3,8 +3,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
-import { parseTask } from "../markdown/parser.ts";
-import type { Decision, Document, Task } from "../types/index.ts";
+import type { Decision, Document } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -129,7 +128,7 @@ describe("CLI Integration", () => {
 
 			const updatedContent = "# Updated\n\nRun install steps.";
 			const result =
-				await $`bun ${CLI_PATH} doc update doc-1 --title "Install Runbook" --content ${updatedContent} -t specification --tags ops,runbook -p runbooks`
+				await $`bun ${CLI_PATH} doc edit doc-1 --title "Install Runbook" --content ${updatedContent} -t specification --tags ops,runbook -p runbooks`
 					.cwd(TEST_DIR)
 					.quiet();
 			expect(result.exitCode).toBe(0);
@@ -160,7 +159,7 @@ describe("CLI Integration", () => {
 				"guides",
 			);
 
-			await $`bun ${CLI_PATH} doc update doc-1 --title "Setup Handbook"`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} doc edit doc-1 --title "Setup Handbook"`.cwd(TEST_DIR).quiet();
 
 			const docs = await core.filesystem.listDocuments();
 			const updated = docs.find((doc) => doc.id === "doc-1");
@@ -184,11 +183,11 @@ describe("CLI Integration", () => {
 				false,
 			);
 
-			const missing = await $`bun ${CLI_PATH} doc update doc-404 --content "Nope"`.cwd(TEST_DIR).quiet().nothrow();
+			const missing = await $`bun ${CLI_PATH} doc edit doc-404 --content "Nope"`.cwd(TEST_DIR).quiet().nothrow();
 			expect(missing.exitCode).not.toBe(0);
 			expect(missing.stderr.toString()).toContain("Document not found: doc-404");
 
-			const invalidType = await $`bun ${CLI_PATH} doc update doc-1 --content "Nope" -t invalid`
+			const invalidType = await $`bun ${CLI_PATH} doc edit doc-1 --content "Nope" -t invalid`
 				.cwd(TEST_DIR)
 				.quiet()
 				.nothrow();
@@ -197,7 +196,7 @@ describe("CLI Integration", () => {
 				"Document type must be one of: readme, guide, specification, other.",
 			);
 
-			const unsafePath = await $`bun ${CLI_PATH} doc update doc-1 --content "Nope" -p ../outside`
+			const unsafePath = await $`bun ${CLI_PATH} doc edit doc-1 --content "Nope" -p ../outside`
 				.cwd(TEST_DIR)
 				.quiet()
 				.nothrow();
@@ -399,66 +398,6 @@ describe("CLI Integration", () => {
 			expect(board).toContain("# Kanban Board Export");
 			expect(board).toContain("| To Do | In Progress | Done |");
 			expect(board).toContain("No tasks found");
-		});
-
-		it("should merge task status from remote branches", async () => {
-			const core = new Core(TEST_DIR);
-
-			const task = {
-				id: "task-1",
-				title: "Remote Task",
-				status: "To Do",
-				assignee: [],
-				createdDate: "2025-06-09",
-				labels: [],
-				dependencies: [],
-				rawContent: "from remote",
-			} as Task;
-
-			await core.createTask(task, true);
-
-			// set up remote repository
-			const remoteDir = join(TEST_DIR, "remote.git");
-			await $`git init --bare -b main ${remoteDir}`.quiet();
-			await $`git remote add origin ${remoteDir}`.cwd(TEST_DIR).quiet();
-			await $`git push -u origin main`.cwd(TEST_DIR).quiet();
-
-			// create branch with updated status
-			await $`git checkout -b feature`.cwd(TEST_DIR).quiet();
-			await core.updateTaskFromInput("task-1", { status: "Done" }, true);
-			await $`git push -u origin feature`.cwd(TEST_DIR).quiet();
-
-			// Update remote-tracking branches to ensure they are recognized
-			await $`git remote update origin --prune`.cwd(TEST_DIR).quiet();
-
-			// switch back to main where status is still To Do
-			await $`git checkout main`.cwd(TEST_DIR).quiet();
-
-			await core.gitOps.fetch();
-			const branches = await core.gitOps.listRemoteBranches();
-			const config = await core.filesystem.loadConfig();
-			const statuses = config?.statuses || [];
-
-			const localTasks = await core.filesystem.listTasks();
-			const tasksById = new Map(localTasks.map((t) => [t.id, t]));
-
-			for (const branch of branches) {
-				const ref = `origin/${branch}`;
-				const files = await core.gitOps.listFilesInTree(ref, "backlog/tasks");
-				for (const file of files) {
-					const content = await core.gitOps.showFile(ref, file);
-					const remoteTask = parseTask(content);
-					const existing = tasksById.get(remoteTask.id);
-					const currentIdx = existing ? statuses.indexOf(existing.status) : -1;
-					const newIdx = statuses.indexOf(remoteTask.status);
-					if (!existing || newIdx > currentIdx || currentIdx === -1 || newIdx === currentIdx) {
-						tasksById.set(remoteTask.id, remoteTask);
-					}
-				}
-			}
-
-			const final = tasksById.get("TASK-1"); // IDs normalized to uppercase
-			expect(final?.status).toBe("Done");
 		});
 
 		it("should default to view when no subcommand is provided", async () => {

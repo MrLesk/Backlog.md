@@ -14,23 +14,6 @@ function commentsIn(value: unknown): string {
 	return comments.join("\n");
 }
 
-/** The previous writer put editor commands in double quotes without escaping their backslashes. */
-export function normalizeLegacyEditorConfig(content: string): string {
-	const document = parseDocument(content, { uniqueKeys: false });
-	if (!isMap(document.contents)) return content;
-	let normalized = content;
-	for (const pair of [...document.contents.items].reverse()) {
-		if (!isScalar(pair.key) || pair.key.value !== "default_editor" || !isScalar(pair.value)) continue;
-		if (pair.value.type !== "QUOTE_DOUBLE" || !pair.value.range) continue;
-		const [start, end] = pair.value.range;
-		const raw = content.slice(start, end);
-		if (!raw.endsWith('"')) continue;
-		const literal = raw.slice(1, -1).replaceAll("'", "''");
-		normalized = `${normalized.slice(0, start)}'${literal}'${normalized.slice(end)}`;
-	}
-	return normalized;
-}
-
 /** Update Backlog-owned values in the user's YAML document, preserving custom entries and comments. */
 export function serializeConfig(config: BacklogConfig, original: string | undefined, path: string): string {
 	const values: Record<string, unknown> = {
@@ -41,8 +24,6 @@ export function serializeConfig(config: BacklogConfig, original: string | undefi
 		statuses: config.statuses,
 		decision_statuses: config.decisionStatuses,
 		labels: config.labels,
-		// Core migrates this retired setting into milestone files before saving config.
-		milestones: undefined,
 		types: config.types?.length ? config.types : undefined,
 		priorities: config.priorities?.length ? config.priorities : undefined,
 		projects: config.projects?.length ? config.projects : undefined,
@@ -66,21 +47,11 @@ export function serializeConfig(config: BacklogConfig, original: string | undefi
 		backlog_directory: config.backlogDirectory || undefined,
 	};
 	try {
-		const document: Document = parseDocument(normalizeLegacyEditorConfig(original ?? ""), { uniqueKeys: false });
+		const document: Document = parseDocument(original ?? "", { uniqueKeys: false });
 		if (document.errors.length) throw document.errors[0];
 		if (!document.contents) document.contents = document.createNode({});
 		if (!isMap(document.contents)) throw new Error("Expected a YAML mapping of settings.");
 		const mapping = document.contents;
-		const configKeyAliases: Record<string, string> = {
-			filesystemOnly: "filesystem_only",
-			on_status_change: "onStatusChange",
-			backlogDirectory: "backlog_directory",
-		};
-		for (const pair of mapping.items) {
-			if (isScalar(pair.key) && typeof pair.key.value === "string" && Object.hasOwn(configKeyAliases, pair.key.value)) {
-				pair.key.value = configKeyAliases[pair.key.value];
-			}
-		}
 		const previous = document.toJS() as Record<string, unknown>;
 		for (const [key, value] of Object.entries(values)) {
 			const pairs = mapping.items.filter((pair) => isScalar(pair.key) && pair.key.value === key);

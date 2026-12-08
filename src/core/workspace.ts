@@ -1,5 +1,11 @@
+import { basename, resolve } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
-import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
+import {
+	normalizeSubprojectSelector,
+	readWorkspaceProjects,
+	resolveSuperprojectRoot,
+	type WorkspaceProject,
+} from "../file-system/workspace.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
@@ -39,7 +45,6 @@ async function readCheckoutTasks(core: Core) {
 	return { config, index, tasks, statusCounts, openTasks };
 }
 
-/** Project pages only need a display name and a count for each sidebar entry. */
 export async function readWorkspaceProjectCounts(
 	core: Core,
 	includeDraftCount: boolean,
@@ -78,40 +83,82 @@ export async function readWorkspaceProjectData(core: Core): Promise<WorkspacePro
 	};
 }
 
-/** Count the active tasks in the named checkout. Loading other branches can fetch remote refs. */
+/** Count the active tasks in the named checkout without fetching remote refs. */
 export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
-	const { id, path } = project;
+	const { id, path, relativePath, treePath, parentId, domainName, ancestors, children, isSuperproject, hasOwnRecords } =
+		project;
+	const metadata = {
+		...(relativePath ? { relativePath } : {}),
+		...(treePath ? { treePath } : {}),
+		...(parentId ? { parentId } : {}),
+		...(domainName ? { domainName } : {}),
+		...(ancestors?.length ? { ancestors } : {}),
+		...(children?.length ? { children } : {}),
+		...(isSuperproject ? { isSuperproject } : {}),
+		...(hasOwnRecords !== undefined ? { hasOwnRecords } : {}),
+	};
 	let name = project.name ?? id;
-	if (project.error) return { id, name, path, error: project.error };
+	if (project.error) return { id, name, path, ...metadata, error: project.error };
 
 	try {
-		const { config, statusCounts } = await readCheckoutTasks(new Core(path));
+		const { config, statusCounts, openTasks } = await readCheckoutTasks(new Core(path));
 		name = project.name ?? config.projectName ?? id;
 
 		return {
 			id,
 			name,
 			path,
+			...metadata,
+			openTasks,
 			taskPrefix: getPrefixForType(EntityType.Task, config),
 			statusCounts,
 		};
 	} catch (error) {
-		return { id, name, path, error: error instanceof Error ? error.message : String(error) };
+		return { id, name, path, ...metadata, error: error instanceof Error ? error.message : String(error) };
 	}
 }
 
-/** A workspace key selects exactly the checkout named in the manifest, never an ancestor or a display name. */
-export async function selectWorkspaceProject(workspaceFile: string, projectId: string): Promise<WorkspaceProject> {
-	return requireWorkspaceProject(await readWorkspaceProjects(workspaceFile), projectId);
+export async function selectWorkspaceProject(rootOrConfigPath: string, selector: string): Promise<WorkspaceProject> {
+	const rootDir = resolveSuperprojectRoot(rootOrConfigPath);
+	return requireWorkspaceProject(await readWorkspaceProjects(rootDir), selector, rootDir);
 }
 
-export function requireWorkspaceProject(projects: readonly WorkspaceProject[], projectId: string): WorkspaceProject {
-	const project = projects.find((entry) => entry.id === projectId);
-	if (!project)
-		throw new Error(`Unknown workspace project "${projectId}". Run backlog workspace list to see the project keys.`);
-	if (project.error) throw new Error(`Workspace project "${projectId}": ${project.error}`);
+export function requireWorkspaceProject(
+	projects: readonly WorkspaceProject[],
+	selector: string,
+	superprojectRoot?: string,
+): WorkspaceProject {
+	const cleaned = normalizeSubprojectSelector(selector);
+	const exact = projects.find(
+		(entry) =>
+			entry.id === cleaned ||
+			entry.treePath === cleaned ||
+			(entry.relativePath && normalizeSubprojectSelector(entry.relativePath) === cleaned),
+	);
+	let project = exact;
+	if (!project && superprojectRoot) {
+		const resolvedCandidate = resolve(superprojectRoot, selector);
+		project = projects.find((entry) => resolve(entry.path) === resolvedCandidate);
+	}
+	if (!project) {
+		const byName = projects.filter(
+			(entry) =>
+				basename(entry.path).toLowerCase() === cleaned.toLowerCase() ||
+				(entry.name && entry.name.trim().toLowerCase() === cleaned.toLowerCase()),
+		);
+		if (byName.length > 1) {
+			throw new Error(
+				`Project "${selector}" is ambiguous (${byName.map((item) => item.id).join(", ")}). Pass an explicit project key to --project.`,
+			);
+		}
+		project = byName[0];
+	}
+	if (!project) {
+		throw new Error(`Unknown project "${selector}". Run backlog workspace list to see available projects.`);
+	}
+	if (project.error) throw new Error(`Project "${project.id}": ${project.error}`);
 	if (!resolveBacklogDirectory(project.path).configPath) {
-		throw new Error(`Workspace project "${projectId}" has no Backlog project configuration at ${project.path}.`);
+		throw new Error(`Project "${project.id}" has no Backlog project configuration at ${project.path}.`);
 	}
 	return project;
 }

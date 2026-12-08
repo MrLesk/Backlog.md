@@ -14,8 +14,10 @@ import { Link } from "react-router-dom";
 import type { SearchResult, SearchResultType } from "../../types";
 import { documentSelector } from "../../utils/document-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { type ProjectAnswer, useProjectSearches } from "../hooks/useProjectSearches";
+import type { TranslationKey } from "../i18n";
 import { APP_PAGES } from "../lib/app-pages";
 import { projectPageBase, projectTasksPage } from "../lib/workspace";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
@@ -48,10 +50,10 @@ const ID_WIDTH_LIMIT = 12;
 const RESULT_KIND_ORDER: SearchResultType[] = ["task", "document", "decision"];
 
 /** The caption of each kind of result: the name of the page that lists that kind. */
-const GROUP_CAPTIONS: Record<SearchResultType, string> = {
-	task: APP_PAGES.tasks.label,
-	document: APP_PAGES.documents.label,
-	decision: APP_PAGES.decisions.label,
+const GROUP_CAPTION_KEYS: Record<SearchResultType, TranslationKey> = {
+	task: APP_PAGES.tasks.labelKey,
+	document: APP_PAGES.documents.labelKey,
+	decision: APP_PAGES.decisions.labelKey,
 };
 
 /**
@@ -150,6 +152,7 @@ interface SearchDialogProps {
  */
 export default function SearchDialog({ query, onQueryChange, statuses, tasksPath, onClose }: SearchDialogProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t } = useI18n();
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
 	const searchProjects = useProjectSearches();
@@ -219,14 +222,17 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	const answer = text && lastSearch && lastSearch.answer !== "failed" ? lastSearch.answer : null;
 	const { groups, notSearched } = answer ? groupsOf(answer, statuses, workspace) : { groups: [], notSearched: [] };
 	// The projects match the text on screen at once, so a project is found without waiting for the search.
-	const list = arrangeList(workspace ? projectsNamed(workspace.projects, text, workspace.selectedId) : [], groups);
+	const list = arrangeList(
+		workspace ? projectsNamed(workspace.projects, text, workspace.selectedId ?? workspace.scopeId) : [],
+		groups,
+	);
 	const failed = !searching && text !== "" && lastSearch !== null && searchFailed(lastSearch.answer);
 	const message = searching
-		? "Searching…"
+		? t("search.searching")
 		: failed
-			? "Search failed"
+			? t("search.failed")
 			: text && list.size === 0
-				? "No matching results"
+				? t("search.noResults")
 				: "";
 	const listed = list.size > 0;
 	const chosenPosition =
@@ -276,15 +282,15 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	};
 
 	return (
-		<Modal isOpen onClose={onClose} title="Search" initialFocusRef={fieldRef} placement="top">
+		<Modal isOpen onClose={onClose} title={t("search.title")} initialFocusRef={fieldRef} placement="top">
 			<label className="flex h-8 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong">
 				<SearchIcon />
 				<input
 					ref={fieldRef}
 					type="search"
 					role="combobox"
-					aria-label="Search"
-					placeholder="Search or jump to"
+					aria-label={t("search.title")}
+					placeholder={t("nav.searchOrJump")}
 					aria-autocomplete="list"
 					aria-expanded={listed}
 					aria-controls={listed ? listboxId : undefined}
@@ -514,18 +520,19 @@ function SearchResultList({
 		className: OPTION_CLASS,
 	});
 	const projectsCaptionId = `${listboxId}-projects`;
+	const { t } = useI18n();
 	return (
-		<div id={listboxId} role="listbox" aria-label="Search results">
+		<div id={listboxId} role="listbox" aria-label={t("search.results")}>
 			{list.projects.length > 0 && (
 				<div role="group" aria-labelledby={projectsCaptionId}>
 					<div role="presentation" id={projectsCaptionId} className="section-caption px-2.5 pt-2 pb-1.5">
-						Projects
+						{t("search.projects")}
 					</div>
 					{list.projects.map(({ project, position }) => (
 						<ProjectOption
 							key={project.id}
 							project={project}
-							href={projectTasksPage(project.id, tasksPath)}
+							href={project.isSuperproject ? projectPageBase(project.id) : projectTasksPage(project.id, tasksPath)}
 							linkProps={linkPropsAt(position)}
 						/>
 					))}
@@ -538,14 +545,15 @@ function SearchResultList({
 						{owner && <GroupHeading owner={owner} />}
 						{kinds.map(({ type, entries }) => {
 							const captionId = `${listboxId}-${type}`;
+							const captionText = t(GROUP_CAPTION_KEYS[type]);
 							const groupName = owner
-								? { "aria-label": `${owner.name} ${GROUP_CAPTIONS[type]}` }
+								? { "aria-label": `${owner.name} ${captionText}` }
 								: { "aria-labelledby": captionId };
 							return (
 								<div key={type} role="group" {...groupName}>
 									{!owner && (
 										<div role="presentation" id={captionId} className="section-caption px-2.5 pt-2 pb-1.5">
-											{GROUP_CAPTIONS[type]}
+											{captionText}
 										</div>
 									)}
 									{entries.map(({ result, position }) => (
@@ -672,10 +680,11 @@ function ResultOption({ result, statuses, otherProjectBase, tasksPath, idWidth, 
  * listed above.
  */
 function NotSearchedList({ entries, captionId }: { entries: NotSearched[]; captionId: string }) {
+	const { t } = useI18n();
 	return (
 		<section aria-labelledby={captionId} className="mt-2 border-t border-line-soft pt-2">
 			<h3 id={captionId} className="section-caption px-2.5 pb-1.5">
-				Not searched
+				{t("search.notSearched")}
 			</h3>
 			<ul>
 				{entries.map((entry) => (

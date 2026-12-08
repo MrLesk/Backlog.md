@@ -28,6 +28,12 @@ export function isAmbiguousIdError(error: unknown): error is AmbiguousIdError {
 	return error instanceof AmbiguousIdError;
 }
 
+/**
+ * Core refused an operation because of the state the record is in: a task, a document, or a
+ * decision. The message is the answer for the caller, so every interface reports it as it is.
+ */
+export class RecordRefusedError extends Error {}
+
 function entityIdBody(prefix: string, value: string): string {
 	const trimmed = value.trim();
 	const match = trimmed.match(new RegExp(`^${prefix}-(.*)$`, "i"));

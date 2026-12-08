@@ -1,5 +1,7 @@
 import { useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
 import type { LaneMode } from "../lib/lanes.ts";
 import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
 import { NewButton } from "./PageHeader";
@@ -29,9 +31,9 @@ interface TaskToolbarProps {
 const QUIET_BUTTON_CLASS =
 	"inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-sm font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent";
 
-const LAYOUT_LINKS: Array<{ layout: TaskLayout; label: string }> = [
-	{ layout: "list", label: "List" },
-	{ layout: "board", label: "Board" },
+const LAYOUT_LINKS: Array<{ layout: TaskLayout; labelKey: TranslationKey }> = [
+	{ layout: "list", labelKey: "tasks.list" },
+	{ layout: "board", labelKey: "tasks.board" },
 ];
 
 const LAYOUT_ICON_PATHS: Record<TaskLayout, string> = {
@@ -79,6 +81,7 @@ export default function TaskToolbar({
 }: TaskToolbarProps) {
 	// The switch keeps the query string, so the filters and the search stay applied in the other layout.
 	const { search: query } = useLocation();
+	const { t } = useI18n();
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 
 	// Lanes that are on can always be turned off, even after the last task with a milestone lost it.
@@ -87,7 +90,7 @@ export default function TaskToolbar({
 	return (
 		<div className="flex flex-wrap items-center gap-2 @container">
 			<div className="flex flex-wrap items-center gap-2">
-				<nav aria-label="Layout" className="inline-flex gap-0.5 rounded-[9px] bg-surface-2 p-0.5">
+				<nav aria-label={t("tasks.layout")} className="inline-flex gap-0.5 rounded-[9px] bg-surface-2 p-0.5">
 					{LAYOUT_LINKS.map((link) => {
 						const isCurrent = link.layout === layout;
 						return (
@@ -100,7 +103,7 @@ export default function TaskToolbar({
 								}`}
 							>
 								<TaskLayoutIcon layout={link.layout} />
-								{link.label}
+								{t(link.labelKey)}
 							</Link>
 						);
 					})}
@@ -108,24 +111,24 @@ export default function TaskToolbar({
 				<button
 					type="button"
 					aria-pressed={ready}
-					title="Show unstarted tasks whose dependencies are complete"
+					title={t("tasks.readyTooltip")}
 					onClick={onToggleReady}
 					className={`${QUIET_BUTTON_CLASS} aria-pressed:bg-surface-2 aria-pressed:text-accent-text aria-pressed:ring-1 aria-pressed:ring-line`}
 				>
 					<ToolbarIcon path="m3.5 8.5 3 3 6-7" />
-					Ready
+					{t("tasks.ready")}
 				</button>
 				{layout === "board" && (
 					<button
 						type="button"
 						aria-pressed={laneMode === "milestone"}
 						disabled={!canToggleLanes}
-						title={canToggleLanes ? undefined : "No tasks have milestones. Assign milestones to tasks first."}
+						title={canToggleLanes ? undefined : t("tasks.milestoneLanesDisabled")}
 						onClick={() => onLaneModeChange(laneMode === "milestone" ? "none" : "milestone")}
 						className={`${QUIET_BUTTON_CLASS} ${laneMode === "milestone" ? "bg-surface-2 text-ink" : ""}`}
 					>
 						<ToolbarIcon path="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-						Milestone lanes
+						{t("tasks.milestoneLanes")}
 					</button>
 				)}
 			</div>
@@ -141,7 +144,7 @@ export default function TaskToolbar({
 						}}
 						className={QUIET_BUTTON_CLASS}
 					>
-						Clear filters
+						{t("tasks.clearFilters")}
 					</button>
 				)}
 				{/* Below md the search takes a row of its own under the buttons. */}
@@ -151,8 +154,8 @@ export default function TaskToolbar({
 						type="search"
 						value={search}
 						onChange={(event) => onSearchChange(event.target.value)}
-						placeholder="Search tasks"
-						aria-label="Search tasks"
+						placeholder={t("tasks.searchTasks")}
+						aria-label={t("tasks.searchTasks")}
 						className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
 					/>
 				</label>
@@ -165,15 +168,15 @@ export default function TaskToolbar({
 					className={`${QUIET_BUTTON_CLASS} ${isFilterPanelOpen ? "bg-surface-2 text-ink" : ""}`}
 				>
 					<ToolbarIcon path="M2.5 3.5h11L9.5 8.4V12l-3 1.5V8.4z" />
-					Filter
+					{t("tasks.filter")}
 					{activeFilterCount > 0 && (
 						<span className="font-mono text-xs text-ink">
 							{activeFilterCount}
-							<span className="sr-only"> active</span>
+							<span className="sr-only">{t("tasks.activeFiltersSr")}</span>
 						</span>
 					)}
 				</button>
-				{onNewTask && <NewButton label="New task" onClick={onNewTask} />}
+				{onNewTask && <NewButton label={t("tasks.newTask")} onClick={onNewTask} />}
 			</div>
 		</div>
 	);

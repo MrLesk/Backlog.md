@@ -1,8 +1,10 @@
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
+import { findBacklogContext } from "../utils/find-backlog-root.ts";
 import { getPriorityValues } from "../utils/priority-config.ts";
-import { getProjectValues } from "../utils/project-config.ts";
+import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 
 type CoreCallback<T> = (core: Core) => Promise<T>;
@@ -81,10 +83,15 @@ export async function getTaskTypes(): Promise<string[]> {
  * Get configured project values.
  */
 export async function getProjects(): Promise<string[]> {
-	return await withCore(async (core) => {
-		const config: BacklogConfig | null = await core.filesystem.loadConfig();
-		return getProjectValues(config);
-	}, []);
+	try {
+		const { cwd } = await resolveRuntimeCwd();
+		const context = await findBacklogContext(cwd);
+		if (context?.kind !== "workspace") return [];
+		const entries = await readWorkspaceProjects(context.root);
+		return entries.filter((entry) => !entry.error).map((entry) => entry.id);
+	} catch {
+		return [];
+	}
 }
 
 /**

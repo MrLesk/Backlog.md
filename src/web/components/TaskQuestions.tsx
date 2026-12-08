@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { Task, TaskQuestion, TaskUpdateInput } from "../../types";
 import { unansweredQuestions } from "../../utils/task-questions.ts";
+import { useI18n } from "../contexts/I18nContext";
 import { QuestionDecision } from "./QuestionDecision";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
@@ -18,6 +19,7 @@ interface Props {
 }
 
 function QuestionForm({ index, onSave }: { index?: number; onSave: Props["onSave"] }) {
+	const { t } = useI18n();
 	const [text, setText] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState("");
@@ -41,12 +43,12 @@ function QuestionForm({ index, onSave }: { index?: number; onSave: Props["onSave
 		<form onSubmit={submit} className="flex flex-col gap-1">
 			<div className="flex flex-wrap items-start gap-2">
 				<textarea rows={1} value={text} onChange={(e) => setText(e.target.value)}
-					disabled={saving} aria-label={asking ? "Question" : `Answer Q${index}`}
-					placeholder={asking ? "Ask a question about this task…" : "Write an answer…"}
+					disabled={saving} aria-label={asking ? t("taskDetails.question") : t("taskDetails.answerQuestion", { index })}
+					placeholder={asking ? t("taskDetails.askPlaceholder") : t("taskDetails.answerPlaceholder")}
 					className="min-h-9 min-w-[8rem] flex-1 resize-y rounded-control border border-line bg-paper px-3 py-1.5 text-sm text-ink placeholder:text-ink-3 focus-ring" />
 				<button type="submit" disabled={!text.trim() || saving}
 					className={`min-h-9 rounded-control border px-3 text-sm font-semibold focus-ring disabled:cursor-not-allowed disabled:opacity-70 ${asking ? "border-line text-accent-text hover:bg-hover" : "border-transparent bg-accent-text text-surface hover:brightness-110"}`}>
-					{asking ? "Ask a question" : "Answer"}
+					{asking ? t("taskDetails.askQuestion") : t("taskDetails.answer")}
 				</button>
 			</div>
 			{error && <p role="alert" className="text-sm text-blocked">{error}</p>}
@@ -55,38 +57,40 @@ function QuestionForm({ index, onSave }: { index?: number; onSave: Props["onSave
 }
 
 function Byline({ label, entry, dateFormat }: { label: string; entry: Pick<TaskQuestion, "author" | "createdDate">; dateFormat?: string }) {
+	const { t } = useI18n();
 	return (
 		<p className="font-mono text-xs text-ink-3">
-			{label}{entry.author && ` by ${entry.author}`} · <StoredDate value={entry.createdDate} dateFormat={dateFormat} compact />
+			{label}{entry.author && t("taskDetails.byAuthor", { author: entry.author })} · <StoredDate value={entry.createdDate} dateFormat={dateFormat} compact />
 		</p>
 	);
 }
 
 export default function TaskQuestions({ task, canWrite, onSave, onPromoted, dateFormat, theme }: Props) {
+	const { t } = useI18n();
 	// Open questions first, in the order unansweredQuestions gives every view; the answered ones after them, newest first.
 	const open = unansweredQuestions(task);
 	const answered = (task.questions ?? []).filter(q => q.answer).sort((a, b) => b.index - a.index);
 	const questions = [...open, ...answered];
 	if (!canWrite && questions.length === 0) return null;
 	return (
-		<TaskSection title="Questions & answers" detail={questions.length > 0 &&
-			<span className="font-mono text-xs text-ink-3">{open.length} open · {answered.length} answered</span>}>
+		<TaskSection title={t("taskDetails.questionsAndAnswers")} detail={questions.length > 0 &&
+			<span className="font-mono text-xs text-ink-3">{t("taskDetails.openAndAnswered", { open: open.length, answered: answered.length })}</span>}>
 			{questions.map(question => (
 				<article key={question.index} id={`q${question.index}`} tabIndex={-1}
 					data-open-question={question.answer ? undefined : ""}
-					aria-label={`Question ${question.index}`}
+					aria-label={t("taskDetails.questionNumber", { index: question.index })}
 					className={`min-w-0 space-y-2 rounded-[8px] border border-line px-4 py-3 focus-ring ${!question.answer ? "border-l-[3px] border-l-you" : ""}`}>
 					<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-						<span className={`font-mono text-xs ${question.answer ? "text-ink-3" : "text-you"}`}>Q{question.index} · {question.answer ? "answered" : "open"}</span>
+						<span className={`font-mono text-xs ${question.answer ? "text-ink-3" : "text-you"}`}>Q{question.index} · {question.answer ? t("taskDetails.statusAnswered") : t("taskDetails.statusOpen")}</span>
 						<span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-sm font-semibold text-ink">{question.body}</span>
 					</div>
-					<Byline label="Asked" entry={question} dateFormat={dateFormat} />
+					<Byline label={t("taskDetails.asked")} entry={question} dateFormat={dateFormat} />
 					{question.answer ? (
 						<div className="space-y-1 border-l-2 border-accent-strong bg-surface-2 px-3 py-2">
 							<div className="task-markdown [&_.wmde-markdown]:bg-transparent!" data-color-mode={theme}>
 								<MermaidMarkdown source={question.answer.body} theme={theme} />
 							</div>
-							<Byline label="Answered" entry={question.answer} dateFormat={dateFormat} />
+							<Byline label={t("taskDetails.answered")} entry={question.answer} dateFormat={dateFormat} />
 						</div>
 					) : canWrite && <QuestionForm index={question.index} onSave={onSave} />}
 					{question.answer && <QuestionDecision taskId={task.id} question={question} canWrite={canWrite} onPromoted={onPromoted} />}

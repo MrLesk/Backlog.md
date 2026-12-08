@@ -1,9 +1,10 @@
 import type { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as markdownText } from "mdast-util-to-string";
 import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from "react";
+import { Link, useHref } from "react-router-dom";
 import MDEditor from "@uiw/react-md-editor";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
-import { useTaskIdIndex } from "../contexts/TaskIdIndexContext";
+import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
@@ -48,12 +49,11 @@ function omitRepeatedHeading(title: string) {
 	};
 }
 
-function liveLinkUrl(url: string, key: string, projectId?: string): string {
-	if (projectId) {
-		const asset = /^(?:\.?\/)?(assets\/.*)$/.exec(url);
-		if (asset) return `${projectPageBase(projectId)}/${asset[1]}`;
-		if (key === "href" && pageLabelOf(url.split(/[?#]/, 1)[0] ?? "")) return projectPageBase(projectId) + url;
-	}
+function liveLinkUrl(url: string, key: string, projectId?: string, workspaceRecords = false): string {
+	const base = projectId ? projectPageBase(projectId) : workspaceRecords ? "/workspace" : "";
+	const asset = /^(?:\.?\/)?(assets\/.*)$/.exec(url);
+	if (asset) return `${base}/${asset[1]}`;
+	if (base && key === "href" && pageLabelOf(url.split(/[?#]/, 1)[0] ?? "")) return base + url;
 	if (key !== "href" || !url.startsWith("#") || typeof window === "undefined") {
 		return url;
 	}
@@ -62,7 +62,8 @@ function liveLinkUrl(url: string, key: string, projectId?: string): string {
 }
 
 function publishedLinkUrl(url: string, key: string): string {
-	if (url.startsWith("/assets/")) return `.${url}`;
+	const asset = /^(?:\.?\/)?(assets\/.*)$/.exec(url);
+	if (asset) return `./${asset[1]}`;
 	if (key === "href" && /^\/(?:tasks|board|documentation|decisions|milestones|statistics)(?:[/?#]|$)/.test(url)) {
 		return `#${url}`;
 	}
@@ -81,13 +82,28 @@ function openPublishedHeading(event: MouseEvent<HTMLDivElement>) {
  * A link in Markdown. A task ID the text names (see createTaskIdLinkPlugin) becomes a TaskLink, so it opens the task
  * like every other task link and closing the task returns here; any other link stays as written.
  */
-function MarkdownLink({ node: _node, ...props }: ComponentProps<"a"> & { node?: unknown; "data-task-id"?: string }) {
+function MarkdownLink({
+	node: _node,
+	"data-task-id": taskId,
+	"data-record-path": recordPath,
+	...props
+}: ComponentProps<"a"> & { node?: unknown; "data-task-id"?: string; "data-record-path"?: string }) {
 	const index = useTaskIdIndex();
-	const taskId = props["data-task-id"];
+	const { projectId, workspaceRecords } = useBrowserAccess();
+	const routerRoot = useHref("/");
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
-	if (!task) return <a {...props} />;
-	const { href: _href, ...linkProps } = props;
-	return <TaskLink {...linkProps} task={task} />;
+	if (task) {
+		const { href: _href, ...linkProps } = props;
+		return <TaskLink {...linkProps} task={task} />;
+	}
+	if (recordPath) {
+		if (routerRoot === "/" && (projectId || workspaceRecords)) {
+			return <a {...props} />;
+		}
+		const { href: _href, ...linkProps } = props;
+		return <Link to={recordPath} {...linkProps} />;
+	}
+	return <a {...props} />;
 }
 
 function MarkdownHeading({ node: _node, "data-record-title": repeatedTitle, ...props }: ComponentProps<"h1"> & {
@@ -102,17 +118,17 @@ const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
 
 export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle, sectionHeadings }: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
-	const { canWrite, projectId } = useBrowserAccess();
-	const taskIdIndex = useTaskIdIndex();
+	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
+	const recordLinkIndices = useRecordLinkIndices();
 	const remarkPlugins = useMemo(() => {
-		const links = createTaskIdLinkPlugin(taskIdIndex);
+		const links = createTaskIdLinkPlugin(recordLinkIndices);
 		return [
 			treatHtmlAsText,
 			...(sectionHeadings ? [markReadingHeadings(sectionHeadings)] : []),
 			...(omitLeadingTitle ? [omitRepeatedHeading(omitLeadingTitle)] : []),
 			links,
 		];
-	}, [omitLeadingTitle, sectionHeadings, taskIdIndex]);
+	}, [omitLeadingTitle, recordLinkIndices, sectionHeadings]);
 
 	useEffect(() => {
 		if (!ref.current) return;
@@ -133,7 +149,7 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 			<MDEditor.Markdown
 				key={source}
 				source={source}
-				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId) : publishedLinkUrl}
+				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId, workspaceRecords) : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
 				components={MARKDOWN_COMPONENTS}
 			/>

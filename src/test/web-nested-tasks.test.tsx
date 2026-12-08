@@ -63,7 +63,6 @@ const pageRoutes = (options: PageOptions) => {
 			milestoneEntities={[]}
 			archivedMilestones={[]}
 			availableTypes={[]}
-			availableProjects={[]}
 			isLoading={false}
 			hideEmptyColumns={false}
 			onOpenTask={options.onOpenTask ?? (() => {})}

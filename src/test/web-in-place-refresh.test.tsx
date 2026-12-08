@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { DuplicateRepairPlan } from "../core/duplicate-task-repair.ts";
 import type { Milestone, SearchResult, Task } from "../types/index.ts";
 import App from "../web/App.tsx";
+import { comboboxValue, findCombobox, readComboboxChoices, selectComboboxOption } from "./react-dom-input.ts";
 
 const makeTask = (id: string, title: string, status: string, overrides: Partial<Task> = {}): Task => ({
 	id,
@@ -387,21 +388,21 @@ describe("in-place data refresh", () => {
 		milestones = [launch];
 		const container = await renderTasksPage(`${path}?milestone=m-1`);
 		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-controls="task-filters"]')!.click());
-		const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Filter by milestone"]')!;
-		expect(picker.selectedOptions[0]?.textContent).toBe("Launch");
+		const picker = findCombobox(container, "Filter by milestone");
+		expect(picker.textContent).toContain("Launch");
 
 		milestones = [];
 		archivedMilestones = [launch];
 		await act(async () => getAppDataWebSocket().deliver("milestones-updated"));
-		await waitFor(() => !picker.querySelector('option[value="m-1"]:not([hidden])'), "archived milestone to leave the picker");
+		await waitFor(
+			() => !readComboboxChoices(picker).some((option) => option.value === "m-1"),
+			"archived milestone to leave the picker",
+		);
 		expect(container.textContent).toContain(assigned.title);
 		expect(container.textContent).not.toContain(unassigned.title);
-		expect(picker.value).toBe("m-1");
+		expect(comboboxValue(picker)).toBe("m-1");
 
-		await act(async () => {
-			picker.value = "__none";
-			picker.dispatchEvent(new Event("change", { bubbles: true }));
-		});
+		await selectComboboxOption(picker, "__none");
 		expect(container.textContent).toContain(unassigned.title);
 		expect(container.textContent).not.toContain(assigned.title);
 	});

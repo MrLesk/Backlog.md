@@ -22,6 +22,7 @@ interface LayoutProps {
 	error?: Error | null;
 	onRefreshData: () => Promise<void>;
 	duplicateRepairPlan?: DuplicateRepairPlan | null;
+	hasArchitecture?: boolean;
 	/** The open task's page, shown over the page beneath it while a task is open. */
 	taskPage?: ReactNode;
 	taskPresentation?: TaskPresentation;
@@ -45,7 +46,7 @@ export function TaskPageLayer({ presentation, children }: { presentation: TaskPr
 		},
 		[returnFocus],
 	);
-	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/25 dark:bg-black/60' : 'bg-surface'}`}>{children}</div>;
+	return <div className={`absolute inset-0 isolate ${presentation === 'panel' ? 'bg-black/[0.04] dark:bg-black/35' : 'bg-surface'}`}>{children}</div>;
 }
 
 export default function Layout({
@@ -60,6 +61,7 @@ export default function Layout({
 	error,
 	onRefreshData,
 	duplicateRepairPlan = null,
+	hasArchitecture = false,
 	taskPage,
 	taskPresentation = 'page',
 }: LayoutProps) {
@@ -75,6 +77,7 @@ export default function Layout({
 			taskCount={tasks.length}
 			feedbackCount={tasks.filter(task => task.source !== "archived" && needsFeedback(task)).length}
 			milestoneCount={milestoneCount}
+			hasArchitecture={hasArchitecture}
 			docs={docs}
 			decisions={decisions}
 			statuses={statuses}

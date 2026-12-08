@@ -12,6 +12,7 @@ import { collectAvailableLabels } from "../utils/label-filter.ts";
 import { hasAnyPrefix } from "../utils/prefix-config.ts";
 import { type TaskWatcherCallbacks, watchTasks } from "../utils/task-watcher.ts";
 import { renderBoardTui } from "./board.ts";
+import type { FilterPopupChoice } from "./components/filter-popup.ts";
 import { createLoadingScreen } from "./loading.ts";
 import { buildTaskViewerMilestoneFilterModel, viewTaskEnhanced } from "./task-viewer-with-search.ts";
 import { keepTuiInputAlive } from "./tui.ts";
@@ -31,7 +32,6 @@ export interface UnifiedViewOptions {
 		status?: string | string[];
 		assignee?: string;
 		type?: string[];
-		project?: string[];
 		priority?: string;
 		labels?: string[];
 		labelMatch?: LabelMatchMode;
@@ -52,6 +52,12 @@ export interface UnifiedViewOptions {
 	};
 	milestoneMode?: boolean;
 	milestoneEntities?: Milestone[];
+	projectBadge?: string;
+	superprojectSwitcher?: {
+		currentId: string;
+		loadChoices: () => Promise<FilterPopupChoice[]>;
+	};
+	exitOnQuit?: boolean;
 }
 
 type LoadingScreen = {
@@ -128,7 +134,6 @@ export interface UnifiedViewFilters {
 	statusFilter: string[];
 	excludeStatus: string[];
 	typeFilter: string[];
-	projectFilter: string[];
 	priorityFilter: string;
 	labelFilter: string[];
 	labelMatch?: LabelMatchMode;
@@ -136,15 +141,14 @@ export interface UnifiedViewFilters {
 	limit?: number;
 }
 
-type UnifiedViewFilterUpdate = Omit<UnifiedViewFilters, "excludeStatus" | "typeFilter" | "projectFilter"> &
-	Partial<Pick<UnifiedViewFilters, "excludeStatus" | "typeFilter" | "projectFilter">>;
+type UnifiedViewFilterUpdate = Omit<UnifiedViewFilters, "excludeStatus" | "typeFilter"> &
+	Partial<Pick<UnifiedViewFilters, "excludeStatus" | "typeFilter">>;
 
 export interface KanbanSharedFilters {
 	needsFeedback?: boolean;
 	searchQuery: string;
 	excludeStatus: string[];
 	typeFilter?: string[];
-	projectFilter?: string[];
 	priorityFilter: string;
 	labelFilter: string[];
 	labelMatch?: LabelMatchMode;
@@ -158,7 +162,6 @@ export function createKanbanSharedFilters(filters: UnifiedViewFilters): KanbanSh
 		needsFeedback: filters.needsFeedback,
 		excludeStatus: [...filters.excludeStatus],
 		typeFilter: [...filters.typeFilter],
-		projectFilter: [...filters.projectFilter],
 		priorityFilter: filters.priorityFilter,
 		labelFilter: [...filters.labelFilter],
 		labelMatch: filters.labelMatch,
@@ -175,7 +178,6 @@ export function createUnifiedViewFilters(filter: UnifiedViewOptions["filter"] | 
 		statusFilter: Array.isArray(status) ? [...status] : status ? [status] : [],
 		excludeStatus: [...(filter?.excludeStatus || [])],
 		typeFilter: [...(filter?.type || [])],
-		projectFilter: [...(filter?.project || [])],
 		priorityFilter: filter?.priority || "",
 		labelFilter: [...(filter?.labels || [])],
 		labelMatch: filter?.labelMatch ?? "any",
@@ -195,7 +197,6 @@ export function mergeUnifiedViewFilters(
 		statusFilter: update.statusFilter,
 		excludeStatus: [...(update.excludeStatus ?? current.excludeStatus)],
 		typeFilter: [...(update.typeFilter ?? current.typeFilter)],
-		projectFilter: [...(update.projectFilter ?? current.projectFilter)],
 		priorityFilter: update.priorityFilter,
 		labelFilter: [...update.labelFilter],
 		labelMatch: update.labelMatch ?? current.labelMatch ?? "any",
@@ -252,7 +253,7 @@ export async function getDuplicateTaskStartupWarning(core: Core): Promise<string
 	return groups.length > 0 ? formatDuplicateTaskIdSummary(groups) : undefined;
 }
 
-type ViewResult = "switch" | "exit";
+type ViewResult = "switch" | "exit" | { switchSubproject: string };
 
 export function getEmptyUnifiedViewMessage(initialView: ViewType, parentTaskId?: string): string | null {
 	if (parentTaskId) return `No child tasks found for parent task ${parentTaskId}.`;
@@ -273,9 +274,28 @@ export async function createTaskFromBoard(
 /**
  * Main unified view controller that handles Tab switching between views
  */
-export async function runUnifiedView(options: UnifiedViewOptions): Promise<void> {
+export async function runUnifiedView(options: UnifiedViewOptions): Promise<string | undefined> {
 	const releaseTuiInput = keepTuiInputAlive();
+	let activeWatcherStop: (() => void) | undefined;
+	let activeConfigStop: (() => void) | undefined;
 	try {
+		const envSuperRoot = process.env.BACKLOG_SUPERPROJECT_ROOT;
+		const envActiveSub = process.env.BACKLOG_ACTIVE_SUBPROJECT;
+		let resolvedBadge = options.projectBadge;
+		let resolvedSwitcher = options.superprojectSwitcher;
+		if (!resolvedSwitcher && envSuperRoot && envActiveSub) {
+			const { buildSubprojectSwitcherChoices } = await import("./superproject-session.ts");
+			const { readWorkspaceProjects } = await import("../file-system/workspace.ts");
+			const entries = await readWorkspaceProjects(envSuperRoot);
+			const match = entries.find((item) => item.id === envActiveSub);
+			if (match) {
+				resolvedBadge ??= `${match.name ?? match.id} (${match.id})`;
+				resolvedSwitcher = {
+					currentId: envActiveSub,
+					loadChoices: () => buildSubprojectSwitcherChoices(envSuperRoot, true),
+				};
+			}
+		}
 		const {
 			tasks: loadedTasks,
 			statuses: loadedStatuses,
@@ -363,7 +383,8 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 			initialState,
 		});
 		const watcher = watchTasks(options.core, taskUpdateCallbacks, baseTasks);
-		process.on("exit", () => watcher.stop());
+		activeWatcherStop = () => watcher.stop();
+		process.on("exit", activeWatcherStop);
 
 		const configWatcher = watchConfig(options.core, {
 			onConfigChanged: (config) => {
@@ -373,8 +394,8 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 				emitTaskListUpdate();
 			},
 		});
-
-		process.on("exit", () => configWatcher.stop());
+		activeConfigStop = () => configWatcher.stop();
+		process.on("exit", activeConfigStop);
 		// Function to show task view
 		const showTaskView = async (): Promise<ViewResult> => {
 			const availableTasks = tasks.filter((t) => t.id && t.id.trim() !== "" && hasAnyPrefix(t.id));
@@ -418,7 +439,6 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 					statusFilter: currentFilters.statusFilter,
 					excludeStatus: currentFilters.excludeStatus,
 					typeFilter: currentFilters.typeFilter,
-					projectFilter: currentFilters.projectFilter,
 					priorityFilter: currentFilters.priorityFilter,
 					labelFilter: currentFilters.labelFilter,
 					labelMatch: currentFilters.labelMatch,
@@ -444,9 +464,15 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 						currentFilters = mergeUnifiedViewFilters(currentFilters, filters);
 					},
 					onTabPress,
+					projectBadge:
+						resolvedSwitcher && resolvedBadge ? `Projects · Kanban · [Tasks] · ${resolvedBadge}` : resolvedBadge,
+					superprojectSwitcher: resolvedSwitcher,
+					onSwitchSubproject: (nextId) => {
+						result = { switchSubproject: nextId };
+					},
+					exitOnQuit: false,
 				}).then(() => {
-					// If user wants to exit, do it immediately
-					if (result === "exit") {
+					if (result === "exit" && options.exitOnQuit !== false) {
 						process.exit(0);
 					}
 					taskListUpdater = null;
@@ -480,6 +506,12 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 						selectedTask = task;
 					},
 					onTabPress,
+					projectBadge:
+						resolvedSwitcher && resolvedBadge ? `Projects · [Kanban] · Tasks · ${resolvedBadge}` : resolvedBadge,
+					superprojectSwitcher: resolvedSwitcher,
+					onSwitchSubproject: (nextId) => {
+						result = { switchSubproject: nextId };
+					},
 					filters: createKanbanSharedFilters(currentFilters),
 					availableLabels: getBoardAvailableLabels(),
 					availableMilestones: getBoardAvailableMilestones(),
@@ -490,7 +522,6 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 							statusFilter: currentFilters.statusFilter,
 							excludeStatus: filters.excludeStatus,
 							typeFilter: [...filters.typeFilter],
-							projectFilter: [...filters.projectFilter],
 							priorityFilter: filters.priorityFilter,
 							labelFilter: [...filters.labelFilter],
 							labelMatch: filters.labelMatch ?? currentFilters.labelMatch ?? "any",
@@ -510,12 +541,10 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 					priorities: config?.priorities,
 					sort: options.filter?.sort,
 					types: config?.types,
-					projects: config?.projects,
 					hideEmptyColumns: config?.hideEmptyColumns ?? false,
 					createTask: async (input) => createTaskFromBoard(options.core, input, taskUpdateCallbacks.onTaskAdded),
 				}).then(() => {
-					// If user wants to exit, do it immediately
-					if (result === "exit") {
+					if (result === "exit" && options.exitOnQuit !== false) {
 						process.exit(0);
 					}
 					boardUpdater = null;
@@ -543,12 +572,49 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 			// After the first view, we're no longer on initial load
 			isInitialLoad = false;
 
+			if (typeof result === "object" && "switchSubproject" in result) {
+				activeWatcherStop?.();
+				activeConfigStop?.();
+				options.core.disposeSearchService();
+				options.core.disposeContentStore();
+				if (options.exitOnQuit === false) {
+					return result.switchSubproject;
+				}
+				if (envSuperRoot) {
+					const { openSubprojectUnifiedSession } = await import("./superproject-session.ts");
+					if (result.switchSubproject === "__projects__" || result.switchSubproject === "__overview__") {
+						await openSubprojectUnifiedSession(envSuperRoot, envActiveSub, "projects");
+					} else {
+						await openSubprojectUnifiedSession(
+							envSuperRoot,
+							result.switchSubproject,
+							currentView === "kanban" ? "kanban" : "task-list",
+						);
+					}
+				}
+				return undefined;
+			}
+
 			// Handle the result
 			if (result === "switch") {
 				// User pressed Tab, switch to the next view
 				switch (currentView) {
 					case "task-list":
 					case "task-detail":
+						if (resolvedSwitcher) {
+							activeWatcherStop?.();
+							activeConfigStop?.();
+							options.core.disposeSearchService();
+							options.core.disposeContentStore();
+							if (options.exitOnQuit === false) {
+								return "__projects__";
+							}
+							if (envSuperRoot) {
+								const { openSubprojectUnifiedSession } = await import("./superproject-session.ts");
+								await openSubprojectUnifiedSession(envSuperRoot, envActiveSub, "projects");
+							}
+							return undefined;
+						}
 						currentView = "kanban";
 						break;
 					case "kanban":
@@ -561,10 +627,15 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<void>
 				isRunning = false;
 			}
 		}
+		return undefined;
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : error);
 		process.exit(1);
 	} finally {
+		activeWatcherStop?.();
+		activeConfigStop?.();
+		options.core.disposeSearchService();
+		options.core.disposeContentStore();
 		releaseTuiInput();
 	}
 }

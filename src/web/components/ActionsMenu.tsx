@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { POPOVER_ITEM, POPOVER_MENU } from "./ui/controls";
 
 export interface MenuAction {
 	label: string;
@@ -66,7 +67,7 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 				</svg>
 			</button>
 			{isOpen && (
-				<div id={menuId} role="menu" className={`z-50 rounded-control border border-line bg-surface py-1 shadow-lg ${menuClassName}`}>
+				<div id={menuId} role="menu" className={`${POPOVER_MENU} ${menuClassName}`}>
 					{actions.map((action) => (
 						<button
 							key={action.label}
@@ -77,7 +78,7 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 								buttonRef.current?.focus();
 								action.onSelect();
 							}}
-							className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-ink transition-colors duration-150 hover:bg-hover focus-ring"
+							className={`${POPOVER_ITEM} focus-ring`}
 						>
 							{action.icon}
 							{action.label}

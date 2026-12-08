@@ -62,10 +62,6 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.type = args.type;
 	}
 
-	if (typeof args.project === "string") {
-		updateInput.project = args.project;
-	}
-
 	if (args.milestone === null) {
 		updateInput.milestone = null;
 	} else if (typeof args.milestone === "string") {
@@ -134,6 +130,21 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 	const removeDocumentation = sanitizeStringArray(args.removeDocumentation);
 	if (removeDocumentation) {
 		updateInput.removeDocumentation = removeDocumentation;
+	}
+
+	const decisions = sanitizeClearableStringArray(args.decisions);
+	if (decisions) {
+		updateInput.decisions = decisions;
+	}
+
+	const addDecisions = sanitizeStringArray(args.addDecisions);
+	if (addDecisions) {
+		updateInput.addDecisions = addDecisions;
+	}
+
+	const removeDecisions = sanitizeStringArray(args.removeDecisions);
+	if (removeDecisions) {
+		updateInput.removeDecisions = removeDecisions;
 	}
 
 	const modifiedFiles = sanitizeStringArray(args.modifiedFiles);

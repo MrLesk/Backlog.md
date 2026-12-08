@@ -352,12 +352,8 @@ describe("CLI draft edit", () => {
 describe("atomic draft editing", () => {
 	let TEST_DIR: string;
 	let setup: Core;
-	let originalGlobalLockEnv: string | undefined;
 
 	beforeEach(async () => {
-		originalGlobalLockEnv = process.env.USE_GLOBAL_TASK_ID_LOCK;
-		delete process.env.USE_GLOBAL_TASK_ID_LOCK;
-
 		TEST_DIR = createUniqueTestDir("test-atomic-draft-edit");
 		await mkdir(TEST_DIR, { recursive: true });
 		setup = new Core(TEST_DIR);
@@ -366,11 +362,6 @@ describe("atomic draft editing", () => {
 
 	afterEach(async () => {
 		setup.disposeContentStore();
-		if (originalGlobalLockEnv === undefined) {
-			delete process.env.USE_GLOBAL_TASK_ID_LOCK;
-		} else {
-			process.env.USE_GLOBAL_TASK_ID_LOCK = originalGlobalLockEnv;
-		}
 		await safeCleanup(TEST_DIR);
 	});
 

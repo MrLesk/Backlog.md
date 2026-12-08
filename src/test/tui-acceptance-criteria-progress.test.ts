@@ -41,12 +41,12 @@ const idColumn = (row: string) => unicode.strWidth(rendered(row).split("BACK-")[
 
 function renderList(tasks: Task[]): string[] {
 	const formatPrefix = createTaskRowPrefix(tasks, { showStatus: true });
-	return tasks.map((task) => formatTaskViewerListItem(task, undefined, undefined, undefined, formatPrefix));
+	return tasks.map((task) => formatTaskViewerListItem(task, undefined, undefined, formatPrefix));
 }
 
 function renderBoardColumn(tasks: Task[]): string[] {
 	const formatPrefix = createTaskRowPrefix(tasks, { showStatus: false });
-	return tasks.map((task) => formatTaskListItem(task, false, undefined, undefined, formatPrefix));
+	return tasks.map((task) => formatTaskListItem(task, false, undefined, formatPrefix));
 }
 
 describe("TUI acceptance-criteria progress", () => {
@@ -108,7 +108,7 @@ describe("TUI acceptance-criteria progress", () => {
 
 	it("keeps the move marker and cross-branch dim outside the prefix", () => {
 		const formatPrefix = createTaskRowPrefix([makeTask()], { showStatus: false });
-		const moving = formatTaskListItem(makeTask(), true, undefined, undefined, formatPrefix);
+		const moving = formatTaskListItem(makeTask(), true, undefined, formatPrefix);
 		const crossBranch = formatTaskViewerListItem(makeTask({ branch: "feature/x" } as Partial<Task>));
 
 		// blessed reads a bare {/} as a full reset, so a prefix inside these tags would cancel

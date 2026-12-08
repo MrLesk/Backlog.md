@@ -1,3 +1,5 @@
+import { dirname, resolve } from "node:path";
+import { ASSET_MIME_TYPES } from "../core/assets.ts";
 import {
 	CONTENT_RECORD_WORDS,
 	type Core,
@@ -7,105 +9,129 @@ import {
 } from "../core/backlog.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import { AmbiguousDecisionSectionError } from "../markdown/structured-sections.ts";
-import {
-	type ContentRecordKind,
-	DOCUMENT_TYPE_VALUES,
-	type Document,
-	type DocumentSelectorKind,
+import type {
+	ContentRecordKind,
+	DecisionCreateInput,
+	DecisionSupersedeTarget,
+	DocumentAdoptInput,
+	DocumentSelectorKind,
 } from "../types/index.ts";
 import { isDocumentFileSelector } from "../utils/document-id.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
+import { isWithin } from "../utils/path-within.ts";
 import { openInEditor, readMovedState } from "./record-responses.ts";
 
-const DOCUMENT_TYPES = new Set<Document["type"]>(DOCUMENT_TYPE_VALUES);
+const SERVED_ASSET_MIMES: Record<string, string> = {
+	...ASSET_MIME_TYPES,
+	txt: "text/plain",
+	css: "text/css",
+	js: "application/javascript",
+};
 
-class DocumentPayloadValidationError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "DocumentPayloadValidationError";
+export async function serveBacklogAsset(core: Core, basePath: string, req: Request): Promise<Response> {
+	try {
+		const url = new URL(req.url);
+		const pathname = decodeURIComponent(url.pathname || "");
+		const prefix = `${basePath}/assets/`;
+		if (!pathname.startsWith(prefix)) return new Response("Not Found", { status: 404 });
+
+		const relPath = pathname.slice(prefix.length);
+		if (!relPath || relPath.includes("..")) return new Response("Not Found", { status: 404 });
+
+		const backlogRoot = dirname(core.filesystem.docsDir);
+		const assetsRoot = resolve(backlogRoot, "assets");
+		const filePath = resolve(assetsRoot, ...relPath.split("/"));
+		if (!isWithin(assetsRoot, filePath)) return new Response("Not Found", { status: 404 });
+
+		const file = Bun.file(filePath);
+		if (!(await file.exists())) return new Response("Not Found", { status: 404 });
+
+		const ext = (filePath.match(/\.([^./\\]+)$/) || [])[1]?.toLowerCase() || "";
+		const mime = SERVED_ASSET_MIMES[ext] ?? "application/octet-stream";
+		const headers = new Headers({ "Content-Type": mime });
+		if (ext === "svg") {
+			headers.set("Content-Security-Policy", "sandbox");
+			headers.set("X-Content-Type-Options", "nosniff");
+		}
+		return new Response(file, { headers });
+	} catch (error) {
+		console.error("Error serving asset:", error);
+		return new Response("Internal Server Error", { status: 500 });
 	}
 }
 
-function parseDocumentType(value: unknown): Document["type"] | undefined {
-	if (value === undefined) {
-		return undefined;
+async function readAssetPayload(req: Request): Promise<{ filename: string; bytes: Uint8Array; mimeType?: string }> {
+	const contentType = req.headers.get("content-type") ?? "";
+	if (contentType.toLowerCase().includes("multipart/form-data")) {
+		const form = await req.formData();
+		const entry = form.get("file");
+		if (!(entry instanceof Blob)) {
+			throw new RecordRefusedError('Multipart asset upload requires a "file" field.');
+		}
+		const rawName =
+			(typeof form.get("filename") === "string" && String(form.get("filename")).trim()) ||
+			("name" in entry && typeof entry.name === "string" ? entry.name : "");
+		return {
+			filename: rawName,
+			bytes: new Uint8Array(await entry.arrayBuffer()),
+			mimeType: entry.type || undefined,
+		};
 	}
-	if (typeof value !== "string") {
-		throw new DocumentPayloadValidationError("Document type must be a string.");
+
+	const headerFilename = req.headers.get("x-asset-filename") ?? new URL(req.url).searchParams.get("filename") ?? "";
+	let decodedFilename = headerFilename;
+	try {
+		decodedFilename = decodeURIComponent(headerFilename);
+	} catch {
+		// Keep raw filename when header is not percent-encoded.
 	}
-	if (!DOCUMENT_TYPES.has(value as Document["type"])) {
-		throw new DocumentPayloadValidationError(`Document type must be one of: ${DOCUMENT_TYPE_VALUES.join(", ")}.`);
-	}
-	return value as Document["type"];
+	return {
+		filename: decodedFilename,
+		bytes: new Uint8Array(await req.arrayBuffer()),
+		mimeType: contentType || undefined,
+	};
 }
 
-function parseDocumentTags(value: unknown): string[] | undefined {
-	if (value === undefined) {
-		return undefined;
-	}
-	if (!Array.isArray(value)) {
-		throw new DocumentPayloadValidationError("Document tags must be an array of strings.");
-	}
-	if (value.some((tag) => typeof tag !== "string")) {
-		throw new DocumentPayloadValidationError("Document tags must be an array of strings.");
-	}
-	return Array.from(new Set(value.map((tag) => tag.trim()).filter((tag) => tag.length > 0)));
+function runContentRecordLifecycle(
+	core: Core,
+	kind: ContentRecordKind,
+	operation: "archive" | "restore" | "delete",
+	id: string,
+) {
+	if (operation === "archive") return core.archiveContentRecord(kind, id);
+	if (operation === "restore") return core.restoreContentRecord(kind, id);
+	return core.deleteContentRecord(kind, id);
 }
 
-function parseCreateDocumentPath(value: unknown): string | undefined {
-	if (value === undefined) {
-		return undefined;
-	}
-	if (typeof value !== "string") {
-		throw new DocumentPayloadValidationError("Document path must be a string.");
-	}
-	return value;
-}
-
-function parseUpdateDocumentPath(value: unknown): string | null | undefined {
-	if (value === undefined) {
-		return undefined;
-	}
-	if (value === null || typeof value === "string") {
-		return value;
-	}
-	throw new DocumentPayloadValidationError("Document path must be a string or null.");
-}
-
-function isDocumentValidationError(error: Error): boolean {
-	return (
-		error instanceof DocumentPayloadValidationError ||
-		error.message.startsWith("Document type ") ||
-		error.message.startsWith("Document path ") ||
-		error.message === "Title is required to create a document." ||
-		error.message === "Document title cannot be empty."
-	);
-}
-
-/** Bind only document and decision operations to the scope that owns the requested URL. */
+/** Bind document, decision, and asset operations to the scope that owns the requested URL. */
 export class BrowserRecords {
 	constructor(
 		private readonly getCore: () => Core | Promise<Core>,
-		private readonly onArchive?: () => void,
+		private readonly onMutate?: () => void,
+		private readonly basePath = "",
 	) {}
 
 	private async handleOpenInEditor(target: EditorFile) {
 		return openInEditor(await this.getCore(), target);
 	}
-	/**
-	 * POST /api/docs/<id>/archive and POST /api/decisions/<id>/archive: the archive the CLI runs, for
-	 * the Archive button of the document and decision pages. Core decides everything; this maps its
-	 * answer to HTTP the way the task archive route does: 404 when no record claims the ID, 409 for an
-	 * ambiguous ID, 400 with core's message for a refusal, and 500 with `archiveState` when the record
-	 * moved and only the commit failed, so the page treats it as archived.
-	 */
-	private async handleArchiveContentRecord(kind: ContentRecordKind, id: string): Promise<Response> {
+
+	private async handleContentRecordLifecycle(
+		kind: ContentRecordKind,
+		operation: "archive" | "restore" | "delete",
+		id: string,
+	): Promise<Response> {
+		const stateKeys = {
+			archive: "archiveState",
+			restore: "restoreState",
+			delete: "deleteState",
+		} as const;
 		try {
 			const core = await this.getCore();
-			if (!(await core.archiveContentRecord(kind, id))) {
+			const result = await runContentRecordLifecycle(core, kind, operation, id);
+			if (!result) {
 				return Response.json({ error: CONTENT_RECORD_WORDS[kind].notFound(id) }, { status: 404 });
 			}
-			this.onArchive?.();
+			this.onMutate?.();
 			return Response.json({ success: true });
 		} catch (error) {
 			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
@@ -114,18 +140,22 @@ export class BrowserRecords {
 			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
 			}
-			const archiveState = readMovedState(error, "archiveState");
-			if (archiveState) {
-				this.onArchive?.();
-				console.error(`Error archiving ${kind} after it moved:`, error);
-				return Response.json({ error: (error as Error).message, archiveState }, { status: 500 });
+			const stateKey = stateKeys[operation];
+			const movedState = readMovedState(error, stateKey);
+			if (movedState) {
+				this.onMutate?.();
+				console.error(`Error running ${operation} on ${kind} after it moved:`, error);
+				return Response.json({ error: (error as Error).message, [stateKey]: movedState }, { status: 500 });
 			}
 			throw error;
 		}
 	}
 
 	// Documentation handlers
-	private async handleDocumentFile(req: Request, action: "read" | "update" | "open-in-editor"): Promise<Response> {
+	private async handleDocumentFile(
+		req: Request,
+		action: "read" | "update" | "open-in-editor" | "adopt",
+	): Promise<Response> {
 		const path = new URL(req.url).searchParams.get("path") ?? "";
 		if (!isDocumentFileSelector(path)) {
 			return Response.json({ error: "Provide an exact Markdown path relative to the Docs folder." }, { status: 400 });
@@ -137,15 +167,47 @@ export class BrowserRecords {
 				return this.handleUpdateDoc(req, path, "file");
 			case "open-in-editor":
 				return this.handleOpenInEditor({ kind: "document", id: path, selectorKind: "file" });
+			case "adopt":
+				return this.handleAdoptDocumentFile(req, path);
 		}
 	}
 
-	private async handleListDocs(): Promise<Response> {
+	private async handleAdoptDocumentFile(req: Request, path: string): Promise<Response> {
 		try {
 			const core = await this.getCore();
-			const docs = await core.listDocuments();
+			const rawText = await req.text();
+			const body = (rawText.trim() ? JSON.parse(rawText) : {}) as DocumentAdoptInput;
+			const document = await core.adoptDocument(path, body);
+			this.onMutate?.();
+			return Response.json({ success: true, ...document });
+		} catch (error) {
+			if (error instanceof SyntaxError) {
+				return Response.json({ error: "Invalid request payload" }, { status: 400 });
+			}
+			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
+				return Response.json({ error: error.message }, { status: 409 });
+			}
+			if (error instanceof RecordRefusedError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			if (error instanceof DocumentNotFoundError) {
+				return Response.json({ error: error.message }, { status: 404 });
+			}
+			console.error("Error adopting document file:", error);
+			return Response.json({ error: "Failed to adopt document" }, { status: 500 });
+		}
+	}
+
+	private async handleListDocs(req: Request): Promise<Response> {
+		try {
+			const core = await this.getCore();
+			const archived = new URL(req.url).searchParams.get("archived") === "true";
+			const docs = archived ? await core.listArchivedDocuments() : await core.listDocuments();
 			const docFiles = docs.map((doc) => ({
 				...(doc.kind === "file" && { kind: doc.kind }),
+				...(doc.archived && { archived: true }),
+				...(doc.kind !== "file" && doc.sourceProject && { sourceProject: doc.sourceProject }),
+				...(doc.kind !== "file" && doc.sourceDocumentId && { sourceDocumentId: doc.sourceDocumentId }),
 				name: doc.path?.split(/[\\/]+/).pop() ?? `${doc.title}.md`,
 				id: doc.id,
 				title: doc.title,
@@ -166,11 +228,15 @@ export class BrowserRecords {
 	private async handleGetDoc(docId: string, selectorKind: DocumentSelectorKind = "managed"): Promise<Response> {
 		try {
 			const core = await this.getCore();
-			const doc = await core.getDocument(docId, selectorKind);
-			if (!doc) {
+			const detail = await core.getDocumentDetail(docId, selectorKind);
+			if (!detail) {
 				return Response.json({ error: "Document not found" }, { status: 404 });
 			}
-			return Response.json(doc);
+			return Response.json({
+				...detail.document,
+				capabilities: detail.capabilities,
+				referencedBy: detail.referencedBy,
+			});
 		} catch (error) {
 			if (isAmbiguousIdError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -186,26 +252,20 @@ export class BrowserRecords {
 			const body = await req.json();
 			const filename = typeof body?.filename === "string" ? body.filename : undefined;
 			const title = typeof body?.title === "string" ? body.title : filename?.replace(/\.md$/i, "");
-			if (!title || title.trim().length === 0) {
-				return Response.json({ error: "Document title is required" }, { status: 400 });
-			}
-			const type = parseDocumentType(body?.type);
-			const path = parseCreateDocumentPath(body?.path);
-			const tags = parseDocumentTags(body?.tags);
-
 			const document = await core.createDocumentFromInput({
-				title,
-				content: typeof body?.content === "string" ? body.content : "",
-				type,
-				path,
-				tags,
+				title: title ?? "",
+				content: body?.content === undefined ? "" : body.content,
+				type: body?.type,
+				path: body?.path,
+				tags: body?.tags,
 			});
+			this.onMutate?.();
 			return Response.json({ success: true, ...document }, { status: 201 });
 		} catch (error) {
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
-			if (error instanceof Error && isDocumentValidationError(error)) {
+			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
 			}
 			console.error("Error creating document:", error);
@@ -221,25 +281,23 @@ export class BrowserRecords {
 		try {
 			const core = await this.getCore();
 			const body = await req.json();
-			const content: unknown = body?.content;
-			if (content !== undefined && typeof content !== "string") {
-				return Response.json({ error: "Document content must be a string." }, { status: 400 });
+			if (!body || typeof body !== "object" || Array.isArray(body)) {
+				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
-			const title = typeof body?.title === "string" ? body.title.trim() : undefined;
-			if (title === "") {
-				return Response.json({ error: "Document title cannot be empty" }, { status: 400 });
-			}
-			const changes = {
-				content,
-				title,
-				path: parseUpdateDocumentPath(body?.path),
-				type: parseDocumentType(body?.type),
-				tags: parseDocumentTags(body?.tags),
-			};
-			if (Object.values(changes).every((value) => value === undefined)) {
+			const hasChanges = ["content", "title", "path", "type", "tags"].some((key) => body[key] !== undefined);
+			if (!hasChanges) {
 				return Response.json({ error: "Provide at least one document field to update." }, { status: 400 });
 			}
-			const document = await core.updateDocumentFromInput({ id: docId, selectorKind, ...changes });
+			const document = await core.updateDocumentFromInput({
+				id: docId,
+				selectorKind,
+				content: body.content,
+				title: body.title,
+				path: body.path,
+				type: body.type,
+				tags: body.tags,
+			});
+			this.onMutate?.();
 			return Response.json({ success: true, ...document });
 		} catch (error) {
 			if (error instanceof SyntaxError) {
@@ -248,15 +306,11 @@ export class BrowserRecords {
 			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
 			}
-			// Core refused the save, for example because the document is archived. Its message is the answer.
 			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
 			}
 			if (error instanceof DocumentNotFoundError) {
 				return Response.json({ error: error.message }, { status: 404 });
-			}
-			if (error instanceof Error && isDocumentValidationError(error)) {
-				return Response.json({ error: error.message }, { status: 400 });
 			}
 			console.error("Error updating document:", error);
 			return Response.json({ error: "Failed to update document" }, { status: 500 });
@@ -264,11 +318,16 @@ export class BrowserRecords {
 	}
 
 	// Decision handlers
-	private async handleListDecisions(): Promise<Response> {
+	private async handleListDecisions(req: Request): Promise<Response> {
 		try {
 			const core = await this.getCore();
-			const decisions = await core.listDecisions();
+			const archived = new URL(req.url).searchParams.get("archived") === "true";
+			const decisions = archived ? await core.listArchivedDecisions() : await core.listDecisions();
 			const decisionFiles = decisions.map((decision) => ({
+				...(decision.archived && { archived: true }),
+				...(decision.sourceProject && { sourceProject: decision.sourceProject }),
+				...(decision.sourceDecisionId && { sourceDecisionId: decision.sourceDecisionId }),
+				...(decision.sourceQuestion && { sourceQuestion: decision.sourceQuestion }),
 				id: decision.id,
 				title: decision.title,
 				status: decision.status,
@@ -290,16 +349,16 @@ export class BrowserRecords {
 	private async handleGetDecision(decisionId: string): Promise<Response> {
 		try {
 			const core = await this.getCore();
-			// Resolve from disk through core, not the content store: the store keys decisions by raw ID
-			// and would silently drop one of two files that share an ID before the ambiguity check
-			// could run. Core searches the decisions folder and the archive together.
-			const decision = await core.getDecisionForView(decisionId);
-
-			if (!decision) {
+			const detail = await core.getDecisionDetail(decisionId);
+			if (!detail) {
 				return Response.json({ error: "Decision not found" }, { status: 404 });
 			}
-
-			return Response.json(decision);
+			return Response.json({
+				...detail.decision,
+				capabilities: detail.capabilities,
+				lineage: detail.lineage,
+				referencedBy: detail.referencedBy,
+			});
 		} catch (error) {
 			if (isAmbiguousIdError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -313,10 +372,12 @@ export class BrowserRecords {
 		try {
 			const core = await this.getCore();
 			const decision = await core.createDecisionFromInput(await req.json());
+			this.onMutate?.();
 			return Response.json(decision, { status: 201 });
 		} catch (error) {
-			if (error instanceof SyntaxError)
+			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid JSON decision create" }, { status: 400 });
+			}
 			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			console.error("Error creating decision:", error);
 			return Response.json({ error: "Failed to create decision" }, { status: 500 });
@@ -328,27 +389,86 @@ export class BrowserRecords {
 			const core = await this.getCore();
 			const input = await req.json();
 			await core.updateDecisionFromInput(decisionId, input);
+			this.onMutate?.();
 			return Response.json({ success: true });
 		} catch (error) {
-			if (error instanceof SyntaxError)
-				return Response.json({ error: "Invalid JSON decision update" }, { status: 400 });
-			if (isAmbiguousIdError(error) || isTaskLockError(error) || error instanceof AmbiguousDecisionSectionError) {
-				return Response.json({ error: error.message }, { status: 409 });
+			return this.decisionMutationError(error, "Failed to update decision");
+		}
+	}
+
+	private async handleTransitionDecision(decisionId: string, action: "accept" | "reject"): Promise<Response> {
+		try {
+			const core = await this.getCore();
+			const decision =
+				action === "accept" ? await core.acceptDecision(decisionId) : await core.rejectDecision(decisionId);
+			this.onMutate?.();
+			return Response.json(decision);
+		} catch (error) {
+			return this.decisionMutationError(error, `Failed to ${action} decision`);
+		}
+	}
+
+	private async handleSupersedeDecision(req: Request, decisionId: string): Promise<Response> {
+		try {
+			const core = await this.getCore();
+			const body = await req.json();
+			if (!body || typeof body !== "object" || Array.isArray(body)) {
+				return Response.json({ error: "Invalid supersede payload" }, { status: 400 });
 			}
-			// Core refused the save, for example because the decision is archived. Its message is the answer.
+			const target: DecisionSupersedeTarget =
+				typeof body.existingId === "string" ? { existingId: body.existingId } : (body as DecisionCreateInput);
+			const result = await core.supersedeDecision(decisionId, target);
+			this.onMutate?.();
+			return Response.json(result);
+		} catch (error) {
+			return this.decisionMutationError(error, "Failed to supersede decision");
+		}
+	}
+
+	private decisionMutationError(error: unknown, fallbackMessage: string): Response {
+		if (error instanceof SyntaxError) {
+			return Response.json({ error: "Invalid JSON decision update" }, { status: 400 });
+		}
+		if (isAmbiguousIdError(error) || isTaskLockError(error) || error instanceof AmbiguousDecisionSectionError) {
+			return Response.json({ error: error.message }, { status: 409 });
+		}
+		if (error instanceof RecordRefusedError) {
+			const notFound = error.message.includes("not found");
+			const status = notFound ? 404 : 400;
+			const message = notFound ? "Decision not found" : error.message;
+			return Response.json({ error: message }, { status });
+		}
+		if (error instanceof Error && error.message.includes("not found")) {
+			return Response.json({ error: "Decision not found" }, { status: 404 });
+		}
+		console.error(`${fallbackMessage}:`, error);
+		return Response.json({ error: fallbackMessage }, { status: 500 });
+	}
+
+	private async handleUploadAsset(req: Request): Promise<Response> {
+		try {
+			const core = await this.getCore();
+			const payload = await readAssetPayload(req);
+			const saved = await core.saveAsset(payload);
+			this.onMutate?.();
+			return Response.json(saved, { status: 201 });
+		} catch (error) {
 			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
 			}
-			if (error instanceof Error && error.message.includes("not found")) {
-				return Response.json({ error: "Decision not found" }, { status: 404 });
-			}
-			console.error("Error updating decision:", error);
-			return Response.json({ error: "Failed to update decision" }, { status: 500 });
+			console.error("Error saving asset:", error);
+			return Response.json({ error: "Failed to save asset" }, { status: 500 });
 		}
 	}
 
 	routes() {
 		return {
+			"/api/assets": {
+				POST: async (req: Request) => await this.handleUploadAsset(req),
+			},
+			"/assets/*": {
+				GET: async (req: Request) => serveBacklogAsset(await this.getCore(), this.basePath, req),
+			},
 			"/api/decision-statuses": {
 				GET: async () => {
 					const core = await this.getCore();
@@ -356,7 +476,7 @@ export class BrowserRecords {
 				},
 			},
 			"/api/docs": {
-				GET: async () => await this.handleListDocs(),
+				GET: async (req: Request) => await this.handleListDocs(req),
 				POST: async (req: Request) => await this.handleCreateDoc(req),
 			},
 			"/api/doc/:id": {
@@ -366,23 +486,36 @@ export class BrowserRecords {
 				GET: (req: Request) => this.handleDocumentFile(req, "read"),
 				PUT: (req: Request) => this.handleDocumentFile(req, "update"),
 			},
+			"/api/document-files/adopt": {
+				POST: (req: Request) => this.handleDocumentFile(req, "adopt"),
+			},
 			"/api/document-files/open-in-editor": {
 				POST: (req: Request) => this.handleDocumentFile(req, "open-in-editor"),
 			},
 			"/api/docs/:id": {
 				GET: async (req: Request & { params: { id: string } }) => await this.handleGetDoc(req.params.id),
 				PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateDoc(req, req.params.id),
+				DELETE: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("document", "delete", req.params.id),
 			},
 			"/api/docs/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) =>
-					await this.handleArchiveContentRecord("document", req.params.id),
+					await this.handleContentRecordLifecycle("document", "archive", req.params.id),
+			},
+			"/api/docs/:id/restore": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("document", "restore", req.params.id),
+			},
+			"/api/docs/:id/delete": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("document", "delete", req.params.id),
 			},
 			"/api/docs/:id/open-in-editor": {
 				POST: async (req: Request & { params: { id: string } }) =>
 					await this.handleOpenInEditor({ kind: "document", id: req.params.id, selectorKind: "managed" }),
 			},
 			"/api/decisions": {
-				GET: async () => await this.handleListDecisions(),
+				GET: async (req: Request) => await this.handleListDecisions(req),
 				POST: async (req: Request) => await this.handleCreateDecision(req),
 			},
 			"/api/decision/:id": {
@@ -391,10 +524,32 @@ export class BrowserRecords {
 			"/api/decisions/:id": {
 				GET: async (req: Request & { params: { id: string } }) => await this.handleGetDecision(req.params.id),
 				PUT: async (req: Request & { params: { id: string } }) => await this.handleUpdateDecision(req, req.params.id),
+				DELETE: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("decision", "delete", req.params.id),
+			},
+			"/api/decisions/:id/accept": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleTransitionDecision(req.params.id, "accept"),
+			},
+			"/api/decisions/:id/reject": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleTransitionDecision(req.params.id, "reject"),
+			},
+			"/api/decisions/:id/supersede": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleSupersedeDecision(req, req.params.id),
 			},
 			"/api/decisions/:id/archive": {
 				POST: async (req: Request & { params: { id: string } }) =>
-					await this.handleArchiveContentRecord("decision", req.params.id),
+					await this.handleContentRecordLifecycle("decision", "archive", req.params.id),
+			},
+			"/api/decisions/:id/restore": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("decision", "restore", req.params.id),
+			},
+			"/api/decisions/:id/delete": {
+				POST: async (req: Request & { params: { id: string } }) =>
+					await this.handleContentRecordLifecycle("decision", "delete", req.params.id),
 			},
 			"/api/decisions/:id/open-in-editor": {
 				POST: async (req: Request & { params: { id: string } }) =>

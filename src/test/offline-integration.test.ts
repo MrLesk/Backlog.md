@@ -32,7 +32,6 @@ describe("Offline Integration Tests", () => {
 			projectName: "Offline Test Project",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: ["bug", "feature"],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		};
@@ -59,8 +58,6 @@ remote_operations: false
 	});
 
 	it("should work in offline mode without remote", async () => {
-		// Ensure config migration works with remoteOperations
-		await core.ensureConfigMigrated();
 		const config = await core.filesystem.loadConfig();
 		expect(config?.remoteOperations).toBe(false);
 
@@ -172,27 +169,20 @@ remote_operations: false
 		expect(verifyConfig?.remoteOperations).toBe(false);
 	});
 
-	it("should migrate existing configs to include remoteOperations", async () => {
-		// Create a config without remoteOperations field
+	it("does not rewrite config on disk when remote_operations is omitted", async () => {
 		const backlogDir = join(tempDir, "backlog");
-		await writeFile(
-			join(backlogDir, "config.yml"),
-			`project_name: "Legacy Project"
+		const raw = `project_name: "Legacy Project"
 statuses: ["To Do", "Done"]
 labels: []
-milestones: []
 date_format: YYYY-MM-DD
-backlog_directory: "backlog"
-`,
-		);
+`;
+		await writeFile(join(backlogDir, "config.yml"), raw);
 
-		// Create new Core instance to trigger migration
 		const legacyCore = new Core(tempDir);
-		await legacyCore.ensureConfigMigrated();
-
-		// Verify that remoteOperations was added with default value
-		const migratedConfig = await legacyCore.filesystem.loadConfig();
-		expect(migratedConfig?.remoteOperations).toBe(true); // Default should be true
-		expect(migratedConfig?.projectName).toBe("Legacy Project");
+		const loadedConfig = await legacyCore.filesystem.loadConfig();
+		expect(loadedConfig?.remoteOperations).toBeUndefined();
+		expect(loadedConfig?.remoteOperations !== false).toBe(true);
+		expect(loadedConfig?.projectName).toBe("Legacy Project");
+		expect(await Bun.file(join(backlogDir, "config.yml")).text()).toBe(raw);
 	});
 });

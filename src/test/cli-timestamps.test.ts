@@ -33,7 +33,7 @@ describe("stored UTC timestamps", () => {
 
 	beforeEach(async () => {
 		testDir = await createTestDirOutsideRepository("cli-timestamps");
-		await cli("init", "UTC timestamps", "--defaults", "--no-git", "--integration-mode", "none");
+		await cli("init", "UTC timestamps", "--defaults", "--no-git");
 		core = new Core(testDir);
 	});
 
@@ -113,7 +113,7 @@ describe("stored UTC timestamps", () => {
 			.replace(/created_date:.*\n/, "created_date: 2026-10-18T02:00:13.987+02:00\n")
 			.replace(/\n---\n/, `\n${opaque}---\n`);
 		await Bun.write(path, original);
-		await cli("doc", "update", "doc-1", "--content", "Updated guide");
+		await cli("doc", "edit", "doc-1", "--content", "Updated guide");
 		const updatedRaw = await Bun.file(path).text();
 		expect(updatedRaw).toContain(opaque);
 		expect(parseFrontmatter(updatedRaw).data.custom_timestamp).toBeInstanceOf(Date);

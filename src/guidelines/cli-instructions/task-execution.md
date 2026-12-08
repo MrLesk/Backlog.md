@@ -85,19 +85,19 @@ Use CLI commands for Backlog changes:
 - List with task filters: `backlog task list --status "<active status>" --assignee @your-name --labels backend --search "auth" --limit 20 --plain`
 - Update: `backlog task edit {{TASK_ID:123}} ...`
 - Create docs: `backlog doc create "Title"`
-- Update managed docs by ID: `backlog doc update doc-1 --content "Markdown"`. For ordinary Markdown in the configured docs folder, use its exact relative path: `backlog doc view ./guides/README.md --plain` or `backlog doc update ./guides/README.md --title "Guide"`. A file supports title and body edits, keeps its filename and other front matter, and has no managed ID.
+- Edit managed docs by ID: `backlog doc edit doc-1 --content "Markdown"`. For ordinary Markdown in the configured docs folder, use its exact relative path: `backlog doc view ./guides/README.md --plain`, `backlog doc edit ./guides/README.md --title "Guide"`, or `backlog doc adopt ./guides/README.md` to promote it into a managed `doc-N` record.
 - Archive docs: `backlog doc archive doc-1` moves the file to `backlog/archive/docs/`. The ID stays reserved. The document stays viewable with `backlog doc view` and is read-only. Tasks and drafts whose documentation names the file are printed, not changed.
 - Restore docs: `backlog doc restore doc-1` moves an archived document back to `backlog/docs/` with the same ID.
 - Delete docs: archive first, then `backlog doc delete doc-1`. Delete asks no question, removes the file and releases the ID. Tasks and drafts whose documentation names the file are printed, not changed.
 - Decisions follow the same steps: `backlog decision archive decision-1` moves the file to `backlog/archive/decisions/`, keeps the ID reserved and makes the decision read-only; `backlog decision restore decision-1` brings it back; `backlog decision delete decision-1` removes an archived decision without a question and releases the ID. Tasks and drafts whose documentation names the file are printed, not changed.
 
-For documentation links on tasks or drafts, `task edit` and `draft edit` use `--doc` to replace the full list. Use
-`--add-doc` or `--remove-doc` to change individual entries; both accept repeated flags or comma-separated values.
-Use `--clear-docs` to remove all entries. Do not combine replacement or clear flags with add/remove flags.
+For documentation and governing decision links on tasks or drafts, `task edit` and `draft edit` use `--doc` / `--decision` to replace the full list. Use
+`--add-doc` / `--remove-doc` or `--add-decision` / `--remove-decision` to change individual entries; all accept repeated flags or comma-separated values.
+Use `--clear-docs` or `--clear-decisions` to remove all entries. Do not combine replacement or clear flags with add/remove flags.
 
 If an answer establishes a project rule, run `backlog task promote-answer {{TASK_ID:123}} 1 --title "Use UTC for exports"`. The proposed decision uses the answer as its text unless you supply `--decision`. Task and decision each name the other. Repeating promotion returns the existing decision.
 
-For programmatic reads, `task list`, `task view`, `task <id>`, `draft list`, `decision list`, and `search` accept `--json`. JSON mode is noninteractive, versioned, and cannot be combined with `--plain`.
+For programmatic reads, `task list`, `task view`, `task <id>`, `draft list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, `decision search`, and `search` accept `--json`. JSON mode is noninteractive, versioned, and cannot be combined with `--plain`.
 
 Do not edit Backlog markdown files directly. The CLI preserves metadata, IDs, filenames, relationships, and structured sections.
 
@@ -106,5 +106,5 @@ Do not edit Backlog markdown files directly. The CLI preserves metadata, IDs, fi
 When implementation is complete, continue with:
 
 ```bash
-backlog instructions task-finalization
+backlog agent-instructions task-finalization
 ```

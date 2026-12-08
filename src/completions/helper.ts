@@ -111,7 +111,7 @@ async function getArgumentCompletions(argumentName: string, context: CompletionC
 	}
 	if (lowerName.includes("docid") || lowerName.includes("documentid")) {
 		if (archivedOnly) return await getArchivedDocumentIds();
-		return await getActiveDocumentSelectors(context.subcommand === "view" || context.subcommand === "update");
+		return await getActiveDocumentSelectors(context.subcommand === "view" || context.subcommand === "edit");
 	}
 	if (lowerName.includes("title") || lowerName.includes("name")) {
 		return []; // Free-form text, no completions
@@ -139,11 +139,7 @@ async function getFlagValueCompletions(flagName: string, context: CompletionCont
 		case "task-type":
 			return context.command === "search" ? await getTaskTypes() : [];
 		case "project":
-			return (context.command === "task" &&
-				(context.subcommand === "create" || context.subcommand === "edit" || context.subcommand === "list")) ||
-				context.command === "search"
-				? await getProjects()
-				: [];
+			return await getProjects();
 		case "labels":
 		case "label":
 			return await getLabels();

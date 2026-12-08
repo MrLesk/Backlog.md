@@ -86,7 +86,8 @@ export async function renderOverviewTui(
 		for (const [status, count] of statistics.statusCounts) {
 			const icon = getStatusIcon(status, isTerminalStatus(status, statuses));
 			const percentage = statistics.totalTasks > 0 ? Math.round((count / statistics.totalTasks) * 100) : 0;
-			statusContent += `  ${icon} {bold}${status}:{/bold} ${count} tasks (${percentage}%)\n`;
+			const word = count === 1 ? "task" : "tasks";
+			statusContent += `  ${icon} {bold}${status}:{/bold} ${count} ${word} (${percentage}%)\n`;
 		}
 		statusContent += `\n  {cyan-fg}Total Tasks:{/cyan-fg} ${statistics.totalTasks}\n`;
 		statusContent += `  {green-fg}Completion:{/green-fg} ${statistics.completionPercentage}%\n`;
@@ -118,7 +119,8 @@ export async function renderOverviewTui(
 		let priorityContent = "";
 		for (const { label, count, color } of getPriorityBreakdownRows(statistics)) {
 			const percentage = statistics.totalTasks > 0 ? Math.round((count / statistics.totalTasks) * 100) : 0;
-			priorityContent += `  {${color}-fg}${label}:{/${color}-fg} ${count} tasks (${percentage}%)\n`;
+			const word = count === 1 ? "task" : "tasks";
+			priorityContent += `  {${color}-fg}${label}:{/${color}-fg} ${count} ${word} (${percentage}%)\n`;
 		}
 		priorityBox.setContent(priorityContent);
 

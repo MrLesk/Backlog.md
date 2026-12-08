@@ -12,7 +12,7 @@ import App from "../web/App.tsx";
 import WorkspacePage from "../web/components/WorkspacePage";
 import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { apiClient } from "../web/lib/api.ts";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { comboboxValue, findCombobox, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
 const statuses = ["To Do", "In Progress", "Done"];
@@ -384,12 +384,9 @@ describe("open task detail across refreshes", () => {
 		const button = (text: string) => Array.from(container.querySelectorAll("button"))
 			.find((candidate) => candidate.textContent?.trim() === text)!;
 		await act(async () => { button("Edit").click(); });
-		const priority = container.querySelector<HTMLSelectElement>("select[aria-label='Task priority']")!;
+		const priority = findCombobox(container, "Task priority");
 		const changePriority = async (value: string) => {
-			await act(async () => {
-				priority.value = value;
-				priority.dispatchEvent(new window.Event("change", { bubbles: true }));
-			});
+			await selectComboboxOption(priority, value);
 		};
 		holdReads = true;
 		await changePriority("high");
@@ -401,7 +398,7 @@ describe("open task detail across refreshes", () => {
 		await act(async () => { firstRefresh(detailFor(first)); });
 		await settle(2);
 		expect(revisions).toEqual(["opened", "first-save"]);
-		expect(priority.value).toBe("low");
+		expect(comboboxValue(priority)).toBe("low");
 		expect(button("Save").disabled).toBe(false);
 		expect(container.textContent).not.toContain("A newer version of this task is available");
 
@@ -415,7 +412,7 @@ describe("open task detail across refreshes", () => {
 		});
 		await waitForText(container, "A newer version of this task is available");
 		expect(button("Save").disabled).toBe(true);
-		expect(priority.value).toBe("low");
+		expect(comboboxValue(priority)).toBe("low");
 	});
 
 	it("re-reads the detail on a refresh that changed nothing the browser can see", async () => {

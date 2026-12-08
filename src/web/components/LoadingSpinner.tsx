@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useI18n } from '../contexts/I18nContext';
 
 interface LoadingSpinnerProps {
 	size?: 'sm' | 'md' | 'lg';
@@ -7,9 +8,11 @@ interface LoadingSpinnerProps {
 }
 const LoadingSpinner = memo(function LoadingSpinner({
 								 size = 'md',
-								 text = 'Loading...',
+								 text,
 								 className = ''
 							 }: LoadingSpinnerProps) {
+	const { t } = useI18n();
+	const displayText = text ?? t('common.loading');
 	const sizeClasses = {
 		sm: 'w-4 h-4',
 		md: 'w-6 h-6',
@@ -20,8 +23,8 @@ const LoadingSpinner = memo(function LoadingSpinner({
 		<div className={`flex items-center justify-center ${className}`}>
 			<div className="flex flex-col items-center space-y-3">
 				<div className={`animate-spin motion-reduce:animate-none rounded-circle border-2 border-line border-t-accent-strong transition-colors duration-200 ${sizeClasses[size]}`} />
-				{text && (
-					<p className="text-sm text-ink-2 font-medium transition-colors duration-200">{text}</p>
+				{displayText && (
+					<p className="text-sm text-ink-2 font-medium transition-colors duration-200">{displayText}</p>
 				)}
 			</div>
 		</div>

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { BacklogConfig } from "../types/index.ts";
 import Settings from "../web/components/Settings.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { comboboxValue, findCombobox, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const originalFetch = globalThis.fetch;
 const globals = ["window", "document", "navigator", "Element", "HTMLElement", "Event", "IS_REACT_ACT_ENVIRONMENT"];
@@ -95,15 +95,6 @@ function field<Field extends HTMLElement = HTMLInputElement>(selector: string) {
 	return result;
 }
 
-/** Chooses an option as a person does: only one the select offers, and React hears a change event. */
-function chooseOption(select: HTMLSelectElement, value: string) {
-	if (!Array.from(select.options).some((option) => option.value === value)) {
-		throw new Error(`The select offers no option ${JSON.stringify(value)}`);
-	}
-	select.value = value;
-	select.dispatchEvent(new Event("change", { bubbles: true }));
-}
-
 it("offers no editor command field and saves an empty checklist after its last item is removed", async () => {
 	const writes = serveConfig();
 	const container = await renderSettings();
@@ -134,12 +125,12 @@ it("offers None for a default status that is not set, and choosing it again leav
 	serveConfig();
 	await renderSettings();
 	// The fixture stores no default status.
-	const defaultStatus = field<HTMLSelectElement>('select[aria-label="Default status"]');
-	expect(defaultStatus.value).toBe("");
-	expect(defaultStatus.selectedOptions[0]?.textContent).toBe("None");
-	await act(async () => chooseOption(defaultStatus, "To Do"));
+	const defaultStatus = findCombobox(document, "Default status");
+	expect(comboboxValue(defaultStatus)).toBe("");
+	expect(defaultStatus.textContent).toBe("None");
+	await selectComboboxOption(defaultStatus, "To Do");
 	expect(button("Save").disabled).toBe(false);
-	await act(async () => chooseOption(defaultStatus, ""));
+	await selectComboboxOption(defaultStatus, "");
 	expect(button("Save").disabled).toBe(true);
 });
 

@@ -14,7 +14,6 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { $ } from "bun";
-import { AGENT_GUIDELINES } from "../guidelines/index.ts";
 import { Core } from "../index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
@@ -129,7 +128,7 @@ describe("backlog doc restore", () => {
 		expect((await backlog("doc", "search", "Runbook")).stdout).toContain("doc-1 - Runbook");
 		const view = await backlog("doc", "view", "doc-1", "--plain");
 		expect(view.stdout).not.toContain("This document is archived and read-only.");
-		const updated = await backlog("doc", "update", "doc-1", "--content", "Changed after the restore");
+		const updated = await backlog("doc", "edit", "doc-1", "--content", "Changed after the restore");
 		expect(updated.exitCode).toBe(0);
 		expect(await readFile(docsPath(name), "utf8")).toContain("Changed after the restore");
 	});
@@ -328,13 +327,13 @@ describe("the read-only message of an archived document", () => {
 		await initializeFilesystemTestProject(new Core(TEST_DIR), "Read-only Project");
 	});
 
-	it("names the restore command for doc update and doc archive", async () => {
+	it("names the restore command for doc edit and doc archive", async () => {
 		await createArchivedDocument("Archived");
 		const message =
 			"Document doc-1 is archived. Archived documents are read-only. Restore it first: backlog doc restore doc-1\n";
 
 		for (const args of [
-			["doc", "update", "doc-1", "--content", "New body"],
+			["doc", "edit", "doc-1", "--content", "New body"],
 			["doc", "archive", "doc-1"],
 		]) {
 			const refused = await backlog(...args);
@@ -587,10 +586,10 @@ describe("doc restore and doc delete help and guides", () => {
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("instructions", "task-execution")).stdout;
+		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, AGENT_GUIDELINES, cliInstructions]) {
+		for (const guide of [executionGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc restore doc-1");
 			expect(guide).toContain("backlog doc delete doc-1");
 			// Two steps, no question, the ID released, tasks reported and not changed.

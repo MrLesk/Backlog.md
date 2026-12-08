@@ -46,7 +46,6 @@ beforeEach(async () => {
 		projectName: "Duplicate repair",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: false,

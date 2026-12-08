@@ -74,6 +74,7 @@ export interface Task {
 	dependencies: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
 	description?: string;
@@ -93,8 +94,6 @@ export interface Task {
 	priority?: string;
 	/** Semantic task type (e.g. bug, feature). Allowed values come from config `types` (defaults to DEFAULT_TASK_TYPES); absent means untyped. */
 	type?: string;
-	/** Monorepo project/component this task belongs to. Allowed values come from config `projects`; absent config means the field is unusable. */
-	project?: string;
 	branch?: string;
 	ordinal?: number;
 	filePath?: string;
@@ -149,7 +148,6 @@ export interface TaskCreateInput {
 	status?: TaskStatus;
 	priority?: string;
 	type?: string;
-	project?: string;
 	ordinal?: number;
 	milestone?: string;
 	labels?: string[];
@@ -157,6 +155,7 @@ export interface TaskCreateInput {
 	dependencies?: string[];
 	references?: string[];
 	documentation?: string[];
+	decisions?: string[];
 	modifiedFiles?: string[];
 	parentTaskId?: string;
 	implementationPlan?: string;
@@ -176,7 +175,6 @@ export interface TaskUpdateInput {
 	status?: TaskStatus;
 	priority?: string;
 	type?: string;
-	project?: string | null;
 	milestone?: string | null;
 	labels?: string[];
 	addLabels?: string[];
@@ -192,6 +190,9 @@ export interface TaskUpdateInput {
 	documentation?: string[];
 	addDocumentation?: string[];
 	removeDocumentation?: string[];
+	decisions?: string[];
+	addDecisions?: string[];
+	removeDecisions?: string[];
 	modifiedFiles?: string[];
 	implementationPlan?: string;
 	appendImplementationPlan?: string[];
@@ -226,7 +227,6 @@ export interface TaskListFilter {
 	assignee?: string;
 	unassigned?: boolean;
 	priority?: string;
-	project?: string | string[];
 	milestone?: string;
 	parentTaskId?: string;
 	labels?: string[];
@@ -319,7 +319,14 @@ export interface ContentRecord {
 export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other"] as const;
 export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
 
-export type ManagedDocument = DocumentFields & { kind?: "managed"; id: string; path?: string };
+export type ManagedDocument = DocumentFields & {
+	kind?: "managed";
+	id: string;
+	path?: string;
+	sourceProject?: string;
+	sourceDocumentId?: string;
+	pendingPromotion?: { sourceHash: string; sourceFile: string };
+};
 export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path: string };
 export type Document = ManagedDocument | MarkdownDocumentFile;
 
@@ -360,6 +367,115 @@ export interface DocumentUpdateInput {
 	tags?: string[];
 }
 
+export interface DecisionCapabilities {
+	canEdit: boolean;
+	canAccept: boolean;
+	canReject: boolean;
+	canSupersede: boolean;
+	canArchive: boolean;
+	canRestore: boolean;
+	canDelete: boolean;
+	acceptedStatus?: string;
+	rejectedStatus?: string;
+	supersededStatus?: string;
+}
+
+export interface DocumentCapabilities {
+	canEdit: boolean;
+	canEditMetadata: boolean;
+	canAdopt: boolean;
+	canArchive: boolean;
+	canRestore: boolean;
+	canDelete: boolean;
+}
+
+export interface LinkedTaskSummary {
+	id: string;
+	title: string;
+	status: string;
+	relation: "explicit" | "origin" | "mention";
+}
+
+export interface LinkedDocumentSummary {
+	id: string;
+	selector: string;
+	title: string;
+	type: DocumentType;
+	path?: string;
+	archived?: boolean;
+}
+
+export interface LinkedDecisionSummary {
+	id: string;
+	title: string;
+	status: string;
+	archived?: boolean;
+}
+
+export interface RecordBacklinks {
+	tasks: LinkedTaskSummary[];
+	documents: LinkedDocumentSummary[];
+	decisions: LinkedDecisionSummary[];
+}
+
+export interface DecisionLineage {
+	supersedes: LinkedDecisionSummary[];
+	supersededBy?: LinkedDecisionSummary;
+	activeSuccessor?: LinkedDecisionSummary;
+}
+
+export interface DecisionDetail {
+	decision: Decision;
+	capabilities: DecisionCapabilities;
+	lineage: DecisionLineage;
+	referencedBy: RecordBacklinks;
+}
+
+export interface DocumentDetail {
+	document: Document;
+	capabilities: DocumentCapabilities;
+	referencedBy: RecordBacklinks;
+}
+
+export interface TaskDecisionNotice {
+	decisionId: string;
+	title?: string;
+	status: "superseded" | "rejected" | "archived" | "missing";
+	supersededBy?: string;
+	activeSuccessorId?: string;
+	activeSuccessorTitle?: string;
+}
+
+export type DecisionSupersedeTarget = { existingId: string } | DecisionCreateInput;
+
+export interface DecisionSupersedeResult {
+	superseded: Decision;
+	successor: Decision;
+	createdSuccessor: boolean;
+}
+
+export interface DocumentAdoptInput {
+	title?: string;
+	type?: DocumentType;
+	tags?: string[];
+}
+
+export interface AssetSaveInput {
+	filename: string;
+	bytes: Uint8Array;
+	mimeType?: string;
+}
+
+export interface SavedAsset {
+	filename: string;
+	relativePath: string;
+	absolutePath: string;
+	mimeType: string;
+	size: number;
+	markdown: string;
+	deduplicated: boolean;
+}
+
 export type SearchResultType = "task" | "document" | "decision";
 
 export type SearchPriorityFilter = string;
@@ -376,7 +492,6 @@ export interface SearchFilters {
 	excludeStatus?: string | string[];
 	type?: string | string[];
 	priority?: SearchPriorityFilter | SearchPriorityFilter[];
-	project?: string | string[];
 	assignee?: string | string[];
 	labels?: string | string[];
 	/** Defaults to "any"; callers passing an explicitly typed label list use "all". */
@@ -436,10 +551,8 @@ export interface BacklogConfig {
 	types?: string[];
 	/** Ordered task priority labels. Defaults to High, Medium, Low when not configured. */
 	priorities?: string[];
-	/** Allowed monorepo project/component values. No default; the `project` field is unusable until this is configured. */
+	/** Relative directory paths to child Backlog projects composed recursively under this workspace. */
 	projects?: string[];
-	/** @deprecated Milestones are sourced from milestone files, not config. */
-	milestones?: string[];
 	definitionOfDone?: string[];
 	defaultStatus?: string;
 	dateFormat: string;
@@ -467,25 +580,6 @@ export interface BacklogConfig {
 	onStatusChange?: string;
 	/** ID prefix configuration for tasks and drafts. Defaults to { task: "task", draft: "draft" } */
 	prefixes?: PrefixConfig;
-	mcp?: {
-		http?: {
-			host?: string;
-			port?: number;
-			auth?: {
-				type?: "bearer" | "basic" | "none";
-				token?: string;
-				username?: string;
-				password?: string;
-			};
-			cors?: {
-				origin?: string | string[];
-				credentials?: boolean;
-			};
-			enableDnsRebindingProtection?: boolean;
-			allowedHosts?: string[];
-			allowedOrigins?: string[];
-		};
-	};
 }
 
 export interface ParsedMarkdown {

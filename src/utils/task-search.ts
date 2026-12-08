@@ -19,7 +19,6 @@ import {
 } from "./milestone-filter.ts";
 import { matchesModifiedFileFilters, normalizeModifiedFileFilters } from "./modified-files.ts";
 import { normalizePriorityValue } from "./priority-config.ts";
-import { matchesProjectFilter } from "./project-config.ts";
 import { normalizeStatusSet, statusMatchesSet } from "./status-filter.ts";
 import { taskIdsEqual } from "./task-id.ts";
 import { createTaskIdSearchVariants } from "./task-id-search.ts";
@@ -41,7 +40,6 @@ export interface TaskFilterOptions {
 	status?: string | string[];
 	excludeStatus?: string | string[];
 	type?: string | string[];
-	project?: string | string[];
 	priority?: string | string[];
 	assignee?: string | string[];
 	unassigned?: boolean;
@@ -148,11 +146,6 @@ export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task
 	if (options.type) {
 		const types = options.type;
 		checks.push((task) => matchesTaskTypeFilter(task.type, types));
-	}
-
-	if (options.project) {
-		const projects = options.project;
-		checks.push((task) => matchesProjectFilter(task.project, projects));
 	}
 
 	const priorities = new Set(

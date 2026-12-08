@@ -45,7 +45,6 @@ describe("Editor utilities", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 				defaultEditor: "echo",
 			};
@@ -61,7 +60,6 @@ describe("Editor utilities", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 				defaultEditor: "definitely-not-a-real-editor",
 			};
@@ -87,7 +85,6 @@ describe("Editor utilities", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 				defaultEditor: `node ${scriptPath}`,
 			};
@@ -110,7 +107,6 @@ describe("Editor utilities", () => {
 				projectName: "Test",
 				statuses: ["To Do", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 				defaultEditor: "echo test-argument",
 			};

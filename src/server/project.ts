@@ -1,17 +1,16 @@
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
 import type { ContentStore } from "../core/content-store.ts";
 import { initializeProject } from "../core/init.ts";
+import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import type { SearchService } from "../core/search-service.ts";
 import { getTaskStatistics } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
-import { BacklogToolError } from "../mcp/errors/mcp-errors.ts";
-import { MilestoneHandlers } from "../mcp/tools/milestones/handlers.ts";
 import type { SearchPriorityFilter, SearchResultType, Task, TaskUpdateInput } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
@@ -19,12 +18,6 @@ import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
-import {
-	formatValidProjectValues,
-	getProjectValues,
-	noProjectsConfiguredMessage,
-	resolveProjectValues,
-} from "../utils/project-config.ts";
 import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
@@ -118,7 +111,6 @@ export interface ProjectSocketData {
 export class BrowserProject {
 	readonly core: Core;
 	readonly basePath: string;
-	private migration?: Promise<void>;
 	private readonly projectSockets = new Set<ServerWebSocket<ProjectSocketData>>();
 	private readonly overviewSockets = new Set<ServerWebSocket<ProjectSocketData>>();
 	private stopOverviewWatcher?: () => void;
@@ -293,19 +285,9 @@ export class BrowserProject {
 		}
 	}
 
-	// Opening a project page runs the same migration as opening its standalone browser. Workspace discovery, Overview
-	// reads and subscriptions leave the project on disk as they found it, but its search, which the search dialog sends
-	// to every project, starts its content store as its pages do: that may fetch, loads other branches and creates the
-	// missing backlog folders.
 	async open(): Promise<Response> {
-		this.migration ??= this.core.ensureConfigMigrated();
-		try {
-			await this.migration;
-			return new Response(null, { status: 204 });
-		} catch (error) {
-			this.migration = undefined;
-			throw error;
-		}
+		await this.core.ensureConfigLoaded();
+		return new Response(null, { status: 204 });
 	}
 
 	async overview(req: Request): Promise<Response> {
@@ -327,6 +309,7 @@ export class BrowserProject {
 			...new BrowserRecords(
 				() => this.core,
 				() => this.broadcastDataUpdated(),
+				this.basePath,
 			).routes(),
 			"/api/tasks": {
 				GET: async (req: Request) => await this.handleListTasks(req),
@@ -412,10 +395,6 @@ export class BrowserProject {
 			"/api/project-file/open-in-editor": {
 				POST: async (req: Request) => await this.handleOpenProjectFileInEditor(req),
 			},
-			// Serve files placed under backlog/assets at /assets/<relative-path>
-			"/assets/*": {
-				GET: async (req: Request) => await this.handleAssetRequest(req),
-			},
 		};
 	}
 
@@ -449,53 +428,6 @@ export class BrowserProject {
 		this.browserLoadingState = { type: "loading", message: null };
 		this.storeReadyBroadcasted = false;
 		this.pendingDataBroadcastScope = "tasks";
-	}
-
-	private async handleAssetRequest(req: Request): Promise<Response> {
-		try {
-			const url = new URL(req.url);
-			const pathname = decodeURIComponent(url.pathname || "");
-			const prefix = `${this.basePath}/assets/`;
-			if (!pathname.startsWith(prefix)) return new Response("Not Found", { status: 404 });
-
-			// Path relative to backlog/assets
-			const relPath = pathname.slice(prefix.length);
-
-			// disallow traversal
-			if (relPath.includes("..")) return new Response("Not Found", { status: 404 });
-
-			// derive backlog root from docsDir (parent of backlog/docs)
-			const docsDir = this.core.filesystem.docsDir;
-			const backlogRoot = dirname(docsDir);
-			const assetsRoot = join(backlogRoot, "assets");
-			const filePath = join(assetsRoot, relPath);
-
-			if (!filePath.startsWith(assetsRoot)) return new Response("Not Found", { status: 404 });
-
-			const file = Bun.file(filePath);
-			if (!(await file.exists())) return new Response("Not Found", { status: 404 });
-
-			const ext = (filePath.match(/\.([^./]+)$/) || [])[1]?.toLowerCase() || "";
-			const mimeMap: Record<string, string> = {
-				png: "image/png",
-				jpg: "image/jpeg",
-				jpeg: "image/jpeg",
-				gif: "image/gif",
-				svg: "image/svg+xml",
-				webp: "image/webp",
-				avif: "image/avif",
-				pdf: "application/pdf",
-				txt: "text/plain",
-				css: "text/css",
-				js: "application/javascript",
-			};
-
-			const mime = mimeMap[ext] ?? "application/octet-stream";
-			return new Response(file, { headers: { "Content-Type": mime } });
-		} catch (error) {
-			console.error("Error serving asset:", error);
-			return new Response("Internal Server Error", { status: 500 });
-		}
 	}
 
 	private async handleReadProjectFile(req: Request): Promise<Response> {
@@ -621,7 +553,6 @@ export class BrowserProject {
 				"exclude-statuses",
 			]);
 			const priorityParamsRaw = url.searchParams.getAll("priority");
-			const projectParamsRaw = url.searchParams.getAll("project");
 			const assigneeParamsRaw = [...url.searchParams.getAll("assignee"), ...url.searchParams.getAll("assignees")];
 			const labelParamsRaw = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
 			const modifiedFileParamsRaw = [
@@ -668,7 +599,6 @@ export class BrowserProject {
 				status?: string | string[];
 				excludeStatus?: string | string[];
 				priority?: SearchPriorityFilter | SearchPriorityFilter[];
-				project?: string | string[];
 				assignee?: string | string[];
 				labels?: string | string[];
 				modifiedFiles?: string | string[];
@@ -707,26 +637,6 @@ export class BrowserProject {
 				}
 				const casted = normalizedPriorities.filter((value): value is SearchPriorityFilter => Boolean(value));
 				filters.priority = casted.length === 1 ? casted[0] : casted;
-			}
-
-			if (projectParamsRaw.length > 0) {
-				const config = await this.core.filesystem.loadConfig();
-				if (getProjectValues(config).length === 0) {
-					return Response.json(
-						{ error: noProjectsConfiguredMessage(this.core.filesystem.configFilePath) },
-						{ status: 400 },
-					);
-				}
-				const { values: canonicalProjects, invalid } = resolveProjectValues(projectParamsRaw, config);
-				if (invalid.length > 0) {
-					return Response.json(
-						{
-							error: `Unsupported project '${invalid[0]}'. Use ${formatValidProjectValues(config)}.`,
-						},
-						{ status: 400 },
-					);
-				}
-				filters.project = canonicalProjects.length === 1 ? canonicalProjects[0] : canonicalProjects;
 			}
 
 			if (assigneeParamsRaw.length > 0) {
@@ -803,12 +713,13 @@ export class BrowserProject {
 				status: payload.status,
 				priority: payload.priority,
 				type: typeof payload.type === "string" ? payload.type : undefined,
-				project: typeof payload.project === "string" ? payload.project : undefined,
 				milestone,
 				labels: payload.labels,
 				assignee: payload.assignee,
 				dependencies: payload.dependencies,
 				references: payload.references,
+				documentation: payload.documentation,
+				decisions: payload.decisions,
 				modifiedFiles: payload.modifiedFiles,
 				parentTaskId: payload.parentTaskId,
 				implementationPlan: payload.implementationPlan,
@@ -922,10 +833,6 @@ export class BrowserProject {
 			updateInput.type = updates.type;
 		}
 
-		if ("project" in updates && (typeof updates.project === "string" || updates.project === null)) {
-			updateInput.project = updates.project;
-		}
-
 		if ("milestone" in updates && (typeof updates.milestone === "string" || updates.milestone === null)) {
 			if (typeof updates.milestone === "string") {
 				updateInput.milestone = await this.resolveMilestoneInput(updates.milestone);
@@ -948,6 +855,14 @@ export class BrowserProject {
 
 		if ("references" in updates && Array.isArray(updates.references)) {
 			updateInput.references = updates.references;
+		}
+
+		if ("documentation" in updates && Array.isArray(updates.documentation)) {
+			updateInput.documentation = updates.documentation;
+		}
+
+		if ("decisions" in updates && Array.isArray(updates.decisions)) {
+			updateInput.decisions = updates.decisions;
 		}
 
 		if ("modifiedFiles" in updates && Array.isArray(updates.modifiedFiles)) {
@@ -1240,26 +1155,19 @@ export class BrowserProject {
 		try {
 			body = JSON.parse(text);
 		} catch {
-			throw new BacklogToolError("Request body must be valid JSON.", "VALIDATION_ERROR");
+			throw new MilestoneOperationError("Request body must be valid JSON.", "VALIDATION_ERROR");
 		}
 
 		if (!body || typeof body !== "object" || Array.isArray(body)) {
-			throw new BacklogToolError("Request body must be a JSON object.", "VALIDATION_ERROR");
+			throw new MilestoneOperationError("Request body must be a JSON object.", "VALIDATION_ERROR");
 		}
 
 		return body as Record<string, unknown>;
 	}
 
-	private getMilestoneMutationMessage(result: { content: Array<{ type: string; text?: string }> }): string {
-		return result.content
-			.filter((item) => item.type === "text" && typeof item.text === "string")
-			.map((item) => item.text)
-			.join("\n");
-	}
-
 	private milestoneMutationErrorResponse(error: unknown, context: string): Response {
 		const status =
-			error instanceof BacklogToolError
+			error instanceof MilestoneOperationError
 				? error.code === "NOT_FOUND"
 					? 404
 					: error.code === "VALIDATION_ERROR"
@@ -1271,7 +1179,7 @@ export class BrowserProject {
 			console.error(context, error);
 		}
 		return Response.json(
-			{ error: message, code: error instanceof BacklogToolError ? error.code : "INTERNAL_ERROR" },
+			{ error: message, code: error instanceof MilestoneOperationError ? error.code : "INTERNAL_ERROR" },
 			{ status },
 		);
 	}
@@ -1392,7 +1300,7 @@ export class BrowserProject {
 			return Response.json({
 				success: true,
 				milestone: milestone ?? null,
-				message: this.getMilestoneMutationMessage(result),
+				message: result,
 			});
 		} catch (error) {
 			return this.milestoneMutationErrorResponse(error, "Error updating milestone");
@@ -1423,7 +1331,7 @@ export class BrowserProject {
 			this.broadcastDataUpdated("milestones");
 			return Response.json({
 				success: true,
-				message: this.getMilestoneMutationMessage(result),
+				message: result,
 			});
 		} catch (error) {
 			return this.milestoneMutationErrorResponse(error, "Error removing milestone");
@@ -1689,10 +1597,6 @@ export class BrowserProject {
 					: undefined;
 			const configLocation =
 				body.configLocation === "folder" || body.configLocation === "root" ? body.configLocation : undefined;
-			const integrationMode = body.integrationMode as "mcp" | "cli" | "none" | undefined;
-			const mcpClients = Array.isArray(body.mcpClients) ? body.mcpClients : [];
-			const agentInstructions = Array.isArray(body.agentInstructions) ? body.agentInstructions : [];
-			const installClaudeAgentFlag = parseOptionalBoolean(body.installClaudeAgent) ?? false;
 			const filesystemOnly = parseOptionalBoolean(body.filesystemOnly) ?? false;
 			const advancedConfig = { ...(body.advancedConfig || {}) };
 			// The browser cannot choose a command for this server to run, as in Settings: Open in editor runs
@@ -1722,10 +1626,6 @@ export class BrowserProject {
 				backlogDirectory,
 				backlogDirectorySource,
 				configLocation,
-				integrationMode: integrationMode || "none",
-				mcpClients,
-				agentInstructions,
-				installClaudeAgent: installClaudeAgentFlag,
 				filesystemOnly,
 				advancedConfig,
 				existingConfig: null,
@@ -1739,7 +1639,7 @@ export class BrowserProject {
 			return Response.json({
 				success: result.success,
 				projectName: result.projectName,
-				mcpResults: result.mcpResults,
+				agentFilesSummary: result.agentFilesSummary,
 			});
 		} catch (error) {
 			console.error("Error initializing project:", error);

@@ -24,27 +24,10 @@ function normalizeDate(value: unknown): string {
 		.replace(/^['"]|['"]$/g, "");
 	if (!str) return "";
 
-	// Check for date-only format (YYYY-MM-DD) - backward compatibility
-	let match = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	// Check for date-only format (YYYY-MM-DD)
+	const match = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 	if (match) {
 		return `${match[1]}-${match[2]}-${match[3]}`;
-	}
-
-	// Legacy date formats (date-only for backward compatibility)
-	match = str.match(/^(\d{2})-(\d{2})-(\d{2})$/);
-	if (match) {
-		const [day, month, year] = match.slice(1);
-		return `20${year}-${month}-${day}`;
-	}
-	match = str.match(/^(\d{2})\/(\d{2})\/(\d{2})$/);
-	if (match) {
-		const [day, month, year] = match.slice(1);
-		return `20${year}-${month}-${day}`;
-	}
-	match = str.match(/^(\d{2})\.(\d{2})\.(\d{2})$/);
-	if (match) {
-		const [day, month, year] = match.slice(1);
-		return `20${year}-${month}-${day}`;
 	}
 	return str;
 }
@@ -115,6 +98,7 @@ export function parseTask(content: string): Task {
 		dependencies: Array.isArray(dependencies) ? dependencies.map(String) : [],
 		references: Array.isArray(frontmatter.references) ? frontmatter.references.map(String) : [],
 		documentation: Array.isArray(frontmatter.documentation) ? frontmatter.documentation.map(String) : [],
+		decisions: Array.isArray(frontmatter.decisions) ? frontmatter.decisions.map(String) : [],
 		modifiedFiles: Array.isArray(frontmatter.modified_files) ? frontmatter.modified_files.map(String) : [],
 		rawContent,
 		acceptanceCriteriaItems: structuredCriteria,
@@ -129,7 +113,6 @@ export function parseTask(content: string): Task {
 		subtasks: Array.isArray(frontmatter.subtasks) ? frontmatter.subtasks.map(String) : undefined,
 		priority,
 		type: frontmatter.type ? String(frontmatter.type) : undefined,
-		project: frontmatter.project ? String(frontmatter.project) : undefined,
 		ordinal: frontmatter.ordinal !== undefined ? Number(frontmatter.ordinal) : undefined,
 		onStatusChange: frontmatter.onStatusChange ? String(frontmatter.onStatusChange) : undefined,
 	};
@@ -178,6 +161,16 @@ export function parseDocument(content: string, path?: string): Document {
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
 		return readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || ""));
 	}
+	const receipt = frontmatter.promotion_pending;
+	const pendingPromotion =
+		typeof receipt === "object" &&
+		receipt &&
+		"sourceHash" in receipt &&
+		typeof receipt.sourceHash === "string" &&
+		"sourceFile" in receipt &&
+		typeof receipt.sourceFile === "string"
+			? { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile }
+			: undefined;
 	return {
 		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),
@@ -185,6 +178,9 @@ export function parseDocument(content: string, path?: string): Document {
 		type: String(frontmatter.type || "other") as Document["type"],
 		createdDate: normalizeDate(frontmatter.created_date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
+		...(typeof frontmatter.source_project === "string" && { sourceProject: frontmatter.source_project }),
+		...(typeof frontmatter.source_document === "string" && { sourceDocumentId: frontmatter.source_document }),
+		...(pendingPromotion && { pendingPromotion }),
 		rawContent,
 		tags: Array.isArray(frontmatter.tags) ? frontmatter.tags.map(String) : undefined,
 	};

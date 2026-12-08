@@ -12,6 +12,10 @@ import {
 interface WorkspaceState {
 	projects: WorkspaceProjectView[];
 	selectedId?: string;
+	scopeId?: string;
+	hasArchitecture?: boolean;
+	rootName?: string;
+	refreshAll: () => void;
 }
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export const useWorkspace = () => useContext(WorkspaceContext);
@@ -28,10 +32,12 @@ export function useOverviewTaskProject() {
 function ProjectSubscription({
 	project,
 	mode,
+	externalRevision,
 	publish,
 }: {
 	project: WorkspaceProject;
 	mode: WorkspaceViewMode;
+	externalRevision: number;
 	publish: (view: WorkspaceProjectView) => void;
 }) {
 	const [revision, refresh] = useReducer((value) => value + 1, 0);
@@ -58,22 +64,29 @@ function ProjectSubscription({
 		return () => {
 			current = false;
 		};
-	}, [project, mode, publish, revision]);
+	}, [project, mode, publish, revision, externalRevision]);
 	return null;
 }
 
 export function WorkspaceProvider({
 	projects,
 	selectedId,
+	scopeId,
+	hasArchitecture,
+	rootName,
 	showOverview = selectedId === undefined,
 	children,
 }: {
 	projects: WorkspaceProject[];
 	selectedId?: string;
+	scopeId?: string;
+	hasArchitecture?: boolean;
+	rootName?: string;
 	showOverview?: boolean;
 	children: ReactNode;
 }) {
 	const [views, setViews] = useState(new Map<string, WorkspaceProjectView>());
+	const [externalRevision, refreshAll] = useReducer((value) => value + 1, 0);
 	const publish = useCallback((view: WorkspaceProjectView) => {
 		setViews((current) => new Map(current).set(view.id, view));
 	}, []);
@@ -81,6 +94,10 @@ export function WorkspaceProvider({
 		<WorkspaceContext.Provider
 			value={{
 				selectedId,
+				scopeId,
+				hasArchitecture,
+				rootName,
+				refreshAll,
 				projects: labelWorkspaceProjects(projects.map((project) => views.get(project.id) ?? project)),
 			}}
 		>
@@ -91,6 +108,7 @@ export function WorkspaceProvider({
 						key={project.id}
 						project={project}
 						mode={showOverview ? "overview" : project.id === selectedId ? "selected" : "sidebar"}
+						externalRevision={externalRevision}
 						publish={publish}
 					/>
 				))}

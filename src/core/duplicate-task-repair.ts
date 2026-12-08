@@ -1,6 +1,9 @@
 import { link, lstat, mkdtemp, rename, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import type { Task } from "../types/index.ts";
+import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
+import { type ContentRecordKind, EntityType, type Task } from "../types/index.ts";
+import { decisionIdKey } from "../utils/decision-id.ts";
+import { documentIdKey } from "../utils/document-id.ts";
 import { type DuplicateGroup, detectDuplicateTaskIds } from "../utils/duplicate-detection.ts";
 import { escapeRegex, generateNextId, generateNextSubtaskId, idForFilename } from "../utils/prefix-config.ts";
 import { canonicalTaskId, isNumericTaskId } from "../utils/task-id.ts";
@@ -53,6 +56,41 @@ export interface DuplicateRepairResult {
 	changes: DuplicateRepairChange[];
 	references: DuplicateReferenceReview[];
 	remainingGroups: DuplicateGroup[];
+}
+
+export interface ContentDuplicateRecordItem {
+	id: string;
+	title: string;
+	projectPath: string;
+	archived: boolean;
+}
+
+export interface ContentDuplicateGroup {
+	kind: ContentRecordKind;
+	id: string;
+	keeperPath: string;
+	records: ContentDuplicateRecordItem[];
+}
+
+export interface ContentDuplicateRepairChange extends DuplicateRepairChange {
+	kind: ContentRecordKind;
+}
+
+export interface ContentDuplicateRepairPlan {
+	groups: ContentDuplicateGroup[];
+	changes: ContentDuplicateRepairChange[];
+	references: DuplicateReferenceReview[];
+	referenceScanComplete: boolean;
+	blockedReasons: string[];
+	repairable: boolean;
+	fingerprint: string;
+}
+
+export interface ContentDuplicateRepairResult {
+	repairedFiles: number;
+	changes: ContentDuplicateRepairChange[];
+	references: DuplicateReferenceReview[];
+	remainingGroups: ContentDuplicateGroup[];
 }
 
 function normalizeRelativePath(rootDir: string, path: string): string {
@@ -222,41 +260,49 @@ function absoluteProjectPath(rootDir: string, projectPath: string): string {
 	return absolute;
 }
 
-function replaceFrontmatterTaskId(content: string, expectedId: string, newId: string): string {
+function replaceFrontmatterRecordId(
+	content: string,
+	expectedId: string,
+	newId: string,
+	canonicalize: (id: string) => string,
+	recordLabel: string,
+): string {
 	const delimiters = Array.from(content.matchAll(/^---(?:\r?\n|$)/gm));
 	const opening = delimiters[0];
 	const closing = delimiters[1];
 	if (opening?.index !== 0) {
-		throw new Error("Task file has no YAML frontmatter.");
+		throw new Error(`${recordLabel} file has no YAML frontmatter.`);
 	}
 	if (!closing || closing.index === undefined) {
-		throw new Error("Task file has unterminated YAML frontmatter.");
+		throw new Error(`${recordLabel} file has unterminated YAML frontmatter.`);
 	}
 	const frontmatterStart = opening[0].length;
 	const frontmatter = content.slice(frontmatterStart, closing.index);
 	const idLines = Array.from(frontmatter.matchAll(/^id\s*:[^\r\n]*/gm));
 	if (idLines.length !== 1) {
-		throw new Error(`Task frontmatter must contain exactly one top-level id field; found ${idLines.length}.`);
+		throw new Error(`${recordLabel} frontmatter must contain exactly one top-level id field; found ${idLines.length}.`);
 	}
 	const idLine = idLines[0];
-	if (!idLine || idLine.index === undefined) throw new Error("Task frontmatter id field could not be located safely.");
+	if (!idLine || idLine.index === undefined) {
+		throw new Error(`${recordLabel} frontmatter id field could not be located safely.`);
+	}
 	const line = idLine[0];
 	const match = line.match(/^(id\s*:\s*)([^#]*?)(\s+#.*)?$/);
-	if (!match) throw new Error("Task frontmatter id field could not be updated safely.");
+	if (!match) throw new Error(`${recordLabel} frontmatter id field could not be updated safely.`);
 	const rawValue = (match[2] ?? "").trim();
 	const idStart = frontmatterStart + idLine.index;
 	if (/^[>|][+-]?$/.test(rawValue)) {
 		const continuation = content.slice(idStart + line.length, closing.index).match(/^((?:\r?\n[ \t]+[^\r\n]*)+)/)?.[1];
 		const indentation = continuation?.match(/^\r?\n([ \t]+)/)?.[1];
 		if (!continuation || !indentation) {
-			throw new Error("Task frontmatter block id field has no value.");
+			throw new Error(`${recordLabel} frontmatter block id field has no value.`);
 		}
 		const currentValue = continuation
 			.split(/\r?\n/)
 			.map((part) => part.trim())
 			.join("");
-		if (canonicalTaskId(currentValue) !== canonicalTaskId(expectedId)) {
-			throw new Error(`Task frontmatter id ${currentValue || "(empty)"} does not match ${expectedId}.`);
+		if (canonicalize(currentValue) !== canonicalize(expectedId)) {
+			throw new Error(`${recordLabel} frontmatter id ${currentValue || "(empty)"} does not match ${expectedId}.`);
 		}
 		const newline = continuation.startsWith("\r\n") ? "\r\n" : "\n";
 		const replacement = `${line}${newline}${indentation}${newId}`;
@@ -265,11 +311,15 @@ function replaceFrontmatterTaskId(content: string, expectedId: string, newId: st
 	const quote =
 		rawValue.length >= 2 && rawValue[0] === rawValue.at(-1) && /['"]/.test(rawValue[0] ?? "") ? rawValue[0] : "";
 	const currentValue = quote ? rawValue.slice(1, -1) : rawValue;
-	if (canonicalTaskId(currentValue) !== canonicalTaskId(expectedId)) {
-		throw new Error(`Task frontmatter id ${currentValue || "(empty)"} does not match ${expectedId}.`);
+	if (canonicalize(currentValue) !== canonicalize(expectedId)) {
+		throw new Error(`${recordLabel} frontmatter id ${currentValue || "(empty)"} does not match ${expectedId}.`);
 	}
 	const replacement = `${match[1]}${quote}${newId}${quote}${match[3] ?? ""}`;
 	return `${content.slice(0, idStart)}${replacement}${content.slice(idStart + line.length)}`;
+}
+
+function replaceFrontmatterTaskId(content: string, expectedId: string, newId: string): string {
+	return replaceFrontmatterRecordId(content, expectedId, newId, canonicalTaskId, "Task");
 }
 
 interface DuplicateReferenceScanResult {
@@ -554,6 +604,84 @@ async function restoreBackupNoReplace(
 	}
 }
 
+interface PreparedRepairItem {
+	sourcePath: string;
+	targetPath: string;
+	content: string;
+	stagedPath: string;
+	backupPath: string;
+}
+
+async function runStagedRepairTransaction(
+	rootDir: string,
+	prepared: PreparedRepairItem[],
+	verifyAfterInstall: () => Promise<void>,
+	installFileOption?: (stagedPath: string, targetPath: string, index: number) => Promise<void>,
+): Promise<void> {
+	const staged: string[] = [];
+	const stagedIdentities = new Map<string, FileOwnershipIdentity>();
+	const backups: Array<{ sourcePath: string; backupPath: string }> = [];
+	const installed: InstalledRepairFile[] = [];
+	const installFile =
+		installFileOption ??
+		(async (stagedPath: string, targetPath: string) => {
+			await installFileNoReplace(stagedPath, targetPath);
+		});
+	try {
+		for (const item of prepared) {
+			await Bun.write(item.stagedPath, item.content);
+			staged.push(item.stagedPath);
+			stagedIdentities.set(item.stagedPath, await readFileOwnershipIdentity(item.stagedPath));
+		}
+		for (const item of prepared) {
+			await rename(item.sourcePath, item.backupPath);
+			backups.push({ sourcePath: item.sourcePath, backupPath: item.backupPath });
+		}
+		for (const [index, item] of prepared.entries()) {
+			try {
+				await installFile(item.stagedPath, item.targetPath, index);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
+					throw new Error(`${item.targetPath} now exists; no files were changed.`);
+				}
+				throw error;
+			}
+			const identity = stagedIdentities.get(item.stagedPath);
+			if (!identity) throw new Error(`Could not verify staged repair file ${item.stagedPath}.`);
+			installed.push({ targetPath: item.targetPath, identity });
+			await unlink(item.stagedPath);
+		}
+
+		await verifyAfterInstall();
+
+		for (const item of backups) await removeIfPresent(item.backupPath).catch(() => {});
+	} catch (error) {
+		const rollbackIssues: string[] = [];
+		for (const item of installed.reverse()) {
+			const issue = await rollbackInstalledFile(rootDir, item).catch(
+				(rollbackError) =>
+					`Could not roll back ${normalizeRelativePath(rootDir, item.targetPath)}: ${errorMessage(rollbackError)}.`,
+			);
+			if (issue) rollbackIssues.push(issue);
+		}
+		for (const item of backups.reverse()) {
+			const issue = await restoreBackupNoReplace(rootDir, item).catch(
+				(rollbackError) =>
+					`Could not restore ${normalizeRelativePath(rootDir, item.sourcePath)}: ${errorMessage(rollbackError)}. Preserved backup ${normalizeRelativePath(rootDir, item.backupPath)}.`,
+			);
+			if (issue) rollbackIssues.push(issue);
+		}
+		for (const path of staged) await removeIfPresent(path).catch(() => {});
+		if (rollbackIssues.length > 0) {
+			throw new Error(
+				`Repair failed: ${errorMessage(error)}\nRollback preserved concurrent changes instead of overwriting them:\n${rollbackIssues.map((issue) => `- ${issue}`).join("\n")}`,
+				{ cause: error },
+			);
+		}
+		throw error;
+	}
+}
+
 export async function applyDuplicateTaskIdRepair(
 	core: Core,
 	expectedFingerprint: string,
@@ -583,7 +711,6 @@ export async function applyDuplicateTaskIdRepair(
 					throw new Error(`${change.targetPath} now exists; no files were changed.`);
 				}
 				return {
-					...change,
 					sourcePath,
 					targetPath,
 					content: replaceFrontmatterTaskId(content, change.oldId, change.newId),
@@ -594,76 +721,349 @@ export async function applyDuplicateTaskIdRepair(
 			}),
 		);
 
-		const staged: string[] = [];
-		const stagedIdentities = new Map<string, FileOwnershipIdentity>();
-		const backups: Array<{ sourcePath: string; backupPath: string }> = [];
-		const installed: InstalledRepairFile[] = [];
-		const installFile =
-			options.installFile ??
-			(async (stagedPath: string, targetPath: string) => {
-				await installFileNoReplace(stagedPath, targetPath);
-			});
-		try {
-			for (const item of prepared) {
-				await Bun.write(item.stagedPath, item.content);
-				staged.push(item.stagedPath);
-				stagedIdentities.set(item.stagedPath, await readFileOwnershipIdentity(item.stagedPath));
-			}
-			for (const item of prepared) {
-				await rename(item.sourcePath, item.backupPath);
-				backups.push({ sourcePath: item.sourcePath, backupPath: item.backupPath });
-			}
-			for (const [index, item] of prepared.entries()) {
-				try {
-					await installFile(item.stagedPath, item.targetPath, index);
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
-						throw new Error(`${item.targetPath} now exists; no files were changed.`);
-					}
-					throw error;
+		let remainingGroups: DuplicateGroup[] = [];
+		await runStagedRepairTransaction(
+			core.filesystem.rootDir,
+			prepared,
+			async () => {
+				remainingGroups = await findLocalDuplicateTaskIds(core);
+				if (remainingGroups.length > 0) {
+					throw new Error("Repair verification still found duplicate task IDs.");
 				}
-				const identity = stagedIdentities.get(item.stagedPath);
-				if (!identity) throw new Error(`Could not verify staged repair file ${item.stagedPath}.`);
-				installed.push({ targetPath: item.targetPath, identity });
-				await unlink(item.stagedPath);
-			}
+			},
+			options.installFile,
+		);
+		return {
+			repairedFiles: plan.changes.length,
+			changes: plan.changes,
+			references: plan.references,
+			remainingGroups,
+		};
+	});
+}
 
-			const remainingGroups = await findLocalDuplicateTaskIds(core);
-			if (remainingGroups.length > 0) {
-				throw new Error("Repair verification still found duplicate task IDs.");
-			}
+function canonicalContentId(kind: ContentRecordKind, id: string): string {
+	const key = kind === "document" ? documentIdKey(id) : decisionIdKey(id);
+	return key ?? id.trim().toLowerCase();
+}
 
-			for (const item of backups) await removeIfPresent(item.backupPath).catch(() => {});
-			return {
-				repairedFiles: plan.changes.length,
-				changes: plan.changes,
-				references: plan.references,
-				remainingGroups,
-			};
-		} catch (error) {
-			const rollbackIssues: string[] = [];
-			for (const item of installed.reverse()) {
-				const issue = await rollbackInstalledFile(core.filesystem.rootDir, item).catch(
-					(rollbackError) =>
-						`Could not roll back ${normalizeRelativePath(core.filesystem.rootDir, item.targetPath)}: ${errorMessage(rollbackError)}.`,
-				);
-				if (issue) rollbackIssues.push(issue);
-			}
-			for (const item of backups.reverse()) {
-				const issue = await restoreBackupNoReplace(core.filesystem.rootDir, item).catch(
-					(rollbackError) =>
-						`Could not restore ${normalizeRelativePath(core.filesystem.rootDir, item.sourcePath)}: ${errorMessage(rollbackError)}. Preserved backup ${normalizeRelativePath(core.filesystem.rootDir, item.backupPath)}.`,
-				);
-				if (issue) rollbackIssues.push(issue);
-			}
-			for (const path of staged) await removeIfPresent(path).catch(() => {});
-			if (rollbackIssues.length > 0) {
-				throw new Error(
-					`Repair failed: ${errorMessage(error)}\nRollback preserved concurrent changes instead of overwriting them:\n${rollbackIssues.map((issue) => `- ${issue}`).join("\n")}`,
-					{ cause: error },
-				);
-			}
-			throw error;
+function contentFilenameMatchesId(kind: ContentRecordKind, projectPath: string, id: string): boolean {
+	const filename = basename(projectPath);
+	const sepIndex = filename.indexOf(" - ");
+	if (sepIndex < 0) return false;
+	return canonicalContentId(kind, filename.slice(0, sepIndex)) === canonicalContentId(kind, id);
+}
+
+function sortContentGroupRecords(
+	kind: ContentRecordKind,
+	records: ContentDuplicateRecordItem[],
+	zeroPaddedIds?: number,
+): ContentDuplicateRecordItem[] {
+	return [...records].sort((left, right) => {
+		if (left.archived !== right.archived) return left.archived ? 1 : -1;
+		const leftPadding = matchesConfiguredPadding(left.id, zeroPaddedIds);
+		const rightPadding = matchesConfiguredPadding(right.id, zeroPaddedIds);
+		if (leftPadding !== rightPadding) return leftPadding ? -1 : 1;
+		const leftNamed = contentFilenameMatchesId(kind, left.projectPath, left.id);
+		const rightNamed = contentFilenameMatchesId(kind, right.projectPath, right.id);
+		if (leftNamed !== rightNamed) return leftNamed ? -1 : 1;
+		return left.projectPath.localeCompare(right.projectPath);
+	});
+}
+
+function buildContentTargetPath(
+	core: Core,
+	kind: ContentRecordKind,
+	item: ContentDuplicateRecordItem,
+	newId: string,
+): string | null {
+	const filename = basename(item.projectPath);
+	const sepIndex = filename.indexOf(" - ");
+	const normalizedNewId = idForFilename(newId);
+	if (sepIndex > 0 && canonicalContentId(kind, filename.slice(0, sepIndex)) === canonicalContentId(kind, item.id)) {
+		return join(dirname(item.projectPath), `${normalizedNewId}${filename.slice(sepIndex)}`)
+			.split(sep)
+			.join("/");
+	}
+	const fallbackTitle = item.title.trim() || basename(filename, ".md");
+	const sanitized = core.filesystem.sanitizeFilename(fallbackTitle);
+	if (!sanitized) return null;
+	return join(dirname(item.projectPath), `${normalizedNewId} - ${sanitized}.md`).split(sep).join("/");
+}
+
+export async function findLocalDuplicateContentIds(
+	core: Core,
+	zeroPaddedIds?: number,
+): Promise<{ groups: ContentDuplicateGroup[]; blockedUnreadable: string[] }> {
+	const unreadableDocs: string[] = [];
+	const unreadableArchivedDocs: string[] = [];
+	const unreadableDecisions: string[] = [];
+	const unreadableArchivedDecisions: string[] = [];
+	const [docs, archivedDocs, decisions, archivedDecisions] = await Promise.all([
+		core.filesystem.listDocuments(unreadableDocs),
+		core.filesystem.listArchivedDocuments(unreadableArchivedDocs),
+		core.filesystem.listDecisions(unreadableDecisions),
+		core.filesystem.listArchivedDecisions(unreadableArchivedDecisions),
+	]);
+	const backlogDir = core.filesystem.backlogDirName;
+	const locate = (dir: string, path: string) => (path ? `${backlogDir}/${dir}/${path}` : `${backlogDir}/${dir}`);
+
+	const docItems: ContentDuplicateRecordItem[] = [
+		...docs
+			.filter((doc) => doc.kind !== "file" && Boolean(documentIdKey(doc.id)))
+			.map((doc) => ({
+				id: doc.id,
+				title: doc.title,
+				projectPath: locate(DEFAULT_DIRECTORIES.DOCS, doc.path ?? ""),
+				archived: false,
+			})),
+		...archivedDocs
+			.filter((doc) => Boolean(documentIdKey(doc.id)))
+			.map((doc) => ({
+				id: doc.id,
+				title: doc.title,
+				projectPath: locate(DEFAULT_DIRECTORIES.ARCHIVE_DOCS, doc.path ?? ""),
+				archived: true,
+			})),
+	];
+
+	const decisionItems: ContentDuplicateRecordItem[] = [
+		...decisions
+			.filter((dec) => Boolean(decisionIdKey(dec.id)))
+			.map((dec) => ({
+				id: dec.id,
+				title: dec.title,
+				projectPath: locate(DEFAULT_DIRECTORIES.DECISIONS, dec.path ?? ""),
+				archived: false,
+			})),
+		...archivedDecisions
+			.filter((dec) => Boolean(decisionIdKey(dec.id)))
+			.map((dec) => ({
+				id: dec.id,
+				title: dec.title,
+				projectPath: locate(DEFAULT_DIRECTORIES.ARCHIVE_DECISIONS, dec.path ?? ""),
+				archived: true,
+			})),
+	];
+
+	const collectGroups = (kind: ContentRecordKind, items: ContentDuplicateRecordItem[]): ContentDuplicateGroup[] => {
+		const byKey = new Map<string, ContentDuplicateRecordItem[]>();
+		for (const item of items) {
+			const key = canonicalContentId(kind, item.id);
+			const bucket = byKey.get(key) ?? [];
+			bucket.push(item);
+			byKey.set(key, bucket);
 		}
+		const groups: ContentDuplicateGroup[] = [];
+		for (const [id, records] of byKey) {
+			if (records.length < 2) continue;
+			const ordered = sortContentGroupRecords(kind, records, zeroPaddedIds);
+			const keeper = ordered[0];
+			if (!keeper) continue;
+			groups.push({ kind, id, keeperPath: keeper.projectPath, records: ordered });
+		}
+		return groups.sort((left, right) => left.id.localeCompare(right.id, undefined, { numeric: true }));
+	};
+
+	const docGroups = collectGroups("document", docItems);
+	const decisionGroups = collectGroups("decision", decisionItems);
+	const blockedUnreadable: string[] = [];
+	if (docGroups.length > 0) {
+		for (const path of unreadableDocs) {
+			blockedUnreadable.push(`Unreadable document file ${locate(DEFAULT_DIRECTORIES.DOCS, path)} blocks safe repair.`);
+		}
+		for (const path of unreadableArchivedDocs) {
+			blockedUnreadable.push(
+				`Unreadable archived document file ${locate(DEFAULT_DIRECTORIES.ARCHIVE_DOCS, path)} blocks safe repair.`,
+			);
+		}
+	}
+	if (decisionGroups.length > 0) {
+		for (const path of unreadableDecisions) {
+			blockedUnreadable.push(
+				`Unreadable decision file ${locate(DEFAULT_DIRECTORIES.DECISIONS, path)} blocks safe repair.`,
+			);
+		}
+		for (const path of unreadableArchivedDecisions) {
+			blockedUnreadable.push(
+				`Unreadable archived decision file ${locate(DEFAULT_DIRECTORIES.ARCHIVE_DECISIONS, path)} blocks safe repair.`,
+			);
+		}
+	}
+
+	return { groups: [...docGroups, ...decisionGroups], blockedUnreadable };
+}
+
+export async function previewDuplicateContentIdRepair(core: Core): Promise<ContentDuplicateRepairPlan> {
+	const config = await core.filesystem.loadConfig();
+	const { groups, blockedUnreadable } = await findLocalDuplicateContentIds(core, config?.zeroPaddedIds);
+	const blockedReasons: string[] = [...blockedUnreadable];
+	const changes: ContentDuplicateRepairChange[] = [];
+
+	const hasDocGroups = groups.some((group) => group.kind === "document");
+	const hasDecisionGroups = groups.some((group) => group.kind === "decision");
+	const [existingDocIds, existingDecisionIds] = await Promise.all([
+		hasDocGroups ? core.getOccupiedIds(EntityType.Document) : Promise.resolve([]),
+		hasDecisionGroups ? core.getOccupiedIds(EntityType.Decision) : Promise.resolve([]),
+	]);
+	const plannedByKind: Record<ContentRecordKind, string[]> = { document: [], decision: [] };
+	const existingByKind: Record<ContentRecordKind, string[]> = {
+		document: existingDocIds,
+		decision: existingDecisionIds,
+	};
+
+	for (const group of groups) {
+		const prefix = group.kind === "document" ? "doc" : "decision";
+		const label = group.kind === "document" ? "Document" : "Decision";
+		const canonicalize = (value: string) => canonicalContentId(group.kind, value);
+		for (const item of group.records.slice(1)) {
+			const occupied = [...existingByKind[group.kind], ...plannedByKind[group.kind]];
+			const nextId = generateNextId(occupied, prefix, config?.zeroPaddedIds).toLowerCase();
+			const targetPath = buildContentTargetPath(core, group.kind, item, nextId);
+			if (!targetPath) {
+				blockedReasons.push(`${item.projectPath}: could not construct a valid ${group.kind} filename.`);
+				continue;
+			}
+			const sourcePath = absoluteProjectPath(core.filesystem.rootDir, item.projectPath);
+			const targetAbsolutePath = absoluteProjectPath(core.filesystem.rootDir, targetPath);
+			const content = await Bun.file(sourcePath)
+				.text()
+				.catch(() => "");
+			if (!content) {
+				blockedReasons.push(`${item.projectPath}: ${group.kind} file could not be read.`);
+				continue;
+			}
+			try {
+				replaceFrontmatterRecordId(content, item.id, nextId, canonicalize, label);
+			} catch (error) {
+				blockedReasons.push(`${item.projectPath}: ${errorMessage(error)}`);
+				continue;
+			}
+			if (await Bun.file(targetAbsolutePath).exists()) {
+				blockedReasons.push(`${targetPath}: target file already exists.`);
+				continue;
+			}
+			changes.push({
+				kind: group.kind,
+				sourcePath: item.projectPath,
+				targetPath,
+				oldId: item.id,
+				newId: nextId,
+				title: item.title,
+				location: item.archived ? "archived" : "active",
+				sourceHash: sha256(content),
+			});
+			plannedByKind[group.kind].push(nextId);
+		}
+	}
+
+	const duplicateFileCount = groups.reduce((total, group) => total + group.records.length - 1, 0);
+	if (changes.length !== duplicateFileCount) {
+		blockedReasons.push(
+			`Expected ${duplicateFileCount} duplicate ${duplicateFileCount === 1 ? "file" : "files"} to be repairable, but prepared ${changes.length}.`,
+		);
+	}
+	const targetPaths = changes.map((change) => change.targetPath);
+	if (new Set(targetPaths).size !== targetPaths.length) {
+		blockedReasons.push("Repair would create duplicate target paths.");
+	}
+
+	const referenceScan = await findReferenceReviews(
+		core,
+		groups.map((group) => group.id),
+	);
+	blockedReasons.push(...referenceScan.failures);
+	const uniqueBlockedReasons = [...new Set(blockedReasons)];
+	const fingerprint = sha256(
+		JSON.stringify({
+			groups: groups.map((group) => ({
+				kind: group.kind,
+				id: group.id,
+				paths: group.records.map((item) => item.projectPath),
+			})),
+			changes,
+			referenceScan,
+		}),
+	);
+
+	return {
+		groups,
+		changes,
+		references: referenceScan.references,
+		referenceScanComplete: referenceScan.failures.length === 0,
+		blockedReasons: uniqueBlockedReasons,
+		repairable: groups.length > 0 && uniqueBlockedReasons.length === 0,
+		fingerprint,
+	};
+}
+
+export async function applyDuplicateContentIdRepair(
+	core: Core,
+	expectedFingerprint: string,
+	options: {
+		installFile?: (stagedPath: string, targetPath: string, index: number) => Promise<void>;
+	} = {},
+): Promise<ContentDuplicateRepairResult> {
+	return await core.withCreateLock(async () => {
+		const plan = await previewDuplicateContentIdRepair(core);
+		if (plan.fingerprint !== expectedFingerprint) {
+			throw new Error(
+				"Duplicate document or decision files changed after the preview. Run 'backlog doctor' again before repairing.",
+			);
+		}
+		if (!plan.repairable) {
+			throw new Error(
+				plan.blockedReasons.join("\n") || "No duplicate document or decision IDs are available to repair.",
+			);
+		}
+
+		const transactionId = `${process.pid}-${Date.now()}-content`;
+		const prepared = await Promise.all(
+			plan.changes.map(async (change, index) => {
+				const sourcePath = absoluteProjectPath(core.filesystem.rootDir, change.sourcePath);
+				const targetPath = absoluteProjectPath(core.filesystem.rootDir, change.targetPath);
+				const content = await Bun.file(sourcePath).text();
+				if (sha256(content) !== change.sourceHash) {
+					throw new Error(`${change.sourcePath} changed after the preview.`);
+				}
+				if (await Bun.file(targetPath).exists()) {
+					throw new Error(`${change.targetPath} now exists; no files were changed.`);
+				}
+				const label = change.kind === "document" ? "Document" : "Decision";
+				return {
+					sourcePath,
+					targetPath,
+					content: replaceFrontmatterRecordId(
+						content,
+						change.oldId,
+						change.newId,
+						(value) => canonicalContentId(change.kind, value),
+						label,
+					),
+					stagedPath: join(dirname(targetPath), `.backlog-doctor-${transactionId}-${index}.tmp`),
+					backupPath: join(dirname(sourcePath), `.backlog-doctor-${transactionId}-${index}.bak`),
+				};
+			}),
+		);
+
+		let remainingGroups: ContentDuplicateGroup[] = [];
+		await runStagedRepairTransaction(
+			core.filesystem.rootDir,
+			prepared,
+			async () => {
+				const config = await core.filesystem.loadConfig();
+				remainingGroups = (await findLocalDuplicateContentIds(core, config?.zeroPaddedIds)).groups;
+				if (remainingGroups.length > 0) {
+					throw new Error("Repair verification still found duplicate document or decision IDs.");
+				}
+			},
+			options.installFile,
+		);
+		return {
+			repairedFiles: plan.changes.length,
+			changes: plan.changes,
+			references: plan.references,
+			remainingGroups,
+		};
 	});
 }

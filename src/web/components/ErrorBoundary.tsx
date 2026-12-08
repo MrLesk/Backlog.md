@@ -1,4 +1,6 @@
 import React from 'react';
+import { useI18n } from '../contexts/I18nContext';
+import { PRIMARY_BUTTON } from './ui/controls';
 
 interface ErrorBoundaryState {
 	hasError: boolean;
@@ -12,33 +14,37 @@ interface ErrorBoundaryProps {
 	onError?: (error: Error, errorInfo: React.ErrorInfo) => void;
 }
 
-const DefaultErrorFallback: React.FC<{ error?: Error; resetError: () => void }> = ({ error, resetError }) => (
-	<div className="flex flex-col items-center justify-center min-h-96 p-8 bg-surface-2 rounded-control border border-line transition-colors duration-200">
-		<div className="text-center max-w-md">
-			<svg className="mx-auto h-12 w-12 text-blocked mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.464 0L4.35 16.5c-.77.833.192 2.5 1.732 2.5z" />
+const DefaultErrorFallback: React.FC<{ error?: Error; resetError: () => void }> = ({ error, resetError }) => {
+	const { t } = useI18n();
+	return (
+	<div className="flex min-h-80 flex-col items-center justify-center rounded-panel border border-line bg-surface p-8 transition-colors duration-200">
+		<div className="max-w-md text-center">
+			<svg className="mx-auto mb-3 size-8 text-blocked" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+				<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.732-.833-2.464 0L4.35 16.5c-.77.833.192 2.5 1.732 2.5z" />
 			</svg>
-			<h3 className="text-lg font-medium text-ink mb-2">Something went wrong</h3>
-			<p className="text-sm text-ink-2 mb-4">
-				An unexpected error occurred. Please try refreshing the page.
+			<h3 className="mb-1.5 text-sm font-semibold text-ink">{t("error.somethingWentWrong")}</h3>
+			<p className="mb-4 text-[13px] text-ink-2">
+				{t("error.unexpectedError")}
 			</p>
 			{error && process.env.NODE_ENV === 'development' && (
-				<details className="mt-4 text-left">
-					<summary className="focus-ring text-sm font-medium text-ink-2 cursor-pointer">Technical Details</summary>
-					<pre className="mt-2 text-xs text-ink-2 bg-surface-2 p-2 rounded-control overflow-auto transition-colors duration-200">
+				<details className="mt-3 text-left">
+					<summary className="cursor-pointer text-xs font-medium text-ink-2 focus-ring">{t("error.technicalDetails")}</summary>
+					<pre className="mt-2 overflow-auto rounded-control border border-line-soft bg-surface-2 p-2.5 font-mono text-xs text-ink-2 transition-colors duration-200">
 						{error.message}
 					</pre>
 				</details>
 			)}
-				<button
-					onClick={resetError}
-					className="mt-4 inline-flex items-center px-4 py-2 bg-ink text-on-ink text-sm font-medium rounded-control hover:opacity-90 focus-ring transition-colors duration-200"
-				>
-					Try Again
-				</button>
+			<button
+				type="button"
+				onClick={resetError}
+				className={`mt-4 ${PRIMARY_BUTTON}`}
+			>
+				{t("common.tryAgain")}
+			</button>
 		</div>
 	</div>
-);
+	);
+};
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
 	constructor(props: ErrorBoundaryProps) {

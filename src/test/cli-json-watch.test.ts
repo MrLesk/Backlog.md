@@ -290,20 +290,47 @@ describe("CLI JSON watch", () => {
 		await expectWatchToEndWithItsStarter(["node", launcher, CLI, ...WATCH]);
 	});
 
-	it("requires JSON and rejects invalid options without writing a snapshot", async () => {
+	it("requires --plain or --json and rejects invalid options without writing a snapshot", async () => {
 		const child = Bun.spawn(["bun", CLI, "task", "list", "--watch"], {
 			cwd: directory,
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 		expect(await new Response(child.stdout).text()).toBe("");
-		expect(await new Response(child.stderr).text()).toContain("--watch requires --json");
+		expect(await new Response(child.stderr).text()).toContain("--watch requires --plain or --json");
 		expect(await child.exited).toBe(1);
 		for (const args of [["--plain"], ["--limit", "0"], ["--sort", "unknown"]]) {
 			const watch = startWatch(args);
 			expect(await watch.process.exited).toBe(1);
 			expect(watch.snapshots).toEqual([]);
 			expect(await watch.stderr).not.toBe("");
+		}
+	});
+
+	it("streams plain text updates for --needs-feedback --plain --watch", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Clarify retry budget", status: "In Progress" });
+		const child = Bun.spawn(["bun", CLI, "task", "list", "--needs-feedback", "--plain", "--watch"], {
+			cwd: directory,
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		let output = "";
+		const reader = (async () => {
+			const decoder = new TextDecoder();
+			for await (const chunk of child.stdout) {
+				output += decoder.decode(chunk, { stream: true });
+			}
+		})();
+		try {
+			await waitUntil(() => output.includes("No tasks found."), "initial empty --needs-feedback --plain --watch");
+			await core.updateTaskFromInput(task.id, { askQuestion: { body: "How many retries?", author: "@agent" } }, false, {
+				includeCrossBranch: false,
+			});
+			await waitUntil(() => output.includes("Clarify retry budget"), "updated --needs-feedback --plain --watch");
+		} finally {
+			child.kill("SIGINT");
+			await withTimeout(Promise.all([child.exited, reader]), "plain watch teardown", getPlatformTimeout());
 		}
 	});
 });

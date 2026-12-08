@@ -1,0 +1,270 @@
+import { useMemo, useState } from "react";
+import type { WorkspaceOverviewTask } from "../../core/workspace";
+import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } from "../../utils/subproject-tree";
+import { needsFeedback } from "../../utils/task-questions";
+import { isTerminalStatus } from "../../utils/terminal-status";
+import { useI18n } from "../contexts/I18nContext";
+import type { WorkspaceProjectView } from "../lib/workspace-overview";
+import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
+import { OpenQuestionsIcon } from "./OpenQuestionsMark";
+import { PageHeader } from "./PageHeader";
+import { ProjectMark, TaskPrefix } from "./ProjectMark";
+import StatusMark from "./StatusMark";
+import TaskLink from "./TaskLink";
+import SelectPopover from "./ui/SelectPopover";
+
+interface AggregatedTaskRow {
+	project: WorkspaceProjectView;
+	task: WorkspaceOverviewTask;
+	stage: "in_progress" | "ready" | "backlog" | "completed";
+}
+
+function SuperprojectFilterToolbar({
+	search,
+	onSearchChange,
+	onlyReady,
+	onToggleReady,
+	onlyWaiting,
+	onToggleWaiting,
+	projectFilter,
+	onProjectChange,
+	filterOptions,
+	leafCount,
+}: {
+	search: string;
+	onSearchChange: (value: string) => void;
+	onlyReady: boolean;
+	onToggleReady: () => void;
+	onlyWaiting: boolean;
+	onToggleWaiting: () => void;
+	projectFilter: string;
+	onProjectChange: (value: string) => void;
+	filterOptions: Array<{ id: string; label: string }>;
+	leafCount: number;
+}) {
+	const { t } = useI18n();
+	const readyStyle = onlyReady
+		? "border-ink bg-ink text-on-ink"
+		: "border-line bg-surface text-ink-2 hover:bg-hover";
+	const waitingStyle = onlyWaiting
+		? "border-you bg-you/15 text-you"
+		: "border-line bg-surface text-ink-2 hover:bg-hover";
+
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<input
+				type="search"
+				value={search}
+				onChange={(event) => onSearchChange(event.target.value)}
+				placeholder={t("superproject.filterPlaceholder")}
+				aria-label={t("superproject.filterLabel")}
+				className="h-8 w-64 rounded-control border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-3 focus-ring"
+			/>
+			<button
+				type="button"
+				aria-pressed={onlyReady}
+				onClick={onToggleReady}
+				className={`compact-control rounded-chip border px-2.5 text-xs font-medium focus-ring ${readyStyle}`}
+			>
+				{t("tasks.ready")}
+			</button>
+			<button
+				type="button"
+				aria-pressed={onlyWaiting}
+				onClick={onToggleWaiting}
+				className={`compact-control inline-flex items-center gap-1 rounded-chip border px-2.5 text-xs font-medium focus-ring ${waitingStyle}`}
+			>
+				<OpenQuestionsIcon className="size-3" />
+				{t("nav.waitingForYou")}
+			</button>
+			<SelectPopover
+				label={t("superproject.filterBySubproject")}
+				value={projectFilter}
+				choices={[
+					{ value: "", label: t("superproject.allSubprojects", { count: leafCount }), dividerAfter: true },
+					...filterOptions.map((option) => ({ value: option.id, label: option.label })),
+				]}
+				onChange={onProjectChange}
+				showCaret
+				triggerClassName="inline-flex compact-control items-center gap-1.5 rounded-chip border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
+				menuClassName="min-w-52 max-w-80 max-h-64"
+			/>
+		</div>
+	);
+}
+
+function AggregatedTaskItem({
+	project,
+	attribution,
+	task,
+}: {
+	project: WorkspaceProjectView;
+	attribution: string;
+	task: WorkspaceOverviewTask;
+}) {
+	const { t } = useI18n();
+	return (
+		<TaskLink
+			task={task}
+			overviewProject={project.id}
+			className="flex min-h-9 items-center gap-2.5 px-3.5 py-1.5 text-[13px] hover:bg-hover focus-ring"
+		>
+			<StatusMark status={task.status} statuses={project.overview?.workflow ?? []} />
+			<span className="w-20 shrink-0 truncate font-mono text-xs font-medium text-ink-3">{task.id}</span>
+			<span className="min-w-0 flex-1 truncate font-medium text-ink">{task.title}</span>
+			{needsFeedback(task) && (
+				<span className="inline-flex items-center gap-1 rounded-chip bg-you/12 px-1.5 py-0.5 text-[11px] font-medium text-you">
+					<OpenQuestionsIcon className="size-3" />
+					{t("superproject.questionBadge")}
+				</span>
+			)}
+			<AcceptanceCriteriaProgress task={task} density="list" />
+			<span
+				className="inline-flex max-w-64 shrink-0 items-center gap-1.5 truncate text-xs text-ink-2"
+				title={attribution}
+			>
+				<ProjectMark id={project.id} />
+				<span className="truncate">{attribution}</span>
+				{project.overview?.taskPrefix && <TaskPrefix prefix={project.overview.taskPrefix} />}
+			</span>
+		</TaskLink>
+	);
+}
+
+export default function SuperprojectTasksView({
+	projects,
+	scopeId,
+}: {
+	projects: WorkspaceProjectView[];
+	scopeId?: string;
+}) {
+	const { t } = useI18n();
+	const [search, setSearch] = useState("");
+	const [projectFilter, setProjectFilter] = useState<string>("");
+	const [onlyReady, setOnlyReady] = useState(false);
+	const [onlyWaiting, setOnlyWaiting] = useState(false);
+
+	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
+
+	const activeProjects = useMemo(
+		() => projects.filter((project) => !project.error && (!project.isSuperproject || project.hasOwnRecords)),
+		[projects],
+	);
+
+	const leafRepoCount = useMemo(() => countLeafReposInSubtree(projects, scopeId), [projects, scopeId]);
+
+	const filterOptions = useMemo(
+		() =>
+			projects
+				.filter(
+					(project) =>
+						!project.error &&
+						(project.id !== scopeId || (project.allTasks?.length ?? 0) > 0 || (project.openTasks ?? 0) > 0),
+				)
+				.map((project) => ({
+					id: project.id,
+					label: relativeLineageLabel(project, scopeId, byId),
+				})),
+		[byId, projects, scopeId],
+	);
+
+	const allowedFilterIds = useMemo(() => {
+		if (!projectFilter) return null;
+		const descendants = collectDescendantIds(projects, projectFilter);
+		descendants.add(projectFilter);
+		return descendants;
+	}, [projectFilter, projects]);
+
+	const allRows = useMemo<AggregatedTaskRow[]>(() => {
+		const list: AggregatedTaskRow[] = [];
+		for (const project of activeProjects) {
+			const overview = project.overview;
+			if (!overview) continue;
+			const statuses = overview.workflow;
+			const inProgressSet = new Set(overview.inProgress.map((item) => item.id));
+			for (const task of project.allTasks ?? [...overview.inProgress, ...overview.upNext]) {
+				const completed = isTerminalStatus(task.status, statuses);
+				const stage: AggregatedTaskRow["stage"] = completed
+					? "completed"
+					: inProgressSet.has(task.id)
+						? "in_progress"
+						: task.isReady
+							? "ready"
+							: "backlog";
+				list.push({ project, task, stage });
+			}
+		}
+		return list;
+	}, [activeProjects]);
+
+	const filtered = useMemo(() => {
+		const needle = search.trim().toLowerCase();
+		return allRows.filter(({ project, task }) => {
+			if (allowedFilterIds && !allowedFilterIds.has(project.id)) return false;
+			if (onlyReady && !task.isReady) return false;
+			if (onlyWaiting && !needsFeedback(task)) return false;
+			if (!needle) return true;
+			const lineage = relativeLineageLabel(project, scopeId, byId);
+			const text = `${task.id} ${task.title} ${lineage} ${(task.labels ?? []).join(" ")}`.toLowerCase();
+			return text.includes(needle);
+		});
+	}, [allRows, allowedFilterIds, byId, onlyReady, onlyWaiting, scopeId, search]);
+
+	const completedTotal = allRows.filter((row) => row.stage === "completed").length;
+	const rawGroups: Array<{ key: AggregatedTaskRow["stage"]; label: string; rows: AggregatedTaskRow[] }> = [
+		{ key: "in_progress", label: t("superproject.stageInProgress"), rows: filtered.filter((r) => r.stage === "in_progress") },
+		{ key: "ready", label: t("superproject.stageReady"), rows: filtered.filter((r) => r.stage === "ready") },
+		{ key: "backlog", label: t("superproject.stageBacklog"), rows: filtered.filter((r) => r.stage === "backlog") },
+		{ key: "completed", label: t("superproject.stageCompleted"), rows: filtered.filter((r) => r.stage === "completed") },
+	];
+	const groups = rawGroups.filter((group) => group.rows.length > 0);
+	const countLabel =
+		filtered.length === allRows.length
+			? allRows.length
+			: t("common.countOfTotal", { visible: filtered.length, total: allRows.length });
+
+	return (
+		<div className="flex min-h-full flex-col">
+			<PageHeader
+				title={t("nav.allTasks")}
+				count={countLabel}
+				progress={allRows.length > 0 ? { done: completedTotal, total: allRows.length } : undefined}
+			>
+				<SuperprojectFilterToolbar
+					search={search}
+					onSearchChange={setSearch}
+					onlyReady={onlyReady}
+					onToggleReady={() => setOnlyReady((v) => !v)}
+					onlyWaiting={onlyWaiting}
+					onToggleWaiting={() => setOnlyWaiting((v) => !v)}
+					projectFilter={projectFilter}
+					onProjectChange={setProjectFilter}
+					filterOptions={filterOptions}
+					leafCount={leafRepoCount}
+				/>
+			</PageHeader>
+
+			<div className="overview-content">
+				{groups.map((group) => (
+					<section key={group.key} className="flex flex-col gap-2">
+						<h2 className="section-caption flex items-center gap-2">
+							<span>{group.label}</span>
+							<span className="font-mono text-ink-3">{group.rows.length}</span>
+						</h2>
+						<div className="overview-card divide-y divide-line-soft">
+							{group.rows.map(({ project, task }) => (
+								<AggregatedTaskItem
+									key={`${project.id}:${task.id}`}
+									project={project}
+									attribution={relativeLineageLabel(project, scopeId, byId)}
+									task={task}
+								/>
+							))}
+						</div>
+					</section>
+				))}
+				{groups.length === 0 && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
+			</div>
+		</div>
+	);
+}

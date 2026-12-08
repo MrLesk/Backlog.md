@@ -58,13 +58,14 @@ readability or add abstractions for possible future needs.
 ## Product and public contracts
 
 - Humans and agents use the same product model. Keep a complete human path and human-readable guidance.
-- The shared product model and CLI define the canonical workflow. The TUI and browser use the same semantics; MCP is an
-  optional adapter. A feature must not exist only through MCP or assume that users have an agent.
-- Treat Backlog.md as a shipped CLI/MCP binary used from other repositories, where users and agents cannot inspect this
-  source tree. Document conventions needed by external agents in CLI help or CLI instructions, and in MCP where applicable.
-- Evaluate compatibility against documented CLI behavior, MCP tools/resources and schemas, configuration, help, and
-  shipped instructions. Internal TypeScript exports are implementation details unless public docs explicitly promise
-  them; their existence alone does not justify compatibility shims.
+- The shared product model and CLI define the canonical workflow. The TUI and browser use the same semantics. A feature
+  must not assume that users have an agent.
+- Treat Backlog.md as a shipped CLI binary used from other repositories, where users and agents cannot inspect this
+  source tree. Document conventions needed by external users and agents in CLI help, `backlog instructions`, or
+  `backlog agent-instructions`.
+- Evaluate compatibility against documented CLI behavior, configuration, help, and shipped instructions. Internal
+  TypeScript exports are implementation details unless public docs explicitly promise them; their existence alone does
+  not justify compatibility shims.
 - Task state remains human-readable Markdown. Use product commands for semantic mutations, preserve supported data
   behavior, and follow the manifesto's identity, review, and recovery rules. Those existing requirements are in scope;
   do not treat them as speculative safeguards.
@@ -210,14 +211,12 @@ Do not manually bump the root `package.json` version or start a release with a r
 
 This project uses Backlog.md for task and project management.
 
-**At the beginning of each conversation in this project, run `backlog instructions overview` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.**
+**At the beginning of each conversation in this project, run `backlog agent-instructions` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.**
 
-Use the overview to decide whether to search, read, create, or update Backlog tasks.
-
-Before task lifecycle actions, read the matching detailed guide:
-- `backlog instructions task-creation` before creating or splitting tasks
-- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
-- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
+Use the overview it prints to decide whether to search, read, create, or update Backlog tasks, and read the matching detailed guide before lifecycle actions:
+- `backlog agent-instructions task-creation` before creating or splitting tasks
+- `backlog agent-instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
+- `backlog agent-instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
 
 Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
 

@@ -58,15 +58,9 @@ describe("View Switcher", () => {
 				selectedTask: newTask,
 				type: "task-detail",
 			});
-			const backgroundLoad = switcher.getKanbanData();
 
-			try {
-				expect(updatedState.type).toBe("task-detail");
-				expect(updatedState.selectedTask).toEqual(newTask);
-			} finally {
-				await Promise.allSettled([backgroundLoad]);
-			}
-			await expect(backgroundLoad).resolves.toBeDefined();
+			expect(updatedState.type).toBe("task-detail");
+			expect(updatedState.selectedTask).toEqual(newTask);
 		});
 	});
 
@@ -102,20 +96,14 @@ describe("View Switcher", () => {
 				selectedTask: newTask,
 				type: "task-detail",
 			});
-			const backgroundLoad = switcher.getKanbanData();
 
-			try {
-				expect(callbackState).toBeTruthy();
-				if (!callbackState) {
-					throw new Error("callbackState should not be null");
-				}
-				const state = callbackState as unknown as ViewState;
-				expect(state.type).toBe("task-detail");
-				expect(state.selectedTask).toEqual(newTask);
-			} finally {
-				await Promise.allSettled([backgroundLoad]);
+			expect(callbackState).toBeTruthy();
+			if (!callbackState) {
+				throw new Error("callbackState should not be null");
 			}
-			await expect(backgroundLoad).resolves.toBeDefined();
+			const state = callbackState as unknown as ViewState;
+			expect(state.type).toBe("task-detail");
+			expect(state.selectedTask).toEqual(newTask);
 		});
 	});
 });

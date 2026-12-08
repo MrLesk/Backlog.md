@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Layout from './components/Layout';
+import ArchitecturePage from './components/ArchitecturePage';
 import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
 import DocumentationIndex from './components/DocumentationIndex';
@@ -21,6 +22,7 @@ import { SuccessToast } from './components/SuccessToast';
 import { BrowserAccessProvider, useBrowserAccess } from './contexts/BrowserAccessContext';
 import { browserSnapshot } from './lib/browser-snapshot';
 import TaskRouteNotice from './components/TaskRouteNotice';
+import { I18nProvider, useI18n } from './contexts/I18nContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ProjectProvider } from './contexts/ProjectContext';
 import { TaskIdIndexProvider } from './contexts/TaskIdIndexContext';
@@ -46,7 +48,6 @@ import { isValidTaskId } from '../utils/task-id';
 import { useBrowserConnection } from './hooks/useBrowserConnection';
 import { getWebVersion } from './utils/version';
 import { collectArchivedMilestoneKeys, collectMilestoneIds, milestoneKey } from './utils/milestones';
-import { getProjectValues } from '../utils/project-config';
 import { getTaskTypeValues } from '../utils/task-type-config';
 import { readRememberedTaskLayout, TASK_LAYOUT_PATHS, type TaskLayout } from './lib/task-view';
 import { isQuestionFragment, pageBeneath, readTaskRouteState, taskLinkTarget, type TaskRouteState, taskRouteOf, viewedFileOf } from './lib/task-links';
@@ -75,8 +76,17 @@ type TaskViewState =
       value: Task | TaskDetail | null;
     };
 
-export function AppContent({ overviewTask = false, onDependencyCleanup }: { overviewTask?: boolean; onDependencyCleanup: ReportDependencyCleanup }) {
+export function AppContent({
+  overviewTask = false,
+  hasArchitecture = false,
+  onDependencyCleanup,
+}: {
+  overviewTask?: boolean;
+  hasArchitecture?: boolean;
+  onDependencyCleanup: ReportDependencyCleanup;
+}) {
   const { apiClient, canWrite, projectId, sections } = useBrowserAccess();
+  const { t } = useI18n();
   const overviewProject = overviewTask ? projectId : undefined;
   const landingPath = (sections.tasks && TASK_LAYOUT_PATHS[readRememberedTaskLayout()])
     || (sections.docs && '/documentation')
@@ -113,7 +123,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [config, setConfig] = useState<BacklogConfig | null>(null);
   const availableTypes = React.useMemo(() => getTaskTypeValues(config), [config]);
-  const availableProjects = React.useMemo(() => getProjectValues(config), [config]);
   const [milestoneEntities, setMilestoneEntities] = useState<Milestone[]>([]);
   const [archivedMilestones, setArchivedMilestones] = useState<Milestone[]>([]);
   const [showReconnectToast, setShowReconnectToast] = useState(false);
@@ -304,14 +313,15 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     }
   }, [loadAllData, isInitialized]);
 
-  // Update document title when project name changes
+  // Update document title when project name or language changes
   const projectName = config?.projectName;
   React.useEffect(() => {
-    if (!projectName) return;
+    const titleName = projectName || (isInitialized === false ? "Backlog.md" : "");
+    if (!titleName) return;
     const previousTitle = document.title;
-    document.title = `${projectName} - Task Management`;
+    document.title = t("app.pageTitle", { projectName: titleName });
     return () => { document.title = previousTitle; };
-  }, [projectName]);
+  }, [projectName, isInitialized, t]);
 
   // Mark that we've been running after initial load
   useEffect(() => {
@@ -370,7 +380,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       clearTaskView();
       navigate(pageBeneath(location, overviewProject), {
         replace: true,
-        state: { taskRouteError: `"${routeTaskId}" is not a valid task ID.` } satisfies TaskRouteState,
+        state: { taskRouteError: t("app.invalidTaskId", { taskId: routeTaskId }) } satisfies TaskRouteState,
       });
       return;
     }
@@ -505,18 +515,18 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       clearTaskView();
       const message =
         error instanceof ApiError && error.status === 409
-          ? `Task "${taskId}" is ambiguous. Repair duplicate task IDs before opening this link.`
+          ? t("app.ambiguousTaskId", { taskId })
           : error instanceof ApiError && error.status === 400
-            ? `"${taskId}" is not a valid task ID.`
+            ? t("app.invalidTaskId", { taskId })
             : error instanceof ApiError && error.status === 404
-              ? `Task "${taskId}" was not found.`
-              : `Task "${taskId}" could not be opened. Try again.`;
+              ? t("app.taskNotFound", { taskId })
+              : t("app.taskOpenFailed", { taskId });
       navigate(pageBeneath(location, overviewProject), {
         replace: true,
         state: { taskRouteError: message } satisfies TaskRouteState,
       });
     },
-    [clearTaskView, location, navigate, overviewProject],
+    [clearTaskView, location, navigate, overviewProject, t],
   );
   const reportDetailReadFailureRef = useRef(reportDetailReadFailure);
   useEffect(() => {
@@ -565,7 +575,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   }, [detailSession, detailId, dataVersion]);
 
   const { isOnline, retry } = useBrowserConnection({
-    enabled: canWrite,
+    enabled: canWrite && isInitialized === true,
     projectId,
     onMessage(data) {
       const loadingState = parseBrowserLoadingState(data);
@@ -622,7 +632,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       console.error('Failed to archive task:', error);
       if (!readMovedFailureState(error, 'archiveState')) throw error;
       try {
-        window.alert('The task was archived, but committing the change failed. Check the repository before retrying.');
+        window.alert(t("app.archiveCommitFailed"));
       } catch {
         // A blocked dialog must not take the refresh down with it.
       }
@@ -663,7 +673,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       archivedMilestones={archivedMilestones}
       availablePriorities={config?.priorities}
       availableTypes={availableTypes}
-      availableProjects={availableProjects}
       isLoading={isLoading}
       loadError={loadError}
       hideEmptyColumns={config?.hideEmptyColumns ?? false}
@@ -681,7 +690,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     <Navigate
       to={pageBeneath(location, overviewProject)}
       replace
-      state={{ taskRouteError: 'That task link is not valid.' } satisfies TaskRouteState}
+      state={{ taskRouteError: t("app.invalidTaskLink") } satisfies TaskRouteState}
     />
   );
   const taskRoutes = sections.tasks && (
@@ -690,6 +699,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
       <Route path="board/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
+      <Route path="architecture" element={<ArchitecturePage projectId={projectId} />} />
       <Route path="statistics" element={<Statistics statuses={statuses} priorities={config?.priorities} isLoading={isLoading} dateFormat={config?.dateFormat} />} />
     </>
   );
@@ -736,7 +746,6 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
     availableTasks: tasks,
     availablePriorities: config?.priorities,
     availableTypes,
-    availableProjects,
     milestoneEntities,
     archivedMilestoneEntities: archivedMilestones,
     definitionOfDoneDefaults: config?.definitionOfDone ?? [],
@@ -777,7 +786,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
 
   return (
     <ProjectProvider config={config}>
-      <TaskIdIndexProvider tasks={tasks}>
+      <TaskIdIndexProvider tasks={tasks} docs={docs} decisions={decisions}>
         {overviewTask ? taskPage : <Routes location={pageLocation}>
           <Route
             path="/"
@@ -794,6 +803,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
                 error={loadError}
                 onRefreshData={refreshData}
                 duplicateRepairPlan={duplicateRepairPlan}
+                hasArchitecture={hasArchitecture}
                 taskPage={taskPage}
                 taskPresentation={taskRoute?.presentation}
               />
@@ -805,7 +815,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
             />
             {taskRoutes}
             {canWrite && (
-              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} projects={availableProjects} dateFormat={config?.dateFormat} />} />
+              <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} dateFormat={config?.dateFormat} />} />
             )}
             {projectRecordRoutes}
             <Route path="settings" element={<Settings />} />
@@ -829,13 +839,16 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
 
       {!isOnline && <HealthIndicator onRetry={retry} />}
       {showReconnectToast && (
-        <SuccessToast message="Connection restored!" onDismiss={() => setShowReconnectToast(false)} />
+        <SuccessToast message={t("app.connectionRestored")} onDismiss={() => setShowReconnectToast(false)} />
       )}
 
       {/* Task Creation Confirmation Toast */}
       {taskConfirmation && (
         <SuccessToast
-          message={`${taskConfirmation.isDraft ? 'Draft' : 'Task'} "${taskConfirmation.task.title}" created successfully! (${taskConfirmation.task.id.replace('task-', '')})`}
+          message={t(taskConfirmation.isDraft ? "app.draftCreated" : "app.taskCreated", {
+            title: taskConfirmation.task.title,
+            id: taskConfirmation.task.id.replace('task-', ''),
+          })}
           onDismiss={() => setTaskConfirmation(null)}
           icon={
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -849,7 +862,7 @@ export function AppContent({ overviewTask = false, onDependencyCleanup }: { over
   );
 }
 
-function App() {
+function App({ hasArchitecture = false }: { hasArchitecture?: boolean } = {}) {
   const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
   const projectId = browserSnapshot ? undefined : projectIdFromPath(window.location.pathname);
   const Router = browserSnapshot ? HashRouter : BrowserRouter;
@@ -858,10 +871,12 @@ function App() {
       {/* No transitions: the Tasks search field shows the URL, so a URL that renders late loses the keys typed meanwhile. */}
       <Router basename={projectId ? projectPageBase(projectId) : undefined} useTransitions={false}>
         <AddressBarLocationProvider>
-          <ThemeProvider>
-            <AppContent onDependencyCleanup={onDependencyCleanup} />
-            {toast}
-          </ThemeProvider>
+          <I18nProvider>
+            <ThemeProvider>
+              <AppContent hasArchitecture={hasArchitecture} onDependencyCleanup={onDependencyCleanup} />
+              {toast}
+            </ThemeProvider>
+          </I18nProvider>
         </AddressBarLocationProvider>
       </Router>
     </BrowserAccessProvider>

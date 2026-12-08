@@ -23,7 +23,7 @@
 
 .overview-waiting {
 	display: grid;
-	grid-template-columns: 14px 92px minmax(0, 1fr) 130px 150px 74px;
+	grid-template-columns: 14px 92px minmax(0, 1fr) minmax(140px, 190px) 150px 74px;
 	align-items: center;
 	column-gap: 10px;
 	min-height: 42px;

@@ -16,7 +16,7 @@ Create a task when work requires planning, decisions, or handoff notes. Search f
 
 For long lists, use `--max-count` and `--skip`, follow the printed `Next` command, or use `--count` for the total; command help covers the details.
 
-For scripts, `task list`, `task view`, `task <id>`, `draft list`, `decision list`, `decision view`, and `search` accept versioned `--json` output instead of `--plain`. `task list --json --watch` emits complete replacement responses; read successive JSON values, not individual lines. Filters and local scope are unchanged; intermediate edits may be coalesced. Restart for a fresh snapshot.
+For scripts, `task list`, `task view`, `task <id>`, `draft list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, `decision search`, and `search` accept versioned `--json` output instead of `--plain`. `task list --json --watch` emits complete replacement responses; read successive JSON values, not individual lines. Filters and local scope are unchanged; intermediate edits may be coalesced. Restart for a fresh snapshot.
 
 ### Decision Records
 
@@ -24,15 +24,15 @@ Create a decision with `backlog decision create "Title" --context "Why" --decisi
 
 Run `backlog config get decisionStatuses` to see the allowed decision statuses. Edit `decision_statuses` in the project configuration file to change them. Create and edit accept the configured values regardless of case and spaces. Creation defaults to the configured spelling of `proposed` when present, otherwise to the first status. Omit status when editing another field to keep a historical unlisted status.
 
-To record a replacement, use `backlog decision edit decision-1 --superseded-by decision-2`; this leaves status unchanged, or combine it with `-s superseded`. The replacement must identify one existing decision and cannot be the decision itself. Pass `--superseded-by ""` to clear the link. Changes set `updated_date`; omitted fields, unknown metadata and unmanaged text stay intact. Run `backlog decision edit --help` for details.
+To accept, reject, or supersede a decision cleanly, use `backlog decision accept decision-1`, `backlog decision reject decision-1`, or `backlog decision supersede decision-1 "Replacement title" --decision "New choice"` (or `backlog decision supersede decision-1 --with decision-2`). For low-level edits, `backlog decision edit decision-1 --superseded-by decision-2` updates the link directly (combine with `-s superseded` when needed, or pass `--superseded-by ""` to clear). The replacement must identify one existing decision, cannot be the decision itself, and cannot create a supersession cycle. Changes set `updated_date`; omitted fields, unknown metadata and unmanaged text stay intact. Run `backlog decision edit --help` for details.
 
 ### Required Guides
 
 Read the matching guide before taking these actions; this overview does not replace it:
 
-- `backlog instructions task-creation` — before creating or splitting tasks
-- `backlog instructions task-execution` — before planning, changing status or assignee, adding notes, or implementing
-- `backlog instructions task-finalization` — before checking acceptance criteria, writing final summaries, or marking work finished
+- `backlog agent-instructions task-creation` - before creating or splitting tasks
+- `backlog agent-instructions task-execution` - before planning, changing status or assignee, adding notes, or implementing
+- `backlog agent-instructions task-finalization` - before checking acceptance criteria, writing final summaries, or marking work finished
 
 Use `backlog <command> --help` before unfamiliar operations. Help describes fields, output, and examples.
 

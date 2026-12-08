@@ -1,7 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { DECISION_SECTION_KEYS, decisionSectionTitle } from "../../markdown/structured-sections";
+import { DECISION_SECTION_KEYS } from "../../markdown/structured-sections";
 import type { Decision, DecisionUpdateInput } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
 import DecisionPageLayout from "./DecisionPageLayout";
 import { configuredDecisionStatus, DecisionStatusSelect, useDecisionStatuses } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
@@ -33,6 +35,7 @@ interface DecisionEditorProps {
  */
 export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }: DecisionEditorProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t } = useI18n();
 	const { statuses, error: statusListError } = useDecisionStatuses();
 	const [initial] = useState(() => decisionFields(record));
 	const [fields, setFields] = useState(initial);
@@ -40,7 +43,7 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 	const [saving, setSaving] = useState(false);
 	const active = useRef(false);
 	const saveInFlight = useRef(false);
-	const statusControl = useRef<HTMLSelectElement>(null);
+	const statusControl = useRef<HTMLButtonElement>(null);
 	const saveErrorAlert = useRef<HTMLParagraphElement>(null);
 	useEffect(() => {
 		active.current = true;
@@ -94,15 +97,15 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 	const actions = (
 		<>
 			<button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
-				Cancel
+				{t("common.cancel")}
 			</button>
 			<button type="submit" className={PRIMARY_BUTTON} disabled={!canSave}>
-				{saving ? "Saving..." : record ? "Save" : "Create"}
+				{saving ? t("common.saving") : record ? t("common.save") : t("common.create")}
 			</button>
 		</>
 	);
 	const titleField = (
-		<RecordTitleField value={fields.title} placeholder="Decision title" onChange={(value) => change("title", value)} />
+		<RecordTitleField value={fields.title} placeholder={t("decisions.titlePlaceholder")} onChange={(value) => change("title", value)} />
 	);
 	const statusField = (
 		<DecisionStatusSelect
@@ -116,24 +119,27 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 	);
 	const sections = (
 		<div className="flex flex-col gap-[22px]">
-			{DECISION_SECTION_KEYS.map((key) => (
-				<section key={key} className="flex flex-col gap-3.5">
-					<h2 className="record-section-heading">{decisionSectionTitle(key)}</h2>
-					<MarkdownEditor
-						value={fields[key]}
-						onChange={(value) => change(key, value)}
-						height={220}
-						label={decisionSectionTitle(key)}
-					/>
-				</section>
-			))}
+			{DECISION_SECTION_KEYS.map((key) => {
+				const sectionTitle = t(`decisions.section.${key}` as TranslationKey);
+				return (
+					<section key={key} className="flex flex-col gap-3.5">
+						<h2 className="record-section-heading">{sectionTitle}</h2>
+						<MarkdownEditor
+							value={fields[key]}
+							onChange={(value) => change(key, value)}
+							height={220}
+							label={sectionTitle}
+						/>
+					</section>
+				);
+			})}
 		</div>
 	);
 
 	// The form fills the page (h-full), so the frame scrolls inside it and keeps its header, with Cancel and Save, pinned.
 	return (
 		<form
-			aria-label={record ? "Edit decision" : "New decision"}
+			aria-label={record ? t("decisions.editDecision") : t("decisions.newDecision")}
 			className="h-full"
 			onSubmit={save}
 			onKeyDown={(event) => {

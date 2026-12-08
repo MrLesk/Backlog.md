@@ -747,56 +747,6 @@ export class GitOperations {
 		return repoRoot === this.projectRoot ? null : repoRoot;
 	}
 
-	async listRemoteBranches(remote = "origin"): Promise<string[]> {
-		try {
-			// Fast-path: if no remotes, return empty
-			if (!(await this.hasAnyRemote())) return [];
-			const { stdout } = await this.execGit(["branch", "-r", "--format=%(refname:short)"], { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean)
-				.filter((branch) => branch.startsWith(`${remote}/`))
-				.map((branch) => branch.substring(`${remote}/`.length));
-		} catch {
-			// If remote doesn't exist or other error, return empty array
-			return [];
-		}
-	}
-
-	/**
-	 * List remote branches that have been active within the specified days
-	 * Much faster than listRemoteBranches for filtering old branches
-	 */
-	async listRecentRemoteBranches(daysAgo: number, remote = "origin"): Promise<string[]> {
-		try {
-			// Fast-path: if no remotes, return empty
-			if (!(await this.hasAnyRemote())) return [];
-			const { stdout } = await this.execGit(
-				["for-each-ref", "--format=%(refname:short)|%(committerdate:iso8601)", `refs/remotes/${remote}`],
-				{ readOnly: true },
-			);
-			const since = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
-			return (
-				stdout
-					.split("\n")
-					.map((l) => l.trim())
-					.filter(Boolean)
-					.map((line) => {
-						const [ref, iso] = line.split("|");
-						return { ref, t: Date.parse(iso || "") };
-					})
-					.filter((x) => Number.isFinite(x.t) && x.t >= since && x.ref)
-					.map((x) => x.ref?.replace(`${remote}/`, ""))
-					// Filter out invalid/ambiguous entries that would normalize to empty or "origin"
-					.filter((b): b is string => Boolean(b))
-					.filter((b) => b !== "HEAD" && b !== remote && b !== `${remote}`)
-			);
-		} catch {
-			return [];
-		}
-	}
-
 	async listRecentBranches(daysAgo: number): Promise<string[]> {
 		return (await this.listRecentBranchTips(daysAgo)).map((tip) => tip.name);
 	}
@@ -855,21 +805,6 @@ export class GitOperations {
 			return tips
 				.filter((tip): tip is GitBranchTip => tip !== null)
 				.sort((left, right) => left.name.localeCompare(right.name));
-		}
-	}
-
-	async listLocalBranches(): Promise<string[]> {
-		if (!(await this.isRepository())) {
-			return [];
-		}
-		try {
-			const { stdout } = await this.execGit(["branch", "--format=%(refname:short)"], { readOnly: true });
-			return stdout
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean);
-		} catch {
-			return [];
 		}
 	}
 
@@ -1084,43 +1019,6 @@ export class GitOperations {
 		}
 
 		return out;
-	}
-
-	async getFileLastModifiedBranch(filePath: string): Promise<string | null> {
-		if (!(await this.isRepository())) {
-			return null;
-		}
-		try {
-			// Get the hash of the last commit that touched the file
-			const { stdout: commitHash } = await this.execGit(["log", "-1", "--format=%H", "--", filePath], {
-				readOnly: true,
-			});
-			if (!commitHash) return null;
-
-			// Find all branches that contain this commit
-			const { stdout: branches } = await this.execGit([
-				"branch",
-				"-a",
-				"--contains",
-				commitHash.trim(),
-				"--format=%(refname:short)",
-			]);
-
-			if (!branches) return "main"; // Default to main if no specific branch found
-
-			// Prefer non-remote branches and 'main' or 'master'
-			const branchList = branches
-				.split("\n")
-				.map((b) => b.trim())
-				.filter(Boolean);
-			const mainBranch = branchList.find((b) => b === "main" || b === "master");
-			if (mainBranch) return mainBranch;
-
-			const nonRemote = branchList.find((b) => !b.startsWith("remotes/"));
-			return nonRemote || branchList[0] || "main";
-		} catch {
-			return null;
-		}
 	}
 
 	private async execGit(

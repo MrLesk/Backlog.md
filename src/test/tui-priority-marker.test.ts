@@ -19,10 +19,10 @@ describe("TUI priority marker", () => {
 	const priorities = ["now", "next", "later"];
 
 	it("takes the place of the dash before the title on a task list row", () => {
-		expect(formatTaskViewerListItem(createTask({ priority: "later" }), undefined, undefined, priorities)).toContain(
+		expect(formatTaskViewerListItem(createTask({ priority: "later" }), undefined, priorities)).toContain(
 			"{bold}TASK-1{/bold} {green-fg}↓{/green-fg} Marked task",
 		);
-		expect(formatTaskViewerListItem(createTask(), undefined, undefined, priorities)).toContain(
+		expect(formatTaskViewerListItem(createTask(), undefined, priorities)).toContain(
 			"{bold}TASK-1{/bold} - Marked task",
 		);
 	});

@@ -1,5 +1,5 @@
 import { renderConfiguredTaskIds } from "../commands/help-schema.ts";
-import { INSTRUCTION_GUIDES } from "../mcp/workflow-guides.ts";
+import { INSTRUCTION_GUIDES } from "../guidelines/cli-instructions/index.ts";
 
 type RootEntryOptions = {
 	version: string;
@@ -42,9 +42,12 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 
 	if (workspace) {
 		lines.push(sectionTitle("Workspace:", color));
-		lines.push(commandLine("backlog workspace list", "List projects and their keys"));
-		lines.push(commandLine("backlog --workspace-project <key> board", "Open a project board"));
-		lines.push(commandLine("backlog browser", "Open the workspace Overview"));
+		lines.push(commandLine("backlog board", "Open the 3-tab Projects / Kanban / Tasks TUI"));
+		lines.push(commandLine("backlog overview", "Open Workspace Projects Home & Waiting for You"));
+		lines.push(commandLine("backlog workspace list", "List workspace projects and task counts"));
+		lines.push(commandLine("backlog workspace add <path>", "Add a Backlog project to this workspace"));
+		lines.push(commandLine("backlog task list", "Browse or stream tasks across all projects"));
+		lines.push(commandLine("backlog browser", "Open the workspace Web UI and C4 map"));
 		lines.push("");
 	} else if (!initialized) {
 		lines.push("This directory is not initialized for Backlog.md.", "");
@@ -65,9 +68,12 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 	}
 
 	lines.push(sectionTitle("Local instructions:", color));
-	lines.push(commandLine("backlog instructions", "List workflow guides"));
+	lines.push(commandLine("backlog instructions", "Open or print shipped human guides"));
+	lines.push(commandLine("backlog instructions authoring", "Authoring reference for tasks, docs, and decisions"));
+	lines.push(commandLine("backlog agent-instructions", "Print the AI agent overview and guide index"));
 	for (const guide of INSTRUCTION_GUIDES) {
-		lines.push(commandLine(`backlog instructions ${guide.key}`, guide.description));
+		if (guide.key === "overview") continue;
+		lines.push(commandLine(`backlog agent-instructions ${guide.key}`, guide.description));
 	}
 	lines.push("");
 

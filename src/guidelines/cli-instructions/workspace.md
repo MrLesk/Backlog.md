@@ -1,43 +1,39 @@
 ## Backlog.md workspace
 
-This folder groups independent Backlog projects. Start with `backlog workspace list --plain` and choose the project key for the work. Each key names one checkout, which may be outside this folder.
+This folder composes nested Backlog projects recursively via `projects` in `backlog/config.yml` (or `backlog.config.yml`). Start with `backlog workspace list --plain` to inspect available project names and relative paths.
 
-Run project commands with the selected key:
+Run commands inside a specific project with `--project <project>` (accepted before or after subcommands):
 
-- `backlog --workspace-project api task list --plain`
-- `backlog --workspace-project api task view TASK-1 --plain`
-- `backlog --workspace-project api instructions overview` for that project's workflow
-- `backlog --workspace-project api board` for its terminal board
+- `backlog task list --project api --plain`
+- `backlog task view TASK-1 --project api --plain`
+- `backlog --project api agent-instructions` for that project's workflow
+- `backlog board` for the unified 3-tab terminal view (`Projects`, `Kanban`, `Tasks`), or `backlog board --project api` to start on `api`'s Kanban tab
 
-When two projects both have `TASK-1`, the key selects the project to read or update. If the intended project is unclear, ask the person who requested the work. To hand a task to someone starting inside a project, start them in the checkout path printed by `workspace list`; they can use the usual project commands there.
+Aggregated read commands also work directly from the workspace root:
+
+- `backlog task list --plain` lists active tasks across all mounted projects
+- `backlog task list --needs-feedback --plain --watch` (or `--json --watch`) streams open questions across the workspace
+- `backlog search "auth" --plain` searches tasks, docs, and decisions across the tree
+
+Every project in a workspace has a unique name and ID across the entire recursive tree. When two projects both have `TASK-1`, pass `--project <project>` (`backlog task view TASK-1 --project api --plain`) to choose one. Pass `--project .` to target tasks stored directly in this workspace root.
 
 ### Workspace documents and decisions
 
-Use `backlog workspace doc` and `backlog workspace decision` to manage shared records. Their create, read and edit commands work the same way as the project's commands. Use `backlog workspace decision promote api decision-1` to move a decision out of project `api` and into the workspace. The command prints its workspace ID. IDs belong to one scope, so a matching number in another project means a different record.
+Use `backlog doc` and `backlog decision` to manage shared documents and architecture decisions in this workspace's `backlog/` folder. Use `backlog decision promote decision-1 --project api` to promote a decision out of project `api` into this workspace, and `backlog decision demote decision-1` (or `backlog decision demote decision-1 --project web`) to move a workspace decision down into a project.
 
-A replacement decision must belong to the same owner as the decision it supersedes. Before promoting either decision, clear the link in the project with `backlog decision edit <id> --superseded-by ""`. Restore an archived decision before editing it. If you move both decisions, use `backlog workspace decision edit <old-id> --superseded-by <replacement-id>` with their new workspace IDs.
+### Configuring workspace projects
 
-When working in a project from this workspace, follow its project-specific decision if it differs from shared guidance. A session opened directly in the project sees only its own records. The workspace stores shared records in `backlog/` next to its manifest. Set `backlog_directory` in the workspace file to `.backlog` or another relative folder to use a different location.
-
-### Workspace file
-
-Run `backlog workspace list` in the directory containing `backlog-workspace.yml`, or use `backlog workspace list --file <path>` to select a file. Add or remove projects by editing the file:
+Add, list, or remove child repositories with CLI commands or by editing `projects` in `backlog/config.yml`:
 
 ```yaml
+project_name: Acme Platform
 projects:
-  api:
-    path: ../services/api
-    name: Platform API
-  web:
-    path: ../website
+  - ./commerce
+  - ./identity
 ```
 
-Choose a stable key for each project, starting with a letter or digit and using letters, digits, underscores or hyphens. Each path names a checkout and can be absolute or relative to the workspace file. The optional name overrides the name in that project's configuration. The command reports each project's task prefix and active task counts by status, including any project it could not read and the reason. Choose `--plain` for text or `--json` for versioned machine-readable output. Listing projects leaves the workspace and its checkouts unchanged.
+- `backlog workspace add ./shop-fe ./shop-be`
+- `backlog workspace remove shop-fe`
+- `backlog workspace list --json`
 
-Use `--workspace-file <path>` before a command if the manifest has a different name. For example, `backlog --workspace-file team.yml --workspace-project api task list --plain`.
-
-From the workspace folder, run `backlog agents --update-instructions` to install the short startup instruction for your tools. Choose AGENTS.md for Codex or Antigravity and CLAUDE.md for Claude Code. The instruction asks Backlog for the workflow in the current folder.
-
-Installing instructions for a nonstandard manifest writes its filename to `.backlog-workspace` beside it. The startup command then opens that workspace from its folder. A checkout still opens its own project. Use separate folders to install startup instructions for different workspaces.
-
-In the terminal, open `backlog workspace browse` to read or edit shared records and move a decision from a project. With MCP, use the `workspace_document_*` and `workspace_decision_*` tools. Give `workspace_decision_promote` the source project key and its decision ID.
+Each path is relative to the workspace folder, and child workspaces compose recursively with automatic cycle protection and duplicate-name rejection.

@@ -23,7 +23,7 @@ backlog init --no-git
 After initialization, run:
 
 ```bash
-backlog instructions overview
+backlog agent-instructions
 ```
 
 That command prints the current workflow guidance.

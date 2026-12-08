@@ -81,7 +81,6 @@ const renderBoard = (isLoading: boolean, error?: Error): string =>
 				milestoneEntities={[]}
 				archivedMilestones={[]}
 				availableTypes={[]}
-				availableProjects={[]}
 				isLoading={isLoading}
 				loadError={error}
 				hideEmptyColumns={false}

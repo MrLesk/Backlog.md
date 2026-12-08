@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { type CodeToken, codeLines, type TokenKind } from "../lib/code-tokens";
 import { CopyPathButton, EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { FileIcon } from "./TaskFileList";
@@ -30,6 +31,7 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
  */
 export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	const { apiClient } = useBrowserAccess();
+	const { t, tPlural } = useI18n();
 	const [read, setRead] = useState<FileRead | null>(null);
 	const editor = useOpenInEditor(path);
 
@@ -57,13 +59,13 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	);
 
 	return (
-		<section aria-label="File viewer" className="min-w-0 overflow-hidden rounded-[10px] border border-line">
+		<section aria-label={t("taskDetails.fileViewer")} className="min-w-0 overflow-hidden rounded-[10px] border border-line">
 			<div className="flex min-h-[46px] flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line-soft px-2 py-1.5">
 				<button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
 					<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
 						<path d="M13 8H3.5M7 4 3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
 					</svg>
-					Back
+					{t("common.back")}
 				</button>
 				<span className="flex min-w-0 items-center gap-[7px] font-mono text-[12.5px] leading-[1.3] font-medium text-ink wrap-anywhere">
 					<span className="flex shrink-0 text-ink-3">
@@ -73,7 +75,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 				</span>
 				{lines && (
 					<span className="font-mono text-xs whitespace-nowrap text-ink-3">
-						{lines.length} {lines.length === 1 ? "line" : "lines"}
+						{tPlural(lines.length, "taskDetails.lineOne", "taskDetails.lineOther")}
 					</span>
 				)}
 				<span className="ml-auto flex items-center gap-1">
@@ -84,7 +86,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 						className={SECONDARY_BUTTON}
 					>
 						<EditorIcon />
-						Open in editor
+						{t("taskDetails.openInEditor")}
 					</button>
 					<CopyPathButton path={path} />
 				</span>
@@ -126,7 +128,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 				</ol>
 			) : (
 				<p role="status" className="px-4 py-3 text-sm text-ink-2">
-					{current && "error" in current ? current.error : "Loading…"}
+					{current && "error" in current ? current.error : t("common.loadingEllipsis")}
 				</p>
 			)}
 		</section>

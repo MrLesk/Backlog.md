@@ -45,7 +45,6 @@ describe("BacklogServer cleanup endpoints", () => {
 			projectName: "Server Cleanup",
 			statuses: ["To Do", "Review", "Closed"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			remoteOperations: false,
 		});
@@ -278,7 +277,6 @@ describe("BacklogServer archive endpoint and a task on another branch", () => {
 			projectName: "Server Archive",
 			statuses: ["To Do", "In Progress", "Done"],
 			labels: [],
-			milestones: [],
 			dateFormat: "YYYY-MM-DD",
 			checkActiveBranches: true,
 			remoteOperations: false,

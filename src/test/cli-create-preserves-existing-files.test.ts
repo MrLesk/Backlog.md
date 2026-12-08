@@ -285,7 +285,7 @@ describe("a title change moves only the file the record was loaded from", () => 
 		it(`document: renames its own file to "${newTitle}" and keeps another record that shares its number`, async () => {
 			const other = await createGuideAndRecordSharingItsNumber(DOCUMENT);
 
-			const updated = await backlog("doc", "update", "doc-1", "--title", newTitle);
+			const updated = await backlog("doc", "edit", "doc-1", "--title", newTitle);
 
 			expect(updated.exitCode).toBe(0);
 			expect(await readFolder(recordsDir(DOCUMENT))).toEqual({
@@ -312,7 +312,7 @@ describe("a title change moves only the file the record was loaded from", () => 
 		await createGuideAndRecordSharingItsNumber(DOCUMENT);
 		const before = await readFolder(recordsDir(DOCUMENT));
 
-		const refused = await backlog("doc", "update", "doc-1", "--title", "Other");
+		const refused = await backlog("doc", "edit", "doc-1", "--title", "Other");
 
 		expect(refused.exitCode).toBe(1);
 		expect(refused.stderr).toContain(join("backlog", "docs", fileName(DOCUMENT, 1, "Other")));

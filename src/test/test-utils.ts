@@ -393,12 +393,11 @@ async function initializeTestProjectWithOptions(
 		: undefined;
 	const configLocation = backlogDirectorySource === "custom" ? "root" : "folder";
 
-	await initializeProjectShared(core, {
+	const initResult = await initializeProjectShared(core, {
 		projectName,
 		backlogDirectory,
 		backlogDirectorySource,
 		configLocation,
-		integrationMode: "none",
 		filesystemOnly,
 		advancedConfig: {
 			autoCommit: false,
@@ -407,6 +406,10 @@ async function initializeTestProjectWithOptions(
 
 	if (autoCommit) {
 		const repoRoot = await core.gitOps.stageBacklogDirectory(core.filesystem.backlogDirName);
+		const agentPaths = initResult.agentInstructionResults.map((entry) => entry.filePath);
+		if (agentPaths.length > 0) {
+			await core.gitOps.addFiles(agentPaths);
+		}
 		await core.gitOps.commitChanges(`backlog: Initialize backlog project: ${projectName}`, repoRoot);
 	}
 }

@@ -1,12 +1,15 @@
 import { type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { resolveDecisionCapabilities } from "../../core/record-lifecycle";
 import {
 	DECISION_SECTION_KEYS,
-	decisionSectionTitle,
 	getAdditionalDecisionMarkdown,
 } from "../../markdown/structured-sections";
-import type { Decision } from "../../types";
+import { decisionIdsEqual } from "../../utils/decision-id";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
+import type { TranslationKey } from "../i18n";
+import type { DecisionWithDetail } from "../lib/api";
 import { collectReadingSections } from "../utils/reading-markdown";
 import DecisionPageLayout from "./DecisionPageLayout";
 import {
@@ -14,6 +17,7 @@ import {
 	DecisionStatusBadge,
 	DecisionStatusMark,
 	DecisionStatusSelect,
+	ReplacementDecisionLink,
 	useDecisionStatuses,
 } from "./DecisionStatus";
 import MermaidMarkdown from "./MermaidMarkdown";
@@ -23,7 +27,7 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 type StatusPlace = "bar" | "property";
 
 interface DecisionReaderProps {
-	record: Decision;
+	record: DecisionWithDetail;
 	actions?: ReactNode;
 	notice?: ReactNode;
 	dateFormat?: string;
@@ -37,17 +41,18 @@ interface DecisionReaderProps {
 /** The decision page while it is read. DecisionEditor is the same page while the decision is edited. */
 export default function DecisionReader({ record, actions, notice, dateFormat, onStatusSaved }: DecisionReaderProps) {
 	const { theme } = useTheme();
+	const { t } = useI18n();
 	const { apiClient } = useBrowserAccess();
 	const markdown = useMemo(
 		() =>
 			collectReadingSections([
 				...DECISION_SECTION_KEYS.map((key) => ({
-					title: decisionSectionTitle(key),
-					body: record[key]?.trim() || "Not recorded",
+					title: t(`decisions.section.${key}` as TranslationKey),
+					body: record[key]?.trim() || t("decisions.notRecorded"),
 				})),
 				{ body: getAdditionalDecisionMarkdown(record.rawContent) },
 			]),
-		[record],
+		[record, t],
 	);
 
 	const canChangeStatus = onStatusSaved !== undefined;
@@ -57,13 +62,21 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 	const [saveFailure, setSaveFailure] = useState<{ place: StatusPlace; message: string } | null>(null);
 	// A ref as well as the state: two activations in one render both see the state as it was.
 	const saveInFlight = useRef(false);
-	const statusControl = useRef<HTMLSelectElement>(null);
+	const statusControl = useRef<HTMLButtonElement>(null);
 	const propertyFailureId = useId();
 
-	// Projects configure their own statuses, and the CLI matches them without regard to letter case. A button saves
-	// only a status the project has, in its configured spelling.
-	const accepted = statuses.find((status) => status.toLowerCase() === "accepted");
-	const rejected = statuses.find((status) => status.toLowerCase() === "rejected");
+	// Capabilities come from Core on live detail responses, or resolveDecisionCapabilities for plain mocks.
+	const capabilities = useMemo(() => {
+		if (!canChangeStatus) {
+			return resolveDecisionCapabilities(record, statuses, true);
+		}
+		if (statuses.length > 0) {
+			return resolveDecisionCapabilities(record, statuses, false);
+		}
+		return record.capabilities ?? resolveDecisionCapabilities(record, statuses, false);
+	}, [canChangeStatus, record, statuses]);
+	const accepted = capabilities.canAccept ? capabilities.acceptedStatus : undefined;
+	const rejected = capabilities.canReject ? capabilities.rejectedStatus : undefined;
 	const currentStatus = configuredDecisionStatus(record.status, statuses);
 
 	/** Accept, Reject and the Status control all save here, with the update the decision editor sends for a status. */
@@ -119,10 +132,28 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 			outlineKey={markdown.source}
 		>
 			{notice}
+			{record.supersededBy && (
+				<div className="flex min-h-11 flex-wrap items-center gap-2 rounded-[10px] border border-dashed border-line bg-surface-2/70 px-3.5 py-2.5 text-sm text-ink-2">
+					<DecisionStatusMark status="superseded" />
+					<span>{t("decisions.supersededBanner")}</span>
+					<ReplacementDecisionLink id={record.supersededBy} />
+					{record.lineage?.supersededBy && record.lineage.supersededBy.title !== record.supersededBy && (
+						<span className="truncate font-medium text-ink">{record.lineage.supersededBy.title}</span>
+					)}
+					{record.lineage?.activeSuccessor &&
+						!decisionIdsEqual(record.lineage.activeSuccessor.id, record.supersededBy) && (
+							<span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-ink">
+								<span>{t("decisions.activeSuccessor")}</span>
+								<ReplacementDecisionLink id={record.lineage.activeSuccessor.id} />
+								<span className="font-medium">{record.lineage.activeSuccessor.title}</span>
+							</span>
+						)}
+				</div>
+			)}
 			{record.status.toLowerCase() === "proposed" && (
 				<>
 					<div className="flex min-h-12 flex-wrap items-center gap-2.5 rounded-[10px] border border-you/30 bg-you-bg py-2.5 pr-2.5 pl-3.5 text-sm font-medium text-you">
-						<DecisionStatusMark status={record.status} /> Proposed, not decided yet
+						<DecisionStatusMark status={record.status} /> {t("decisions.proposedNotDecided")}
 						{/* The statuses stay loaded when the decision is archived while open, so check canChangeStatus too. */}
 						{canChangeStatus && (accepted || rejected) && (
 							<div className="ml-auto flex gap-1.5">
@@ -146,7 +177,7 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 										>
 											<path d="m3.5 8.5 3 3 6-7" />
 										</svg>
-										Accept
+										{t("decisions.accept")}
 									</button>
 								)}
 								{rejected && (
@@ -156,7 +187,7 @@ export default function DecisionReader({ record, actions, notice, dateFormat, on
 										className={SECONDARY_BUTTON}
 										onClick={() => void saveStatus(rejected, "bar")}
 									>
-										Reject
+										{t("decisions.reject")}
 									</button>
 								)}
 							</div>

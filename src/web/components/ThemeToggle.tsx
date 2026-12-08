@@ -1,13 +1,17 @@
 import React from 'react';
-import { useTheme } from '../contexts/ThemeContext';
+import { useI18n } from '../contexts/I18nContext';
+import { useOptionalTheme } from '../contexts/ThemeContext';
 
 /**
  * The theme switch at the foot of the sidebar: an outline icon at the size of the sidebar's other icons, in a button as
  * tall as a sidebar row (a touch target in the drawer, compact from lg up).
  */
 const ThemeToggle: React.FC = () => {
-	const { theme, toggleTheme } = useTheme();
-	const label = `Switch to ${theme === 'light' ? 'dark' : 'light'} mode`;
+	const themeContext = useOptionalTheme();
+	const { t } = useI18n();
+	if (!themeContext) return null;
+	const { theme, toggleTheme } = themeContext;
+	const label = theme === 'light' ? t('theme.switchToDark') : t('theme.switchToLight');
 
 	return (
 		<button

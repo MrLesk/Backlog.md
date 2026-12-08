@@ -228,39 +228,6 @@ Invalid content`,
 			expect(tasks.map((t) => t.id)).toEqual(["TASK-1", "TASK-2", "TASK-2.1", "TASK-2.2", "TASK-2.10"]); // IDs normalized to uppercase
 		});
 
-		it("should filter tasks by status and assignee", async () => {
-			await filesystem.saveTask({
-				...sampleTask,
-				id: "task-1",
-				status: "To Do",
-				assignee: ["alice"],
-				title: "Task 1",
-			});
-			await filesystem.saveTask({
-				...sampleTask,
-				id: "task-2",
-				status: "Done",
-				assignee: ["bob"],
-				title: "Task 2",
-			});
-			await filesystem.saveTask({
-				...sampleTask,
-				id: "task-3",
-				status: "To Do",
-				assignee: ["bob"],
-				title: "Task 3",
-			});
-
-			const statusFiltered = await filesystem.listTasks({ status: "to do" });
-			expect(statusFiltered.map((t) => t.id)).toEqual(["TASK-1", "TASK-3"]); // IDs normalized to uppercase
-
-			const assigneeFiltered = await filesystem.listTasks({ assignee: "bob" });
-			expect(assigneeFiltered.map((t) => t.id)).toEqual(["TASK-2", "TASK-3"]); // IDs normalized to uppercase
-
-			const combinedFiltered = await filesystem.listTasks({ status: "to do", assignee: "bob" });
-			expect(combinedFiltered.map((t) => t.id)).toEqual(["TASK-3"]); // IDs normalized to uppercase
-		});
-
 		it("should demote a task to drafts with new draft- ID", async () => {
 			await filesystem.saveTask(sampleTask);
 
@@ -362,7 +329,6 @@ Invalid content`,
 				defaultStatus: "Ready",
 				statuses: ["Ready", "In Progress", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-MM-dd",
 			};
 			await filesystem.saveConfig(customConfig);
@@ -404,7 +370,6 @@ Invalid content`,
 				projectName: "Custom Prefix Project",
 				statuses: ["To Do", "In Progress", "Done"],
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-MM-dd",
 				prefixes: {
 					task: "JIRA",

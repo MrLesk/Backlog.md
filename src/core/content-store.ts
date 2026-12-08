@@ -7,12 +7,9 @@ import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "..
 import { watchConfigFile } from "../utils/config-watcher.ts";
 import { documentIdKey, documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
 import { normalizeDocumentRelativePath } from "../utils/document-path.ts";
-import { normalizePriorityValue } from "../utils/priority-config.ts";
-import { matchesProjectFilter } from "../utils/project-config.ts";
-import { normalizeStatusSet, statusMatchesSet } from "../utils/status-filter.ts";
 import { canonicalTaskId, normalizeTaskId, normalizeTaskIdentity, taskIdsEqual } from "../utils/task-path.ts";
+import { applyTaskFilters } from "../utils/task-search.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
-import { matchesTaskTypeFilter } from "../utils/task-type-config.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import {
 	idsWithDifferentFilenameTitles,
@@ -231,6 +228,19 @@ export class ContentStore {
 		});
 	}
 
+	async refreshContentRecords(): Promise<void> {
+		this.assertOpen();
+		if (!this.initialized) {
+			await this.ensureInitialized();
+			return;
+		}
+		const epoch = this.rootWatcherEpoch;
+		await this.enqueueRoot(epoch, async () => {
+			await this.refreshDocumentsFromDisk(undefined, epoch);
+			await this.refreshDecisionsFromDisk(undefined, epoch);
+		});
+	}
+
 	async refreshLocalTaskCorpus(): Promise<void> {
 		if (!this.initialized) {
 			await this.ensureInitialized();
@@ -299,41 +309,7 @@ export class ContentStore {
 			throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		}
 
-		let tasks = this.cachedTasks;
-		if (filter?.status) {
-			// Any of the given statuses. Repeating -s used to overwrite rather than accumulate, so
-			// "list everything unfinished" silently returned whatever matched the last one alone.
-			const wanted = normalizeStatusSet(filter.status);
-			if (wanted.size > 0) {
-				tasks = tasks.filter((task) => statusMatchesSet(wanted, task.status));
-			}
-		}
-		if (filter?.excludeStatus) {
-			const excluded = normalizeStatusSet(filter.excludeStatus);
-			if (excluded.size > 0) {
-				tasks = tasks.filter((task) => !statusMatchesSet(excluded, task.status));
-			}
-		}
-		if (filter?.type) {
-			tasks = tasks.filter((task) => matchesTaskTypeFilter(task.type, filter.type));
-		}
-		if (filter?.project) {
-			tasks = tasks.filter((task) => matchesProjectFilter(task.project, filter.project));
-		}
-		if (filter?.assignee) {
-			const assignee = filter.assignee;
-			tasks = tasks.filter((task) => task.assignee.includes(assignee));
-		}
-		if (filter?.priority) {
-			const priority = normalizePriorityValue(filter.priority);
-			tasks = tasks.filter((task) => normalizePriorityValue(task.priority) === priority);
-		}
-		if (filter?.parentTaskId) {
-			const parentFilter = filter.parentTaskId;
-			tasks = tasks.filter((task) => task.parentTaskId && taskIdsEqual(parentFilter, task.parentTaskId));
-		}
-
-		return tasks.slice();
+		return filter ? applyTaskFilters(this.cachedTasks, filter) : this.cachedTasks.slice();
 	}
 
 	getTaskCorpusSnapshot(): TaskCorpusSnapshot {

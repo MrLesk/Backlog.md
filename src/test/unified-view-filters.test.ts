@@ -44,46 +44,6 @@ describe("unified view filter state", () => {
 		expect(applyTaskFilters(tasks, { type: shared.typeFilter }).map((task) => task.id)).toEqual(["task-1"]);
 	});
 
-	it("carries project filters into the kanban shared filters, and the task filter honours them", () => {
-		const tasks: Task[] = [
-			{
-				id: "task-1",
-				title: "Web task",
-				status: "To Do",
-				project: "Web",
-				assignee: [],
-				createdDate: "2026-07-10",
-				labels: [],
-				dependencies: [],
-			},
-			{
-				id: "task-2",
-				title: "API task",
-				status: "To Do",
-				project: "API",
-				assignee: [],
-				createdDate: "2026-07-10",
-				labels: [],
-				dependencies: [],
-			},
-			{
-				id: "task-3",
-				title: "Unprojected task",
-				status: "To Do",
-				assignee: [],
-				createdDate: "2026-07-10",
-				labels: [],
-				dependencies: [],
-			},
-		];
-		const unified = createUnifiedViewFilters({ project: ["Web"] });
-		const shared = createKanbanSharedFilters(unified);
-
-		expect(unified.projectFilter).toEqual(["Web"]);
-		expect(shared.projectFilter).toEqual(["Web"]);
-		expect(applyTaskFilters(tasks, { project: shared.projectFilter }).map((task) => task.id)).toEqual(["task-1"]);
-	});
-
 	it("initializes milestone filter from options", () => {
 		const labels = ["backend"];
 		const filters = createUnifiedViewFilters({

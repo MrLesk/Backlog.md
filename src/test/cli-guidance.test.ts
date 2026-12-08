@@ -30,37 +30,62 @@ describe("CLI Integration", () => {
 			expect(result.exitCode).toBe(0);
 			expect(output).toContain("Backlog.md v");
 			expect(output).toContain("Local instructions:");
-			expect(output).toContain("backlog instructions overview");
+			expect(output).toContain("backlog instructions");
+			expect(output).toContain("backlog agent-instructions");
 			expect(output).not.toContain("unknown option '--plain'");
 			expect(output).not.toContain("\u001B[");
 			expect(output).not.toContain("\u001B]");
 		});
 	});
 
-	describe("backlog instructions command", () => {
-		it("prints the guide index by default", async () => {
-			const output = await $`bun ${CLI_PATH} instructions`.cwd(TEST_DIR).text();
+	describe("backlog instructions (human guides)", () => {
+		it("prints human overview and authoring guides in plain Markdown when piped or --plain", async () => {
+			const defaultOverview = normalizeCliOutput(await $`bun ${CLI_PATH} instructions`.cwd(TEST_DIR).text());
+			const plainOverview = normalizeCliOutput(
+				await $`bun ${CLI_PATH} instructions overview --plain`.cwd(TEST_DIR).text(),
+			);
+			const authoring = normalizeCliOutput(
+				await $`bun ${CLI_PATH} instructions authoring --plain`.cwd(TEST_DIR).text(),
+			);
 
-			expect(output).toContain("Backlog.md instructions");
-			expect(output).toContain("Start here:");
-			expect(output).toMatch(/'backlog instructions overview'\s+Required first read before answering any user request/);
-			expect(output).not.toMatch(/^\s+'backlog instructions'\s+List workflow guides/m);
-			expect(output).toContain("task-creation");
-			expect(output).toContain("task-execution");
-			expect(output).toContain("task-finalization");
-			expect(output).toContain("init-required");
+			expect(defaultOverview).toBe(plainOverview);
+			expect(defaultOverview).toContain("# Overview");
+			expect(defaultOverview).toContain("## Core loop");
+			expect(defaultOverview).toContain("backlog instructions authoring");
+			expect(authoring).toContain("# Authoring");
+			expect(authoring).toContain("Task purpose vs implementation:");
+		});
+
+		it("rejects unknown human guides with valid options", async () => {
+			const result = await $`bun ${CLI_PATH} instructions does-not-exist`.cwd(TEST_DIR).nothrow().quiet();
+			const output = result.stdout.toString() + result.stderr.toString();
+
+			expect(result.exitCode).toBe(1);
+			expect(output).toContain("Unknown human guide: does-not-exist");
+			expect(output).toContain("Valid guides: overview, authoring");
+		});
+	});
+
+	describe("backlog agent-instructions command", () => {
+		it("prints the agent overview and task guide table by default", async () => {
+			const output = await $`bun ${CLI_PATH} agent-instructions`.cwd(TEST_DIR).text();
+
+			expect(output).toContain("## Backlog.md Overview (CLI)");
+			expect(output).toContain("### Task Guides");
+			expect(output).toContain("backlog agent-instructions task-creation");
+			expect(output).toContain("backlog agent-instructions task-execution");
+			expect(output).toContain("backlog agent-instructions task-finalization");
+			expect(output).toContain("backlog agent-instructions init-required");
 			expect(output).toContain("How to verify, summarize, and finish work");
 			expect(output).not.toContain("mark work Done");
-			expect(output).not.toContain("--plain");
 			expect(output).not.toContain("\u001B[");
 			expect(output).not.toContain("MCP Tools Quick Reference");
 			expect(output).not.toContain("task_search");
 			expect(output).not.toContain("backlog://workflow/");
-			expect(output).not.toContain("Always operate through MCP tools");
 		});
 
-		it("lists available instruction guides", async () => {
-			const output = await $`bun ${CLI_PATH} instructions --list`.cwd(TEST_DIR).text();
+		it("lists available agent instruction guides", async () => {
+			const output = await $`bun ${CLI_PATH} agent-instructions --list`.cwd(TEST_DIR).text();
 
 			expect(output).toContain("overview");
 			expect(output).toContain("task-creation");
@@ -69,16 +94,20 @@ describe("CLI Integration", () => {
 			expect(output).toContain("init-required");
 		});
 
-		it("prints selected instruction guides", async () => {
-			const overview = normalizeCliOutput(await $`bun ${CLI_PATH} instructions overview`.cwd(TEST_DIR).text());
-			const taskCreation = normalizeCliOutput(await $`bun ${CLI_PATH} instructions task-creation`.cwd(TEST_DIR).text());
+		it("prints selected agent instruction guides", async () => {
+			const overview = normalizeCliOutput(await $`bun ${CLI_PATH} agent-instructions overview`.cwd(TEST_DIR).text());
+			const taskCreation = normalizeCliOutput(
+				await $`bun ${CLI_PATH} agent-instructions task-creation`.cwd(TEST_DIR).text(),
+			);
 			const taskExecution = normalizeCliOutput(
-				await $`bun ${CLI_PATH} instructions task-execution`.cwd(TEST_DIR).text(),
+				await $`bun ${CLI_PATH} agent-instructions task-execution`.cwd(TEST_DIR).text(),
 			);
 			const taskFinalization = normalizeCliOutput(
-				await $`bun ${CLI_PATH} instructions task-finalization`.cwd(TEST_DIR).text(),
+				await $`bun ${CLI_PATH} agent-instructions task-finalization`.cwd(TEST_DIR).text(),
 			);
-			const initRequired = normalizeCliOutput(await $`bun ${CLI_PATH} instructions init-required`.cwd(TEST_DIR).text());
+			const initRequired = normalizeCliOutput(
+				await $`bun ${CLI_PATH} agent-instructions init-required`.cwd(TEST_DIR).text(),
+			);
 
 			expect(overview).toContain("## Backlog.md Overview (CLI)");
 			expect(overview).toContain("### Find and Read Work");
@@ -89,12 +118,12 @@ describe("CLI Integration", () => {
 			expect(overview).toContain(
 				"Read the matching guide before taking these actions; this overview does not replace it:",
 			);
-			expect(overview).toContain("`backlog instructions task-creation` — before creating or splitting tasks");
+			expect(overview).toContain("`backlog agent-instructions task-creation` - before creating or splitting tasks");
 			expect(overview).toContain(
-				"`backlog instructions task-execution` — before planning, changing status or assignee, adding notes, or implementing",
+				"`backlog agent-instructions task-execution` - before planning, changing status or assignee, adding notes, or implementing",
 			);
 			expect(overview).toContain(
-				"`backlog instructions task-finalization` — before checking acceptance criteria, writing final summaries, or marking work finished",
+				"`backlog agent-instructions task-finalization` - before checking acceptance criteria, writing final summaries, or marking work finished",
 			);
 			expect(overview).not.toContain('backlog task create "Title"');
 			expect(overview).not.toContain("backlog task edit BACK-123 --plan");
@@ -131,7 +160,7 @@ describe("CLI Integration", () => {
 				"Do not pass milestone IDs such as `m-0` to `--parent`; assign a task to a milestone with `--milestone`/`-m`.",
 			);
 			expect(taskCreation).toContain(
-				"If you will continue from task creation into implementation in the same session, stop and read `backlog instructions task-execution` before viewing, assigning, planning, editing, or implementing a task.",
+				"If you will continue from task creation into implementation in the same session, stop and read `backlog agent-instructions task-execution` before viewing, assigning, planning, editing, or implementing a task.",
 			);
 			expect(taskCreation).toContain(
 				"For future work, do **not** add an implementation plan or speculative code approach",
@@ -211,8 +240,8 @@ describe("CLI Integration", () => {
 				].join("\n"),
 			);
 
-			const overview = await $`bun ${CLI_PATH} instructions overview`.cwd(TEST_DIR).text();
-			const taskCreation = await $`bun ${CLI_PATH} instructions task-creation`.cwd(TEST_DIR).text();
+			const overview = await $`bun ${CLI_PATH} agent-instructions overview`.cwd(TEST_DIR).text();
+			const taskCreation = await $`bun ${CLI_PATH} agent-instructions task-creation`.cwd(TEST_DIR).text();
 			const createHelp = await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text();
 			const listHelp = await $`bun ${CLI_PATH} task list --help`.cwd(TEST_DIR).text();
 			const editHelp = await $`bun ${CLI_PATH} task edit --help`.cwd(TEST_DIR).text();
@@ -247,7 +276,7 @@ describe("CLI Integration", () => {
 			await mkdir(outsideDir, { recursive: true });
 			const env = { ...process.env, [BACKLOG_CWD_ENV]: TEST_DIR };
 
-			const overview = await $`bun ${CLI_PATH} instructions overview`.cwd(outsideDir).env(env).text();
+			const overview = await $`bun ${CLI_PATH} agent-instructions overview`.cwd(outsideDir).env(env).text();
 			const createHelp = await $`bun ${CLI_PATH} task create --help`.cwd(outsideDir).env(env).text();
 			const editHelp = await $`bun ${CLI_PATH} task edit --help`.cwd(outsideDir).env(env).text();
 
@@ -263,7 +292,7 @@ describe("CLI Integration", () => {
 
 		it("explains archive and the two-step delete in workflow guidance and names no command that does not exist", async () => {
 			for (const name of ["overview", "task-finalization"]) {
-				const guide = await $`bun ${CLI_PATH} instructions ${name}`.cwd(TEST_DIR).text();
+				const guide = await $`bun ${CLI_PATH} agent-instructions ${name}`.cwd(TEST_DIR).text();
 				expect(guide).toContain("periodic cleanup");
 				expect(guide).toContain("backlog task archive");
 				expect(guide).toContain("canceled, duplicate, or invalid work");
@@ -280,39 +309,39 @@ describe("CLI Integration", () => {
 				expect(guide).toMatch(/keeps its ID and status|same ID and the status it had/);
 				expect(guide).not.toContain("task complete");
 			}
-			const overview = await $`bun ${CLI_PATH} instructions overview`.cwd(TEST_DIR).text();
+			const overview = await $`bun ${CLI_PATH} agent-instructions overview`.cwd(TEST_DIR).text();
 			expect(overview).toContain("counts as satisfied only when that task is in the final status");
 			expect(CLI_AGENT_NUDGE).not.toContain("task complete");
 		});
 
-		it("rejects unknown instruction guides with valid options", async () => {
-			const result = await $`bun ${CLI_PATH} instructions does-not-exist`.cwd(TEST_DIR).nothrow().quiet();
+		it("rejects unknown agent instruction guides with valid options", async () => {
+			const result = await $`bun ${CLI_PATH} agent-instructions does-not-exist`.cwd(TEST_DIR).nothrow().quiet();
 			const output = result.stdout.toString() + result.stderr.toString();
 
 			expect(result.exitCode).toBe(1);
-			expect(output).toContain("Unknown instruction guide: does-not-exist");
+			expect(output).toContain("Unknown agent instruction guide: does-not-exist");
 			expect(output).toContain("Valid guides:");
-			expect(output).toContain("backlog instructions");
+			expect(output).toContain("backlog agent-instructions");
 		});
 	});
 
 	describe("command help input schemas", () => {
-		it("shows input schema details for init and instructions", async () => {
+		it("shows input schema details for init, instructions, and agent-instructions", async () => {
 			const initHelp = await $`bun ${CLI_PATH} init --help`.cwd(TEST_DIR).text();
 			const instructionsHelp = await $`bun ${CLI_PATH} instructions --help`.cwd(TEST_DIR).text();
+			const agentInstructionsHelp = await $`bun ${CLI_PATH} agent-instructions --help`.cwd(TEST_DIR).text();
 
 			expect(initHelp).toContain("Input schema:");
 			expect(initHelp).toContain("projectName: String");
-			expect(initHelp).toContain("--integration-mode: one of: cli, mcp, none");
-			expect(initHelp).toContain("(default: cli)");
-			expect(initHelp).toContain("CLI instructions are recommended");
-			expect(initHelp).toContain('backlog init "My Project" --defaults --integration-mode cli');
-			expect(initHelp).not.toContain("backlog init --integration-mode mcp");
+			expect(initHelp).toContain('backlog init "My Project" --defaults');
+			expect(initHelp).not.toContain("--integration-mode");
 			expect(initHelp).toContain("Writes:");
-			expect(instructionsHelp).toContain(
+			expect(instructionsHelp).toContain("guide: one of: overview, authoring");
+			expect(instructionsHelp).toContain("Output:");
+			expect(agentInstructionsHelp).toContain(
 				"guide: one of: overview, task-creation, task-execution, task-finalization, init-required",
 			);
-			expect(instructionsHelp).toContain("Output:");
+			expect(agentInstructionsHelp).toContain("Output:");
 		});
 
 		it("shows task command field types in help", async () => {
@@ -409,7 +438,7 @@ describe("CLI Integration", () => {
 			const createHelp = await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text();
 			const editHelp = await $`bun ${CLI_PATH} task edit --help`.cwd(TEST_DIR).text();
 			const listHelp = await $`bun ${CLI_PATH} task list --help`.cwd(TEST_DIR).text();
-			const docHelp = await $`bun ${CLI_PATH} doc update --help`.cwd(TEST_DIR).text();
+			const docHelp = await $`bun ${CLI_PATH} doc edit --help`.cwd(TEST_DIR).text();
 			const docCreateHelp = await $`bun ${CLI_PATH} doc create --help`.cwd(TEST_DIR).text();
 			const milestoneHelp = await $`bun ${CLI_PATH} milestone add --help`.cwd(TEST_DIR).text();
 			const draftHelp = (await $`bun ${CLI_PATH} draft create --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
@@ -447,11 +476,11 @@ describe("CLI Integration", () => {
 
 			// The example always names a flag the command actually accepts.
 			expect(docHelp).toContain("Example (bash/zsh): --content $'First line\\nSecond line'");
+			expect(docCreateHelp).toContain("Example (bash/zsh): --content $'First line\\nSecond line'");
 			expect(milestoneHelp).toContain("Markdown fields:");
 			expect(milestoneHelp).toContain("Example (bash/zsh): --description $'First line\\nSecond line'");
 			// Commands without Markdown fields stay unchanged.
 			expect(listHelp).not.toContain("Markdown fields:");
-			expect(docCreateHelp).not.toContain("Markdown fields:");
 		}, 15_000);
 
 		it("shows configured status values in task help", async () => {
@@ -482,7 +511,7 @@ describe("CLI Integration", () => {
 		});
 
 		it("shows document, config, search, and cleanup schemas in help", async () => {
-			const docHelp = await $`bun ${CLI_PATH} doc update --help`.cwd(TEST_DIR).text();
+			const docHelp = await $`bun ${CLI_PATH} doc edit --help`.cwd(TEST_DIR).text();
 			const configHelp = await $`bun ${CLI_PATH} config set --help`.cwd(TEST_DIR).text();
 			const searchHelp = await $`bun ${CLI_PATH} search --help`.cwd(TEST_DIR).text();
 			const cleanupHelp = await $`bun ${CLI_PATH} cleanup --help`.cwd(TEST_DIR).text();
@@ -528,7 +557,7 @@ describe("CLI Integration", () => {
 		});
 
 		it("keeps validation errors concise and actionable", async () => {
-			await $`bun ${CLI_PATH} init ErrorProj --defaults --integration-mode none`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} init ErrorProj --defaults`.cwd(TEST_DIR).quiet();
 
 			const priority = await $`bun ${CLI_PATH} task list --priority urgent`.cwd(TEST_DIR).nothrow().quiet();
 			const docPath = await $`bun ${CLI_PATH} doc create "Unsafe" -p ../outside`.cwd(TEST_DIR).nothrow().quiet();

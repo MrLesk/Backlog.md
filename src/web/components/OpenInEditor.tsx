@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../contexts/I18nContext";
 import { ApiError } from "../lib/api";
 import { SECONDARY_BUTTON } from "./TaskPageLayout";
 
@@ -50,6 +51,7 @@ function editorFailureOf(error: unknown): EditorFailure {
 
 /** Why a file did not open in the editor, with its path to copy, next to the control that was used. */
 export function EditorFailureNotice({ failure, onDismiss }: { failure: EditorFailure; onDismiss: () => void }) {
+	const { t } = useI18n();
 	return (
 		<div role="alert" className="flex flex-col gap-2 rounded-control bg-surface-2 px-3 py-2.5 text-[13px] leading-snug text-ink-2">
 			<p className="wrap-anywhere">{failure.message}</p>
@@ -65,7 +67,7 @@ export function EditorFailureNotice({ failure, onDismiss }: { failure: EditorFai
 					onClick={onDismiss}
 					className="ml-auto inline-flex compact-control shrink-0 items-center px-2 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
 				>
-					Dismiss
+					{t("common.dismiss")}
 				</button>
 			</div>
 		</div>
@@ -77,6 +79,7 @@ export function EditorFailureNotice({ failure, onDismiss }: { failure: EditorFai
  * are restyled (BACK-832, BACK-833).
  */
 export function RecordEditorButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+	const { t } = useI18n();
 	return (
 		<button
 			type="button"
@@ -85,7 +88,7 @@ export function RecordEditorButton({ onClick, disabled }: { onClick: () => void;
 			className={SECONDARY_BUTTON}
 		>
 			<EditorIcon />
-			Open in editor
+			{t("taskDetails.openInEditor")}
 		</button>
 	);
 }
@@ -104,6 +107,7 @@ export function RecordEditorFailure({ failure, onDismiss }: { failure: EditorFai
  * secure page, such as the default local address; elsewhere the button is left out and the path stays selectable.
  */
 export function CopyPathButton({ path }: { path: string }) {
+	const { t } = useI18n();
 	const [copied, setCopied] = useState(false);
 
 	useEffect(() => {
@@ -113,7 +117,7 @@ export function CopyPathButton({ path }: { path: string }) {
 	}, [copied]);
 
 	if (!navigator.clipboard) return null;
-	const label = copied ? "Path copied" : "Copy path";
+	const label = copied ? t("taskDetails.pathCopied") : t("taskDetails.copyPath");
 	return (
 		<button
 			type="button"

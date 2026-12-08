@@ -1,10 +1,15 @@
 import { afterEach, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskQuestion } from "../types";
+import SuperprojectTasksView from "../web/components/SuperprojectTasksView";
 import WorkspaceOverview from "../web/components/WorkspaceOverview";
-import { labelWorkspaceProjects, readWorkspaceProject } from "../web/lib/workspace-overview";
+import { overviewTaskProject } from "../web/lib/task-links";
+import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../web/lib/workspace-overview";
+import { findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
 const originalFetch = globalThis.fetch;
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -130,4 +135,165 @@ it("identifies two checkouts with the same display name in mixed project lists",
 		{ id: "web", path: "/web", name: "Frontend" },
 	]);
 	expect(named.map((project) => project.name)).toEqual(["Backend (a)", "Backend (e)", "Frontend"]);
+});
+
+it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, and subtree task filter options", async () => {
+	globalThis.localStorage = new JSDOM("", { url: "http://localhost" }).window.localStorage;
+	const makeOverview = (prefix: string, taskId: string, title: string, questionBody?: string) => {
+		const task = {
+			id: taskId,
+			title,
+			status: "In Progress",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-12-01",
+			isReady: false,
+			isBlocked: false,
+			...(questionBody
+				? { questions: [{ index: 1, body: questionBody, createdDate: localDaysAgo(1) }] }
+				: {}),
+		};
+		return {
+			branch: "main",
+			taskPrefix: prefix,
+			dateFormat: "yyyy-mm-dd",
+			workflow: ["To Do", "In Progress", "Done"],
+			statusCounts: new Map([
+				["To Do", 0],
+				["In Progress", 1],
+				["Done", 1],
+			]),
+			inProgress: [task],
+			upNext: [],
+			upNextTotal: 0,
+			questionEntries: questionBody
+				? [{ task, question: { index: 1, body: questionBody, createdDate: localDaysAgo(1) }, more: 0 }]
+				: [],
+			proposed: [],
+			drafts: null,
+		};
+	};
+
+	const tree: WorkspaceProjectView[] = [
+		{
+			id: "commerce",
+			path: "/acme/commerce",
+			relativePath: "./commerce",
+			treePath: "commerce",
+			name: "Commerce",
+			isSuperproject: true,
+			children: ["checkout"],
+		},
+		{
+			id: "checkout",
+			path: "/acme/commerce/checkout",
+			relativePath: "./commerce/checkout",
+			treePath: "commerce/checkout",
+			name: "Checkout",
+			parentId: "commerce",
+			ancestors: [{ id: "commerce", name: "Commerce" }],
+			isSuperproject: true,
+			children: ["shop-fe"],
+		},
+		{
+			id: "shop-fe",
+			path: "/acme/commerce/checkout/shop-fe",
+			relativePath: "./commerce/checkout/shop-fe",
+			treePath: "commerce/checkout/shop-fe",
+			name: "Shop Storefront",
+			parentId: "checkout",
+			ancestors: [
+				{ id: "commerce", name: "Commerce" },
+				{ id: "checkout", name: "Checkout" },
+			],
+			openTasks: 1,
+			overview: makeOverview("FE-", "FE-1", "Build cart drawer", "Use slide-over drawer?"),
+		},
+		{
+			id: "identity",
+			path: "/acme/identity",
+			relativePath: "./identity",
+			treePath: "identity",
+			name: "Identity",
+			isSuperproject: true,
+			children: ["auth-api"],
+		},
+		{
+			id: "auth-api",
+			path: "/acme/identity/auth-api",
+			relativePath: "./identity/auth-api",
+			treePath: "identity/auth-api",
+			name: "Auth API",
+			parentId: "identity",
+			ancestors: [{ id: "identity", name: "Identity" }],
+			openTasks: 1,
+			overview: makeOverview("AUTH-", "AUTH-1", "Rotate JWT key", "RSA or EdDSA?"),
+		},
+	];
+
+	const rootHtml = renderToStaticMarkup(
+		<MemoryRouter>
+			<WorkspaceOverview projects={tree} />
+		</MemoryRouter>,
+	);
+	const rootDom = new JSDOM(rootHtml).window.document;
+	const commerceCard = rootDom.querySelector('article[aria-label="Commerce"]')!;
+	expect(commerceCard).toBeTruthy();
+	expect(commerceCard.querySelector('a[href="/projects/commerce"]')?.textContent).toBe("Commerce");
+	expect(commerceCard.querySelector('article[aria-label="Checkout"] a[href="/projects/checkout"]')?.textContent).toBe(
+		"Checkout",
+	);
+	expect(
+		[...rootDom.querySelectorAll(".overview-attribution")].map((node) => node.textContent),
+	).toEqual(["Commerce / Checkout / Shop Storefront", "Identity / Auth API"]);
+
+	// Inside Commerce, attribution is relative to Commerce and Identity is outside the scope.
+	const commerceDescendants = tree.filter((item) => item.id === "checkout" || item.id === "shop-fe");
+	const scopedHtml = renderToStaticMarkup(
+		<MemoryRouter>
+			<WorkspaceOverview projects={commerceDescendants} scopeEntry={tree[0]} scopeId="commerce" />
+		</MemoryRouter>,
+	);
+	const scopedDom = new JSDOM(scopedHtml).window.document;
+	expect(
+		[...scopedDom.querySelectorAll(".overview-attribution")].map((node) => node.textContent),
+	).toEqual(["Checkout / Shop Storefront"]);
+	expect(scopedDom.querySelector('article[aria-label="Identity"]')).toBeNull();
+
+	const interactiveDom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+		url: "http://localhost",
+	});
+	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+	const prevWindow = globalThis.window;
+	const prevDoc = globalThis.document;
+	globalThis.window = interactiveDom.window as unknown as Window & typeof globalThis;
+	globalThis.document = interactiveDom.window.document as unknown as Document;
+	const mountNode = interactiveDom.window.document.getElementById("root")!;
+	const root = createRoot(mountNode);
+	try {
+		await act(async () => {
+			root.render(
+				<MemoryRouter>
+					<SuperprojectTasksView projects={tree} />
+				</MemoryRouter>,
+			);
+		});
+		const subprojectCombobox = findCombobox(mountNode, "Filter by subproject");
+		const optionLabels = readComboboxChoices(subprojectCombobox).map((option) => option.label);
+		expect(optionLabels).toEqual([
+			"All subprojects (2)",
+			"Commerce",
+			"Commerce / Checkout",
+			"Commerce / Checkout / Shop Storefront",
+			"Identity",
+			"Identity / Auth API",
+		]);
+	} finally {
+		act(() => root.unmount());
+		globalThis.window = prevWindow;
+		globalThis.document = prevDoc;
+	}
+
+	expect(overviewTaskProject({ pathname: "/projects/commerce", search: "?project=shop-fe&task=FE-1" })).toBe("shop-fe");
 });

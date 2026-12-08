@@ -48,7 +48,6 @@ beforeEach(async () => {
 		projectName: "Server loading progress",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: false,

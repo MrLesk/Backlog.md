@@ -1,16 +1,16 @@
 import React from 'react';
 import { type Task } from '../../types';
 import { unansweredQuestions } from '../../utils/task-questions';
+import { useI18n } from '../contexts/I18nContext';
 import { readSubtaskLevel, type SubtaskLevels, type TaskNesting } from '../lib/task-nesting';
 import AcceptanceCriteriaProgress, { getAcceptanceCriteriaProgressCounts } from './AcceptanceCriteriaProgress';
-import OpenQuestionsMark, { describeOpenQuestions } from './OpenQuestionsMark';
+import OpenQuestionsMark from './OpenQuestionsMark';
 import PriorityBars from './PriorityBars';
 import StoredDate from './StoredDate';
 import { ParentTaskLink, SubtaskBar } from './SubtaskControls';
 import SubtaskTree from './SubtaskTree';
 import TaskBranch from './TaskBranch';
 import TaskLastChange from './TaskLastChange';
-import { taskLinkLabel } from '../lib/task-links';
 import TaskLink, { isTaskOpeningClick } from './TaskLink';
 import TaskTags from './TaskTags';
 
@@ -30,7 +30,6 @@ interface TaskCardProps {
   laneId?: string;
   /** The configured priorities, highest first, for the priority bars. */
   priorities?: string[];
-  availableProjects?: string[];
   dateFormat?: string;
   isSelected?: boolean;
   selectionCount?: number;
@@ -85,7 +84,6 @@ const TaskCard: React.FC<TaskCardProps> = ({
   status,
   laneId,
   priorities,
-  availableProjects,
   dateFormat,
   isSelected = false,
   selectionCount = 0,
@@ -94,6 +92,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
   onSelectionDragChange,
 }) => {
   const [isDragging, setIsDragging] = React.useState(false);
+  const { locale, t, tPlural } = useI18n();
   const [showBranchTooltip, setShowBranchTooltip] = React.useState(false);
   const subtasksId = React.useId();
   const { progress: subtaskProgress, isOpen: areSubtasksOpen } = readSubtaskLevel(task, task.id, nesting, subtaskLevels, statuses);
@@ -105,10 +104,13 @@ const TaskCard: React.FC<TaskCardProps> = ({
   // The title link is how the keyboard and screen readers reach the card, so its name also says what the marks of the
   // header show.
   const accessibleLabel = [
-    taskLinkLabel(task),
-    openQuestionCount > 0 && describeOpenQuestions(openQuestionCount),
+    task.title ? t('common.openItem', { id: task.id, title: task.title }) : t('common.openId', { id: task.id }),
+    openQuestionCount > 0 && tPlural(openQuestionCount, 'tasks.openQuestionOne', 'tasks.openQuestionOther'),
     acceptanceCriteriaProgress &&
-      `Acceptance criteria progress: ${acceptanceCriteriaProgress.checked} of ${acceptanceCriteriaProgress.total}`,
+      t('taskDetails.acCardProgress', {
+        checked: acceptanceCriteriaProgress.checked,
+        total: acceptanceCriteriaProgress.total,
+      }),
   ]
     .filter(Boolean)
     .join('. ');
@@ -199,7 +201,11 @@ const TaskCard: React.FC<TaskCardProps> = ({
       {/* Shown when a read-only card from another branch is dragged. */}
       {showBranchTooltip && isFromOtherBranch && (
         <div className="absolute -top-12 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-control bg-ink px-3 py-2 text-xs text-on-ink shadow-lg">
-          Switch to <span className="font-semibold">{task.branch}</span> branch to move this task
+          {locale === 'en' ? (
+            <>Switch to <span className="font-semibold">{task.branch}</span> branch to move this task</>
+          ) : (
+            t('tasks.readOnlyBranch', { branch: task.branch ?? '' })
+          )}
           <div className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 translate-y-1/2 rotate-45 bg-ink"></div>
         </div>
       )}
@@ -210,7 +216,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
           the subtask bar and the subtask rows stop their clicks, so none of those opens the card as well.
           The 10px corner radius is also in SubtaskBar, which rounds its fill 9px: this radius minus the 1px border. */}
       <div
-        className={`rounded-[10px] border bg-surface transition-all duration-200 ${
+        className={`rounded-[10px] border bg-surface shadow-2xs transition-all duration-200 ${
           isFromOtherBranch ? 'cursor-not-allowed border-dashed border-line' : 'cursor-pointer border-line hover:border-ink-3'
         } ${
           isDragging || (isSelected && isSelectionDragging) ? 'opacity-50 transform rotate-2 scale-105' : ''
@@ -256,15 +262,31 @@ const TaskCard: React.FC<TaskCardProps> = ({
           </h4>
 
           <div className="mt-2 flex flex-wrap gap-1 empty:hidden">
-            <TaskTags task={task} projects={availableProjects} />
+            <TaskTags task={task} />
           </div>
 
-          {/* Footer with dates, branch and assignee */}
+          {/* Footer with dates, comments, branch and assignee */}
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-soft pt-1.5 text-[11px] text-ink-3">
             <span>
               <TaskLastChange task={task} dateFormat={dateFormat} />
             </span>
-            {task.dueDate && <span>Due: <StoredDate value={task.dueDate} dateFormat={dateFormat} /></span>}
+            {task.dueDate && (
+              <span className="inline-flex items-center gap-1">
+                <svg viewBox="0 0 16 16" className="size-3 shrink-0 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                  <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
+                  <path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.5h11" strokeLinecap="round" />
+                </svg>
+                <span>{`${t('common.duePrefix')} `}<StoredDate value={task.dueDate} dateFormat={dateFormat} /></span>
+              </span>
+            )}
+            {(task.comments?.length ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-ink-3">
+                <svg viewBox="0 0 16 16" className="size-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
+                </svg>
+                <span>{task.comments?.length}</span>
+              </span>
+            )}
             {task.branch && <TaskBranch branch={task.branch} />}
             {task.assignee.length > 0 && (
               <span className="ml-auto max-w-[7rem] truncate font-mono text-ink-2" title={task.assignee.join(', ')}>

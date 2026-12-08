@@ -43,7 +43,7 @@ log_user 0
 set env(NO_COLOR) {1}
 set env(EDITOR) {${editorScriptPath}}
 set env(VISUAL) {${editorScriptPath}}
-spawn {bun} {${CLI_PATH}} init {CursorPty} --defaults --agent-instructions cursor
+spawn {bun} {${CLI_PATH}} init {CursorPty} --defaults
 expect {
 	-re {Initialization Summary} {}
 	timeout { exit 91 }

@@ -34,7 +34,6 @@ beforeEach(async () => {
 		projectName: "Server demote",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: false,

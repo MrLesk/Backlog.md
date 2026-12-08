@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, type KeyboardEvent } from 'react';
 import { type Task } from '../../types';
+import { useI18n } from '../contexts/I18nContext';
 import { buildTaskIdIndex, resolveTaskReference } from '../utils/task-id-links';
 import { taskLinkLabel } from '../lib/task-links';
 import TaskLink from './TaskLink';
@@ -18,7 +19,9 @@ interface DependencyInputProps {
   label?: string; // optional label; render only if provided
 }
 
-const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, availableTasks, suggestableTasks, currentTaskId, label = 'Dependencies' }) => {
+const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, availableTasks, suggestableTasks, currentTaskId, label }) => {
+  const { t } = useI18n();
+  const resolvedLabel = label === undefined ? t('common.dependencies') : label;
   const [inputValue, setInputValue] = useState('');
   const [suggestions, setSuggestions] = useState<Task[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -101,15 +104,15 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
   };
 
   if (!onChange && value.length === 0) {
-    return <p className="font-mono text-xs font-normal text-ink-3">None</p>;
+    return <p className="font-mono text-xs font-normal text-ink-3">{t('common.none')}</p>;
   }
 
   // A quiet field, as the property values beside it: its frame shows on hover and focus.
   return (
     <div className="w-full">
-      {label ? (
+      {resolvedLabel ? (
         <label htmlFor={onChange ? inputId : undefined} className="mb-1 block text-sm font-medium text-ink">
-          {label}
+          {resolvedLabel}
         </label>
       ) : null}
       <div className="relative property-field focus-within:bg-surface">
@@ -128,7 +131,7 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
                       <TaskLink
                         task={dependency}
                         title={display}
-                        aria-label={taskLinkLabel(dependency)}
+                        aria-label={taskLinkLabel(dependency, t)}
                         className={`${CHIP_LABEL_CLASS} rounded-[3px] hover:text-ink hover:underline focus-ring`}
                       >
                         {display}
@@ -141,7 +144,7 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
                         type="button"
                         onClick={() => onChange(value.filter((_, i) => i !== index))}
                         className="rounded-[3px] p-0.5 text-ink-3 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
-                        aria-label={`Remove ${taskId}`}
+                        aria-label={t('common.removeItem', { item: taskId })}
                       >
                         <svg className="size-3" viewBox="0 0 16 16" aria-hidden="true">
                           <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -158,11 +161,11 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
             <textarea
               ref={textareaRef}
               id={inputId}
-              aria-label={label || 'Add dependency'}
+              aria-label={resolvedLabel || t('taskDetails.addDependency')}
               value={inputValue}
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
-              placeholder={value.length === 0 ? "Add a dependency" : "Add another"}
+              placeholder={value.length === 0 ? t('taskDetails.addDependency') : t('taskDetails.addAnotherDependency')}
               className="block w-full resize-none overflow-hidden bg-transparent py-0.5 text-sm font-normal text-ink outline-none placeholder:font-mono placeholder:text-xs placeholder:text-ink-3"
               rows={1}
             />

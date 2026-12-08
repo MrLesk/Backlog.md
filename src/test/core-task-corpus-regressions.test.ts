@@ -30,7 +30,6 @@ async function saveRemoteEnabledConfig(projectName: string): Promise<void> {
 		projectName,
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: true,
 		checkActiveBranches: true,
@@ -80,7 +79,6 @@ beforeEach(async () => {
 		projectName: "Core task corpus regressions",
 		statuses: ["To Do", "In Progress", "Done"],
 		labels: [],
-		milestones: [],
 		dateFormat: "YYYY-MM-DD",
 		remoteOperations: false,
 		checkActiveBranches: true,
@@ -288,7 +286,6 @@ describe("Core shared task corpus regressions", () => {
 			fetch: git.fetch.bind(git),
 			listRecentBranchTips: git.listRecentBranchTips.bind(git),
 			listRecentBranches: git.listRecentBranches.bind(git),
-			listRecentRemoteBranches: git.listRecentRemoteBranches.bind(git),
 			resolveCommit: git.resolveCommit.bind(git),
 			listTreeBlobs: git.listTreeBlobs.bind(git),
 			getBranchLastModifiedMap: git.getBranchLastModifiedMap.bind(git),
@@ -298,7 +295,6 @@ describe("Core shared task corpus regressions", () => {
 			fetch: 0,
 			tips: 0,
 			legacyBranches: 0,
-			legacyRemoteBranches: 0,
 			resolveCommit: 0,
 			trees: 0,
 			histories: 0,
@@ -315,10 +311,6 @@ describe("Core shared task corpus regressions", () => {
 		git.listRecentBranches = async (...args) => {
 			counts.legacyBranches += 1;
 			return await originals.listRecentBranches(...args);
-		};
-		git.listRecentRemoteBranches = async (...args) => {
-			counts.legacyRemoteBranches += 1;
-			return await originals.listRecentRemoteBranches(...args);
 		};
 		git.resolveCommit = async (...args) => {
 			counts.resolveCommit += 1;
@@ -344,7 +336,6 @@ describe("Core shared task corpus regressions", () => {
 			git.fetch = originals.fetch;
 			git.listRecentBranchTips = originals.listRecentBranchTips;
 			git.listRecentBranches = originals.listRecentBranches;
-			git.listRecentRemoteBranches = originals.listRecentRemoteBranches;
 			git.resolveCommit = originals.resolveCommit;
 			git.listTreeBlobs = originals.listTreeBlobs;
 			git.getBranchLastModifiedMap = originals.getBranchLastModifiedMap;
@@ -355,7 +346,6 @@ describe("Core shared task corpus regressions", () => {
 			fetch: 0,
 			tips: 2,
 			legacyBranches: 0,
-			legacyRemoteBranches: 0,
 			resolveCommit: 0,
 			trees: 1,
 			histories: 1,

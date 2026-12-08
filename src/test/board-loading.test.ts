@@ -198,7 +198,6 @@ describe("Board Loading with checkActiveBranches", () => {
 				statuses: ["To Do", "In Progress", "Done"],
 				defaultStatus: "To Do",
 				labels: [],
-				milestones: [],
 				dateFormat: "yyyy-mm-dd",
 			};
 			await core.filesystem.saveConfig(minimalConfig);

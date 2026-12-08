@@ -180,21 +180,15 @@ describe("workspace browser server", () => {
 		expect(await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()))).toEqual(before);
 	});
 
-	it("migrates legacy milestones only when their project page is opened", async () => {
-		const legacy = "milestones:\n  - Release\n";
-		for (const project of [app, lib]) {
-			const config = Bun.file(project.core.filesystem.configFilePath);
-			await Bun.write(config, `${await config.text()}\n${legacy}`);
-		}
-		const untouched = await Bun.file(lib.core.filesystem.configFilePath).text();
+	it("opens a workspace project page without rewriting config files on disk", async () => {
+		const untouchedApp = await Bun.file(app.core.filesystem.configFilePath).text();
+		const untouchedLib = await Bun.file(lib.core.filesystem.configFilePath).text();
 		expect((await fetch(`${origin}/api/workspace`)).status).toBe(200);
 		const open = () => fetch(`${origin}/projects/app/api/open`, { method: "POST" });
 		const responses = await Promise.all([open(), open()]);
 		expect(responses.map((response) => response.status)).toEqual([204, 204]);
-		const milestones = await (await fetch(`${origin}/projects/app/api/milestones`)).json();
-		expect(milestones.map((m: { id: string; title: string }) => [m.id, m.title])).toEqual([["m-0", "Release"]]);
-		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouched);
-		expect(await lib.core.filesystem.listMilestones()).toEqual([]);
+		expect(await Bun.file(app.core.filesystem.configFilePath).text()).toBe(untouchedApp);
+		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouchedLib);
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

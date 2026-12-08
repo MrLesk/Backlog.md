@@ -125,9 +125,7 @@ describe("Definition of Done", () => {
 		expect(body).toContain("- [ ] #2 item with, a comma, inside");
 	});
 
-	it("preserves legacy flow-style definition_of_done entries with unescaped backslashes", async () => {
-		const scriptCheck = String.raw`Run .\scripts\check.ps1`;
-		const tempTasks = String.raw`Run C:\temp\tasks`;
+	it("rejects malformed flow-style definition_of_done entries with unescaped backslashes", async () => {
 		await writeConfigFile(
 			TEST_DIR,
 			[
@@ -141,14 +139,7 @@ describe("Definition of Done", () => {
 		);
 
 		const core = new Core(TEST_DIR);
-		const config = await core.filesystem.loadConfig();
-		expect(config?.definitionOfDone).toEqual([scriptCheck, tempTasks]);
-
-		const { task } = await core.createTaskFromInput({ title: "Legacy Windows DoD task" });
-		const saved = await core.filesystem.loadTask(task.id);
-		const body = saved?.rawContent ?? "";
-		expect(body).toContain(`- [ ] #1 ${scriptCheck}`);
-		expect(body).toContain(`- [ ] #2 ${tempTasks}`);
+		await expect(core.filesystem.loadConfig()).rejects.toThrow('invalid value for "definition_of_done"');
 	});
 
 	it("parses block-style definition_of_done entries with adjacent blank lines", async () => {

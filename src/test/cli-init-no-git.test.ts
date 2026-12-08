@@ -21,9 +21,7 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 async function initFilesystemOnlyProject(projectName = "No Git Project"): Promise<Core> {
-	const result = await $`bun ${CLI_PATH} init ${projectName} --no-git --defaults --integration-mode none`
-		.cwd(TEST_DIR)
-		.quiet();
+	const result = await $`bun ${CLI_PATH} init ${projectName} --no-git --defaults`.cwd(TEST_DIR).quiet();
 	expect(result.exitCode).toBe(0);
 	return new Core(TEST_DIR);
 }
@@ -39,9 +37,7 @@ describe("CLI init without Git", () => {
 	});
 
 	test("initializes a filesystem-only project without creating a Git repository", async () => {
-		const result = await $`bun ${CLI_PATH} init "Filesystem Project" --no-git --defaults --integration-mode none`
-			.cwd(TEST_DIR)
-			.quiet();
+		const result = await $`bun ${CLI_PATH} init "Filesystem Project" --no-git --defaults`.cwd(TEST_DIR).quiet();
 
 		expect(result.exitCode).toBe(0);
 		expect(await pathExists(join(TEST_DIR, ".git"))).toBe(false);
@@ -63,7 +59,6 @@ describe("CLI init without Git", () => {
 
 		await initializeProject(core, {
 			projectName: "Core Filesystem Project",
-			integrationMode: "none",
 			filesystemOnly: true,
 			advancedConfig: {
 				checkActiveBranches: true,

@@ -28,7 +28,6 @@ describe("next id across remote branches", () => {
 
 		const core = new Core(LOCAL_DIR);
 		await initializeTestProject(core, "Remote Test", true);
-		await core.ensureConfigMigrated();
 		await $`git branch -M main`.cwd(LOCAL_DIR).quiet();
 		await $`git push -u origin main`.cwd(LOCAL_DIR).quiet();
 
