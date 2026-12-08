@@ -152,18 +152,17 @@ describe("task type filtering", () => {
 		if (!config) throw new Error("Expected test config");
 		await core.filesystem.saveConfig({ ...config, types: ["Bug", "Epic"] });
 
-		const listHelp = await $`bun ${cliPath} task list --help`.cwd(testDir).text();
-		const searchHelp = await $`bun ${cliPath} search --help`.cwd(testDir).text();
+		const listHelp = (await $`bun ${cliPath} task list --help`.cwd(testDir).text()).replace(/\s+/g, " ");
+		const searchHelp = (await $`bun ${cliPath} search --help`.cwd(testDir).text()).replace(/\s+/g, " ");
 		expect(listHelp).toContain("--type <type>");
-		expect(listHelp).toContain("type: one or more of configured task types: Bug, Epic");
-		expect(listHelp).toContain('backlog task list --type "Bug" --plain');
+		expect(listHelp).toContain("filter by task type: Bug, Epic (repeatable or comma-separated)");
 		expect(searchHelp).toContain("--type <type>");
 		expect(searchHelp).toContain("--task-type <type>");
-		expect(searchHelp).toContain("task-type: one or more of configured task types: Bug, Epic");
-		expect(searchHelp).toContain('backlog search "crash" --task-type "Bug" --plain');
+		expect(searchHelp).toContain("filter task results by task type: Bug, Epic (repeatable or comma-separated)");
+		expect(searchHelp).toContain('backlog search "crash" --task-type "Bug"');
 
 		const taskCreationGuide = await $`bun ${cliPath} agent-instructions task-creation`.cwd(testDir).text();
-		expect(taskCreationGuide).toContain('backlog task list --type "Bug" --plain');
+		expect(taskCreationGuide).toContain('backlog task list --type "Bug"');
 		expect(taskCreationGuide).not.toContain("--type bug,spike");
 
 		const advertisedList = await $`bun ${cliPath} task list --type Bug --plain`.cwd(testDir).quiet();

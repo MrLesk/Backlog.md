@@ -108,8 +108,9 @@ describe("CLI Integration", () => {
 			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 			expect(agents).toContain(CLI_AGENT_NUDGE);
 			expect(agents).toContain(
-				"At the beginning of each conversation in this project, run `backlog agent-instructions` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.",
+				"Before searching, creating, planning, implementing, or finishing tracked work, run `backlog agent-instructions` and read only the guide for your current step.",
 			);
+			expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 		});
 
 		it("updates existing AGENTS.md without touching Cursor user rules or creating CLAUDE.md", async () => {
@@ -154,7 +155,8 @@ describe("CLI Integration", () => {
 
 			expect(help).toContain("--task-prefix");
 			expect(help).toContain("draft, doc, and decision are reserved");
-			expect(help).toContain("AGENTS.md (plus CLAUDE.md when present)");
+			expect(help).toContain("AGENTS.md (plus CLAUDE.md when already present)");
+			expect(help).not.toContain("Input schema:");
 			expect(help).not.toContain("--integration-mode");
 			expect(help).not.toContain("--agent-instructions");
 		});

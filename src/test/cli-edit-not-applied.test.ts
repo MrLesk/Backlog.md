@@ -201,7 +201,7 @@ describe("an edit that is not applied", () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");
-		expect(result.stdout).toContain("Task TASK-1 - First task");
+		expect(result.stdout).toBe("Updated task TASK-1\n");
 		expect(result.stdout).not.toContain(NOT_APPLIED);
 	});
 

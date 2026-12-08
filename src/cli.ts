@@ -14,7 +14,6 @@ import {
 	addHelpSchema,
 	choiceType,
 	decisionStatusType,
-	getCliTaskTypeValues,
 	priorityType,
 	statusType,
 	taskType,
@@ -128,16 +127,14 @@ import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
 import { BACKLOG_FORCE_PROJECT_ROOT_ENV, findBacklogContext } from "./utils/find-backlog-root.ts";
 import {
 	addListWindowOptions,
+	applyDefaultPlainMaxCount,
 	formatListWindowFooter,
-	LIST_WINDOW_HELP_FIELDS,
-	LIST_WINDOW_OUTPUT_HELP,
 	type ListWindow,
 	type ListWindowOptions,
 	milestoneSectionsInWindow,
 	parseListWindow,
 	parsePositiveIntegerOption,
 	printListWindow,
-	quoteShellArgument,
 	selectListWindow,
 } from "./utils/list-window.ts";
 import { resolveMilestoneInputForStorage } from "./utils/milestone-storage.ts";
@@ -222,7 +219,6 @@ const CONFIG_SET_KEYS = [
 const DOCUMENT_SEARCH_QUERY_MAX_LENGTH = 200;
 const DOCUMENT_SEARCH_LIMIT_MAX = 100;
 const TASK_SORT_FIELD_LIST = TASK_SORT_FIELDS.join(", ");
-const TASK_TYPE_EXAMPLE = JSON.stringify(getCliTaskTypeValues()[0] ?? "<configured-type>");
 
 // Helper function for accumulating multiple CLI option values
 function createMultiValueAccumulator() {
@@ -245,7 +241,8 @@ function reportCommandFailure(summary: string, error: unknown): void {
 	if (isConfigValueError(error)) {
 		console.error(error.message);
 	} else {
-		console.error(summary, error);
+		const detail = error instanceof Error ? error.message : String(error);
+		console.error(detail ? `${summary}: ${detail}` : summary);
 	}
 	process.exitCode = 1;
 }
@@ -892,14 +889,20 @@ function getReadOutputMode(options: { json?: boolean; plain?: boolean }): ReadOu
  * invalid options.
  */
 function resolveListOutput(
-	options: ListWindowOptions & ReadOutputOptions,
+	options: ListWindowOptions & ReadOutputOptions & { limit?: unknown },
 	command: Command,
+	listOptions?: { alwaysText?: boolean },
 ): { outputMode: ReadOutputMode; listWindow: ListWindow } | null {
 	const readOutputMode = getReadOutputMode(options);
 	if (!readOutputMode) return null;
-	const listWindow = parseListWindow(options, command, process.argv.slice(2));
-	if (!listWindow) return null;
-	const outputMode = readOutputMode === "interactive" && listWindow.forcesText ? "plain" : readOutputMode;
+	const parsedWindow = parseListWindow(options, command, process.argv.slice(2));
+	if (!parsedWindow) return null;
+	const outputMode =
+		readOutputMode === "interactive" && (parsedWindow.forcesText || listOptions?.alwaysText) ? "plain" : readOutputMode;
+	const listWindow = applyDefaultPlainMaxCount(parsedWindow, {
+		isPlainText: outputMode === "plain",
+		hasExplicitLimit: options.limit !== undefined,
+	});
 	return { outputMode, listWindow };
 }
 
@@ -973,11 +976,11 @@ try {
 const program = new Command();
 program
 	.name("backlog")
-	.description("Backlog.md - Project management CLI")
+	.description("Backlog.md - Markdown-native task and project management CLI")
 	.option("--project <project>", "run this command in the named workspace project (or . for the workspace root)")
 	.version(version, "-v, --version", "display version number")
 	.showSuggestionAfterError()
-	.showHelpAfterError("Run with --help to see accepted fields and examples.");
+	.showHelpAfterError("Run with --help to see arguments, options, and examples.");
 
 program.hook("preAction", async (_program, command) => {
 	let top = command;
@@ -1006,9 +1009,17 @@ program.hook("preAction", async (_program, command) => {
 	if (top.name() === "workspace") return;
 	const workspaceEntry =
 		command === browserCmd ||
-		["instructions", "agent-instructions", "doc", "decision", "config", "search", "completion", "overview"].includes(
-			top.name(),
-		) ||
+		[
+			"instructions",
+			"agent-instructions",
+			"doc",
+			"decision",
+			"config",
+			"search",
+			"completion",
+			"overview",
+			"statistics",
+		].includes(top.name()) ||
 		(top.name() === "board" && command.name() !== "export") ||
 		(top.name() === "task" && (command.name() === "list" || command.name() === "view" || command === taskCmd)) ||
 		(top.name() === "draft" && command.name() === "list");
@@ -1021,44 +1032,33 @@ program.hook("preAction", async (_program, command) => {
 });
 
 addHelpSchema(program.command("init [projectName]"), {
-	required: [],
-	optional: [
-		{ name: "projectName", type: "String", description: "Project name; prompted when omitted" },
-		{ name: "--backlog-dir", type: "Project-relative path", description: "backlog, .backlog, or custom path" },
-		{ name: "--config-location", type: choiceType(["folder", "root"]), description: "Where config.yml is stored" },
-		{
-			name: "--task-prefix",
-			type: "String (letters only; default: task)",
-			description: "Task ID prefix; draft, doc, and decision are reserved",
-		},
-		{ name: "--no-git", type: "Boolean", description: "Initialize without Git integration" },
-		{ name: "--defaults", type: "Boolean", description: "Use default values for all prompts" },
-	],
-	writes: "Backlog directory, config file, AGENTS.md (plus CLAUDE.md when present), and optional git commit",
-	output: "Initialization summary with configuration and updated agent instruction files",
+	arguments: [{ name: "projectName", description: "Project name (prompted in interactive terminals when omitted)" }],
+	notes: ["Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present)."],
 	examples: [
 		'backlog init "My Project" --defaults',
 		'backlog init "My Project" --defaults --no-git',
 		'backlog init "My Project" --defaults --task-prefix back',
 	],
 })
-	.description("initialize backlog project in the current directory (or BACKLOG_CWD when set)")
-	.option("--check-branches <boolean>", "check task states across active branches (default: true)")
-	.option("--include-remote <boolean>", "include remote branches when checking (default: true)")
-	.option("--branch-days <number>", "days to consider branch active (default: 30)")
-	.option("--bypass-git-hooks <boolean>", "bypass git hooks when committing (default: false)")
-	.option("--zero-padded-ids <number>", "number of digits for zero-padding IDs (0 to disable)")
-	.option("--default-editor <editor>", "default editor command")
-	.option("--web-port <number>", "default web UI port (default: 6420)")
-	.option("--auto-open-browser <boolean>", "auto-open browser for web UI (default: true)")
-	.option("--backlog-dir <path>", "backlog folder for init: backlog, .backlog, or a custom project-relative path")
-	.option("--config-location <location>", "config location for init: folder or root")
+	.description("initialize a Backlog.md project in the current directory")
+	.optionsGroup("Project setup:")
+	.option("--backlog-dir <path>", "backlog folder: backlog, .backlog, or a custom project-relative path")
+	.option("--config-location <location>", "where to store config.yml: folder or root")
 	.option(
 		"--task-prefix <prefix>",
-		"custom task prefix, letters only (default: task); draft, doc, and decision are reserved",
+		"task ID prefix, letters only (default: task; draft, doc, and decision are reserved)",
 	)
 	.option("--no-git", "initialize without Git integration")
 	.option("--defaults", "use default values for all prompts")
+	.optionsGroup("Advanced settings:")
+	.option("--check-branches <boolean>", "check task states across active branches (default: true)")
+	.option("--include-remote <boolean>", "include remote branches when checking (default: true)")
+	.option("--branch-days <number>", "days to consider a branch active (default: 30)")
+	.option("--bypass-git-hooks <boolean>", "bypass git hooks when committing (default: false)")
+	.option("--zero-padded-ids <number>", "zero-pad numeric IDs to N digits (0 to disable)")
+	.option("--default-editor <editor>", "default editor command")
+	.option("--web-port <number>", "default web UI port (default: 6420)")
+	.option("--auto-open-browser <boolean>", "auto-open browser for web UI (default: true)")
 	.action(
 		async (
 			projectName: string | undefined,
@@ -1588,7 +1588,7 @@ addHelpSchema(program.command("init [projectName]"), {
 		},
 	);
 
-const taskCmd = program.command("task").aliases(["tasks"]);
+const taskCmd = program.command("task").aliases(["tasks"]).description("create, list, view, edit, and manage tasks");
 
 /** `--json` and `--plain` may be given to the parent `task` command as well as to its subcommand. */
 function taskReadOptions(options: ReadOutputOptions): ReadOutputOptions {
@@ -1611,133 +1611,70 @@ taskCmd.hook("preSubcommand", (command, subcommand) => {
 });
 
 addHelpSchema(taskCmd.command("create [title]"), {
-	required: [{ name: "title", type: "String", description: "Task title; prompted when omitted in interactive mode" }],
-	optional: [
-		{ name: "description", type: "Markdown", description: "Task outcome and context" },
-		{
-			name: "status",
-			type: () => statusType({ includeDraft: true }),
-			description: "Project task status; case-insensitive",
-		},
-		{
-			name: "assignee",
-			type: "Comma-separated strings",
-			description:
-				'Assign one or more @names; repeat -a or use @name1,@name2; omitting it applies the configured defaultAssignee, while -a "" leaves the task unassigned',
-		},
-		{
-			name: "labels",
-			type: "Comma-separated strings",
-			description: "Task labels; repeat -l or use label1,label2",
-		},
-		{ name: "priority", type: priorityType, description: "Task priority" },
-		{ name: "type", type: taskType, description: "Task type; case-insensitive" },
-		{ name: "due-date", type: "date", description: "Optional due date (YYYY-MM-DD)" },
-		{
-			name: "acceptanceCriteria",
-			type: "Single-line text",
-			description: "No line breaks; repeat --ac for multiple criteria",
-		},
-		{ name: "ordinal", type: "Integer", description: "Non-negative manual ordering value" },
-		{ name: "parent", type: "Task ID", description: "Existing parent task for subtasks; not a milestone ID" },
-		{
-			name: "plan",
-			type: "Markdown",
-			description:
-				"Only for already-started work created directly in a configured active status (for example, In Progress)",
-		},
-		{ name: "notes", type: "Markdown", description: "Same restriction as plan" },
-		{
-			name: "final-summary",
-			type: "Markdown",
-			description: "Only for finished, verified work created directly in a configured terminal status",
-		},
-		{
-			name: "decision",
-			type: "Comma-separated decision IDs",
-			description: "Link governing decisions (for example decision-1); repeatable",
-		},
+	arguments: [{ name: "title", description: "Task title (prompted in interactive terminals when omitted)" }],
+	options: [
+		{ flag: "--status", description: () => `set status: ${statusType({ includeDraft: true })}` },
+		{ flag: "--priority", description: () => `set priority: ${priorityType()}` },
+		{ flag: "--type", description: () => `set task type: ${taskType()}` },
 	],
-	writes: "Creates a task or draft markdown file through Backlog.md",
-	output: "Created task details; use --plain for text output",
+	markdownFlag: "description",
+	notes: [
+		'Omitting -a applies configured defaultAssignee when set; pass -a "" to leave unassigned.',
+		"--plan and --notes apply only to already-started work created in an active status; --final-summary applies only to verified work created in a terminal status.",
+	],
 	examples: [
-		'backlog task create "Add OAuth" --ac "Login succeeds"',
-		`backlog task create "Fix session expiry" --type ${TASK_TYPE_EXAMPLE}`,
+		'backlog task create "Add OAuth" -d "Why OAuth is needed" --ac "Login succeeds"',
+		'backlog task create "Fix session expiry" --type {{TASK_TYPE:1}} --priority high',
 		'backlog task create -p {{TASK_ID:1}} "Add tests"',
 	],
 })
-	.option("-d, --description <text>", "task description")
+	.description("create a new task")
+	.optionsGroup("Task fields:")
+	.option("-d, --description <text>", "why the task exists and non-obvious context")
 	.option("--desc <text>", "alias for --description")
+	.option("-s, --status <status>", "set task status")
+	.option("--priority <priority>", "set task priority")
+	.option("--type <type>", "set task type")
 	.option(
 		"-a, --assignee <assignees>",
-		'assign task to one or more @names (comma-separated or repeatable); pass "" to leave it unassigned',
+		'assign one or more @names (comma-separated or repeatable; "" leaves unassigned)',
 		createMultiValueAccumulator(),
 	)
-	.option("-s, --status <status>")
-	.option("-l, --labels <labels>", "add task labels (comma-separated or repeatable)", createMultiValueAccumulator())
-	.option("--priority <priority>", "set task priority (configured priorities)")
-	.option("--type <type>", "set task type (configured task types)")
+	.option("-m, --milestone <milestone>", "assign to milestone by ID or title")
 	.option("--due-date <date>", "set due date (YYYY-MM-DD)")
-	.option("--plain", "use plain text output after creating")
+	.option("--ordinal <number>", "set non-negative manual ordering value")
+	.option("--draft", "create in drafts instead of on the board")
+	.optionsGroup("Checklists and body:")
 	.option(
 		"--ac <criteria>",
-		"add single-line acceptance criteria (can be used multiple times; no line breaks)",
+		"add a single-line acceptance criterion (repeatable; no line breaks)",
 		createMultiValueAccumulator(),
 	)
-	.option(
-		"--acceptance-criteria <criteria>",
-		"add single-line acceptance criteria (can be used multiple times; no line breaks)",
-		createMultiValueAccumulator(),
-	)
-	.option("--dod <item>", "add Definition of Done item (can be used multiple times)", createMultiValueAccumulator())
-	.option("--no-dod-defaults", "disable Definition of Done defaults")
-	.option(
-		"--plan <text>",
-		"add a plan only for already-started work created directly in an active status (for example, In Progress)",
-	)
-	.option("--notes <text>", "add implementation notes")
-	.option("--final-summary <text>", "add final summary")
-	.option("--ordinal <number>", "set task ordinal for custom ordering")
-	.option("-m, --milestone <milestone>", "assign task to milestone by ID or title")
-	.option("--draft")
+	.option("--acceptance-criteria <criteria>", "alias for --ac", createMultiValueAccumulator())
+	.option("--dod <item>", "add a task-specific Definition of Done item (repeatable)", createMultiValueAccumulator())
+	.option("--no-dod-defaults", "skip project Definition of Done defaults")
+	.option("--plan <text>", "record plan (active status only)")
+	.option("--notes <text>", "record implementation notes (active status only)")
+	.option("--final-summary <text>", "record completion summary (terminal status only)")
+	.optionsGroup("Links and relationships:")
+	.option("-l, --labels <labels>", "set task labels (comma-separated or repeatable)", createMultiValueAccumulator())
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
-	.option(
-		"--depends-on <taskIds>",
-		"specify task dependencies (comma-separated or use multiple times)",
-		(value, previous) => {
-			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-			return [...soFar, value];
-		},
-	)
-	.option("--dep <taskIds>", "specify task dependencies (shortcut for --depends-on)", (value, previous) => {
-		const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-		return [...soFar, value];
-	})
-	.option("--ref <reference>", "add reference URL or file path (can be used multiple times)", (value, previous) => {
-		const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-		return [...soFar, value];
-	})
-	.option(
-		"--modified-file <path>",
-		"add modified file path from project root (can be used multiple times)",
-		(value, previous) => {
-			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-			return [...soFar, value];
-		},
-	)
-	.option(
-		"--doc <documentation>",
-		"add documentation URL or file path (can be used multiple times)",
-		(value, previous) => {
-			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-			return [...soFar, value];
-		},
-	)
+	.option("--dep <taskIds>", "set task dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
+	.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
+	.option("--ref <reference>", "add reference URL or path (repeatable)", createMultiValueAccumulator())
+	.option("--doc <documentation>", "link documentation ID, URL, or path (repeatable)", createMultiValueAccumulator())
 	.option(
 		"--decision <decisions>",
 		"link governing decision IDs (comma-separated or repeatable)",
 		createMultiValueAccumulator(),
 	)
+	.option(
+		"--modified-file <path>",
+		"record project-relative modified file path (repeatable)",
+		createMultiValueAccumulator(),
+	)
+	.optionsGroup("Output:")
+	.option("--plain", "print plain text confirmation (default)")
 	.action(async (title: string | undefined, options) => {
 		const shouldUseWizard = hasInteractiveTTY && title === undefined && !hasCreateFieldFlags(options);
 		if (!shouldUseWizard && (title === undefined || title.trim().length === 0)) {
@@ -1775,7 +1712,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		}
 
 		const createAsDraft = Boolean(options.draft);
-		const usePlainOutput = isPlainRequested(options);
 		let ordinalValue: number | undefined;
 
 		if (options.ordinal !== undefined) {
@@ -1826,11 +1762,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				disableDefinitionOfDoneDefaults: options.dodDefaults === false,
 			});
 
-			if (usePlainOutput) {
-				console.log(formatTaskPlainText(await loadTaskDetail(core, task), { filePathOverride: filePath }));
-				return;
-			}
-
 			if (createAsDraft) {
 				console.log(`Created draft ${task.id}`);
 				console.log(`File: ${filePath}`);
@@ -1846,48 +1777,23 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	});
 
 const searchCommand = addHelpSchema(program.command("search [query]"), {
-	reads: "Tasks, documents, and decisions from the configured backlog directory",
-	required: [],
-	optional: [
-		{ name: "query", type: "String", description: "Fuzzy search text" },
+	arguments: [{ name: "query", description: "Fuzzy search text across tasks, documents, and decisions" }],
+	options: [
+		{ flag: "--type", description: "limit results to type: task, document, decision (repeatable or comma-separated)" },
+		{ flag: "--task-type", description: () => `filter task results by task type: ${taskType({ multiple: true })}` },
+		{ flag: "--status", description: () => `filter task results by status: ${statusType({ multiple: true })}` },
 		{
-			name: "type",
-			type: choiceType(["task", "document", "decision"], { multiple: true }),
-			description: "Result types",
+			flag: "--exclude-status",
+			description: () => `exclude task results by status: ${statusType({ multiple: true })}`,
 		},
-		{
-			name: "task-type",
-			type: () => taskType({ multiple: true }),
-			description: "Filter task results by one or more configured task types; repeat or comma-separate values",
-		},
-		{
-			name: "status",
-			type: () => statusType({ multiple: true }),
-			description: "Filter task results by one or more statuses; repeat or comma-separate values; case-insensitive",
-		},
-		{
-			name: "exclude-status",
-			type: statusType,
-			description: "Exclude task results with one or more statuses; repeat or comma-separate values",
-		},
-		{ name: "priority", type: priorityType, description: "Filter task results by priority" },
-		{
-			name: "modified-file",
-			type: "Project-root-relative path",
-			description: "Filter by modified file path substring",
-		},
-		{ name: "limit", type: "Integer", description: "Maximum number of results" },
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		{ flag: "--priority", description: () => `filter task results by priority: ${priorityType()}` },
 	],
-	output: `Interactive search UI, plain text with --plain, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
 	examples: [
-		'backlog search "auth" --plain',
+		'backlog search "auth"',
 		'backlog search "auth" --json',
-		'backlog search "api" --type task --status "<active status>"',
-		`backlog search "crash" --task-type ${TASK_TYPE_EXAMPLE} --plain`,
-		'backlog search "auth" --max-count 20 --skip 20 --plain',
+		'backlog search "api" --type task --status "{{STATUS_ACTIVE}}"',
+		'backlog search "crash" --task-type {{TASK_TYPE:1}}',
+		'backlog search "auth" --max-count 20 --skip 20',
 	],
 })
 	.description("search tasks, documents, and decisions using the shared index")
@@ -2219,7 +2125,7 @@ function formatDocumentSearchTags(document: DocType): string {
 	return document.tags && document.tags.length > 0 ? document.tags.join(", ") : "(none)";
 }
 
-function printDocumentSearchResults(results: DocumentSearchResult[], query: string, command = "backlog doc"): void {
+function printDocumentSearchResults(results: DocumentSearchResult[], query: string): void {
 	if (results.length === 0) {
 		console.log(`No documents found for "${query}".`);
 		return;
@@ -2229,14 +2135,11 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 	for (const result of results) {
 		const { document } = result;
 		const scoreText = formatScore(result.score);
-		const selector = documentSelector(document);
 		const metadata =
 			document.kind === "file"
 				? ""
 				: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${formatDocumentSearchTags(document)})`;
 		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
-		const endOfOptions = selector.startsWith("-") ? "-- " : "";
-		console.log(`    View: ${command} view ${endOfOptions}${quoteShellArgument(selector)}`);
 	}
 }
 
@@ -2252,11 +2155,7 @@ function isDecisionSearchResult(result: SearchResult): result is DecisionSearchR
 	return result.type === "decision";
 }
 
-function printDecisionSearchResults(
-	results: DecisionSearchResult[],
-	query: string,
-	command = "backlog decision",
-): void {
+function printDecisionSearchResults(results: DecisionSearchResult[], query: string): void {
 	if (results.length === 0) {
 		console.log(`No decisions found for "${query}".`);
 		return;
@@ -2269,7 +2168,6 @@ function printDecisionSearchResults(
 		const statusText = decision.status ? ` (${decision.status})` : "";
 		const replacementText = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
 		console.log(`  ${decision.id} - ${decision.title}${statusText}${replacementText}${scoreText}`);
-		console.log(`    View: ${command} view ${quoteShellArgument(decision.id)}`);
 	}
 }
 
@@ -2604,110 +2502,48 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 }
 
 const taskListCommand = addHelpSchema(taskCmd.command("list"), {
-	reads: "Local editable tasks from the configured backlog directory",
-	required: [],
-	optional: [
-		{
-			name: "status",
-			type: () => statusType({ multiple: true }),
-			description: "Filter tasks by one or more statuses; repeat or comma-separate values; case-insensitive",
-		},
-		{
-			name: "exclude-status",
-			type: statusType,
-			description: "Exclude tasks with one or more statuses; repeat or comma-separate values",
-		},
-		{ name: "assignee", type: "Assignee", description: "Filter by @name" },
-		{
-			name: "unassigned",
-			type: "Boolean",
-			description: "Only tasks without an assignee; cannot be combined with --assignee",
-		},
-		{ name: "milestone", type: "Milestone ID or title", description: "Closest case-insensitive match" },
-		{ name: "parent", type: "Task ID", description: "Show subtasks of a parent task" },
-		{ name: "priority", type: priorityType, description: "Filter by task priority" },
-		{
-			name: "type",
-			type: () => taskType({ multiple: true }),
-			description: "Filter by one or more configured task types; repeat or comma-separate values",
-		},
-		{
-			name: "labels",
-			type: "Comma-separated strings",
-			description: "Require every listed label; repeat --labels or use label1,label2",
-		},
-		{ name: "search", type: "String", description: "Search task title, description, notes, comments, and metadata" },
-		{ name: "needs-feedback", type: "Boolean", description: "Only tasks with unanswered questions" },
-		{
-			name: "ready",
-			type: "Boolean",
-			description: "Only show tasks in the first configured status with all dependencies completed",
-		},
-		{ name: "limit", type: "Positive integer", description: "Maximum tasks to display after sorting" },
-		{
-			name: "sort",
-			type: choiceType(TASK_SORT_FIELDS),
-			description: "Task order before limit and windows; without it: ordinal, then priority, then ID",
-		},
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-		{
-			name: "watch",
-			type: "Boolean",
-			description:
-				"Requires --plain or --json; emit an initial full list and changed replacements until stopped or the process that started it ends",
-		},
+	options: [
+		{ flag: "--status", description: () => `filter by status: ${statusType({ multiple: true })}` },
+		{ flag: "--exclude-status", description: () => `exclude status: ${statusType({ multiple: true })}` },
+		{ flag: "--priority", description: () => `filter by priority: ${priorityType()}` },
+		{ flag: "--type", description: () => `filter by task type: ${taskType({ multiple: true })}` },
 	],
-	output: `Interactive task list, plain text with --plain, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip. With --watch (--plain or --json), successive snapshots are emitted whenever the list changes; intermediate edits may be coalesced.`,
 	examples: [
-		'backlog task list --status "<todo status>" --plain',
-		"backlog task list --ready --plain",
+		"backlog task list --ready",
+		'backlog task list --status "{{STATUS_INITIAL}}"',
 		"backlog task list --needs-feedback --plain --watch",
-		"backlog task list --json --watch",
-		'backlog task list --status "<todo status>" --json',
+		"backlog task list --json",
 		"backlog task list --parent {{TASK_ID:1}}",
-		`backlog task list --type ${TASK_TYPE_EXAMPLE} --plain`,
-		'backlog task list --labels frontend,bug --search "login" --limit 10 --plain',
-		'backlog task list --status "<todo status>" --max-count 20 --skip 20 --plain',
-		'backlog task list --status "<todo status>" --count',
+		'backlog task list --labels frontend,bug --search "login" --limit 10',
+		'backlog task list --status "{{STATUS_INITIAL}}" --count',
 	],
 })
 	.description("list tasks grouped by status")
-	.option(
-		"-s, --status <status>",
-		"filter tasks by status (case-insensitive, repeatable or comma-separated)",
-		createMultiValueAccumulator(),
-	)
-	.option(
-		"--exclude-status <status>",
-		"exclude tasks by status (repeatable or comma-separated)",
-		createMultiValueAccumulator(),
-	)
-	.option("-a, --assignee <assignee>", "filter tasks by assignee")
-	.option("--unassigned", "filter tasks without an assignee (cannot be combined with --assignee)")
-	.option("-m, --milestone <milestone>", "filter tasks by milestone (closest match, case-insensitive)")
-	.option("-p, --parent <taskId>", "filter tasks by parent task ID")
-	.option("--priority <priority>", "filter tasks by priority (configured priorities)")
-	.option(
-		"--type <type>",
-		"filter tasks by configured task type (repeatable or comma-separated)",
-		createMultiValueAccumulator(),
-	)
+	.optionsGroup("Filters:")
+	.option("-s, --status <status>", "filter by status", createMultiValueAccumulator())
+	.option("--exclude-status <status>", "exclude tasks by status", createMultiValueAccumulator())
+	.option("-a, --assignee <assignee>", "filter by @name")
+	.option("--unassigned", "only tasks without an assignee (cannot combine with --assignee)")
+	.option("-m, --milestone <milestone>", "filter by milestone ID or title (case-insensitive)")
+	.option("-p, --parent <taskId>", "show subtasks of a parent task ID")
+	.option("--priority <priority>", "filter by priority")
+	.option("--type <type>", "filter by task type", createMultiValueAccumulator())
 	.option(
 		"-l, --labels <labels>",
-		"filter tasks by labels; require every comma-separated label (repeatable)",
+		"require every listed label (comma-separated or repeatable)",
 		createMultiValueAccumulator(),
 	)
-	.option("--search <query>", "search task title, description, notes, comments, and metadata")
+	.option("--search <query>", "search title, description, notes, comments, and metadata")
 	.option("--needs-feedback", "only tasks with unanswered questions")
-	.option("--ready", "only show tasks in the first configured status with all dependencies completed")
-	.option("--limit <number>", "limit tasks displayed after sorting")
-	.option("--sort <field>", `sort tasks by field (${TASK_SORT_FIELD_LIST}); default: ordinal, then priority, then ID`);
+	.option("--ready", "only unblocked tasks in the first configured status")
+	.optionsGroup("Ordering and paging:")
+	.option("--sort <field>", `sort order (${TASK_SORT_FIELD_LIST}; default: ordinal, priority, ID)`)
+	.option("--limit <number>", "cap total tasks after sorting");
 addListWindowOptions(taskListCommand)
-	.option("--plain", "use plain text output instead of interactive UI")
+	.optionsGroup("Output:")
+	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.option("--json", "print versioned machine-readable JSON output")
-	.option("--watch", "keep emitting changed full lists (requires --plain or --json)")
+	.option("--watch", "stream updated full lists on change (requires --plain or --json)")
 	.action(async (options) => {
 		if (!options.watch) {
 			await runTaskList(options);
@@ -3319,11 +3155,6 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 			return;
 		}
 
-		if (isPlainRequested(options)) {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, updatedTask)));
-			return;
-		}
-
 		console.log(`Updated ${target.label.toLowerCase()} ${updatedTask.id}`);
 		return;
 	}
@@ -3353,302 +3184,127 @@ function configureEditCommand(cmd: Command) {
 	// Parser errors happen before the action can write, so they always get the sentence.
 	cmd.configureOutput({ outputError: (text, write) => write(`${text}${NO_CHANGES_APPLIED}\n`) });
 	return cmd
-		.option("-t, --title <title>")
-		.option("-d, --description <text>", "task description")
+		.optionsGroup("Core fields:")
+		.option("-t, --title <title>", "set title (renames the Markdown file while keeping the ID)")
+		.option("-d, --description <text>", "replace description")
 		.option("--desc <text>", "alias for --description")
+		.option("-s, --status <status>", "set status")
+		.option("--priority <priority>", "set priority")
+		.option("--type <type>", 'set task type (pass "" to clear)')
 		.option(
 			"-a, --assignee <assignees>",
-			'replace all task assignees with one or more @names (comma-separated or repeatable); pass "" to clear them',
+			'replace all assignees with @names (comma-separated or repeatable; "" clears)',
 			createMultiValueAccumulator(),
 		)
-		.option("-s, --status <status>")
-		.option(
-			"-l, --label <labels>",
-			"replace all task labels (comma-separated or repeatable; cannot combine with --add-label/--remove-label)",
-			createMultiValueAccumulator(),
-		)
-		.option("--priority <priority>", "set task priority (configured priorities)")
-		.option("--type <type>", "set task type (configured task types; pass an empty value to clear)")
+		.option("-m, --milestone <milestone>", "assign to milestone by ID or title")
+		.option("--clear-milestone", "clear milestone assignment")
 		.option("--due-date <date>", "set due date (YYYY-MM-DD)")
-		.option("--clear-due-date", "clear task due date")
-		.option("--ordinal <number>", "set task ordinal for custom ordering")
-		.option("-m, --milestone <milestone>", "assign task to milestone by ID or title")
-		.option("--clear-milestone", "clear task milestone assignment")
-		.option("--plain", "use plain text output after editing")
+		.option("--clear-due-date", "clear due date")
+		.option("--ordinal <number>", "set non-negative manual ordering value")
+		.optionsGroup("Checklists:")
+		.option("--ac <criteria>", "append a single-line acceptance criterion (repeatable)", createMultiValueAccumulator())
 		.option(
-			"--add-label <labels>",
-			"add task labels without replacing existing labels (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--remove-label <labels>",
-			"remove task labels without replacing others (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option("--clear-labels", "remove all task labels (cannot combine with --label/--add-label/--remove-label)")
-		.option(
-			"--ac <criteria>",
-			"add single-line acceptance criteria (can be used multiple times; no line breaks)",
-			createMultiValueAccumulator(),
-		)
-		.option("--dod <item>", "add Definition of Done item (can be used multiple times)", createMultiValueAccumulator())
-		.option(
-			"--remove-ac <index>",
-			"remove acceptance criterion by index (1-based, can be used multiple times)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--remove-dod <index>",
-			"remove Definition of Done item by index (1-based, can be used multiple times)",
+			"--acceptance-criteria <criteria>",
+			"replace all acceptance criteria (repeatable single lines; matching text keeps checks)",
 			createMultiValueAccumulator(),
 		)
 		.option(
 			"--check-ac <index>",
-			"check acceptance criterion by index (1-based, can be used multiple times)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--check-dod <index>",
-			"check Definition of Done item by index (1-based, can be used multiple times)",
+			"check acceptance criterion by 1-based index (repeatable)",
 			createMultiValueAccumulator(),
 		)
 		.option(
 			"--uncheck-ac <index>",
-			"uncheck acceptance criterion by index (1-based, can be used multiple times)",
+			"uncheck acceptance criterion by 1-based index (repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option(
+			"--remove-ac <index>",
+			"remove acceptance criterion by 1-based index (repeatable)",
+			createMultiValueAccumulator(),
+		)
+		.option("--clear-ac", "remove all acceptance criteria")
+		.option("--dod <item>", "append a Definition of Done item (repeatable)", createMultiValueAccumulator())
+		.option(
+			"--check-dod <index>",
+			"check Definition of Done item by 1-based index (repeatable)",
 			createMultiValueAccumulator(),
 		)
 		.option(
 			"--uncheck-dod <index>",
-			"uncheck Definition of Done item by index (1-based, can be used multiple times)",
+			"uncheck Definition of Done item by 1-based index (repeatable)",
 			createMultiValueAccumulator(),
 		)
 		.option(
-			"--acceptance-criteria <criteria>",
-			"replace all acceptance criteria (single-line values; can be used multiple times; commas are preserved); matching trimmed text keeps checks",
+			"--remove-dod <index>",
+			"remove Definition of Done item by 1-based index (repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option("--clear-ac", "remove all acceptance criteria (cannot combine with acceptance criteria mutation options)")
-		.option("--plan <text>", "set implementation plan")
-		.option("--notes <text>", "set implementation notes (replaces existing)")
+		.optionsGroup("Plan, notes, and summary:")
+		.option("--plan <text>", "replace implementation plan")
+		.option("--append-plan <text>", "append to implementation plan (repeatable)", createMultiValueAccumulator())
+		.option("--notes <text>", "replace implementation notes")
+		.option("--append-notes <text>", "append to implementation notes (repeatable)", createMultiValueAccumulator())
+		.option("--final-summary <text>", "replace final summary")
+		.option("--append-final-summary <text>", "append to final summary (repeatable)", createMultiValueAccumulator())
+		.option("--clear-final-summary", "remove final summary")
 		.option(
 			"--comment <text>",
-			"append a task comment; standalone '---' lines are reserved (can be used multiple times)",
+			"append a comment (standalone '---' lines are reserved; repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option("--comment-author <author>", "author to record for appended comments")
-		.option("--final-summary <text>", "set final summary (replaces existing)")
-		.option(
-			"--append-plan <text>",
-			"append after --plan replacement (can be used multiple times)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--append-notes <text>",
-			"append to implementation notes (can be used multiple times)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--append-final-summary <text>",
-			"append to final summary (can be used multiple times)",
-			createMultiValueAccumulator(),
-		)
-		.option("--clear-final-summary", "remove final summary")
-		.option("--clear-deps", "remove all task dependencies (cannot combine with --depends-on or --dep)")
-		.option(
-			"--depends-on <taskIds>",
-			'set task dependencies (comma-separated or use multiple times); pass "" to clear them',
-			(value, previous) => {
-				const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-				return [...soFar, value];
-			},
-		)
-		.option("--dep <taskIds>", "set task dependencies (shortcut for --depends-on)", (value, previous) => {
-			const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-			return [...soFar, value];
-		})
-		.option(
-			"--ref <reference>",
-			'replace all references (comma-separated or repeatable; cannot combine with --add-ref/--remove-ref); pass "" to clear them',
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--add-ref <reference>",
-			"add references without replacing existing references (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--remove-ref <reference>",
-			"remove references without replacing others (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option("--clear-refs", "remove all references (cannot combine with --ref/--add-ref/--remove-ref)")
+		.option("--comment-author <author>", "author to record on appended comments")
 		.option(
 			"--modified-file <path>",
-			"set modified file paths from project root (can be used multiple times)",
-			(value, previous) => {
-				const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
-				return [...soFar, value];
-			},
-		)
-		.option(
-			"--doc <documentation>",
-			'replace all documentation (comma-separated or repeatable; cannot combine with --add-doc/--remove-doc); pass "" to clear it',
+			"replace modified file paths (project-relative; repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option(
-			"--add-doc <documentation>",
-			"add documentation without replacing existing documentation (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--remove-doc <documentation>",
-			"remove documentation without replacing others (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option("--clear-docs", "remove all documentation (cannot combine with --doc/--add-doc/--remove-doc)")
-		.option(
-			"--decision <decisions>",
-			'replace all governing decisions (comma-separated or repeatable; cannot combine with --add-decision/--remove-decision); pass "" to clear them',
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--add-decision <decisions>",
-			"add governing decisions without replacing existing ones (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--remove-decision <decisions>",
-			"remove governing decisions without replacing others (comma-separated or repeatable)",
-			createMultiValueAccumulator(),
-		)
-		.option(
-			"--clear-decisions",
-			"remove all governing decisions (cannot combine with --decision/--add-decision/--remove-decision)",
-		);
+		.optionsGroup("Labels and links:")
+		.option("-l, --label <labels>", "replace all labels", createMultiValueAccumulator())
+		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
+		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())
+		.option("--clear-labels", "remove all labels")
+		.option("--dep <taskIds>", 'replace dependencies ("" clears)', createMultiValueAccumulator())
+		.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
+		.option("--clear-deps", "remove all dependencies")
+		.option("--ref <reference>", 'replace all references ("" clears)', createMultiValueAccumulator())
+		.option("--add-ref <reference>", "add references", createMultiValueAccumulator())
+		.option("--remove-ref <reference>", "remove specific references", createMultiValueAccumulator())
+		.option("--clear-refs", "remove all references")
+		.option("--doc <documentation>", 'replace all documentation links ("" clears)', createMultiValueAccumulator())
+		.option("--add-doc <documentation>", "add documentation links", createMultiValueAccumulator())
+		.option("--remove-doc <documentation>", "remove specific documentation links", createMultiValueAccumulator())
+		.option("--clear-docs", "remove all documentation links")
+		.option("--decision <decisions>", 'replace all governing decision IDs ("" clears)', createMultiValueAccumulator())
+		.option("--add-decision <decisions>", "add governing decision IDs", createMultiValueAccumulator())
+		.option("--remove-decision <decisions>", "remove specific governing decision IDs", createMultiValueAccumulator())
+		.option("--clear-decisions", "remove all governing decision IDs")
+		.optionsGroup("Output:")
+		.option("--plain", "print plain text confirmation (default)");
 }
 
+const EDIT_LIST_MUTATION_NOTE =
+	"List flags accept comma-separated values or repeated flags; do not combine full-list replace (--label, --ref, --doc, --decision) or --clear-* flags with incremental --add-*/--remove-* flags.";
+
 const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
-	required: [
+	arguments: [
 		{
 			name: "taskIds",
-			type: "Task IDs",
-			description:
-				"Tasks to update; prompted when omitted in interactive mode. Several IDs apply the same shared-field change to every task",
+			description: "One or more task IDs (multiple IDs apply shared-field edits across every listed task)",
 		},
 	],
-	optional: [
-		{
-			name: "title",
-			type: "String",
-			description:
-				"New title. Renames the file. Across branches, different filenames match by task ID and creation time to the second.",
-		},
-		{ name: "description", type: "Markdown", description: "Replacement description" },
-		{ name: "status", type: statusType, description: "Project task status; case-insensitive" },
-		{ name: "type", type: taskType, description: "Replacement task type; case-insensitive" },
-		{ name: "due-date", type: "date", description: "Set the task due date (YYYY-MM-DD)" },
-		{ name: "clear-due-date", type: "Boolean", description: "Clear the task due date" },
-		{
-			name: "assignee",
-			type: "Comma-separated strings",
-			description: 'Replace all assignees; repeat -a or use @name1,@name2; -a "" clears them',
-		},
-		{
-			name: "label",
-			type: "Comma-separated strings",
-			description: "Replace all labels; repeat --label or use label1,label2",
-		},
-		{
-			name: "add-label",
-			type: "Comma-separated strings",
-			description: "Add labels; repeat --add-label or use label1,label2",
-		},
-		{
-			name: "remove-label",
-			type: "Comma-separated strings",
-			description: "Remove labels; repeat --remove-label or use label1,label2",
-		},
-		{
-			name: "clear-labels",
-			type: "Boolean",
-			description: "Remove all labels; cannot combine with other label flags",
-		},
-		{
-			name: "clear-deps",
-			type: "Boolean",
-			description: "Remove all task dependencies; cannot combine with dependency flags",
-		},
-		{
-			name: "add-ref",
-			type: "Comma-separated strings",
-			description: "Add references; repeat --add-ref or use ref1,ref2",
-		},
-		{
-			name: "remove-ref",
-			type: "Comma-separated strings",
-			description: "Remove references; repeat --remove-ref or use ref1,ref2",
-		},
-		{
-			name: "clear-refs",
-			type: "Boolean",
-			description: "Remove all references; cannot combine with --ref, --add-ref, or --remove-ref",
-		},
-		{
-			name: "add-doc",
-			type: "Comma-separated strings",
-			description: "Add documentation; repeat --add-doc or use doc1,doc2",
-		},
-		{
-			name: "remove-doc",
-			type: "Comma-separated strings",
-			description: "Remove documentation; repeat --remove-doc or use doc1,doc2",
-		},
-		{
-			name: "clear-docs",
-			type: "Boolean",
-			description: "Remove all documentation; cannot combine with --doc, --add-doc, or --remove-doc",
-		},
-		{
-			name: "decision",
-			type: "Comma-separated decision IDs",
-			description: 'Replace all governing decisions; pass "" to clear them',
-		},
-		{
-			name: "add-decision",
-			type: "Comma-separated decision IDs",
-			description: "Add governing decisions; repeat --add-decision or use decision-1,decision-2",
-		},
-		{
-			name: "remove-decision",
-			type: "Comma-separated decision IDs",
-			description: "Remove governing decisions; repeat --remove-decision or use decision-1,decision-2",
-		},
-		{
-			name: "clear-decisions",
-			type: "Boolean",
-			description:
-				"Remove all governing decisions; cannot combine with --decision, --add-decision, or --remove-decision",
-		},
-		{ name: "plan", type: "Markdown", description: "Replacement implementation plan" },
-		{
-			name: "append-plan",
-			type: "Markdown",
-			description: "Append after --plan replacement; repeatable",
-		},
-		{ name: "notes", type: "Markdown", description: "Replacement implementation notes" },
-		{ name: "append-notes", type: "Markdown", description: "Append to implementation notes; repeatable" },
-		{ name: "comment", type: "Markdown", description: "Append a discussion comment" },
-		{ name: "final-summary", type: "Markdown", description: "Completion summary" },
-		{ name: "append-final-summary", type: "Markdown", description: "Append to final summary; repeatable" },
-		{ name: "check-ac", type: "Integer", description: "1-based acceptance criterion index" },
+	options: [
+		{ flag: "--status", description: () => `set status: ${statusType()}` },
+		{ flag: "--priority", description: () => `set priority: ${priorityType()}` },
+		{ flag: "--type", description: () => `set task type: ${taskType()} (pass "" to clear)` },
 	],
-	writes: "Updates task metadata and structured task sections through Backlog.md",
-	output: "Updated task details; use --plain for text output",
+	markdownFlag: "description",
+	notes: [EDIT_LIST_MUTATION_NOTE],
 	examples: [
-		'backlog task edit {{TASK_ID:1}} --status "<active status>" -a @sara',
-		`backlog task edit {{TASK_ID:1}} --type ${TASK_TYPE_EXAMPLE}`,
-		"backlog task edit {{TASK_ID:1}} --check-ac 1",
-		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} --status "<active status>"',
+		'backlog task edit {{TASK_ID:1}} -s "{{STATUS_ACTIVE}}" -a @sara',
+		"backlog task edit {{TASK_ID:1}} --type {{TASK_TYPE:1}}",
+		"backlog task edit {{TASK_ID:1}} --check-ac 1 --check-dod 1",
+		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} -s "{{STATUS_ACTIVE}}"',
 	],
 }).description("edit an existing task");
 configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefined, options) => {
@@ -3657,16 +3313,12 @@ configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefine
 
 // Note: Implementation notes appending is handled via `task edit --append-notes` only.
 
-const questionAuthorField = { name: "author", type: "String", description: "Name to record on this entry" };
-
 addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
-	required: [
-		{ name: "taskId", type: "Task ID", description: "Task to ask about" },
-		{ name: "question", type: "Markdown", description: "Question to add to the task body" },
+	arguments: [
+		{ name: "taskId", description: "Task ID to ask about" },
+		{ name: "question", description: "Question Markdown text to record on the task" },
 	],
-	optional: [questionAuthorField],
-	writes: "Adds a numbered question to the task body. Find unanswered questions with task list --needs-feedback.",
-	output: "Task ID and question number",
+	notes: ["Find tasks with unanswered questions using 'backlog task list --needs-feedback'."],
 	examples: ['backlog task ask {{TASK_ID:1}} "Which time zone should exports use?" --author @sam'],
 })
 	.description("ask a numbered question on a task")
@@ -3680,14 +3332,11 @@ addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
 	});
 
 addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
-	required: [
-		{ name: "taskId", type: "Task ID", description: "Task holding the question" },
-		{ name: "number", type: "Positive integer", description: "Question number shown by task view --plain" },
-		{ name: "answer", type: "Markdown", description: "Answer to record under the question" },
+	arguments: [
+		{ name: "taskId", description: "Task ID holding the question" },
+		{ name: "number", description: "1-based question number shown by 'backlog task view'" },
+		{ name: "answer", description: "Answer Markdown text to record under the question" },
 	],
-	optional: [questionAuthorField],
-	writes: "Records one answer to an open question. After the last answer the task leaves Needs feedback.",
-	output: "Task ID and answered question number",
 	examples: ['backlog task answer {{TASK_ID:1}} 1 "Use UTC." --author @alex'],
 })
 	.description("answer an open task question")
@@ -3742,17 +3391,11 @@ async function handleSuperprojectTaskView(
 }
 
 addHelpSchema(taskCmd.command("view <taskId>"), {
-	reads: "Task metadata, description, plan, notes, questions and answers, comments, final summary, AC, and DoD",
-	required: [{ name: "taskId", type: "Task ID", description: "Task to display" }],
-	optional: [
-		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-	],
-	output: "Interactive task detail view, plain text with --plain, or versioned JSON with --json",
-	examples: ["backlog task view {{TASK_ID:1}} --plain", "backlog task view {{TASK_ID:1}} --json"],
+	arguments: [{ name: "taskId", description: "Task ID to display" }],
+	examples: ["backlog task view {{TASK_ID:1}}", "backlog task view {{TASK_ID:1}} --json"],
 })
 	.description("display task details")
-	.option("--plain", "use plain text output instead of interactive UI")
+	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.option("--json", "print versioned machine-readable JSON output")
 	.action(async (taskId: string, options) => {
 		const outputMode = getTaskReadOutputMode(options);
@@ -3792,22 +3435,17 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 	});
 
 addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
-	required: [
-		{ name: "taskId", type: "Task ID", description: "Task containing the answer" },
-		{ name: "number", type: "Positive integer", description: "Question number shown by task view" },
+	arguments: [
+		{ name: "taskId", description: "Task ID containing the answered question" },
+		{ name: "number", description: "1-based question number shown by 'backlog task view'" },
 	],
-	optional: [
-		{ name: "title", type: "String", description: "Decision title, defaults to the first line of the question" },
-		{ name: "decision", type: "Markdown", description: "Decision text, defaults to the answer" },
-	],
-	writes:
-		"Creates a project decision and links it to the answered question. Repeating the command returns the linked decision.",
-	output: "Project decision ID and title",
+	markdownFlag: "decision",
+	notes: ["Creates a proposed project decision and cross-links both records (idempotent when repeated)."],
 	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Store export dates in UTC"'],
 })
 	.description("promote a task answer to a project decision")
-	.option("-t, --title <title>", "replace the suggested decision title")
-	.option("--decision <text>", "replace the suggested decision text")
+	.option("-t, --title <title>", "override the decision title (defaults to question first line)")
+	.option("--decision <text>", "override the decision text (defaults to the answer)")
 	.action(async (id: string, number: string, edits: { title?: string; decision?: string }) => {
 		const index = parsePositiveIntegerOption(number, "Question number", "backlog task promote-answer --help");
 		if (index === null) return;
@@ -3817,11 +3455,10 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 	});
 
 addHelpSchema(taskCmd.command("archive <taskId>"), {
-	required: [{ name: "taskId", type: "Task ID", description: "Task to archive, in any status" }],
-	optional: [],
-	writes:
-		"Moves the task off the board into the archive. Its ID stays reserved, and its record, dependencies, and references are kept; no other task is changed.",
-	output: "Archive confirmation text",
+	arguments: [{ name: "taskId", description: "Task ID to archive (in any status)" }],
+	notes: [
+		"Moves the task off the board into backlog/archive/tasks/. Its ID stays reserved, links are preserved, no other task is changed, and the archived record is read-only.",
+	],
 	examples: ["backlog task archive {{TASK_ID:1}}"],
 })
 	.description("move a task off the board into the archive, keeping its ID and links")
@@ -3838,11 +3475,11 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 	});
 
 addHelpSchema(taskCmd.command("delete <taskId>"), {
-	required: [{ name: "taskId", type: "Task ID", description: "Archived task to delete" }],
-	optional: [],
-	writes:
-		"Permanently removes an archived task. Its ID is released once no other branch or worktree still holds the task. Dependencies and references that other tasks and drafts hold to it are removed. A task must be archived first (backlog task archive), and a task whose subtasks still exist, as tasks or as drafts, is not deleted. There is no prompt.",
-	output: "Delete confirmation text, followed by the tasks and drafts that lost a dependency or reference",
+	arguments: [{ name: "taskId", description: "Archived task ID to delete" }],
+	notes: [
+		"A task must be archived first (backlog task archive). Runs without a prompt.",
+		"Releases the ID once no other branch or worktree still holds the task, removes dependencies and references that other tasks and drafts hold to it (printing changed records), and refuses if subtasks or draft subtasks still exist.",
+	],
 	examples: ["backlog task archive {{TASK_ID:1}}", "backlog task delete {{TASK_ID:1}}"],
 })
 	.description(
@@ -3866,11 +3503,8 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	});
 
 addHelpSchema(taskCmd.command("restore <taskId>"), {
-	required: [{ name: "taskId", type: "Task ID", description: "Archived task to restore" }],
-	optional: [],
-	writes:
-		"Moves an archived task back to the board with the same ID and the status it had. Archived tasks are read-only, so restore a task before editing it. A task that is already on the board is left as it is.",
-	output: "Restore confirmation text",
+	arguments: [{ name: "taskId", description: "Archived task ID to restore" }],
+	notes: ["Archived tasks are read-only, so restore a task before editing it."],
 	examples: ["backlog task restore {{TASK_ID:1}}"],
 })
 	.description("move an archived task back to the board, keeping its ID and status")
@@ -3899,9 +3533,11 @@ taskCmd
 		process.exitCode = 1;
 	});
 
-taskCmd
-	.command("demote <taskId>")
-	.description("move task back to drafts")
+addHelpSchema(taskCmd.command("demote <taskId>"), {
+	arguments: [{ name: "taskId", description: "Task ID to move back to drafts" }],
+	examples: ["backlog task demote {{TASK_ID:1}}"],
+})
+	.description("move a task back to drafts")
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -3931,14 +3567,6 @@ taskCmd
 	.action(async (taskId: string | undefined, options: { json?: boolean; plain?: boolean }) => {
 		const outputMode = getReadOutputMode(options);
 		if (!outputMode) return;
-		// Don't handle commands that should be handled by specific command handlers
-		const reservedCommands = ["create", "list", "edit", "view", "archive", "delete", "restore", "demote"];
-		if (taskId && reservedCommands.includes(taskId)) {
-			console.error(`Unknown command: ${taskId}`);
-			taskCmd.help();
-			return;
-		}
-
 		// Handle single task view only
 		if (!taskId) {
 			taskCmd.help();
@@ -3991,6 +3619,7 @@ async function viewDraftById(core: Core, taskId: string, options?: { plain?: boo
 		const draft = await core.filesystem.loadDraft(taskId);
 		if (!draft) {
 			console.error(`Draft ${taskId} not found.`);
+			process.exitCode = 1;
 			return;
 		}
 		const usePlainOutput = isPlainRequested(options) || shouldAutoPlain;
@@ -4009,25 +3638,15 @@ async function viewDraftById(core: Core, taskId: string, options?: { plain?: boo
 	}
 }
 
-const draftCmd = program.command("draft");
+const draftCmd = program.command("draft").description("capture, list, edit, and promote draft ideas");
 
 const draftListCommand = addHelpSchema(draftCmd.command("list"), {
-	reads: "Drafts under the configured drafts directory",
-	writes: "None; this is a read-only command",
-	required: [],
-	optional: [
-		{ name: "sort", type: "String", description: `Sort drafts by field (${TASK_SORT_FIELD_LIST})` },
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use plain text output" },
-		{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-	],
-	output: `Interactive draft list, plain text with --plain, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
-	examples: ["backlog draft list --plain", "backlog draft list --json", "backlog draft list --sort id --max-count 20"],
+	examples: ["backlog draft list", "backlog draft list --json", "backlog draft list --sort id --max-count 20"],
 })
 	.description("list all drafts")
-	.option("--sort <field>", `sort drafts by field (${TASK_SORT_FIELD_LIST})`);
+	.option("--sort <field>", `sort drafts by field (${TASK_SORT_FIELD_LIST}; default: priority)`);
 addListWindowOptions(draftListCommand)
-	.option("--plain", "use plain text output")
+	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.option("--json", "print versioned machine-readable JSON output")
 	.action(async (options: ListWindowOptions & { plain?: boolean; sort?: string }) => {
 		const listOutput = resolveListOutput({ ...options, plain: isPlainRequested(options) }, draftListCommand);
@@ -4090,16 +3709,20 @@ addListWindowOptions(draftListCommand)
 		});
 	});
 
-draftCmd
-	.command("create <title>")
-	.option("-d, --description <text>", "task description (multi-line: include real newlines inside the quoted string)")
+addHelpSchema(draftCmd.command("create <title>"), {
+	arguments: [{ name: "title", description: "Draft title" }],
+	markdownFlag: "description",
+	examples: ['backlog draft create "Spike GraphQL" -d "Explore schema caching"'],
+})
+	.description("create a new draft")
+	.option("-d, --description <text>", "draft description")
 	.option("--desc <text>", "alias for --description")
 	.option(
 		"-a, --assignee <assignees>",
-		'assign draft to one or more @names (comma-separated or repeatable); pass "" to leave it unassigned',
+		'assign draft to one or more @names (comma-separated or repeatable; "" leaves unassigned)',
 		createMultiValueAccumulator(),
 	)
-	.option("-s, --status <status>")
+	.option("-s, --status <status>", 'draft status (only "Draft" is accepted)')
 	.option("-l, --labels <labels>", "add draft labels (comma-separated or repeatable)", createMultiValueAccumulator())
 	.action(async (title: string, options) => {
 		const cwd = await requireProjectRoot();
@@ -4122,84 +3745,14 @@ draftCmd
 	});
 
 const draftEditCommand = addHelpSchema(draftCmd.command("edit [taskId]"), {
-	required: [
-		{ name: "taskId", type: "Draft ID", description: "Draft to update; prompted when omitted in interactive mode" },
+	arguments: [{ name: "taskId", description: "Draft ID to update (prompted in interactive terminals when omitted)" }],
+	options: [
+		{ flag: "--status", description: 'draft status (only "Draft" is valid; use draft promote to move onto the board)' },
+		{ flag: "--priority", description: () => `set priority: ${priorityType()}` },
+		{ flag: "--type", description: () => `set task type: ${taskType()} (pass "" to clear)` },
 	],
-	optional: [
-		{ name: "title", type: "String", description: "Replacement draft title" },
-		{ name: "description", type: "Markdown", description: "Replacement description" },
-		{ name: "status", type: "String", description: 'Only "Draft" is valid; drafts cannot change status' },
-		{ name: "type", type: taskType, description: "Replacement task type; case-insensitive" },
-		{ name: "due-date", type: "date", description: "Set the due date (YYYY-MM-DD)" },
-		{ name: "clear-due-date", type: "Boolean", description: "Clear the due date" },
-		{
-			name: "assignee",
-			type: "Comma-separated strings",
-			description: 'Replace all assignees; repeat -a or use @name1,@name2; -a "" clears them',
-		},
-		{ name: "label", type: "Comma-separated strings", description: "Replace all labels; repeatable" },
-		{ name: "add-label", type: "Comma-separated strings", description: "Add labels; repeatable" },
-		{ name: "remove-label", type: "Comma-separated strings", description: "Remove labels; repeatable" },
-		{ name: "clear-labels", type: "Boolean", description: "Remove all labels" },
-		{ name: "priority", type: "String", description: "Set priority (configured priorities)" },
-		{ name: "ordinal", type: "Number", description: "Set ordinal for custom ordering" },
-		{ name: "milestone", type: "String", description: "Assign to milestone by ID or title" },
-		{ name: "clear-milestone", type: "Boolean", description: "Clear the milestone assignment" },
-		{
-			name: "ac",
-			type: "Single-line text",
-			description: "Add acceptance criteria; no line breaks; repeatable; commas are preserved",
-		},
-		{
-			name: "acceptance-criteria",
-			type: "Single-line text",
-			description: "Replace all acceptance criteria; no line breaks; repeatable; matching trimmed text keeps checks",
-		},
-		{ name: "clear-ac", type: "Boolean", description: "Remove all acceptance criteria" },
-		{ name: "remove-ac", type: "Integer", description: "Remove acceptance criterion by 1-based index; repeatable" },
-		{ name: "check-ac", type: "Integer", description: "Check acceptance criterion by 1-based index; repeatable" },
-		{ name: "uncheck-ac", type: "Integer", description: "Uncheck acceptance criterion by 1-based index; repeatable" },
-		{ name: "dod", type: "Comma-separated strings", description: "Add Definition of Done items; repeatable" },
-		{ name: "remove-dod", type: "Integer", description: "Remove Definition of Done item by index; repeatable" },
-		{ name: "check-dod", type: "Integer", description: "Check Definition of Done item by index; repeatable" },
-		{ name: "uncheck-dod", type: "Integer", description: "Uncheck Definition of Done item by index; repeatable" },
-		{ name: "plan", type: "Markdown", description: "Replacement implementation plan" },
-		{ name: "append-plan", type: "Markdown", description: "Append after --plan replacement; repeatable" },
-		{ name: "notes", type: "Markdown", description: "Replacement implementation notes" },
-		{ name: "append-notes", type: "Markdown", description: "Append to implementation notes; repeatable" },
-		{ name: "comment", type: "Markdown", description: "Append a discussion comment; repeatable" },
-		{ name: "comment-author", type: "String", description: "Author to record for appended comments" },
-		{ name: "final-summary", type: "Markdown", description: "Completion summary" },
-		{ name: "append-final-summary", type: "Markdown", description: "Append to final summary; repeatable" },
-		{ name: "clear-final-summary", type: "Boolean", description: "Remove final summary" },
-		{ name: "depends-on", type: "Comma-separated strings", description: 'Set dependencies; pass "" to clear' },
-		{ name: "dep", type: "Comma-separated strings", description: "Set dependencies (shortcut for --depends-on)" },
-		{ name: "clear-deps", type: "Boolean", description: "Remove all dependencies" },
-		{ name: "ref", type: "Comma-separated strings", description: 'Replace all references; pass "" to clear' },
-		{ name: "add-ref", type: "Comma-separated strings", description: "Add references; repeatable" },
-		{ name: "remove-ref", type: "Comma-separated strings", description: "Remove references; repeatable" },
-		{ name: "clear-refs", type: "Boolean", description: "Remove all references" },
-		{ name: "doc", type: "Comma-separated strings", description: 'Replace all documentation; pass "" to clear' },
-		{ name: "add-doc", type: "Comma-separated strings", description: "Add documentation; repeatable" },
-		{ name: "remove-doc", type: "Comma-separated strings", description: "Remove documentation; repeatable" },
-		{
-			name: "decision",
-			type: "Comma-separated decision IDs",
-			description: 'Replace all governing decisions; pass "" to clear',
-		},
-		{ name: "add-decision", type: "Comma-separated decision IDs", description: "Add governing decisions; repeatable" },
-		{
-			name: "remove-decision",
-			type: "Comma-separated decision IDs",
-			description: "Remove governing decisions; repeatable",
-		},
-		{ name: "clear-decisions", type: "Boolean", description: "Remove all governing decisions" },
-		{ name: "modified-file", type: "Comma-separated strings", description: "Set modified file paths; repeatable" },
-		{ name: "clear-docs", type: "Boolean", description: "Remove all documentation" },
-		{ name: "plain", type: "Boolean", description: "Use plain text output after editing" },
-	],
-	writes: "Updates draft metadata and structured sections through Backlog.md",
-	output: "Updated draft details; use --plain for text output",
+	markdownFlag: "description",
+	notes: [EDIT_LIST_MUTATION_NOTE],
 	examples: ['backlog draft edit DRAFT-1 -t "Renamed draft"', "backlog draft edit DRAFT-1 --check-ac 1"],
 }).description("edit an existing draft");
 configureEditCommand(draftEditCommand).action(async (taskId: string | undefined, options) => {
@@ -4271,25 +3824,20 @@ draftCmd
 		await viewDraftById(core, taskId, options);
 	});
 
-const milestoneCmd = program.command("milestone").aliases(["milestones"]);
+const milestoneCmd = program
+	.command("milestone")
+	.aliases(["milestones"])
+	.description("group tasks into milestones and track progress");
 
 const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
-	reads: "Milestone files and local task milestone values",
-	required: [],
-	optional: [
-		{ name: "show-completed", type: "Boolean", description: "Include completed milestones" },
-		...LIST_WINDOW_HELP_FIELDS,
-		{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-	],
-	output: `Milestone list with completion status; active milestones come first, then completed ones with --show-completed. ${LIST_WINDOW_OUTPUT_HELP}`,
-	examples: ["backlog milestone list --plain", "backlog milestone list --show-completed --max-count 10 --plain"],
+	examples: ["backlog milestone list", "backlog milestone list --show-completed --max-count 10"],
 })
 	.description("list milestones with completion status")
-	.option("--show-completed", "show completed milestones");
+	.option("--show-completed", "include completed milestones");
 addListWindowOptions(milestoneListCommand)
-	.option("--plain", "use plain text output")
+	.option("--plain", "print plain text output (default)")
 	.action(async (options: ListWindowOptions & { showCompleted?: boolean; plain?: boolean }) => {
-		const listOutput = resolveListOutput(options, milestoneListCommand);
+		const listOutput = resolveListOutput(options, milestoneListCommand, { alwaysText: true });
 		if (!listOutput) return;
 		// Milestones have no interactive view, so every output mode prints text.
 		const { listWindow } = listOutput;
@@ -4345,14 +3893,8 @@ addListWindowOptions(milestoneListCommand)
 	});
 
 addHelpSchema(milestoneCmd.command("add <name>"), {
-	reads: "Active milestone files for duplicate and alias validation",
-	required: [{ name: "name", type: "String", description: "Milestone name/title, trimmed before storage" }],
-	optional: [
-		{ name: "description", type: "Markdown", description: "Optional milestone description" },
-		{ name: "due-date", type: "date", description: "Optional milestone due date (YYYY-MM-DD)" },
-	],
-	writes: "Creates a milestone markdown file in the active milestones directory",
-	output: "Created milestone title and ID",
+	arguments: [{ name: "name", description: "Milestone title" }],
+	markdownFlag: "description",
 	examples: ['backlog milestone add "Release 1.0"', 'backlog milestone add "Beta" --description "Beta scope"'],
 })
 	.description("add a milestone file")
@@ -4365,22 +3907,10 @@ addHelpSchema(milestoneCmd.command("add <name>"), {
 	});
 
 addHelpSchema(milestoneCmd.command("rename <from> <to>"), {
-	reads: "Active and archived milestone files, plus local tasks when task updates are enabled",
-	required: [
-		{ name: "from", type: "Milestone ID or title", description: "Existing active milestone to rename" },
-		{ name: "to", type: "String", description: "New milestone title; checked for alias conflicts" },
+	arguments: [
+		{ name: "from", description: "Existing active milestone ID or title" },
+		{ name: "to", description: "New milestone title" },
 	],
-	optional: [
-		{
-			name: "update-tasks",
-			type: "Boolean",
-			description: "Update local task milestone references; default true, disable with --no-update-tasks",
-		},
-		{ name: "due-date", type: "date", description: "Set the milestone due date (YYYY-MM-DD)" },
-		{ name: "clear-due-date", type: "Boolean", description: "Clear the milestone due date" },
-	],
-	writes: "Renames the milestone file and, by default, updates matching local task milestone values",
-	output: "Rename summary, task update count, and file move path when changed",
 	examples: [
 		'backlog milestone rename "Release 1.0" "Release 2.0"',
 		'backlog milestone rename m-1 "Release 2.0" --no-update-tasks',
@@ -4409,22 +3939,7 @@ addHelpSchema(milestoneCmd.command("rename <from> <to>"), {
 	);
 
 addHelpSchema(milestoneCmd.command("remove <name>"), {
-	reads: "Active and archived milestone files, plus local tasks unless task handling is keep",
-	required: [{ name: "name", type: "Milestone ID or title", description: "Active milestone to remove" }],
-	optional: [
-		{
-			name: "task-handling",
-			type: choiceType(["clear", "keep", "reassign"]),
-			description: "How to handle matching local task milestone values; default clear",
-		},
-		{
-			name: "reassign-to",
-			type: "Milestone ID or title",
-			description: "Required when task-handling is reassign; target must be an active milestone",
-		},
-	],
-	writes: "Moves the milestone file to the archived milestones directory and may clear or reassign local tasks",
-	output: "Removal summary and task handling count",
+	arguments: [{ name: "name", description: "Active milestone ID or title to remove" }],
 	examples: [
 		'backlog milestone remove "Release 1.0"',
 		'backlog milestone remove "Release 1.0" --task-handling keep',
@@ -4432,8 +3947,8 @@ addHelpSchema(milestoneCmd.command("remove <name>"), {
 	],
 })
 	.description("remove a milestone file and clear, keep, or reassign matching tasks")
-	.option("--task-handling <mode>", "how to handle matching tasks (clear|keep|reassign)", "clear")
-	.option("--reassign-to <milestone>", "target milestone when --task-handling reassign")
+	.option("--task-handling <mode>", "how to handle matching tasks: clear, keep, or reassign", "clear")
+	.option("--reassign-to <milestone>", "target active milestone when --task-handling reassign")
 	.action(async (name: string, options: { taskHandling?: string; reassignTo?: string }) => {
 		const taskHandling = parseMilestoneTaskHandling(options.taskHandling);
 		if (!taskHandling) {
@@ -4452,11 +3967,7 @@ addHelpSchema(milestoneCmd.command("remove <name>"), {
 	});
 
 addHelpSchema(milestoneCmd.command("archive <name>"), {
-	reads: "Active milestone files",
-	required: [{ name: "name", type: "Milestone ID or title", description: "Milestone to archive" }],
-	optional: [],
-	writes: "Moves a milestone file into the archived milestones directory",
-	output: "Archive confirmation text",
+	arguments: [{ name: "name", description: "Active milestone ID or title to archive" }],
 	examples: ["backlog milestone archive m-1"],
 })
 	.description("archive a milestone by id or title")
@@ -4626,6 +4137,25 @@ addBoardOptions(boardCmd).description("display tasks in a Kanban board").action(
 
 addBoardOptions(boardCmd.command("view").description("display tasks in a Kanban board")).action(handleBoardView);
 
+async function confirmBoardExportOverwrite(outputPath: string): Promise<boolean> {
+	if (!hasInteractiveTTY) {
+		console.error(`File "${outputPath}" already exists. Pass --force to overwrite.`);
+		process.exitCode = 1;
+		return false;
+	}
+	const rl = createInterface({ input });
+	try {
+		const answer = await rl.question(`File "${outputPath}" already exists. Overwrite? (y/N): `);
+		if (!answer.toLowerCase().startsWith("y")) {
+			console.log("Export cancelled.");
+			return false;
+		}
+		return true;
+	} finally {
+		rl.close();
+	}
+}
+
 boardCmd
 	.command("export [filename]")
 	.description("export kanban board to markdown file")
@@ -4659,33 +4189,21 @@ boardCmd
 			const projectName = config?.projectName || basename(cwd);
 
 			if (options.readme) {
-				// Use version from option if provided, otherwise use the CLI version
 				const exportVersion = options.exportVersion || version;
 				await updateReadmeWithBoard(finalTasks, statuses, projectName, exportVersion);
 				console.log("Updated README.md with Kanban board.");
-			} else {
-				// Use filename argument or default to Backlog.md
-				const outputFile = filename || "Backlog.md";
-				const outputPath = resolve(cwd, outputFile as string);
-
-				// Check if file exists and handle overwrite confirmation
-				const fileExists = await Bun.file(outputPath).exists();
-				if (fileExists && !options.force) {
-					const rl = createInterface({ input });
-					try {
-						const answer = await rl.question(`File "${outputPath}" already exists. Overwrite? (y/N): `);
-						if (!answer.toLowerCase().startsWith("y")) {
-							console.log("Export cancelled.");
-							return;
-						}
-					} finally {
-						rl.close();
-					}
-				}
-
-				await exportKanbanBoardToFile(finalTasks, statuses, outputPath, projectName, options.force || !fileExists);
-				console.log(`Exported board to ${outputPath}`);
+				return;
 			}
+
+			const outputFile = filename || "Backlog.md";
+			const outputPath = resolve(cwd, outputFile as string);
+			const fileExists = await Bun.file(outputPath).exists();
+			if (fileExists && !options.force && !(await confirmBoardExportOverwrite(outputPath))) {
+				return;
+			}
+
+			await exportKanbanBoardToFile(finalTasks, statuses, outputPath, projectName, options.force || !fileExists);
+			console.log(`Exported board to ${outputPath}`);
 		} catch (error) {
 			loadingScreen?.close();
 			throw error;
@@ -4693,8 +4211,8 @@ boardCmd
 	});
 
 function registerRecordCommands(parent: Command) {
-	const docCmd = parent.command("doc");
-	const decisionCmd = parent.command("decision");
+	const docCmd = parent.command("doc").description("manage project documents");
+	const decisionCmd = parent.command("decision").description("manage architectural and product decisions");
 	async function getCore() {
 		const context = await findBacklogContext(await requireRuntimeCwd());
 		if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
@@ -4705,17 +4223,14 @@ function registerRecordCommands(parent: Command) {
 	}
 
 	addHelpSchema(decisionCmd.command("promote <decisionId>"), {
-		required: [
+		arguments: [
 			{
 				name: "decisionId",
-				type: "Decision ID",
-				description: "Decision in the source project to move up to this workspace",
+				description: "Decision ID in the source project to move up to this workspace",
 			},
 		],
-		optional: [{ name: "project", type: "Workspace project ID", description: "Source project holding the decision" }],
-		writes: "Moves the decision file from the source project into the workspace decisions directory",
-		output: "Confirmation with source project, original ID, and workspace decision ID",
-		examples: ["backlog decision promote decision-1 --project shop-fe"],
+		notes: ["Pass the global --project <project> option to name the source project."],
+		examples: ["backlog --project shop-fe decision promote decision-1"],
 	})
 		.description("move a project decision up into this workspace")
 		.action(async (decisionId: string) => {
@@ -4728,23 +4243,16 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(decisionCmd.command("demote <decisionId>"), {
-		required: [
+		arguments: [
 			{
 				name: "decisionId",
-				type: "Decision ID",
-				description: "Workspace decision to move down into a workspace project",
+				description: "Workspace decision ID to move down into a workspace project",
 			},
 		],
-		optional: [
-			{
-				name: "project",
-				type: "Workspace project ID",
-				description: "Destination project; defaults to source_project when previously promoted",
-			},
+		notes: [
+			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
 		],
-		writes: "Moves the decision file from the workspace decisions directory into the target project",
-		output: "Confirmation with workspace ID, destination project, and project decision ID",
-		examples: ["backlog decision demote decision-1", "backlog decision demote decision-1 --project shop-fe"],
+		examples: ["backlog decision demote decision-1", "backlog --project shop-fe decision demote decision-1"],
 	})
 		.description("move a workspace decision down into a workspace project")
 		.action(async (decisionId: string) => {
@@ -4761,18 +4269,16 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(docCmd.command("promote <docId>"), {
-		required: [
+		arguments: [
 			{
 				name: "docId",
-				type: "Document ID",
-				description: "Managed document in the source project to move up to this workspace",
+				description: "Managed document ID in the source project to move up to this workspace",
 			},
 		],
-		optional: [{ name: "project", type: "Workspace project ID", description: "Source project holding the document" }],
-		writes:
-			"Moves the managed document file and any exclusively referenced backlog/assets files from the source project into the workspace docs directory",
-		output: "Confirmation with source project, original ID, and workspace document ID",
-		examples: ["backlog doc promote doc-1 --project shop-fe"],
+		notes: [
+			"Pass the global --project <project> option to name the source project. Exclusively referenced backlog/assets files move with the document.",
+		],
+		examples: ["backlog --project shop-fe doc promote doc-1"],
 	})
 		.description("move a project document up into this workspace")
 		.action(async (docId: string) => {
@@ -4785,24 +4291,16 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(docCmd.command("demote <docId>"), {
-		required: [
+		arguments: [
 			{
 				name: "docId",
-				type: "Document ID",
-				description: "Workspace managed document to move down into a workspace project",
+				description: "Workspace managed document ID to move down into a workspace project",
 			},
 		],
-		optional: [
-			{
-				name: "project",
-				type: "Workspace project ID",
-				description: "Destination project; defaults to source_project when previously promoted",
-			},
+		notes: [
+			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
 		],
-		writes:
-			"Moves the managed document file and any exclusively referenced backlog/assets files from the workspace docs directory into the target project",
-		output: "Confirmation with workspace ID, destination project, and project document ID",
-		examples: ["backlog doc demote doc-1", "backlog doc demote doc-1 --project shop-fe"],
+		examples: ["backlog doc demote doc-1", "backlog --project shop-fe doc demote doc-1"],
 	})
 		.description("move a workspace document down into a workspace project")
 		.action(async (docId: string) => {
@@ -4819,26 +4317,15 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(docCmd.command("create <title>"), {
-		required: [{ name: "title", type: "String", description: "Document title" }],
-		optional: [
-			{
-				name: "path",
-				type: "Docs-relative path",
-				description: "Subdirectory under backlog/docs; absolute paths and .. are rejected",
-			},
-			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
-			{ name: "tags", type: "Comma-separated strings", description: "Document tags" },
-			{ name: "content", type: "Markdown", description: "Initial document body" },
-			{ name: "plain", type: "Boolean", description: "Use plain text output" },
-		],
-		writes: "Creates a document markdown file under the configured docs directory",
-		output: "Created document ID and path",
-		examples: ['backlog doc create "API Guidelines" -p guides/api -c "# API Guidelines"'],
+		arguments: [{ name: "title", description: "Document title" }],
+		markdownFlag: "content",
+		examples: ['backlog doc create "API Guidelines" -p guides/api -t guide -c "# API Guidelines"'],
 	})
-		.option("-p, --path <path>")
+		.description("create a new document")
+		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths and .. are rejected)")
 		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
 		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
-		.option("-c, --content <content>", "initial markdown body")
+		.option("-c, --content <content>", "initial Markdown body")
 		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {
@@ -4857,24 +4344,14 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(docCmd.command("edit <docId>"), {
-		required: [
+		arguments: [
 			{
 				name: "docId",
-				type: "Document ID or docs-relative Markdown path",
-				description: "For ordinary Markdown files, prefix the exact docs-relative path with ./",
+				description: "Document ID (e.g. doc-1) or docs-relative Markdown path prefixed with ./",
 			},
 		],
-		optional: [
-			{ name: "title", type: "String", description: "Replacement title" },
-			{ name: "content", type: "Markdown", description: "Replacement document body" },
-			{ name: "path", type: "Docs-relative path", description: "Move document under backlog/docs" },
-			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
-			{ name: "tags", type: "Comma-separated strings", description: "Replacement tags" },
-			{ name: "plain", type: "Boolean", description: "Use plain text output" },
-		],
-		writes:
-			"Updates title or content for any document. Managed documents also support type, tags and moving to a different folder.",
-		output: "Updated document ID or docs-relative filename, and path",
+		markdownFlag: "content",
+		notes: ["Managed documents also support --type, --tags, and moving to another folder with --path."],
 		examples: [
 			'backlog doc edit doc-1 --content "Updated markdown"',
 			'backlog doc edit ./guides/README.md --title "Guide"',
@@ -4906,22 +4383,15 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(docCmd.command("adopt <filePath>"), {
-		required: [
+		arguments: [
 			{
 				name: "filePath",
-				type: "Docs-relative Markdown path",
 				description: "Ordinary Markdown file under backlog/docs (for example ./guides/README.md)",
 			},
 		],
-		optional: [
-			{ name: "title", type: "String", description: "Override adopted document title" },
-			{ name: "type", type: choiceType(DOCUMENT_TYPE_VALUES), description: "Document type" },
-			{ name: "tags", type: "Comma-separated strings", description: "Initial tags" },
-			{ name: "plain", type: "Boolean", description: "Use plain text output" },
+		notes: [
+			"Assigns a managed doc-N ID, writes standard frontmatter while preserving unknown keys, and renames the file to 'doc-N - Title.md'.",
 		],
-		writes:
-			"Assigns a managed doc-N ID, writes standard frontmatter while preserving unknown frontmatter keys, and renames the file to doc-N - Title.md in its folder",
-		output: "Adopted document ID and path",
 		examples: ["backlog doc adopt ./guides/README.md", 'backlog doc adopt ./notes.md --title "Architecture" -t guide'],
 	})
 		.description("adopt an ordinary Markdown file in docs as an ID-managed document")
@@ -4968,35 +4438,28 @@ function registerRecordCommands(parent: Command) {
 	}
 
 	addHelpSchema(docCmd.command("archive <docId>"), {
-		required: [{ name: "docId", type: "Document ID", description: "Document to archive" }],
-		optional: [],
-		writes:
-			"Moves the document's file, unchanged, to the same relative path under backlog/archive/docs. Its ID stays reserved. The document stays viewable with doc view, becomes read-only, and leaves doc list and search. No task or draft is changed.",
-		output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
+		arguments: [{ name: "docId", description: "Document ID to archive" }],
+		notes: [
+			"Moves the file unchanged to backlog/archive/docs. Its ID stays reserved; the document stays viewable with 'doc view' as read-only and leaves list/search.",
+		],
 		examples: ["backlog doc archive doc-1"],
 	})
 		.description("move a document into the archive, keeping its ID reserved")
 		.action((docId: string) => changeContentRecord("document", "archive", docId));
 
 	addHelpSchema(docCmd.command("restore <docId>"), {
-		required: [{ name: "docId", type: "Document ID", description: "Archived document to restore" }],
-		optional: [],
-		writes:
-			"Moves an archived document's file, unchanged, from backlog/archive/docs back to the same relative path under backlog/docs. It keeps its ID and can be listed, searched and edited again. A file already at that path is never replaced. No task or draft is changed.",
-		output:
-			"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
+		arguments: [{ name: "docId", description: "Archived document ID to restore" }],
+		notes: ["Moves the archived file back to backlog/docs without replacing any existing file at that path."],
 		examples: ["backlog doc restore doc-1"],
 	})
 		.description("move an archived document back to the docs folder")
 		.action((docId: string) => changeContentRecord("document", "restore", docId));
 
 	addHelpSchema(docCmd.command("delete <docId>"), {
-		required: [{ name: "docId", type: "Document ID", description: "Archived document to delete" }],
-		optional: [],
-		writes:
-			"Permanently removes an archived document's file from backlog/archive/docs; a file that is a symbolic link is removed as a link. A document must be archived first (backlog doc archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
-		output:
-			"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
+		arguments: [{ name: "docId", description: "Archived document ID to delete permanently" }],
+		notes: [
+			"Requires the document to be archived first ('backlog doc archive'). Permanently deletes the file without prompting and releases the ID when unused across branches.",
+		],
 		examples: ["backlog doc archive doc-1", "backlog doc delete doc-1"],
 	})
 		.description("permanently delete an archived document, releasing its ID")
@@ -5019,33 +4482,18 @@ function registerRecordCommands(parent: Command) {
 	}
 
 	const docListCommand = addHelpSchema(docCmd.command("list"), {
-		reads: "Documents under the configured docs directory (or across workspace projects at a workspace root)",
-		required: [],
-		optional: [
-			{ name: "archived", type: "Boolean", description: "List archived documents instead of active ones" },
-			{
-				name: "type",
-				type: choiceType(DOCUMENT_TYPE_VALUES, { multiple: true }),
-				description: "Filter by document type",
-			},
-			{ name: "search", type: "String", description: "Filter by substring in ID, title, tags, or content" },
-			...LIST_WINDOW_HELP_FIELDS,
-			{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-		],
-		output: `Document selectors (ID or exact docs-relative path) and titles, ordered by title; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
 		examples: [
 			"backlog doc list --plain",
 			"backlog doc list --json",
 			"backlog doc list --archived --plain",
 			"backlog doc list --max-count 20 --plain",
 		],
-	});
+	}).description("list documents");
 	addListWindowOptions(docListCommand)
 		.option("--archived", "list archived documents instead of active ones")
 		.option(
 			"-t, --type <type>",
-			"filter by document type (repeatable or comma-separated)",
+			`filter by document type: ${DOCUMENT_TYPE_VALUES.join(", ")} (repeatable or comma-separated)`,
 			createMultiValueAccumulator(),
 		)
 		.option("--search <query>", "filter documents by text in selector, title, tags, or content")
@@ -5105,20 +4553,7 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	const docSearchCommand = addHelpSchema(docCmd.command("search <query>"), {
-		reads: "Documents under the configured docs directory using the shared fuzzy search index",
-		writes: "None; this is a read-only command",
-		required: [{ name: "query", type: "String", description: "Search text, 1-200 characters" }],
-		optional: [
-			{
-				name: "limit",
-				type: "Integer",
-				description: `Maximum matching documents to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
-			},
-			...LIST_WINDOW_HELP_FIELDS,
-			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-		],
-		output: `Plain text Documents list with selector, title, score, and a follow-up doc view command, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
+		arguments: [{ name: "query", description: "Search text (1-200 characters)" }],
 		examples: [
 			'backlog doc search "architecture"',
 			'backlog doc search "architecture" --json',
@@ -5147,7 +4582,7 @@ function registerRecordCommands(parent: Command) {
 			if (limit === null) {
 				return;
 			}
-			const listOutput = resolveListOutput(options, docSearchCommand);
+			const listOutput = resolveListOutput(options, docSearchCommand, { alwaysText: true });
 			if (!listOutput) return;
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {
@@ -5164,7 +4599,6 @@ function registerRecordCommands(parent: Command) {
 				contentStore.dispose();
 			};
 
-			const command = "backlog doc";
 			const results = searchService
 				.search({
 					query: normalizedQuery,
@@ -5181,26 +4615,19 @@ function registerRecordCommands(parent: Command) {
 			}
 
 			printListWindow(results, listWindow, (windowResults) =>
-				printDocumentSearchResults(windowResults, normalizedQuery, command),
+				printDocumentSearchResults(windowResults, normalizedQuery),
 			);
 			cleanup();
 		});
 
 	// Document view command
 	addHelpSchema(docCmd.command("view <docId>"), {
-		reads: "Document metadata and markdown body",
-		required: [
+		arguments: [
 			{
 				name: "docId",
-				type: "Document ID or docs-relative Markdown path",
-				description: "Use a managed ID or prefix the exact docs-relative file path with ./",
+				description: "Document ID (e.g. doc-1) or docs-relative Markdown path prefixed with ./",
 			},
 		],
-		optional: [
-			{ name: "plain", type: "Boolean", description: "Use text output instead of interactive UI" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-		],
-		output: "Document metadata and markdown content, or versioned JSON with --json",
 		examples: [
 			"backlog doc view doc-1",
 			"backlog doc view doc-1 --json",
@@ -5275,43 +4702,24 @@ function registerRecordCommands(parent: Command) {
 			}
 		});
 
-	const decisionSectionHelpFields = [
-		{ name: "context", type: "Markdown", description: "Replace Context; empty text clears it, omission keeps it" },
-		{ name: "decision", type: "Markdown", description: "Replace Decision; empty text clears it, omission keeps it" },
-		{
-			name: "consequences",
-			type: "Markdown",
-			description: "Replace Consequences; empty text clears it, omission keeps it",
-		},
-		{
-			name: "alternatives",
-			type: "Markdown",
-			description: "Replace Alternatives; empty text clears it, omission keeps it",
-		},
-	];
-
 	function addDecisionSectionOptions(command: Command): Command {
 		return command
-			.option("--context <text>", "replace Context (multi-line: use real newlines); empty text clears it")
-			.option("--decision <text>", "replace Decision (multi-line: use real newlines); empty text clears it")
-			.option("--consequences <text>", "replace Consequences (multi-line: use real newlines); empty text clears it")
-			.option("--alternatives <text>", "replace Alternatives (multi-line: use real newlines); empty text clears it");
+			.option("--context <text>", "replace Context section; empty text clears it")
+			.option("--decision <text>", "replace Decision section; empty text clears it")
+			.option("--consequences <text>", "replace Consequences section; empty text clears it")
+			.option("--alternatives <text>", "replace Alternatives section; empty text clears it");
 	}
 
 	addDecisionSectionOptions(
 		addHelpSchema(decisionCmd.command("create <title>"), {
-			required: [{ name: "title", type: "String", description: "Decision title" }],
-			optional: [
+			arguments: [{ name: "title", description: "Decision title" }],
+			options: [
 				{
-					name: "status",
-					type: decisionStatusType,
-					description: "Defaults to proposed if configured, otherwise the first status",
+					flag: "--status",
+					description: () => `set decision status: ${decisionStatusType()} (defaults to proposed when configured)`,
 				},
-				...decisionSectionHelpFields,
-				{ name: "plain", type: "Boolean", description: "Use plain text output" },
 			],
-			writes: "Creates a decision markdown file; sections not given are empty",
-			output: "Created decision ID",
+			markdownFlag: "context",
 			examples: [
 				'backlog decision create "Use PostgreSQL" --context "Need transactions" --decision "Use PostgreSQL" -s accepted',
 			],
@@ -5335,20 +4743,14 @@ function registerRecordCommands(parent: Command) {
 
 	addDecisionSectionOptions(
 		addHelpSchema(decisionCmd.command("edit <decisionId>"), {
-			required: [{ name: "decisionId", type: "Decision ID", description: "Decision to update" }],
-			optional: [
-				{ name: "title", type: "String", description: "Replacement title" },
-				{ name: "status", type: decisionStatusType, description: "New decision status" },
-				...decisionSectionHelpFields,
+			arguments: [{ name: "decisionId", description: "Decision ID to update" }],
+			options: [
 				{
-					name: "superseded-by",
-					type: "Decision ID",
-					description: "Existing replacement decision; empty value to clear; does not change status",
+					flag: "--status",
+					description: () => `set decision status: ${decisionStatusType()}`,
 				},
-				{ name: "plain", type: "Boolean", description: "Use plain text output" },
 			],
-			writes: "Updates named decision fields and updated_date when the record changes; preserves other content",
-			output: "Updated decision ID",
+			markdownFlag: "context",
 			examples: [
 				'backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""',
 				"backlog decision edit decision-1 -s superseded --superseded-by decision-2",
@@ -5384,10 +4786,8 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(decisionCmd.command("accept <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to mark accepted" }],
-		optional: [{ name: "plain", type: "Boolean", description: "Use plain text output" }],
-		writes: "Transitions the decision to accepted status and clears any superseded_by link",
-		output: "Accepted decision ID",
+		arguments: [{ name: "decisionId", description: "Decision ID to mark accepted" }],
+		notes: ["Transitions the decision to accepted status and clears any superseded_by link."],
 		examples: ["backlog decision accept decision-1"],
 	})
 		.description("transition an active decision to accepted")
@@ -5399,10 +4799,8 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(decisionCmd.command("reject <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to mark rejected" }],
-		optional: [{ name: "plain", type: "Boolean", description: "Use plain text output" }],
-		writes: "Transitions the decision to rejected status and clears any superseded_by link",
-		output: "Rejected decision ID",
+		arguments: [{ name: "decisionId", description: "Decision ID to mark rejected" }],
+		notes: ["Transitions the decision to rejected status and clears any superseded_by link."],
 		examples: ["backlog decision reject decision-1"],
 	})
 		.description("transition an active decision to rejected")
@@ -5415,29 +4813,24 @@ function registerRecordCommands(parent: Command) {
 
 	addDecisionSectionOptions(
 		addHelpSchema(decisionCmd.command("supersede <decisionId> [newTitle]"), {
-			required: [{ name: "decisionId", type: "Decision ID", description: "Decision being superseded" }],
-			optional: [
+			arguments: [
+				{ name: "decisionId", description: "Decision ID being superseded" },
 				{
 					name: "newTitle",
-					type: "String",
 					description: "Title of a new replacement decision to create atomically (mutually exclusive with --with)",
 				},
-				{
-					name: "with",
-					type: "Decision ID",
-					description: "Existing replacement decision ID (mutually exclusive with newTitle)",
-				},
-				{
-					name: "status",
-					type: decisionStatusType,
-					description: "Status for a newly created replacement decision (defaults to accepted when configured)",
-				},
-				...decisionSectionHelpFields,
-				{ name: "plain", type: "Boolean", description: "Use plain text output" },
 			],
-			writes:
-				"Atomically creates or links the replacement decision, prevents supersession cycles, and marks the target decision superseded",
-			output: "Superseded decision ID and replacement decision ID",
+			options: [
+				{
+					flag: "--status",
+					description: () =>
+						`status for a newly created replacement decision: ${decisionStatusType()} (defaults to accepted when configured)`,
+				},
+			],
+			markdownFlag: "decision",
+			notes: [
+				"Pass either --with <existingDecisionId> or a newTitle (with optional section flags) to link and mark the target decision superseded atomically.",
+			],
 			examples: [
 				"backlog decision supersede decision-1 --with decision-2",
 				'backlog decision supersede decision-1 "Use SQLite for embedded mode" --decision "Use SQLite"',
@@ -5487,15 +4880,7 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(decisionCmd.command("view <decisionId>"), {
-		reads: "Active or archived decision metadata and full Markdown content",
-		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to display" }],
-		optional: [
-			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
-		],
-		writes: "None; this is a read-only command",
-		output:
-			"ID, title, date, status, lineage, backlinks, last update and content; archived records are marked read-only",
+		arguments: [{ name: "decisionId", description: "Active or archived decision ID to display" }],
 		examples: ["backlog decision view decision-1 --plain", "backlog decision view decision-1 --json"],
 	})
 		.description("view an active or archived decision")
@@ -5544,53 +4929,40 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	addHelpSchema(decisionCmd.command("archive <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Decision to archive" }],
-		optional: [],
-		writes:
-			"Moves the decision's file, unchanged and under the same name, to backlog/archive/decisions. Its ID stays reserved. The decision becomes read-only and leaves decision list and search. No task or draft is changed.",
-		output: "Archive confirmation text, followed by the tasks and drafts whose documentation list names the moved file",
+		arguments: [{ name: "decisionId", description: "Decision ID to archive" }],
+		notes: [
+			"Moves the file unchanged to backlog/archive/decisions. Its ID stays reserved; the decision stays viewable with 'decision view' as read-only and leaves list/search.",
+		],
 		examples: ["backlog decision archive decision-1"],
 	})
 		.description("move a decision into the archive, keeping its ID reserved")
 		.action((decisionId: string) => changeContentRecord("decision", "archive", decisionId));
 
 	addHelpSchema(decisionCmd.command("restore <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to restore" }],
-		optional: [],
-		writes:
-			"Moves an archived decision's file, unchanged and under the same name, from backlog/archive/decisions back to backlog/decisions. It keeps its ID and is listed again. A file of that name already in backlog/decisions is never replaced. No task or draft is changed.",
-		output:
-			"Restore confirmation text, followed by the tasks and drafts whose documentation list names the archive path the file left",
+		arguments: [{ name: "decisionId", description: "Archived decision ID to restore" }],
+		notes: ["Moves the archived file back to backlog/decisions without replacing any existing file of that name."],
 		examples: ["backlog decision restore decision-1"],
 	})
 		.description("move an archived decision back to the decisions folder")
 		.action((decisionId: string) => changeContentRecord("decision", "restore", decisionId));
 
 	addHelpSchema(decisionCmd.command("delete <decisionId>"), {
-		required: [{ name: "decisionId", type: "Decision ID", description: "Archived decision to delete" }],
-		optional: [],
-		writes:
-			"Permanently removes an archived decision's file from backlog/archive/decisions; a file that is a symbolic link is removed as a link. A decision must be archived first (backlog decision archive). There is no prompt. Its ID is released once no other file and no committed file on any branch still uses the number. No task or draft is changed.",
-		output:
-			"Delete confirmation text, followed by the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived",
+		arguments: [{ name: "decisionId", description: "Archived decision ID to delete permanently" }],
+		notes: [
+			"Requires the decision to be archived first ('backlog decision archive'). Permanently deletes the file without prompting and releases the ID when unused across branches.",
+		],
 		examples: ["backlog decision archive decision-1", "backlog decision delete decision-1"],
 	})
 		.description("permanently delete an archived decision, releasing its ID")
 		.action((decisionId: string) => changeContentRecord("decision", "delete", decisionId));
 
 	const decisionListCommand = addHelpSchema(decisionCmd.command("list"), {
-		reads: "Decisions under the configured decisions directory (or across workspace projects at a workspace root)",
-		writes: "None; this is a read-only command",
-		required: [],
-		optional: [
-			{ name: "archived", type: "Boolean", description: "List archived decisions instead of active ones" },
-			{ name: "status", type: decisionStatusType, description: "Filter by decision status" },
-			{ name: "search", type: "String", description: "Filter by substring in ID, title, status, or content" },
-			...LIST_WINDOW_HELP_FIELDS,
-			{ name: "plain", type: "Boolean", description: "Use plain text output, which is the default for this command" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
+		options: [
+			{
+				flag: "--status",
+				description: () => `filter by decision status: ${decisionStatusType()} (repeatable or comma-separated)`,
+			},
 		],
-		output: `Decision list with IDs, titles, and statuses, ordered by ID; versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}; JSON adds total and nextSkip`,
 		examples: [
 			"backlog decision list --plain",
 			"backlog decision list --json",
@@ -5609,7 +4981,7 @@ function registerRecordCommands(parent: Command) {
 		.option("--plain", "use plain text output")
 		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (options) => {
-			const listOutput = resolveListOutput(options, decisionListCommand);
+			const listOutput = resolveListOutput(options, decisionListCommand, { alwaysText: true });
 			if (!listOutput) return;
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {
@@ -5660,21 +5032,13 @@ function registerRecordCommands(parent: Command) {
 		});
 
 	const decisionSearchCommand = addHelpSchema(decisionCmd.command("search <query>"), {
-		reads: "Decisions under the configured decisions directory using the shared fuzzy search index",
-		writes: "None; this is a read-only command",
-		required: [{ name: "query", type: "String", description: "Search text, 1-200 characters" }],
-		optional: [
+		arguments: [{ name: "query", description: "Search text (1-200 characters)" }],
+		options: [
 			{
-				name: "limit",
-				type: "Integer",
-				description: `Maximum matching decisions to return, 1-${DOCUMENT_SEARCH_LIMIT_MAX}`,
+				flag: "--status",
+				description: () => `filter by decision status: ${decisionStatusType()} (repeatable or comma-separated)`,
 			},
-			{ name: "status", type: decisionStatusType, description: "Filter by decision status" },
-			...LIST_WINDOW_HELP_FIELDS,
-			{ name: "plain", type: "Boolean", description: "Use plain text output (the default)" },
-			{ name: "json", type: "Boolean", description: "Use versioned machine-readable JSON output" },
 		],
-		output: `Plain text Decisions list with ID, title, status, score, and a follow-up decision view command, or versioned JSON with --json. ${LIST_WINDOW_OUTPUT_HELP}`,
 		examples: [
 			'backlog decision search "postgres"',
 			'backlog decision search "postgres" --json',
@@ -5708,7 +5072,7 @@ function registerRecordCommands(parent: Command) {
 			if (limit === null) {
 				return;
 			}
-			const listOutput = resolveListOutput(options, decisionSearchCommand);
+			const listOutput = resolveListOutput(options, decisionSearchCommand, { alwaysText: true });
 			if (!listOutput) return;
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {
@@ -5751,7 +5115,7 @@ function registerRecordCommands(parent: Command) {
 			}
 
 			printListWindow(results, listWindow, (windowResults) =>
-				printDecisionSearchResults(windowResults, normalizedQuery, "backlog decision"),
+				printDecisionSearchResults(windowResults, normalizedQuery),
 			);
 			cleanup();
 		});
@@ -5764,15 +5128,20 @@ const CONFIG_AVAILABLE_KEYS =
 	"Available keys: defaultEditor, projectName, defaultAssignee, defaultStatus, statuses, decisionStatuses, labels, priorities, types, milestones, definitionOfDone, dateFormat, maxColumnWidth, defaultPort, autoOpenBrowser, hideEmptyColumns, remoteOperations, autoCommit, filesystemOnly, bypassGitHooks, zeroPaddedIds, checkActiveBranches, activeBranchDays";
 
 const configCmd = addHelpSchema(program.command("config"), {
-	reads: "Project Backlog.md configuration",
-	required: [],
-	optional: [],
-	writes: "Interactive configuration updates when run without a subcommand",
-	output: "Interactive wizard results or subcommand output",
+	notes: [
+		"Running 'backlog config' without a subcommand opens the interactive configuration wizard (requires a TTY). In non-interactive shells, use 'config list', 'config get', or 'config set'.",
+	],
 	examples: ["backlog config", "backlog config list", "backlog config get defaultEditor"],
 })
 	.description("manage backlog configuration")
 	.action(async () => {
+		if (!hasInteractiveTTY) {
+			console.error(
+				"Interactive configuration requires a TTY. Use 'backlog config list', 'backlog config get <key>', or 'backlog config set <key> <value>'.",
+			);
+			process.exitCode = 1;
+			return;
+		}
 		try {
 			const cwd = await requireProjectRoot();
 			const core = new Core(cwd);
@@ -5845,10 +5214,7 @@ const configCmd = addHelpSchema(program.command("config"), {
 	});
 
 addHelpSchema(configCmd.command("get <key>"), {
-	reads: "Project Backlog.md configuration",
-	required: [{ name: "key", type: choiceType(CONFIG_GET_KEYS), description: "Configuration value to print" }],
-	optional: [],
-	output: "The selected configuration value",
+	arguments: [{ name: "key", description: `Configuration key to print (${choiceType(CONFIG_GET_KEYS)})` }],
 	examples: ["backlog config get defaultEditor", "backlog config get types"],
 })
 	.description("get a configuration value")
@@ -5956,13 +5322,10 @@ addHelpSchema(configCmd.command("get <key>"), {
 	});
 
 addHelpSchema(configCmd.command("set <key> <value>"), {
-	required: [
-		{ name: "key", type: choiceType(CONFIG_SET_KEYS), description: "Configuration value to update" },
-		{ name: "value", type: "String", description: "New value; parsed based on key type" },
+	arguments: [
+		{ name: "key", description: `Configuration key to update (${choiceType(CONFIG_SET_KEYS)})` },
+		{ name: "value", description: "New value (parsed according to key type)" },
 	],
-	optional: [],
-	writes: "Updates the project Backlog.md configuration file",
-	output: "Confirmation of the updated config value",
 	examples: [
 		'backlog config set defaultEditor "code --wait"',
 		"backlog config set autoCommit true",
@@ -6190,10 +5553,6 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 	});
 
 addHelpSchema(configCmd.command("list"), {
-	reads: "Project Backlog.md configuration",
-	required: [],
-	optional: [],
-	output: "All public configuration values",
 	examples: ["backlog config list"],
 })
 	.description("list all configuration values")
@@ -6243,20 +5602,9 @@ addHelpSchema(configCmd.command("list"), {
 		}
 	});
 addHelpSchema(program.command("doctor"), {
-	reads: "Active and archived task files, document, decision, and draft files, plus Backlog Markdown references",
-	required: [],
-	optional: [
-		{
-			name: "fix",
-			type: "Boolean",
-			description: "Apply the displayed duplicate-ID repair",
-		},
-		{ name: "yes", type: "Boolean", description: "Confirm --fix without an interactive prompt" },
+	notes: [
+		"Inspects tasks, documents, decisions, drafts, and dependencies. With --fix, atomically renames duplicate IDs and updates their frontmatter IDs while reporting text references for human review.",
 	],
-	writes:
-		"With --fix, atomically renames duplicate task, document, and decision files and updates only their frontmatter IDs; ambiguous references are reported for human review",
-	output:
-		"Duplicate-ID diagnosis and deterministic repair preview for tasks, documents, and decisions, draft identity diagnosis, a reference-review report, and a report of self-referential and cyclic task dependencies",
 	examples: ["backlog doctor", "backlog doctor --fix", "backlog doctor --fix --yes"],
 })
 	.description("diagnose and safely repair duplicate task, document, and decision IDs and report dependency defects")
@@ -6428,12 +5776,9 @@ addHelpSchema(program.command("doctor"), {
 
 // Cleanup command: bulk-archive finished tasks by age
 addHelpSchema(program.command("cleanup"), {
-	reads: "Tasks in terminal status from the configured backlog directory",
-	required: [],
-	optional: [],
-	writes: "Archives the selected terminal-status tasks: moves them off the board into the archive, keeping their IDs",
-	output:
-		"Interactive cleanup summary. The command asks for an age and a confirmation, so it needs an interactive terminal for both its input and its output; without that it exits non-zero and archives nothing",
+	notes: [
+		"Prompts interactively for minimum age and confirmation, so both stdin and stdout must be an interactive TTY.",
+	],
 	examples: ["backlog cleanup"],
 })
 	.description("archive tasks in the final status, optionally filtered by age")
@@ -6628,19 +5973,10 @@ const browserCmd = program
 	});
 
 addHelpSchema(browserCmd.command("export <directory>"), {
-	reads:
-		"The current checkout. Pass flags to include only the named collections. With no flags, all four collections are included. Drafts and archived records are excluded.",
-	required: [
-		{ name: "directory", type: "path", description: "Output directory, relative to the project root or absolute" },
+	arguments: [{ name: "directory", description: "Output directory (relative to the project root or absolute)" }],
+	notes: [
+		"With no section flags, exports tasks, documents, decisions, and milestones (drafts and archived records are excluded). Anyone with access to the exported static site can read the included records.",
 	],
-	optional: [
-		{ name: "--tasks", type: "Boolean", description: "Include tasks and task statistics" },
-		{ name: "--docs", type: "Boolean", description: "Include documents" },
-		{ name: "--decisions", type: "Boolean", description: "Include decisions" },
-		{ name: "--milestones", type: "Boolean", description: "Include milestones" },
-	],
-	writes: "A read-only static site in the output directory",
-	output: "The exported directory. Anyone who can access the site can read its included records.",
 	examples: ["backlog browser export public/backlog", "backlog browser export public/backlog --tasks --milestones"],
 })
 	.description("export the browser as a read-only static site")
@@ -6666,11 +6002,18 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 		}
 	});
 
-// Overview command for statistics
+// Overview command for homepage
 program
 	.command("overview")
-	.description("display project statistics and metrics")
+	.description("display interactive project overview TUI (use 'backlog statistics' for --plain or --json)")
 	.action(async () => {
+		if (!hasInteractiveTTY) {
+			console.error(
+				"Interactive overview requires a TTY. Use 'backlog statistics --plain' or 'backlog statistics --json' instead.",
+			);
+			process.exitCode = 1;
+			return;
+		}
 		try {
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {

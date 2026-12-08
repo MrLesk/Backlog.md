@@ -346,7 +346,7 @@ Manage task dependencies to express execution order:
 
 Task detail shows the whole dependency context around the selected task, under `Dependency Graph`, directly above the description. It is derived and read-only, and it replaces the raw `Dependencies:` ID list in plain output: the graph names the same direct dependencies and resolves their titles, status, and everything behind them.
 
-Every plain task output uses this one layout, so `task create --plain`, `task edit --plain`, and `task view --plain` all render identically. `--json` is unaffected: `task.dependencies` remains the editable direct list alongside `task.dependencyGraph`.
+`backlog task view --plain` renders this layout, while `task create` and `task edit` print compact confirmations. `--json` is unaffected: `task.dependencies` remains the editable direct list alongside `task.dependencyGraph`.
 
 ```text
 Dependency Graph:
@@ -444,8 +444,8 @@ The four section flags replace content; an empty value clears that section and o
 |-------------------------------------------------|------------------------------------------------------|
 | Open the local CLI documentation entry point | `backlog` |
 | Open or print shipped human guides | `backlog instructions` / `backlog instructions authoring --plain` |
-| Print the agent overview and guide table | `backlog agent-instructions` |
-| Read a named agent workflow guide | `backlog agent-instructions task-execution` |
+| Print the context-aware agent router and guide table | `backlog agent-instructions` |
+| Read a named agent workflow guide | `backlog agent-instructions task-execution` (`task-creation`, `task-finalization`, `records`) |
 | Refresh `AGENTS.md` (and `CLAUDE.md` when present) | `backlog init` |
 
 ## Maintenance

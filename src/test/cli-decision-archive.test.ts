@@ -582,24 +582,26 @@ describe("decision archive, restore and delete help and guides", () => {
 		expect(decisionHelp.stdout).toMatch(/restore <decisionId>\s+move an archived decision back/);
 		expect(decisionHelp.stdout).toMatch(/delete <decisionId>\s+permanently delete an archived decision/);
 
-		for (const [command, schemaLine, example] of [
-			["archive", "- decisionId: Decision ID - Decision to archive", "backlog decision archive decision-1"],
-			["restore", "- decisionId: Decision ID - Archived decision to restore", "backlog decision restore decision-1"],
-			["delete", "- decisionId: Decision ID - Archived decision to delete", "backlog decision delete decision-1"],
+		for (const [command, argLine, example] of [
+			["archive", "Decision ID to archive", "backlog decision archive decision-1"],
+			["restore", "Archived decision ID to restore", "backlog decision restore decision-1"],
+			["delete", "Archived decision ID to delete permanently", "backlog decision delete decision-1"],
 		] as const) {
 			const help = await backlog("decision", command, "--help");
 			expect(help.exitCode).toBe(0);
 			expect(help.stdout).toContain(`Usage: backlog decision ${command} [options] <decisionId>`);
-			expect(help.stdout).toContain(schemaLine);
+			expect(help.stdout).toContain("Arguments:");
+			expect(help.stdout).toContain(argLine);
 			expect(help.stdout).toContain(example);
+			expect(help.stdout).not.toContain("Input schema:");
 		}
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
+		const recordsGuide = (await backlog("agent-instructions", "records")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, cliInstructions]) {
+		for (const guide of [recordsGuide, cliInstructions]) {
 			expect(guide).toContain("backlog decision archive decision-1");
 			expect(guide).toContain("backlog decision restore decision-1");
 			expect(guide).toContain("backlog decision delete decision-1");

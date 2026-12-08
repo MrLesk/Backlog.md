@@ -1,5 +1,7 @@
 import type { Command } from "commander";
 import {
+	CLI_INIT_REQUIRED_GUIDE,
+	CLI_WORKFLOW_OVERVIEW,
 	CLI_WORKSPACE_OVERVIEW,
 	getInstructionGuideByKey,
 	INSTRUCTION_GUIDE_KEYS,
@@ -63,8 +65,8 @@ export function formatInstructionGuideIndex(): string {
 		"Backlog.md agent instructions",
 		"",
 		"Start here:",
-		commandLine("backlog agent-instructions", "Print the overview and task guide table"),
-		commandLine("backlog <command> --help", "Show options, fields, and examples"),
+		commandLine("backlog agent-instructions", "Print the context-aware overview and guide table"),
+		commandLine("backlog <command> --help", "Show command arguments, options, and examples"),
 		"",
 		"Guides:",
 	];
@@ -82,13 +84,15 @@ export function formatAgentOverviewWithGuides(overviewMarkdown: string): string 
 	const tableLines: string[] = [
 		overviewMarkdown.trimEnd(),
 		"",
-		"### Task Guides",
+		"### Guides",
+		"",
+		"Read only the guide needed for your current step:",
 		"",
 		"| Guide | When to read | Command |",
 		"| --- | --- | --- |",
 	];
 	for (const guide of INSTRUCTION_GUIDES) {
-		if (guide.key === "overview") continue;
+		if (guide.key === "overview" || guide.key === "init-required") continue;
 		tableLines.push(`| ${guide.name} | ${guide.description} | \`${guideCommand(guide)}\` |`);
 	}
 	tableLines.push("");
@@ -102,25 +106,17 @@ export function formatInstructionGuideMarkdown(markdown: string): string {
 }
 
 export function registerInstructionsCommand(program: Command): void {
-	const humanCmd = addHelpSchema(program.command("instructions [guide]"), {
-		reads: "Shipped Backlog.md human guides",
-		required: [],
-		optional: [
+	addHelpSchema(program.command("instructions [guide]"), {
+		arguments: [
 			{
 				name: "guide",
-				type: choiceType(HUMAN_GUIDE_KEYS),
-				description: "Human guide to open or print (default: overview)",
+				description: () => `Human guide to open or print (${choiceType(HUMAN_GUIDE_KEYS)}; default: overview)`,
 			},
-			{ name: "--plain", type: "Boolean", description: "Print plain Markdown instead of opening the terminal viewer" },
-			{ name: "--list", type: "Boolean", description: "List available human guides" },
 		],
-		output: "Interactive terminal guide on TTY, or plain Markdown when --plain is passed or output is piped",
 		examples: ["backlog instructions", "backlog instructions authoring", "backlog instructions --plain"],
-	});
-
-	humanCmd
+	})
 		.description("open or print a shipped human guide")
-		.option("--plain", "print plain Markdown text")
+		.option("--plain", "print plain Markdown instead of opening the terminal viewer")
 		.option("--list", "list available human guides")
 		.action(async (guide: string | undefined, options: HumanInstructionsOptions) => {
 			if (options.list) {
@@ -129,8 +125,7 @@ export function registerInstructionsCommand(program: Command): void {
 			}
 			const key = guide ?? "overview";
 			if (!isHumanGuideKey(key)) {
-				console.error(`Unknown human guide: ${key}`);
-				console.error(`Valid guides: ${HUMAN_GUIDE_KEYS.join(", ")}`);
+				console.error(`Unknown human guide: ${key}. Valid guides: ${HUMAN_GUIDE_KEYS.join(", ")}`);
 				console.error("Run `backlog agent-instructions` if you are looking for AI agent guides.");
 				process.exit(1);
 			}
@@ -151,21 +146,21 @@ export function registerInstructionsCommand(program: Command): void {
 		});
 
 	addHelpSchema(program.command("agent-instructions [guide]"), {
-		reads: "Shipped Backlog.md AI agent workflow guides",
-		required: [],
-		optional: [
-			{ name: "guide", type: choiceType(INSTRUCTION_GUIDE_KEYS), description: "Named agent workflow guide to print" },
-			{ name: "--list", type: "Boolean", description: "List available agent workflow guides" },
+		arguments: [
+			{
+				name: "guide",
+				description: () => `Named agent workflow guide (${choiceType(INSTRUCTION_GUIDE_KEYS)})`,
+			},
 		],
-		output: "Agent overview and guide table by default, or the named agent guide in Markdown",
 		examples: [
 			"backlog agent-instructions",
 			"backlog agent-instructions task-creation",
 			"backlog agent-instructions task-execution",
 			"backlog agent-instructions task-finalization",
+			"backlog agent-instructions records",
 		],
 	})
-		.description("print the agent guide index, or one named guide")
+		.description("print the context-aware agent router, or one named guide")
 		.option("--list", "list available agent workflow guides")
 		.action(async (guide: string | undefined, options: AgentInstructionsOptions) => {
 			if (options.list) {
@@ -176,18 +171,20 @@ export function registerInstructionsCommand(program: Command): void {
 			if (guide === undefined) {
 				const { cwd } = await resolveRuntimeCwd();
 				const context = await findBacklogContext(cwd);
-				if (context?.kind === "workspace") {
+				if (!context) {
+					process.stdout.write(formatInstructionGuideMarkdown(CLI_INIT_REQUIRED_GUIDE));
+					return;
+				}
+				if (context.kind === "workspace") {
 					process.stdout.write(formatAgentOverviewWithGuides(CLI_WORKSPACE_OVERVIEW));
 					return;
 				}
-				const overviewGuide = getInstructionGuideByKey("overview");
-				process.stdout.write(formatAgentOverviewWithGuides(overviewGuide?.resourceText ?? ""));
+				process.stdout.write(formatAgentOverviewWithGuides(CLI_WORKFLOW_OVERVIEW));
 				return;
 			}
 
 			if (!isInstructionGuideKey(guide)) {
-				console.error(`Unknown agent instruction guide: ${guide}`);
-				console.error(`Valid guides: ${INSTRUCTION_GUIDE_KEYS.join(", ")}`);
+				console.error(`Unknown agent instruction guide: ${guide}. Valid guides: ${INSTRUCTION_GUIDE_KEYS.join(", ")}`);
 				console.error("Run `backlog agent-instructions --list` to see available guides.");
 				process.exit(1);
 			}
@@ -196,9 +193,11 @@ export function registerInstructionsCommand(program: Command): void {
 				const { cwd } = await resolveRuntimeCwd();
 				const context = await findBacklogContext(cwd);
 				if (context?.kind === "workspace") {
-					process.stdout.write(formatInstructionGuideMarkdown(CLI_WORKSPACE_OVERVIEW));
+					process.stdout.write(formatAgentOverviewWithGuides(CLI_WORKSPACE_OVERVIEW));
 					return;
 				}
+				process.stdout.write(formatAgentOverviewWithGuides(CLI_WORKFLOW_OVERVIEW));
+				return;
 			}
 
 			const selectedGuide = getInstructionGuideByKey(guide);

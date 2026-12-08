@@ -44,8 +44,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: https://github.com/issue/123");
+			expect(result.stdout.toString()).toContain("Created task TASK-1");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.references).toEqual([
+				"https://github.com/issue/123",
+			]);
 		});
 
 		it("creates task with multiple references", async () => {
@@ -55,8 +57,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 					.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: https://github.com/issue/123, src/api.ts");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.references).toEqual([
+				"https://github.com/issue/123",
+				"src/api.ts",
+			]);
 		});
 
 		it("creates task with comma-separated references", async () => {
@@ -65,8 +69,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: file1.ts, file2.ts");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.references).toEqual(["file1.ts", "file2.ts"]);
 		});
 	});
 
@@ -77,8 +80,9 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Documentation: https://design-docs.example.com");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.documentation).toEqual([
+				"https://design-docs.example.com",
+			]);
 		});
 
 		it("creates task with multiple documentation entries", async () => {
@@ -88,8 +92,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 					.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Documentation: https://design-docs.example.com, docs/spec.md");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.documentation).toEqual([
+				"https://design-docs.example.com",
+				"docs/spec.md",
+			]);
 		});
 
 		it("creates task with comma-separated documentation", async () => {
@@ -98,8 +104,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Documentation: doc1.md, doc2.md");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.documentation).toEqual(["doc1.md", "doc2.md"]);
 		});
 	});
 
@@ -111,9 +116,9 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 					.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: src/api.ts");
-			expect(out).toContain("Documentation: https://design-docs.example.com");
+			const task = await new Core(TEST_DIR).filesystem.loadTask("TASK-1");
+			expect(task?.references).toEqual(["src/api.ts"]);
+			expect(task?.documentation).toEqual(["https://design-docs.example.com"]);
 		});
 	});
 
@@ -125,8 +130,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 					.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Modified files: src/api.ts, src/ui.ts");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.modifiedFiles).toEqual([
+				"src/api.ts",
+				"src/ui.ts",
+			]);
 		});
 	});
 
@@ -180,8 +187,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: https://github.com/issue/456");
+			expect(result.stdout.toString()).toContain("Updated task TASK-1");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.references).toEqual([
+				"https://github.com/issue/456",
+			]);
 		});
 
 		it("sets multiple references on existing task", async () => {
@@ -190,8 +199,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 			const result = await $`bun ${cliPath} task edit 1 --ref file1.ts --ref file2.ts --plain`.cwd(TEST_DIR).quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("References: file1.ts, file2.ts");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.references).toEqual(["file1.ts", "file2.ts"]);
 		});
 	});
 
@@ -204,8 +212,9 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Documentation: https://api-docs.example.com");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.documentation).toEqual([
+				"https://api-docs.example.com",
+			]);
 		});
 
 		it("sets multiple documentation entries on existing task", async () => {
@@ -214,8 +223,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 			const result = await $`bun ${cliPath} task edit 1 --doc doc1.md --doc doc2.md --plain`.cwd(TEST_DIR).quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Documentation: doc1.md, doc2.md");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.documentation).toEqual(["doc1.md", "doc2.md"]);
 		});
 	});
 
@@ -228,8 +236,10 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			const out = result.stdout.toString();
-			expect(out).toContain("Modified files: src/api.ts, src/ui.ts");
+			expect((await new Core(TEST_DIR).filesystem.loadTask("TASK-1"))?.modifiedFiles).toEqual([
+				"src/api.ts",
+				"src/ui.ts",
+			]);
 		});
 	});
 
@@ -373,7 +383,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 				.quiet();
 
 			expect(result.exitCode).toBe(0);
-			expect(result.stdout.toString()).toContain("References: seed:a, seed:b, added:c");
+			expect(result.stdout.toString()).toContain("Updated task TASK-1");
 			expect(await loadReferences()).toEqual(["seed:a", "seed:b", "added:c"]);
 		});
 
@@ -511,7 +521,7 @@ await import(${JSON.stringify(pathToFileURL(cliPath).href)});
 						.quiet();
 
 				expect(result.exitCode).toBe(0);
-				expect(result.stdout.toString()).toContain("Documentation: seed:a, seed:b, added:c");
+				expect(result.stdout.toString()).toContain(`Updated ${target} ${id}`);
 				expect(await loadDocumentation()).toEqual(["seed:a", "seed:b", "added:c"]);
 			});
 

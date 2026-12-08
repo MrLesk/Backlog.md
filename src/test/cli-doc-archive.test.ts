@@ -413,17 +413,19 @@ describe("backlog doc archive", () => {
 
 		expect(help.exitCode).toBe(0);
 		expect(help.stdout).toContain("Usage: backlog doc archive [options] <docId>");
-		expect(help.stdout).toContain("- docId: Document ID - Document to archive");
-		expect(help.stdout).toContain("to the same relative path under backlog/archive/docs");
+		expect(help.stdout).toContain("Arguments:");
+		expect(help.stdout).toContain("Document ID to archive");
+		expect(help.stdout).toContain("backlog/archive/docs");
 		expect(help.stdout).toContain("Its ID stays reserved");
 		expect(help.stdout).toContain("Examples:\n  backlog doc archive doc-1");
+		expect(help.stdout).not.toContain("Input schema:");
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
+		const recordsGuide = (await backlog("agent-instructions", "records")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, cliInstructions]) {
+		for (const guide of [recordsGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc archive doc-1");
 			// Where the file goes, what happens to the ID, and what an archived document still allows.
 			expect(guide).toContain("backlog/archive/docs/");

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { Command } from "commander";
+import { type Argument, type Command, Help, type Option } from "commander";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
@@ -9,81 +9,101 @@ import { getPriorityLabels } from "../utils/priority-config.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 
-export interface HelpField {
+export type ResolvableText = string | (() => string);
+
+export interface HelpArgument {
 	name: string;
-	type: string | (() => string);
-	description?: string | (() => string);
+	description: ResolvableText;
+}
+
+export interface HelpOption {
+	flag: string;
+	description: ResolvableText;
 }
 
 export interface HelpSchema {
-	reads?: string;
-	writes?: string;
-	required?: HelpField[];
-	optional?: HelpField[];
-	output?: string;
+	arguments?: HelpArgument[];
+	options?: HelpOption[];
+	markdownFlag?: string;
+	notes?: ResolvableText[];
 	examples?: string[];
 }
 
-function resolveText(value: string | (() => string) | undefined): string | undefined {
+function resolveText(value: ResolvableText | undefined): string {
+	if (value === undefined) return "";
 	return typeof value === "function" ? value() : value;
 }
 
-function formatField(field: HelpField): string {
-	const type = resolveText(field.type) ?? "";
-	const description = resolveText(field.description);
-	const suffix = description ? ` - ${description}` : "";
-	return `  - ${field.name}: ${type}${suffix}`;
+function normalizeFlagName(flag: string): string {
+	return flag.trim().replace(/^-+/, "");
 }
 
-function formatFields(title: string, fields: HelpField[] | undefined): string[] {
-	if (!fields || fields.length === 0) {
-		return [title, "  - None"];
+function matchesOption(option: Option, targetFlag: string): boolean {
+	const normalized = normalizeFlagName(targetFlag);
+	const longName = option.long ? normalizeFlagName(option.long) : "";
+	const shortName = option.short ? normalizeFlagName(option.short) : "";
+	return normalized === longName || normalized === shortName;
+}
+
+function applyDynamicDescriptions(command: Command, schema: HelpSchema): void {
+	if (schema.arguments) {
+		for (const entry of schema.arguments) {
+			const match = command.registeredArguments.find((arg: Argument) => arg.name() === entry.name);
+			if (match) {
+				match.description = resolveText(entry.description);
+			}
+		}
 	}
-	return [title, ...fields.map(formatField)];
-}
-
-function firstMarkdownField(schema: HelpSchema): string | undefined {
-	const fields = [...(schema.required ?? []), ...(schema.optional ?? [])];
-	return fields.find((field) => resolveText(field.type) === "Markdown")?.name;
-}
-
-function renderHelpSchema(schema: HelpSchema): string {
-	const lines = ["", "Input schema:", ...formatFields("Required fields:", schema.required)];
-
-	if (schema.optional) {
-		lines.push(...formatFields("Optional fields:", schema.optional));
+	if (schema.options) {
+		for (const entry of schema.options) {
+			const match = command.options.find((opt: Option) => matchesOption(opt, entry.flag));
+			if (match) {
+				match.description = resolveText(entry.description);
+			}
+		}
 	}
-	const markdownField = firstMarkdownField(schema);
-	if (markdownField) {
-		lines.push(
-			"Markdown fields:",
-			"  - Multi-line values need real newlines; a literal \\n is stored as text",
-			`  - Example (bash/zsh): --${markdownField} $'First line\\nSecond line'`,
+}
+
+function renderAfterHelp(schema: HelpSchema): string {
+	const notes: string[] = [];
+	if (schema.markdownFlag) {
+		const flagName = normalizeFlagName(schema.markdownFlag);
+		notes.push(
+			`Multi-line Markdown values need real newlines (a literal \\n is stored as text), e.g. --${flagName} $'First line\\nSecond line'`,
 		);
 	}
-	if (schema.reads) {
-		lines.push("Reads:", `  - ${schema.reads}`);
-	}
-	if (schema.writes) {
-		lines.push("Writes:", `  - ${schema.writes}`);
-	}
-	if (schema.output) {
-		lines.push("Output:", `  - ${schema.output}`);
-	}
-	if (schema.examples && schema.examples.length > 0) {
-		lines.push("Examples:", ...schema.examples.map((example) => `  ${renderConfiguredTaskIds(example)}`));
+	for (const note of schema.notes ?? []) {
+		const resolved = resolveText(note).trim();
+		if (resolved) notes.push(renderConfiguredTaskIds(resolved));
 	}
 
-	return `\n${lines.join("\n")}\n`;
+	const sections: string[] = [];
+	if (notes.length > 0) {
+		sections.push(["Notes:", ...notes.map((note) => `  - ${note}`)].join("\n"));
+	}
+	if (schema.examples && schema.examples.length > 0) {
+		sections.push(
+			["Examples:", ...schema.examples.map((example) => `  ${renderConfiguredTaskIds(example)}`)].join("\n"),
+		);
+	}
+
+	return sections.length > 0 ? `\n${sections.join("\n\n")}\n` : "";
 }
 
 export function addHelpSchema(command: Command, schema: HelpSchema): Command {
-	return command.addHelpText("after", () => {
-		const help = renderHelpSchema(schema);
-		return command.parent?.parent?.name() === "workspace"
-			? help.replace(/\bbacklog (doc|decision)\b/g, "backlog workspace $1")
-			: help;
+	applyDynamicDescriptions(command, schema);
+	const baseHelp = new Help();
+	command.configureHelp({
+		visibleArguments(cmd) {
+			applyDynamicDescriptions(cmd, schema);
+			return baseHelp.visibleArguments(cmd);
+		},
+		visibleOptions(cmd) {
+			applyDynamicDescriptions(cmd, schema);
+			return baseHelp.visibleOptions(cmd);
+		},
 	});
+	return command.addHelpText("after", () => renderAfterHelp(schema));
 }
 
 function stripYamlScalar(value: string): string {
@@ -249,6 +269,19 @@ export function getCliTaskTypeValues(): string[] {
 	return getTaskTypeValues();
 }
 
+export function getCliDecisionStatusValues(): string[] {
+	const cwd = getRuntimeConfigStartDir();
+	const configPath = findBacklogConfigPathSync(cwd);
+	if (configPath) {
+		try {
+			return getDecisionStatusValues(new FileSystem(cwd).parseConfig(readFileSync(configPath, "utf8")));
+		} catch {
+			// Help still renders when config cannot be parsed; write commands report validation errors.
+		}
+	}
+	return getDecisionStatusValues();
+}
+
 export function getCliTaskPrefix(): string {
 	const configPath = findBacklogConfigPathSync(getRuntimeConfigStartDir());
 	if (configPath) {
@@ -267,9 +300,17 @@ export function taskIdExample(body: string): string {
 
 export function renderConfiguredTaskIds(text: string): string {
 	const taskTypes = getCliTaskTypeValues();
+	const statuses = getCliStatusValues();
+	const initialStatus = statuses[0] ?? "To Do";
+	const activeStatus = statuses.length > 1 ? (statuses[1] ?? initialStatus) : initialStatus;
+	const finalStatus = statuses[statuses.length - 1] ?? "Done";
+
 	return text
+		.replace(/\{\{STATUS_INITIAL\}\}/g, initialStatus)
+		.replace(/\{\{STATUS_ACTIVE\}\}/g, activeStatus)
+		.replace(/\{\{STATUS_FINAL\}\}/g, finalStatus)
 		.replace(/\{\{TASK_TYPE:(\d+)\}\}/g, (_match, index: string) => {
-			return JSON.stringify(taskTypes[Number(index) - 1] ?? "<configured task type>");
+			return JSON.stringify(taskTypes[Number(index) - 1] ?? "task");
 		})
 		.replace(/\{\{TASK_ID:(\d+(?:\.\d+)*)\}\}/g, (_match, body: string) => taskIdExample(body))
 		.replace(/\b(?:BACK|TASK)-(\d+(?:\.\d+)*)\b/g, (_match, body: string) => taskIdExample(body));
@@ -280,29 +321,19 @@ export function choiceType(values: readonly string[], options?: { multiple?: boo
 }
 
 export function statusType(options?: { includeDraft?: boolean; multiple?: boolean }): string {
-	const cardinality = options?.multiple ? "one or more of" : "one of";
-	return `${cardinality} configured statuses: ${getCliStatusValues(options).join(", ")}`;
+	const prefix = options?.multiple ? "repeatable or comma-separated" : "case-insensitive";
+	return `${getCliStatusValues(options).join(", ")} (${prefix})`;
 }
 
 export function decisionStatusType(): string {
-	const cwd = getRuntimeConfigStartDir();
-	const configPath = findBacklogConfigPathSync(cwd);
-	let statuses = getDecisionStatusValues();
-	if (configPath) {
-		try {
-			statuses = getDecisionStatusValues(new FileSystem(cwd).parseConfig(readFileSync(configPath, "utf8")));
-		} catch {
-			// Help also works outside a usable project. Writes still report the configuration error.
-		}
-	}
-	return `one of configured decision statuses: ${statuses.join(", ")}`;
+	return getCliDecisionStatusValues().join(", ");
 }
 
 export function priorityType(): string {
-	return `one of configured priorities: ${getCliPriorityValues().join(", ")}`;
+	return getCliPriorityValues().join(", ");
 }
 
 export function taskType(options?: { multiple?: boolean }): string {
-	const cardinality = options?.multiple ? "one or more of" : "one of";
-	return `${cardinality} configured task types: ${getCliTaskTypeValues().join(", ")}`;
+	const suffix = options?.multiple ? " (repeatable or comma-separated)" : "";
+	return `${getCliTaskTypeValues().join(", ")}${suffix}`;
 }

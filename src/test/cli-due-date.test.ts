@@ -25,15 +25,20 @@ describe("CLI due dates", () => {
 		const created = await $`bun ${CLI_PATH} task create "Ship release" --due-date 2026-08-10 --plain`
 			.cwd(testDir)
 			.text();
+		expect(created).toContain("Created task TASK-1");
+
+		const viewedAfterCreate = await $`bun ${CLI_PATH} task view 1 --plain`.cwd(testDir).text();
 		// A due date names a day, so it is shown as written with no time and no (UTC) marker.
-		expect(created).toContain("Due: 2026-08-10");
-		expect(created).not.toContain("Due: 2026-08-10 ");
+		expect(viewedAfterCreate).toContain("Due: 2026-08-10");
+		expect(viewedAfterCreate).not.toContain("Due: 2026-08-10 ");
 
 		const listed = await $`bun ${CLI_PATH} task list --plain`.cwd(testDir).text();
 		expect(listed).toContain("due 2026-08-10)");
 
 		const edited = await $`bun ${CLI_PATH} task edit 1 --due-date 2026-08-12 --plain`.cwd(testDir).text();
-		expect(edited).toContain("Due: 2026-08-12");
+		expect(edited).toContain("Updated task TASK-1");
+		const viewedAfterEdit = await $`bun ${CLI_PATH} task view 1 --plain`.cwd(testDir).text();
+		expect(viewedAfterEdit).toContain("Due: 2026-08-12");
 
 		await $`bun ${CLI_PATH} task edit 1 --clear-due-date`.cwd(testDir).quiet();
 		const task = await new Core(testDir).filesystem.loadTask("task-1");

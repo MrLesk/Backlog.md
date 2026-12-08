@@ -391,9 +391,11 @@ describe("Task comments", () => {
 				.quiet()
 				.nothrow();
 		expect(edit.exitCode).toBe(0);
+		expect(edit.stdout.toString()).toBe("Updated task TASK-1\n");
 
-		const output = edit.stdout.toString();
-		expect(output).toContain("Comments:");
+		const view = await $`bun ${[CLI_PATH, "task", "view", "1", "--plain"]}`.cwd(TEST_DIR).quiet().nothrow();
+		const output = view.stdout.toString();
+		expect(output).toContain("## Comments");
 		expect(output).toContain("#1 - @cli");
 		expect(output).toContain("CLI comment body");
 

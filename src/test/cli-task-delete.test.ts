@@ -92,14 +92,14 @@ describe("backlog task delete", () => {
 		await task("create", "Gives its ID back");
 		await task("archive", "2");
 		// While the task is only archived, its ID stays taken.
-		expect((await task("create", "Created while 2 is archived", "--plain")).stdout).toContain("Task TASK-3 - ");
+		expect((await task("create", "Created while 2 is archived", "--plain")).stdout).toContain("Created task TASK-3");
 		await task("archive", "3");
 		await task("delete", "3");
 		await task("delete", "2");
 
 		const created = await task("create", "Created after the deletes", "--plain");
 
-		expect(created.stdout).toContain("Task TASK-2 - Created after the deletes");
+		expect(created.stdout).toContain("Created task TASK-2");
 	});
 
 	it("removes the links other tasks hold to the deleted task and names the changed tasks", async () => {
@@ -305,7 +305,7 @@ describe("backlog task delete", () => {
 		expect((await task("delete", parent.id)).stderr).toContain(child.id);
 		expect((await task("delete", child.id)).exitCode).toBe(0);
 		expect((await task("delete", parent.id)).exitCode).toBe(0);
-		expect((await task("create", "Replacement", "--plain")).stdout).toContain(`Task ${parent.id} - Replacement`);
+		expect((await task("create", "Replacement", "--plain")).stdout).toContain(`Created task ${parent.id}`);
 	});
 
 	it("removes a symlinked archived task as a link and leaves the file it points to", async () => {
@@ -318,7 +318,7 @@ describe("backlog task delete", () => {
 		await rename(linkPath, targetPath);
 		await symlink(targetPath, linkPath);
 		const targetContent = await Bun.file(targetPath).text();
-		expect((await task("view", "1", "--plain")).stdout).toContain("Task TASK-1 - Linked record");
+		expect((await task("view", "1", "--plain")).stdout).toContain("# TASK-1 - Linked record");
 
 		const deleted = await task("delete", "1");
 
@@ -452,7 +452,7 @@ describe("backlog task delete with auto-commit", () => {
 		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");
 		const replacement = await task("create", "Unrelated replacement", "--plain");
 		expect(replacement.exitCode).toBe(0);
-		expect(replacement.stdout).toContain(`Task ${target.id} - Unrelated replacement`);
+		expect(replacement.stdout).toContain(`Created task ${target.id}`);
 		const late = await core.filesystem.loadTask("TASK-2.1");
 		expect(late?.dependencies ?? []).toEqual([]);
 		expect(late?.references ?? []).toEqual([]);

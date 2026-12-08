@@ -66,13 +66,10 @@ export function registerWorkspaceCommands(program: Command): Command {
 	const group = program.command("workspace").description("manage projects in a multi-repo Backlog workspace");
 
 	addHelpSchema(group.command("list"), {
-		reads: "The recursive projects list in backlog/config.yml or backlog.config.yml.",
-		output:
-			"Project key, name, relative path, task prefix, and active task counts by status, or the reason a project could not be read.",
 		examples: ["backlog workspace list", "backlog workspace list --json"],
 	})
 		.description("list workspace projects recursively and their task counts")
-		.option("--plain", "print plain text output")
+		.option("--plain", "print plain text output (default)")
 		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (options: ReadOutputOptions) => {
 			const mode = resolveReadOutputMode(options, false);
@@ -112,8 +109,7 @@ export function registerWorkspaceCommands(program: Command): Command {
 		});
 
 	addHelpSchema(group.command("add <paths...>"), {
-		required: [{ name: "paths", type: "Relative paths", description: "One or more child project directories" }],
-		writes: "Updates projects in backlog/config.yml (or creates a minimal workspace config when uninitialized).",
+		arguments: [{ name: "paths", description: "One or more relative child project directories" }],
 		examples: ["backlog workspace add ./shop-fe ./shop-be"],
 	})
 		.description("add one or more Backlog projects to this workspace")
@@ -124,8 +120,7 @@ export function registerWorkspaceCommands(program: Command): Command {
 		});
 
 	addHelpSchema(group.command("remove <project>"), {
-		required: [{ name: "project", type: "Project key or relative path", description: "Direct project to remove" }],
-		writes: "Removes the matching entry from projects in backlog/config.yml.",
+		arguments: [{ name: "project", description: "Direct child project ID or relative path to remove" }],
 		examples: ["backlog workspace remove shop-fe"],
 	})
 		.description("remove a configured project from this workspace")

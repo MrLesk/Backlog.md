@@ -223,10 +223,6 @@ export async function runSuperprojectDraftList(
 	});
 }
 
-function quoteShellArg(value: string): string {
-	return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 function formatScoreSuffix(score: number | null): string {
 	if (score === null || score === undefined) return "";
 	return ` [score ${(1 - score).toFixed(2)}]`;
@@ -348,9 +344,6 @@ export async function runSuperprojectDocumentSearch(
 					? ""
 					: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${tags})`;
 			console.log(`  ${prefix} ${selector} - ${document.title}${metadata}${formatScoreSuffix(entry.result.score)}`);
-			const endOfOptions = selector.startsWith("-") ? "-- " : "";
-			const projectFlag = entry.subproject === "." ? "" : `--project ${quoteShellArg(entry.subproject)} `;
-			console.log(`    View: backlog ${projectFlag}doc view ${endOfOptions}${quoteShellArg(selector)}`);
 		}
 	});
 }
@@ -395,8 +388,6 @@ export async function runSuperprojectDecisionSearch(
 			console.log(
 				`  ${prefix} ${decision.id} - ${decision.title}${status}${replacement}${formatScoreSuffix(entry.result.score)}`,
 			);
-			const projectFlag = entry.subproject === "." ? "" : `--project ${quoteShellArg(entry.subproject)} `;
-			console.log(`    View: backlog ${projectFlag}decision view ${quoteShellArg(decision.id)}`);
 		}
 	});
 }

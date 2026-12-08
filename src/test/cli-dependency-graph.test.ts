@@ -25,12 +25,10 @@ async function addTask(id: string, title: string, dependencies: string[] = []) {
 /** The dependency-graph block of `task view --plain`, without the surrounding detail sections. */
 function graphSection(stdout: string): string[] {
 	const lines = stdout.split("\n");
-	const start = lines.indexOf("Dependency Graph:");
+	const start = lines.indexOf("## Dependency Graph");
 	if (start === -1) return [];
-	// Everything after the heading and its rule, up to whatever section comes next. The direction
-	// headings carry counts in parentheses, so they never look like a top-level section heading.
-	const body = lines.slice(start + 2);
-	const next = body.findIndex((line) => /^[A-Z][A-Za-z ]+:$/.test(line));
+	const body = lines.slice(start + 1);
+	const next = body.findIndex((line) => line.startsWith("## "));
 	const section = next === -1 ? body : body.slice(0, next);
 	while (section.length > 0 && section[section.length - 1] === "") section.pop();
 	return section;
@@ -68,26 +66,25 @@ describe("CLI dependency graph", () => {
 		]);
 	});
 
-	it("renders view, create, and edit through the one plain serializer", async () => {
+	it("renders the dependency graph in task view and keeps create and edit outputs compact", async () => {
 		await addTask("task-1", "Foundation");
 		await addTask("task-2", "Selected", ["task-1"]);
 
-		// The graph says everything the raw ID list would, so no plain output repeats it.
+		// The graph says everything the raw ID list would, so plain detail view does not repeat it.
 		const viewed = (await runCli(["task", "view", "2", "--plain"])).stdout.toString();
 		expect(viewed).not.toContain("Dependencies: ");
-		expect(viewed).toContain("Dependency Graph:");
-		expect(viewed.indexOf("Dependency Graph:")).toBeLessThan(viewed.indexOf("Description:"));
+		expect(viewed).toContain("## Dependency Graph");
+		expect(viewed.indexOf("## Dependency Graph")).toBeLessThan(viewed.indexOf("## Description"));
 
-		// A write confirmation is the same serializer, so it renders the identical layout.
 		const edited = (await runCli(["task", "edit", "2", "--plain", "-l", "graph"])).stdout.toString();
-		expect(edited).not.toContain("Dependencies: ");
-		expect(edited).toContain("Dependency Graph:");
-		expect(edited).toContain("└─ TASK-1 - Foundation [To Do]");
-		expect(edited.indexOf("Dependency Graph:")).toBeLessThan(edited.indexOf("Description:"));
+		expect(edited).toBe("Updated task TASK-2\n");
 
 		const created = (await runCli(["task", "create", "Third", "--dep", "task-1", "--plain"])).stdout.toString();
-		expect(created).toContain("Dependency Graph:");
-		expect(created).toContain("└─ TASK-1 - Foundation [To Do]");
+		expect(created).toContain("Created task TASK-3");
+
+		const viewedThird = (await runCli(["task", "view", "3", "--plain"])).stdout.toString();
+		expect(viewedThird).toContain("## Dependency Graph");
+		expect(viewedThird).toContain("└─ TASK-1 - Foundation [To Do]");
 	});
 
 	it("renders modified files with the plan and notes rather than in the header block", async () => {
@@ -96,8 +93,8 @@ describe("CLI dependency graph", () => {
 
 		const stdout = (await runCli(["task", "view", "1", "--plain"])).stdout.toString();
 		expect(stdout).toContain("Modified files: src/api.ts");
-		expect(stdout.indexOf("Implementation Notes:")).toBeLessThan(stdout.indexOf("Modified files:"));
-		expect(stdout.indexOf("Description:")).toBeLessThan(stdout.indexOf("Modified files:"));
+		expect(stdout.indexOf("## Implementation Notes")).toBeLessThan(stdout.indexOf("Modified files:"));
+		expect(stdout.indexOf("## Description")).toBeLessThan(stdout.indexOf("Modified files:"));
 	});
 
 	it("renders a diamond once and marks the repeated branch", async () => {
@@ -181,7 +178,7 @@ describe("CLI dependency graph", () => {
 
 	it("omits the section for a task with no dependencies and no dependents", async () => {
 		await addTask("task-1", "Alone");
-		expect((await runCli(["task", "view", "1", "--plain"])).stdout.toString()).not.toContain("Dependency Graph:");
+		expect((await runCli(["task", "view", "1", "--plain"])).stdout.toString()).not.toContain("## Dependency Graph");
 	});
 
 	it("adds root, nodes, and directed edges to the JSON task view without changing dependencies", async () => {
@@ -252,10 +249,9 @@ describe("CLI dependency graph", () => {
 			expect(entry.data.dependencies).toEqual(["task-1"]);
 		}
 
-		// The plain edit confirmation uses the same full graph as task view.
 		const edited = await runCli(["task", "edit", "2", "--plain", "-l", "graph"]);
 		expect(edited.exitCode).toBe(0);
-		expect(edited.stdout.toString()).toContain("Dependency Graph:");
+		expect(edited.stdout.toString()).toBe("Updated task TASK-2\n");
 	});
 
 	it("keeps a wide and deep graph linear in the rendered output", async () => {

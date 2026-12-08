@@ -496,8 +496,8 @@ describe("CLI Integration", () => {
 			expect(searchOutput).toContain("TASK-1 - Custom priority urgent task");
 			expect(searchOutput).not.toContain("TASK-2 - Custom priority later task");
 
-			const helpOutput = await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text();
-			expect(helpOutput).toContain("priority: one of configured priorities: Very High, High, Medium, Low, Very Low");
+			const helpOutput = (await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
+			expect(helpOutput).toContain("set priority: Very High, High, Medium, Low, Very Low");
 		});
 
 		it("should combine search, labels, and existing task list filters", async () => {

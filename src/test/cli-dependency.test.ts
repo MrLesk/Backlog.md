@@ -42,16 +42,16 @@ describe("CLI dependency options", () => {
 		await $`bun ${CLI_PATH} task create "Base task two"`.cwd(testDir).quiet();
 
 		const created = await $`bun ${CLI_PATH} task create "Dependent task" --dep 1 --plain`.cwd(testDir).quiet();
-		expect(created.stdout.toString()).toContain("Task TASK-3 - Dependent task");
+		expect(created.stdout.toString()).toContain("Created task TASK-3");
 		expect((await core.filesystem.loadTask("TASK-3"))?.dependencies).toEqual(["TASK-1"]);
 
 		const edited = await $`bun ${CLI_PATH} task edit 3 --depends-on TASK-1,TASK-2 --plain`.cwd(testDir).quiet();
-		expect(edited.stdout.toString()).toContain("Task TASK-3 - Dependent task");
+		expect(edited.stdout.toString()).toContain("Updated task TASK-3");
 		expect((await core.filesystem.loadTask("TASK-3"))?.dependencies).toEqual(["TASK-1", "TASK-2"]);
 
 		// Task detail shows the resolved graph instead of repeating the raw ID list.
 		const viewed = await $`bun ${CLI_PATH} task view 3 --plain`.cwd(testDir).quiet();
-		expect(viewed.stdout.toString()).toContain("Dependency Graph:");
+		expect(viewed.stdout.toString()).toContain("## Dependency Graph");
 		expect(viewed.stdout.toString()).toContain("TASK-1");
 		expect(viewed.stdout.toString()).toContain("TASK-2");
 	});

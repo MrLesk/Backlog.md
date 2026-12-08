@@ -244,15 +244,15 @@ describe("decision CLI content and view", () => {
 			const help = (await cli(command, "--help")).stdout.toString();
 			for (const field of Object.keys(sections)) {
 				expect(help).toContain(`--${field} <text>`);
-				expect(help).toContain(`${field}: Markdown`);
 			}
 			expect(help).toContain("real newlines");
 			expect(help).toContain("Examples:");
+			expect(help).not.toContain("Input schema:");
 		}
 		const viewHelp = (await cli("view", "--help")).stdout.toString();
 		expect(viewHelp).toContain("--json");
 		expect(viewHelp).toContain("backlog decision view decision-1 --plain");
-		const instructions = await $`bun ${cliPath} agent-instructions overview`.cwd(root).quiet();
+		const instructions = await $`bun ${cliPath} agent-instructions records`.cwd(root).quiet();
 		for (const command of ["decision create", "decision edit", "decision view"])
 			expect(instructions.stdout.toString()).toContain(command);
 		expect(instructions.stdout.toString()).toContain("--context");

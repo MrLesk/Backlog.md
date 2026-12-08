@@ -1,5 +1,4 @@
 import type { Command } from "commander";
-import type { HelpField } from "../commands/help-schema.ts";
 
 /**
  * Paging for CLI lists, named after options agents already know: `git log --max-count --skip`
@@ -40,25 +39,26 @@ export type ListPage<T> = {
 	cut: boolean;
 };
 
-/** The help output sentence for the footer of a cut list. */
-export const LIST_WINDOW_OUTPUT_HELP =
-	"Output cut by --max-count or --skip ends with the shown range, the total, and the command for the next items";
-
-export const LIST_WINDOW_HELP_FIELDS: HelpField[] = [
-	{
-		name: "max-count",
-		type: "Positive integer",
-		description: "Print at most this many items after filtering and sorting; cut output ends with the next command",
-	},
-	{ name: "skip", type: "Non-negative integer", description: "Leave out this many items after filtering and sorting" },
-	{ name: "count", type: "Boolean", description: "Print only the number of items the command would list" },
-];
+export const DEFAULT_PLAIN_LIST_MAX_COUNT = 50;
 
 export function addListWindowOptions(command: Command): Command {
 	return command
-		.option("--max-count <n>", "print at most n items after filtering and sorting")
+		.option(
+			"--max-count <n>",
+			`print at most n items after filtering and sorting (default: ${DEFAULT_PLAIN_LIST_MAX_COUNT} in plain text)`,
+		)
 		.option("--skip <n>", "leave out the first n items after filtering and sorting")
-		.option("--count", "print only the number of items");
+		.option("--count", "print only the number of matching items");
+}
+
+export function applyDefaultPlainMaxCount(
+	window: ListWindow,
+	options: { isPlainText: boolean; hasExplicitLimit?: boolean },
+): ListWindow {
+	if (!options.isPlainText || window.count || window.maxCount !== undefined || options.hasExplicitLimit) {
+		return window;
+	}
+	return { ...window, maxCount: DEFAULT_PLAIN_LIST_MAX_COUNT };
 }
 
 function reportInvalidOption(message: string, helpCommand: string | undefined): null {
@@ -150,7 +150,7 @@ export function milestoneSectionsInWindow(
 	};
 }
 
-export function quoteShellArgument(argument: string): string {
+function quoteShellArgument(argument: string): string {
 	return /^[\w@+:,./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
 }
 

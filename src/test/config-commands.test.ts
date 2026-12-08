@@ -457,7 +457,9 @@ describe("Config commands", () => {
 		const created = await $`bun ${CLI_PATH} task create "Block priority task" --priority Critical --plain`
 			.cwd(TEST_DIR)
 			.text();
-		expect(created).toContain("Priority: Critical");
+		expect(created).toContain("Created task TASK-1");
+		const viewed = await $`bun ${CLI_PATH} task view 1 --plain`.cwd(TEST_DIR).text();
+		expect(viewed).toContain("Priority: Critical");
 	});
 
 	it("gives accurate guidance when setting list keys and consistent unknown-key lists", async () => {

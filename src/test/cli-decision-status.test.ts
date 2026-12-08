@@ -227,7 +227,7 @@ describe("changing a decision's status from the CLI", () => {
 		expect((await cli("config", "set", "decisionStatuses", "[]")).exitCode).toBe(1);
 		for (const command of ["create", "edit"]) {
 			expect((await cli("decision", command, "--help")).stdout.toString()).toContain(
-				"one of configured decision statuses: accepted, Under Review, see #12",
+				"set decision status: accepted, Under Review, see #12",
 			);
 		}
 		await cli("decision", "create", "Use Postgres", "-s", "ACCEPTED");
@@ -437,17 +437,14 @@ describe("changing a decision's status from the CLI", () => {
 		expect(groupHelp).toContain(`${CHANGE_STATUS[1]} [options] <decisionId>`);
 
 		const help = (await cli(...CHANGE_STATUS, "--help")).stdout.toString();
+		const helpCompact = help.replace(/\s+/g, " ");
 		expect(help).toContain(`Usage: backlog ${command} [options] <decisionId>`);
+		expect(help).toContain("Arguments:");
+		expect(help).toContain("Decision ID to update");
 		expect(help).toContain(`${STATUS_FLAG}, --status <status>`);
-		expect(help).toContain("set decision status");
-		expect(help).toContain("Input schema:");
-		expect(help).toContain("Required fields:\n  - decisionId: Decision ID - Decision to update");
-		expect(help).toContain("one of configured decision statuses: proposed, accepted, rejected, superseded");
-		expect(help).toContain("  - plain: Boolean - Use plain text output");
-		expect(help).toContain(
-			"Writes:\n  - Updates named decision fields and updated_date when the record changes; preserves other content",
-		);
-		expect(help).toContain("Output:\n  - Updated decision ID");
+		expect(helpCompact).toContain("set decision status: proposed, accepted, rejected, superseded");
+		expect(help).toContain("--plain");
 		expect(help).toContain(`backlog ${command} decision-1 ${STATUS_FLAG} superseded`);
+		expect(help).not.toContain("Input schema:");
 	});
 });

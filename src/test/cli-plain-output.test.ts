@@ -88,10 +88,13 @@ describe("CLI plain output for AI agents", () => {
 		if (!config) throw new Error("Expected project config");
 		await core.filesystem.saveConfig({ ...config, statuses: ["To Do", "Done", "Closed"] });
 
-		const middle = await $`bun ${cliPath} task edit 1 -s Done --plain`.cwd(TEST_DIR).quiet();
-		const final = await $`bun ${cliPath} task edit 1 -s Closed --plain`.cwd(TEST_DIR).quiet();
-		expect(middle.stdout.toString()).toContain("Status: ○ Done");
-		expect(final.stdout.toString()).toContain("Status: ✔ Closed");
+		await $`bun ${cliPath} task edit 1 -s Done --plain`.cwd(TEST_DIR).quiet();
+		const middleView = await $`bun ${cliPath} task view 1 --plain`.cwd(TEST_DIR).quiet();
+		expect(middleView.stdout.toString()).toContain("Status: ○ Done");
+
+		await $`bun ${cliPath} task edit 1 -s Closed --plain`.cwd(TEST_DIR).quiet();
+		const finalView = await $`bun ${cliPath} task view 1 --plain`.cwd(TEST_DIR).quiet();
+		expect(finalView.stdout.toString()).toContain("Status: ✔ Closed");
 	});
 
 	afterEach(async () => {
@@ -111,7 +114,9 @@ describe("CLI plain output for AI agents", () => {
 		expect(result.stdout.toString()).toContain("File: ");
 		expect(result.stdout.toString()).toContain("task-1 - Test-task-for-plain-output.md");
 		// Should contain the formatted task output
-		expect(result.stdout.toString()).toContain("Task TASK-1 - Test task for plain output");
+		expect(result.stdout.toString()).toContain("# TASK-1 - Test task for plain output");
+		expect(result.stdout.toString()).not.toContain("======");
+		expect(result.stdout.toString()).not.toContain("------");
 		expect(result.stdout.toString()).toContain("Status: ○ To Do");
 		expect(result.stdout.toString()).toContain("Created: 2025-06-18 (UTC)");
 		expect(result.stdout.toString()).toContain("Subtasks (2):");
@@ -122,10 +127,10 @@ describe("CLI plain output for AI agents", () => {
 			expect(output).toContain(`- ${subtask2.id} - ${subtask2.title}`);
 			expect(output.indexOf(subtask1.id)).toBeLessThan(output.indexOf(subtask2.id));
 		}
-		expect(result.stdout.toString()).toContain("Description:");
+		expect(result.stdout.toString()).toContain("## Description");
 		expect(result.stdout.toString()).toContain("Test description");
-		expect(result.stdout.toString()).toContain("Acceptance Criteria:");
-		expect(result.stdout.toString()).toContain("Definition of Done:");
+		expect(result.stdout.toString()).toContain("## Acceptance Criteria");
+		expect(result.stdout.toString()).toContain("## Definition of Done");
 		// Should not contain TUI escape codes
 		expect(result.stdout.toString()).not.toContain("[?1049h");
 		expect(result.stdout.toString()).not.toContain("\x1b");
@@ -154,12 +159,12 @@ describe("CLI plain output for AI agents", () => {
 		expect(result.stdout.toString()).toContain("File: ");
 		expect(result.stdout.toString()).toContain("task-1 - Test-task-for-plain-output.md");
 		// Should contain the formatted task output
-		expect(result.stdout.toString()).toContain("Task TASK-1 - Test task for plain output");
+		expect(result.stdout.toString()).toContain("# TASK-1 - Test task for plain output");
 		expect(result.stdout.toString()).toContain("Status: ○ To Do");
 		expect(result.stdout.toString()).toContain("Created: 2025-06-18 (UTC)");
-		expect(result.stdout.toString()).toContain("Description:");
+		expect(result.stdout.toString()).toContain("## Description");
 		expect(result.stdout.toString()).toContain("Test description");
-		expect(result.stdout.toString()).toContain("Definition of Done:");
+		expect(result.stdout.toString()).toContain("## Definition of Done");
 		// Should not contain TUI escape codes
 		expect(result.stdout.toString()).not.toContain("[?1049h");
 		expect(result.stdout.toString()).not.toContain("\x1b");
@@ -174,7 +179,7 @@ describe("CLI plain output for AI agents", () => {
 		}
 
 		expect(result.exitCode).toBe(0);
-		expect(result.stdout.toString()).toContain("Task TASK-2 - Standalone task for plain output");
+		expect(result.stdout.toString()).toContain("# TASK-2 - Standalone task for plain output");
 		expect(result.stdout.toString()).not.toContain("Subtasks (");
 		expect(result.stdout.toString()).not.toContain("Subtasks:");
 	});
@@ -192,12 +197,12 @@ describe("CLI plain output for AI agents", () => {
 		expect(result.stdout.toString()).toContain("File: ");
 		expect(result.stdout.toString()).toContain("draft-1 - Test-draft-for-plain-output.md");
 		// Should contain the formatted draft output
-		expect(result.stdout.toString()).toContain("Task DRAFT-1 - Test draft for plain output");
+		expect(result.stdout.toString()).toContain("# DRAFT-1 - Test draft for plain output");
 		expect(result.stdout.toString()).toContain("Status: ○ Draft");
 		expect(result.stdout.toString()).toMatch(/Created:\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(UTC\)/);
-		expect(result.stdout.toString()).toContain("Description:");
+		expect(result.stdout.toString()).toContain("## Description");
 		expect(result.stdout.toString()).toContain("Test draft description");
-		expect(result.stdout.toString()).toContain("Definition of Done:");
+		expect(result.stdout.toString()).toContain("## Definition of Done");
 		// Should not contain TUI escape codes
 		expect(result.stdout.toString()).not.toContain("[?1049h");
 		expect(result.stdout.toString()).not.toContain("\x1b");
@@ -222,12 +227,12 @@ describe("CLI plain output for AI agents", () => {
 		expect(result.stdout.toString()).toContain("File: ");
 		expect(result.stdout.toString()).toContain("draft-1 - Test-draft-for-plain-output.md");
 		// Should contain the formatted draft output
-		expect(result.stdout.toString()).toContain("Task DRAFT-1 - Test draft for plain output");
+		expect(result.stdout.toString()).toContain("# DRAFT-1 - Test draft for plain output");
 		expect(result.stdout.toString()).toContain("Status: ○ Draft");
 		expect(result.stdout.toString()).toMatch(/Created:\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(UTC\)/);
-		expect(result.stdout.toString()).toContain("Description:");
+		expect(result.stdout.toString()).toContain("## Description");
 		expect(result.stdout.toString()).toContain("Test draft description");
-		expect(result.stdout.toString()).toContain("Definition of Done:");
+		expect(result.stdout.toString()).toContain("## Definition of Done");
 		// Should not contain TUI escape codes
 		expect(result.stdout.toString()).not.toContain("[?1049h");
 		expect(result.stdout.toString()).not.toContain("\x1b");

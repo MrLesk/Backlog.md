@@ -572,24 +572,28 @@ describe("doc restore and doc delete help and guides", () => {
 		const restoreHelp = await backlog("doc", "restore", "--help");
 		expect(restoreHelp.exitCode).toBe(0);
 		expect(restoreHelp.stdout).toContain("Usage: backlog doc restore [options] <docId>");
-		expect(restoreHelp.stdout).toContain("- docId: Document ID - Archived document to restore");
-		expect(restoreHelp.stdout).toContain("back to the same relative path under backlog/docs");
+		expect(restoreHelp.stdout).toContain("Arguments:");
+		expect(restoreHelp.stdout).toContain("Archived document ID to restore");
+		expect(restoreHelp.stdout).toContain("back to backlog/docs");
 		expect(restoreHelp.stdout).toContain("Examples:\n  backlog doc restore doc-1");
+		expect(restoreHelp.stdout).not.toContain("Input schema:");
 
 		const deleteHelp = await backlog("doc", "delete", "--help");
 		expect(deleteHelp.exitCode).toBe(0);
 		expect(deleteHelp.stdout).toContain("Usage: backlog doc delete [options] <docId>");
-		expect(deleteHelp.stdout).toContain("- docId: Document ID - Archived document to delete");
-		expect(deleteHelp.stdout).toContain("There is no prompt.");
-		expect(deleteHelp.stdout).toContain("Its ID is released");
+		expect(deleteHelp.stdout).toContain("Arguments:");
+		expect(deleteHelp.stdout).toContain("Archived document ID to delete permanently");
+		expect(deleteHelp.stdout).toContain("without prompting");
+		expect(deleteHelp.stdout).toContain("releases the ID");
 		expect(deleteHelp.stdout).toContain("Examples:\n  backlog doc archive doc-1\n  backlog doc delete doc-1");
+		expect(deleteHelp.stdout).not.toContain("Input schema:");
 	});
 
 	it("is described in the shipped guides and in CLI-INSTRUCTIONS.md", async () => {
-		const executionGuide = (await backlog("agent-instructions", "task-execution")).stdout;
+		const recordsGuide = (await backlog("agent-instructions", "records")).stdout;
 		const cliInstructions = await readFile(join(import.meta.dir, "..", "..", "CLI-INSTRUCTIONS.md"), "utf8");
 
-		for (const guide of [executionGuide, cliInstructions]) {
+		for (const guide of [recordsGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc restore doc-1");
 			expect(guide).toContain("backlog doc delete doc-1");
 			// Two steps, no question, the ID released, tasks reported and not changed.

@@ -200,6 +200,8 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 		const decSearchPlain = await runCli(projectDir, "decision", "search", "SQLite");
 		expect(decSearchPlain.exitCode).toBe(0);
 		expect(decSearchPlain.stdout.toString()).toContain("decision-2 - Use SQLite for embedded mode");
+		expect(decSearchPlain.stdout.toString()).toMatch(/\[score [0-1]\.\d{3}]/);
+		expect(decSearchPlain.stdout.toString()).not.toContain("View:");
 
 		const decSearchJson = JSON.parse(
 			(await runCli(projectDir, "decision", "search", "SQLite", "--json")).stdout.toString(),
@@ -325,6 +327,18 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 			project: "shop-fe",
 			decision: { id: "decision-2", title: "Unique FE State Choice" },
 		});
+
+		const wsDocSearch = await runCli(workspaceDir, "doc", "search", "Runbook");
+		expect(wsDocSearch.exitCode).toBe(0);
+		expect(wsDocSearch.stdout.toString()).toContain("doc-2 - Unique Frontend Runbook");
+		expect(wsDocSearch.stdout.toString()).toMatch(/\[score [0-1]\.\d{2}]/);
+		expect(wsDocSearch.stdout.toString()).not.toContain("View:");
+
+		const wsDecSearch = await runCli(workspaceDir, "decision", "search", "Monorepo");
+		expect(wsDecSearch.exitCode).toBe(0);
+		expect(wsDecSearch.stdout.toString()).toContain("decision-1 - Use Monorepo");
+		expect(wsDecSearch.stdout.toString()).toMatch(/\[score [0-1]\.\d{2}]/);
+		expect(wsDecSearch.stdout.toString()).not.toContain("View:");
 
 		// Promote shop-fe/doc-2 to workspace: moves exclusive.png to workspace and copies shared.png while keeping shared.png in shop-fe!
 		const promoted = await runCli(workspaceDir, "doc", "promote", "doc-2", "--project", "shop-fe");

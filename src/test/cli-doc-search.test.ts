@@ -59,7 +59,7 @@ describe("CLI doc search command", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
-	it("searches documents with plain agent-readable identity and follow-up context", async () => {
+	it("searches documents with plain agent-readable identity and scores without redundant View lines", async () => {
 		const result = await $`bun ${cliPath} doc search architecture`.cwd(TEST_DIR).quiet();
 
 		expect(result.exitCode).toBe(0);
@@ -68,7 +68,7 @@ describe("CLI doc search command", () => {
 		expect(stdout).toContain(
 			"doc-1 - Architecture Overview (path: guides/doc-1 - Architecture-Overview.md, type: guide, tags: architecture, search)",
 		);
-		expect(stdout).toContain("View: backlog doc view doc-1");
+		expect(stdout).not.toContain("View:");
 		expect(stdout).toMatch(/\[score [0-1]\.\d{3}]/);
 		expect(stdout).not.toContain("Support Playbook");
 	});
@@ -87,7 +87,8 @@ describe("CLI doc search command", () => {
 		const list = await $`bun ${cliPath} doc list --plain`.cwd(TEST_DIR).quiet();
 		expect(list.stdout.toString()).toContain(`${selector} - Deployment instructions`);
 		const search = await $`bun ${cliPath} doc search "Deployment instructions"`.cwd(TEST_DIR).quiet();
-		expect(search.stdout.toString()).toContain(`View: backlog doc view '${selector}'`);
+		expect(search.stdout.toString()).toContain(`  ${selector} - Deployment instructions`);
+		expect(search.stdout.toString()).not.toContain("View:");
 		const json = await $`bun ${cliPath} search "Deployment instructions" --type document --json`.cwd(TEST_DIR).json();
 		expect(json.results).toContainEqual({
 			type: "document",
@@ -101,7 +102,7 @@ describe("CLI doc search command", () => {
 		expect(view.stdout.toString()).toContain("Release steps.");
 	});
 
-	it("prints distinct follow-up commands for a managed ID and a matching filename", async () => {
+	it("prints distinct selectors for a managed ID and a matching filename", async () => {
 		const docs = new Core(TEST_DIR).filesystem.docsDir;
 		await Bun.write(
 			join(docs, "managed.md"),
@@ -110,8 +111,9 @@ describe("CLI doc search command", () => {
 		await Bun.write(join(docs, "doc-release.md"), "---\ntitle: Release guide\n---\nFile instructions.");
 
 		const search = await $`bun ${cliPath} doc search Release`.cwd(TEST_DIR).text();
-		expect(search).toContain("View: backlog doc view doc-release.md");
-		expect(search).toContain("View: backlog doc view ./doc-release.md");
+		expect(search).toContain("  doc-release.md - Release policy");
+		expect(search).toContain("  ./doc-release.md - Release guide");
+		expect(search).not.toContain("View:");
 		const managed = await $`bun ${cliPath} doc view doc-release.md --plain`.cwd(TEST_DIR).text();
 		const file = await $`bun ${cliPath} doc view ./doc-release.md --plain`.cwd(TEST_DIR).text();
 		expect(managed).toContain("Managed instructions.");
@@ -132,7 +134,7 @@ describe("CLI doc search command", () => {
 		const stdout = result.stdout.toString();
 		const documentLines = stdout.match(/^ {2}doc-/gm) ?? [];
 		expect(documentLines).toHaveLength(1);
-		expect(stdout).toContain("View: backlog doc view");
+		expect(stdout).not.toContain("View:");
 	});
 
 	it("rejects missing or invalid query and limit inputs", async () => {
@@ -168,17 +170,13 @@ describe("CLI doc search command", () => {
 	it("documents the input schema and output shape in help", async () => {
 		const help = await $`bun ${cliPath} doc search --help`.cwd(TEST_DIR).text();
 
-		expect(help).toContain("Input schema:");
-		expect(help).toContain("Required fields:");
-		expect(help).toContain("query: String");
-		expect(help).toContain("Optional fields:");
-		expect(help).toContain("limit: Integer");
-		expect(help).toContain("Reads:");
-		expect(help).toContain("Writes:");
-		expect(help).toContain("None; this is a read-only command");
-		expect(help).toContain("Output:");
-		expect(help).toContain("Plain text Documents list");
+		expect(help).toContain("Arguments:");
+		expect(help).toContain("Search text (1-200 characters)");
+		expect(help).toContain("-l, --limit <number>");
+		expect(help).toContain("--max-count <n>");
+		expect(help).toContain("(default: 50 in plain text)");
 		expect(help).toContain('backlog doc search "architecture"');
 		expect(help).toContain('backlog doc search "runbook" --limit 5');
+		expect(help).not.toContain("Input schema:");
 	});
 });

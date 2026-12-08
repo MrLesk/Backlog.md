@@ -49,7 +49,7 @@ export function taskNotFoundMessage(taskId: string): string {
  * exist to avoid.
  */
 export const LOCAL_TASK_LOOKUP_HINT =
-	"Task lookups read only the local working copy; use 'backlog browser' to see tasks from other branches.";
+	"Run 'backlog task list' or 'backlog search <query>' to check local task IDs (CLI lookups read the current checkout only).";
 
 export class AmbiguousTaskIdError extends AmbiguousIdError {
 	readonly taskId: string;

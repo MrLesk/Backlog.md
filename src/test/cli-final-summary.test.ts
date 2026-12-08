@@ -108,8 +108,8 @@ describe("Final Summary CLI", () => {
 		expect(result.exitCode).toBe(0);
 
 		const output = result.stdout.toString();
-		expect(output).toContain("Implementation Notes:");
-		expect(output).toContain("Final Summary:");
-		expect(output.indexOf("Final Summary:")).toBeGreaterThan(output.indexOf("Implementation Notes:"));
+		expect(output).toContain("## Implementation Notes");
+		expect(output).toContain("## Final Summary");
+		expect(output.indexOf("## Final Summary")).toBeGreaterThan(output.indexOf("## Implementation Notes"));
 	});
 });

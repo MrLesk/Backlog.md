@@ -276,13 +276,14 @@ describe("CLI list windows", () => {
 		expect(decisions.stdout).toContain("Showing 3-3 of 3 items.");
 		expect(await runJson(["decision", "list", "--max-count", "1"])).toMatchObject({ total: 3, nextSkip: 1 });
 
-		const documentViews = idsIn((await runCli(["doc", "search", "Guide"])).stdout, /View: backlog doc view doc-\d+/g);
+		const documentHits = idsIn((await runCli(["doc", "search", "Guide"])).stdout, /^ {2}doc-\d+/gm);
 		const firstDocument = await runCli(["doc", "search", "Guide", "--max-count", "1"]);
-		expect(idsIn(firstDocument.stdout, /View: backlog doc view doc-\d+/g)).toEqual(documentViews.slice(0, 1));
+		expect(idsIn(firstDocument.stdout, /^ {2}doc-\d+/gm)).toEqual(documentHits.slice(0, 1));
+		expect(firstDocument.stdout).not.toContain("View:");
 		expect(firstDocument.stdout).toContain(
-			`Showing 1-1 of ${documentViews.length} items. Next: backlog doc search Guide`,
+			`Showing 1-1 of ${documentHits.length} items. Next: backlog doc search Guide`,
 		);
-		expect((await runCli(["doc", "search", "Guide", "--count"])).stdout).toBe(`${documentViews.length}\n`);
+		expect((await runCli(["doc", "search", "Guide", "--count"])).stdout).toBe(`${documentHits.length}\n`);
 	});
 
 	it("keeps document windows in a stable order when titles are equal", async () => {
@@ -331,11 +332,56 @@ describe("CLI list windows", () => {
 		expect(help).toContain("--max-count <n>");
 		expect(help).toContain("--skip <n>");
 		expect(help).toContain("--count");
-		expect(help).toContain("max-count: Positive integer");
+		expect(help).toContain("(default: 50 in plain text)");
+		expect(help).not.toContain("Input schema:");
 
 		const overview = (await runCli(["instructions", "overview"])).stdout;
 		for (const option of ["--max-count", "--skip", "--count"]) {
 			expect(overview).toContain(option);
+		}
+	});
+
+	it("defaults plain list output to 50 items while keeping --json unpaged and honoring --limit and --count", async () => {
+		const largeDir = createUniqueTestDir("test-cli-default-50-window");
+		await mkdir(largeDir, { recursive: true });
+		try {
+			const largeCore = new Core(largeDir);
+			await initializeFilesystemTestProject(largeCore, "Default 50 Window Test");
+			for (let index = 1; index <= 55; index++) {
+				await largeCore.createTask(
+					buildTask({
+						id: `task-${index}`,
+						title: `Bulk item ${index}`,
+						ordinal: index * 10,
+						status: "To Do",
+					}),
+					false,
+				);
+			}
+
+			const largeCli = projectCli(largeDir);
+			const firstPage = await largeCli.runCli(["task", "list"]);
+			expect(taskIdsIn(firstPage.stdout)).toHaveLength(50);
+			expect(firstPage.stdout).toContain("Showing 1-50 of 55 items. Next: backlog task list --skip 50");
+
+			const secondPage = await largeCli.runCli(["task", "list", "--skip", "50"]);
+			expect(taskIdsIn(secondPage.stdout)).toHaveLength(5);
+			expect(secondPage.stdout).toContain("Showing 51-55 of 55 items.");
+			expect(secondPage.stdout).not.toContain("Next:");
+
+			const explicitLimit = await largeCli.runCli(["task", "list", "--limit", "53"]);
+			expect(taskIdsIn(explicitLimit.stdout)).toHaveLength(53);
+			expect(explicitLimit.stdout).not.toContain("Showing ");
+
+			const fullCount = await largeCli.runCli(["task", "list", "--count"]);
+			expect(fullCount.stdout).toBe("55\n");
+
+			const unpagedJson = await largeCli.runJson(["task", "list"]);
+			expect(unpagedJson.tasks).toHaveLength(55);
+			expect(unpagedJson).not.toHaveProperty("total");
+			expect(unpagedJson).not.toHaveProperty("nextSkip");
+		} finally {
+			await safeCleanup(largeDir);
 		}
 	});
 });

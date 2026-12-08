@@ -31,7 +31,7 @@ describe("CLI task milestone assignment", () => {
 			.quiet();
 
 		expect(result.exitCode).toBe(0);
-		expect(result.stdout.toString()).toContain(`Milestone: ${milestone.id}`);
+		expect(result.stdout.toString()).toContain("Created task TASK-1");
 
 		const task = await core.filesystem.loadTask("task-1");
 		expect(task?.milestone).toBe(milestone.id);
@@ -49,14 +49,14 @@ describe("CLI task milestone assignment", () => {
 
 		const edit = await $`bun ${cliPath} task edit 1 --milestone "Release Beta" --plain`.cwd(TEST_DIR).quiet();
 		expect(edit.exitCode).toBe(0);
-		expect(edit.stdout.toString()).toContain(`Milestone: ${second.id}`);
+		expect(edit.stdout.toString()).toContain("Updated task TASK-1");
 
 		const updated = await core.filesystem.loadTask("task-1");
 		expect(updated?.milestone).toBe(second.id);
 
 		const clear = await $`bun ${cliPath} task edit 1 --clear-milestone --plain`.cwd(TEST_DIR).quiet();
 		expect(clear.exitCode).toBe(0);
-		expect(clear.stdout.toString()).not.toContain("Milestone:");
+		expect(clear.stdout.toString()).toContain("Updated task TASK-1");
 
 		const cleared = await core.filesystem.loadTask("task-1");
 		expect(cleared?.milestone).toBeUndefined();

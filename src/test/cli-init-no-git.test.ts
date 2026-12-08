@@ -87,7 +87,7 @@ describe("CLI init without Git", () => {
 
 		const taskResult = await $`bun ${CLI_PATH} task create "No Git Task" --plain`.cwd(TEST_DIR).quiet();
 		expect(taskResult.exitCode).toBe(0);
-		expect(taskResult.stdout.toString()).toContain("Task TASK-1 - No Git Task");
+		expect(taskResult.stdout.toString()).toContain("Created task TASK-1");
 
 		const draftResult = await $`bun ${CLI_PATH} draft create "No Git Draft"`.cwd(TEST_DIR).quiet();
 		expect(draftResult.exitCode).toBe(0);

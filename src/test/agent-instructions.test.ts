@@ -126,18 +126,17 @@ describe("addAgentInstructions", () => {
 		}
 	});
 
-	it("generated CLI nudge references backlog agent-instructions and phase-specific workflow guides", async () => {
+	it("generated CLI nudge uses conditional triggering and CLI-only mutation guidance without shouting tags", async () => {
 		await addAgentInstructions(TEST_DIR, undefined, ["AGENTS.md"]);
 		const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 
-		expect(agents).toContain("run `backlog agent-instructions` before answering or taking action");
-		expect(agents).toContain("read the matching detailed guide before lifecycle actions:");
 		expect(agents).toContain(
-			"`backlog agent-instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work",
+			"Before searching, creating, planning, implementing, or finishing tracked work, run `backlog agent-instructions` and read only the guide for your current step.",
 		);
 		expect(agents).toContain(
-			"`backlog agent-instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses",
+			"Change Backlog records exclusively through the `backlog` CLI (`backlog <command> --help`), not by editing files under `backlog/` directly.",
 		);
+		expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 	});
 
 	it("reports unchanged guideline files when the selected block already exists", async () => {

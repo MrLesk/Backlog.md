@@ -210,7 +210,7 @@ describe("CLI Integration", () => {
 			const outView = resultView.stdout.toString();
 
 			expect(outShortcut).toBe(outView);
-			expect(outShortcut).toContain("Task TASK-1 - Shortcut Task");
+			expect(outShortcut).toContain("# TASK-1 - Shortcut Task");
 		});
 	});
 

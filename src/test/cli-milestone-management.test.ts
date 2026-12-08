@@ -194,18 +194,20 @@ describe("CLI milestone management", () => {
 		]);
 
 		for (const [command, help] of helpByCommand) {
-			expect(help).toContain("Input schema:");
-			expect(help).toContain("Reads:");
-			expect(help).toContain("Output:");
+			expect(help).not.toContain("Input schema:");
 			expect(help).toContain("Examples:");
 			if (command !== "list") {
-				expect(help).toContain("Writes:");
+				expect(help).toContain("Arguments:");
 			}
 		}
 
-		expect(helpByCommand.get("rename")).toContain("disable with --no-update-tasks");
-		expect(helpByCommand.get("remove")).toContain("task-handling: one of: clear, keep, reassign");
-		expect(helpByCommand.get("remove")).toContain("reassign-to: Milestone ID or title");
+		expect(helpByCommand.get("rename")?.replace(/\s+/g, " ")).toContain(
+			"do not update local tasks that reference the milestone",
+		);
+		expect(helpByCommand.get("remove")?.replace(/\s+/g, " ")).toContain(
+			"how to handle matching tasks: clear, keep, or reassign",
+		);
+		expect(helpByCommand.get("remove")?.replace(/\s+/g, " ")).toContain("--reassign-to <milestone>");
 	});
 
 	it("matches core milestone handler output for shared mutation operations", async () => {

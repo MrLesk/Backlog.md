@@ -135,10 +135,11 @@ describe("decision supersession", () => {
 	});
 
 	it("documents setting and clearing the link in shipped help and instructions", async () => {
-		const help = (await cli("edit", "--help")).stdout.toString();
+		const help = (await cli("edit", "--help")).stdout.toString().replace(/\s+/g, " ");
 		expect(help).toContain("--superseded-by <id>");
-		expect(help).toContain("empty value to clear");
-		const instructions = await $`bun ${cliPath} agent-instructions overview`.cwd(root).quiet();
+		expect(help).toContain("pass an empty value to clear");
+		expect(help).not.toContain("Input schema:");
+		const instructions = await $`bun ${cliPath} agent-instructions records`.cwd(root).quiet();
 		expect(instructions.stdout.toString()).toContain("--superseded-by");
 	});
 });

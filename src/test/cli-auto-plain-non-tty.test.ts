@@ -51,8 +51,8 @@ describe("CLI auto-plain behavior in non-TTY runs", () => {
 		expect(result.exitCode).toBe(0);
 
 		const out = result.stdout.toString();
-		expect(out).toContain("Task TASK-1 - First Task");
-		expect(out).toContain("Description:");
+		expect(out).toContain("# TASK-1 - First Task");
+		expect(out).toContain("## Description");
 		expect(out).toContain("Seed task description");
 		expect(out).not.toContain("\x1b");
 	});
@@ -64,7 +64,7 @@ describe("CLI auto-plain behavior in non-TTY runs", () => {
 		const out = result.stdout.toString();
 		expect(out).toContain("Created task TASK-2");
 		expect(out).toContain("File: ");
-		expect(out).not.toContain("Task TASK-2 - Second Task");
+		expect(out).not.toContain("# TASK-2 - Second Task");
 	});
 
 	test("task edit preserves legacy concise output without --plain", async () => {

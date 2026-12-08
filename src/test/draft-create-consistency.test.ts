@@ -76,8 +76,8 @@ describe("Draft creation consistency", () => {
 		const result = await $`bun ${CLI_PATH} task create --draft "Plain sample" --plain`.cwd(TEST_DIR).quiet();
 		const output = result.stdout.toString();
 
+		expect(output).toContain("Created draft DRAFT-1");
 		expect(output).toContain("draft-1 - Plain-sample.md");
-		expect(output).toContain("Task DRAFT-1 - Plain sample");
-		expect(output).not.toContain("Task TASK-1");
+		expect(output).not.toContain("TASK-1");
 	});
 });

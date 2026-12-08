@@ -92,7 +92,7 @@ describe("CLI Integration", () => {
 
 			const created = await $`bun ${CLI_PATH} task create "After archive" --plain`.cwd(TEST_DIR).nothrow().quiet();
 			expect(created.exitCode).toBe(0);
-			expect(created.stdout.toString()).toContain("Task TASK-6 - After archive");
+			expect(created.stdout.toString()).toContain("Created task TASK-6");
 		});
 
 		it("answers the removed complete command with one line that names archive, and changes nothing", async () => {

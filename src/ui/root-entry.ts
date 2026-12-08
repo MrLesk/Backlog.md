@@ -54,8 +54,8 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 		lines.push("This directory is not initialized for Backlog.md.", "");
 		lines.push(sectionTitle("Project setup:", color));
 		lines.push(commandLine("backlog init", "Initialize Backlog.md interactively"));
-		lines.push(commandLine("backlog init --defaults", "Initialize with default settings"));
-		lines.push(commandLine("backlog init --no-git", "Initialize without Git integration"));
+		lines.push(commandLine('backlog init "My Project" --defaults', "Initialize with default settings"));
+		lines.push(commandLine('backlog init "My Project" --defaults --no-git', "Initialize without Git integration"));
 		lines.push("");
 	} else {
 		lines.push(sectionTitle("Common workflow:", color));
@@ -72,15 +72,15 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 	lines.push(sectionTitle("Local instructions:", color));
 	lines.push(commandLine("backlog instructions", "Open or print shipped human guides"));
 	lines.push(commandLine("backlog instructions authoring", "Authoring reference for tasks, docs, and decisions"));
-	lines.push(commandLine("backlog agent-instructions", "Print the AI agent overview and guide index"));
+	lines.push(commandLine("backlog agent-instructions", "Print the AI agent router and guide index"));
 	for (const guide of INSTRUCTION_GUIDES) {
-		if (guide.key === "overview") continue;
+		if (guide.key === "overview" || guide.key === "init-required") continue;
 		lines.push(commandLine(`backlog agent-instructions ${guide.key}`, guide.description));
 	}
 	lines.push("");
 
 	lines.push(sectionTitle("Command help:", color));
-	lines.push(commandLine("backlog <command> --help", "Show options, fields, and examples"));
+	lines.push(commandLine("backlog <command> --help", "Show arguments, options, and examples"));
 	lines.push("");
 	lines.push("Docs: https://backlog.md");
 	lines.push("");

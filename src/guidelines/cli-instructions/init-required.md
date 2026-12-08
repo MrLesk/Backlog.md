@@ -1,29 +1,9 @@
 ## Backlog.md Initialization Required
 
-This directory does not have Backlog.md initialized.
+Backlog.md is not initialized in this directory.
 
-To initialize the current project, run:
+- Interactive setup: `backlog init`
+- Non-interactive defaults: `backlog init "Project Name" --defaults`
+- Without Git integration: `backlog init "Project Name" --defaults --no-git`
 
-```bash
-backlog init
-```
-
-For non-interactive defaults, run:
-
-```bash
-backlog init --defaults
-```
-
-For local projects without Git, run:
-
-```bash
-backlog init --no-git
-```
-
-After initialization, run:
-
-```bash
-backlog agent-instructions
-```
-
-That command prints the current workflow guidance.
+After initialization, run `backlog agent-instructions` for workflow guidance.

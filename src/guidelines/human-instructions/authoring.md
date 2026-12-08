@@ -2,11 +2,11 @@
 
 Write tasks so a teammate or future agent can understand why the work matters and verify when it is done without prior conversation context.
 
-- **Task purpose vs implementation:** Put *why* the work exists and its scope in `--description` (`-d`). Put testable outcomes in `--ac` (repeatable). Record `--plan` right before implementation so it matches the current codebase, `--append-notes` during execution, and `--final-summary` when finishing.
+- **Task purpose vs implementation:** Put *why* the work exists and its scope in `--description` (`-d`). Put single-line testable outcomes in `--ac` (repeatable). Record `--plan` right before implementation so it matches the current codebase, `--append-notes` during execution, and `--final-summary` when finishing.
 - **Create and update tasks:**
   - `backlog task create "Title" -d "Why this matters" --ac "First outcome" --ac "Second outcome" -l backend --priority high`
-  - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output)
-  - `backlog task edit {{TASK_ID:123}} -s "In Progress" -a @alex`
+  - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output; piped commands default to plain text automatically)
+  - `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @alex`
   - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1 --modified-file src/app.ts`
 - **Questions and decisions:**
   - Ask and answer open questions on a task: `backlog task ask {{TASK_ID:123}} "Question?"` and `backlog task answer {{TASK_ID:123}} 1 "Answer"`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
@@ -14,6 +14,9 @@ Write tasks so a teammate or future agent can understand why the work matters an
 - **Subtasks and dependencies:**
   - Create a subtask under an existing parent task ID with `backlog task create -p {{TASK_ID:10}} "Subtask title"`.
   - Express execution order with `--dep {{TASK_ID:1}},{{TASK_ID:2}}`. Find unblocked tasks ready to start with `backlog task list --ready --plain`.
+- **Paging and scripting:**
+  - Plain lists and searches print 50 items per page by default; use `--max-count <n>`, `--skip <n>`, or `--count` to adjust paging, or `--json` for full structured payloads.
+  - Stream live task changes with `backlog task list --plain --watch` or `backlog task list --json --watch`.
 - **Drafts, documents, and milestones:**
   - Capture early ideas with `backlog draft create "Idea"` and promote with `backlog draft promote DRAFT-1` (or demote a task with `backlog task demote {{TASK_ID:123}}`).
   - Manage documents under `backlog/docs/` with `backlog doc create "Title" -p guides`, `backlog doc list`, and `backlog doc view doc-1`.
@@ -22,10 +25,9 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task archive {{TASK_ID:123}}` moves finished or canceled work off the board into `backlog/archive/tasks/`, keeping its ID reserved and read-only.
   - `backlog task restore {{TASK_ID:123}}` returns an archived task to the board before any further edits.
   - `backlog task delete {{TASK_ID:123}}` permanently deletes an archived task and releases its ID once no branch or worktree holds it (`doc` and `decision` follow the same `archive -> restore / delete` lifecycle).
-- **Workspaces and scripting:**
+- **Workspaces:**
   - Mount child projects with `backlog workspace add ./apps/web ./services/api`, inspect with `backlog workspace list --plain`, and target one project with `--project <project>` (or `--project .` for workspace-root records).
-  - Stream live task changes with `backlog task list --plain --watch` or `backlog task list --json --watch`.
 
 ## More instructions
 
-Run `backlog instructions overview` for the high-level workflow. Run `backlog agent-instructions` for the agent workflow guides.
+Run `backlog instructions overview` for the high-level workflow. Run `backlog agent-instructions` for the AI agent workflow guides (`task-creation`, `task-execution`, `task-finalization`, and `records`).

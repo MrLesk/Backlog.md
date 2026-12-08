@@ -91,7 +91,45 @@ function formatTaskDecisionNotice(notice: TaskDecisionNotice): string {
 function formatDependencyGraphBlock(task: TaskDetail): string[] {
 	const graphLines = formatDependencyGraphLines(task.dependencyGraph);
 	if (graphLines.length === 0) return [];
-	return ["", "Dependency Graph:", "-".repeat(50), ...graphLines];
+	return ["", "## Dependency Graph", ...graphLines];
+}
+
+function formatPrimaryMetadataLine(task: TaskDetail): string {
+	// An archived task is off the board whatever its status says, so the status segment says so.
+	const parts = [
+		`Status: ${formatStatusWithIcon(task.status, task.dependencyGraph.nodes[0]?.completed)}${task.source === "archived" ? " (archived)" : ""}`,
+	];
+	const priorityLabel = formatPriority(task.priority);
+	if (priorityLabel) {
+		parts.push(`Priority: ${priorityLabel}`);
+	}
+	if (task.type) {
+		parts.push(`Type: ${task.type}`);
+	}
+	if (task.ordinal !== undefined) {
+		parts.push(`Ordinal: ${task.ordinal}`);
+	}
+	const assigneeText = formatAssignees(task.assignee);
+	if (assigneeText) {
+		parts.push(`Assignee: ${assigneeText}`);
+	}
+	if (task.reporter) {
+		const reporter = task.reporter.startsWith("@") ? task.reporter : `@${task.reporter}`;
+		parts.push(`Reporter: ${reporter}`);
+	}
+	return parts.join(" | ");
+}
+
+function formatDatesLine(task: Task): string {
+	const parts = [`Created: ${formatDateForDisplay(task.createdDate, plainDateDisplayOptions)}`];
+	if (task.updatedDate) {
+		parts.push(`Updated: ${formatDateForDisplay(task.updatedDate, plainDateDisplayOptions)}`);
+	}
+	if (task.dueDate) {
+		// A due date is a plain day: no time to mark UTC, and no timezone meaning to explain.
+		parts.push(`Due: ${formatDateForDisplay(task.dueDate)}`);
+	}
+	return parts.join(" | ");
 }
 
 export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOptions = {}): string {
@@ -103,43 +141,9 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		lines.push("");
 	}
 
-	lines.push(`Task ${task.id} - ${task.title}`);
-	lines.push("=".repeat(50));
-	lines.push("");
-	// An archived task is off the board whatever its status says, so the status line says so.
-	lines.push(
-		`Status: ${formatStatusWithIcon(task.status, task.dependencyGraph.nodes[0]?.completed)}${task.source === "archived" ? " (archived)" : ""}`,
-	);
-
-	const priorityLabel = formatPriority(task.priority);
-	if (priorityLabel) {
-		lines.push(`Priority: ${priorityLabel}`);
-	}
-	if (task.type) {
-		lines.push(`Type: ${task.type}`);
-	}
-	if (task.ordinal !== undefined) {
-		lines.push(`Ordinal: ${task.ordinal}`);
-	}
-
-	const assigneeText = formatAssignees(task.assignee);
-	if (assigneeText) {
-		lines.push(`Assignee: ${assigneeText}`);
-	}
-
-	if (task.reporter) {
-		const reporter = task.reporter.startsWith("@") ? task.reporter : `@${task.reporter}`;
-		lines.push(`Reporter: ${reporter}`);
-	}
-
-	lines.push(`Created: ${formatDateForDisplay(task.createdDate, plainDateDisplayOptions)}`);
-	if (task.updatedDate) {
-		lines.push(`Updated: ${formatDateForDisplay(task.updatedDate, plainDateDisplayOptions)}`);
-	}
-	if (task.dueDate) {
-		// A due date is a plain day: no time to mark UTC, and no timezone meaning to explain.
-		lines.push(`Due: ${formatDateForDisplay(task.dueDate)}`);
-	}
+	lines.push(`# ${task.id} - ${task.title}`);
+	lines.push(formatPrimaryMetadataLine(task));
+	lines.push(formatDatesLine(task));
 
 	if (task.labels?.length) {
 		lines.push(`Labels: ${task.labels.join(", ")}`);
@@ -185,14 +189,12 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	lines.push(...formatDependencyGraphBlock(task));
 
 	lines.push("");
-	lines.push("Description:");
-	lines.push("-".repeat(50));
+	lines.push("## Description");
 	const description = task.description?.trim();
 	lines.push(transformCodePathsPlain(description && description.length > 0 ? description : "No description provided"));
 	lines.push("");
 
-	lines.push("Acceptance Criteria:");
-	lines.push("-".repeat(50));
+	lines.push("## Acceptance Criteria");
 	const criteriaItems = buildAcceptanceCriteriaItems(task);
 	if (criteriaItems.length > 0) {
 		lines.push(...formatAcceptanceCriteriaLines(criteriaItems));
@@ -201,8 +203,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	}
 	lines.push("");
 
-	lines.push("Definition of Done:");
-	lines.push("-".repeat(50));
+	lines.push("## Definition of Done");
 	const definitionItems = buildDefinitionOfDoneItems(task);
 	if (definitionItems.length > 0) {
 		lines.push(...formatAcceptanceCriteriaLines(definitionItems));
@@ -213,16 +214,14 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 
 	const implementationPlan = task.implementationPlan?.trim();
 	if (implementationPlan) {
-		lines.push("Implementation Plan:");
-		lines.push("-".repeat(50));
+		lines.push("## Implementation Plan");
 		lines.push(transformCodePathsPlain(implementationPlan));
 		lines.push("");
 	}
 
 	const implementationNotes = task.implementationNotes?.trim();
 	if (implementationNotes) {
-		lines.push("Implementation Notes:");
-		lines.push("-".repeat(50));
+		lines.push("## Implementation Notes");
 		lines.push(transformCodePathsPlain(implementationNotes));
 		lines.push("");
 	}
@@ -235,7 +234,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	}
 
 	if (task.questions?.length) {
-		lines.push("Questions and answers:", "-".repeat(50));
+		lines.push("## Questions and Answers");
 		for (const question of task.questions) {
 			lines.push(formatEntryHeader(`Q${question.index}`, question), transformCodePathsPlain(question.body));
 			if (question.answer) {
@@ -253,8 +252,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 
 	const comments = (task.comments ?? []).filter((comment) => comment.body.trim().length > 0);
 	if (comments.length > 0) {
-		lines.push("Comments:");
-		lines.push("-".repeat(50));
+		lines.push("## Comments");
 		for (const comment of comments) {
 			lines.push(formatEntryHeader(`#${comment.index}`, comment));
 			lines.push(transformCodePathsPlain(comment.body.trim()));
@@ -264,8 +262,7 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 
 	const finalSummary = task.finalSummary?.trim();
 	if (finalSummary) {
-		lines.push("Final Summary:");
-		lines.push("-".repeat(50));
+		lines.push("## Final Summary");
 		lines.push(transformCodePathsPlain(finalSummary));
 		lines.push("");
 	}

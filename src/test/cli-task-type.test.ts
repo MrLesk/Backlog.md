@@ -29,21 +29,21 @@ describe("CLI task types", () => {
 	it("creates and edits typed tasks with configured canonical casing", async () => {
 		const created = await $`bun ${CLI_PATH} task create "Typed task" --type ePiC --plain`.cwd(TEST_DIR).quiet();
 		expect(created.exitCode).toBe(0);
-		expect(created.stdout.toString()).toContain("Type: Epic");
+		expect(created.stdout.toString()).toContain("Created task TASK-1");
 		expect((await core.filesystem.loadTask("TASK-1"))?.type).toBe("Epic");
 		const viewed = await $`bun ${CLI_PATH} task view TASK-1 --plain`.cwd(TEST_DIR).quiet();
 		expect(viewed.stdout.toString()).toContain("Type: Epic");
 
 		const edited = await $`bun ${CLI_PATH} task edit TASK-1 --type BUG --plain`.cwd(TEST_DIR).quiet();
 		expect(edited.exitCode).toBe(0);
-		expect(edited.stdout.toString()).toContain("Type: Bug");
+		expect(edited.stdout.toString()).toContain("Updated task TASK-1");
 		expect((await core.filesystem.loadTask("TASK-1"))?.type).toBe("Bug");
 
 		await $`bun ${CLI_PATH} task edit TASK-1 --title "Still typed"`.cwd(TEST_DIR).quiet();
 		expect((await core.filesystem.loadTask("TASK-1"))?.type).toBe("Bug");
 
 		const cleared = await $`bun ${CLI_PATH} task edit TASK-1 --type "" --plain`.cwd(TEST_DIR).quiet();
-		expect(cleared.stdout.toString()).not.toContain("Type:");
+		expect(cleared.stdout.toString()).toContain("Updated task TASK-1");
 		expect((await core.filesystem.loadTask("TASK-1"))?.type).toBeUndefined();
 	});
 
@@ -61,7 +61,7 @@ describe("CLI task types", () => {
 		expect(invalidEdit.stderr.toString()).toContain("Invalid type: feature. Valid types are: Bug, Epic");
 
 		const edited = await $`bun ${CLI_PATH} task edit TASK-1 --title "Still untyped" --plain`.cwd(TEST_DIR).quiet();
-		expect(edited.stdout.toString()).not.toContain("Type:");
+		expect(edited.stdout.toString()).toContain("Updated task TASK-1");
 		expect((await core.filesystem.loadTask("TASK-1"))?.type).toBeUndefined();
 	});
 
@@ -87,11 +87,11 @@ describe("CLI task types", () => {
 		const listOutput = await $`bun ${CLI_PATH} config list`.cwd(TEST_DIR).text();
 		expect(listOutput).toContain("types: [Bug, Epic]");
 
-		const createHelp = await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text();
-		const editHelp = await $`bun ${CLI_PATH} task edit --help`.cwd(TEST_DIR).text();
+		const createHelp = (await $`bun ${CLI_PATH} task create --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
+		const editHelp = (await $`bun ${CLI_PATH} task edit --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
 		for (const output of [createHelp, editHelp]) {
 			expect(output).toContain("--type <type>");
-			expect(output).toContain("type: one of configured task types: Bug, Epic");
+			expect(output).toContain("set task type: Bug, Epic");
 		}
 		expect(createHelp).toContain('backlog task create "Fix session expiry" --type "Bug"');
 		expect(editHelp).toContain('backlog task edit TASK-1 --type "Bug"');
