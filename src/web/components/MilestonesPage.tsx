@@ -5,9 +5,11 @@ import { NO_MILESTONE_FILTER_LABEL } from "../../utils/milestone-filter.ts";
 import { createTaskSearchIndex } from "../../utils/task-search";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useTheme } from "../contexts/ThemeContext";
 import { APP_PAGES } from "../lib/app-pages";
 import { buildMilestoneBuckets, collectArchivedMilestoneKeys, milestoneKey, summarizeMilestoneTasks } from "../utils/milestones";
 import ActionsMenu from "./ActionsMenu";
+import MermaidMarkdown from "./MermaidMarkdown";
 import MilestoneDialog, { DIALOG_FIELD } from "./MilestoneDialog";
 import MilestoneProgress from "./MilestoneProgress";
 import MilestoneTaskRow, { MilestoneRowNote, type MilestoneTaskDrag } from "./MilestoneTaskRow";
@@ -24,6 +26,12 @@ type RemoveTaskHandling = "clear" | "reassign";
 
 /** The dialog that is open: the one that creates a milestone, or the one that edits a milestone. */
 type MilestoneDialogState = { mode: "new" } | { mode: "edit"; bucket: MilestoneBucket };
+
+// A milestone created without a description stores "Milestone: <title>", which only repeats its name.
+const ownDescription = (milestone: Milestone | undefined): string => {
+	const description = milestone?.description.trim() ?? "";
+	return description === `Milestone: ${milestone?.title}` ? "" : description;
+};
 
 interface MilestonesPageProps {
 	tasks: Task[];
@@ -84,6 +92,11 @@ export default function MilestonesPage({
 	const [archiving, setArchiving] = useState<MilestoneBucket | null>(null);
 
 	const [milestoneDialog, setMilestoneDialog] = useState<MilestoneDialogState | null>(null);
+	const [viewingBucket, setViewingBucket] = useState<MilestoneBucket | null>(null);
+	// The details dialog's description while a checkbox click in it is saving, so the box shows its new state at once.
+	const [savingDescription, setSavingDescription] = useState<string | null>(null);
+	const [descriptionError, setDescriptionError] = useState<string | null>(null);
+	const { theme } = useTheme();
 
 	const [removingBucket, setRemovingBucket] = useState<MilestoneBucket | null>(null);
 	const [removeTaskHandling, setRemoveTaskHandling] = useState<RemoveTaskHandling>("clear");
@@ -259,10 +272,15 @@ export default function MilestonesPage({
 		});
 	};
 
-	const updateMilestone = async (bucket: MilestoneBucket, name: string, dueDate: string) => {
+	const updateMilestone = async (bucket: MilestoneBucket, name: string, dueDate: string, description: string) => {
 		if (!bucket.milestone) return;
-		// Saving the name and due date the milestone already has changes nothing, so it sends nothing.
-		if (name === bucket.label && dueDate === (milestoneOf(bucket)?.dueDate ?? "")) {
+		const milestone = milestoneOf(bucket);
+		// Saving the name, due date and description the milestone already has changes nothing, so it sends nothing.
+		if (
+			name === bucket.label &&
+			dueDate === (milestone?.dueDate ?? "") &&
+			description === (milestone?.description ?? "")
+		) {
 			setMilestoneDialog(null);
 			return;
 		}
@@ -270,10 +288,30 @@ export default function MilestonesPage({
 		const duplicate = findDuplicateMilestone(name, bucket.milestone);
 		if (duplicate) throw new Error(`Milestone "${duplicate.title}" already exists.`);
 
-		await apiClient.updateMilestone(bucket.milestone, name, dueDate || null);
+		await apiClient.updateMilestone(bucket.milestone, name, dueDate || null, description);
 		setMilestoneDialog(null);
 		showSuccess(bucket.label === name ? `Updated milestone "${name}"` : `Renamed milestone "${bucket.label}" to "${name}"`);
 		await onRefreshData?.();
+	};
+
+	const showDetails = (bucket: MilestoneBucket | null) => {
+		setViewingBucket(bucket);
+		setDescriptionError(null);
+	};
+
+	const saveDescriptionCheckbox = async (milestone: Milestone, description: string) => {
+		// One save at a time: a second click would be computed from a description the server has not stored yet.
+		if (savingDescription !== null) return;
+		setSavingDescription(description);
+		setDescriptionError(null);
+		try {
+			await apiClient.updateMilestone(milestone.id, milestone.title, undefined, description);
+			await onRefreshData?.();
+		} catch (err) {
+			setDescriptionError(err instanceof Error ? err.message : "Failed to update milestone.");
+		} finally {
+			setSavingDescription(null);
+		}
 	};
 
 	const handleArchiveMilestone = async (bucket: MilestoneBucket) => {
@@ -377,6 +415,14 @@ export default function MilestonesPage({
 				}
 				actions={
 					<>
+						<button
+							type="button"
+							aria-label={`${bucket.label} details`}
+							onClick={() => showDetails(bucket)}
+							className={QUIET_CONTROL}
+						>
+							Details
+						</button>
 						<Link to={listAddress} className={QUIET_CONTROL}>
 							<TaskLayoutIcon layout="list" />
 							List
@@ -459,6 +505,7 @@ export default function MilestonesPage({
 	const noMilestones = !isSearchActive && milestoneCount === 0;
 	const canReassignRemovedMilestone = removeReassignOptions.length > 0;
 	const editedBucket = milestoneDialog?.mode === "edit" ? milestoneDialog.bucket : undefined;
+	const viewingMilestone = viewingBucket ? milestoneOf(viewingBucket) : undefined;
 
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
@@ -551,12 +598,65 @@ export default function MilestonesPage({
 
 			{milestoneDialog && (
 				<MilestoneDialog
-					milestone={editedBucket && { name: editedBucket.label, dueDate: milestoneOf(editedBucket)?.dueDate ?? "" }}
+					milestone={
+						editedBucket && {
+							name: editedBucket.label,
+							dueDate: milestoneOf(editedBucket)?.dueDate ?? "",
+							description: milestoneOf(editedBucket)?.description ?? "",
+						}
+					}
 					onClose={() => setMilestoneDialog(null)}
-					onSave={(name, dueDate) =>
-						editedBucket ? updateMilestone(editedBucket, name, dueDate) : createMilestone(name, dueDate)
+					onSave={(name, dueDate, description) =>
+						editedBucket ? updateMilestone(editedBucket, name, dueDate, description) : createMilestone(name, dueDate)
 					}
 				/>
+			)}
+
+			{viewingBucket && (
+				<Modal
+					isOpen
+					onClose={() => showDetails(null)}
+					title={viewingBucket.label}
+					maxWidthClass="max-w-3xl"
+					actions={
+						canWrite ? (
+							<button
+								type="button"
+								onClick={() => {
+									showDetails(null);
+									setMilestoneDialog({ mode: "edit", bucket: viewingBucket });
+								}}
+								className={SECONDARY_BUTTON}
+							>
+								Edit
+							</button>
+						) : undefined
+					}
+				>
+					<div className="space-y-4">
+						{viewingMilestone?.dueDate && (
+							<p className="text-sm text-ink-2">
+								Due: <StoredDate value={viewingMilestone?.dueDate ?? ""} dateFormat={dateFormat} />
+							</p>
+						)}
+						{(savingDescription ?? ownDescription(viewingMilestone)) ? (
+							<div className="task-markdown" data-color-mode={theme}>
+								<MermaidMarkdown
+									source={savingDescription ?? ownDescription(viewingMilestone)}
+									theme={theme}
+									onSourceChange={
+										canWrite && viewingMilestone
+											? (next) => void saveDescriptionCheckbox(viewingMilestone, next)
+											: undefined
+									}
+								/>
+							</div>
+						) : (
+							<p className="text-sm text-ink-2">No description</p>
+						)}
+						{descriptionError && <p className="text-xs text-blocked">{descriptionError}</p>}
+					</div>
+				</Modal>
 			)}
 
 			<Modal isOpen={canWrite && removingBucket !== null} onClose={closeRemoveModal} title="Remove milestone" maxWidthClass="max-w-md">

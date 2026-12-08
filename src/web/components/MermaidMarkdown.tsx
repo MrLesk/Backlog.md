@@ -6,6 +6,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
+import { markTaskListSourceOffsets, toggleTaskListItem } from "../utils/markdown-task-list";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
 import { literalHtml, markReadingHeadings } from "../utils/reading-markdown";
@@ -16,6 +17,11 @@ interface Props {
 	theme?: "light" | "dark";
 	omitLeadingTitle?: string;
 	sectionHeadings?: ReadonlyMap<number, string>;
+	/**
+	 * Called with the new source when a task-list checkbox is clicked. Without it the checkboxes are disabled, which
+	 * is right wherever the Markdown cannot be saved.
+	 */
+	onSourceChange?: (source: string) => void;
 }
 
 /**
@@ -98,9 +104,15 @@ function MarkdownHeading({ node: _node, "data-record-title": repeatedTitle, ...p
 	return <h1 {...props} />;
 }
 
-const MARKDOWN_COMPONENTS = { a: MarkdownLink, h1: MarkdownHeading };
+const REHYPE_PLUGINS = [markTaskListSourceOffsets];
 
-export default function MermaidMarkdown({ source, theme = "light", omitLeadingTitle, sectionHeadings }: Props) {
+export default function MermaidMarkdown({
+	source,
+	theme = "light",
+	omitLeadingTitle,
+	sectionHeadings,
+	onSourceChange,
+}: Props) {
 	const ref = useRef<HTMLDivElement | null>(null);
 	const { canWrite, projectId } = useBrowserAccess();
 	const taskIdIndex = useTaskIdIndex();
@@ -113,6 +125,32 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 			links,
 		];
 	}, [omitLeadingTitle, sectionHeadings, taskIdIndex]);
+	// Read at click time, so the checkbox component below stays the same while the source changes.
+	const latest = useRef({ source, onSourceChange });
+	latest.current = { source, onSourceChange };
+	const canToggle = onSourceChange !== undefined;
+	const components = useMemo(() => {
+		/** A task-list checkbox: clickable when the source can change, and a click checks or unchecks only its item. */
+		function TaskListCheckbox({
+			node: _node,
+			...props
+		}: ComponentProps<"input"> & { node?: unknown; "data-source-offset"?: number }) {
+			const offset = props["data-source-offset"];
+			if (!canToggle || offset === undefined) return <input {...props} />;
+			return (
+				<input
+					{...props}
+					disabled={false}
+					onChange={(event) => {
+						const { source: current, onSourceChange: save } = latest.current;
+						const next = toggleTaskListItem(current, Number(offset), event.target.checked);
+						if (next !== null) save?.(next);
+					}}
+				/>
+			);
+		}
+		return { a: MarkdownLink, h1: MarkdownHeading, input: TaskListCheckbox };
+	}, [canToggle]);
 
 	useEffect(() => {
 		if (!ref.current) return;
@@ -135,7 +173,8 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 				source={source}
 				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId) : publishedLinkUrl}
 				remarkPlugins={remarkPlugins}
-				components={MARKDOWN_COMPONENTS}
+				rehypePlugins={REHYPE_PLUGINS}
+				components={components}
 			/>
 		</div>
 	);
