@@ -60,7 +60,8 @@ export function ActivityHeatmap({ days, lessLabel = "Less", moreLabel = "More" }
 	const gap = 3;
 	const leftPad = 28;
 	const topPad = 16;
-	const vbW = leftPad + columns.length * (cell + gap);
+	const minColumns = 16;
+	const vbW = leftPad + Math.max(minColumns, columns.length) * (cell + gap);
 	const vbH = topPad + 7 * (cell + gap);
 
 	const inspected = hovered ?? days[days.length - 1] ?? null;

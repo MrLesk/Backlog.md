@@ -5805,13 +5805,13 @@ addHelpSchema(
 		.description("query project or workspace statistics as interactive TUI, --plain text, or --json")
 		.option("--plain", "print plain text statistics output")
 		.option("--json", "print versioned machine-readable JSON output")
-		.option("--days <days>", "velocity window in days (default: 30, or 'all')"),
+		.option("--days <days>", "time window in days (e.g. 14, 30, 90, or 'all'; default: 'all')"),
 	{
 		examples: [
 			"backlog statistics",
 			"backlog statistics --plain",
 			"backlog statistics --json",
-			"backlog statistics --days 90 --plain",
+			"backlog statistics --days 30 --plain",
 			"backlog --project commerce statistics --json",
 		],
 	},
@@ -5821,7 +5821,7 @@ addHelpSchema(
 		if (!outputMode) return;
 		const { parseStatisticsWindowDays, runStatisticsCommand } = await import("./commands/statistics.ts");
 		const windowDays = parseStatisticsWindowDays(options.days);
-		if (windowDays === null) {
+		if (windowDays === "invalid") {
 			console.error(`Invalid --days value "${options.days}". Provide a positive integer (1-3650) or "all".`);
 			process.exitCode = 1;
 			return;

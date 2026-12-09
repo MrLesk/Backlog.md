@@ -73,23 +73,38 @@ const sampleTasks: Task[] = [
 		assignee: ["@alice"],
 		labels: ["bugfix"],
 		dependencies: [],
-		createdDate: "2026-11-20",
-		updatedDate: "2026-11-23",
+		createdDate: "2026-11-10",
+		updatedDate: "2026-11-18",
 		finalSummary: "Fixed UTC parsing",
+	},
+	{
+		id: "BACK-4",
+		title: "Historical summer task",
+		status: "Done",
+		priority: "low",
+		type: "feature",
+		assignee: ["@alice"],
+		labels: ["v1"],
+		dependencies: [],
+		createdDate: "2026-07-01",
+		updatedDate: "2026-07-15",
+		finalSummary: "Shipped v1",
 	},
 ];
 
 describe("Web Statistics Studio 2.0", () => {
-	it("renders interactive SVG charts, switches across studio tabs, and updates time windows", async () => {
-		const snapshot = computeProjectStatistics({
-			projectName: "Backlog Studio",
-			tasks: sampleTasks,
-			statuses: ["To Do", "In Progress", "Done"],
-			priorities: ["high", "medium", "low"],
-			types: ["feature", "bug"],
-			referenceDate: new Date("2026-12-08T12:00:00Z"),
-		});
-		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockResolvedValue(snapshot);
+	it("renders interactive SVG charts, switches across studio tabs, and updates overview metrics across time windows", async () => {
+		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockImplementation(async (days) =>
+			computeProjectStatistics({
+				projectName: "Backlog Studio",
+				tasks: sampleTasks,
+				statuses: ["To Do", "In Progress", "Done"],
+				priorities: ["high", "medium", "low"],
+				types: ["feature", "bug"],
+				referenceDate: new Date("2026-12-08T12:00:00Z"),
+				windowDays: typeof days === "number" ? days : null,
+			}),
+		);
 
 		try {
 			setupDom();
@@ -101,10 +116,33 @@ describe("Web Statistics Studio 2.0", () => {
 				);
 			});
 
-			// Default tab is Pulse & flow with SVG visualizations
+			// Default window is All (4 total tasks, 2 completed -> 50%)
+			expect(fetchSpy).toHaveBeenCalledWith();
 			expect(document.querySelectorAll("svg").length).toBeGreaterThanOrEqual(4);
+			expect(document.body.textContent).toContain("50%");
+			expect(document.body.textContent).toContain("11d"); // median of [8d, 14d]
 			expect(document.body.textContent).toContain("Throughput & open scope");
 			expect(document.body.textContent).toContain("Activity rhythm (16 weeks)");
+
+			// Click 30d -> excludes BACK-4 (July), leaving 3 total tasks, 1 completed (33%) and 8d lead time
+			const btn30d = [...document.querySelectorAll("button")].find((btn) => btn.textContent === "30d");
+			expect(btn30d).toBeTruthy();
+			await act(async () => {
+				btn30d?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(fetchSpy).toHaveBeenCalledWith(30);
+			expect(document.body.textContent).toContain("33%");
+			expect(document.body.textContent).toContain("8d");
+
+			// Click 14d -> excludes BACK-3 (Nov 18) and BACK-4, leaving 2 active tasks, 0 completed (0%) and 0/wk pace
+			const btn14d = [...document.querySelectorAll("button")].find((btn) => btn.textContent === "14d");
+			expect(btn14d).toBeTruthy();
+			await act(async () => {
+				btn14d?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(fetchSpy).toHaveBeenCalledWith(14);
+			expect(document.body.textContent).toContain("0%");
+			expect(document.body.textContent).toContain("0/wk");
 
 			// Switch to Bottlenecks & aging tab
 			const tabs = [...document.querySelectorAll("button[role='tab']")];
@@ -208,7 +246,7 @@ describe("Web Statistics Studio 2.0", () => {
 			expect(document.body.textContent).toContain("Portfolio volume & health");
 			expect(document.body.textContent).toContain("API Service");
 			expect(document.body.textContent).toContain("Docs Portal");
-			expect(wsFetchSpy).toHaveBeenCalledWith({ scopeId: undefined, windowDays: 30 });
+			expect(wsFetchSpy).toHaveBeenCalledWith({ scopeId: undefined, windowDays: null });
 		} finally {
 			wsFetchSpy.mockRestore();
 		}

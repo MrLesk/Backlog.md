@@ -56,15 +56,18 @@ export function formatStatisticsPlainText(snapshot: StatisticsSnapshot): string 
 	}
 
 	// 2. Velocity & Timings
-	lines.push("", `Velocity & Timings (${trends.windowDays}d window):`);
+	const windowHeading = trends.windowDays === null ? "all-time" : `${trends.windowDays}d window`;
+	lines.push("", `Velocity & Timings (${windowHeading}):`);
 	const ratioLabel = trends.flowRatio !== null ? ` · completion/inflow ratio ${trends.flowRatio}x` : "";
 	lines.push(
 		`  Window Flow: ${trends.createdInWindow} created · ${trends.completedInWindow} completed · net ${formatSignedDelta(trends.netDelta)}${ratioLabel}`,
 	);
 	const weeklyCompletions = trends.weeklySeries.map((w) => w.completed);
 	const wipRunway = trends.estimatedWipWeeks !== null ? ` · ~${trends.estimatedWipWeeks}w WIP in flight` : "";
+	const trendSpan =
+		trends.bucketGranularity === "day" ? `${trends.weeklySeries.length}d` : `${trends.weeklySeries.length}w`;
 	lines.push(
-		`  Weekly Pace: ${trends.avgCompletedPerWeek}/wk avg${wipRunway} · 12w trend ${miniSparkline(weeklyCompletions)}`,
+		`  Weekly Pace: ${trends.avgCompletedPerWeek}/wk avg${wipRunway} · ${trendSpan} trend ${miniSparkline(weeklyCompletions)}`,
 	);
 	lines.push(
 		`  Completed Lead Time: median ${timings.leadTime.medianDays}d · p85 ${timings.leadTime.p85Days}d · avg ${timings.leadTime.averageDays}d (${timings.leadTime.count} tasks)`,

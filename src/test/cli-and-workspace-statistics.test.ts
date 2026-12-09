@@ -160,18 +160,19 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(wsPlain).toContain("Worker Engine");
 		expect(wsPlain).toContain("Mobile App");
 
-		// 3. Single-project JSON contract
+		// 3. Single-project JSON contract (unbounded All window)
 		const apiJsonRaw = await captureStdout(() =>
 			runStatisticsCommand({
 				kind: "project",
 				root: apiDir,
 				outputMode: "json",
-				windowDays: 365,
+				windowDays: null,
 			}),
 		);
 		const apiEnvelope = JSON.parse(apiJsonRaw) as StatisticsSnapshot & { kind: string };
 		expect(apiEnvelope.kind).toBe("statistics");
 		expect(apiEnvelope.scope.kind).toBe("project");
+		expect(apiEnvelope.scope.windowDays).toBeNull();
 		expect(apiEnvelope.summary.totalTasks).toBe(2);
 		expect(apiEnvelope.bottlenecks.unblockers.total).toBe(1);
 		expect(apiEnvelope.bottlenecks.unblockers.items[0]?.id).toBe(createdApiTask.task.id);
@@ -186,6 +187,11 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		await server.start(0, false);
 		const port = server.getPort();
 		expect(port).toBeTruthy();
+
+		const allStatsRes = await fetch(`http://127.0.0.1:${port}/workspace/api/statistics?days=all`);
+		expect(allStatsRes.status).toBe(200);
+		const allStats = (await allStatsRes.json()) as StatisticsSnapshot;
+		expect(allStats.trends.windowDays).toBeNull();
 
 		const rootStatsRes = await fetch(`http://127.0.0.1:${port}/workspace/api/statistics?days=90`);
 		expect(rootStatsRes.status).toBe(200);

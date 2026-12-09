@@ -17,7 +17,7 @@ export interface LoadProjectStatisticsOptions {
 	projectId?: string;
 	projectName?: string;
 	treePath?: string;
-	windowDays?: number;
+	windowDays?: number | null;
 	includeCrossBranch?: boolean;
 	referenceDate?: Date;
 	progressCallback?: (message: string) => void;
@@ -92,7 +92,7 @@ export async function loadSingleProjectStatistics(
 
 export interface LoadWorkspaceStatisticsOptions {
 	scopeSelector?: string;
-	windowDays?: number;
+	windowDays?: number | null;
 	referenceDate?: Date;
 	progressCallback?: (message: string) => void;
 }

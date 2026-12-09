@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
+import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { collectSuperprojectDecisions, collectSuperprojectDocuments } from "../core/superproject-queries.ts";
 import {
@@ -304,8 +305,13 @@ export class BacklogServer {
 				GET: async (req) => {
 					try {
 						const rawDays = new URL(req.url).searchParams.get("days");
-						const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
-						const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+						const windowDays = parseStatisticsWindowParam(rawDays);
+						if (windowDays === "invalid") {
+							return Response.json(
+								{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+								{ status: 400 },
+							);
+						}
 						const scopeSelector = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
 						return Response.json(await loadWorkspaceStatistics(workspaceTarget, { scopeSelector, windowDays }));
 					} catch (error) {
@@ -454,8 +460,13 @@ export class BacklogServer {
 						GET: async (req) => {
 							try {
 								const rawDays = new URL(req.url).searchParams.get("days");
-								const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
-								const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+								const windowDays = parseStatisticsWindowParam(rawDays);
+								if (windowDays === "invalid") {
+									return Response.json(
+										{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+										{ status: 400 },
+									);
+								}
 								return Response.json(
 									await loadWorkspaceStatistics(workspaceTarget, { scopeSelector: scopeId, windowDays }),
 								);

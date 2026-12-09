@@ -59,9 +59,9 @@ export interface StatisticsProps {
 }
 
 type StatsTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
-type WindowOption = 14 | 30 | 90 | 365;
+type WindowOption = 14 | 30 | 90 | "all";
 
-const WINDOW_OPTIONS: readonly WindowOption[] = [14, 30, 90, 365];
+const WINDOW_OPTIONS: readonly WindowOption[] = [14, 30, 90, "all"];
 
 const EXTRA_STATUS_COLORS = [
 	"var(--color-syntax-keyword)",
@@ -148,28 +148,33 @@ export default function Statistics({
 	const { t } = useI18n();
 	const [rawStatistics, setRawStatistics] = useState<BrowserStatistics | null>(null);
 	const [failed, setFailed] = useState(false);
+	const [isRefreshing, setIsRefreshing] = useState(false);
 	const [request, setRequest] = useState(0);
-	const [windowDays, setWindowDays] = useState<WindowOption>(30);
+	const [windowDays, setWindowDays] = useState<WindowOption>("all");
 	const [activeTab, setActiveTab] = useState<StatsTabId>(() => (workspaceMode ? "portfolio" : "pulse"));
 
 	useEffect(() => {
 		let isMounted = true;
+		setIsRefreshing(true);
+		const requestedDays = windowDays === "all" ? null : windowDays;
 		const promise = workspaceMode
-			? apiClient.fetchWorkspaceStatistics({ scopeId, windowDays })
-			: windowDays === 30
+			? apiClient.fetchWorkspaceStatistics({ scopeId, windowDays: requestedDays })
+			: requestedDays === null
 				? apiClient.fetchStatistics()
-				: apiClient.fetchStatistics(windowDays);
+				: apiClient.fetchStatistics(requestedDays);
 
 		promise
 			.then((data) => {
 				if (!isMounted) return;
 				setFailed(false);
 				setRawStatistics(data);
+				setIsRefreshing(false);
 			})
 			.catch((error) => {
 				if (!isMounted) return;
 				console.error("Failed to fetch statistics:", error);
 				setFailed(true);
+				setIsRefreshing(false);
 			});
 
 		return () => {
@@ -286,7 +291,10 @@ export default function Statistics({
 					</button>
 				</div>
 			) : snapshot && !isLoading ? (
-				<div className="relative @container pb-10">
+				<div
+					aria-busy={isRefreshing || undefined}
+					className={`relative @container pb-10 transition-opacity duration-150 ${isRefreshing ? "opacity-65" : "opacity-100"}`}
+				>
 					{effectiveTab === "portfolio" && <PortfolioTabView snapshot={snapshot} />}
 					{effectiveTab === "pulse" && (
 						<PulseTabView
@@ -447,7 +455,8 @@ function PulseTabView({ snapshot, statuses, priorities, dateFormat, workspaceMod
 					title={t("stats.throughputAndBurnup")}
 					badge={
 						<span className="font-mono text-xs text-ink-3">
-							+{trends.createdInWindow} / -{trends.completedInWindow} ({trends.windowDays}d)
+							+{trends.createdInWindow} / -{trends.completedInWindow} (
+							{trends.windowDays === null ? t("stats.windowAll") : `${trends.windowDays}d`})
 						</span>
 					}
 				>
@@ -462,7 +471,10 @@ function PulseTabView({ snapshot, statuses, priorities, dateFormat, workspaceMod
 					</div>
 				</Section>
 
-				<Section title={t("stats.activityRhythm")}>
+				<Section
+					title={t("stats.activityRhythm")}
+					badge={<span className="font-mono text-xs text-ink-3">{trends.dailyActivity.length}d</span>}
+				>
 					<div className="panel-gutter">
 						<ActivityHeatmap
 							days={trends.dailyActivity}
@@ -513,12 +525,12 @@ function PulseTabView({ snapshot, statuses, priorities, dateFormat, workspaceMod
 								rightLabel={(item) => item.createdDate.slice(0, 10)}
 							/>
 						) : (
-							<EmptyLine text={t("stats.noneLast7Days")} />
+							<EmptyLine text={snapshot.scope.windowDays === null ? t("stats.noneLast7Days") : t("stats.noTasks")} />
 						)
 					) : recentActivity.created.length > 0 ? (
 						<TaskRows tasks={recentActivity.created} date="created" {...rowContext} />
 					) : (
-						<EmptyLine text={t("stats.noneLast7Days")} />
+						<EmptyLine text={snapshot.scope.windowDays === null ? t("stats.noneLast7Days") : t("stats.noTasks")} />
 					)}
 				</Section>
 
@@ -533,12 +545,12 @@ function PulseTabView({ snapshot, statuses, priorities, dateFormat, workspaceMod
 								rightLabel={(item) => (item.updatedDate ?? item.createdDate).slice(0, 10)}
 							/>
 						) : (
-							<EmptyLine text={t("stats.noneLast7Days")} />
+							<EmptyLine text={snapshot.scope.windowDays === null ? t("stats.noneLast7Days") : t("stats.noTasks")} />
 						)
 					) : recentActivity.updated.length > 0 ? (
 						<TaskRows tasks={recentActivity.updated} date="lastChange" {...rowContext} />
 					) : (
-						<EmptyLine text={t("stats.noneLast7Days")} />
+						<EmptyLine text={snapshot.scope.windowDays === null ? t("stats.noneLast7Days") : t("stats.noTasks")} />
 					)}
 				</Section>
 			</div>

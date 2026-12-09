@@ -75,7 +75,7 @@ describe("Interactive Statistics TUI (neo-neo-bblessed charts)", () => {
 		});
 
 		const { screen, input } = makeHeadlessScreen();
-		const reloadedWindows: number[] = [];
+		const reloadedWindows: Array<number | null> = [];
 
 		const tuiPromise = renderStatisticsTui(baseSnapshot, {
 			canGoBack: true,
@@ -108,11 +108,11 @@ describe("Interactive Statistics TUI (neo-neo-bblessed charts)", () => {
 		expect(collectScreenText(screen)).toContain("Codebase Hotspots & File Collisions");
 		expect(collectScreenText(screen)).toContain("src/ui");
 
-		// Press 'w' to cycle window from 30d -> 90d
+		// Press 'w' to cycle window from All (null) -> 14d
 		input.write("w");
 		await new Promise((r) => setTimeout(r, 20));
-		expect(reloadedWindows).toEqual([90]);
-		expect(collectScreenText(screen)).toContain("[90d]");
+		expect(reloadedWindows).toEqual([14]);
+		expect(collectScreenText(screen)).toContain("[14d]");
 
 		// Press 's' to return "back" to caller TUI
 		input.write("s");

@@ -1,4 +1,5 @@
 import { Core } from "../core/backlog.ts";
+import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics, loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { printJson, statisticsJson } from "../formatters/json-output.ts";
 import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
@@ -9,17 +10,11 @@ export interface RunStatisticsCommandOptions {
 	kind: "project" | "workspace";
 	root: string;
 	outputMode: ReadOutputMode;
-	windowDays?: number;
+	windowDays?: number | null;
 }
 
-export function parseStatisticsWindowDays(raw: unknown): number | null {
-	if (raw === undefined || raw === null || raw === "") return 30;
-	const text = String(raw).trim().toLowerCase();
-	if (text === "all") return 365;
-	if (!/^\d+$/.test(text)) return null;
-	const parsed = Number.parseInt(text, 10);
-	if (!Number.isFinite(parsed) || parsed < 1 || parsed > 3650) return null;
-	return parsed;
+export function parseStatisticsWindowDays(raw: unknown): number | null | "invalid" {
+	return parseStatisticsWindowParam(raw);
 }
 
 export async function runStatisticsCommand(options: RunStatisticsCommandOptions): Promise<void> {

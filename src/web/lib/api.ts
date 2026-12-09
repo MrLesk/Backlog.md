@@ -1022,7 +1022,8 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async fetchStatistics(windowDays?: number): Promise<BrowserStatistics> {
+	async fetchStatistics(windowDays?: number | "all" | null): Promise<BrowserStatistics> {
+		const normalizedDays = typeof windowDays === "number" && windowDays > 0 ? Math.floor(windowDays) : null;
 		if (this.snapshot) {
 			const {
 				config,
@@ -1039,16 +1040,28 @@ export class ApiClient {
 				milestones,
 				docs,
 				decisions,
-				windowDays,
+				windowDays: normalizedDays,
 			});
 		}
-		const query = windowDays && windowDays > 0 ? `?days=${encodeURIComponent(String(windowDays))}` : "";
+		const query =
+			normalizedDays !== null
+				? `?days=${encodeURIComponent(String(normalizedDays))}`
+				: windowDays === "all"
+					? "?days=all"
+					: "";
 		return this.fetchJson<BrowserStatistics>(`${API_BASE}/statistics${query}`);
 	}
 
-	async fetchWorkspaceStatistics(options?: { scopeId?: string; windowDays?: number }): Promise<StatisticsSnapshot> {
+	async fetchWorkspaceStatistics(options?: {
+		scopeId?: string;
+		windowDays?: number | "all" | null;
+	}): Promise<StatisticsSnapshot> {
 		const params = new URLSearchParams();
-		if (options?.windowDays && options.windowDays > 0) params.set("days", String(options.windowDays));
+		if (typeof options?.windowDays === "number" && options.windowDays > 0) {
+			params.set("days", String(Math.floor(options.windowDays)));
+		} else if (options?.windowDays === "all") {
+			params.set("days", "all");
+		}
 		if (options?.scopeId) {
 			const base = projectPageBase(options.scopeId);
 			const suffix = params.size ? `?${params}` : "";

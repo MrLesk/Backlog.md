@@ -21,14 +21,14 @@ import { createScreen, formatTuiTitle } from "./tui.ts";
 export interface StatisticsTuiOptions {
 	root?: string;
 	canGoBack?: boolean;
-	reloadSnapshot?: (windowDays: number) => Promise<StatisticsSnapshot>;
+	reloadSnapshot?: (windowDays: number | null) => Promise<StatisticsSnapshot>;
 	/** Optional headless screen factory for automated TUI tests. */
 	screenFactory?: () => ScreenInterface;
 }
 
 type TuiTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
 
-const WINDOW_CYCLE = [14, 30, 90, 365] as const;
+const WINDOW_CYCLE: ReadonlyArray<number | null> = [14, 30, 90, null];
 
 function archetypeTag(arch: ProjectArchetype): string {
 	switch (arch) {
@@ -150,7 +150,7 @@ export async function renderStatisticsTui(
 			tags: true,
 		});
 
-		const formatWindowTag = (days: number) => (days >= 365 ? "All" : `${days}d`);
+		const formatWindowTag = (days: number | null) => (days === null || days >= 365 ? "All" : `${days}d`);
 
 		const renderChrome = (notice?: string) => {
 			const tabs = getAvailableTabs();
@@ -317,7 +317,7 @@ export async function renderStatisticsTui(
 				content:
 					` {bold}Total:{/bold} ${summary.totalTasks}   {green-fg}Done:{/green-fg} ${summary.completedTasks}   {bold}Open:{/bold} ${summary.openTasks}   ${smoothPct}\n` +
 					` {cyan-fg}In Progress:{/cyan-fg} {bold}${summary.inProgressCount}{/bold}   {green-fg}Ready Now:{/green-fg} {bold}${summary.readyCount}{/bold}   {red-fg}Blocked:{/red-fg} {bold}${summary.blockedCount}{/bold}   {yellow-fg}Waiting:{/yellow-fg} {bold}${summary.waitingOnHumanCount}{/bold}\n` +
-					` {bold}Pace:{/bold} ${trends.avgCompletedPerWeek}/wk ${spark}   {bold}Window (${trends.windowDays}d):{/bold} +${trends.createdInWindow} / -${trends.completedInWindow}\n` +
+					` {bold}Pace:{/bold} ${trends.avgCompletedPerWeek}/wk ${spark}   {bold}Window (${formatWindowTag(trends.windowDays)}):{/bold} +${trends.createdInWindow} / -${trends.completedInWindow}\n` +
 					` {bold}Lead Time:{/bold} med ${timings.leadTime.medianDays}d (P85 ${timings.leadTime.p85Days}d)   {bold}Active WIP Age:{/bold} med ${timings.activeWipAge.medianDays}d   {bold}Drafts:{/bold} ${summary.draftCount}`,
 			});
 
@@ -775,8 +775,8 @@ export async function renderStatisticsTui(
 		screen.key(["w", "W"], async () => {
 			if (!options.reloadSnapshot || loadingWindow) return;
 			loadingWindow = true;
-			const curIdx = WINDOW_CYCLE.indexOf(current.trends.windowDays as (typeof WINDOW_CYCLE)[number]);
-			const nextDays = WINDOW_CYCLE[(curIdx + 1) % WINDOW_CYCLE.length] ?? 30;
+			const curIdx = WINDOW_CYCLE.indexOf(current.trends.windowDays);
+			const nextDays = WINDOW_CYCLE[(curIdx + 1) % WINDOW_CYCLE.length] ?? null;
 			renderChrome(`Loading ${formatWindowTag(nextDays)} window...`);
 			screen.render();
 			try {

@@ -577,4 +577,149 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		// Shop Web has open tasks (WEB-1 In Progress, WEB-2 Blocked) and 0 ready tasks -> starved
 		expect(webNode?.archetype).toBe("starved");
 	});
+
+	test("scopes overview totals, weekly pace, trend granularity, lead time, and breakdowns across All, 90d, 30d, and 14d while preserving live queue truth", () => {
+		const multiEraTasks: Task[] = [
+			// 180 days ago (only in All), 10-day lead time
+			makeTask({
+				id: "BACK-10",
+				title: "Initial 1.0 launch",
+				status: "Done",
+				priority: "low",
+				type: "feature",
+				assignee: ["@legacy"],
+				labels: ["v1"],
+				createdDate: "2026-06-01",
+				updatedDate: "2026-06-11",
+			}),
+			// 60 days ago (in All and 90d, outside 30d/14d), 6-day lead time
+			makeTask({
+				id: "BACK-11",
+				title: "Autumn refactor",
+				status: "Done",
+				priority: "medium",
+				type: "feature",
+				assignee: ["@bob"],
+				labels: ["core"],
+				createdDate: "2026-10-03",
+				updatedDate: "2026-10-09",
+			}),
+			// 20 days ago (in All, 90d, 30d; outside 14d), 4-day lead time
+			makeTask({
+				id: "BACK-12",
+				title: "November bugfix",
+				status: "Done",
+				priority: "high",
+				type: "bug",
+				assignee: ["@alice"],
+				labels: ["bugfix"],
+				createdDate: "2026-11-14",
+				updatedDate: "2026-11-18",
+			}),
+			// 4 days ago (in All, 90d, 30d, 14d), 1-day lead time
+			makeTask({
+				id: "BACK-13",
+				title: "December hotfix",
+				status: "Done",
+				priority: "high",
+				type: "bug",
+				assignee: ["@alice"],
+				labels: ["hotfix"],
+				createdDate: "2026-12-03",
+				updatedDate: "2026-12-04",
+			}),
+			// Live In Progress task with an open question created 25 days ago (outside 14d, inside 30d)
+			makeTask({
+				id: "BACK-14",
+				title: "Active architecture task",
+				status: "In Progress",
+				priority: "high",
+				assignee: ["@alice"],
+				createdDate: "2026-11-10",
+				updatedDate: "2026-11-13",
+				questions: [{ index: 1, body: "Approve migration schema?", createdDate: "2026-11-13" }],
+			}),
+			// Live Blocked task created 45 days ago (outside 30d and 14d)
+			makeTask({
+				id: "BACK-15",
+				title: "Downstream rollout",
+				status: "To Do",
+				priority: "medium",
+				dependencies: ["BACK-14"],
+				createdDate: "2026-10-24",
+			}),
+			// Live Ready task created 2 days ago (in 14d)
+			makeTask({
+				id: "BACK-16",
+				title: "Fresh ready task",
+				status: "To Do",
+				priority: "low",
+				createdDate: "2026-12-06",
+			}),
+		];
+
+		const drafts: Task[] = [
+			makeTask({ id: "DRAFT-1", status: "Draft", createdDate: "2026-09-01" }),
+			makeTask({ id: "DRAFT-2", status: "Draft", createdDate: "2026-12-05" }),
+		];
+
+		const runFor = (windowDays: number | null) =>
+			computeProjectStatistics({
+				projectName: "Windowed Project",
+				tasks: multiEraTasks,
+				drafts,
+				referenceDate: refDate,
+				windowDays,
+			});
+
+		const snapAll = runFor(null);
+		const snap90 = runFor(90);
+		const snap30 = runFor(30);
+		const snap14 = runFor(14);
+
+		// 1. Overview totals, completed, remaining, drafts, and completion % change across windows
+		expect(snapAll.summary.totalTasks).toBe(7);
+		expect(snapAll.summary.completedTasks).toBe(4);
+		expect(snapAll.summary.draftCount).toBe(2);
+
+		expect(snap90.summary.totalTasks).toBe(6);
+		expect(snap90.summary.completedTasks).toBe(3);
+
+		expect(snap30.summary.totalTasks).toBe(4);
+		expect(snap30.summary.completedTasks).toBe(2);
+		expect(snap30.summary.draftCount).toBe(1);
+
+		expect(snap14.summary.totalTasks).toBe(2);
+		expect(snap14.summary.completedTasks).toBe(1);
+		expect(snap14.summary.openTasks).toBe(1);
+		expect(snap14.summary.completionPercentage).toBe(50);
+
+		// 2. Weekly pace, sparkline/trend bucket resolution, and completed lead time change per window
+		expect(snap14.trends.bucketGranularity).toBe("day");
+		expect(snap14.trends.weeklySeries).toHaveLength(14);
+		expect(snap30.trends.bucketGranularity).toBe("week");
+		expect(snap30.trends.weeklySeries).toHaveLength(5);
+		expect(snap90.trends.weeklySeries).toHaveLength(13);
+		expect(snapAll.trends.weeklySeries.length).toBeGreaterThan(20);
+
+		expect(snap14.trends.avgCompletedPerWeek).toBe(0.5); // 1 completed in 2 weeks
+		expect(snap14.timings.leadTime.medianDays).toBe(1);
+		expect(snap30.timings.leadTime.medianDays).toBe(3); // median of [1, 4] rounded
+		expect(snap90.timings.leadTime.medianDays).toBe(4); // median of [1, 4, 6]
+		expect(snapAll.timings.leadTime.medianDays).toBe(5); // median of [1, 4, 6, 10]
+
+		// 3. Breakdowns narrow to the active window
+		expect(snapAll.distributions.assignees.map((a) => a.assignee)).toContain("@legacy");
+		expect(snap14.distributions.assignees.map((a) => a.assignee)).toEqual(["@alice"]);
+
+		// 4. Live actionable queue signals stay truthful across every window, even 14d
+		for (const snap of [snapAll, snap90, snap30, snap14]) {
+			expect(snap.summary.inProgressCount).toBe(1);
+			expect(snap.summary.readyCount).toBe(1);
+			expect(snap.summary.blockedCount).toBe(1);
+			expect(snap.summary.waitingOnHumanCount).toBe(3); // 1 task with question + 0 decisions + 2 waiting drafts
+			expect(snap.bottlenecks.unblockers.total).toBe(1);
+			expect(snap.bottlenecks.unblockers.items[0]?.id).toBe("BACK-14");
+		}
+	});
 });

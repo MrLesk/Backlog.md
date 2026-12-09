@@ -196,12 +196,12 @@ describe("BacklogServer statistics endpoint", () => {
 			projectHealth: { blockedTasks: [expect.objectContaining({ id: "TASK-1", dependencies: ["TASK-3"] })] },
 		});
 
-		const overview = await $`bun ${getTestCliPath()} overview`.cwd(testDir).quiet().nothrow();
-		expect(overview.exitCode).toBe(0);
-		const output = overview.stdout.toString();
-		expect(output).toContain("Total Tasks: 2");
-		expect(output).toContain("Completion: 50%");
-		expect(output.split("Blocked Tasks (waiting on dependencies):")[1]?.trim()).toBe("TASK-1 - Statistics task");
+		const statsCli = await $`bun ${getTestCliPath()} statistics --plain`.cwd(testDir).quiet().nothrow();
+		expect(statsCli.exitCode).toBe(0);
+		const output = statsCli.stdout.toString();
+		expect(output).toContain("Total Tasks: 2 (1 open · 1 completed · 50%)");
+		expect(output).toContain("Blocked Tasks (1 total):");
+		expect(output).toContain("TASK-1 - Statistics task (waiting on TASK-3)");
 	});
 
 	it("uses fresh priorities without rebuilding the task corpus", async () => {

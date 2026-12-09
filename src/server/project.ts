@@ -9,7 +9,7 @@ import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.t
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
 import { normalizeSearchRequest } from "../core/search-filters.ts";
 import type { SearchService } from "../core/search-service.ts";
-import { computeProjectStatistics } from "../core/statistics.ts";
+import { computeProjectStatistics, parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
@@ -1319,8 +1319,13 @@ export class BrowserProject {
 	private async handleGetStatistics(req?: Request): Promise<Response> {
 		try {
 			const rawDays = req ? new URL(req.url).searchParams.get("days") : null;
-			const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : Number.NaN;
-			const windowDays = Number.isFinite(parsedDays) && parsedDays > 0 ? parsedDays : 30;
+			const windowDays = parseStatisticsWindowParam(rawDays);
+			if (windowDays === "invalid") {
+				return Response.json(
+					{ error: 'Invalid days parameter. Provide a positive integer (1-3650) or "all".' },
+					{ status: 400 },
+				);
+			}
 
 			const servicesWereReady = this.servicesInitialized;
 			const store = await this.getContentStoreInstance();
