@@ -1,9 +1,10 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot } from "../file-system/workspace.ts";
-import type { Task } from "../types/index.ts";
+import type { BacklogConfig, Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { Core } from "./backlog.ts";
+import type { TaskCorpusSnapshot } from "./content-store.ts";
 import {
 	computeProjectStatistics,
 	computeWorkspaceStatistics,
@@ -19,6 +20,8 @@ export interface LoadProjectStatisticsOptions {
 	treePath?: string;
 	windowDays?: number | null;
 	includeCrossBranch?: boolean;
+	corpus?: TaskCorpusSnapshot;
+	currentConfig?: BacklogConfig | null;
 	referenceDate?: Date;
 	progressCallback?: (message: string) => void;
 }
@@ -27,28 +30,38 @@ export async function readProjectStatisticsInput(
 	core: Core,
 	options: LoadProjectStatisticsOptions = {},
 ): Promise<ProjectStatisticsInput> {
-	const includeCrossBranch = options.includeCrossBranch ?? true;
 	const fs = core.filesystem;
 	let tasks: Task[];
 	let drafts: Task[];
 	let statuses: string[];
 	let priorities: string[];
 	let ambiguousIds: ReadonlySet<string> | undefined;
-	const config = await fs.loadConfig({ useCache: false });
+	const currentConfig =
+		options.currentConfig !== undefined
+			? options.currentConfig
+			: await fs.loadConfig(options.corpus ? undefined : { useCache: false });
+	const effectiveConfig = options.corpus?.config ?? currentConfig;
 
-	if (includeCrossBranch) {
+	if (options.corpus) {
+		tasks = options.corpus.identityIndex?.getTasks(true) ?? options.corpus.activeTasks;
+		ambiguousIds = options.corpus.identityIndex?.getContestedIds();
+		drafts = await fs.listDrafts();
+		statuses = (effectiveConfig?.statuses || DEFAULT_STATUSES) as string[];
+		priorities = currentConfig?.priorities ?? effectiveConfig?.priorities ?? [];
+	} else if (options.includeCrossBranch ?? true) {
 		const loaded = await core.loadAllTasksForStatistics(options.progressCallback);
 		tasks = loaded.tasks;
+		ambiguousIds = loaded.ambiguousIds;
 		drafts = loaded.drafts;
 		statuses = loaded.statuses;
-		priorities = config?.priorities ?? loaded.priorities;
+		priorities = currentConfig?.priorities ?? loaded.priorities;
 	} else {
 		const index = await core.loadWorkingCopyTaskIndex();
 		tasks = index.getTasks(true);
 		ambiguousIds = index.getContestedIds();
 		drafts = await fs.listDrafts();
-		statuses = config?.statuses ?? [...DEFAULT_STATUSES];
-		priorities = config?.priorities ?? [];
+		statuses = currentConfig?.statuses ?? [...DEFAULT_STATUSES];
+		priorities = currentConfig?.priorities ?? [];
 	}
 
 	const [milestones, archivedMilestones, activeDocs, archivedDocs, activeDecisions, archivedDecisions] =
@@ -63,15 +76,15 @@ export async function readProjectStatisticsInput(
 
 	return {
 		projectId: options.projectId,
-		projectName: options.projectName ?? config?.projectName ?? "Project",
+		projectName: options.projectName ?? effectiveConfig?.projectName ?? currentConfig?.projectName ?? "Project",
 		projectPath: fs.rootDir,
 		treePath: options.treePath,
 		tasks,
 		drafts,
 		statuses,
 		priorities,
-		types: config?.types,
-		decisionStatuses: config?.decisionStatuses,
+		types: currentConfig?.types ?? effectiveConfig?.types,
+		decisionStatuses: currentConfig?.decisionStatuses ?? effectiveConfig?.decisionStatuses,
 		ambiguousIds,
 		milestones,
 		archivedMilestones,

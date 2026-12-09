@@ -630,7 +630,7 @@ function validateClearableListInput(input: {
 async function resolveParentFilterId(core: Core, parentId: string, parentDisplayId: string): Promise<string> {
 	let parent: Task | null;
 	try {
-		parent = await core.loadTaskById(parentId, { includeCrossBranch: false });
+		parent = await core.loadWorkingCopyTaskById(parentId);
 	} catch (error) {
 		// Report the collision under the configured prefix, which a bare numeric argument lacks.
 		if (isAmbiguousTaskIdError(error)) throw new AmbiguousTaskIdError(parentDisplayId, error.candidates);
@@ -1800,14 +1800,7 @@ addListWindowOptions(searchCommand)
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		const hasDuplicateIds = await printDuplicateIntegrityWarning(core);
-		const searchService = await core.getSearchService();
-		const contentStore = await core.getContentStore();
-		const cleanup = () => {
-			searchService.dispose();
-			contentStore.dispose();
-		};
 		if (hasDuplicateIds && outputMode === "json") {
-			cleanup();
 			return;
 		}
 
@@ -1830,7 +1823,6 @@ addListWindowOptions(searchCommand)
 				: allowedTypes;
 		if (rawTaskTypes.length > 0 && rawTypes && !types.includes("task")) {
 			console.error("--task-type filters task results. Include --type task or omit --type.");
-			cleanup();
 			process.exitCode = 1;
 			return;
 		}
@@ -1849,7 +1841,6 @@ addListWindowOptions(searchCommand)
 		if (excludeStatuses.length > 0) {
 			const canonicalExcludeStatuses = await normalizeCliStatusList(core, excludeStatuses, "exclude-status");
 			if (!canonicalExcludeStatuses) {
-				cleanup();
 				return;
 			}
 			filters.excludeStatus = canonicalExcludeStatuses;
@@ -1857,7 +1848,6 @@ addListWindowOptions(searchCommand)
 		if (rawTaskTypes.length > 0) {
 			const canonicalTaskTypes = await normalizeCliTaskTypes(core, rawTaskTypes, "task-type");
 			if (!canonicalTaskTypes) {
-				cleanup();
 				return;
 			}
 			filters.type = canonicalTaskTypes;
@@ -1865,7 +1855,6 @@ addListWindowOptions(searchCommand)
 		if (options.priority) {
 			const priority = await normalizeCliPriority(core, String(options.priority));
 			if (!priority) {
-				cleanup();
 				return;
 			}
 			filters.priority = priority;
@@ -1878,31 +1867,40 @@ addListWindowOptions(searchCommand)
 		if (options.limit !== undefined) {
 			const parsed = parsePositiveIntegerOption(options.limit, "--limit", "backlog search --help");
 			if (parsed === null) {
-				cleanup();
 				return;
 			}
 			limit = parsed;
 		}
 
+		if (outputMode !== "interactive") {
+			const searchResults = await core.searchWorkingCopyRecords({
+				query: query ?? "",
+				limit,
+				types,
+				filters,
+			});
+			const printed = searchResultsInPrintedOrder(searchResults, outputMode);
+			if (outputMode === "plain") {
+				printListWindow(printed, listWindow, printSearchResults);
+				return;
+			}
+			const page = selectListWindow(printed, listWindow);
+			printJson(searchJson(await projectSearchTaskRows(core, page.items), cwd, core.filesystem.docsDir, page));
+			return;
+		}
+
+		const searchService = await core.getSearchService();
+		const contentStore = await core.getContentStore();
+		const cleanup = () => {
+			searchService.dispose();
+			contentStore.dispose();
+		};
 		const searchResults = searchService.search({
 			query: query ?? "",
 			limit,
 			types,
 			filters,
 		});
-
-		if (outputMode !== "interactive") {
-			const printed = searchResultsInPrintedOrder(searchResults, outputMode);
-			if (outputMode === "plain") {
-				printListWindow(printed, listWindow, printSearchResults);
-				cleanup();
-				return;
-			}
-			const page = selectListWindow(printed, listWindow);
-			printJson(searchJson(await projectSearchTaskRows(core, page.items), cwd, core.filesystem.docsDir, page));
-			cleanup();
-			return;
-		}
 
 		const taskResults = searchResults.filter(isTaskSearchResult);
 		const searchResultTasks = taskResults.map((result) => result.task);
@@ -2299,11 +2297,10 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			baseFilters.parentTaskId = resolvedParentId;
 		}
 
-		const tasks = await core.queryTasks({
+		const tasks = await core.queryWorkingCopyTasks({
 			query: searchQuery || undefined,
 			filters: Object.keys(baseFilters).length > 0 ? baseFilters : undefined,
 			state: listState,
-			includeCrossBranch: false,
 		});
 		const config = await core.filesystem.loadConfig();
 
@@ -2582,8 +2579,8 @@ const taskEditTarget: EditCommandTarget = {
 	label: "Task",
 	pluralLabel: "tasks",
 	statuses: (core) => getValidStatuses(core),
-	resolve: (core, id) => core.loadTaskById(id, { includeCrossBranch: false }),
-	listCandidates: (core) => core.queryTasks({ includeCrossBranch: false }),
+	resolve: (core, id) => core.loadWorkingCopyTaskById(id),
+	listCandidates: (core) => core.queryWorkingCopyTasks(),
 	selectionValue: (candidate) => candidate.id,
 	update: (core, existing, input) => core.editTask(existing.id, input, undefined, { includeCrossBranch: false }),
 	notFoundMessage: (id) => `Task ${id} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
@@ -3445,13 +3442,13 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
+		const task = await core.loadWorkingCopyTaskById(taskId);
 		if (!task || !(await core.archiveTask(task.id, undefined, { includeCrossBranch: false }))) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
 			return;
 		}
-		const moved = await core.loadTaskById(task.id, { includeCrossBranch: false });
+		const moved = await core.loadWorkingCopyTaskById(task.id);
 		const folder =
 			moved && core.filesystem.isTaskInCompletedDir(moved)
 				? `${core.filesystem.backlogDirName}/completed/`
@@ -3478,7 +3475,7 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	.action(async (taskId: string, options: { force?: boolean }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
+		const task = await core.loadWorkingCopyTaskById(taskId);
 		const deletion = task
 			? await core.deleteTask(task.id, undefined, { includeCrossBranch: false, force: Boolean(options.force) })
 			: null;
@@ -3503,7 +3500,7 @@ addHelpSchema(taskCmd.command("restore <taskId>"), {
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
+		const task = await core.loadWorkingCopyTaskById(taskId);
 		if (!task || !(await core.restoreTask(task.id, undefined, { includeCrossBranch: false }))) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
@@ -3534,7 +3531,7 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
+			const task = await core.loadWorkingCopyTaskById(taskId);
 			const demotion = task ? await core.demoteTask(task.id, undefined, { includeCrossBranch: false }) : null;
 			if (task && demotion?.success) {
 				console.log(`Demoted task ${task.id}`);
@@ -3906,7 +3903,7 @@ addListWindowOptions(milestoneListCommand)
 		}
 
 		const [tasks, milestones, archivedMilestones, config] = await Promise.all([
-			core.queryTasks({ includeCrossBranch: false }),
+			core.queryWorkingCopyTasks(),
 			core.filesystem.listMilestones(),
 			core.filesystem.listArchivedMilestones(),
 			core.filesystem.loadConfig(),
@@ -4252,10 +4249,8 @@ boardCmd
 
 		let finalTasks: Task[];
 		try {
-			// Use the shared Core method for loading board tasks
-			finalTasks = await core.loadTasks((msg) => {
-				loadingScreen?.update(msg);
-			});
+			// Non-interactive CLI commands share the canonical working-copy task loader
+			finalTasks = await core.queryWorkingCopyTasks();
 
 			loadingScreen?.update(`Total tasks: ${finalTasks.length}`);
 

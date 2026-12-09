@@ -1,6 +1,5 @@
 import { isAbsolute } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
 import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
 import type { ContentStore } from "../core/content-store.ts";
@@ -9,7 +8,8 @@ import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.t
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
 import { normalizeSearchRequest } from "../core/search-filters.ts";
 import type { SearchService } from "../core/search-service.ts";
-import { computeProjectStatistics, parseStatisticsWindowParam } from "../core/statistics.ts";
+import { parseStatisticsWindowParam } from "../core/statistics.ts";
+import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
@@ -1342,38 +1342,11 @@ export class BrowserProject {
 			const currentConfig = await this.core.filesystem.loadConfig();
 			await store.ensureConfigWatcher();
 			if (servicesWereReady) await this.core.refreshTasksForTaskRead();
-			const corpus = store.getTaskCorpusSnapshot();
-			const corpusConfig = corpus.config ?? currentConfig;
-			const [drafts, milestones, archivedMilestones, activeDocs, archivedDocs, activeDecisions, archivedDecisions] =
-				await Promise.all([
-					this.core.filesystem.listDrafts(),
-					this.core.filesystem.listMilestones(),
-					this.core.filesystem.listArchivedMilestones(),
-					this.core.filesystem.listDocuments(),
-					this.core.filesystem.listArchivedDocuments(),
-					this.core.filesystem.listDecisions(),
-					this.core.filesystem.listArchivedDecisions(),
-				]);
-			const statuses = (corpusConfig?.statuses || DEFAULT_STATUSES) as string[];
-			const tasks = corpus.identityIndex?.getTasks(true) ?? corpus.activeTasks;
-			const priorities = currentConfig?.priorities ?? corpusConfig?.priorities ?? [];
-
-			const statistics = computeProjectStatistics({
+			const statistics = await loadSingleProjectStatistics(this.core, {
 				projectId: this.id,
-				projectName: corpusConfig?.projectName ?? currentConfig?.projectName ?? "Project",
-				projectPath: this.core.filesystem.rootDir,
-				tasks,
-				drafts,
-				statuses,
-				priorities,
-				types: currentConfig?.types ?? corpusConfig?.types,
-				decisionStatuses: currentConfig?.decisionStatuses ?? corpusConfig?.decisionStatuses,
-				ambiguousIds: corpus.identityIndex?.getContestedIds(),
-				milestones,
-				archivedMilestones,
-				documents: [...activeDocs, ...archivedDocs],
-				decisions: [...activeDecisions, ...archivedDecisions],
 				windowDays,
+				corpus: store.getTaskCorpusSnapshot(),
+				currentConfig,
 			});
 
 			return Response.json(statistics);

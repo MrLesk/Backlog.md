@@ -45,6 +45,9 @@ import {
 	type Milestone,
 	type SavedAsset,
 	type SearchFilters,
+	type SearchOptions,
+	type SearchResult,
+	type SearchResultType,
 	type Task,
 	type TaskCommentInput,
 	type TaskCreateInput,
@@ -153,7 +156,7 @@ import {
 	DEFAULT_ORDINAL_STEP,
 	resolveOrdinalConflicts,
 } from "./reorder.ts";
-import { SearchService } from "./search-service.ts";
+import { SearchIndex, SearchService } from "./search-service.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import {
 	BranchTaskLoader,
@@ -1650,6 +1653,36 @@ export class Core {
 		return options.includeCrossBranch === false
 			? await this.loadWorkingCopyTask(taskId, false)
 			: await this.getTask(taskId, options);
+	}
+
+	/** Canonical working-copy task query shared by non-interactive CLI commands. */
+	async queryWorkingCopyTasks(
+		options: Omit<TaskQueryOptions, "includeCrossBranch" | "refreshCrossBranch"> = {},
+	): Promise<Task[]> {
+		return await this.queryTasks({ ...options, includeCrossBranch: false });
+	}
+
+	/** Canonical working-copy single-task read shared by non-interactive CLI commands. */
+	async loadWorkingCopyTaskById(taskId: string): Promise<Task | null> {
+		return await this.loadWorkingCopyTask(taskId, false);
+	}
+
+	/**
+	 * Canonical one-shot working-copy search across active tasks, documents, and decisions for
+	 * non-interactive CLI `backlog search` without starting file watchers or scanning Git branches.
+	 */
+	async searchWorkingCopyRecords(options: SearchOptions = {}): Promise<SearchResult[]> {
+		const allowedTypes = new Set<SearchResultType>(
+			options.types && options.types.length > 0 ? options.types : ["task", "document", "decision"],
+		);
+		const [tasks, documents, decisions] = await Promise.all([
+			allowedTypes.has("task")
+				? this.fs.listTasks().then((items) => items.map((task) => ({ ...task, source: "local" as const })))
+				: Promise.resolve([]),
+			allowedTypes.has("document") ? this.fs.listDocuments() : Promise.resolve([]),
+			allowedTypes.has("decision") ? this.fs.listDecisions() : Promise.resolve([]),
+		]);
+		return new SearchIndex({ tasks, documents, decisions }).search(options);
 	}
 
 	async loadWorkingCopyTaskIndex(activeTasks?: Task[]): Promise<TaskIdentityIndex> {
@@ -5915,21 +5948,26 @@ export class Core {
 	 * Load and process all tasks with the same logic as CLI overview
 	 * This method extracts the common task loading logic for reuse
 	 */
-	async loadAllTasksForStatistics(
-		progressCallback?: (msg: string) => void,
-	): Promise<{ tasks: Task[]; drafts: Task[]; statuses: string[]; priorities: string[] }> {
+	async loadAllTasksForStatistics(progressCallback?: (msg: string) => void): Promise<{
+		tasks: Task[];
+		drafts: Task[];
+		statuses: string[];
+		priorities: string[];
+		ambiguousIds: ReadonlySet<string>;
+	}> {
 		const snapshot = await this.loadTaskCorpusSnapshot(progressCallback);
 		const config = snapshot.config;
 		const statuses = (config?.statuses || DEFAULT_STATUSES) as string[];
 		const priorities = config?.priorities ?? [];
 		if (!snapshot.identityIndex) throw new Error("Task corpus identity index was not initialized");
 		const tasks = snapshot.identityIndex.getTasks(true);
+		const ambiguousIds = snapshot.identityIndex.getContestedIds();
 
 		// Load drafts
 		progressCallback?.("Loading drafts...");
 		const drafts = await this.fs.listDrafts();
 
-		return { tasks, drafts, statuses: statuses as string[], priorities };
+		return { tasks, drafts, statuses: statuses as string[], priorities, ambiguousIds };
 	}
 
 	/**

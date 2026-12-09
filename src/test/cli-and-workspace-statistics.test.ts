@@ -215,4 +215,69 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(domainSpaRes.status).toBe(200);
 		expect(domainSpaRes.headers.get("content-type")).toContain("text/html");
 	});
+
+	it("keeps CLI statistics, search, board export, and task list on working copy while interactive/Web statistics include cross-branch tasks and contestedIds", async () => {
+		const { $ } = await import("bun");
+		const { getTestCliPath } = await import("./test-cli.ts");
+		const { loadSingleProjectStatistics, readProjectStatisticsInput } = await import("../core/statistics-loader.ts");
+
+		const repoDir = await createTempDir("backlog-cli-branch-scope-");
+		await $`git init -b main`.cwd(repoDir).quiet();
+		await $`git config user.name "Test User"`.cwd(repoDir).quiet();
+		await $`git config user.email "test@example.com"`.cwd(repoDir).quiet();
+
+		const core = await initLeafProject(repoDir, "Branch Scope Repo", "TASK");
+		await core.createTaskFromInput({ title: "Main branch baseline", status: "To Do" }, false);
+		await $`git add .`.cwd(repoDir).quiet();
+		await $`git commit -m "init main"`.cwd(repoDir).quiet();
+
+		await $`git checkout -b feature/other`.cwd(repoDir).quiet();
+		await core.createTaskFromInput({ title: "Feature branch exclusive token-xyz", status: "In Progress" }, false);
+		await $`git add .`.cwd(repoDir).quiet();
+		await $`git commit -m "feature task"`.cwd(repoDir).quiet();
+
+		await $`git checkout main`.cwd(repoDir).quiet();
+
+		const cliPath = getTestCliPath();
+		const cliStatsRaw = await captureStdout(() =>
+			runStatisticsCommand({ kind: "project", root: repoDir, outputMode: "json", windowDays: null }),
+		);
+		const cliStats = JSON.parse(cliStatsRaw) as StatisticsSnapshot;
+		expect(cliStats.summary.totalTasks).toBe(1);
+
+		const cliSearch = await $`bun ${cliPath} search "token-xyz" --plain`.cwd(repoDir).quiet().nothrow();
+		expect(cliSearch.stdout.toString()).not.toContain("Feature branch exclusive");
+
+		const exportPath = join(repoDir, "Exported-Board.md");
+		const cliExport = await $`bun ${cliPath} board export ${exportPath} --force`.cwd(repoDir).quiet().nothrow();
+		expect(cliExport.exitCode).toBe(0);
+		const exportedMd = await Bun.file(exportPath).text();
+		expect(exportedMd).toContain("Main branch baseline");
+		expect(exportedMd).not.toContain("Feature branch exclusive");
+
+		// Interactive TUI statistics (includeCrossBranch: true) sees both branches and preserves ambiguousIds
+		const tuiStats = await loadSingleProjectStatistics(new Core(repoDir), { includeCrossBranch: true });
+		expect(tuiStats.summary.totalTasks).toBe(2);
+
+		// Create a cross-branch duplicate claim on TASK-1 with different creation timestamp and verify ambiguousIds propagates
+		await $`git checkout -b feature/conflict`.cwd(repoDir).quiet();
+		await Bun.write(
+			join(repoDir, "backlog", "tasks", "task-1 - Conflicting-claim.md"),
+			[
+				"---",
+				"id: TASK-1",
+				"title: Conflicting claim",
+				"status: Done",
+				"created_date: '2026-12-01 09:00'",
+				"---",
+				"",
+			].join("\n"),
+		);
+		await $`git add .`.cwd(repoDir).quiet();
+		await $`git commit -m "conflicting claim"`.cwd(repoDir).quiet();
+		await $`git checkout main`.cwd(repoDir).quiet();
+
+		const crossBranchInput = await readProjectStatisticsInput(new Core(repoDir), { includeCrossBranch: true });
+		expect(crossBranchInput.ambiguousIds?.has("TASK-1")).toBe(true);
+	});
 });

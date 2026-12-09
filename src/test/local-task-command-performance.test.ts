@@ -316,4 +316,23 @@ describe("local task command performance boundaries", () => {
 
 		expect((await core.filesystem.listTasks()).find((task) => task.id === parentTask.id)?.title).toBe(parentTask.title);
 	});
+
+	it("runs working-copy record search, board task query, and CLI statistics without loading branches or ContentStore", async () => {
+		const { loadSingleProjectStatistics } = await import("../core/statistics-loader.ts");
+		const tripwires = installCrossBranchTripwires(core);
+		try {
+			const searchHits = await core.searchWorkingCopyRecords({ query: "local-search-token" });
+			expect(searchHits.map((hit) => (hit.type === "task" ? hit.task.id : ""))).toEqual(["TASK-1"]);
+
+			const boardTasks = await core.queryWorkingCopyTasks();
+			expect(boardTasks.length).toBeGreaterThanOrEqual(2);
+
+			const stats = await loadSingleProjectStatistics(core, { includeCrossBranch: false });
+			expect(stats.summary.totalTasks).toBe(boardTasks.length);
+
+			tripwires.expectUntouched();
+		} finally {
+			tripwires.restore();
+		}
+	});
 });

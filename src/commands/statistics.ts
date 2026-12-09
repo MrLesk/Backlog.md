@@ -27,6 +27,7 @@ export async function runStatisticsCommand(options: RunStatisticsCommandOptions)
 
 	try {
 		const progressCallback = loadingScreen ? (msg: string) => loadingScreen.update(msg) : undefined;
+		const includeCrossBranch = options.outputMode === "interactive";
 		const snapshot =
 			options.kind === "workspace"
 				? await loadWorkspaceStatistics(options.root, {
@@ -35,6 +36,7 @@ export async function runStatisticsCommand(options: RunStatisticsCommandOptions)
 					})
 				: await loadSingleProjectStatistics(new Core(options.root), {
 						windowDays: options.windowDays,
+						includeCrossBranch,
 						progressCallback,
 					});
 
@@ -55,7 +57,7 @@ export async function runStatisticsCommand(options: RunStatisticsCommandOptions)
 			reloadSnapshot: (days) =>
 				options.kind === "workspace"
 					? loadWorkspaceStatistics(options.root, { windowDays: days })
-					: loadSingleProjectStatistics(new Core(options.root), { windowDays: days }),
+					: loadSingleProjectStatistics(new Core(options.root), { windowDays: days, includeCrossBranch: true }),
 		});
 	} catch (error) {
 		await loadingScreen?.close();
