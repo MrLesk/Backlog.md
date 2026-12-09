@@ -1,5 +1,9 @@
 import { Core } from "../core/backlog.ts";
-import { parseStatisticsWindowParam } from "../core/statistics.ts";
+import {
+	parseStatisticsSectionsParam,
+	parseStatisticsWindowParam,
+	type StatisticsSection,
+} from "../core/statistics.ts";
 import { loadSingleProjectStatistics, loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { printJson, statisticsJson } from "../formatters/json-output.ts";
 import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
@@ -11,10 +15,17 @@ export interface RunStatisticsCommandOptions {
 	root: string;
 	outputMode: ReadOutputMode;
 	windowDays?: number | null;
+	sections?: readonly StatisticsSection[] | null;
+	maxCount?: number;
+	skip?: number;
 }
 
 export function parseStatisticsWindowDays(raw: unknown): number | null | "invalid" {
 	return parseStatisticsWindowParam(raw);
+}
+
+export function parseStatisticsSections(raw: unknown): StatisticsSection[] | null | "invalid" {
+	return parseStatisticsSectionsParam(raw);
 }
 
 export async function runStatisticsCommand(options: RunStatisticsCommandOptions): Promise<void> {
@@ -43,11 +54,23 @@ export async function runStatisticsCommand(options: RunStatisticsCommandOptions)
 		await loadingScreen?.close();
 
 		if (options.outputMode === "json") {
-			printJson(statisticsJson(snapshot));
+			printJson(
+				statisticsJson(snapshot, {
+					sections: options.sections,
+					maxCount: options.maxCount,
+					skip: options.skip,
+				}),
+			);
 			return;
 		}
 		if (options.outputMode === "plain") {
-			process.stdout.write(formatStatisticsPlainText(snapshot));
+			process.stdout.write(
+				formatStatisticsPlainText(snapshot, {
+					sections: options.sections,
+					maxCount: options.maxCount,
+					skip: options.skip,
+				}),
+			);
 			return;
 		}
 

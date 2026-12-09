@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
-import type { StatisticsSnapshot } from "../core/statistics.ts";
+import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import type {
 	Decision,
@@ -417,21 +417,86 @@ export function searchJson(
 	return { schemaVersion: 1, kind: "search" as const, results: publicResults, ...cutListJson(page) };
 }
 
-export function statisticsJson(snapshot: StatisticsSnapshot) {
+export interface StatisticsJsonOptions {
+	sections?: readonly StatisticsSection[] | null;
+	maxCount?: number;
+	skip?: number;
+}
+
+function sliceStatisticsArray<T>(items: readonly T[], skip: number, maxCount?: number): T[] {
+	const end = maxCount === undefined ? items.length : Math.min(items.length, skip + maxCount);
+	return items.slice(skip, end);
+}
+
+function sliceRankedGroup<T>(group: RankedTaskGroup<T>, skip: number, maxCount?: number): RankedTaskGroup<T> {
+	return {
+		total: group.total,
+		items: sliceStatisticsArray(group.items, skip, maxCount),
+	};
+}
+
+export function statisticsJson(snapshot: StatisticsSnapshot, options?: StatisticsJsonOptions) {
+	const skip = options?.skip ?? 0;
+	const maxCount = options?.maxCount;
+	const hasSlice = skip > 0 || maxCount !== undefined;
+	const selectedSections = options?.sections && options.sections.length > 0 ? new Set(options.sections) : null;
+	const includeSection = (section: StatisticsSection): boolean =>
+		selectedSections === null || selectedSections.has(section);
+
+	const waiting = hasSlice
+		? {
+				...snapshot.waiting,
+				questions: sliceStatisticsArray(snapshot.waiting.questions, skip, maxCount),
+				decisions: sliceStatisticsArray(snapshot.waiting.decisions, skip, maxCount),
+				drafts: sliceStatisticsArray(snapshot.waiting.drafts, skip, maxCount),
+			}
+		: snapshot.waiting;
+
+	const bottlenecks = hasSlice
+		? {
+				...snapshot.bottlenecks,
+				unblockers: sliceRankedGroup(snapshot.bottlenecks.unblockers, skip, maxCount),
+				blockedTasks: sliceRankedGroup(snapshot.bottlenecks.blockedTasks, skip, maxCount),
+				stalledWipTasks: sliceRankedGroup(snapshot.bottlenecks.stalledWipTasks, skip, maxCount),
+				staleBacklogTasks: sliceRankedGroup(snapshot.bottlenecks.staleBacklogTasks, skip, maxCount),
+				overdueTasks: sliceRankedGroup(snapshot.bottlenecks.overdueTasks, skip, maxCount),
+				dueSoonTasks: sliceRankedGroup(snapshot.bottlenecks.dueSoonTasks, skip, maxCount),
+			}
+		: snapshot.bottlenecks;
+
+	const rigor = hasSlice
+		? {
+				...snapshot.rigor,
+				unplannedInProgressTasks: sliceRankedGroup(snapshot.rigor.unplannedInProgressTasks, skip, maxCount),
+				readyToCloseParents: sliceStatisticsArray(snapshot.rigor.readyToCloseParents, skip, maxCount),
+				collisionPairs: sliceStatisticsArray(snapshot.rigor.collisionPairs, skip, maxCount),
+				predictedCollisions: sliceStatisticsArray(snapshot.rigor.predictedCollisions, skip, maxCount),
+				activeCollisions: sliceStatisticsArray(snapshot.rigor.activeCollisions, skip, maxCount),
+				codeHotspots: sliceStatisticsArray(snapshot.rigor.codeHotspots, skip, maxCount),
+			}
+		: snapshot.rigor;
+
+	const portfolio = snapshot.portfolio
+		? hasSlice
+			? {
+					...snapshot.portfolio,
+					nodes: sliceStatisticsArray(snapshot.portfolio.nodes, skip, maxCount),
+				}
+			: snapshot.portfolio
+		: undefined;
+
 	return {
 		schemaVersion: 1,
 		kind: "statistics" as const,
 		scope: snapshot.scope,
-		summary: snapshot.summary,
-		waiting: snapshot.waiting,
-		trends: snapshot.trends,
-		timings: snapshot.timings,
-		bottlenecks: snapshot.bottlenecks,
-		distributions: snapshot.distributions,
-		delivery: snapshot.delivery,
-		rigor: snapshot.rigor,
-		records: snapshot.records,
-		...(snapshot.portfolio ? { portfolio: snapshot.portfolio } : {}),
+		...(includeSection("summary") ? { summary: snapshot.summary } : {}),
+		...(includeSection("actions") ? { waiting } : {}),
+		...(includeSection("flow") ? { trends: snapshot.trends, timings: snapshot.timings } : {}),
+		...(includeSection("actions") ? { bottlenecks } : {}),
+		...(includeSection("flow") ? { distributions: snapshot.distributions, delivery: snapshot.delivery } : {}),
+		...(includeSection("actions") || includeSection("flow") ? { rigor } : {}),
+		...(includeSection("summary") ? { records: snapshot.records } : {}),
+		...(includeSection("portfolio") && portfolio ? { portfolio } : {}),
 	};
 }
 

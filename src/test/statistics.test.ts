@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { computeProjectStatistics, computeWorkspaceStatistics, getTaskStatistics } from "../core/statistics.ts";
+import {
+	computeProjectStatistics,
+	computeWorkspaceStatistics,
+	formatDurationHoursOrDays,
+	getTaskStatistics,
+} from "../core/statistics.ts";
 import type { Decision, Document, Milestone, Task } from "../types/index.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 
@@ -347,7 +352,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			}),
 			makeTask({
 				id: "BACK-4",
-				title: "Active unplanned WIP A",
+				title: "Stalled unplanned WIP",
 				status: "In Progress",
 				assignee: ["@alex"],
 				modifiedFiles: ["src/server/index.ts", "src/core/backlog.ts"],
@@ -360,7 +365,17 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 				status: "In Progress",
 				assignee: ["@agent"],
 				implementationPlan: "1. Update server routes",
-				modifiedFiles: ["src/server/project.ts"],
+				modifiedFiles: ["src/server/index.ts", "src/server/project.ts"],
+				createdDate: "2026-12-06",
+				updatedDate: "2026-12-07",
+			}),
+			makeTask({
+				id: "BACK-9",
+				title: "Active planned WIP C",
+				status: "In Progress",
+				assignee: ["@agent"],
+				implementationPlan: "1. Coordinate server startup",
+				modifiedFiles: ["src/server/index.ts", "src/server/other.ts"],
 				createdDate: "2026-12-06",
 				updatedDate: "2026-12-07",
 			}),
@@ -397,7 +412,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			{ id: "m-1", title: "2.0 Launch", dueDate: "2026-12-10", description: "", rawContent: "" },
 		];
 		if (tasks[0]) tasks[0].milestone = "m-1";
-		if (tasks[5]) tasks[5].milestone = "m-1";
+		if (tasks[6]) tasks[6].milestone = "m-1";
 
 		const decisions: Decision[] = [
 			{
@@ -432,33 +447,37 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		});
 
 		expect(snap.summary).toMatchObject({
-			totalTasks: 7,
-			openTasks: 5,
+			totalTasks: 8,
+			openTasks: 6,
 			completedTasks: 2,
 			boardDoneCount: 1,
 			archivedDoneCount: 1,
 			archivedCancelledCount: 1,
 			readyCount: 1,
 			unassignedReadyCount: 1,
-			inProgressCount: 2,
+			inProgressCount: 3,
 			blockedCount: 2,
 			stalledWipCount: 1,
 			overdueCount: 1,
 			openBugCount: 1,
-			waitingOnHumanCount: 3,
+			waitingOnHumanCount: 2,
+			draftCount: 1,
 		});
 
-		// Transitive dependency unblocker: BACK-1 unblocks both BACK-2 and BACK-3
+		// Transitive dependency unblocker: BACK-1 unblocks both BACK-2 and BACK-3 and immediately readies BACK-2
 		expect(snap.bottlenecks.unblockers.total).toBe(2);
 		expect(snap.bottlenecks.unblockers.items[0]).toMatchObject({
 			id: "BACK-1",
+			immediateReadyCount: 1,
+			immediateReadyIds: ["BACK-2"],
 			directDependentsCount: 1,
 			transitiveDependentsCount: 2,
 			dependentIds: ["BACK-2", "BACK-3"],
 		});
 
-		// Human question cascade: BACK-1 has an open question and transitively holds up 2 downstream tasks
+		// Human question cascade: BACK-1 has an open question and transitively holds up 2 downstream tasks; drafts stay separate
 		expect(snap.waiting).toMatchObject({
+			total: 2,
 			openQuestionsCount: 1,
 			downstreamBlockedByQuestionsCount: 2,
 			proposedDecisionsCount: 1,
@@ -468,16 +487,23 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		// Separated lead time vs active WIP age
 		expect(snap.timings.leadTime.count).toBe(2);
 		expect(snap.timings.leadTime.medianDays).toBe(3); // (4 days and 2 days)
-		expect(snap.timings.activeWipAge.count).toBe(2);
+		expect(snap.timings.activeWipAge.count).toBe(3);
 		expect(snap.timings.activeWipAge.maxDays).toBe(28);
 
-		// Active file collision in src/server across BACK-4 and BACK-5
+		// Exact file collision on src/server/index.ts across active non-stale BACK-5 and BACK-9 (stalled BACK-4 excluded; distinct files project.ts/other.ts do not collide)
 		expect(snap.rigor.activeCollisions).toHaveLength(1);
 		expect(snap.rigor.activeCollisions[0]).toMatchObject({
-			path: "src/server",
+			path: "src/server/index.ts",
 			activeInProgressCount: 2,
-			activeTaskIds: ["BACK-4", "BACK-5"],
+			activeTaskIds: ["BACK-5", "BACK-9"],
 		});
+		expect(snap.rigor.collisionPairs).toEqual([
+			{
+				taskA: "BACK-5",
+				taskB: "BACK-9",
+				sharedFiles: ["src/server/index.ts"],
+			},
+		]);
 		expect(snap.rigor.unplannedInProgressTasks.total).toBe(1);
 		expect(snap.rigor.unplannedInProgressTasks.items[0]?.id).toBe("BACK-4");
 		expect(snap.rigor.acceptanceCriteria).toMatchObject({ checked: 1, total: 2, percentage: 50 });
@@ -717,9 +743,258 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			expect(snap.summary.inProgressCount).toBe(1);
 			expect(snap.summary.readyCount).toBe(1);
 			expect(snap.summary.blockedCount).toBe(1);
-			expect(snap.summary.waitingOnHumanCount).toBe(3); // 1 task with question + 0 decisions + 2 waiting drafts
+			expect(snap.summary.waitingOnHumanCount).toBe(1); // 1 task with question + 0 decisions (drafts tracked separately)
+			expect(snap.waiting.draftCount).toBe(2);
 			expect(snap.bottlenecks.unblockers.total).toBe(1);
 			expect(snap.bottlenecks.unblockers.items[0]?.id).toBe("BACK-14");
 		}
+	});
+
+	test("Verifies 2.0 analytical invariants: immediate-ready unblocker ranking, 3-way blocker split, sub-48h lead time, Core Loop audit, response time, and workspace math", () => {
+		const snap = computeProjectStatistics({
+			projectName: "Analytical Suite",
+			priorities: ["None", "High"],
+			milestones: [{ id: "m-2", title: "Release Gate", dueDate: "2026-12-20", description: "", rawContent: "" }],
+			referenceDate: refDate,
+			tasks: [
+				// Unblocker A: transitive reach 2 (X -> Y), immediateReadyCount = 1 (only X becomes ready)
+				makeTask({ id: "BACK-101", title: "Deep chain blocker", status: "In Progress", updatedDate: "2026-12-07" }),
+				makeTask({ id: "BACK-102", title: "Chain mid", status: "To Do", dependencies: ["BACK-101"] }),
+				makeTask({ id: "BACK-103", title: "Chain leaf", status: "To Do", dependencies: ["BACK-102"] }),
+				// Unblocker B: transitive reach 2, immediateReadyCount = 2 (both dependents have no other blockers!) + gates m-2
+				makeTask({
+					id: "BACK-104",
+					title: "Immediate fan-out blocker",
+					status: "To Do",
+					priority: "High",
+					modifiedFiles: ["src/core/engine.ts"],
+				}),
+				makeTask({
+					id: "BACK-105",
+					title: "Fan-out 1",
+					status: "To Do",
+					milestone: "m-2",
+					dependencies: ["BACK-104"],
+				}),
+				makeTask({
+					id: "BACK-106",
+					title: "Fan-out 2",
+					status: "To Do",
+					dependencies: ["BACK-104"],
+				}),
+				// Blocked on unknown ID and abandoned archived task
+				makeTask({
+					id: "BACK-107",
+					title: "Blocked on ghost and abandoned",
+					status: "To Do",
+					priority: "None",
+					dependencies: ["BACK-999", "BACK-108"],
+				}),
+				makeTask({
+					id: "BACK-108",
+					title: "Abandoned experiment",
+					status: "To Do",
+					source: "archived",
+				}),
+				// Active WIP with modifiedFiles + multi-question age pairing + answered question
+				makeTask({
+					id: "BACK-109",
+					title: "Active engine work",
+					status: "In Progress",
+					assignee: ["@Claude"],
+					modifiedFiles: ["src/core/engine.ts"],
+					implementationPlan: "1. Refactor engine",
+					acceptanceCriteriaItems: [
+						{ index: 1, text: "Fast", checked: true },
+						{ index: 2, text: "Safe", checked: false },
+					],
+					questions: [
+						{
+							index: 1,
+							body: "Answered earlier",
+							createdDate: "2026-12-05T10:00:00Z",
+							answer: { body: "Yes", createdDate: "2026-12-05T16:00:00Z" },
+						},
+						{ index: 2, body: "Recent follow-up?", createdDate: "2026-12-07T12:00:00Z" },
+						{ index: 3, body: "Oldest open question?", createdDate: "2026-12-01T12:00:00Z" },
+					],
+					updatedDate: "2026-12-07",
+				}),
+				// Ready task referencing src/core/engine.ts -> predicted collision + missing priority
+				makeTask({
+					id: "BACK-110",
+					title: "Ready follow-up touching engine",
+					status: "To Do",
+					priority: undefined,
+					references: ["src/core/engine.ts"],
+				}),
+				// Open parent whose subtask is Done -> readyToCloseParents
+				makeTask({ id: "BACK-111", title: "Open parent epic", status: "In Progress", updatedDate: "2026-12-07" }),
+				makeTask({
+					id: "BACK-112",
+					title: "Completed child",
+					status: "Done",
+					parentTaskId: "BACK-111",
+					assignee: ["@claude"],
+					implementationPlan: "1. Ship child",
+					acceptanceCriteriaItems: [{ index: 1, text: "Works", checked: true }],
+					finalSummary: "Shipped cleanly",
+					createdDate: "2026-12-07T00:00:00Z",
+					updatedDate: "2026-12-07T06:00:00Z", // 6 hours lead time
+				}),
+			],
+		});
+
+		// 1. Immediate-ready unblocker BACK-104 ranks above BACK-101 and records gated milestone m-2
+		expect(snap.bottlenecks.unblockers.items[0]).toMatchObject({
+			id: "BACK-104",
+			immediateReadyCount: 2,
+			immediateReadyIds: ["BACK-105", "BACK-106"],
+			gatedMilestones: ["m-2"],
+		});
+		expect(snap.bottlenecks.unblockers.items[1]).toMatchObject({
+			id: "BACK-101",
+			immediateReadyCount: 1,
+			immediateReadyIds: ["BACK-102"],
+		});
+
+		// 2. 3-way blocker classification
+		expect(snap.bottlenecks.blockedByWorkCount).toBe(4); // 102, 103, 105, 106
+		expect(snap.bottlenecks.blockedByUnknownCount).toBe(1); // 107 -> BACK-999
+		expect(snap.bottlenecks.blockedByAbandonedCount).toBe(1); // 107 -> BACK-108
+		const b107 = snap.bottlenecks.blockedTasks.items.find((t) => t.id === "BACK-107");
+		expect(b107?.abandonedDependencies).toEqual(["BACK-108"]);
+		expect(b107?.missingDependencies).toEqual(["BACK-999"]);
+
+		// 3. Multi-question oldest pairing + human response time (6h)
+		expect(snap.waiting.questions[0]).toMatchObject({
+			questionIndex: 3,
+			questionBody: "Oldest open question?",
+			waitingDays: 7,
+			additionalQuestions: 1,
+		});
+		expect(snap.waiting.humanResponseTime).toMatchObject({
+			answeredCount: 1,
+			medianHours: 6,
+		});
+
+		// 4. Predicted collision + readyToCloseParents + sub-48h lead time + Core Loop audit + case-insensitive @claude
+		expect(snap.rigor.predictedCollisions).toHaveLength(1);
+		expect(snap.rigor.predictedCollisions[0]).toMatchObject({
+			activeTaskIds: ["BACK-109"],
+			overlappingFiles: ["src/core/engine.ts"],
+		});
+		expect(snap.rigor.readyToCloseParents.map((t) => t.id)).toEqual(["BACK-111"]);
+		expect(snap.timings.leadTime.medianHours).toBe(6);
+		expect(formatDurationHoursOrDays(snap.timings.leadTime.medianHours, snap.timings.leadTime.medianDays)).toBe("6h");
+		expect(snap.rigor.activeWipAcceptanceCriteria).toMatchObject({ checked: 1, total: 2, percentage: 50 });
+		expect(snap.rigor.finishedCoreLoopAudit).toMatchObject({
+			totalDone: 1,
+			fullLoopCount: 1,
+			fullLoopPercentage: 100,
+		});
+		expect(snap.distributions.assignees).toHaveLength(1);
+		expect(snap.distributions.assignees[0]?.total).toBe(2);
+
+		// 5. Configured priority "None" stays distinct from unprioritized tasks
+		const priorityLabels = snap.distributions.statusByPriority.map((p) => p.label);
+		expect(priorityLabels).toContain("None");
+		expect(priorityLabels).toContain("No priority");
+
+		// 6. Workspace rollup invariants: no To Do double-counting on blocked tasks, duplicate errored mount guard, pooled P85, project-scoped collisions, and window-invariant archetypes
+		const makeWorkspace = (windowDays: number | null) =>
+			computeWorkspaceStatistics({
+				scopeName: "Rollup Suite",
+				scopePath: "/ws",
+				referenceDate: refDate,
+				windowDays,
+				nodes: [
+					{
+						id: "svc-a",
+						name: "Service A",
+						path: "/ws/svc-a",
+						treePath: "svc-a",
+						projectInput: {
+							tasks: [
+								makeTask({
+									id: "A-1",
+									status: "In Progress",
+									modifiedFiles: ["src/index.ts"],
+									updatedDate: "2026-12-07",
+								}),
+								makeTask({
+									id: "A-2",
+									status: "In Progress",
+									modifiedFiles: ["src/index.ts"],
+									updatedDate: "2026-12-07",
+								}),
+								makeTask({ id: "A-3", status: "To Do", dependencies: ["A-1"] }),
+								makeTask({
+									id: "A-4",
+									status: "Done",
+									createdDate: "2026-12-01T00:00:00Z",
+									updatedDate: "2026-12-02T00:00:00Z", // 24h
+								}),
+							],
+						},
+					},
+					{
+						id: "svc-b",
+						name: "Service B",
+						path: "/ws/svc-b",
+						treePath: "svc-b",
+						projectInput: {
+							tasks: [
+								// Same relative path in a different subproject must NOT collide with svc-a
+								makeTask({
+									id: "B-1",
+									status: "In Progress",
+									modifiedFiles: ["src/index.ts"],
+									updatedDate: "2026-12-07",
+								}),
+								makeTask({ id: "B-2", status: "To Do", createdDate: "2026-09-01" }),
+								makeTask({
+									id: "B-3",
+									status: "Done",
+									createdDate: "2026-12-01T00:00:00Z",
+									updatedDate: "2026-12-05T00:00:00Z", // 96h
+								}),
+							],
+						},
+					},
+					{
+						id: "svc-broken",
+						name: "Broken Mount",
+						path: "/ws/svc-a",
+						treePath: "svc-broken",
+						error: "Duplicate or unreadable config",
+					},
+				],
+			});
+
+		const wsAll = makeWorkspace(null);
+		const ws14 = makeWorkspace(14);
+
+		// Total tasks = 4 in svc-a + 3 in svc-b = 7 (errored duplicate mount at /ws/svc-a is NOT double-counted)
+		expect(wsAll.summary.totalTasks).toBe(7);
+		// To Do tasks = A-3 (blocked To Do) + B-2 (ready To Do) = 2 (not 3!)
+		expect(wsAll.distributions.statusCounts["To Do"]).toBe(2);
+		// Exact collision inside svc-a is preserved on workspace rigor, while svc-b/src/index.ts stays isolated
+		expect(wsAll.rigor.collisionPairs).toEqual([
+			{
+				taskA: "A-1",
+				taskB: "A-2",
+				sharedFiles: ["svc-a:src/index.ts"],
+				projectId: "svc-a",
+			},
+		]);
+		// Pooled lead time valuesHours = [24, 96]
+		expect(wsAll.timings.leadTime.valuesHours).toEqual([24, 96]);
+		// Archetype for svc-b stays identical across All and 14d because archetypes use fixed 30d activity
+		expect(wsAll.portfolio?.nodes.find((n) => n.id === "svc-b")?.archetype).toBe(
+			ws14.portfolio?.nodes.find((n) => n.id === "svc-b")?.archetype,
+		);
+		// Error node remains visible in portfolio
+		expect(wsAll.portfolio?.nodes.find((n) => n.id === "svc-broken")?.error).toContain("unreadable");
 	});
 });

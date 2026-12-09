@@ -5856,51 +5856,90 @@ addHelpSchema(
 		.description("query project or workspace statistics as interactive TUI, --plain text, or --json")
 		.option("--plain", "print plain text statistics output")
 		.option("--json", "print versioned machine-readable JSON output")
-		.option("--days <days>", "time window in days (e.g. 14, 30, 90, or 'all'; default: 'all')"),
+		.option("--days <days>", "time window in days (e.g. 14, 30, 90, or 'all'; default: 'all')")
+		.option(
+			"--section <section>",
+			"narrow text or JSON output to summary, actions, flow, or portfolio (repeatable or comma-separated)",
+			createMultiValueAccumulator(),
+		)
+		.option("--max-count <n>", "limit ranked task/item lists in plain or JSON output to at most n items")
+		.option("--skip <n>", "skip the first n items of ranked lists in plain or JSON output"),
 	{
 		examples: [
 			"backlog statistics",
 			"backlog statistics --plain",
 			"backlog statistics --json",
 			"backlog statistics --days 30 --plain",
+			"backlog statistics --section actions --max-count 5 --json",
 			"backlog --project commerce statistics --json",
 		],
 	},
-).action(async (options: ReadOutputOptions & { days?: string }) => {
-	try {
-		const outputMode = getReadOutputMode(options);
-		if (!outputMode) return;
-		const { parseStatisticsWindowDays, runStatisticsCommand } = await import("./commands/statistics.ts");
-		const windowDays = parseStatisticsWindowDays(options.days);
-		if (windowDays === "invalid") {
-			console.error(`Invalid --days value "${options.days}". Provide a positive integer (1-3650) or "all".`);
-			process.exitCode = 1;
-			return;
-		}
+).action(
+	async (
+		options: ReadOutputOptions & {
+			days?: string;
+			section?: string[];
+			maxCount?: string;
+			skip?: string;
+		},
+		command: Command,
+	) => {
+		try {
+			const baseOutputMode = getReadOutputMode(options);
+			if (!baseOutputMode) return;
+			const parsedWindow = parseListWindow(
+				{ maxCount: options.maxCount, skip: options.skip, json: options.json },
+				command,
+				process.argv.slice(2),
+			);
+			if (!parsedWindow) return;
+			const { parseStatisticsSections, parseStatisticsWindowDays, runStatisticsCommand } = await import(
+				"./commands/statistics.ts"
+			);
+			const windowDays = parseStatisticsWindowDays(options.days);
+			if (windowDays === "invalid") {
+				console.error(`Invalid --days value "${options.days}". Provide a positive integer (1-3650) or "all".`);
+				process.exitCode = 1;
+				return;
+			}
+			const sections = parseStatisticsSections(options.section);
+			if (sections === "invalid") {
+				console.error(
+					`Invalid --section value "${(options.section ?? []).join(",")}". Use summary, actions, flow, or portfolio.`,
+				);
+				process.exitCode = 1;
+				return;
+			}
+			const forcesText = parsedWindow.forcesText || (sections !== null && sections.length > 0);
+			const outputMode = baseOutputMode === "interactive" && forcesText ? "plain" : baseOutputMode;
 
-		const context = await findBacklogContext(await requireRuntimeCwd());
-		if (!context) {
-			console.error("No Backlog.md project found. Run `backlog init` to initialize.");
-			process.exit(1);
-		}
-		if (context.kind === "project") {
-			const config = await new Core(context.root).filesystem.loadConfig();
-			if (!config) {
-				console.error("No backlog project found. Initialize one first with: backlog init");
+			const context = await findBacklogContext(await requireRuntimeCwd());
+			if (!context) {
+				console.error("No Backlog.md project found. Run `backlog init` to initialize.");
 				process.exit(1);
 			}
-		}
+			if (context.kind === "project") {
+				const config = await new Core(context.root).filesystem.loadConfig();
+				if (!config) {
+					console.error("No backlog project found. Initialize one first with: backlog init");
+					process.exit(1);
+				}
+			}
 
-		await runStatisticsCommand({
-			kind: context.kind,
-			root: context.root,
-			outputMode,
-			windowDays,
-		});
-	} catch (err) {
-		reportCommandFailure("Failed to compute statistics", err);
-	}
-});
+			await runStatisticsCommand({
+				kind: context.kind,
+				root: context.root,
+				outputMode,
+				windowDays,
+				sections,
+				maxCount: parsedWindow.maxCount,
+				skip: options.skip !== undefined ? parsedWindow.skip : undefined,
+			});
+		} catch (err) {
+			reportCommandFailure("Failed to compute statistics", err);
+		}
+	},
+);
 
 registerWorkspaceCommands(program);
 

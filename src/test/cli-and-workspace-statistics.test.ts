@@ -145,7 +145,7 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(wsEnvelope.summary.blockedCount).toBe(1);
 		expect(wsEnvelope.portfolio?.nodes.some((n) => n.id === "platform" && n.isSuperproject)).toBe(true);
 
-		// 2. Workspace plain-text contract
+		// 2. Workspace plain-text contract (0 drafts -> Drafts to Triage section omitted)
 		const wsPlain = await captureStdout(() =>
 			runStatisticsCommand({
 				kind: "workspace",
@@ -155,10 +155,63 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 			}),
 		);
 		expect(wsPlain).toContain("Acme Cloud");
+		expect(wsPlain).toContain("Next (Live Action Queue):");
 		expect(wsPlain).toContain("Workspace Portfolio:");
 		expect(wsPlain).toContain("API Gateway");
 		expect(wsPlain).toContain("Worker Engine");
 		expect(wsPlain).toContain("Mobile App");
+		expect(wsPlain).not.toContain("Drafts to Triage");
+
+		// 2b. Opt-in --section, --max-count, and --skip narrowing on JSON and plain text
+		await apiCore.createTaskFromInput({
+			title: "Second dependent on auth",
+			status: "To Do",
+			dependencies: [createdApiTask.task.id],
+		});
+		await apiCore.filesystem.saveDraft({
+			id: "DRAFT-1",
+			title: "Parked idea",
+			status: "Draft",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-12-08",
+			rawContent: "",
+		});
+
+		const narrowedJsonRaw = await captureStdout(() =>
+			runStatisticsCommand({
+				kind: "project",
+				root: apiDir,
+				outputMode: "json",
+				sections: ["actions"],
+				maxCount: 1,
+				skip: 0,
+			}),
+		);
+		const narrowedEnvelope = JSON.parse(narrowedJsonRaw) as Record<string, unknown> & {
+			bottlenecks: StatisticsSnapshot["bottlenecks"];
+			waiting: StatisticsSnapshot["waiting"];
+		};
+		expect(narrowedEnvelope.kind).toBe("statistics");
+		expect(narrowedEnvelope.summary).toBeUndefined();
+		expect(narrowedEnvelope.trends).toBeUndefined();
+		expect(narrowedEnvelope.bottlenecks.blockedTasks.total).toBe(2);
+		expect(narrowedEnvelope.bottlenecks.blockedTasks.items).toHaveLength(1);
+		expect(narrowedEnvelope.waiting.draftCount).toBe(1);
+		expect(narrowedEnvelope.waiting.drafts).toHaveLength(1);
+
+		const withDraftPlain = await captureStdout(() =>
+			runStatisticsCommand({
+				kind: "project",
+				root: apiDir,
+				outputMode: "plain",
+				sections: ["actions"],
+				maxCount: 1,
+			}),
+		);
+		expect(withDraftPlain).toContain("Drafts to Triage (1):");
+		expect(withDraftPlain).not.toContain("Period Flow & Pace");
 
 		// 3. Single-project JSON contract (unbounded All window)
 		const apiJsonRaw = await captureStdout(() =>
@@ -173,9 +226,11 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(apiEnvelope.kind).toBe("statistics");
 		expect(apiEnvelope.scope.kind).toBe("project");
 		expect(apiEnvelope.scope.windowDays).toBeNull();
-		expect(apiEnvelope.summary.totalTasks).toBe(2);
+		expect(apiEnvelope.summary.totalTasks).toBe(3);
 		expect(apiEnvelope.bottlenecks.unblockers.total).toBe(1);
 		expect(apiEnvelope.bottlenecks.unblockers.items[0]?.id).toBe(createdApiTask.task.id);
+		expect(apiEnvelope.trends).toBeDefined();
+		expect(apiEnvelope.distributions).toBeDefined();
 
 		// 4. Workspace HTTP server routes (/workspace/api/statistics, /projects/platform/api/statistics, /statistics)
 		const server = new BacklogServer({
@@ -205,7 +260,7 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		const domainStats = (await domainStatsRes.json()) as StatisticsSnapshot;
 		expect(domainStats.scope.kind).toBe("workspace");
 		expect(domainStats.scope.projectCount).toBe(2);
-		expect(domainStats.summary.totalTasks).toBe(3);
+		expect(domainStats.summary.totalTasks).toBe(4);
 
 		const spaRes = await fetch(`http://127.0.0.1:${port}/statistics`);
 		expect(spaRes.status).toBe(200);

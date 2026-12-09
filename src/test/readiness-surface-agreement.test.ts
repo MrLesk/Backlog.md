@@ -181,6 +181,25 @@ describe("readiness agreement across surfaces", () => {
 		expect(generateDetailContent(toTaskDetail(blocked, corpus)).bodyContent.join("\n")).toContain(
 			"● Blocked by TASK-3",
 		);
+
+		// Statistics CLI JSON and Core statistics share the exact same readiness verdict.
+		const statsResult = await runCli(["statistics", "--json"]);
+		expect(statsResult.exitCode).toBe(0);
+		const stats = JSON.parse(statsResult.stdout.toString());
+		expect(stats.summary.readyCount).toBe(readyIds.length);
+		expect(stats.summary.blockedCount).toBe(2);
+		expect(stats.bottlenecks.blockedByWorkCount).toBe(1);
+		expect(stats.bottlenecks.blockedByUnknownCount).toBe(1);
+		expect(stats.bottlenecks.blockedByAbandonedCount).toBe(0);
+		expect(stats.bottlenecks.blockedTasks.items.map((item: { id: string }) => item.id).sort()).toEqual([
+			"TASK-4",
+			"TASK-5",
+		]);
+		expect(stats.bottlenecks.unblockers.items[0]).toMatchObject({
+			id: "TASK-3",
+			immediateReadyCount: 1,
+			immediateReadyIds: ["TASK-4"],
+		});
 	});
 
 	it("fails closed on a dependency identity more than one record claims", async () => {
@@ -239,6 +258,19 @@ describe("readiness agreement across surfaces", () => {
 		const corpus = await tuiCorpus();
 		const contestedDependent = withReadiness(corpus.tasks, corpus).find((row) => row.id === "TASK-8");
 		expect(contestedDependent?.isReady).toBe(false);
+
+		const statsResult = await runCli(["statistics", "--json"]);
+		expect(statsResult.exitCode).toBe(0);
+		const stats = JSON.parse(statsResult.stdout.toString());
+		expect(stats.scope.contestedIds).toContain("TASK-7");
+		const blockedTask8 = stats.bottlenecks.blockedTasks.items.find((item: { id: string }) => item.id === "TASK-8");
+		expect(blockedTask8).toMatchObject({
+			id: "TASK-8",
+			isReady: false,
+			isBlocked: true,
+			blockingDependencies: [],
+			missingDependencies: ["task-7"],
+		});
 	});
 });
 
