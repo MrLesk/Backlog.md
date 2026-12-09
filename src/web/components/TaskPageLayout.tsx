@@ -1,9 +1,12 @@
 import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import { pageLabelOf } from "../lib/app-pages.ts";
+import { buildPopPanelNavigation, readPanelNavigationState } from "../lib/record-panel.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
+import { getEditorToolbarLabels } from "./markdown-editor/labels.ts";
 import { Breadcrumb } from "./PageHeader";
 
 /** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
@@ -64,8 +67,12 @@ export default function TaskPageLayout({
 	onKeyDownCapture,
 	file,
 }: TaskPageLayoutProps) {
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
+	const addressBarLocation = useAddressBarLocation();
+	const navigate = useNavigate();
 	const isPanel = presentation === "panel";
+	const panelNav = readPanelNavigationState(addressBarLocation.state);
+	const previousPanelItem = isPanel ? panelNav.panelStack?.at(-1) : undefined;
 	const pageRef = useRef<HTMLElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	// Where the task text was scrolled to, kept while it is shown, so returning from a file goes back there.
@@ -74,11 +81,12 @@ export default function TaskPageLayout({
 	const fileOpenerRef = useRef<HTMLElement | null>(null);
 	const filePath = file?.path;
 
-	// A task that opens, here or in place of another one, starts at its top with keyboard focus on the page. Focus goes
-	// back to what opened the task when the page closes: TaskPageLayer in Layout.tsx does that.
+	// A task that opens, here or in place of another one, starts at its top (or saved panel stack scroll) with keyboard focus on the page.
 	useEffect(() => {
 		pageRef.current?.focus({ preventScroll: true });
-		if (bodyRef.current) bodyRef.current.scrollTop = 0;
+		const targetScroll = isPanel ? (panelNav.restorePanelScrollTop ?? 0) : 0;
+		taskTextScrollTopRef.current = targetScroll;
+		if (bodyRef.current) bodyRef.current.scrollTop = targetScroll;
 	}, [taskId]);
 
 	// The page's keys (E, Escape, Cmd/Ctrl+S) reach it only while focus is inside it. When a control of the page that had
@@ -156,6 +164,20 @@ export default function TaskPageLayout({
 			>
 				<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "panel-gutter"}`}>
 					<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+						{previousPanelItem && !file && (
+							<button
+								type="button"
+								disabled={closeDisabled}
+								onClick={() => {
+									const popNav = buildPopPanelNavigation(addressBarLocation);
+									if (popNav) navigate(popNav.to, { state: popNav.state, replace: true });
+								}}
+								className={QUIET_CONTROL}
+							>
+								<span aria-hidden="true">&larr;</span>
+								<span>{getEditorToolbarLabels(locale).backTo(previousPanelItem.id)}</span>
+							</button>
+						)}
 						<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
 						<div className="ml-auto flex shrink-0 items-center gap-1.5">
 							{!file && actions}
@@ -188,7 +210,7 @@ export default function TaskPageLayout({
 					</div>
 					{isPanel && !file && heading && <div className="max-h-[25dvh] overflow-y-auto px-2 -mx-2 pb-4">{heading}</div>}
 				</header>
-				<div ref={bodyRef} onScroll={() => {
+				<div ref={bodyRef} data-panel-scroll-body={isPanel ? "true" : undefined} onScroll={() => {
 					if (!file && bodyRef.current) taskTextScrollTopRef.current = bodyRef.current.scrollTop;
 				}} className={`min-h-0 flex-1 overflow-y-auto pt-6 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "panel-gutter"}`}>
 					{main !== undefined && (

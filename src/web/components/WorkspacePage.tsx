@@ -13,8 +13,10 @@ import { ThemeProvider } from "../contexts/ThemeContext";
 import { type ReportDependencyCleanup, useDependencyCleanupNotice } from "../hooks/useDependencyCleanupNotice";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { overviewTaskProject, readTaskRouteState, type TaskPresentation, taskRouteOf } from "../lib/task-links";
+import { readActivePanelRecord } from "../lib/record-panel";
 import { projectPageBase } from "../lib/workspace";
 import { TaskPageLayer } from "./Layout";
+import RecordInspectPanel from "./RecordInspectPanel";
 import { ProjectMark } from "./ProjectMark";
 import { useCloseTaskRoute } from "./TaskLink";
 import TaskPageLayout from "./TaskPageLayout";
@@ -127,6 +129,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const location = useLocation();
 	const navigate = useNavigate();
 	const { workspaceRecords } = useBrowserAccess();
+	const hasOverlayPanel = Boolean(readActivePanelRecord(location)?.overlay);
 	const route = workspaceRecords ? null : taskRouteOf(location);
 	const selectedId = route ? overviewTaskProject(location) : undefined;
 	const isRootTask = selectedId === ".";
@@ -159,7 +162,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	return (
 		<BrowserFrame navigation={(drawer) => <SideNavigation {...drawer} />}>
 			<main tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus-ring">
-				<div inert={Boolean(hasValidOwner && route)} className="flex min-h-0 flex-1 flex-col">
+				<div inert={Boolean((hasValidOwner && route) || hasOverlayPanel)} className="flex min-h-0 flex-1 flex-col">
 					<ScopeBreadcrumbBar scopeId={scopeId} subTabSuffix={subTabSuffix} />
 					{!workspaceRecords && !isAllTasks && !isArchitecture && !isStatistics && (
 						<PageHeader
@@ -207,6 +210,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 						</BrowserAccessProvider>
 					</TaskPageLayer>
 				)}
+				<RecordInspectPanel />
 			</main>
 			{error && <TaskRouteNotice message={error} onDismiss={dismissNotice} />}
 			{toast}

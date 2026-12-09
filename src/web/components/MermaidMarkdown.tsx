@@ -1,11 +1,18 @@
 import type { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as markdownText } from "mdast-util-to-string";
 import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from "react";
-import { Link, useHref } from "react-router-dom";
-import MDEditor from "@uiw/react-md-editor";
+import { Link, useHref, useNavigate } from "react-router-dom";
+import MarkdownPreview from "@uiw/react-markdown-preview";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
+import {
+	buildOpenPanelNavigation,
+	type PanelRecordKind,
+	readActivePanelRecord,
+} from "../lib/record-panel";
+import { taskRouteOf } from "../lib/task-links";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
@@ -78,30 +85,82 @@ function openPublishedHeading(event: MouseEvent<HTMLDivElement>) {
 	document.getElementById(href.slice(1))?.scrollIntoView();
 }
 
+function isPlainLeftClick(event: MouseEvent): boolean {
+	return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+function enclosingPanelScrollTop(target: EventTarget | null): number {
+	const element = target instanceof Element ? target : null;
+	const scrollBody = element?.closest<HTMLElement>("[data-panel-scroll-body]");
+	return scrollBody?.scrollTop ?? 0;
+}
+
 /**
- * A link in Markdown. A task ID the text names (see createTaskIdLinkPlugin) becomes a TaskLink, so it opens the task
- * like every other task link and closing the task returns here; any other link stays as written.
+ * A link in Markdown. Recognized task, document, and decision IDs open in the right slide-over panel
+ * with a Back navigation stack on plain click, while keeping real hrefs so Cmd/Ctrl+Click opens a new tab.
  */
 function MarkdownLink({
 	node: _node,
 	"data-task-id": taskId,
 	"data-record-path": recordPath,
+	"data-record-kind": recordKind,
+	"data-record-id": recordId,
 	...props
-}: ComponentProps<"a"> & { node?: unknown; "data-task-id"?: string; "data-record-path"?: string }) {
+}: ComponentProps<"a"> & {
+	node?: unknown;
+	"data-task-id"?: string;
+	"data-record-path"?: string;
+	"data-record-kind"?: PanelRecordKind;
+	"data-record-id"?: string;
+}) {
 	const index = useTaskIdIndex();
 	const { projectId, workspaceRecords } = useBrowserAccess();
+	const addressBarLocation = useAddressBarLocation();
+	const navigate = useNavigate();
 	const routerRoot = useHref("/");
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
 	if (task) {
-		const { href: _href, ...linkProps } = props;
-		return <TaskLink {...linkProps} task={task} />;
+		const { href: _href, onClick, ...linkProps } = props;
+		return (
+			<TaskLink
+				{...linkProps}
+				task={task}
+				onClick={(event) => {
+					onClick?.(event);
+					if (event.defaultPrevented || !isPlainLeftClick(event)) return;
+					const hasPanel = Boolean(readActivePanelRecord(addressBarLocation));
+					const onTaskPage = taskRouteOf(addressBarLocation)?.presentation === "page";
+					if (hasPanel || onTaskPage) {
+						event.preventDefault();
+						const scrollTop = enclosingPanelScrollTop(event.currentTarget);
+						const nav = buildOpenPanelNavigation(addressBarLocation, { kind: "task", id: task.id }, scrollTop);
+						navigate(nav.to, { state: nav.state, replace: nav.replace });
+					}
+				}}
+			/>
+		);
 	}
 	if (recordPath) {
 		if (routerRoot === "/" && (projectId || workspaceRecords)) {
 			return <a {...props} />;
 		}
-		const { href: _href, ...linkProps } = props;
-		return <Link to={recordPath} {...linkProps} />;
+		const { href: _href, onClick, ...linkProps } = props;
+		return (
+			<Link
+				to={recordPath}
+				{...linkProps}
+				onClick={(event) => {
+					onClick?.(event);
+					if (event.defaultPrevented || !isPlainLeftClick(event)) return;
+					if (recordKind && recordId) {
+						event.preventDefault();
+						const scrollTop = enclosingPanelScrollTop(event.currentTarget);
+						const nav = buildOpenPanelNavigation(addressBarLocation, { kind: recordKind, id: recordId }, scrollTop);
+						navigate(nav.to, { state: nav.state, replace: nav.replace });
+					}
+				}}
+			/>
+		);
 	}
 	return <a {...props} />;
 }
@@ -146,7 +205,7 @@ export default function MermaidMarkdown({ source, theme = "light", omitLeadingTi
 
 	return (
 		<div key={theme} ref={ref} className="wmde-markdown" onClick={canWrite ? undefined : openPublishedHeading}>
-			<MDEditor.Markdown
+			<MarkdownPreview
 				key={source}
 				source={source}
 				urlTransform={canWrite ? (url, key) => liveLinkUrl(url, key, projectId, workspaceRecords) : publishedLinkUrl}

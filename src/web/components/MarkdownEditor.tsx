@@ -1,18 +1,67 @@
-import MDEditor from "@uiw/react-md-editor";
-import { type ClipboardEvent, type DragEvent, useEffect, useId, useRef, useState } from "react";
+import { EditorState } from "@codemirror/state";
+import { EditorView, placeholder as cmPlaceholder } from "@codemirror/view";
+import {
+	type ClipboardEvent,
+	type DragEvent,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { useNavigate } from "react-router-dom";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import { useTheme } from "../contexts/ThemeContext";
+import {
+	buildOpenPanelNavigation,
+	listAllLinkableRecords,
+	type ResolvedRecordLink,
+} from "../lib/record-panel";
 import MermaidMarkdown from "./MermaidMarkdown";
+import {
+	createEditorCompartments,
+	createMarkdownEditorState,
+	ensureDomRangeRects,
+	type HoverRecordPayload,
+	refreshEditorDecorations,
+} from "./markdown-editor/codemirror-setup";
+import type { BlockStyleKey } from "./markdown-editor/commands";
+import EditorToolbar from "./markdown-editor/EditorToolbar";
+import { type EditorToolbarLabels, getEditorToolbarLabels } from "./markdown-editor/labels";
 
 export type MarkdownEditorViewMode = "write" | "split" | "preview";
+
+const EDITOR_MODE_STORAGE_KEY = "backlog.markdownEditorMode";
+
+function readPersistedEditorMode(fallback: MarkdownEditorViewMode): MarkdownEditorViewMode {
+	if (typeof window === "undefined") return fallback;
+	try {
+		const saved = window.localStorage?.getItem(EDITOR_MODE_STORAGE_KEY);
+		if (saved === "write" || saved === "split" || saved === "preview") return saved;
+	} catch {
+		// Storage unavailable
+	}
+	return fallback;
+}
+
+function writePersistedEditorMode(mode: MarkdownEditorViewMode): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage?.setItem(EDITOR_MODE_STORAGE_KEY, mode);
+	} catch {
+		// Storage unavailable
+	}
+}
 
 interface MarkdownEditorProps {
 	value: string;
 	onChange: (value: string) => void;
-	/** In pixels, or a CSS length such as "65vh". The person can drag the editor taller. */
+	/** In pixels, or a CSS length such as "65vh". */
 	height: number | string;
-	/** The accessible name of the text, such as "Context". Without one, the library names it "Markdown editor". */
+	/** The accessible name of the text, such as "Context". Without one, defaults to "Markdown editor". */
 	label?: string;
 	placeholder?: string;
 	/** Explicit dirty flag; defaults to comparing `value` against the initial value when mounted. */
@@ -44,9 +93,68 @@ function cssHeight(height: number | string): string {
 	return typeof height === "number" ? `${height}px` : height;
 }
 
+function RecordHoverCard({
+	record,
+	top,
+	left,
+	labels,
+	onOpenPanel,
+	onMouseEnter,
+	onMouseLeave,
+}: {
+	record: ResolvedRecordLink;
+	top: number;
+	left: number;
+	labels: EditorToolbarLabels;
+	onOpenPanel: () => void;
+	onMouseEnter: () => void;
+	onMouseLeave: () => void;
+}) {
+	return (
+		<div
+			onMouseEnter={onMouseEnter}
+			onMouseLeave={onMouseLeave}
+			style={{ top: `${top}px`, left: `${left}px` }}
+			className="absolute z-50 w-72 rounded-[9px] border border-line bg-surface p-2.5 text-xs shadow-xl"
+		>
+			<div className="mb-1 flex items-center justify-between gap-2">
+				<span className="font-mono font-semibold text-accent-text">
+					{record.id} · {record.kind}
+				</span>
+				{record.status && (
+					<span className="rounded-[4px] bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-ink-2">
+						{record.status}
+					</span>
+				)}
+			</div>
+			<div className="mb-2 line-clamp-2 font-medium text-ink">{record.title}</div>
+			<div className="flex items-center justify-between gap-2 border-t border-line-soft pt-1.5">
+				<button
+					type="button"
+					onClick={onOpenPanel}
+					className="font-medium text-accent-text hover:underline focus-ring"
+				>
+					{labels.openInPanel}
+				</button>
+				<a
+					href={record.href}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="inline-flex items-center gap-1 font-medium text-ink-2 hover:text-ink hover:underline focus-ring"
+				>
+					<span>{labels.openInNewTab}</span>
+					<span aria-hidden="true">&#8599;</span>
+				</a>
+			</div>
+		</div>
+	);
+}
+
 /**
- * The Markdown editor of the task, document and decision pages: Write / Split / Preview modes, drag-and-drop and
- * clipboard image/PDF attachment into `backlog/assets/`, and unsaved-changes tab unload protection.
+ * The Markdown editor of the task, document and decision pages: CodeMirror 6 zero-shift Write surface,
+ * Write / Split / Preview tabs persisted in localStorage, Jira/GitHub rich formatting toolbar, drag-and-drop and
+ * clipboard image/PDF attachment into `backlog/assets/`, rich HTML paste-as-Markdown, Write-mode record hover cards,
+ * and unsaved-changes tab unload protection.
  */
 export default function MarkdownEditor({
 	value,
@@ -55,23 +163,44 @@ export default function MarkdownEditor({
 	label,
 	placeholder,
 	dirty,
-	defaultMode = "write",
+	defaultMode,
 }: MarkdownEditorProps) {
 	const { theme } = useTheme();
-	const { canWrite, apiClient } = useBrowserAccess();
-	const { t } = useI18n();
-	const [mode, setMode] = useState<MarkdownEditorViewMode>(defaultMode);
+	const { canWrite, apiClient, projectId, workspaceRecords } = useBrowserAccess();
+	const { t, locale } = useI18n();
+	const recordLinkIndices = useRecordLinkIndices();
+	const location = useAddressBarLocation();
+	const navigate = useNavigate();
+	const toolbarLabels = useMemo(() => getEditorToolbarLabels(locale), [locale]);
+
+	const [mode, setMode] = useState<MarkdownEditorViewMode>(() =>
+		defaultMode ?? readPersistedEditorMode("write"),
+	);
+	const [activeStyle, setActiveStyle] = useState<BlockStyleKey>("p");
+	const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+	const [linkMenuToken, setLinkMenuToken] = useState(0);
 	const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 	const [uploadingCount, setUploadingCount] = useState(0);
 	const [uploadError, setUploadError] = useState("");
+	const [hoverCard, setHoverCard] = useState<{ record: ResolvedRecordLink; top: number; left: number } | null>(null);
+
 	const containerRef = useRef<HTMLDivElement | null>(null);
+	const cmHostRef = useRef<HTMLDivElement | null>(null);
+	const cmViewRef = useRef<EditorView | null>(null);
+	const compartmentsRef = useRef(createEditorCompartments());
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
+	const hoverHideTimerRef = useRef<number | null>(null);
 	const dragDepthRef = useRef(0);
 	const uploadTokenCounterRef = useRef(0);
 	const initialValueRef = useRef(value);
 	const latestValueRef = useRef(value);
 	latestValueRef.current = value;
 	const fileInputId = useId();
+
+	const linkableRecords = useMemo(
+		() => listAllLinkableRecords(recordLinkIndices, projectId, workspaceRecords),
+		[recordLinkIndices, projectId, workspaceRecords],
+	);
 
 	const hasUnsavedChanges = canWrite && (dirty ?? value !== initialValueRef.current);
 
@@ -85,6 +214,11 @@ export default function MarkdownEditor({
 		return () => window.removeEventListener("beforeunload", handleBeforeUnload);
 	}, [hasUnsavedChanges]);
 
+	function selectMode(nextMode: MarkdownEditorViewMode) {
+		setMode(nextMode);
+		writePersistedEditorMode(nextMode);
+	}
+
 	function applyNextValue(next: string) {
 		latestValueRef.current = next;
 		onChange(next);
@@ -93,10 +227,10 @@ export default function MarkdownEditor({
 	async function uploadFiles(files: File[]) {
 		if (!canWrite || files.length === 0) return;
 		setUploadError("");
-		const textarea = containerRef.current?.querySelector("textarea") ?? null;
+		const view = cmViewRef.current;
 		const current = latestValueRef.current;
-		const start = textarea ? (textarea.selectionStart ?? current.length) : current.length;
-		const end = textarea ? (textarea.selectionEnd ?? start) : start;
+		const start = view ? view.state.selection.main.from : current.length;
+		const end = view ? view.state.selection.main.to : start;
 
 		const jobs = files.map((file) => {
 			uploadTokenCounterRef.current += 1;
@@ -130,8 +264,106 @@ export default function MarkdownEditor({
 		}
 	}
 
-	function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
-		if (!canWrite) return;
+	const callbacksRef = useRef({
+		onDocChange: (next: string) => applyNextValue(next),
+		onCursorUpdate: (style: BlockStyleKey, pos: { line: number; col: number }) => {
+			setActiveStyle(style);
+			setCursorPos(pos);
+		},
+		onOpenLinkDialog: () => setLinkMenuToken((token) => token + 1),
+		onPasteFiles: (data: DataTransfer | null) => {
+			if (!canWrite) return false;
+			const files = extractClipboardFiles(data);
+			if (files.length === 0) return false;
+			void uploadFiles(files);
+			return true;
+		},
+		onHoverRecord: (payload: HoverRecordPayload | null) => {
+			if (hoverHideTimerRef.current !== null) {
+				window.clearTimeout(hoverHideTimerRef.current);
+				hoverHideTimerRef.current = null;
+			}
+			if (!payload) {
+				hoverHideTimerRef.current = window.setTimeout(() => setHoverCard(null), 180);
+				return;
+			}
+			const shellRect = containerRef.current?.getBoundingClientRect();
+			if (!shellRect) return;
+			const top = Math.max(8, payload.rect.bottom - shellRect.top + 6);
+			const left = Math.min(Math.max(8, shellRect.width - 296), Math.max(8, payload.rect.left - shellRect.left));
+			setHoverCard({ record: payload.record, top, left });
+		},
+		getRecordContext: () => ({ indices: recordLinkIndices, projectId, workspaceRecords }),
+	});
+	callbacksRef.current.onDocChange = (next: string) => applyNextValue(next);
+	callbacksRef.current.onPasteFiles = (data: DataTransfer | null) => {
+		if (!canWrite) return false;
+		const files = extractClipboardFiles(data);
+		if (files.length === 0) return false;
+		void uploadFiles(files);
+		return true;
+	};
+	callbacksRef.current.getRecordContext = () => ({ indices: recordLinkIndices, projectId, workspaceRecords });
+
+	// Mount / unmount CodeMirror 6 when Write or Split mode is visible
+	const showWritePane = mode !== "preview";
+	useEffect(() => {
+		if (!showWritePane || !cmHostRef.current) return;
+		ensureDomRangeRects(cmHostRef.current);
+		const state = createMarkdownEditorState({
+			initialDoc: latestValueRef.current,
+			canWrite,
+			label,
+			placeholder,
+			compartments: compartmentsRef.current,
+			callbacksRef,
+		});
+		const view = new EditorView({ state, parent: cmHostRef.current });
+		cmViewRef.current = view;
+		return () => {
+			view.destroy();
+			cmViewRef.current = null;
+		};
+	}, [showWritePane]);
+
+	// Sync external value updates into CodeMirror without disturbing in-flight edits
+	useEffect(() => {
+		const view = cmViewRef.current;
+		if (!view) return;
+		const currentDoc = view.state.doc.toString();
+		if (currentDoc !== value) {
+			const clampedAnchor = Math.min(view.state.selection.main.anchor, value.length);
+			view.dispatch({
+				changes: { from: 0, to: currentDoc.length, insert: value },
+				selection: { anchor: clampedAnchor },
+			});
+		}
+	}, [value]);
+
+	// Reconfigure compartments when props or link indices change
+	useEffect(() => {
+		const view = cmViewRef.current;
+		if (!view) return;
+		const comp = compartmentsRef.current;
+		view.dispatch({
+			effects: [
+				comp.readOnly.reconfigure([EditorState.readOnly.of(!canWrite), EditorView.editable.of(canWrite)]),
+				comp.placeholder.reconfigure(placeholder ? cmPlaceholder(placeholder) : []),
+				comp.ariaLabel.reconfigure(EditorView.contentAttributes.of({ "aria-label": label ?? "Markdown editor" })),
+			],
+		});
+	}, [canWrite, label, placeholder]);
+
+	useEffect(() => {
+		refreshEditorDecorations(cmViewRef.current, compartmentsRef.current, () => ({
+			indices: recordLinkIndices,
+			projectId,
+			workspaceRecords,
+		}));
+	}, [recordLinkIndices, projectId, workspaceRecords]);
+
+	function handleContainerPaste(event: ClipboardEvent<HTMLDivElement>) {
+		if (!canWrite || event.defaultPrevented) return;
 		const files = extractClipboardFiles(event.clipboardData);
 		if (files.length === 0) return;
 		event.preventDefault();
@@ -169,12 +401,14 @@ export default function MarkdownEditor({
 		dragDepthRef.current = 0;
 		setIsDraggingFiles(false);
 		const files = Array.from(event.dataTransfer?.files ?? []).filter(isUploadableAsset);
-		if (files.length > 0) {
-			void uploadFiles(files);
-		}
+		if (files.length > 0) void uploadFiles(files);
 	}
 
 	const resolvedHeight = cssHeight(height);
+	const bodyGridClass =
+		mode === "split"
+			? "grid grid-cols-1 divide-y divide-line-soft md:grid-cols-2 md:divide-x md:divide-y-0"
+			: "grid grid-cols-1";
 	const modeOptions: Array<{ key: MarkdownEditorViewMode; label: string }> = [
 		{ key: "write", label: t("editor.write") },
 		{ key: "split", label: t("editor.split") },
@@ -184,39 +418,61 @@ export default function MarkdownEditor({
 	return (
 		<div
 			ref={containerRef}
-			onPaste={handlePaste}
+			onPaste={handleContainerPaste}
 			onDragEnter={handleDragEnter}
 			onDragOver={handleDragOver}
 			onDragLeave={handleDragLeave}
 			onDrop={handleDrop}
-			className={`task-markdown relative overflow-hidden rounded-control border bg-surface ${
+			className={`task-markdown relative rounded-[10px] border bg-surface ${
 				isDraggingFiles ? "border-accent-strong ring-2 ring-accent-strong/30" : "border-line"
 			}`}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-surface-2/60 px-2.5 py-1.5">
-				<div role="group" aria-label={t("editor.modeLabel")} className="inline-flex gap-0.5 rounded-[7px] bg-surface-2 p-0.5">
+			{/* Hidden file input shared by toolbar and footer */}
+			<input
+				ref={fileInputRef}
+				id={fileInputId}
+				type="file"
+				accept="image/*,application/pdf"
+				multiple
+				className="sr-only"
+				onChange={(event) => {
+					const selected = Array.from(event.currentTarget.files ?? []).filter(isUploadableAsset);
+					event.currentTarget.value = "";
+					if (selected.length > 0) void uploadFiles(selected);
+				}}
+			/>
+
+			{/* GitHub-style Header Tab Strip */}
+			<div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[10px] border-b border-line bg-surface-2 px-3 pt-2">
+				<div role="group" aria-label={t("editor.modeLabel")} className="flex items-center gap-1">
 					{modeOptions.map((option) => (
 						<button
 							key={option.key}
 							type="button"
 							aria-pressed={mode === option.key}
-							onClick={() => setMode(option.key)}
-							className="rounded-[5px] px-2 py-0.5 text-xs font-medium text-ink-2 hover:text-ink focus-ring aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:ring-1 aria-pressed:ring-line"
+							onClick={() => selectMode(option.key)}
+							className="gh-editor-tab focus-ring"
 						>
 							{option.label}
 						</button>
 					))}
 				</div>
-				{canWrite && (
-					<AttachAssetButton
-						inputId={fileInputId}
-						inputRef={fileInputRef}
-						disabled={uploadingCount > 0}
-						label={t("editor.attachFile")}
-						onFilesSelected={(selected) => void uploadFiles(selected)}
-					/>
-				)}
 			</div>
+
+			{/* Jira-style Rich Formatting Toolbar */}
+			{canWrite && showWritePane && (
+				<EditorToolbar
+					viewRef={cmViewRef}
+					activeStyle={activeStyle}
+					labels={toolbarLabels}
+					attachLabel={t("editor.attachFile")}
+					uploading={uploadingCount > 0}
+					onTriggerAttach={() => fileInputRef.current?.click()}
+					records={linkableRecords}
+					linkMenuRequestToken={linkMenuToken}
+				/>
+			)}
+
 			{uploadError && (
 				<div role="alert" className="flex items-center justify-between gap-2 border-b border-blocked/40 bg-blocked-bg px-3 py-1.5 text-xs text-blocked">
 					<span className="min-w-0 break-words">{uploadError}</span>
@@ -226,34 +482,31 @@ export default function MarkdownEditor({
 						onClick={() => setUploadError("")}
 						className="shrink-0 rounded px-1 hover:bg-hover focus-ring"
 					>
-						×
+						&times;
 					</button>
 				</div>
 			)}
-			{mode === "write" ? (
-				<MDEditor
-					value={value}
-					onChange={(next) => applyNextValue(next ?? "")}
-					preview="edit"
-					height={height}
-					data-color-mode={theme}
-					textareaProps={{ "aria-label": label, placeholder }}
-				/>
-			) : mode === "split" ? (
-				<div className="grid grid-cols-1 divide-y divide-line-soft md:grid-cols-2 md:divide-x md:divide-y-0">
+
+			{/* Editor & Preview Panes */}
+			<div className={bodyGridClass}>
+				{showWritePane && (
 					<div className="min-w-0">
-						<MDEditor
+						<div ref={cmHostRef} className="bl-cm-host" style={{ height: resolvedHeight }} />
+						<textarea
+							tabIndex={-1}
+							aria-label={label ?? "Markdown editor"}
+							placeholder={placeholder}
 							value={value}
-							onChange={(next) => applyNextValue(next ?? "")}
-							preview="edit"
-							height={height}
-							data-color-mode={theme}
-							textareaProps={{ "aria-label": label, placeholder }}
+							readOnly={!canWrite}
+							onChange={(event) => applyNextValue(event.currentTarget.value)}
+							className="sr-only"
 						/>
 					</div>
+				)}
+				{mode !== "write" && (
 					<div
-						className="record-markdown min-w-0 overflow-auto p-3.5"
-						style={{ height: resolvedHeight }}
+						className="record-markdown min-w-0 overflow-auto p-4"
+						style={mode === "split" ? { height: resolvedHeight } : { minHeight: resolvedHeight }}
 						data-color-mode={theme}
 					>
 						{value.trim() ? (
@@ -262,84 +515,64 @@ export default function MarkdownEditor({
 							<p className="text-sm text-ink-3">{placeholder ?? ""}</p>
 						)}
 					</div>
-				</div>
-			) : (
-				<div
-					className="record-markdown overflow-auto p-4"
-					style={{ minHeight: resolvedHeight }}
-					data-color-mode={theme}
-				>
-					{value.trim() ? (
-						<MermaidMarkdown source={value} theme={theme} />
-					) : (
-						<p className="text-sm text-ink-3">{placeholder ?? ""}</p>
-					)}
+				)}
+			</div>
+
+			{/* GitHub-style Footer Bar */}
+			{canWrite && showWritePane && (
+				<div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[10px] border-t border-line-soft bg-surface-2 px-3 py-1.5 text-xs text-ink-3">
+					<button
+						type="button"
+						disabled={uploadingCount > 0}
+						onClick={() => fileInputRef.current?.click()}
+						className="inline-flex items-center gap-1.5 text-left text-ink-2 hover:text-ink hover:underline focus-ring disabled:opacity-50"
+					>
+						<svg className="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+							<path d="M13.5 7.5 7.8 13.2a3.2 3.2 0 0 1-4.5-4.5l5.7-5.7a2.1 2.1 0 0 1 3 3L6.3 11.7a1 1 0 0 1-1.4-1.4L10 5.2" />
+						</svg>
+						<span>{toolbarLabels.footerAttachHint}</span>
+					</button>
+					<span className="font-mono">
+						Ln {cursorPos.line}, Col {cursorPos.col}
+					</span>
 				</div>
 			)}
+
+			{/* Write-mode Record Hover Preview Card */}
+			{hoverCard && (
+				<RecordHoverCard
+					record={hoverCard.record}
+					top={hoverCard.top}
+					left={hoverCard.left}
+					labels={toolbarLabels}
+					onMouseEnter={() => {
+						if (hoverHideTimerRef.current !== null) {
+							window.clearTimeout(hoverHideTimerRef.current);
+							hoverHideTimerRef.current = null;
+						}
+					}}
+					onMouseLeave={() => setHoverCard(null)}
+					onOpenPanel={() => {
+						const nav = buildOpenPanelNavigation(location, {
+							kind: hoverCard.record.kind,
+							id: hoverCard.record.id,
+						});
+						setHoverCard(null);
+						navigate(nav.to, { state: nav.state, replace: nav.replace });
+					}}
+				/>
+			)}
+
 			{isDraggingFiles && (
 				<div
 					aria-hidden="true"
-					className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-surface/80 backdrop-blur-[1px]"
+					className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[10px] bg-surface/80 backdrop-blur-[1px]"
 				>
 					<span className="rounded-control border border-accent-strong bg-surface px-3.5 py-2 text-xs font-semibold text-ink shadow-sm">
 						{t("editor.dropToAttach")}
 					</span>
 				</div>
 			)}
-		</div>
-	);
-}
-
-function AttachAssetButton({
-	inputId,
-	inputRef,
-	disabled,
-	label,
-	onFilesSelected,
-}: {
-	inputId: string;
-	inputRef: React.RefObject<HTMLInputElement | null>;
-	disabled: boolean;
-	label: string;
-	onFilesSelected: (files: File[]) => void;
-}) {
-	return (
-		<div className="flex items-center gap-2">
-			<input
-				ref={inputRef}
-				id={inputId}
-				type="file"
-				accept="image/*,application/pdf"
-				multiple
-				className="sr-only"
-				onChange={(event) => {
-					const selected = Array.from(event.currentTarget.files ?? []).filter(isUploadableAsset);
-					event.currentTarget.value = "";
-					if (selected.length > 0) onFilesSelected(selected);
-				}}
-			/>
-			<button
-				type="button"
-				disabled={disabled}
-				onClick={() => inputRef.current?.click()}
-				className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface px-2 py-1 text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
-			>
-				<svg
-					viewBox="0 0 16 16"
-					className="size-3.5 shrink-0"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.4"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.5" />
-					<circle cx="5.7" cy="6.2" r="1.1" />
-					<path d="m3.2 11.6 3.3-3.1 2.4 2.2 1.8-1.6 2.1 2.5" />
-				</svg>
-				{label}
-			</button>
 		</div>
 	);
 }

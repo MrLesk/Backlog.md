@@ -6,7 +6,10 @@ import { DuplicateIdWarning } from './DuplicateIdWarning';
 import type { DuplicateRepairPlan } from '../../core/duplicate-task-repair';
 import { type Task, type Document, type Decision } from '../../types';
 import type { TaskPresentation } from '../lib/task-links';
+import { readActivePanelRecord } from '../lib/record-panel';
+import { useAddressBarLocation } from '../contexts/AddressBarLocationContext';
 import BrowserFrame from './BrowserFrame';
+import RecordInspectPanel from './RecordInspectPanel';
 import { needsFeedback } from '../../utils/task-questions';
 
 interface LayoutProps {
@@ -66,6 +69,8 @@ export default function Layout({
 	taskPresentation = 'page',
 }: LayoutProps) {
 	const pageScroll = useRef<HTMLDivElement>(null);
+	const addressBarLocation = useAddressBarLocation();
+	const hasOverlayPanel = Boolean(readActivePanelRecord(addressBarLocation)?.overlay);
 	// While a task is open, pagePath is that of the page beneath it, so opening and closing a task keep the reading
 	// position of that page.
 	useLayoutEffect(() => {
@@ -88,10 +93,15 @@ export default function Layout({
 		/>}>
 				<DuplicateIdWarning plan={duplicateRepairPlan} onRepaired={onRefreshData} />
 				<main tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col focus-ring">
-					<div ref={pageScroll} inert={Boolean(taskPage)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+					<div ref={pageScroll} inert={Boolean(taskPage || hasOverlayPanel)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
 						<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
 					</div>
-					{taskPage && <TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>}
+					{taskPage && (
+						<div inert={hasOverlayPanel} className="contents">
+							<TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>
+						</div>
+					)}
+					<RecordInspectPanel tasks={tasks} docs={docs} decisions={decisions} />
 					<BranchIndexingIndicator message={loadingMessage} />
 				</main>
 		</BrowserFrame>

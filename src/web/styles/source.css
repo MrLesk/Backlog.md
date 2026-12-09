@@ -99,7 +99,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    scripts/smoke-compiled-build.ts fails if the text is missing from the built stylesheet. */
 @import "tailwindcss";
 @import "./workspace-overview.css";
-@import '@uiw/react-md-editor/markdown-editor.css';
 @import '@uiw/react-markdown-preview/markdown.css';
 
 @source not inline("{rounded-full}");
@@ -414,9 +413,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
        themes instead of the library's: no canvas of its own, ink text and teal links. Documents, decisions and the
        answers to a task's questions wrap their Markdown in task-markdown too. The [data-color-mode] in the selectors
        outranks the dark theme rule above, which matches on the same attribute. */
-    .task-markdown[data-color-mode] .wmde-markdown,
-    .task-markdown .w-md-editor[data-color-mode],
-    .task-markdown .w-md-editor[data-color-mode] .wmde-markdown {
+    .task-markdown[data-color-mode] .wmde-markdown {
         --color-canvas-default: var(--color-surface) !important;
         --color-canvas-subtle: var(--color-surface-2) !important;
         --color-fg-default: var(--color-ink) !important;
@@ -715,17 +712,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     /* Avoid forcing internal editor heights; use component props instead */
 
-    /* The Markdown preview and editor bring their own font stacks; use the app's typefaces instead. */
-    .wmde-markdown,
-    .w-md-editor {
+    /* The Markdown preview brings its own font stack; use the app's typeface instead. */
+    .wmde-markdown {
         font-family: var(--font-sans) !important;
-    }
-
-    /* The editor draws its caret in a text area laid over a highlighted <pre><code> copy of the same text, so the
-       two must render glyphs at the same widths: both read --md-editor-font-family, and @theme gives both the
-       same feature setting. */
-    .w-md-editor {
-        --md-editor-font-family: var(--font-sans) !important;
     }
 
     /* The feature setting is repeated here because the library's font shorthand on kbd resets it, and the
@@ -801,8 +790,182 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         overflow-wrap: break-word !important;
     }
 
-    /* Prevent resizing of the editor's textarea to avoid overlay misalignment */
-    .w-md-editor textarea {
-        resize: none !important;
+    /* CodeMirror 6 Markdown Editor surface and GitHub/Jira toolbar controls */
+    .gh-editor-tab {
+        position: relative;
+        padding: 6px 12px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--color-ink-2);
+        border: 1px solid transparent;
+        border-bottom: 0;
+        border-radius: 7px 7px 0 0;
+        margin-bottom: -1px;
+        transition: color 120ms ease, background-color 120ms ease;
+    }
+
+    .gh-editor-tab:hover {
+        color: var(--color-ink);
+    }
+
+    .gh-editor-tab[aria-pressed="true"] {
+        background-color: var(--color-surface);
+        color: var(--color-ink);
+        border-color: var(--color-line);
+    }
+
+    .jr-toolbar-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        height: 28px;
+        min-width: 28px;
+        padding: 0 6px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--color-ink-2);
+        transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .jr-toolbar-btn:hover:not(:disabled),
+    .jr-toolbar-btn[aria-expanded="true"] {
+        background-color: var(--color-hover);
+        color: var(--color-ink);
+    }
+
+    .bl-cm-host .cm-editor {
+        height: 100%;
+        background-color: var(--color-surface);
+        color: var(--color-ink);
+        font-family: var(--font-sans);
+        font-size: 14.25px;
+    }
+
+    .bl-cm-host .cm-editor.cm-focused {
+        outline: none;
+    }
+
+    .bl-cm-host .cm-scroller {
+        overflow: auto;
+        font-family: inherit;
+        line-height: 1.6;
+    }
+
+    .bl-cm-host .cm-content {
+        padding: 12px 0;
+        caret-color: var(--color-ink);
+    }
+
+    .bl-cm-host .cm-line {
+        padding: 1px 14px;
+    }
+
+    .bl-cm-host .cm-cursor,
+    .bl-cm-host .cm-dropCursor {
+        border-left-color: var(--color-ink);
+    }
+
+    .bl-cm-host .cm-selectionBackground,
+    .bl-cm-host .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+        background-color: rgba(0, 138, 147, 0.18) !important;
+    }
+
+    .bl-cm-host .cm-placeholder {
+        color: var(--color-ink-3);
+    }
+
+    /* Constant zero-shift heading and block scales inside Write mode */
+    .bl-cm-host .cm-line.cm-md-h1 {
+        font-size: 22px;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: -0.015em;
+        padding-top: 5px;
+        padding-bottom: 2px;
+    }
+
+    .bl-cm-host .cm-line.cm-md-h2 {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.4;
+        letter-spacing: -0.01em;
+        padding-top: 4px;
+    }
+
+    .bl-cm-host .cm-line.cm-md-h3 {
+        font-size: 15.5px;
+        font-weight: 600;
+        line-height: 1.45;
+        padding-top: 2px;
+    }
+
+    .bl-cm-host .cm-line.cm-md-h4 {
+        font-size: 14.25px;
+        font-weight: 600;
+    }
+
+    .bl-cm-host .cm-line.cm-md-h5 {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-ink-2);
+    }
+
+    .bl-cm-host .cm-line.cm-md-h6 {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--color-ink-3);
+    }
+
+    .bl-cm-host .cm-line.cm-md-code-line {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        line-height: 1.55;
+        background-color: var(--color-surface-2);
+    }
+
+    .bl-cm-host .cm-line.cm-md-table-line {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        line-height: 1.55;
+        color: var(--color-ink-2);
+    }
+
+    .bl-cm-host .cm-line.cm-md-quote-line {
+        background-color: var(--color-surface-2);
+        box-shadow: inset 3px 0 0 var(--color-accent-strong);
+    }
+
+    .bl-cm-host .cm-md-inline-code {
+        font-family: var(--font-mono);
+        background-color: var(--color-surface-2);
+        border-radius: 3px;
+    }
+
+    .bl-cm-host .cm-md-url {
+        color: var(--color-accent-text);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    .bl-cm-host .cm-md-punct {
+        color: var(--color-ink-3);
+        opacity: 0.65;
+        font-weight: 400;
+    }
+
+    .bl-cm-host .cm-record-link {
+        color: var(--color-accent-text);
+        text-decoration: underline;
+        text-decoration-thickness: 1.25px;
+        text-underline-offset: 3px;
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+    .bl-cm-host .cm-record-link:hover {
+        background-color: rgba(0, 192, 201, 0.12);
+        border-radius: 3px;
     }
 }

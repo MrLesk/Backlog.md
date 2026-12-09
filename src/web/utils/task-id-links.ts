@@ -134,7 +134,7 @@ function resolveCandidateLink(
 		const url = createRecordUrlPath("/documentation", doc ?? { id: key, title: "" });
 		return {
 			url,
-			hProperties: { dataRecordPath: url },
+			hProperties: { dataRecordPath: url, dataRecordKind: "doc", dataRecordId: doc?.id ?? key },
 		};
 	}
 
@@ -145,7 +145,7 @@ function resolveCandidateLink(
 		const url = createRecordUrlPath("/decisions", decision ?? { id: key, title: "" });
 		return {
 			url,
-			hProperties: { dataRecordPath: url },
+			hProperties: { dataRecordPath: url, dataRecordKind: "decision", dataRecordId: decision?.id ?? key },
 		};
 	}
 
