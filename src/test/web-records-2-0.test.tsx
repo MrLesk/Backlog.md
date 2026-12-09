@@ -116,7 +116,6 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			{
 				id: "doc-1",
 				title: "Architecture Guide",
-				type: "guide",
 				createdDate: "2026-01-01",
 				rawContent: "",
 				path: "doc-1.md",
@@ -231,7 +230,6 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			kind: "file",
 			path: "notes.md",
 			title: "Notes",
-			type: "other",
 			createdDate: "2026-01-01",
 			rawContent: "Plain notes.",
 			capabilities: {
@@ -246,7 +244,6 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		const adoptedDoc: DocumentWithDetail = {
 			id: "doc-7",
 			title: "Notes",
-			type: "other",
 			path: "doc-7 - Notes.md",
 			createdDate: "2026-01-01",
 			rawContent: "Plain notes.",
@@ -360,7 +357,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			},
 			referencedBy: {
 				tasks: [],
-				documents: [{ id: "doc-2", selector: "doc-2", title: "Storage Spec", type: "specification" }],
+				documents: [{ id: "doc-2", selector: "doc-2", title: "Storage Spec" }],
 				decisions: [],
 			},
 		};
@@ -427,7 +424,6 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			{
 				id: "doc-1",
 				title: "Workspace Charter",
-				type: "guide",
 				createdDate: "2026-01-01",
 				rawContent: "",
 				projectScope: { id: ".", treePath: ".", projectName: "Workspace" },
@@ -435,7 +431,6 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			{
 				id: "doc-1",
 				title: "API Guide",
-				type: "guide",
 				createdDate: "2026-01-02",
 				rawContent: "",
 				projectScope: { id: "api", treePath: "api", projectName: "API Service" },

@@ -53,7 +53,6 @@ describe("CLI ID Incrementing Behavior", () => {
 		const doc1: Document = {
 			id: "doc-1",
 			title: "First Doc",
-			type: "other",
 			createdDate: "",
 			rawContent: "",
 		};

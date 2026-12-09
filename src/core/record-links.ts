@@ -79,7 +79,6 @@ function toLinkedDocSummary(doc: Document): LinkedDocumentSummary {
 		id: doc.id,
 		selector: documentSelector(doc),
 		title: doc.title,
-		type: doc.type,
 		...(doc.path && { path: doc.path }),
 		...(doc.archived && { archived: true }),
 	};

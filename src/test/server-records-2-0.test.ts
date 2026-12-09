@@ -118,12 +118,12 @@ describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 		await writeFile(join(apiDir, "backlog", "assets", "flow.png"), new Uint8Array([1, 2, 3]));
 
 		const adoptRes = await jsonRequest("/projects/api/api/document-files/adopt?path=runbook.md", "POST", {
-			type: "guide",
+			labels: ["guide"],
 		});
 		expect(adoptRes.status).toBe(200);
 		const adopted = await adoptRes.json();
 		expect(adopted.id).toBe("doc-1");
-		expect(adopted.type).toBe("guide");
+		expect(adopted.labels).toEqual(["guide"]);
 
 		// Link a task mentioning doc-1 and verify backlinks + capabilities on GET /api/docs/doc-1
 		const taskRes = await jsonRequest("/projects/api/api/tasks", "POST", {

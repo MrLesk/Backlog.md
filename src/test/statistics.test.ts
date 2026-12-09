@@ -415,7 +415,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			{
 				id: "doc-1",
 				title: "Architecture Spec",
-				type: "specification",
+				labels: ["specification"],
 				createdDate: "2026-11-10",
 				rawContent: "",
 			},
@@ -490,7 +490,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			ready: 1,
 			progressPercentage: 50,
 		});
-		expect(snap.records.documents.byType.specification).toBe(1);
+		expect(snap.records.documents.byLabel.specification).toBe(1);
 		expect(snap.records.decisions.byStatus.proposed).toBe(1);
 	});
 

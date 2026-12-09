@@ -105,7 +105,7 @@ describe("selected workspace project navigation", () => {
 							<SideNavigation
 								taskCount={3}
 								milestoneCount={4}
-								docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", type: "guide", rawContent: "" }]}
+								docs={[{ id: "doc-1", title: "Guide", createdDate: "2026-11-30", rawContent: "" }]}
 								decisions={["Queues", "Storage"].map((title, index) => ({
 									id: `decision-${index + 1}`, title, date: "2026-11-30", status: "accepted",
 									context: "", decision: "", consequences: "", rawContent: "",

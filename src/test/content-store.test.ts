@@ -52,7 +52,7 @@ describe("ContentStore", () => {
 	const sampleDocument: Document = {
 		id: "doc-1",
 		title: "Architecture Guide",
-		type: "guide",
+		labels: ["guide"],
 		createdDate: "2025-09-19",
 		rawContent: "# Architecture Guide",
 	};
@@ -1403,13 +1403,13 @@ describe("ContentStore", () => {
 			});
 			expect(followUpRan).toBe(true);
 			expect(store.getTasks()[0]?.status).toBe(sampleTask.status);
-			expect(store.getDocuments()[0]?.type).toBe(sampleDocument.type);
+			expect(store.getDocuments()[0]?.labels).toEqual(sampleDocument.labels);
 			expect(store.getDecisions()[0]?.status).toBe(sampleDecision.status);
 
 			const writer = new FileSystem(TEST_DIR);
 			await Promise.all([
 				writer.saveTask({ ...task, status: "In Progress" }),
-				writer.saveDocument({ ...document, type: "specification" }),
+				writer.saveDocument({ ...document, labels: ["specification"] }),
 				writer.saveDecision({ ...decision, status: "accepted" }),
 			]);
 
@@ -1419,7 +1419,7 @@ describe("ContentStore", () => {
 				getPlatformTimeout(1000),
 			);
 			await waitUntil(
-				() => store.getDocuments()[0]?.type === "specification",
+				() => store.getDocuments()[0]?.labels?.[0] === "specification",
 				"delayed document visibility after one watcher event",
 				getPlatformTimeout(1000),
 			);
@@ -1587,14 +1587,14 @@ describe("ContentStore", () => {
 			const writer = new FileSystem(TEST_DIR);
 			await Promise.all([
 				writer.saveTask({ ...task, status: "In Progress" }),
-				writer.saveDocument({ ...document, type: "specification" }),
+				writer.saveDocument({ ...document, labels: ["specification"] }),
 				writer.saveDecision({ ...decision, status: "accepted" }),
 			]);
 
 			for (const callback of timerCallbacks) callback();
 			await internals.chainTail;
 			expect(store.getTasks()[0]?.status).toBe("In Progress");
-			expect(store.getDocuments()[0]?.type).toBe("specification");
+			expect(store.getDocuments()[0]?.labels).toEqual(["specification"]);
 			expect(store.getDecisions()[0]?.status).toBe("accepted");
 		} finally {
 			watchSpy.mockRestore();
@@ -1843,15 +1843,12 @@ describe("ContentStore", () => {
 				deferredRechecks: Map<string, unknown>;
 				enqueue: (fn: () => Promise<void>) => Promise<void>;
 			};
-			await Bun.write(
-				untitledPath,
-				(await Bun.file(untitledPath).text()).replace("type: guide", "type: specification"),
-			);
+			await Bun.write(untitledPath, (await Bun.file(untitledPath).text()).replace("- guide", "- specification"));
 			getCapturedWatcher(callbacks, filesystem.docsDir)("change", "doc-1.md");
 			await internals.enqueue(async () => {});
 
 			expect(store.getDocuments()).toHaveLength(1);
-			expect(store.getDocuments()[0]?.type).toBe("specification");
+			expect(store.getDocuments()[0]?.labels).toEqual(["specification"]);
 			expect(internals.deferredRechecks.size).toBe(0);
 		} finally {
 			watchSpy.mockRestore();
@@ -3403,7 +3400,6 @@ async function writeFixture(filesystem: FileSystem, taskId: string, namespace: s
 		filesystem.saveDocument({
 			id: `doc-${namespace}`,
 			title: `Document ${namespace}`,
-			type: "guide",
 			createdDate: "2025-09-19",
 			rawContent: `# Document ${namespace}`,
 		}),

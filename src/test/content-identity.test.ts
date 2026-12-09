@@ -17,7 +17,6 @@ function makeDocument(id: string, title: string): Document {
 	return {
 		id,
 		title,
-		type: "other",
 		createdDate: "2026-08-01 00:00",
 		rawContent: `${title} body`,
 	};

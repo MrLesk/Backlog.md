@@ -364,13 +364,12 @@ Some context.`;
 	});
 
 	describe("parseDocument", () => {
-		it("should parse a document", () => {
+		it("should parse and serialize a document with labels and omit empty labels", () => {
 			const content = `---
 id: doc-1
 title: "API Guide"
-type: "guide"
 created_date: 2025-06-07
-tags: [api]
+labels: [api, guide]
 ---
 
 Document body.`;
@@ -379,10 +378,14 @@ Document body.`;
 
 			expect(doc.id).toBe("doc-1");
 			expect(doc.title).toBe("API Guide");
-			expect(doc.type).toBe("guide");
 			expect(doc.createdDate).toBe("2025-06-07");
-			expect(doc.tags).toEqual(["api"]);
+			expect(doc.labels).toEqual(["api", "guide"]);
 			expect(doc.rawContent).toBe("Document body.");
+
+			const serialized = serializeDocument({ ...doc, labels: [] });
+			const reparsed = parseMarkdown(serialized);
+			expect(reparsed.frontmatter).not.toHaveProperty("labels");
+			expect(reparsed.frontmatter).not.toHaveProperty("type");
 		});
 	});
 });

@@ -38,7 +38,7 @@ describe("SearchService", () => {
 	const baseDoc: Document = {
 		id: "doc-1",
 		title: "Search Architecture",
-		type: "guide",
+		labels: ["guide"],
 		createdDate: "2025-09-19",
 		rawContent: "# Search Architecture\nCentralized description",
 	};

@@ -144,6 +144,7 @@ import {
 	normalizeValidatedDocumentUpdateChanges,
 	resolveDecisionCapabilities,
 	resolveDocumentCapabilities,
+	resolveNextDocumentLabels,
 } from "./record-lifecycle.ts";
 import { computeDecisionBacklinks, computeDocumentBacklinks, normalizeDecisionReferenceList } from "./record-links.ts";
 import {
@@ -5141,8 +5142,7 @@ export class Core {
 			{
 				id: existingDoc.id,
 				title: existingDoc.title,
-				type: existingDoc.type,
-				tags: existingDoc.tags,
+				labels: existingDoc.labels,
 				content,
 				...(existingDoc.path !== undefined && { path: getDocumentSubPathFromRelativePath(existingDoc.path) }),
 			},
@@ -5155,16 +5155,15 @@ export class Core {
 	}
 
 	async createDocumentFromInput(input: DocumentCreateInput, autoCommit?: boolean): Promise<Document> {
-		const { title, content, type, subPath, tags } = normalizeValidatedDocumentCreateInput(input);
+		const { title, content, subPath, labels } = normalizeValidatedDocumentCreateInput(input);
 		const document = await this.withCreateLock(async () => {
 			const id = normalizeDocumentId(await this.generateNextId(EntityType.Document));
 			const document: Document = {
 				id,
 				title,
-				type,
 				createdDate: formatUtcTimestamp(),
 				rawContent: content,
-				...(tags && tags.length > 0 && { tags }),
+				...(labels && labels.length > 0 && { labels }),
 			};
 
 			await this.createDocument(document, autoCommit, subPath);
@@ -5209,10 +5208,9 @@ export class Core {
 					const adopted: ManagedDocument = {
 						id,
 						title: options.title ?? existing.title,
-						type: options.type ?? "other",
 						createdDate: formatUtcTimestamp(),
 						rawContent: existing.rawContent,
-						...(options.tags && options.tags.length > 0 && { tags: options.tags }),
+						...(options.labels && options.labels.length > 0 && { labels: options.labels }),
 					};
 
 					const { movedFrom, absolutePath } = await this.fs
@@ -5298,7 +5296,12 @@ export class Core {
 		const input = normalizeValidatedDocumentUpdateChanges(rawInput);
 
 		if (existingDoc.kind === "file") {
-			if (input.tags !== undefined || input.type !== undefined || input.path !== undefined) {
+			if (
+				input.labels !== undefined ||
+				input.addLabels !== undefined ||
+				input.removeLabels !== undefined ||
+				input.path !== undefined
+			) {
 				throw new RecordRefusedError("Only the title and body of a Markdown file can be edited.");
 			}
 			if (input.title === undefined && input.content === undefined) return existingDoc;
@@ -5316,17 +5319,15 @@ export class Core {
 			}
 			return updated;
 		}
-		const tags = input.tags !== undefined ? input.tags : existingDoc.tags;
-		const type = input.type ?? existingDoc.type;
+		const labels = resolveNextDocumentLabels(existingDoc.labels, input);
 		const subPath = input.path === undefined ? getDocumentSubPathFromRelativePath(existingDoc.path) : input.path;
 		const updatedDoc: Document = {
 			...existingDoc,
 			id: normalizeDocumentId(existingDoc.id),
 			title: input.title ?? existingDoc.title,
-			type,
 			rawContent: input.content ?? existingDoc.rawContent,
 			updatedDate: formatUtcTimestamp(),
-			tags: tags && tags.length > 0 ? tags : undefined,
+			labels,
 		};
 
 		await this.createDocument(updatedDoc, autoCommit, subPath);

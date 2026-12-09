@@ -1072,7 +1072,7 @@ describe("Core", () => {
 		const baseDocument: Document = {
 			id: "doc-1",
 			title: "Operations Guide",
-			type: "guide",
+			labels: ["guide"],
 			createdDate: "2025-06-07",
 			rawContent: "# Ops Guide",
 		};
@@ -1112,13 +1112,13 @@ describe("Core", () => {
 			const created = await core.createDocumentFromInput({
 				title: "Setup Guide",
 				content: "# Setup",
-				type: "guide",
 				path: "guides / setup",
-				tags: ["setup", "guide"],
+				labels: ["setup", "guide"],
 			});
 
 			expect(created.id).toBe("doc-1");
 			expect(created.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+			expect(created.labels).toEqual(["setup", "guide"]);
 
 			const updated = await core.updateDocumentFromInput({
 				id: created.id,
@@ -1153,28 +1153,28 @@ describe("Core", () => {
 			expect(updated.path).toBe("guides/doc-1 - Nested-Updated.md");
 		});
 
-		it("rejects unsupported document types in core input methods", async () => {
+		it("rejects invalid document labels in core input methods", async () => {
 			await expect(
 				core.createDocumentFromInput({
 					title: "Invalid",
 					content: "Content",
-					type: "unexpected",
+					labels: "unexpected",
 				} as unknown as Parameters<typeof core.createDocumentFromInput>[0]),
-			).rejects.toThrow("Document type must be one of");
+			).rejects.toThrow("Document labels must be an array of strings.");
 
 			const created = await core.createDocumentFromInput({
 				title: "Valid",
 				content: "Content",
-				type: "guide",
+				labels: ["guide"],
 			});
 
 			await expect(
 				core.updateDocumentFromInput({
 					id: created.id,
 					content: "Updated",
-					type: "unexpected",
+					labels: [123],
 				} as unknown as Parameters<typeof core.updateDocumentFromInput>[0]),
-			).rejects.toThrow("Document type must be one of");
+			).rejects.toThrow("Document labels must be an array of strings.");
 		});
 
 		it("shows a git rename when the document title changes", async () => {

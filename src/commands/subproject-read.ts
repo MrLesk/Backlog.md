@@ -232,7 +232,7 @@ function formatScoreSuffix(score: number | null): string {
 
 export async function runSuperprojectDocumentList(
 	workspaceRoot: string,
-	options: { archived?: boolean; type?: unknown; search?: unknown },
+	options: { archived?: boolean; labels?: unknown; search?: unknown },
 	listOutput: ListExecutionMode,
 ): Promise<void> {
 	const collected = await collectSuperprojectDocuments(workspaceRoot, options);
@@ -340,11 +340,8 @@ export async function runSuperprojectDocumentSearch(
 			const { document } = entry.result;
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
 			const selector = documentSelector(document);
-			const tags = document.tags?.length ? document.tags.join(", ") : "(none)";
-			const metadata =
-				document.kind === "file"
-					? ""
-					: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${tags})`;
+			const labels = document.labels?.length ? document.labels.join(", ") : "(none)";
+			const metadata = document.kind === "file" ? "" : ` (path: ${document.path ?? "(unknown)"}, labels: ${labels})`;
 			console.log(`  ${prefix} ${selector} - ${document.title}${metadata}${formatScoreSuffix(entry.result.score)}`);
 		}
 	});

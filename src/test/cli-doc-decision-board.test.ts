@@ -31,7 +31,6 @@ describe("CLI Integration", () => {
 			{
 				id: "doc-1",
 				title: "Publishing guide",
-				type: "guide",
 				createdDate: "2026-01-01",
 				rawContent: "[Guide attachment][file]\n\n[Task attachment](/assets/TASK.txt)\n\n[file]: /assets/guide.txt",
 			},
@@ -73,7 +72,6 @@ describe("CLI Integration", () => {
 			const doc: Document = {
 				id: "doc-1",
 				title: "Guide",
-				type: "guide",
 				createdDate: "2025-06-08",
 				rawContent: "Content",
 			};
@@ -111,16 +109,15 @@ describe("CLI Integration", () => {
 			expect(result.stderr.toString()).toContain("Document path cannot include traversal segments.");
 		});
 
-		it("should update document content and metadata", async () => {
+		it("should update document content, labels, and path, and filter doc list by --labels", async () => {
 			const core = new Core(TEST_DIR);
 			await core.createDocument(
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Old content",
-					tags: ["setup"],
+					labels: ["setup"],
 				},
 				false,
 				"guides/setup",
@@ -128,20 +125,29 @@ describe("CLI Integration", () => {
 
 			const updatedContent = "# Updated\n\nRun install steps.";
 			const result =
-				await $`bun ${CLI_PATH} doc edit doc-1 --title "Install Runbook" --content ${updatedContent} -t specification --tags ops,runbook -p runbooks`
+				await $`bun ${CLI_PATH} doc edit doc-1 --title "Install Runbook" --content ${updatedContent} -l ops,runbook -p runbooks`
 					.cwd(TEST_DIR)
 					.quiet();
 			expect(result.exitCode).toBe(0);
 			expect(result.stdout.toString()).toContain("Updated document doc-1");
 			expect(result.stdout.toString()).toContain("Path: backlog/docs/runbooks/doc-1 - Install-Runbook.md");
 
+			await $`bun ${CLI_PATH} doc edit doc-1 --add-label guide --remove-label ops`.cwd(TEST_DIR).quiet();
+
 			const docs = await core.filesystem.listDocuments();
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Install Runbook");
-			expect(updated?.type).toBe("specification");
-			expect(updated?.tags).toEqual(["ops", "runbook"]);
+			expect(updated?.labels).toEqual(["runbook", "guide"]);
 			expect(updated?.path).toBe("runbooks/doc-1 - Install-Runbook.md");
 			expect(updated?.rawContent).toBe(updatedContent);
+
+			await $`bun ${CLI_PATH} doc create "Architecture Notes" -l architecture`.cwd(TEST_DIR).quiet();
+			const filtered = await $`bun ${CLI_PATH} doc list --labels GUIDE,runbook --plain`.cwd(TEST_DIR).text();
+			expect(filtered).toContain("doc-1 - Install Runbook");
+			expect(filtered).not.toContain("doc-2 - Architecture Notes");
+
+			await $`bun ${CLI_PATH} doc edit doc-1 --clear-labels`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument("doc-1"))?.labels).toBeUndefined();
 		});
 
 		it("should preserve omitted document fields when updating", async () => {
@@ -150,10 +156,9 @@ describe("CLI Integration", () => {
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Keep this content",
-					tags: ["setup", "guide"],
+					labels: ["setup", "guide"],
 				},
 				false,
 				"guides",
@@ -164,8 +169,7 @@ describe("CLI Integration", () => {
 			const docs = await core.filesystem.listDocuments();
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Setup Handbook");
-			expect(updated?.type).toBe("guide");
-			expect(updated?.tags).toEqual(["setup", "guide"]);
+			expect(updated?.labels).toEqual(["setup", "guide"]);
 			expect(updated?.path).toBe("guides/doc-1 - Setup-Handbook.md");
 			expect(updated?.rawContent).toBe("Keep this content");
 		});
@@ -176,7 +180,6 @@ describe("CLI Integration", () => {
 				{
 					id: "doc-1",
 					title: "Setup Guide",
-					type: "guide",
 					createdDate: "2025-06-08",
 					rawContent: "Content",
 				},
@@ -187,13 +190,13 @@ describe("CLI Integration", () => {
 			expect(missing.exitCode).not.toBe(0);
 			expect(missing.stderr.toString()).toContain("Document not found: doc-404");
 
-			const invalidType = await $`bun ${CLI_PATH} doc edit doc-1 --content "Nope" -t invalid`
+			const conflictingLabels = await $`bun ${CLI_PATH} doc edit doc-1 --label guide --add-label ops`
 				.cwd(TEST_DIR)
 				.quiet()
 				.nothrow();
-			expect(invalidType.exitCode).not.toBe(0);
-			expect(invalidType.stderr.toString()).toContain(
-				"Document type must be one of: readme, guide, specification, other.",
+			expect(conflictingLabels.exitCode).not.toBe(0);
+			expect(conflictingLabels.stderr.toString()).toContain(
+				"Cannot combine --label with --add-label or --remove-label",
 			);
 
 			const unsafePath = await $`bun ${CLI_PATH} doc edit doc-1 --content "Nope" -p ../outside`

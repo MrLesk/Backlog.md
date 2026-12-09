@@ -175,14 +175,13 @@ export function parseDocument(content: string, path?: string): Document {
 		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
-		type: String(frontmatter.type || "other") as Document["type"],
 		createdDate: normalizeDate(frontmatter.created_date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		...(typeof frontmatter.source_project === "string" && { sourceProject: frontmatter.source_project }),
 		...(typeof frontmatter.source_document === "string" && { sourceDocumentId: frontmatter.source_document }),
 		...(pendingPromotion && { pendingPromotion }),
 		rawContent,
-		tags: Array.isArray(frontmatter.tags) ? frontmatter.tags.map(String) : undefined,
+		labels: Array.isArray(frontmatter.labels) ? frontmatter.labels.map(String) : undefined,
 	};
 }
 

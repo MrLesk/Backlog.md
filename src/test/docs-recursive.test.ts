@@ -54,7 +54,7 @@ describe("Docs recursive listing and ID generation", () => {
 		expect(await readFile(nested, "utf8")).toBe(`${retitled.slice(0, -body.length)}New body.\n`);
 		expect(await readdir(join(docs, "guides"))).toEqual(["README.md"]);
 		expect(await readFile(root, "utf8")).toBe("# Root readme\n");
-		await expect(core.updateDocumentFromInput({ id: "guides/README.md", tags: ["tag"] })).rejects.toThrow(
+		await expect(core.updateDocumentFromInput({ id: "guides/README.md", labels: ["tag"] })).rejects.toThrow(
 			"title and body",
 		);
 	});
@@ -173,17 +173,17 @@ describe("Docs recursive listing and ID generation", () => {
 
 		// Create docs in nested paths using Core API directly
 		await core.createDocument(
-			{ id: "doc-1", title: "Top", type: "other", createdDate: "2020-01-01", rawContent: "Top level doc" },
+			{ id: "doc-1", title: "Top", createdDate: "2020-01-01", rawContent: "Top level doc" },
 			false,
 			"",
 		);
 		await core.createDocument(
-			{ id: "doc-2", title: "Nested A", type: "other", createdDate: "2020-01-02", rawContent: "Nested A content" },
+			{ id: "doc-2", title: "Nested A", createdDate: "2020-01-02", rawContent: "Nested A content" },
 			false,
 			"guides",
 		);
 		await core.createDocument(
-			{ id: "doc-3", title: "Nested B", type: "other", createdDate: "2020-01-03", rawContent: "Nested B content" },
+			{ id: "doc-3", title: "Nested B", createdDate: "2020-01-03", rawContent: "Nested B content" },
 			false,
 			"guides/sub",
 		);
@@ -203,7 +203,7 @@ describe("Docs recursive listing and ID generation", () => {
 		// Create doc-4 directly to test that IDs 1-3 are recognized
 		// (This verifies that listing works correctly for ID generation purposes)
 		await core.createDocument(
-			{ id: "doc-4", title: "Another", type: "other", createdDate: "2020-01-04", rawContent: "New doc content" },
+			{ id: "doc-4", title: "Another", createdDate: "2020-01-04", rawContent: "New doc content" },
 			false,
 			"guides",
 		);
@@ -235,7 +235,7 @@ Legacy title-only body
 `,
 		);
 		await core.createDocument(
-			{ id: "doc-2", title: "Nested", type: "other", createdDate: "2020-01-02", rawContent: "Nested body" },
+			{ id: "doc-2", title: "Nested", createdDate: "2020-01-02", rawContent: "Nested body" },
 			false,
 			"guides/api",
 		);

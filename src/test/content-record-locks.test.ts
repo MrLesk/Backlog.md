@@ -98,7 +98,7 @@ describe("document and decision mutation locks", () => {
 				kind === "document"
 					? [
 							first.updateDocumentFromInput({ id: "doc-1", title: "New title", content: "Original" }),
-							second.updateDocumentFromInput({ id: "doc-1", tags: ["new"], content: "Original" }),
+							second.updateDocumentFromInput({ id: "doc-1", labels: ["new"], content: "Original" }),
 						]
 					: [
 							first.updateDecisionFromInput("decision-1", { context: "New context" }),
@@ -110,7 +110,7 @@ describe("document and decision mutation locks", () => {
 			if (kind === "document") {
 				const document = await core.getDocument("doc-1");
 				if (results[0]?.status === "fulfilled") expect(document?.title).toBe("New title");
-				if (results[1]?.status === "fulfilled") expect(document?.tags).toEqual(["new"]);
+				if (results[1]?.status === "fulfilled") expect(document?.labels).toEqual(["new"]);
 			} else {
 				const decision = await core.getDecision("decision-1");
 				if (results[0]?.status === "fulfilled") expect(decision?.context).toBe("New context");
@@ -124,9 +124,9 @@ describe("document and decision mutation locks", () => {
 			await Bun.write(join(core.fs.docsDir, `${id}.md`), `---\nid: ${id}\ntitle: Team\n---\n`);
 		}
 		const edited = await core.fs.withContentRecordLock("document", "doc-team-a", () =>
-			core.updateDocumentFromInput({ id: "doc-team+a", tags: ["saved"] }),
+			core.updateDocumentFromInput({ id: "doc-team+a", labels: ["saved"] }),
 		);
-		expect(edited.tags).toEqual(["saved"]);
+		expect(edited.labels).toEqual(["saved"]);
 	});
 
 	it("returns the missing-record result for an ID longer than a filename", async () => {
@@ -138,14 +138,14 @@ describe("document and decision mutation locks", () => {
 		const other = new Core(directory);
 		core.fs.withContentRecordLock = async (lockedKind, id, operation) => {
 			if (kind === "document") {
-				await other.updateDocumentFromInput({ id: "doc-1", content: "Original", tags: ["saved first"] });
+				await other.updateDocumentFromInput({ id: "doc-1", content: "Original", labels: ["saved first"] });
 			} else {
 				await other.updateDecisionFromInput("decision-1", { context: "Saved first" });
 			}
 			return originalLock(lockedKind, id, operation);
 		};
 		await update(kind);
-		if (kind === "document") expect((await core.getDocument("doc-1"))?.tags).toEqual(["saved first"]);
+		if (kind === "document") expect((await core.getDocument("doc-1"))?.labels).toEqual(["saved first"]);
 		else expect((await core.getDecision("decision-1"))?.context).toBe("Saved first");
 	});
 

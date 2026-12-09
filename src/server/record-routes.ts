@@ -211,12 +211,11 @@ export class BrowserRecords {
 				name: doc.path?.split(/[\\/]+/).pop() ?? `${doc.title}.md`,
 				id: doc.id,
 				title: doc.title,
-				type: doc.type,
 				path: doc.path,
 				createdDate: doc.createdDate,
 				updatedDate: doc.updatedDate,
 				lastModified: doc.updatedDate || doc.createdDate,
-				tags: doc.tags || [],
+				labels: doc.labels || [],
 			}));
 			return Response.json(docFiles);
 		} catch (error) {
@@ -255,9 +254,8 @@ export class BrowserRecords {
 			const document = await core.createDocumentFromInput({
 				title: title ?? "",
 				content: body?.content === undefined ? "" : body.content,
-				type: body?.type,
 				path: body?.path,
-				tags: body?.tags,
+				labels: body?.labels,
 			});
 			this.onMutate?.();
 			return Response.json({ success: true, ...document }, { status: 201 });
@@ -284,7 +282,9 @@ export class BrowserRecords {
 			if (!body || typeof body !== "object" || Array.isArray(body)) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
-			const hasChanges = ["content", "title", "path", "type", "tags"].some((key) => body[key] !== undefined);
+			const hasChanges = ["content", "title", "path", "labels", "addLabels", "removeLabels"].some(
+				(key) => body[key] !== undefined,
+			);
 			if (!hasChanges) {
 				return Response.json({ error: "Provide at least one document field to update." }, { status: 400 });
 			}
@@ -294,8 +294,9 @@ export class BrowserRecords {
 				content: body.content,
 				title: body.title,
 				path: body.path,
-				type: body.type,
-				tags: body.tags,
+				labels: body.labels,
+				addLabels: body.addLabels,
+				removeLabels: body.removeLabels,
 			});
 			this.onMutate?.();
 			return Response.json({ success: true, ...document });

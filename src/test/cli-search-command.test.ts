@@ -53,7 +53,6 @@ describe("CLI search command", () => {
 		await core.filesystem.saveDocument({
 			id: "doc-1",
 			title: "Search Architecture Notes",
-			type: "guide",
 			createdDate: "2025-09-18",
 			rawContent: "# Search Architecture Notes\nCentral search design",
 		});

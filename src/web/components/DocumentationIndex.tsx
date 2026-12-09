@@ -1,26 +1,20 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { DOCUMENT_TYPE_VALUES, type DocumentType } from "../../types";
 import { documentKey, documentSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
+import { collectAvailableLabels, matchesLabelFilter } from "../../utils/label-filter";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
-import type { TranslationKey } from "../i18n";
 import type { DocumentWithDetail } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
 import { documentUrlPath } from "../utils/urlHelpers";
+import LabelFilterDropdown from "./LabelFilterDropdown";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
 import StoredDate from "./StoredDate";
 
-const typeLabelKeys: Record<DocumentType, TranslationKey> = {
-	guide: "docs.typeGuides",
-	readme: "docs.typeReadmes",
-	specification: "docs.typeSpecifications",
-	other: "docs.typeOther",
-};
-const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_84px_110px_220px_84px]";
+const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_96px_220px_84px]";
 const chip =
 	"inline-block max-w-full truncate rounded-chip px-1.5 py-1 text-[11.5px] font-medium leading-none text-ink-2";
 
@@ -74,7 +68,7 @@ function DocumentRow({
 	showScopeBadge: boolean;
 }) {
 	const { t } = useI18n();
-	const tags = doc.tags ?? [];
+	const labels = doc.labels ?? [];
 	const urlPath = documentUrlPath(doc);
 	const scope = doc.projectScope;
 	const crossScopeHref = scope && scope.id !== localScopeId ? `${projectPageBase(scope.id)}${urlPath}` : null;
@@ -100,18 +94,15 @@ function DocumentRow({
 				{documentSelector(doc)}
 			</span>
 			<span className="col-span-2 flex min-w-0 flex-wrap items-center gap-1 @4xl:contents">
-				<span className="inline-flex min-w-0">
-					<span className={`${chip} ring-1 ring-line ring-inset`}>{doc.type}</span>
-				</span>
 				<span className="flex min-w-0 flex-wrap items-center gap-1">
-					{tags.slice(0, 3).map((tag) => (
-						<span key={tag} title={tag} className={`${chip} bg-surface-2`}>
-							{tag}
+					{labels.slice(0, 3).map((label) => (
+						<span key={label} title={label} className={`${chip} bg-surface-2`}>
+							{label}
 						</span>
 					))}
-					{tags.length > 3 && (
-						<span title={tags.slice(3).join(", ")} className="font-mono text-xs text-ink-3">
-							+{tags.length - 3}
+					{labels.length > 3 && (
+						<span title={labels.slice(3).join(", ")} className="font-mono text-xs text-ink-3">
+							+{labels.length - 3}
 						</span>
 					)}
 				</span>
@@ -223,7 +214,7 @@ interface DocumentationIndexProps {
 	dateFormat?: string;
 }
 
-/** The type and text live in the URL so a link, Back or a reload opens the same list. */
+/** Selected labels and search text live in the URL so a link, Back, or reload opens the same list. */
 export default function DocumentationIndex({
 	docs,
 	archivedDocs,
@@ -268,12 +259,27 @@ export default function DocumentationIndex({
 	const effectiveLoading = showingArchived && archivedDocs === undefined ? archivedLoading : isLoading;
 	const effectiveError = showingArchived && archivedDocs === undefined ? archivedError : error;
 
-	const filterOptions = useMemo(
-		() => [
-			{ value: "", label: t("common.all") },
-			...DOCUMENT_TYPE_VALUES.map((value) => ({ value, label: t(typeLabelKeys[value]) })),
-		],
-		[t],
+	const availableLabels = useMemo(() => collectAvailableLabels(sourceDocs), [sourceDocs]);
+	const selectedLabels = useMemo(() => {
+		const raw = params
+			.getAll("label")
+			.flatMap((entry) => entry.split(","))
+			.map((entry) => entry.trim())
+			.filter((entry) => entry.length > 0);
+		const canonicalByLower = new Map(availableLabels.map((label) => [label.toLowerCase(), label]));
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const item of raw) {
+			const key = item.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(canonicalByLower.get(key) ?? item);
+		}
+		return out;
+	}, [availableLabels, params]);
+	const dropdownLabels = useMemo(
+		() => collectAvailableLabels([{ labels: selectedLabels }], availableLabels),
+		[availableLabels, selectedLabels],
 	);
 	const projectScopes = useMemo(() => {
 		const byId = new Map<string, string>();
@@ -294,7 +300,6 @@ export default function DocumentationIndex({
 			});
 	}, [archivedDocs, docs, t]);
 
-	const type = filterOptions.find((option) => option.value === params.get("type"))?.value ?? "";
 	const projectFilter = projectScopes.find((scope) => scope.id === params.get("project"))?.id ?? "";
 	const search = params.get("search") ?? "";
 	const query = search.trim().toLowerCase();
@@ -302,21 +307,33 @@ export default function DocumentationIndex({
 		() =>
 			sourceDocs.filter(
 				(doc) =>
-					(!type || doc.type === type) &&
+					matchesLabelFilter(doc.labels, selectedLabels, "any") &&
 					(!projectFilter || doc.projectScope?.id === projectFilter) &&
-					(doc.title.toLowerCase().includes(query) || documentKey(doc).toLowerCase().includes(query)),
+					(!query ||
+						doc.title.toLowerCase().includes(query) ||
+						documentKey(doc).toLowerCase().includes(query) ||
+						(doc.labels ?? []).some((label) => label.toLowerCase().includes(query))),
 			),
-		[projectFilter, query, sourceDocs, type],
+		[projectFilter, query, selectedLabels, sourceDocs],
 	);
 	const groups = useMemo(() => groupByFolder(visible), [visible]);
 	const [collapsed, setCollapsed] = useState(() => new Set<string>());
 	const localScopeId = projectId ?? ".";
 	const showScopeBadge = projectScopes.length > 0 && !projectFilter;
 
-	function changeFilter(key: "type" | "search" | "archived" | "project", value: string) {
+	function changeFilter(key: "search" | "archived" | "project", value: string) {
 		const next = new URLSearchParams(params);
 		if (value) next.set(key, value);
 		else next.delete(key);
+		setParams(next, { replace: true });
+	}
+
+	function changeLabels(nextLabels: string[]) {
+		const next = new URLSearchParams(params);
+		next.delete("label");
+		for (const label of nextLabels) {
+			if (label.trim()) next.append("label", label.trim());
+		}
 		setParams(next, { replace: true });
 	}
 
@@ -329,7 +346,48 @@ export default function DocumentationIndex({
 		});
 	}
 
-	const isFiltered = Boolean(type || query || projectFilter);
+	const isFiltered = Boolean(selectedLabels.length > 0 || query || projectFilter);
+	const showLabelFilter = availableLabels.length > 0 || selectedLabels.length > 0;
+	const filterControls =
+		canWrite || showLabelFilter || projectScopes.length > 1 ? (
+			<div className="flex flex-wrap items-center gap-2">
+				{canWrite && (
+					<RecordFilterTabs
+						label={t("recordArchive.stateFilter")}
+						options={[
+							{ value: "", label: t("common.active") },
+							{ value: "true", label: t("common.archived") },
+						]}
+						value={showingArchived ? "true" : ""}
+						onChange={(value) => changeFilter("archived", value)}
+					/>
+				)}
+				{showLabelFilter && (
+					<LabelFilterDropdown
+						availableLabels={dropdownLabels}
+						selectedLabels={selectedLabels}
+						onChange={changeLabels}
+						menuId="doc-label-filter-menu"
+						className="min-w-[160px]"
+					/>
+				)}
+				{projectScopes.length > 1 && (
+					<select
+						aria-label={t("workspace.scopeFilter")}
+						value={projectFilter}
+						onChange={(event) => changeFilter("project", event.target.value)}
+						className="h-[30px] rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
+					>
+						<option value="">{t("workspace.allProjects")}</option>
+						{projectScopes.map((scope) => (
+							<option key={scope.id} value={scope.id}>
+								{scope.label}
+							</option>
+						))}
+					</select>
+				)}
+			</div>
+		) : undefined;
 
 	return (
 		<section className="flex min-h-0 flex-col md:h-full">
@@ -342,42 +400,7 @@ export default function DocumentationIndex({
 							? t("common.countOfTotal", { visible: visible.length, total: sourceDocs.length })
 							: sourceDocs.length
 				}
-				filter={
-					<div className="flex flex-wrap items-center gap-2">
-						<RecordFilterTabs
-							label={t("docs.documentType")}
-							options={filterOptions}
-							value={type}
-							onChange={(value) => changeFilter("type", value)}
-						/>
-						{canWrite && (
-							<RecordFilterTabs
-								label={t("recordArchive.stateFilter")}
-								options={[
-									{ value: "", label: t("common.active") },
-									{ value: "true", label: t("common.archived") },
-								]}
-								value={showingArchived ? "true" : ""}
-								onChange={(value) => changeFilter("archived", value)}
-							/>
-						)}
-						{projectScopes.length > 1 && (
-							<select
-								aria-label={t("workspace.scopeFilter")}
-								value={projectFilter}
-								onChange={(event) => changeFilter("project", event.target.value)}
-								className="h-[30px] rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
-							>
-								<option value="">{t("workspace.allProjects")}</option>
-								{projectScopes.map((scope) => (
-									<option key={scope.id} value={scope.id}>
-										{scope.label}
-									</option>
-								))}
-							</select>
-						)}
-					</div>
-				}
+				filter={filterControls}
 				search={{ label: t("docs.searchDocs"), value: search, onChange: (value) => changeFilter("search", value) }}
 				create={canWrite ? { to: "/documentation/new", label: t("docs.newDoc") } : undefined}
 			/>
@@ -414,8 +437,7 @@ export default function DocumentationIndex({
 						>
 							<span>{t("common.title")}</span>
 							<span>{sourceDocs.some((doc) => doc.kind === "file") ? t("docs.idOrFile") : t("docs.id")}</span>
-							<span>{t("common.type")}</span>
-							<span>{t("common.tags")}</span>
+							<span>{t("common.labels")}</span>
 							<span>{t("common.updated")}</span>
 						</div>
 						{groups.map(([folder, records]) => (

@@ -142,7 +142,11 @@ async function getFlagValueCompletions(flagName: string, context: CompletionCont
 			return await getProjects();
 		case "labels":
 		case "label":
+		case "add-label":
+		case "remove-label":
 			return await getLabels();
+		case "l":
+			return context.subcommand !== "search" ? await getLabels() : [];
 		case "assignee":
 			return await getAssignees();
 		case "shell":

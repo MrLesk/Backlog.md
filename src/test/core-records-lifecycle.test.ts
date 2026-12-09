@@ -115,12 +115,10 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		});
 
 		const adopted = await core.adoptDocument("./guides/onboarding.md", {
-			type: "guide",
-			tags: ["onboarding", "team"],
+			labels: ["guide", "onboarding", "team"],
 		});
 		expect(adopted.id).toBe("doc-1");
-		expect(adopted.type).toBe("guide");
-		expect(adopted.tags).toEqual(["onboarding", "team"]);
+		expect(adopted.labels).toEqual(["guide", "onboarding", "team"]);
 		expect(adopted.path).toBe("guides/doc-1 - Team-Onboarding.md");
 		expect(await Bun.file(rawPath).exists()).toBe(false);
 
@@ -130,9 +128,9 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 
 		await expect(core.adoptDocument("doc-1")).rejects.toThrow(RecordRefusedError);
 		await expect(core.createDocumentFromInput({ title: "Bad", path: "../escape" })).rejects.toThrow(RecordRefusedError);
-		await expect(core.createDocumentFromInput({ title: "Bad Type", type: "invalid" as "other" })).rejects.toThrow(
-			RecordRefusedError,
-		);
+		await expect(
+			core.createDocumentFromInput({ title: "Bad Labels", labels: [42 as unknown as string] }),
+		).rejects.toThrow(RecordRefusedError);
 	});
 });
 
@@ -140,12 +138,12 @@ describe("Task governing decisions and AST-aware dynamic backlinks", () => {
 	it("computes backlinks ignoring code blocks and flags superseded governing decisions on tasks", async () => {
 		const spec = await core.createDocumentFromInput({
 			title: "Auth Spec",
-			type: "specification",
+			labels: ["specification"],
 			content: "Implements #decision-1. Example in code: `decision-2` and:\n```md\nSee doc-2 and decision-2\n```",
 		});
 		const otherDoc = await core.createDocumentFromInput({
 			title: "Unreferenced Guide",
-			type: "guide",
+			labels: ["guide"],
 			content: "Refers back to doc-1 in prose.",
 		});
 		const d1 = await core.createDecisionFromInput({

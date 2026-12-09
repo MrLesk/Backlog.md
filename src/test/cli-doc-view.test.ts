@@ -27,7 +27,6 @@ describe("CLI doc view command", () => {
 		await core.createDocument({
 			id: "doc-1",
 			title: "Architecture Overview",
-			type: "guide",
 			createdDate: "2026-07-04",
 			rawContent: "Service topology and indexing architecture details.",
 		});

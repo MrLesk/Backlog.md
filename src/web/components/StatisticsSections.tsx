@@ -32,6 +32,24 @@ import TaskLink, { isTaskOpeningClick } from "./TaskLink";
 
 export const SECTION_PAIR = "grid @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-line-soft";
 
+function RecordCountChips({ counts, sortByCount = false }: { counts: Record<string, number>; sortByCount?: boolean }) {
+	const entries = Object.entries(counts).filter(([, count]) => count > 0);
+	if (entries.length === 0) return null;
+	if (sortByCount) entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+	return (
+		<div className="mt-1.5 flex flex-wrap gap-1.5">
+			{entries.map(([key, count]) => (
+				<span
+					key={key}
+					className="rounded-chip border border-line bg-surface px-2 py-0.5 font-mono text-xs text-ink-2"
+				>
+					{key}: <strong className="text-ink">{count}</strong>
+				</span>
+			))}
+		</div>
+	);
+}
+
 export function Section({
 	title,
 	badge,
@@ -696,45 +714,23 @@ export function DeliveryAndRigorTabView({
 				<Section title={t("stats.recordsFootprint")}>
 					<div className="space-y-4 panel-gutter">
 						<div>
-							<div className="mb-1.5 flex items-center justify-between text-xs">
+							<div className="flex items-center justify-between text-xs">
 								<span className="font-medium text-ink">{t("nav.docs")}</span>
 								<span className="font-mono text-ink-2">
 									{records.documents.active} active · {records.documents.archived} archived
 								</span>
 							</div>
-							<div className="flex flex-wrap gap-1.5">
-								{Object.entries(records.documents.byType)
-									.filter(([, count]) => count > 0)
-									.map(([type, count]) => (
-										<span
-											key={type}
-											className="rounded-chip border border-line bg-surface px-2 py-0.5 font-mono text-xs text-ink-2"
-										>
-											{type}: <strong className="text-ink">{count}</strong>
-										</span>
-									))}
-							</div>
+							<RecordCountChips counts={records.documents.byLabel} sortByCount />
 						</div>
 
 						<div>
-							<div className="mb-1.5 flex items-center justify-between text-xs">
+							<div className="flex items-center justify-between text-xs">
 								<span className="font-medium text-ink">{t("nav.decisions")}</span>
 								<span className="font-mono text-ink-2">
 									{records.decisions.active} active · {records.decisions.archived} archived
 								</span>
 							</div>
-							<div className="flex flex-wrap gap-1.5">
-								{Object.entries(records.decisions.byStatus)
-									.filter(([, count]) => count > 0)
-									.map(([st, count]) => (
-										<span
-											key={st}
-											className="rounded-chip border border-line bg-surface px-2 py-0.5 font-mono text-xs text-ink-2"
-										>
-											{st}: <strong className="text-ink">{count}</strong>
-										</span>
-									))}
-							</div>
+							<RecordCountChips counts={records.decisions.byStatus} />
 						</div>
 
 						{delivery.epics.length > 0 && (

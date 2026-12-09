@@ -133,19 +133,13 @@ describe("CLI list windows", () => {
 		await core.createDocument({
 			id: "doc-1",
 			title: "Guide",
-			type: "guide",
 			createdDate: "2026-09-01",
 			rawContent: "",
 		});
-		await core.createDocument(
-			{ id: "doc-2", title: "Guide", type: "guide", createdDate: "2026-09-01", rawContent: "" },
-			false,
-			"a",
-		);
+		await core.createDocument({ id: "doc-2", title: "Guide", createdDate: "2026-09-01", rawContent: "" }, false, "a");
 		await core.createDocument({
 			id: "doc-3",
 			title: "Handbook",
-			type: "guide",
 			createdDate: "2026-09-01",
 			rawContent: "",
 		});

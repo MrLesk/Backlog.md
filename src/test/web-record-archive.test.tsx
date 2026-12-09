@@ -36,7 +36,6 @@ const PAGES = [
 		record: (archived: boolean): Document => ({
 			id: "doc-1",
 			title: "Retired runbook",
-			type: "other",
 			createdDate: "2026-01-01 00:00",
 			rawContent: "Runbook steps.",
 			path: "doc-1 - Retired-runbook.md",
@@ -47,7 +46,6 @@ const PAGES = [
 		otherRecord: (): Document => ({
 			id: "doc-2",
 			title: "Current runbook",
-			type: "other",
 			createdDate: "2026-01-01 00:00",
 			rawContent: "Current steps.",
 			path: "doc-2 - Current-runbook.md",

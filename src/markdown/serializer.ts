@@ -178,10 +178,9 @@ export function serializeDocument(document: Document, originalContent = ""): str
 	const frontmatter = {
 		id: document.id,
 		title: document.title,
-		type: document.type,
 		created_date: document.createdDate,
 		updated_date: document.updatedDate || undefined,
-		tags: document.tags && document.tags.length > 0 ? document.tags : undefined,
+		labels: document.labels && document.labels.length > 0 ? document.labels : undefined,
 		source_project: managed?.sourceProject || undefined,
 		source_document: managed?.sourceDocumentId || undefined,
 		promotion_pending: managed?.pendingPromotion || undefined,

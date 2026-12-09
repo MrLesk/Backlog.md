@@ -1,13 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { resolveDocumentCapabilities } from "../../core/record-lifecycle";
-import {
-	DOCUMENT_TYPE_VALUES,
-	type Document,
-	type DocumentSelectorKind,
-	type DocumentType,
-	type DocumentUpdateInput,
-} from "../../types";
+import type { Document, DocumentSelectorKind, DocumentUpdateInput } from "../../types";
 import { documentIdKey, documentKey, documentNotFoundMessage, isDocumentFileSelector } from "../../utils/document-id";
 import { getDocumentSubPathFromRelativePath } from "../../utils/document-path";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -24,7 +18,6 @@ import ChipInput from "./ChipInput";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { EditorFailureNotice, useOpenInEditor } from "./OpenInEditor";
-import PropertySelect from "./PropertySelect";
 import {
 	ArchivedLabel,
 	ArchivedRecordActions,
@@ -48,14 +41,13 @@ interface DocumentationDetailProps {
 	refreshVersion: number;
 	onRefreshData: () => Promise<void>;
 	dateFormat?: string;
+	availableLabels?: string[];
 }
 
 type DocumentChanges = Omit<DocumentUpdateInput, "id" | "selectorKind">;
 type EditFields = Pick<DocumentChanges, "title" | "content" | "path">;
 
 const FIELD_CLASS = "w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus-ring";
-const TYPE_CLASS =
-	"inline-flex h-[21px] items-center rounded-chip border border-line bg-surface px-1.5 text-xs font-medium text-ink-2";
 
 function matchesDocument(record: Document, identity: string, kind: DocumentSelectorKind): boolean {
 	if ((record.kind ?? "managed") !== kind) return false;
@@ -136,6 +128,7 @@ function DocumentSession({
 	archivedLifecycle,
 	reloadCounter,
 	dateFormat,
+	availableLabels,
 	onRefreshData,
 }: DocumentSessionProps) {
 	const { apiClient, canWrite, projectId, workspaceRecords } = useBrowserAccess();
@@ -151,7 +144,7 @@ function DocumentSession({
 	const [changes, setChanges] = useState<EditFields | null>(() =>
 		creating || params.get("edit") === "true" ? {} : null,
 	);
-	const [newType, setNewType] = useState<DocumentType>("other");
+	const [newLabels, setNewLabels] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [demoteOpen, setDemoteOpen] = useState(false);
 	const [moveError, setMoveError] = useState("");
@@ -224,8 +217,7 @@ function DocumentSession({
 	const title = changes?.title ?? record?.title ?? "";
 	const folder = record?.kind === "file" ? "" : getDocumentSubPathFromRelativePath(record?.path);
 	const content = changes?.content ?? record?.rawContent ?? "";
-	const type = record?.type ?? newType;
-	const tags = record?.tags ?? [];
+	const labels = creating ? newLabels : (record?.labels ?? []);
 	const id = record ? documentKey(record) : creating ? t("docs.newDoc") : identity;
 	const editingPath = changes?.path ?? folder;
 
@@ -236,7 +228,12 @@ function DocumentSession({
 		setSaveError("");
 		try {
 			const updated = creating
-				? await apiClient.createDoc({ title: title.trim(), type: newType, path: editingPath.trim(), content })
+				? await apiClient.createDoc({
+						title: title.trim(),
+						path: editingPath.trim(),
+						content,
+						...(newLabels.length > 0 && { labels: newLabels }),
+					})
 				: await apiClient.updateDoc(identity, input, kind);
 			// The watcher can report the same change before the request returns. A GET started
 			// before this response does not supersede the server's answer to the write.
@@ -438,61 +435,31 @@ function DocumentSession({
 
 	const managedProperties = (
 		<RecordProperties>
-			<dt>{t("common.type")}</dt>
+			<dt>{t("common.labels")}</dt>
 			<dd>
-				{creating ? (
-					<PropertySelect
-						label={t("common.type")}
-						value={newType}
-						disabled={busy}
-						choices={DOCUMENT_TYPE_VALUES.map((value) => ({ value, label: value }))}
-						onChange={(next) => setNewType(next as DocumentType)}
-					>
-						<span className={TYPE_CLASS}>{newType}</span>
-					</PropertySelect>
-				) : canEditMetadata ? (
-					<PropertySelect
-						label={t("common.type")}
-						value={type}
+				{canEditMetadata ? (
+					<ChipInput
+						label={t("common.labels")}
+						name="document-labels"
+						placeholder={labels.length ? "" : t("common.none")}
+						value={labels}
+						suggestions={availableLabels}
 						disabled={busy || archive.isArchiving}
-						choices={(DOCUMENT_TYPE_VALUES.includes(type) ? DOCUMENT_TYPE_VALUES : [type, ...DOCUMENT_TYPE_VALUES]).map(
-							(value) => ({ value, label: value }),
-						)}
 						onChange={(next) => {
-							if (next !== type) void write({ type: next as DocumentType }, false);
+							if (creating) setNewLabels(next);
+							else void write({ labels: next }, false);
 						}}
-					>
-						<span className={TYPE_CLASS}>{type}</span>
-					</PropertySelect>
+					/>
+				) : labels.length ? (
+					labels.map((label) => (
+						<span key={label} className="rounded-chip bg-surface-2 px-1.5 text-xs">
+							{label}
+						</span>
+					))
 				) : (
-					<span className={TYPE_CLASS}>{type}</span>
+					t("common.none")
 				)}
 			</dd>
-			{!creating && (
-				<>
-					<dt>{t("common.tags")}</dt>
-					<dd>
-						{canEditMetadata ? (
-							<ChipInput
-								label={t("common.tags")}
-								name="document-tags"
-								placeholder={tags.length ? "" : t("common.none")}
-								value={tags}
-								disabled={busy || archive.isArchiving}
-								onChange={(next) => void write({ tags: next }, false)}
-							/>
-						) : tags.length ? (
-							tags.map((tag) => (
-								<span key={tag} className="rounded-chip bg-surface-2 px-1.5 text-xs">
-									{tag}
-								</span>
-							))
-						) : (
-							t("common.none")
-						)}
-					</dd>
-				</>
-			)}
 			<dt>{t("docs.folder")}</dt>
 			<dd>
 				{editing && canEditMetadata ? (
@@ -559,7 +526,6 @@ function DocumentSession({
 			{record && (
 				<div className="record-meta">
 					<span className="wrap-anywhere">{record.kind === "file" ? record.path?.split("/").pop() : record.id}</span>
-					<span className={TYPE_CLASS}>{record.type}</span>
 					{record.archived && <ArchivedLabel />}
 					{(record.updatedDate || record.createdDate) && (
 						<span>

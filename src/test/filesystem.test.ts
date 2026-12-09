@@ -585,11 +585,10 @@ Invalid content`,
 		const sampleDocument: Document = {
 			id: "doc-1",
 			title: "API Guide",
-			type: "guide",
 			createdDate: "2025-06-07",
 			updatedDate: "2025-06-08",
 			rawContent: "This is the API guide content.",
-			tags: ["api", "guide"],
+			labels: ["api", "guide"],
 		};
 
 		it("should save a document", async () => {
@@ -604,7 +603,6 @@ Invalid content`,
 			const minimalDoc: Document = {
 				id: "doc-2",
 				title: "Simple Doc",
-				type: "readme",
 				createdDate: "2025-06-07",
 				rawContent: "Simple content.",
 			};
@@ -1022,11 +1020,10 @@ Invalid content`,
 			const document: Document = {
 				id: "doc-punct",
 				title: punctuationOnlyTitle,
-				type: "guide",
 				createdDate: "2025-06-07",
 				updatedDate: "2025-06-08",
 				rawContent: "Original content",
-				tags: [],
+				labels: [],
 			};
 
 			await filesystem.saveDocument(document);

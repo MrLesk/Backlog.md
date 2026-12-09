@@ -83,7 +83,7 @@ describe("BacklogServer document endpoints", () => {
 		const refused = await fetch(`http://127.0.0.1:${serverPort}${endpoint}`, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ tags: ["public"] }),
+			body: JSON.stringify({ labels: ["public"] }),
 		});
 		expect(refused.status).toBe(400);
 		expect(await refused.json()).toEqual({ error: "Only the title and body of a Markdown file can be edited." });
@@ -128,19 +128,19 @@ describe("BacklogServer document endpoints", () => {
 			body: JSON.stringify({
 				title: "Setup Guide",
 				content: "# Setup",
-				type: "guide",
 				path: "guides / setup",
-				tags: ["setup"],
+				labels: ["setup"],
 			}),
 		});
 
 		expect(created.success).toBe(true);
 		expect(created.id).toBe("doc-1");
 		expect(created.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
-		expect(created.tags).toEqual(["setup"]);
+		expect(created.labels).toEqual(["setup"]);
 
 		const list = await fetchJson<Document[]>("/api/docs");
 		expect(list[0]?.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+		expect(list[0]?.labels).toEqual(["setup"]);
 
 		const viewed = await fetchJson<Document>("/api/docs/doc-1");
 		expect(viewed.rawContent).toBe("# Setup");
@@ -165,7 +165,7 @@ describe("BacklogServer document endpoints", () => {
 		const document = await fetchJson<Document>("/api/docs", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ title: "Runbook", content: "Current instructions", tags: ["old"] }),
+			body: JSON.stringify({ title: "Runbook", content: "Current instructions", labels: ["old"] }),
 		});
 		const path = `/api/docs/${document.id}`;
 		const update = (changes: object) =>
@@ -175,12 +175,12 @@ describe("BacklogServer document endpoints", () => {
 				body: JSON.stringify(changes),
 			});
 
-		const typed = await update({ type: "guide" });
-		expect(typed.tags).toEqual(["old"]);
-		await update({ tags: ["team"] });
+		const added = await update({ addLabels: ["team"] });
+		expect(added.labels).toEqual(["old", "team"]);
+		await update({ labels: ["team"] });
 
 		const saved = await fetchJson<Document>(path);
-		expect(saved).toMatchObject({ type: "guide", tags: ["team"], rawContent: "Current instructions" });
+		expect(saved).toMatchObject({ labels: ["team"], rawContent: "Current instructions" });
 	});
 
 	it("rejects unsafe document paths", async () => {
@@ -199,42 +199,17 @@ describe("BacklogServer document endpoints", () => {
 	});
 
 	it("rejects invalid document metadata", async () => {
-		const invalidCreateTypeShape = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
+		const invalidCreateLabels = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				title: "Invalid Type",
+				title: "Invalid Labels",
 				content: "Content",
-				type: { name: "guide" },
+				labels: [{ label: "setup" }],
 			}),
 		});
-		expect(invalidCreateTypeShape.status).toBe(400);
-		expect(await invalidCreateTypeShape.text()).toContain("Document type must be a string.");
-
-		const invalidCreateType = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: "Unsupported Type",
-				content: "Content",
-				type: "unexpected",
-			}),
-		});
-		expect(invalidCreateType.status).toBe(400);
-		expect(await invalidCreateType.text()).toContain("Document type must be one of");
-
-		const invalidCreateTags = await fetch(`http://127.0.0.1:${serverPort}/api/docs`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: "Invalid Tags",
-				content: "Content",
-				type: "guide",
-				tags: [{ label: "setup" }],
-			}),
-		});
-		expect(invalidCreateTags.status).toBe(400);
-		expect(await invalidCreateTags.text()).toContain("Document tags must be an array of strings.");
+		expect(invalidCreateLabels.status).toBe(400);
+		expect(await invalidCreateLabels.text()).toContain("Document labels must be an array of strings.");
 
 		const created = await fetchJson<Document & { success: boolean }>("/api/docs", {
 			method: "POST",
@@ -242,34 +217,32 @@ describe("BacklogServer document endpoints", () => {
 			body: JSON.stringify({
 				title: "Valid Metadata",
 				content: "Content",
-				type: "guide",
-				tags: ["setup"],
+				labels: ["setup"],
 			}),
 		});
 
-		const invalidUpdateType = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
+		const invalidUpdateLabels = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				content: "Updated",
-				type: "unexpected",
+				labels: [{ label: "setup" }],
 			}),
 		});
-		expect(invalidUpdateType.status).toBe(400);
-		expect(await invalidUpdateType.text()).toContain("Document type must be one of");
+		expect(invalidUpdateLabels.status).toBe(400);
+		expect(await invalidUpdateLabels.text()).toContain("Document labels must be an array of strings.");
 
-		const invalidUpdateTags = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
+		const conflictingLabels = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				content: "Updated",
-				tags: [{ label: "setup" }],
+				labels: ["setup"],
+				addLabels: ["ops"],
 			}),
 		});
-		expect(invalidUpdateTags.status).toBe(400);
-		expect(await invalidUpdateTags.text()).toContain("Document tags must be an array of strings.");
+		expect(conflictingLabels.status).toBe(400);
 
-		for (const body of [{ tags: ["changed"], content: null }, {}]) {
+		for (const body of [{ labels: ["changed"], content: null }, {}]) {
 			const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
@@ -278,7 +251,7 @@ describe("BacklogServer document endpoints", () => {
 			expect(response.status).toBe(400);
 		}
 		const unchanged = await fetchJson<Document>(`/api/docs/${created.id}`);
-		expect(unchanged).toMatchObject({ tags: ["setup"], rawContent: "Content" });
+		expect(unchanged).toMatchObject({ labels: ["setup"], rawContent: "Content" });
 	});
 
 	it("preserves 500 status for unexpected document create and update failures", async () => {
@@ -303,7 +276,6 @@ describe("BacklogServer document endpoints", () => {
 			body: JSON.stringify({
 				title: "Create Failure",
 				content: "Content",
-				type: "guide",
 			}),
 		});
 		expect(createResponse.status).toBe(500);
@@ -317,7 +289,6 @@ describe("BacklogServer document endpoints", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				content: "Updated",
-				type: "guide",
 			}),
 		});
 		expect(updateResponse.status).toBe(500);
@@ -340,7 +311,7 @@ async function startServerWithColliding(secondDocumentId: string, secondDecision
 	});
 
 	const document = (id: string, title: string): string =>
-		serializeDocument({ id, title, type: "other", createdDate: "2026-01-01 00:00", rawContent: title });
+		serializeDocument({ id, title, createdDate: "2026-01-01 00:00", rawContent: title });
 	const decision = (id: string, title: string): string =>
 		serializeDecision({
 			id,

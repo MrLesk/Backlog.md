@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import { collectAvailableLabels } from "../../utils/label-filter";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { TaskIdIndexProvider } from "../contexts/TaskIdIndexContext";
@@ -110,7 +111,13 @@ export default function WorkspaceRecords() {
 				/>
 				<Route
 					path="documentation/:id/:title?"
-					element={<DocumentationDetail refreshVersion={revision} onRefreshData={refresh} />}
+					element={
+						<DocumentationDetail
+							refreshVersion={revision}
+							onRefreshData={refresh}
+							availableLabels={collectAvailableLabels(index.docs)}
+						/>
+					}
 				/>
 				<Route
 					path="decisions"

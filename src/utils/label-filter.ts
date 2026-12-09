@@ -1,4 +1,4 @@
-import type { Task } from "../types/index.ts";
+import type { LabelMatchMode } from "../types/index.ts";
 
 function normalizeLabel(label: string): string {
 	return label.trim().toLowerCase();
@@ -11,10 +11,13 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 /**
- * Collect available labels from configuration and tasks, de-duplicated and sorted
+ * Collect available labels from configuration and records, de-duplicated and sorted
  * alphabetically while preserving the first-seen casing so UI surfaces familiar labels.
  */
-export function collectAvailableLabels(tasks: Task[], configured: string[] = []): string[] {
+export function collectAvailableLabels(
+	items: ReadonlyArray<{ readonly labels?: readonly string[] }>,
+	configured: readonly string[] = [],
+): string[] {
 	const seen = new Set<string>();
 	const ordered: string[] = [];
 
@@ -31,8 +34,8 @@ export function collectAvailableLabels(tasks: Task[], configured: string[] = [])
 		addLabel(label);
 	}
 
-	for (const task of tasks) {
-		for (const label of task.labels || []) {
+	for (const item of items) {
+		for (const label of item.labels || []) {
 			addLabel(label);
 		}
 	}
@@ -81,4 +84,16 @@ export function areLabelSelectionsEqual(left: string[], right: string[]): boolea
 
 	const leftLabels = new Set(normalizedLeft);
 	return normalizedRight.every((label) => leftLabels.has(label));
+}
+
+export function matchesLabelFilter(
+	itemLabels: readonly string[] | undefined,
+	filterLabels: readonly string[],
+	mode: LabelMatchMode = "any",
+): boolean {
+	const required = labelsToLower([...filterLabels]);
+	if (required.length === 0) return true;
+	const present = new Set(labelsToLower([...(itemLabels ?? [])]));
+	if (present.size === 0) return false;
+	return mode === "all" ? required.every((label) => present.has(label)) : required.some((label) => present.has(label));
 }

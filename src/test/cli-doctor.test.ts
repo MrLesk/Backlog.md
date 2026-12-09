@@ -33,10 +33,7 @@ async function removeDuplicateTasks(): Promise<void> {
 async function writeDocument(relativePath: string, id: string, title: string): Promise<void> {
 	const filePath = join(core.filesystem.docsDir, ...relativePath.split("/"));
 	await mkdir(join(filePath, ".."), { recursive: true });
-	await Bun.write(
-		filePath,
-		serializeDocument({ id, title, type: "other", createdDate: "2026-01-01 00:00", rawContent: title }),
-	);
+	await Bun.write(filePath, serializeDocument({ id, title, createdDate: "2026-01-01 00:00", rawContent: title }));
 }
 
 async function writeDecision(filename: string, id: string, title: string): Promise<void> {

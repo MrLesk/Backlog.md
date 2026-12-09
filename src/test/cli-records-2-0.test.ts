@@ -49,16 +49,7 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 			"---\nowner: platform\n---\n# Onboarding Notes\n\nFollow decision-1 when configuring storage.\n",
 		);
 
-		const adopted = await runCli(
-			projectDir,
-			"doc",
-			"adopt",
-			"./guides/onboarding.md",
-			"-t",
-			"guide",
-			"--tags",
-			"ops, onboarding",
-		);
+		const adopted = await runCli(projectDir, "doc", "adopt", "./guides/onboarding.md", "-l", "guide, ops, onboarding");
 		expect(adopted.exitCode).toBe(0);
 		expect(adopted.stdout.toString()).toContain("Adopted document doc-1");
 		expect(existsSync(join(projectDir, "backlog", "docs", "guides", "onboarding.md"))).toBe(false);
@@ -110,6 +101,7 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 		const docViewPayload = JSON.parse(docViewJsonRes.stdout.toString());
 		expect(docViewPayload.kind).toBe("document-view");
 		expect(docViewPayload.document.title).toBe("Platform Onboarding");
+		expect(docViewPayload.document.labels).toEqual(["guide", "ops", "onboarding"]);
 		expect(docViewPayload.document.capabilities).toMatchObject({
 			canEdit: true,
 			canArchive: true,
@@ -248,7 +240,12 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 
 		const wsCore = await openWorkspaceRecords(workspaceDir);
 		await wsCore.createDocumentFromInput({ title: "Workspace Charter", content: "Shared rules" });
-		await feCore.createDocumentFromInput({ title: "Frontend Architecture", path: "guides", content: "FE doc" });
+		await feCore.createDocumentFromInput({
+			title: "Frontend Architecture",
+			path: "guides",
+			labels: ["architecture", "frontend"],
+			content: "FE doc",
+		});
 		await feCore.createDocumentFromInput({
 			title: "Unique Frontend Runbook",
 			content: "![exclusive](assets/exclusive.png)\n![shared](assets/shared.png)",
@@ -278,6 +275,14 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 			"shop-fe:doc-3",
 			"shop-fe:doc-2",
 			"shop-be:doc-1",
+		]);
+
+		// Aggregated workspace doc list filtered by --labels
+		const labeledWsDocs = JSON.parse(
+			(await runCli(workspaceDir, "doc", "list", "--labels", "FRONTEND,architecture", "--json")).stdout.toString(),
+		);
+		expect(labeledWsDocs.documents.map((d: { project: string; id: string }) => `${d.project}:${d.id}`)).toEqual([
+			"shop-fe:doc-1",
 		]);
 
 		// Narrowing to workspace root only (--project .) vs child project (--project shop-be)

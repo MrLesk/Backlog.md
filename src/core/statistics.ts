@@ -392,7 +392,7 @@ export interface StatisticsSnapshot {
 			total: number;
 			active: number;
 			archived: number;
-			byType: Record<string, number>;
+			byLabel: Record<string, number>;
 		};
 		decisions: {
 			total: number;
@@ -828,14 +828,24 @@ function summarizeDocumentsAndDecisions(
 	decisions: readonly Decision[],
 	configuredDecisionStatuses: readonly string[],
 ): StatisticsSnapshot["records"] {
-	const docsByType: Record<string, number> = { readme: 0, guide: 0, specification: 0, other: 0 };
+	const docsByLabel: Record<string, number> = {};
+	const canonicalDocLabel = new Map<string, string>();
 	let activeDocs = 0;
 	let archivedDocs = 0;
 	for (const doc of documents) {
 		if (doc.archived) archivedDocs++;
 		else activeDocs++;
-		const t = doc.type || "other";
-		docsByType[t] = (docsByType[t] ?? 0) + 1;
+		for (const rawLabel of doc.labels ?? []) {
+			const trimmed = rawLabel.trim();
+			if (!trimmed) continue;
+			const lower = trimmed.toLowerCase();
+			let key = canonicalDocLabel.get(lower);
+			if (!key) {
+				key = trimmed;
+				canonicalDocLabel.set(lower, key);
+			}
+			docsByLabel[key] = (docsByLabel[key] ?? 0) + 1;
+		}
 	}
 
 	const decByStatus: Record<string, number> = {};
@@ -858,7 +868,7 @@ function summarizeDocumentsAndDecisions(
 			total: documents.length,
 			active: activeDocs,
 			archived: archivedDocs,
-			byType: docsByType,
+			byLabel: docsByLabel,
 		},
 		decisions: {
 			total: decisions.length,
@@ -2232,11 +2242,18 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 		(a, b) => b.activeInProgressCount - a.activeInProgressCount || b.openTaskCount - a.openTaskCount,
 	);
 
-	const docsByType: Record<string, number> = {};
+	const docsByLabel: Record<string, number> = {};
+	const canonicalDocLabel = new Map<string, string>();
 	const decsByStatus: Record<string, number> = {};
 	for (const snap of allUniqueRecordSnaps) {
-		for (const [t, c] of Object.entries(snap.records.documents.byType)) {
-			docsByType[t] = (docsByType[t] ?? 0) + c;
+		for (const [label, c] of Object.entries(snap.records.documents.byLabel)) {
+			const lower = label.toLowerCase();
+			let key = canonicalDocLabel.get(lower);
+			if (!key) {
+				key = label;
+				canonicalDocLabel.set(lower, key);
+			}
+			docsByLabel[key] = (docsByLabel[key] ?? 0) + c;
 		}
 		for (const [st, c] of Object.entries(snap.records.decisions.byStatus)) {
 			decsByStatus[st] = (decsByStatus[st] ?? 0) + c;
@@ -2381,7 +2398,7 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 				total: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.total, 0),
 				active: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.active, 0),
 				archived: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.archived, 0),
-				byType: docsByType,
+				byLabel: docsByLabel,
 			},
 			decisions: {
 				total: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.decisions.total, 0),

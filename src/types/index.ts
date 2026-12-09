@@ -316,9 +316,6 @@ export interface ContentRecord {
 	archived?: boolean;
 }
 
-export const DOCUMENT_TYPE_VALUES = ["readme", "guide", "specification", "other"] as const;
-export type DocumentType = (typeof DOCUMENT_TYPE_VALUES)[number];
-
 export type ManagedDocument = DocumentFields & {
 	kind?: "managed";
 	id: string;
@@ -332,11 +329,10 @@ export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
 	title: string;
-	type: DocumentType;
 	createdDate: string;
 	updatedDate?: string;
 	rawContent: string; // Raw markdown content without frontmatter
-	tags?: string[];
+	labels?: string[];
 	// Web UI specific fields
 	name?: string;
 	lastModified?: string;
@@ -350,9 +346,8 @@ interface DocumentFields {
 export interface DocumentCreateInput {
 	title: string;
 	content?: string;
-	type?: Document["type"];
 	path?: string;
-	tags?: string[];
+	labels?: string[];
 }
 
 export type DocumentSelectorKind = "managed" | "file";
@@ -362,9 +357,10 @@ export interface DocumentUpdateInput {
 	selectorKind?: DocumentSelectorKind;
 	content?: string;
 	title?: string;
-	type?: Document["type"];
 	path?: string | null;
-	tags?: string[];
+	labels?: string[];
+	addLabels?: string[];
+	removeLabels?: string[];
 }
 
 export interface DecisionCapabilities {
@@ -400,7 +396,6 @@ export interface LinkedDocumentSummary {
 	id: string;
 	selector: string;
 	title: string;
-	type: DocumentType;
 	path?: string;
 	archived?: boolean;
 }
@@ -456,8 +451,7 @@ export interface DecisionSupersedeResult {
 
 export interface DocumentAdoptInput {
 	title?: string;
-	type?: DocumentType;
-	tags?: string[];
+	labels?: string[];
 }
 
 export interface AssetSaveInput {

@@ -29,7 +29,6 @@ const baseTask: Task = {
 const baseDoc: Document = {
 	id: "doc-9001",
 	title: "Search Handbook",
-	type: "guide",
 	createdDate: "2025-09-20",
 	updatedDate: "2025-09-20",
 	rawContent: "# Guide\nAlpha document guidance",

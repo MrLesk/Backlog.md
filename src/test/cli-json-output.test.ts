@@ -58,11 +58,10 @@ describe("CLI JSON output", () => {
 		await core.filesystem.saveDocument({
 			id: "doc-1",
 			title: "JSON guide",
-			type: "guide",
 			createdDate: "2026-07-13",
 			updatedDate: "2026-07-14 08:00",
 			rawContent: "JSON task documentation",
-			tags: ["cli"],
+			labels: ["cli"],
 			path: "guides/json.md",
 		});
 
@@ -338,9 +337,8 @@ describe("CLI JSON output", () => {
 		expect(output.results[1].data).toEqual({
 			id: "doc-1",
 			title: "JSON guide",
-			type: "guide",
 			path: "backlog/docs/doc-1 - JSON-guide.md",
-			tags: ["cli"],
+			labels: ["cli"],
 			createdAt: "2026-07-13",
 			updatedAt: "2026-07-14T08:00:00Z",
 		});
@@ -464,7 +462,6 @@ describe("CLI JSON output", () => {
 			await core.filesystem.saveDocument({
 				id: "doc-1",
 				title: "Custom guide",
-				type: "guide",
 				createdDate: "2026-07-15",
 				rawContent: "Custom directory JSON documentation",
 			});

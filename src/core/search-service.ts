@@ -9,6 +9,7 @@ import type {
 	Task,
 } from "../types/index.ts";
 import { documentKey } from "../utils/document-id.ts";
+import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { createReadinessGraph } from "../utils/readiness.ts";
 import {
 	buildTaskSearchFields,
@@ -77,7 +78,7 @@ export class SearchIndex {
 					id: documentKey(document),
 					type: "document",
 					title: document.title,
-					bodyText: document.rawContent ?? "",
+					bodyText: [document.rawContent ?? "", ...(document.labels ?? [])].filter(Boolean).join("\n\n"),
 					document,
 				}),
 			),
@@ -102,12 +103,24 @@ export class SearchIndex {
 			types && types.length > 0 ? types : ["task", "document", "decision"],
 		);
 		const matchesTaskFilters = createTaskFilterMatcher(filters ?? {});
+		const filterLabels = Array.isArray(filters?.labels)
+			? filters.labels
+			: typeof filters?.labels === "string"
+				? [filters.labels]
+				: [];
 		const results: SearchResult[] = [];
 
 		for (const hit of this.getHits(query.trim())) {
 			const entity = hit.item;
 			if (!allowedTypes.has(entity.type)) continue;
 			if (entity.type === "task" && !matchesTaskFilters(entity.task)) continue;
+			if (
+				entity.type === "document" &&
+				filterLabels.length > 0 &&
+				!matchesLabelFilter(entity.document.labels, filterLabels, filters?.labelMatch ?? "any")
+			) {
+				continue;
+			}
 
 			results.push(this.mapEntityToResult(entity, hit));
 			if (limit && results.length >= limit) break;

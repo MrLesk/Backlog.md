@@ -22,10 +22,9 @@ describe("CLI doc search command", () => {
 			{
 				id: "doc-1",
 				title: "Architecture Overview",
-				type: "guide",
 				createdDate: "2026-06-13",
 				rawContent: "Service topology and indexing architecture details.",
-				tags: ["architecture", "search"],
+				labels: ["architecture", "search"],
 			},
 			false,
 			"guides",
@@ -35,7 +34,6 @@ describe("CLI doc search command", () => {
 			{
 				id: "doc-2",
 				title: "Architecture Runbook",
-				type: "specification",
 				createdDate: "2026-06-13",
 				rawContent: "Operational architecture procedures.",
 			},
@@ -47,7 +45,6 @@ describe("CLI doc search command", () => {
 			{
 				id: "doc-3",
 				title: "Support Playbook",
-				type: "other",
 				createdDate: "2026-06-13",
 				rawContent: "Customer support response steps.",
 			},
@@ -66,7 +63,7 @@ describe("CLI doc search command", () => {
 		const stdout = result.stdout.toString();
 		expect(stdout).toContain("Documents:");
 		expect(stdout).toContain(
-			"doc-1 - Architecture Overview (path: guides/doc-1 - Architecture-Overview.md, type: guide, tags: architecture, search)",
+			"doc-1 - Architecture Overview (path: guides/doc-1 - Architecture-Overview.md, labels: architecture, search)",
 		);
 		expect(stdout).not.toContain("View:");
 		expect(stdout).toMatch(/\[score [0-1]\.\d{3}]/);

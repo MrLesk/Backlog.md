@@ -95,14 +95,23 @@ export async function getProjects(): Promise<string[]> {
 }
 
 /**
- * Get unique labels from all tasks
+ * Get unique labels from config, tasks, and documents
  */
 export async function getLabels(): Promise<string[]> {
 	return await withCore(async (core) => {
-		const tasks = await core.filesystem.listTasks();
-		const labels = new Set<string>();
+		const [config, tasks, docs] = await Promise.all([
+			core.filesystem.loadConfig(),
+			core.filesystem.listTasks(),
+			core.listDocuments(),
+		]);
+		const labels = new Set<string>(config?.labels ?? []);
 		for (const task of tasks) {
 			for (const label of task.labels) {
+				labels.add(label);
+			}
+		}
+		for (const doc of docs) {
+			for (const label of doc.labels ?? []) {
 				labels.add(label);
 			}
 		}

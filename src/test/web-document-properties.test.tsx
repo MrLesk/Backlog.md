@@ -7,15 +7,14 @@ import type { ManagedDocument } from "../types";
 import DocumentationDetail from "../web/components/DocumentationDetail";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
 import { apiClient, ApiError } from "../web/lib/api";
-import { comboboxValue, findCombobox, selectComboboxOption } from "./react-dom-input";
+import { setNativeInputValue } from "./react-dom-input";
 
 const initial: ManagedDocument = {
 	id: "doc-1",
 	title: "Service guide",
-	type: "guide",
 	createdDate: "2026-01-01",
 	rawContent: "Read this.",
-	tags: ["service"],
+	labels: ["service"],
 	path: "guides/doc-1.md",
 };
 
@@ -70,7 +69,7 @@ async function render(refreshVersion = 0) {
 	);
 }
 
-it("saves only the chosen property and leaves the document text intact", async () => {
+it("saves label changes and leaves the document text intact", async () => {
 	const read = spyOn(apiClient, "fetchDoc").mockImplementation(async () => record);
 	const write = spyOn(apiClient, "updateDoc").mockImplementation(async (_id, changes) => {
 		record = { ...record, ...changes, path: record.path };
@@ -78,29 +77,26 @@ it("saves only the chosen property and leaves the document text intact", async (
 	});
 	try {
 		await render();
-		const type = findCombobox(main, "Type");
-		await selectComboboxOption(type, "guide");
-		expect(write).not.toHaveBeenCalled();
-		await selectComboboxOption(type, "specification");
-		expect(write).toHaveBeenNthCalledWith(1, "doc-1", { type: "specification" }, "managed");
+		expect(main.querySelector('[role="combobox"][aria-label="Type"]')).toBeNull();
+		const chipInput = main.querySelector<HTMLInputElement>("#chip-input-document-labels")!;
+		await act(async () => setNativeInputValue(chipInput, "runbook,"));
+		expect(write).toHaveBeenNthCalledWith(1, "doc-1", { labels: ["service", "runbook"] }, "managed");
 		await act(async () => main.querySelector<HTMLButtonElement>('button[aria-label="Remove service"]')!.click());
-		expect(write).toHaveBeenNthCalledWith(2, "doc-1", { tags: [] }, "managed");
+		expect(write).toHaveBeenNthCalledWith(2, "doc-1", { labels: ["runbook"] }, "managed");
 		expect(main.querySelector("[data-record-prose]")?.textContent).toContain("Read this.");
-		expect(comboboxValue(type)).toBe("specification");
 	} finally {
 		read.mockRestore();
 		write.mockRestore();
 	}
 });
 
-it("keeps the stored type visible and reports a refused property change", async () => {
+it("keeps stored labels visible and reports a refused property change", async () => {
 	const read = spyOn(apiClient, "fetchDoc").mockResolvedValue(record);
 	const write = spyOn(apiClient, "updateDoc").mockRejectedValue(new Error("Could not write document"));
 	try {
 		await render();
-		const type = findCombobox(main, "Type");
-		await selectComboboxOption(type, "specification");
-		expect(comboboxValue(type)).toBe("guide");
+		await act(async () => main.querySelector<HTMLButtonElement>('button[aria-label="Remove service"]')!.click());
+		expect(main.querySelector('button[aria-label="Remove service"]')).not.toBeNull();
 		expect(main.querySelector('[role="alert"]')?.textContent).toBe("Could not write document");
 	} finally {
 		read.mockRestore();
@@ -114,10 +110,10 @@ it("removes editing controls when a live update makes the open document ID ambig
 		.mockRejectedValueOnce(new ApiError("doc-1 and doc-01 both claim this ID.", 409));
 	try {
 		await render();
-		expect(main.querySelector('[role="combobox"][aria-label="Type"]')).not.toBeNull();
+		expect(main.querySelector("#chip-input-document-labels")).not.toBeNull();
 		await render(1);
 		expect(main.querySelector('[role="alert"]')?.textContent).toContain("doc-01");
-		expect(main.querySelector('[role="combobox"][aria-label="Type"]')).toBeNull();
+		expect(main.querySelector("#chip-input-document-labels")).toBeNull();
 		expect(main.querySelector("[data-record-prose]")).toBeNull();
 	} finally {
 		read.mockRestore();

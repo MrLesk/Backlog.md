@@ -10,7 +10,7 @@ const documents: Document[] = [
 	{
 		id: "doc-3",
 		title: "Networking",
-		type: "specification",
+		labels: ["spec"],
 		path: "specs/network.md",
 		createdDate: "2026-01-03",
 		rawContent: "",
@@ -18,22 +18,22 @@ const documents: Document[] = [
 	{
 		id: "doc-2",
 		title: "Install",
-		type: "guide",
+		labels: ["guide"],
 		path: "guides/setup/install.md",
 		createdDate: "2026-01-02T01:00:00Z",
 		rawContent: "",
 	},
-	{ id: "doc-1", title: "Start here", type: "guide", path: "start.md", createdDate: "2026-01-01", rawContent: "" },
+	{ id: "doc-1", title: "Start here", labels: ["guide"], path: "start.md", createdDate: "2026-01-01", rawContent: "" },
 	{
 		id: "doc-4",
 		title: "Upgrade",
-		type: "guide",
+		labels: ["guide"],
 		path: "guides/setup/upgrade.md",
 		createdDate: "2025-12-31",
 		updatedDate: "2026-01-02T00:15:00-02:00",
 		rawContent: "",
 	},
-	{ id: "doc-5", title: "Welcome", type: "readme", path: "welcome.md", createdDate: "2026-01-03", rawContent: "" },
+	{ id: "doc-5", title: "Welcome", labels: ["readme"], path: "welcome.md", createdDate: "2026-01-03", rawContent: "" },
 ];
 
 describe("Docs index", () => {
@@ -96,7 +96,7 @@ describe("Docs index", () => {
 		expect(list?.hidden).toBe(false);
 	});
 
-	it("gives equal filenames distinct routes and finds them by the full Docs-relative path", () => {
+	it("gives equal filenames distinct routes and omits the label filter dropdown when no documents have labels", () => {
 		const paths = ["guides/README.md", "guides/sub & dir/README.md"];
 		const docs = paths.map(
 			(path): Document => ({
@@ -104,12 +104,15 @@ describe("Docs index", () => {
 				kind: "file",
 				path,
 				title: "Setup",
-				type: "guide",
 				createdDate: "",
 				rawContent: "",
 			}),
 		);
 		render("", docs);
+		expect(document.querySelector('button[aria-controls="doc-label-filter-menu"]')).toBeNull();
+		expect(Array.from(document.querySelectorAll("button")).some((button) => button.textContent === "Guides")).toBe(
+			false,
+		);
 		expect(links()).toEqual(paths.map((path) => `/documentation/file?${new URLSearchParams({ path })}`));
 		act(() => {
 			window.history.pushState(null, "", "?search=sub+%26+dir");
@@ -118,13 +121,19 @@ describe("Docs index", () => {
 		expect(links()).toEqual(["/documentation/file?path=guides%2Fsub+%26+dir%2FREADME.md"]);
 	});
 
-	it("combines a type from the URL with case-insensitive ID search and updates the URL from a filter button", () => {
-		render("?type=specification&search=DOC-2");
+	it("combines a label from the URL with case-insensitive ID search and updates the URL from the label filter dropdown", () => {
+		render("?label=spec&search=DOC-2");
 		expect(document.querySelector("main")?.textContent).toContain("No documents match");
-		const guides = Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Guides")!;
-		act(() => guides.click());
+		const trigger = document.querySelector<HTMLButtonElement>('button[aria-controls="doc-label-filter-menu"]')!;
+		act(() => trigger.click());
+		const checkboxes = Array.from(
+			document.querySelectorAll<HTMLLabelElement>("#doc-label-filter-menu label"),
+		);
+		const specOption = checkboxes.find((label) => label.textContent?.trim() === "spec")?.querySelector("input")!;
+		const guideOption = checkboxes.find((label) => label.textContent?.trim() === "guide")?.querySelector("input")!;
+		act(() => specOption.click());
+		act(() => guideOption.click());
 		expect(links()).toEqual(["/documentation/2/install"]);
-		expect(new URLSearchParams(window.location.search).get("type")).toBe("guide");
-		expect(guides.getAttribute("aria-pressed")).toBe("true");
+		expect(new URLSearchParams(window.location.search).getAll("label")).toEqual(["guide"]);
 	});
 });

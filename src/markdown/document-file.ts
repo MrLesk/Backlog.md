@@ -30,7 +30,7 @@ export function readMarkdownFile(body: string, path: string, frontmatterTitle: s
 		!frontmatterTitle && fromMarkdown(body).children.find((node) => node.type === "heading" && node.depth === 1);
 	const filename = path.slice(path.lastIndexOf("/") + 1);
 	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "") || filename;
-	return { kind: "file", id: "", path, title, rawContent: body, type: "other", createdDate: "" };
+	return { kind: "file", id: "", path, title, rawContent: body, createdDate: "" };
 }
 
 /** Edit the original YAML at its parsed offsets so adjacent fields keep their exact source. */
@@ -60,7 +60,7 @@ function writeTitleField(source: string, title: string, newline: string): string
 		return source.slice(0, start) + replacement + source.slice(end);
 	}
 	if (isScalar(pair?.key) && pair.key.range) {
-		// A key without a colon, such as `{title, tags: []}`.
+		// A key without a colon, such as `{title, labels: []}`.
 		const at = pair.key.range[1];
 		const separator = mapping?.flow ? ": " : `${newline}${indent}: `;
 		return source.slice(0, at) + separator + value + source.slice(at);

@@ -2,6 +2,7 @@ import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/wor
 import type { Decision, DecisionSearchResult, Document, DocumentSearchResult, Task } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
+import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
 import { taskIdsEqual } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
@@ -455,10 +456,10 @@ async function openScopeCore(scope: ReadableSubprojectScope): Promise<Core> {
 	return new Core(scope.root);
 }
 
-function documentMatchesFilter(doc: Document, types: string[], needle: string): boolean {
-	if (types.length && !matchesCaseInsensitiveList(doc.type, types)) return false;
+function documentMatchesFilter(doc: Document, labels: string[], needle: string): boolean {
+	if (labels.length && !matchesLabelFilter(doc.labels, labels, "all")) return false;
 	if (!needle) return true;
-	const parts = [documentSelector(doc), doc.title, ...(doc.tags ?? []), doc.rawContent ?? ""];
+	const parts = [documentSelector(doc), doc.title, ...(doc.labels ?? []), doc.rawContent ?? ""];
 	return parts.some((part) => part.toLowerCase().includes(needle));
 }
 
@@ -480,11 +481,11 @@ function decisionMatchesFilter(decision: Decision, statuses: string[], needle: s
 
 export async function collectSuperprojectDocuments(
 	superprojectRoot: string,
-	options: { archived?: boolean; type?: unknown; search?: unknown } = {},
+	options: { archived?: boolean; labels?: unknown; search?: unknown } = {},
 	subprojectFilter?: string,
 ): Promise<ScopedDocument[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const types = parseListOption(options.type);
+	const labels = parseListOption(options.labels);
 	const needle = cleanTextOption(options.search);
 	const collected: ScopedDocument[] = [];
 
@@ -496,7 +497,7 @@ export async function collectSuperprojectDocuments(
 			const docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
 			const docsDir = options.archived ? core.filesystem.archiveDocsDir : core.filesystem.docsDir;
 			for (const doc of docs) {
-				if (!documentMatchesFilter(doc, types, needle)) continue;
+				if (!documentMatchesFilter(doc, labels, needle)) continue;
 				collected.push({
 					subproject: scope.id,
 					treePath: scope.treePath,

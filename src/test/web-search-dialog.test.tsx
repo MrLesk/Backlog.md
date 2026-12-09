@@ -24,7 +24,7 @@ const task = (id: string, title: string, status: string): Task => ({
 });
 const loginBug = task("BACK-2", "Fix the login redirect", "In Progress");
 const loginCopy = task("BACK-5", "Login page copy", "To Do");
-const guide: Document = { id: "doc-1", title: "Login guide", type: "guide", createdDate: today, rawContent: "" };
+const guide: Document = { id: "doc-1", title: "Login guide", createdDate: today, rawContent: "" };
 const oauth: Decision = {
 	id: "decision-3",
 	title: "Use OAuth for login",

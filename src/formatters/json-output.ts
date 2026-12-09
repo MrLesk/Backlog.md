@@ -111,9 +111,8 @@ type DocumentSummaryJson =
 			archived?: boolean;
 			id: string;
 			title: string;
-			type: Document["type"];
 			path: string | null;
-			tags: string[];
+			labels: string[];
 			createdAt: string | null;
 			updatedAt: string | null;
 	  };
@@ -244,9 +243,8 @@ export function toDocumentSummaryJson(document: Document, projectRoot: string, d
 	return {
 		id: document.id,
 		title: document.title,
-		type: document.type,
 		path,
-		tags: document.tags ?? [],
+		labels: document.labels ?? [],
 		createdAt: normalizePublicDate(document.createdDate),
 		updatedAt: normalizePublicDate(document.updatedDate),
 		...(document.archived && { archived: true }),

@@ -97,7 +97,6 @@ import {
 	type ContentRecordKind,
 	type DecisionSearchResult,
 	type DecisionUpdateInput,
-	DOCUMENT_TYPE_VALUES,
 	type Document as DocType,
 	type DocumentSearchResult,
 	isWorkingCopyTask,
@@ -131,6 +130,7 @@ import {
 } from "./utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
 import { BACKLOG_FORCE_PROJECT_ROOT_ENV, findBacklogContext } from "./utils/find-backlog-root.ts";
+import { matchesLabelFilter } from "./utils/label-filter.ts";
 import {
 	addListWindowOptions,
 	applyDefaultPlainMaxCount,
@@ -2086,8 +2086,8 @@ function documentListRow(document: DocType): string {
 	return `${documentSelector(document)} - ${document.title}`;
 }
 
-function formatDocumentSearchTags(document: DocType): string {
-	return document.tags && document.tags.length > 0 ? document.tags.join(", ") : "(none)";
+function formatDocumentSearchLabels(document: DocType): string {
+	return document.labels && document.labels.length > 0 ? document.labels.join(", ") : "(none)";
 }
 
 function printDocumentSearchResults(results: DocumentSearchResult[], query: string): void {
@@ -2103,7 +2103,7 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 		const metadata =
 			document.kind === "file"
 				? ""
-				: ` (path: ${document.path ?? "(unknown)"}, type: ${document.type}, tags: ${formatDocumentSearchTags(document)})`;
+				: ` (path: ${document.path ?? "(unknown)"}, labels: ${formatDocumentSearchLabels(document)})`;
 		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
 	}
 }
@@ -4370,12 +4370,15 @@ function registerRecordCommands(parent: Command) {
 	addHelpSchema(docCmd.command("create <title>"), {
 		arguments: [{ name: "title", description: "Document title" }],
 		markdownFlag: "content",
-		examples: ['backlog doc create "API Guidelines" -p guides/api -t guide -c "# API Guidelines"'],
+		examples: ['backlog doc create "API Guidelines" -p guides/api -l guide,api -c "# API Guidelines"'],
 	})
 		.description("create a new document")
 		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths and .. are rejected)")
-		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
-		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option(
+			"-l, --labels <labels>",
+			"set document labels (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
 		.option("-c, --content <content>", "initial Markdown body")
 		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 		.option("--plain", "use plain text output")
@@ -4383,10 +4386,9 @@ function registerRecordCommands(parent: Command) {
 			const core = await getCore();
 			const document = await core.createDocumentFromInput({
 				title: title as string,
-				type: (options.type || "other") as DocType["type"],
 				path: options.path,
 				content: typeof options.content === "string" ? options.content : "",
-				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
+				...(options.labels !== undefined && { labels: parseDelimitedStringList(options.labels) ?? [] }),
 			});
 			console.log(`Created document ${document.id}`);
 			if (document.path) {
@@ -4402,29 +4404,53 @@ function registerRecordCommands(parent: Command) {
 			},
 		],
 		markdownFlag: "content",
-		notes: ["Managed documents also support --type, --tags, and moving to another folder with --path."],
+		notes: [
+			"Managed documents also support --label, --add-label, --remove-label, --clear-labels, and moving to another folder with --path.",
+		],
 		examples: [
 			'backlog doc edit doc-1 --content "Updated markdown"',
 			'backlog doc edit ./guides/README.md --title "Guide"',
-			"backlog doc edit doc-1 -p guides",
+			"backlog doc edit doc-1 -p guides --add-label runbook",
 		],
 	})
 		.description("edit a document")
 		.option("--title <title>", "update document title")
 		.option("--content <content>", "replace document markdown content")
 		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
-		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
-		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option("-l, --label <labels>", 'replace all labels ("" clears)', createMultiValueAccumulator())
+		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
+		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())
+		.option("--clear-labels", "remove all labels")
 		.option("--plain", "use plain text output")
 		.action(async (docId: string, options) => {
+			if (
+				options.clearLabels &&
+				(options.label !== undefined || options.addLabel !== undefined || options.removeLabel !== undefined)
+			) {
+				console.error(
+					"Cannot combine --clear-labels with --label, --add-label, or --remove-label. Use --clear-labels by itself, or --label a,b for the final full label set.",
+				);
+				process.exitCode = 1;
+				return;
+			}
+			if (options.label !== undefined && (options.addLabel !== undefined || options.removeLabel !== undefined)) {
+				console.error(
+					"Cannot combine --label with --add-label or --remove-label. Use --label a,b for the final full label set, or use add/remove flags without --label.",
+				);
+				process.exitCode = 1;
+				return;
+			}
 			const core = await getCore();
 			const document = await core.updateDocumentFromInput({
 				id: docId,
 				title: options.title,
 				content: options.content,
-				type: options.type,
 				path: options.path,
-				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
+				...(options.clearLabels
+					? { labels: [] }
+					: options.label !== undefined && { labels: parseDelimitedStringList(options.label) ?? [] }),
+				...(options.addLabel !== undefined && { addLabels: parseDelimitedStringList(options.addLabel) ?? [] }),
+				...(options.removeLabel !== undefined && { removeLabels: parseDelimitedStringList(options.removeLabel) ?? [] }),
 			});
 
 			console.log(`Updated document ${documentSelector(document)}`);
@@ -4443,19 +4469,21 @@ function registerRecordCommands(parent: Command) {
 		notes: [
 			"Assigns a managed doc-N ID, writes standard frontmatter while preserving unknown keys, and renames the file to 'doc-N - Title.md'.",
 		],
-		examples: ["backlog doc adopt ./guides/README.md", 'backlog doc adopt ./notes.md --title "Architecture" -t guide'],
+		examples: ["backlog doc adopt ./guides/README.md", 'backlog doc adopt ./notes.md --title "Architecture" -l guide'],
 	})
 		.description("adopt an ordinary Markdown file in docs as an ID-managed document")
 		.option("--title <title>", "set adopted document title")
-		.option("-t, --type <type>", `document type (${DOCUMENT_TYPE_VALUES.join(", ")})`)
-		.option("--tags <tags>", "set tags (comma-separated or use multiple times)", createMultiValueAccumulator())
+		.option(
+			"-l, --labels <labels>",
+			"set document labels (comma-separated or repeatable)",
+			createMultiValueAccumulator(),
+		)
 		.option("--plain", "use plain text output")
 		.action(async (filePath: string, options) => {
 			const core = await getCore();
 			const document = await core.adoptDocument(filePath, {
 				title: options.title,
-				type: options.type,
-				...(options.tags !== undefined && { tags: parseDelimitedStringList(options.tags) ?? [] }),
+				...(options.labels !== undefined && { labels: parseDelimitedStringList(options.labels) ?? [] }),
 			});
 			console.log(`Adopted document ${document.id}`);
 			if (document.path) {
@@ -4535,6 +4563,7 @@ function registerRecordCommands(parent: Command) {
 	const docListCommand = addHelpSchema(docCmd.command("list"), {
 		examples: [
 			"backlog doc list --plain",
+			"backlog doc list --labels guide --plain",
 			"backlog doc list --json",
 			"backlog doc list --archived --plain",
 			"backlog doc list --max-count 20 --plain",
@@ -4543,11 +4572,11 @@ function registerRecordCommands(parent: Command) {
 	addListWindowOptions(docListCommand)
 		.option("--archived", "list archived documents instead of active ones")
 		.option(
-			"-t, --type <type>",
-			`filter by document type: ${DOCUMENT_TYPE_VALUES.join(", ")} (repeatable or comma-separated)`,
+			"-l, --labels <labels>",
+			"filter by labels, requiring every listed label (repeatable or comma-separated)",
 			createMultiValueAccumulator(),
 		)
-		.option("--search <query>", "filter documents by text in selector, title, tags, or content")
+		.option("--search <query>", "filter documents by text in selector, title, labels, or content")
 		.option("--plain", "use plain text output instead of interactive UI")
 		.option("--json", "print versioned machine-readable JSON output")
 		.action(async (options) => {
@@ -4564,14 +4593,14 @@ function registerRecordCommands(parent: Command) {
 			const { outputMode, listWindow } = listOutput;
 			const core = await getCore();
 			let docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
-			const wantedTypes = (parseDelimitedStringList(options.type) ?? []).map((t) => t.toLowerCase());
-			if (wantedTypes.length > 0) {
-				docs = docs.filter((doc) => doc.type && wantedTypes.includes(doc.type.toLowerCase()));
+			const wantedLabels = parseDelimitedStringList(options.labels) ?? [];
+			if (wantedLabels.length > 0) {
+				docs = docs.filter((doc) => matchesLabelFilter(doc.labels, wantedLabels, "all"));
 			}
 			const searchNeedle = typeof options.search === "string" ? options.search.trim().toLowerCase() : "";
 			if (searchNeedle) {
 				docs = docs.filter((doc) =>
-					[documentSelector(doc), doc.title, ...(doc.tags ?? []), doc.rawContent ?? ""]
+					[documentSelector(doc), doc.title, ...(doc.labels ?? []), doc.rawContent ?? ""]
 						.join(" ")
 						.toLowerCase()
 						.includes(searchNeedle),

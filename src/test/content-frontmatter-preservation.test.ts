@@ -42,7 +42,7 @@ async function writeDocument(metadata = METADATA): Promise<string> {
 	const path = join(filesystem.docsDir, "doc-1 - Original.md");
 	await Bun.write(
 		path,
-		`---\nid: doc-1\ntitle: Original\ntype: guide\ncreated_date: 2026-01-01\ntags: [old]\n${metadata}---\nOld body\n`,
+		`---\nid: doc-1\ntitle: Original\ncreated_date: 2026-01-01\nlabels: [old]\n${metadata}---\nOld body\n`,
 	);
 	return path;
 }
@@ -78,32 +78,29 @@ describe("document and decision unknown frontmatter", () => {
 		await safeCleanup(root);
 	});
 
-	it("keeps the #1091 metadata through CLI content edits, moves and later tag clears", async () => {
+	it("keeps the #1091 metadata through CLI content edits, moves and later label clears", async () => {
 		const originalPath = await writeDocument();
 		await $`bun ${CLI_PATH} doc edit doc-1 --content x`.cwd(root).quiet();
 		const first = await Bun.file(originalPath).text();
 		expect(first).toContain(METADATA);
 		expect(parseDocument(first).rawContent).toBe("x");
 
-		await $`bun ${CLI_PATH} doc edit doc-1 --title Renamed --type specification --tags new --path guides`
-			.cwd(root)
-			.quiet();
+		await $`bun ${CLI_PATH} doc edit doc-1 --title Renamed --label new --path guides`.cwd(root).quiet();
 		const movedPath = join(filesystem.docsDir, "guides/doc-1 - Renamed.md");
 		expect(await Bun.file(originalPath).exists()).toBe(false);
 		const moved = await Bun.file(movedPath).text();
 		expect(moved).toContain(METADATA);
 		expect(parseDocument(moved)).toMatchObject({
 			title: "Renamed",
-			type: "specification",
-			tags: ["new"],
+			labels: ["new"],
 			rawContent: "x",
 		});
 
-		await $`bun ${CLI_PATH} doc edit doc-1 --tags ${""}`.cwd(root).quiet();
+		await $`bun ${CLI_PATH} doc edit doc-1 --label ${""}`.cwd(root).quiet();
 		const repeated = await Bun.file(movedPath).text();
 		expect(repeated).toContain(METADATA);
 		expect(repeated.match(/^# external owner$/gm)).toHaveLength(1);
-		expect(parseMarkdown(repeated).frontmatter).not.toHaveProperty("tags");
+		expect(parseMarkdown(repeated).frontmatter).not.toHaveProperty("labels");
 		expect(parseDocument(repeated).updatedDate).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
 	});
 
@@ -114,7 +111,7 @@ describe("document and decision unknown frontmatter", () => {
 			const response = await fetch(`http://127.0.0.1:${port}/api/docs/doc-1`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ title: "HTTP", content, type: "readme", path: "http", tags: [] }),
+				body: JSON.stringify({ title: "HTTP", content, path: "http", labels: [] }),
 			});
 			expect(response.status).toBe(200);
 			const body = await response.json();
@@ -122,8 +119,8 @@ describe("document and decision unknown frontmatter", () => {
 			expect(body).not.toHaveProperty("customFields");
 			const stored = await Bun.file(join(filesystem.docsDir, "http/doc-1 - HTTP.md")).text();
 			expect(stored).toContain(METADATA);
-			expect(parseDocument(stored)).toMatchObject({ title: "HTTP", type: "readme", rawContent: content });
-			expect(parseMarkdown(stored).frontmatter).not.toHaveProperty("tags");
+			expect(parseDocument(stored)).toMatchObject({ title: "HTTP", rawContent: content });
+			expect(parseMarkdown(stored).frontmatter).not.toHaveProperty("labels");
 			const metadata = parseMarkdown(stored).frontmatter;
 			expect(metadata.external_copy).toEqual(metadata.external);
 		}
@@ -133,7 +130,7 @@ describe("document and decision unknown frontmatter", () => {
 		await writeDocument();
 		for (const title of ["CLI", "CLI again"]) {
 			const result =
-				await $`bun ${CLI_PATH} doc edit doc-1 --title ${title} --content ${PREFIX_BODY} --type other --path sub --tags ${""}`
+				await $`bun ${CLI_PATH} doc edit doc-1 --title ${title} --content ${PREFIX_BODY} --path sub --label ${""}`
 					.cwd(root)
 					.quiet();
 			expect(result.exitCode).toBe(0);
@@ -266,19 +263,19 @@ describe("document and decision unknown frontmatter", () => {
 		).toBe(source.replace("status: proposed", "status: accepted"));
 	});
 
-	it("refuses a preserved merge that would restore cleared document tags", async () => {
+	it("refuses a preserved merge that would restore cleared document labels", async () => {
 		const originalPath = join(filesystem.docsDir, "doc-1 - Original.md");
-		const source = "---\nid: doc-1\ntitle: Original\ndefaults: &d {tags: [old]}\n<<: *d\n---\nBody\n";
+		const source = "---\nid: doc-1\ntitle: Original\ndefaults: &d {labels: [old]}\n<<: *d\n---\nBody\n";
 		await Bun.write(originalPath, source);
-		expect(parseDocument(source).tags).toEqual(["old"]);
+		expect(parseDocument(source).labels).toEqual(["old"]);
 		const originalBytes = await Bun.file(originalPath).bytes();
-		const result = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --path moved --tags ${""}`
+		const result = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --path moved --label ${""}`
 			.cwd(root)
 			.quiet()
 			.nothrow();
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stderr.toString()).toContain(
-			'a preserved YAML reference prevents applying the requested change to "tags"',
+			'a preserved YAML reference prevents applying the requested change to "labels"',
 		);
 		expect(await Bun.file(originalPath).bytes()).toEqual(originalBytes);
 		expect(await readdir(filesystem.docsDir, { recursive: true })).toEqual(["doc-1 - Original.md"]);
@@ -286,13 +283,13 @@ describe("document and decision unknown frontmatter", () => {
 
 	it("keeps raw entries with CRLF and interleaved owned keys, and clears optional owned fields", () => {
 		const source =
-			"---\nid: doc-1\nratio: 1.10 # ratio\ntags: [old]\ncode: 007\ntitle: Original\nupdated_date: 2026-01-01\nreviewed: 2026-02-01\n---\nBody\n".replaceAll(
+			"---\nid: doc-1\nratio: 1.10 # ratio\nlabels: [old]\ncode: 007\ntitle: Original\nupdated_date: 2026-01-01\nreviewed: 2026-02-01\n---\nBody\n".replaceAll(
 				"\n",
 				"\r\n",
 			);
-		const saved = serializeDocument({ ...parseDocument(source), tags: [], updatedDate: undefined }, source);
+		const saved = serializeDocument({ ...parseDocument(source), labels: [], updatedDate: undefined }, source);
 		expect(saved).toContain("ratio: 1.10 # ratio\r\ncode: 007\r\nreviewed: 2026-02-01\r\n");
-		expect(parseMarkdown(saved).frontmatter).not.toHaveProperty("tags");
+		expect(parseMarkdown(saved).frontmatter).not.toHaveProperty("labels");
 		expect(parseMarkdown(saved).frontmatter).not.toHaveProperty("updated_date");
 		expect(serializeDocument(parseDocument(saved), saved)).toBe(saved);
 	});

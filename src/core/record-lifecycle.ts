@@ -1,21 +1,17 @@
-import {
-	type Decision,
-	type DecisionCapabilities,
-	type DecisionLineage,
-	DOCUMENT_TYPE_VALUES,
-	type Document,
-	type DocumentAdoptInput,
-	type DocumentCapabilities,
-	type DocumentCreateInput,
-	type DocumentType,
-	type DocumentUpdateInput,
-	type LinkedDecisionSummary,
+import type {
+	Decision,
+	DecisionCapabilities,
+	DecisionLineage,
+	Document,
+	DocumentAdoptInput,
+	DocumentCapabilities,
+	DocumentCreateInput,
+	DocumentUpdateInput,
+	LinkedDecisionSummary,
 } from "../types/index.ts";
 import { decisionIdKey, decisionIdsEqual } from "../utils/decision-id.ts";
 import { normalizeDocumentSubPath } from "../utils/document-path.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
-
-const DOCUMENT_TYPE_SET = new Set<string>(DOCUMENT_TYPE_VALUES);
 
 function findConfiguredStatus(statuses: readonly string[], targetLower: string): string | undefined {
 	return statuses.find((item) => item.trim().toLowerCase() === targetLower);
@@ -203,24 +199,50 @@ export function buildDecisionLineage(decision: Decision, allDecisions: readonly 
 	};
 }
 
-export function normalizeValidatedDocumentType(value: unknown): DocumentType | undefined {
+export function normalizeValidatedDocumentLabels(value: unknown, fieldName = "Document labels"): string[] | undefined {
 	if (value === undefined) return undefined;
-	if (typeof value !== "string") {
-		throw new RecordRefusedError("Document type must be a string.");
+	if (!Array.isArray(value) || value.some((label) => typeof label !== "string")) {
+		throw new RecordRefusedError(`${fieldName} must be an array of strings.`);
 	}
-	const normalized = value.trim().toLowerCase();
-	if (!DOCUMENT_TYPE_SET.has(normalized)) {
-		throw new RecordRefusedError(`Document type must be one of: ${DOCUMENT_TYPE_VALUES.join(", ")}.`);
+	const seen = new Set<string>();
+	const normalized: string[] = [];
+	for (const raw of value) {
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		normalized.push(trimmed);
 	}
-	return normalized as DocumentType;
+	return normalized;
 }
 
-export function normalizeValidatedDocumentTags(value: unknown): string[] | undefined {
-	if (value === undefined) return undefined;
-	if (!Array.isArray(value) || value.some((tag) => typeof tag !== "string")) {
-		throw new RecordRefusedError("Document tags must be an array of strings.");
+export function resolveNextDocumentLabels(
+	existing: readonly string[] | undefined,
+	changes: { labels?: string[]; addLabels?: string[]; removeLabels?: string[] },
+): string[] | undefined {
+	if (changes.labels !== undefined) {
+		return changes.labels.length > 0 ? changes.labels : undefined;
 	}
-	return Array.from(new Set(value.map((tag) => tag.trim()).filter((tag) => tag.length > 0)));
+	if (changes.addLabels === undefined && changes.removeLabels === undefined) {
+		return existing && existing.length > 0 ? [...existing] : undefined;
+	}
+	let current = [...(existing ?? [])];
+	if (changes.addLabels && changes.addLabels.length > 0) {
+		const lowerSet = new Set(current.map((label) => label.toLowerCase()));
+		for (const label of changes.addLabels) {
+			const key = label.toLowerCase();
+			if (!lowerSet.has(key)) {
+				current.push(label);
+				lowerSet.add(key);
+			}
+		}
+	}
+	if (changes.removeLabels && changes.removeLabels.length > 0) {
+		const removalSet = new Set(changes.removeLabels.map((label) => label.toLowerCase()));
+		current = current.filter((label) => !removalSet.has(label.toLowerCase()));
+	}
+	return current.length > 0 ? current : undefined;
 }
 
 export function normalizeValidatedDocumentPath(value: unknown, allowNull = false): string | undefined {
@@ -241,9 +263,8 @@ export function normalizeValidatedDocumentPath(value: unknown, allowNull = false
 export function normalizeValidatedDocumentCreateInput(input: DocumentCreateInput): {
 	title: string;
 	content: string;
-	type: DocumentType;
 	subPath: string;
-	tags?: string[];
+	labels?: string[];
 } {
 	if (!input || typeof input !== "object" || Array.isArray(input)) {
 		throw new RecordRefusedError("Document create must be an object.");
@@ -255,24 +276,23 @@ export function normalizeValidatedDocumentCreateInput(input: DocumentCreateInput
 	if (input.content !== undefined && typeof input.content !== "string") {
 		throw new RecordRefusedError("Document content must be a string.");
 	}
-	const type = normalizeValidatedDocumentType(input.type) ?? "other";
 	const subPath = normalizeValidatedDocumentPath(input.path, false) ?? "";
-	const tags = normalizeValidatedDocumentTags(input.tags);
+	const labels = normalizeValidatedDocumentLabels(input.labels);
 	return {
 		title,
 		content: input.content ?? "",
-		type,
 		subPath,
-		...(tags && tags.length > 0 && { tags }),
+		...(labels && labels.length > 0 && { labels }),
 	};
 }
 
 export function normalizeValidatedDocumentUpdateChanges(input: Omit<DocumentUpdateInput, "id" | "selectorKind">): {
 	title?: string;
 	content?: string;
-	type?: DocumentType;
 	path?: string;
-	tags?: string[];
+	labels?: string[];
+	addLabels?: string[];
+	removeLabels?: string[];
 } {
 	if (!input || typeof input !== "object" || Array.isArray(input)) {
 		throw new RecordRefusedError("Document update must be an object.");
@@ -287,23 +307,27 @@ export function normalizeValidatedDocumentUpdateChanges(input: Omit<DocumentUpda
 	if (input.content !== undefined && typeof input.content !== "string") {
 		throw new RecordRefusedError("Document content must be a string.");
 	}
-	const type = normalizeValidatedDocumentType(input.type);
 	const path = normalizeValidatedDocumentPath(input.path, true);
-	const tags = normalizeValidatedDocumentTags(input.tags);
+	const labels = normalizeValidatedDocumentLabels(input.labels);
+	const addLabels = normalizeValidatedDocumentLabels(input.addLabels, "Document addLabels");
+	const removeLabels = normalizeValidatedDocumentLabels(input.removeLabels, "Document removeLabels");
+	if (labels !== undefined && (addLabels !== undefined || removeLabels !== undefined)) {
+		throw new RecordRefusedError("Cannot combine full label replacement with incremental label additions or removals.");
+	}
 
 	return {
 		...(title !== undefined && { title }),
 		...(input.content !== undefined && { content: input.content }),
-		...(type !== undefined && { type }),
 		...(path !== undefined && { path }),
-		...(tags !== undefined && { tags }),
+		...(labels !== undefined && { labels }),
+		...(addLabels !== undefined && { addLabels }),
+		...(removeLabels !== undefined && { removeLabels }),
 	};
 }
 
 export function normalizeValidatedDocumentAdoptInput(input: DocumentAdoptInput = {}): {
 	title?: string;
-	type?: DocumentType;
-	tags?: string[];
+	labels?: string[];
 } {
 	if (!input || typeof input !== "object" || Array.isArray(input)) {
 		throw new RecordRefusedError("Document adopt options must be an object.");
@@ -315,11 +339,9 @@ export function normalizeValidatedDocumentAdoptInput(input: DocumentAdoptInput =
 		}
 		title = input.title.trim();
 	}
-	const type = normalizeValidatedDocumentType(input.type);
-	const tags = normalizeValidatedDocumentTags(input.tags);
+	const labels = normalizeValidatedDocumentLabels(input.labels);
 	return {
 		...(title !== undefined && { title }),
-		...(type !== undefined && { type }),
-		...(tags !== undefined && { tags }),
+		...(labels !== undefined && { labels }),
 	};
 }

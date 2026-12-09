@@ -37,7 +37,7 @@ Use the document ID for a managed record or the exact path under the configured 
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree. At a workspace root, `doc list`, `doc search`, `decision list`, and `decision search` aggregate across the workspace subtree, while `doc view` and `decision view` resolve unique IDs automatically.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
-- Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-t/--type`, `--tags`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
+- Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Use `backlog doc adopt ./guides/README.md` to promote an ordinary Markdown file in `backlog/docs` into an ID-managed `doc-N` record.
 - Use `backlog doc search "query"` to search documents. Each result includes its ID or file selector and a command to open it. Use `--limit <number>` to cap results, or `--json` for structured output. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc edit`.
 - Use `backlog doc archive doc-1` to archive a document you no longer need. Its file moves unchanged to the same relative path under `backlog/archive/docs/`, and its ID stays reserved, so no new document receives it. An archived document leaves `backlog doc list` (use `--archived` to list archived docs) and search, stays viewable with `backlog doc view <docId>`, and is read-only: `backlog doc edit` on it fails until it is restored. Archiving changes no task. The command prints the tasks and drafts whose documentation list names the moved file, so you can update them.
@@ -183,7 +183,7 @@ Task view also carries `dependencyGraph`, a property of the task detail that is 
 
 `readiness` explains the `isReady` field above it and comes from the same derivation. It contains `isReady`, `isBlocked`, `blockingDependencies` (dependencies that resolved to unfinished tasks), and `missingDependencies` (dependency IDs no single visible task claims). Both lists fail closed: an unknown or ambiguous dependency blocks instead of being treated as satisfied.
 
-Search keeps relevance order and discriminates every result with `type` and `data`. Task data uses the compact task fields. Document data contains `id`, `title`, `type`, `path`, `tags`, `createdAt`, and `updatedAt`. Decision data contains `id`, `title`, `status`, and `date`. Search scores are not part of the version 1 public contract.
+Search keeps relevance order and discriminates every result with `type` and `data`. Task data uses the compact task fields. Document data contains `id`, `title`, `path`, `labels`, `createdAt`, and `updatedAt`. Decision data contains `id`, `title`, `status`, and `date`. Search scores are not part of the version 1 public contract.
 
 When `--max-count` or `--skip` cuts a `task list`, `draft list`, `search`, or `decision list` result, the envelope also contains `total`, the number of items before the window, and `nextSkip`, the `--skip` value for the following items or `null` when none follow. Output that is not cut has neither field.
 
@@ -398,11 +398,11 @@ To keep the Web UI running in the background with auto-start on boot, see [Runni
 |-------------|------------------------------------------------------|
 | Create doc | `backlog doc create "API Guidelines"` |
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
-| Create with type | `backlog doc create "Architecture" -t guide` |
+| Create with labels | `backlog doc create "Architecture" -l guide,architecture` |
 | Edit content | `backlog doc edit doc-1 --content "Updated markdown"` |
-| Edit metadata/path | `backlog doc edit doc-1 --title "Setup Handbook" -t guide --tags setup,runbook -p guides` |
+| Edit metadata/path | `backlog doc edit doc-1 --title "Setup Handbook" -l setup,runbook -p guides` |
 | Adopt Markdown file | `backlog doc adopt "./guides/Team Handbook.md"` |
-| List docs | `backlog doc list` (add `--archived` for archived docs, `--json` for structured output) |
+| List docs | `backlog doc list` (add `--labels <labels>` to filter, `--archived` for archived docs, `--json` for structured output) |
 | Search docs | `backlog doc search "architecture" --limit 5` |
 | View doc | `backlog doc view doc-1` (add `--json` for structured output including backlinks) |
 | View a Markdown file | `backlog doc view "./guides/Team Handbook.md" --plain` |
