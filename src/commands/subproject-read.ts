@@ -106,6 +106,11 @@ export async function runSuperprojectTaskList(
 		process.exitCode = 1;
 		return;
 	}
+	if (options.completed && options.archived) {
+		console.error("--completed cannot be combined with --archived.");
+		process.exitCode = 1;
+		return;
+	}
 	if (options.sort) {
 		const normalizedSort = String(options.sort).trim().toLowerCase();
 		if (!TASK_SORT_FIELDS.includes(normalizedSort)) {

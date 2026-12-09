@@ -777,4 +777,37 @@ describe("List task links", () => {
 		expect(opened).toEqual([]);
 		expect(window.location.pathname).toBe("/tasks");
 	});
+
+	it("switches between Active, Completed, and Archived task state tabs on the list page", async () => {
+		const originalFetchTasks = apiClient.fetchTasks;
+		const requestedStates: string[] = [];
+		apiClient.fetchTasks = (async (options?: { state?: string }) => {
+			requestedStates.push(options?.state ?? "active");
+			if (options?.state === "completed") {
+				return [createTask({ id: "task-201", title: "Shipped auth flow", status: "Done", source: "archived" })];
+			}
+			if (options?.state === "archived") {
+				return [createTask({ id: "task-202", title: "Parked spike idea", status: "To Do", source: "archived" })];
+			}
+			return TASKS;
+		}) as typeof apiClient.fetchTasks;
+
+		try {
+			const container = renderPage("/tasks");
+			expect(container.textContent).toContain("Fix login bug");
+
+			await click(button(container, "Completed"));
+			await waitFor(() => (container.textContent ?? "").includes("Shipped auth flow"));
+			expect(window.location.search).toBe("?state=completed");
+			expect(container.textContent).not.toContain("Parked spike idea");
+
+			await click(button(container, "Archived"));
+			await waitFor(() => (container.textContent ?? "").includes("Parked spike idea"));
+			expect(window.location.search).toBe("?state=archived");
+			expect(container.textContent).not.toContain("Shipped auth flow");
+			expect(requestedStates).toEqual(["completed", "archived"]);
+		} finally {
+			apiClient.fetchTasks = originalFetchTasks;
+		}
+	});
 });

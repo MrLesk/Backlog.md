@@ -400,14 +400,15 @@ describe("CLI Integration", () => {
 			expect(editHelpCompact).toContain("remove specific labels");
 			expect(editHelpCompact).toContain("remove all labels");
 
-			expect(archiveHelp).toContain("move a task off the board into the archive, keeping its ID and links");
+			expect(archiveHelp).toContain("move a task off the board, keeping its ID and links");
+			expect(archiveHelp).toContain("backlog/completed/");
 			expect(archiveHelp).toContain("Its ID stays reserved");
-			expect(deleteHelp).toContain("A task must be archived first (backlog task archive).");
-			expect(deleteHelp).toContain("Runs without a prompt.");
+			expect(deleteHelp).toContain("A task must be moved off the board first (backlog task archive).");
+			expect(deleteHelp).toContain("completed records in backlog/completed/ require --force");
 			expect(deleteHelp).toContain("removes dependencies and references that other tasks and drafts hold to it");
 			expect(restoreHelp).toContain("Archived tasks are read-only, so restore a task before editing it.");
 			expect(taskHelp).toContain("archive <taskId>");
-			expect(taskHelp).toContain("delete <taskId>");
+			expect(taskHelp).toContain("delete [options] <taskId>");
 			expect(taskHelp).toContain("restore <taskId>");
 			expect(taskHelp).not.toContain("complete");
 		});
@@ -473,7 +474,7 @@ describe("CLI Integration", () => {
 			expect(docCreateHelp).toContain("create a new document");
 			expect(docCreateHelp).toContain("-p, --path <path> subdirectory under backlog/docs");
 			expect(docListHelp).toContain("list documents");
-			expect(docHelp).toContain("document type (readme, guide, specification, other)");
+			expect(docHelp).toContain("replace all labels");
 			expect(configHelp).toContain("one of: defaultEditor, projectName, defaultAssignee, defaultStatus");
 			expect(searchHelp).toContain("limit results to type: task, document, decision");
 			expect(searchHelp).toContain("filter task results by status: To Do, In Progress, Done");

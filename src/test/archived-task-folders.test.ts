@@ -46,22 +46,30 @@ describe("archived task folder", () => {
 	});
 
 	describe("reading", () => {
-		it("reads archived tasks from archive/tasks as read-only records and ignores retired completed/", async () => {
+		it("reads both archive/tasks and completed/ as read-only records, reserves IDs across both, and scopes directory queries", async () => {
 			await writeTask(archiveFolder, "task-1 - Set-aside.md", makeTask("TASK-1", "Set aside", "To Do"));
-			await writeTask(
-				join(core.filesystem.backlogDir, "completed"),
-				"task-2 - Retired-folder.md",
-				makeTask("TASK-2", "Retired folder"),
-			);
+			const completedFolder = core.filesystem.completedTasksDir;
+			await writeTask(completedFolder, "task-2 - Shipped-history.md", makeTask("TASK-2", "Shipped history", "Done"));
 
-			expect(await archivedIds()).toEqual(["TASK-1"]);
+			expect(await archivedIds()).toEqual(["TASK-1", "TASK-2"]);
+			expect((await core.filesystem.listArchivedTasks("archived")).map((task) => task.id)).toEqual(["TASK-1"]);
+			expect((await core.filesystem.listArchivedTasks("completed")).map((task) => task.id)).toEqual(["TASK-2"]);
+
 			const archived = await core.getTask("task-1");
 			expect(archived?.source).toBe("archived");
 			expect(archived?.filePath).toBe(join(archiveFolder, "task-1 - Set-aside.md"));
+
+			const completed = await core.getTask("task-2");
+			expect(completed?.source).toBe("archived");
+			expect(completed?.filePath).toBe(join(completedFolder, "task-2 - Shipped-history.md"));
+
 			await expect(core.updateTaskFromInput("task-1", { title: "Changed" }, false)).rejects.toThrow(
 				"Task TASK-1 is archived. Archived tasks are read-only.",
 			);
-			expect((await core.createTaskFromInput({ title: "Next" }, false)).task.id).toBe("TASK-2");
+			await expect(core.updateTaskFromInput("task-2", { title: "Changed" }, false)).rejects.toThrow(
+				"Task TASK-2 is archived. Archived tasks are read-only.",
+			);
+			expect((await core.createTaskFromInput({ title: "Next" }, false)).task.id).toBe("TASK-3");
 		});
 
 		it("works when the archive folder does not exist", async () => {

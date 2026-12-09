@@ -2187,6 +2187,17 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 		cleanup();
 		return;
 	}
+	if (options.completed && options.archived) {
+		console.error("--completed cannot be combined with --archived.");
+		process.exitCode = 1;
+		cleanup();
+		return;
+	}
+	const listState: "active" | "completed" | "archived" = options.completed
+		? "completed"
+		: options.archived
+			? "archived"
+			: "active";
 	const baseFilters: TaskListFilter = {};
 	if (options.needsFeedback) baseFilters.needsFeedback = true;
 	if (options.status) {
@@ -2291,6 +2302,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 		const tasks = await core.queryTasks({
 			query: searchQuery || undefined,
 			filters: Object.keys(baseFilters).length > 0 ? baseFilters : undefined,
+			state: listState,
 			includeCrossBranch: false,
 		});
 		const config = await core.filesystem.loadConfig();
@@ -2442,6 +2454,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			updateProgress("Loading local tasks...");
 			const tasks = await core.queryTasks({
 				filters: Object.keys(interactiveLoaderFilters).length > 0 ? interactiveLoaderFilters : undefined,
+				state: listState,
 				includeCrossBranch: false,
 			});
 
@@ -2501,6 +2514,8 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	.option("--search <query>", "search title, description, notes, comments, and metadata")
 	.option("--needs-feedback", "only tasks with unanswered questions")
 	.option("--ready", "only unblocked tasks in the first configured status")
+	.option("--completed", "list completed tasks in backlog/completed/")
+	.option("--archived", "list unfinished archived tasks in backlog/archive/tasks/")
 	.optionsGroup("Ordering and paging:")
 	.option("--sort <field>", `sort order (${TASK_SORT_FIELD_LIST}; default: ordinal, priority, ID)`)
 	.option("--limit <number>", "cap total tasks after sorting");
@@ -3422,11 +3437,11 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 addHelpSchema(taskCmd.command("archive <taskId>"), {
 	arguments: [{ name: "taskId", description: "Task ID to archive (in any status)" }],
 	notes: [
-		"Moves the task off the board into backlog/archive/tasks/. Its ID stays reserved, links are preserved, no other task is changed, and the archived record is read-only.",
+		"Moves finished tasks (in the final status) to backlog/completed/ and unfinished tasks to backlog/archive/tasks/. Its ID stays reserved, links are preserved, no other task is changed, and the off-board record is read-only.",
 	],
 	examples: ["backlog task archive {{TASK_ID:1}}"],
 })
-	.description("move a task off the board into the archive, keeping its ID and links")
+	.description("move a task off the board, keeping its ID and links")
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -3436,25 +3451,37 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 			process.exitCode = 1;
 			return;
 		}
-		console.log(`Archived task ${task.id}`);
+		const moved = await core.loadTaskById(task.id, { includeCrossBranch: false });
+		const folder =
+			moved && core.filesystem.isTaskInCompletedDir(moved)
+				? `${core.filesystem.backlogDirName}/completed/`
+				: `${core.filesystem.backlogDirName}/archive/tasks/`;
+		console.log(`Archived task ${task.id} (${folder})`);
 	});
 
 addHelpSchema(taskCmd.command("delete <taskId>"), {
-	arguments: [{ name: "taskId", description: "Archived task ID to delete" }],
+	arguments: [{ name: "taskId", description: "Off-board task ID to delete" }],
 	notes: [
-		"A task must be archived first (backlog task archive). Runs without a prompt.",
+		"A task must be moved off the board first (backlog task archive). Unfinished tasks in backlog/archive/tasks/ delete without a prompt; completed records in backlog/completed/ require --force.",
 		"Releases the ID once no other branch or worktree still holds the task, removes dependencies and references that other tasks and drafts hold to it (printing changed records), and refuses if subtasks or draft subtasks still exist.",
 	],
-	examples: ["backlog task archive {{TASK_ID:1}}", "backlog task delete {{TASK_ID:1}}"],
+	examples: [
+		"backlog task archive {{TASK_ID:1}}",
+		"backlog task delete {{TASK_ID:1}}",
+		"backlog task delete {{TASK_ID:2}} --force",
+	],
 })
 	.description(
 		"permanently delete an archived task and release its ID once no other branch or worktree still holds the task",
 	)
-	.action(async (taskId: string) => {
+	.option("--force", "permanently delete a completed record in backlog/completed/")
+	.action(async (taskId: string, options: { force?: boolean }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		const task = await core.loadTaskById(taskId, { includeCrossBranch: false });
-		const deletion = task ? await core.deleteTask(task.id, undefined, { includeCrossBranch: false }) : null;
+		const deletion = task
+			? await core.deleteTask(task.id, undefined, { includeCrossBranch: false, force: Boolean(options.force) })
+			: null;
 		if (!task || !deletion?.success) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;

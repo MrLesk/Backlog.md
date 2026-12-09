@@ -1182,7 +1182,11 @@ export default function TaskDetails({
 
   const handleDelete = async () => {
     if (!capabilities?.canDelete || lifecycleMutating || !task) return;
-    if (!window.confirm(t("recordArchive.confirmDelete", { title: task.title }))) return;
+    const isCompletedRecord = Boolean(task.filePath && /(?:^|[\\/])completed[\\/]/.test(task.filePath));
+    const confirmPrompt = isCompletedRecord
+      ? `${t("recordArchive.confirmDelete", { title: task.title })}\n\n(${t("stats.completed")}: backlog/completed/)`
+      : t("recordArchive.confirmDelete", { title: task.title });
+    if (!window.confirm(confirmPrompt)) return;
     setLifecycleMutating(true);
     setError(null);
     try {
@@ -1190,7 +1194,7 @@ export default function TaskDetails({
         if (isOpenDraft) {
           await apiClient.deleteDraft(task.id);
         } else {
-          const result = await apiClient.deleteTask(task.id);
+          const result = await apiClient.deleteTask(task.id, isCompletedRecord ? { force: true } : undefined);
           if (result.cleanedTaskIds.length > 0) {
             onDependencyCleanup?.(task.id, result.cleanedTaskIds);
           }

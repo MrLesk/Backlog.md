@@ -443,8 +443,15 @@ export class FileSystem {
 	get tasksDir(): string {
 		return join(this.resolvedBacklogDir, DEFAULT_DIRECTORIES.TASKS);
 	}
+	get completedTasksDir(): string {
+		return join(this.resolvedBacklogDir, DEFAULT_DIRECTORIES.COMPLETED);
+	}
 	get archiveTasksDir(): string {
 		return join(this.resolvedBacklogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS);
+	}
+	isTaskInCompletedDir(task: Pick<Task, "filePath">): boolean {
+		if (!task.filePath) return false;
+		return isWithin(resolve(this.completedTasksDir), resolve(task.filePath));
 	}
 	get archiveMilestonesDir(): string {
 		return join(this.resolvedBacklogDir, DEFAULT_DIRECTORIES.ARCHIVE_MILESTONES);
@@ -607,6 +614,11 @@ export class FileSystem {
 		return join(backlogDir, DEFAULT_DIRECTORIES.DRAFTS);
 	}
 
+	async getCompletedTasksDir(): Promise<string> {
+		const backlogDir = await this.getBacklogDir();
+		return join(backlogDir, DEFAULT_DIRECTORIES.COMPLETED);
+	}
+
 	async getArchiveTasksDir(): Promise<string> {
 		const backlogDir = await this.getBacklogDir();
 		return join(backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS);
@@ -637,12 +649,21 @@ export class FileSystem {
 		return join(backlogDir, DEFAULT_DIRECTORIES.MILESTONES);
 	}
 
-	/** Returns the project's `archive/tasks` directory when it exists on disk. */
-	async getArchivedTaskDirs(): Promise<string[]> {
+	/** Returns the project's existing off-board task directories (`completed` and `archive/tasks`). */
+	async getArchivedTaskDirs(scope: "all" | "completed" | "archived" = "all"): Promise<string[]> {
 		const backlogDir = await this.getBacklogDir();
-		const directory = join(backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS);
-		const realDirectory = await realpath(directory).catch(() => null);
-		return realDirectory === null ? [] : [directory];
+		const candidates =
+			scope === "completed"
+				? [join(backlogDir, DEFAULT_DIRECTORIES.COMPLETED)]
+				: scope === "archived"
+					? [join(backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS)]
+					: [join(backlogDir, DEFAULT_DIRECTORIES.COMPLETED), join(backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS)];
+		const existing: string[] = [];
+		for (const directory of candidates) {
+			const realDirectory = await realpath(directory).catch(() => null);
+			if (realDirectory !== null) existing.push(directory);
+		}
+		return existing;
 	}
 
 	async ensureBacklogStructure(): Promise<void> {
@@ -1208,11 +1229,11 @@ export class FileSystem {
 	 * whatever needs archived tasks calls it, so they all see the same directories. Code that needs
 	 * only the file names, such as the task ID step, lists those directories itself and loads nothing.
 	 */
-	async listArchivedTasks(): Promise<Task[]> {
+	async listArchivedTasks(scope: "all" | "completed" | "archived" = "all"): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let archivedTaskDirs: string[];
 		try {
-			archivedTaskDirs = await this.getArchivedTaskDirs();
+			archivedTaskDirs = await this.getArchivedTaskDirs(scope);
 		} catch (_error) {
 			return [];
 		}

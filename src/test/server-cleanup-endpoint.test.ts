@@ -262,6 +262,26 @@ describe("BacklogServer cleanup endpoints", () => {
 		expect(await Bun.file(boardPath).exists()).toBe(true);
 		expect(await Bun.file(archivePath).text()).toBe(archiveBefore);
 	});
+
+	it("separates GET /api/tasks?state=completed from state=archived and requires force=true to delete completed history", async () => {
+		await fetchJson("/api/tasks/TASK-1/archive", { method: "POST" });
+		await fetchJson("/api/tasks/TASK-2/archive", { method: "POST" });
+
+		const completedTasks = await fetchJson<Array<{ id: string }>>("/api/tasks?state=completed");
+		const archivedTasks = await fetchJson<Array<{ id: string }>>("/api/tasks?state=archived");
+		expect(completedTasks.map((t) => t.id)).toEqual(["TASK-1"]);
+		expect(archivedTasks.map((t) => t.id)).toEqual(["TASK-2"]);
+
+		const refusedDelete = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/TASK-1/delete`, { method: "POST" });
+		expect(refusedDelete.status).toBe(400);
+		expect(((await refusedDelete.json()) as { error: string }).error).toContain("Pass --force");
+
+		const forcedDelete = await fetchJson<{ success: boolean }>("/api/tasks/TASK-1/delete?force=true", {
+			method: "POST",
+		});
+		expect(forcedDelete.success).toBe(true);
+		expect(await fetchJson<Array<{ id: string }>>("/api/tasks?state=completed")).toEqual([]);
+	});
 });
 
 describe("BacklogServer archive endpoint and a task on another branch", () => {

@@ -216,6 +216,7 @@ interface TaskQueryOptions {
 	filters?: TaskListFilter;
 	query?: string;
 	limit?: number;
+	state?: "active" | "completed" | "archived";
 	includeCrossBranch?: boolean;
 	refreshCrossBranch?: boolean;
 }
@@ -497,13 +498,25 @@ export class TaskOnOtherBranchError extends RecordRefusedError {
 
 /** Archive or restore found a file with the task file's name already in the destination. Nothing was changed. */
 export class TaskFileExistsError extends RecordRefusedError {
-	constructor(taskId: string, operation: "archive" | "restore", fileName: string) {
+	constructor(taskId: string, operation: "archive" | "completed" | "restore", fileName: string) {
 		super(
 			operation === "archive"
 				? `Task ${taskId} cannot be archived: the archive already has a file named ${fileName}.`
-				: `Task ${taskId} cannot be restored: the board already has a file named ${fileName}.`,
+				: operation === "completed"
+					? `Task ${taskId} cannot be archived: backlog/completed already has a file named ${fileName}.`
+					: `Task ${taskId} cannot be restored: the board already has a file named ${fileName}.`,
 		);
 		this.name = "TaskFileExistsError";
+	}
+}
+
+/** Deleting a finished record inside backlog/completed/ requires --force so completed history is not erased accidentally. */
+export class CompletedTaskDeleteProtectedError extends RecordRefusedError {
+	constructor(taskId: string) {
+		super(
+			`Task ${taskId} is a completed record in backlog/completed/. Pass --force to permanently delete completed project history.`,
+		);
+		this.name = "CompletedTaskDeleteProtectedError";
 	}
 }
 
@@ -1494,6 +1507,23 @@ export class Core {
 				return filtered;
 			};
 
+			const state = options.state ?? "active";
+			if (state === "completed" || state === "archived") {
+				const offBoardTasks = (await filesystem.listArchivedTasks(state)).map((task) => ({
+					...task,
+					source: "archived" as const,
+				}));
+				if (projectChanged()) continue;
+				const tasks = trimmedQuery
+					? createTaskSearchIndex(offBoardTasks).search({ query: trimmedQuery })
+					: offBoardTasks;
+				const resolveMilestoneLabel = milestoneResolverPromise ? await milestoneResolverPromise : undefined;
+				const filtered = filters ? applyTaskFilters(tasks, { ...filters, resolveMilestoneLabel }) : [...tasks];
+				const limited = typeof limit === "number" && limit >= 0 ? filtered.slice(0, limit) : filtered;
+				if (projectChanged()) continue;
+				return limited;
+			}
+
 			if (!includeCrossBranch) {
 				const localTasks = await filesystem.listTasks();
 				if (projectChanged()) continue;
@@ -2015,6 +2045,7 @@ export class Core {
 		const globPattern = buildGlobPattern(taskPrefix.toLowerCase());
 		const directories: Array<{ path: string; type: "task" | "archived" }> = [
 			{ path: join(projectRoot, backlogDir, DEFAULT_DIRECTORIES.TASKS), type: "task" },
+			{ path: join(projectRoot, backlogDir, DEFAULT_DIRECTORIES.COMPLETED), type: "archived" },
 			{ path: join(projectRoot, backlogDir, DEFAULT_DIRECTORIES.ARCHIVE_TASKS), type: "archived" },
 		];
 		const entries: BranchTaskStateEntry[] = [];
@@ -3972,10 +4003,21 @@ export class Core {
 		}
 	}
 
-	/** Archive a resolved task while its task lock and the create lock are held. */
-	private async archiveTaskFile(task: Task, fromPath: string, autoCommit?: boolean): Promise<void> {
-		const toPath = join(await this.fs.getArchiveTasksDir(), basename(fromPath));
-		await this.moveRecordFile(fromPath, toPath, () => new TaskFileExistsError(task.id, "archive", basename(toPath)));
+	/** Move a resolved task off the board while its task lock and the create lock are held. */
+	private async archiveTaskFile(
+		task: Task,
+		fromPath: string,
+		statuses: readonly string[],
+		autoCommit?: boolean,
+	): Promise<"completed" | "archived"> {
+		const isCompleted = isTerminalStatus(task.status, statuses);
+		const targetDir = isCompleted ? await this.fs.getCompletedTasksDir() : await this.fs.getArchiveTasksDir();
+		const toPath = join(targetDir, basename(fromPath));
+		await this.moveRecordFile(
+			fromPath,
+			toPath,
+			() => new TaskFileExistsError(task.id, isCompleted ? "completed" : "archive", basename(fromPath)),
+		);
 		this.contentStore?.transitionTask(task.id, { ...task, filePath: toPath, source: "archived" });
 
 		// A failed commit must report that the file has already moved.
@@ -3987,14 +4029,16 @@ export class Core {
 		} catch (error) {
 			throw markRecordAlreadyMoved(new ChangeNotCommittedError(`Task ${task.id} was archived`, error), "archiveState");
 		}
+		return isCompleted ? "completed" : "archived";
 	}
 
 	/**
-	 * Move a task off the board into the archive. Any status can be archived. The record keeps its
-	 * ID, its status and every link other tasks hold to it, and no other record is rewritten.
+	 * Move a task off the board: terminal-status tasks go to `backlog/completed/`, unfinished tasks
+	 * go to `backlog/archive/tasks/`. The record keeps its ID, its status and every link other tasks
+	 * hold to it, and no other record is rewritten.
 	 *
 	 * Returns false when no record claims the ID. Every refusal is a `RecordRefusedError`: the task is
-	 * archived already, it exists only on another branch, or the archive has a file of its name.
+	 * archived already, it exists only on another branch, or the destination has a file of its name.
 	 */
 	async archiveTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<boolean> {
 		const task = await this.loadTaskForMutation(taskId, options);
@@ -4002,6 +4046,8 @@ export class Core {
 			await this.refuseTaskOnOtherBranch(taskId, options);
 			return false;
 		}
+		const config = await this.fs.loadConfig();
+		const statuses = config?.statuses ?? [...DEFAULT_STATUSES];
 
 		return await this.fs.withTaskLock(task, () =>
 			this.withCreateLock(async () => {
@@ -4011,7 +4057,7 @@ export class Core {
 				const current = await this.loadTaskForMutation(task.id, options);
 				const fromPath = current?.filePath;
 				if (!current || !fromPath) return false;
-				await this.archiveTaskFile(current, fromPath, autoCommit);
+				await this.archiveTaskFile(current, fromPath, statuses, autoCommit);
 				return true;
 			}),
 		);
@@ -4020,15 +4066,22 @@ export class Core {
 	/**
 	 * Permanently remove an archived task. The ID stops being reserved, so the dependencies and
 	 * references other tasks and drafts hold to it are removed in the same locked span and reported.
+	 * Completed tasks in `backlog/completed/` require `options.force: true`.
 	 *
 	 * Returns `success: false` when no record claims the ID. Every refusal is a `RecordRefusedError`:
-	 * the task is on the board, it exists only on another branch, or a task on the board, a task in
-	 * the archive or a draft names it as its parent. The referencing records are written before the
-	 * file is removed. A failure after removal reports that deletion already happened.
+	 * the task is on the board, it is a completed record without `force`, it exists only on another
+	 * branch, or a task on the board, a task in the archive or a draft names it as its parent.
 	 */
-	async deleteTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<VacatedTaskResult> {
+	async deleteTask(
+		taskId: string,
+		autoCommit?: boolean,
+		options: TaskReadOptions & { force?: boolean } = {},
+	): Promise<VacatedTaskResult> {
 		const task = await this.loadArchivedTask(taskId, "delete", options);
 		if (!task) return { success: false, cleanedTaskIds: [] };
+		if (!options.force && this.fs.isTaskInCompletedDir(task)) {
+			throw new CompletedTaskDeleteProtectedError(task.id);
+		}
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
 		let deletionApplied = false;
 		let failureStep = "finishing the deletion";
@@ -4040,6 +4093,9 @@ export class Core {
 				// Another process may have deleted the record before these locks were held.
 				const current = await this.loadArchivedTask(task.id, "delete", options);
 				if (!current?.filePath) return { success: false, cleanedTaskIds: [] };
+				if (!options.force && this.fs.isTaskInCompletedDir(current)) {
+					throw new CompletedTaskDeleteProtectedError(current.id);
+				}
 				// A subtask that was demoted is a draft that still names this task as its parent. Drafts are
 				// read file by file, as the link cleanup reads them: one damaged draft must not hide the rest.
 				const [activeTasks, archivedTasks, drafts] = await Promise.all([
@@ -4363,7 +4419,7 @@ export class Core {
 			} else {
 				if (!task.filePath) throw new Error(`Task ${taskId} has no file path.`);
 				try {
-					await this.archiveTaskFile(task, task.filePath);
+					await this.archiveTaskFile(task, task.filePath, statuses);
 					archivedTaskIds.push(taskId);
 				} finally {
 					// Includes a move whose later Git commit failed; do not retry it through an ID alias.

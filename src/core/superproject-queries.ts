@@ -93,6 +93,8 @@ export interface SuperprojectFilterOptions {
 	unassigned?: unknown;
 	needsFeedback?: unknown;
 	ready?: unknown;
+	completed?: unknown;
+	archived?: unknown;
 	sort?: unknown;
 	limit?: unknown;
 }
@@ -110,6 +112,7 @@ interface ParsedTaskFilterCriteria {
 	unassigned: boolean;
 	needsFeedback: boolean;
 	ready: boolean;
+	state: "active" | "completed" | "archived";
 }
 
 function matchesCaseInsensitiveList(value: string | undefined, candidates: string[]): boolean {
@@ -188,6 +191,7 @@ function parseFilterCriteria(options: SuperprojectFilterOptions): ParsedTaskFilt
 		unassigned: Boolean(options.unassigned),
 		needsFeedback: Boolean(options.needsFeedback),
 		ready: Boolean(options.ready),
+		state: options.completed ? "completed" : options.archived ? "archived" : "active",
 	};
 }
 
@@ -246,8 +250,16 @@ export async function collectSuperprojectTasks(
 
 	for (const scope of scopes) {
 		try {
-			const data = await readWorkspaceProjectData(new Core(scope.root));
-			for (const task of data.tasks) {
+			const scopeCore = new Core(scope.root);
+			const data = await readWorkspaceProjectData(scopeCore);
+			const candidateTasks =
+				criteria.state === "active"
+					? data.tasks
+					: (await scopeCore.filesystem.listArchivedTasks(criteria.state)).map((task) => ({
+							...task,
+							source: "archived" as const,
+						}));
+			for (const task of candidateTasks) {
 				if (!taskMatchesCriteria(task, criteria)) continue;
 				collected.push({
 					subproject: scope.id,

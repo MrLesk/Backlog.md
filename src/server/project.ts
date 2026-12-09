@@ -312,7 +312,7 @@ export class BrowserProject {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleRestoreTask(req.params.id),
 			},
 			"/api/tasks/:id/delete": {
-				POST: async (req: Request & { params: { id: string } }) => await this.handleDeleteTask(req.params.id),
+				POST: async (req: Request & { params: { id: string } }) => await this.handleDeleteTask(req.params.id, req),
 			},
 			"/api/tasks/:id/demote": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleDemoteTask(req.params.id),
@@ -454,6 +454,14 @@ export class BrowserProject {
 		const assignee = url.searchParams.get("assignee") || undefined;
 		const parent = url.searchParams.get("parent") || undefined;
 		const priorityParam = url.searchParams.get("priority") || undefined;
+		const stateParam = url.searchParams.get("state");
+		if (stateParam && stateParam !== "active" && stateParam !== "completed" && stateParam !== "archived") {
+			return Response.json(
+				{ error: "Invalid state filter. Valid values are: active, completed, archived" },
+				{ status: 400 },
+			);
+		}
+		const state = (stateParam as "active" | "completed" | "archived" | null) ?? "active";
 		// The browser reads the cross-branch corpus the server already keeps in the content store, so
 		// the default must not fall back to re-reading the working copy on every list request.
 		const crossBranch = url.searchParams.get("crossBranch") !== "false";
@@ -530,6 +538,7 @@ export class BrowserProject {
 				parentTaskId,
 				labels: labels.length > 0 ? labels : undefined,
 			},
+			state,
 			includeCrossBranch: crossBranch,
 			refreshCrossBranch,
 		});
@@ -771,7 +780,7 @@ export class BrowserProject {
 		}
 	}
 
-	private async handleDeleteTask(taskId: string): Promise<Response> {
+	private async handleDeleteTask(taskId: string, req?: Request): Promise<Response> {
 		try {
 			if (isDraftId(taskId)) {
 				const deleted = await this.core.deleteDraft(taskId);
@@ -782,7 +791,8 @@ export class BrowserProject {
 				return Response.json({ success: true, cleanedTaskIds: [] });
 			}
 
-			const { success, cleanedTaskIds } = await this.core.deleteTask(taskId);
+			const force = req ? new URL(req.url).searchParams.get("force") === "true" : false;
+			const { success, cleanedTaskIds } = await this.core.deleteTask(taskId, undefined, { force });
 			if (!success) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}

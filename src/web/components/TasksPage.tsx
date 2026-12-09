@@ -28,6 +28,7 @@ import CleanupModal from "./CleanupModal";
 import EmptyProjectBanner from "./EmptyProjectBanner";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
+import { RecordFilterTabs } from "./RecordPage";
 import { SuccessToast } from "./SuccessToast";
 import TaskFilterPanel from "./TaskFilterPanel";
 import TaskList from "./TaskList";
@@ -98,9 +99,70 @@ export default function TasksPage({
 	onRefreshData,
 	onTasksUpdated,
 }: TasksPageProps) {
-	const { canWrite } = useBrowserAccess();
+	const { apiClient, canWrite } = useBrowserAccess();
 	const { t } = useI18n();
 	const [searchParams, setSearchParams] = useSearchParams();
+	const rawState = layout === "list" && canWrite ? searchParams.get("state") : null;
+	const recordState: "active" | "completed" | "archived" =
+		rawState === "completed" || rawState === "archived" ? rawState : "active";
+	const [offBoardTasks, setOffBoardTasks] = useState<Task[]>([]);
+	const [offBoardLoading, setOffBoardLoading] = useState(false);
+	const [offBoardError, setOffBoardError] = useState<Error | null>(null);
+
+	const loadOffBoardTasks = useCallback(async () => {
+		if (recordState === "active") return;
+		setOffBoardLoading(true);
+		setOffBoardError(null);
+		try {
+			const items = await apiClient.fetchTasks({ state: recordState, crossBranch: false });
+			setOffBoardTasks(items);
+		} catch (cause) {
+			setOffBoardError(cause instanceof Error ? cause : new Error(String(cause)));
+		} finally {
+			setOffBoardLoading(false);
+		}
+	}, [apiClient, recordState]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: tasks updates after archive, restore, or delete and triggers off-board reload.
+	useEffect(() => {
+		if (recordState === "active") return;
+		let cancelled = false;
+		setOffBoardLoading(true);
+		setOffBoardError(null);
+		void apiClient
+			.fetchTasks({ state: recordState, crossBranch: false })
+			.then((items) => {
+				if (!cancelled) {
+					setOffBoardTasks(items);
+					setOffBoardLoading(false);
+				}
+			})
+			.catch((cause) => {
+				if (!cancelled) {
+					setOffBoardError(cause instanceof Error ? cause : new Error(String(cause)));
+					setOffBoardLoading(false);
+				}
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [apiClient, recordState, tasks]);
+
+	const changeRecordState = (nextState: string) => {
+		setSearchParams(
+			(params) => {
+				const next = new URLSearchParams(params);
+				if (nextState === "completed" || nextState === "archived") next.set("state", nextState);
+				else next.delete("state");
+				return next;
+			},
+			{ replace: true },
+		);
+	};
+
+	const sourceTasks = recordState === "active" ? tasks : offBoardTasks;
+	const effectiveLoading = recordState === "active" ? isLoading : offBoardLoading;
+	const effectiveError = recordState === "active" ? loadError : offBoardError;
 	// While a task is open over this page, the address bar belongs to the task: setSearchParams here acts on this page's
 	// own location, so a write would replace the task's address and close it. The page tidies its query once it is the
 	// page again.
@@ -126,10 +188,10 @@ export default function TasksPage({
 	// priorities, and type, project and priority values that are not configured leave the URL. This waits for a
 	// successful load, or every custom value would look unsupported.
 	useEffect(() => {
-		if (isLoading || loadError || isBeneathTask) return;
+		if (effectiveLoading || effectiveError || isBeneathTask) return;
 		const canonical = writeTaskFilters(searchParams, filters);
 		if (canonical.toString() !== searchParams.toString()) setSearchParams(canonical, { replace: true });
-	}, [isLoading, loadError, isBeneathTask, searchParams, filters, setSearchParams]);
+	}, [effectiveLoading, effectiveError, isBeneathTask, searchParams, filters, setSearchParams]);
 
 	useEffect(() => {
 		rememberTaskLayout(layout);
@@ -157,37 +219,41 @@ export default function TasksPage({
 	// The shared task search narrows the tasks once, for whichever layout shows them. Its index is built only while
 	// there is text to search for.
 	const hasSearchText = filters.search.trim() !== "";
-	const searchIndex = useMemo(() => (hasSearchText ? createTaskSearchIndex(tasks) : undefined), [hasSearchText, tasks]);
+	const searchIndex = useMemo(
+		() => (hasSearchText ? createTaskSearchIndex(sourceTasks) : undefined),
+		[hasSearchText, sourceTasks],
+	);
 	const allMilestones = useMemo(
 		() => [...milestoneEntities, ...archivedMilestones],
 		[milestoneEntities, archivedMilestones],
 	);
 	// Valid while the browser holds every task. If it holds a part, filter on the server, which runs the same function.
 	const visibleTasks = useMemo(() => {
-		const matches = applyTaskFilters(tasks, toTaskFilterOptions(filters, allMilestones), searchIndex);
+		const matches = applyTaskFilters(sourceTasks, toTaskFilterOptions(filters, allMilestones), searchIndex);
 		return filters.ready ? matches.filter((task) => "isReady" in task && task.isReady === true) : matches;
-	}, [tasks, filters, allMilestones, searchIndex]);
+	}, [sourceTasks, filters, allMilestones, searchIndex]);
 
-	const assignees = useMemo(() => collectAssignees(tasks), [tasks]);
-	const labels = useMemo(() => collectAvailableLabels(tasks, availableLabels), [tasks, availableLabels]);
+	const assignees = useMemo(() => collectAssignees(sourceTasks), [sourceTasks]);
+	const labels = useMemo(() => collectAvailableLabels(sourceTasks, availableLabels), [sourceTasks, availableLabels]);
 	const hasTasksWithMilestones = useMemo(() => {
 		const laneMilestone = createLaneMilestoneResolver(milestoneEntities, archivedMilestones);
-		return tasks.some((task) => Boolean(laneMilestone(task.milestone)));
-	}, [tasks, milestoneEntities, archivedMilestones]);
+		return sourceTasks.some((task) => Boolean(laneMilestone(task.milestone)));
+	}, [sourceTasks, milestoneEntities, archivedMilestones]);
 	const filtered = isFiltered(filters);
 
 	// Parents and subtasks, read once per task list: among every task, which markers count, and among the tasks the
 	// filters keep, which an opened parent lists.
-	const taskHierarchy = useMemo(() => createTaskHierarchy(tasks), [tasks]);
+	const taskHierarchy = useMemo(() => createTaskHierarchy(sourceTasks), [sourceTasks]);
 	const visibleTaskHierarchy = useMemo(() => createTaskHierarchy(visibleTasks), [visibleTasks]);
 	const nesting = useMemo<TaskNesting>(
 		() => ({ all: taskHierarchy, visible: visibleTaskHierarchy, isFiltered: filtered }),
 		[taskHierarchy, visibleTaskHierarchy, filtered],
 	);
-	const showsNoMatches = filtered && !isLoading && visibleTasks.length === 0;
-	const showsEmptyOnboarding = !filtered && !isLoading && !loadError && tasks.length === 0;
+	const showsNoMatches = filtered && !effectiveLoading && visibleTasks.length === 0;
+	const showsEmptyOnboarding =
+		recordState === "active" && !filtered && !effectiveLoading && !effectiveError && sourceTasks.length === 0;
 
-	const openCleanup = canWrite ? () => setIsCleanupOpen(true) : undefined;
+	const openCleanup = canWrite && recordState === "active" ? () => setIsCleanupOpen(true) : undefined;
 	const handleCleanupSuccess = async (message: string) => {
 		setIsCleanupOpen(false);
 		setCleanupMessage(message);
@@ -196,14 +262,16 @@ export default function TasksPage({
 	};
 
 	const completedCount = useMemo(
-		() => tasks.filter((task) => isTerminalStatus(task.status, statuses)).length,
-		[tasks, statuses],
+		() => sourceTasks.filter((task) => isTerminalStatus(task.status, statuses)).length,
+		[sourceTasks, statuses],
 	);
 	const openQuestionsCount = useMemo(
-		() => tasks.filter((task) => needsFeedback(task)).length,
-		[tasks],
+		() => sourceTasks.filter((task) => needsFeedback(task)).length,
+		[sourceTasks],
 	);
 	const priorityChoices = availablePriorities?.length ? availablePriorities : ["high", "medium", "low"];
+	const showStateTabs = layout === "list" && canWrite;
+	const showQuickChips = !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
 
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
@@ -211,13 +279,17 @@ export default function TasksPage({
 			<PageHeader
 				title={filters.needsFeedback ? t("nav.waitingForYou") : t(APP_PAGES.tasks.labelKey)}
 				count={
-					isLoading || loadError
+					effectiveLoading || effectiveError
 						? undefined
 						: filtered
-							? t("common.countOfTotal", { visible: visibleTasks.length, total: tasks.length })
-							: tasks.length
+							? t("common.countOfTotal", { visible: visibleTasks.length, total: sourceTasks.length })
+							: sourceTasks.length
 				}
-				progress={!isLoading && !loadError && tasks.length > 0 ? { done: completedCount, total: tasks.length } : undefined}
+				progress={
+					recordState === "active" && !effectiveLoading && !effectiveError && sourceTasks.length > 0
+						? { done: completedCount, total: sourceTasks.length }
+						: undefined
+				}
 			>
 				{/* One block, so the filter panel keeps its own distance below the toolbar. */}
 				<div className="flex flex-col gap-2">
@@ -238,9 +310,21 @@ export default function TasksPage({
 						hasTasksWithMilestones={hasTasksWithMilestones}
 						onNewTask={canWrite ? onNewTask : undefined}
 					/>
-					{!isFilterPanelOpen && !isLoading && tasks.length > 0 && (
+					{(showStateTabs || showQuickChips) && (
 						<div className="flex flex-wrap items-center gap-1.5">
-							{openQuestionsCount > 0 && (
+							{showStateTabs && (
+								<RecordFilterTabs
+									label={t("recordArchive.stateFilter")}
+									options={[
+										{ value: "active", label: t("common.active") },
+										{ value: "completed", label: t("stats.completed") },
+										{ value: "archived", label: t("common.archived") },
+									]}
+									value={recordState}
+									onChange={changeRecordState}
+								/>
+							)}
+							{showQuickChips && openQuestionsCount > 0 && (
 								<button
 									type="button"
 									aria-pressed={filters.needsFeedback}
@@ -255,8 +339,9 @@ export default function TasksPage({
 									<span>{t("tasks.waitingChip", { count: openQuestionsCount })}</span>
 								</button>
 							)}
-							<SelectPopover
-								label={t("tasks.quickPriorityFilter")}
+							{showQuickChips && (
+								<SelectPopover
+									label={t("tasks.quickPriorityFilter")}
 								value={filters.priority}
 								choices={[
 									{ value: "", label: t("tasks.addPriorityFilter"), dividerAfter: true },
@@ -272,9 +357,10 @@ export default function TasksPage({
 										? "border-ink bg-ink text-on-ink"
 										: "border-line bg-surface text-ink-2 hover:bg-hover hover:text-ink"
 								}`}
-								menuClassName="min-w-40 max-w-64 max-h-56"
-							/>
-							{assignees.length > 0 && (
+									menuClassName="min-w-40 max-w-64 max-h-56"
+								/>
+							)}
+							{showQuickChips && assignees.length > 0 && (
 								<SelectPopover
 									label={t("tasks.quickAssigneeFilter")}
 									value={filters.assignee}
@@ -295,7 +381,7 @@ export default function TasksPage({
 									menuClassName="min-w-44 max-w-64 max-h-56"
 								/>
 							)}
-							{labels.length > 0 && (
+							{showQuickChips && labels.length > 0 && (
 								<SelectPopover
 									label={t("tasks.quickLabelFilter")}
 									value={filters.labels[0] ?? ""}
@@ -339,14 +425,14 @@ export default function TasksPage({
 
 			{/* Keyed by layout, so each layout starts at the top. */}
 			<div key={layout} className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
-				{loadError ? (
+				{effectiveError ? (
 					<div className="panel-gutter py-6">
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">
 							<p className="font-medium text-blocked">{t("tasks.failedToLoad")}</p>
-							<p className="mt-1 text-sm text-blocked">{loadError.message}</p>
+							<p className="mt-1 text-sm text-blocked">{effectiveError.message}</p>
 							<button
 								type="button"
-								onClick={() => void onRefreshData()}
+								onClick={() => void (recordState === "active" ? onRefreshData() : loadOffBoardTasks())}
 								className="mt-4 rounded-control bg-blocked px-3 py-1.5 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring"
 							>
 								{t("common.retry")}
@@ -367,8 +453,10 @@ export default function TasksPage({
 									nesting={nesting}
 									statuses={statuses}
 									priorities={availablePriorities}
-									finalGroupOpenByDefault={filters.statuses.some((status) => isTerminalStatus(status, statuses))}
-									isLoading={isLoading}
+									finalGroupOpenByDefault={
+										recordState !== "active" || filters.statuses.some((status) => isTerminalStatus(status, statuses))
+									}
+									isLoading={effectiveLoading}
 									dateFormat={dateFormat}
 									showNewestOpenQuestion={filters.needsFeedback}
 									onOpenTask={onOpenTask}

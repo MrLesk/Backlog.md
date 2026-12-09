@@ -64,9 +64,11 @@ export function normalizeTaskIdentityPath(path: string, backlogDirectory: string
 		const directory = path.slice(0, path.length - filename.length);
 		normalizedPath = `${directory}${canonicalTaskId(taskId).toLowerCase()}${filename.slice(separator)}`;
 	}
-	const archivePrefix = `${backlogDirectory}/${DEFAULT_DIRECTORIES.ARCHIVE_TASKS}/`;
-	if (normalizedPath.startsWith(archivePrefix)) {
-		return `${backlogDirectory}/tasks/${normalizedPath.slice(archivePrefix.length)}`;
+	for (const offBoardDir of [DEFAULT_DIRECTORIES.ARCHIVE_TASKS, DEFAULT_DIRECTORIES.COMPLETED]) {
+		const prefix = `${backlogDirectory}/${offBoardDir}/`;
+		if (normalizedPath.startsWith(prefix)) {
+			return `${backlogDirectory}/tasks/${normalizedPath.slice(prefix.length)}`;
+		}
 	}
 	return normalizedPath;
 }

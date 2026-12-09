@@ -58,9 +58,22 @@ describe("CLI Integration", () => {
 			expect(archiveFiles.some((f) => f.startsWith("task-1"))).toBe(true);
 		});
 
-		it("archives a Done task through the CLI and keeps its ID reserved", async () => {
+		it("archives a Done task to backlog/completed/ through the CLI, lists --completed separately from --archived, and keeps its ID reserved", async () => {
 			const core = new Core(TEST_DIR);
 
+			await core.createTask(
+				{
+					id: "task-2",
+					title: "Parked Todo Task",
+					status: "To Do",
+					assignee: [],
+					createdDate: "2025-06-08",
+					labels: [],
+					dependencies: [],
+					rawContent: "Parked unfinished work",
+				},
+				false,
+			);
 			await core.createTask(
 				{
 					id: "task-5",
@@ -75,19 +88,37 @@ describe("CLI Integration", () => {
 				false,
 			);
 
+			const parkedRes = await $`bun ${CLI_PATH} task archive task-2`.cwd(TEST_DIR).nothrow().quiet();
+			expect(parkedRes.exitCode).toBe(0);
+			expect(parkedRes.stdout.toString()).toContain("Archived task TASK-2 (backlog/archive/tasks/)");
+
 			const result = await $`bun ${CLI_PATH} task archive task-5`.cwd(TEST_DIR).nothrow().quiet();
 			const output = result.stdout.toString() + result.stderr.toString();
 
 			expect(result.exitCode).toBe(0);
-			expect(output).toContain("Archived task TASK-5");
+			expect(output).toContain("Archived task TASK-5 (backlog/completed/)");
 			expect(await core.filesystem.loadTask("task-5")).toBeNull();
 
-			const archivedTasks = await core.filesystem.listArchivedTasks();
-			expect(archivedTasks.map((task) => [task.id, task.status])).toEqual([["TASK-5", "Done"]]);
+			const completedList = await $`bun ${CLI_PATH} task list --completed --plain`.cwd(TEST_DIR).nothrow().quiet();
+			expect(completedList.exitCode).toBe(0);
+			expect(completedList.stdout.toString()).toContain("TASK-5 - Done CLI Archive Test Task");
+			expect(completedList.stdout.toString()).not.toContain("TASK-2");
+
+			const archivedList = await $`bun ${CLI_PATH} task list --archived --plain`.cwd(TEST_DIR).nothrow().quiet();
+			expect(archivedList.exitCode).toBe(0);
+			expect(archivedList.stdout.toString()).toContain("TASK-2 - Parked Todo Task");
+			expect(archivedList.stdout.toString()).not.toContain("TASK-5");
+
+			const conflictList = await $`bun ${CLI_PATH} task list --completed --archived --plain`
+				.cwd(TEST_DIR)
+				.nothrow()
+				.quiet();
+			expect(conflictList.exitCode).toBe(1);
+			expect(conflictList.stderr.toString()).toContain("--completed cannot be combined with --archived.");
 
 			const view = await $`bun ${CLI_PATH} task view task-5 --plain`.cwd(TEST_DIR).nothrow().quiet();
 			expect(view.exitCode).toBe(0);
-			expect(view.stdout.toString()).toContain(join("backlog", "archive", "tasks"));
+			expect(view.stdout.toString()).toContain(join("backlog", "completed"));
 			expect(view.stdout.toString()).toContain("Status: ✔ Done (archived)");
 
 			const created = await $`bun ${CLI_PATH} task create "After archive" --plain`.cwd(TEST_DIR).nothrow().quiet();

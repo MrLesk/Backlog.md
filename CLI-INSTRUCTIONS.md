@@ -74,6 +74,8 @@ Use the document ID for a managed record or the exact path under the configured 
 | List as JSON | `backlog task list --status "To Do" --json` |
 | Watch as JSON | `backlog task list --json --watch` |
 | List by parent | `backlog task list --parent 42` or `backlog task list -p task-42` |
+| List completed | `backlog task list --completed --plain` |
+| List archived | `backlog task list --archived --plain` |
 | View detail | `backlog task 7` (interactive UI, press 'E' to edit in editor) |
 | View (AI mode) | `backlog task 7 --plain`                           |
 | View as JSON | `backlog task 7 --json` |
@@ -106,19 +108,19 @@ Use the document ID for a managed record or the exact path under the configured 
 | Add deps    | `backlog task edit 7 --dep task-1 --dep task-2`     |
 | Set due date | `backlog task edit 7 --due-date 2026-08-10` |
 | Clear due date | `backlog task edit 7 --clear-due-date` |
-| Archive     | `backlog task archive 7` (move a task in any status off the board) |
-| Restore     | `backlog task restore 7` (move an archived task back to the board) |
-| Delete      | `backlog task delete 7` (permanently remove an archived task and release its ID once no other branch or worktree still holds the task) |
+| Archive     | `backlog task archive 7` (move finished tasks to `backlog/completed/` and unfinished tasks to `backlog/archive/tasks/`) |
+| Restore     | `backlog task restore 7` (move a completed or archived task back to the board) |
+| Delete      | `backlog task delete 7 [--force]` (permanently remove an archived task, requiring `--force` for `backlog/completed/`, and release its ID once no other branch or worktree still holds the task) |
 
 `backlog task edit 7 --title "New title"` updates the Markdown title and renames the file to match. Its ID and creation time stay the same, so dependencies and links by ID keep working. Use `backlog task view 7 --plain` to see the path, or read `.task.path` from `backlog task view 7 --json`.
 
 When Git branches use different filename titles for the same ID, Backlog.md treats the copies as one task if their creation times match to the second. Different times or a missing time (including a date with no time) leave the ID ambiguous. Two files that claim the same ID in one working copy or branch also leave it ambiguous. Use `backlog doctor` to see their locations.
 
-Mark finished work Done (or the configured final status). During periodic cleanup, Archive moves it off the board; Archive also takes canceled, duplicate, or invalid work off the board at any time. An archived task keeps its ID, its record, and every dependency and reference to it. It stays readable with `backlog task view`, where its status line ends in `(archived)`, and it is read-only. A dependency on an archived task counts as satisfied only when that task is in the final status.
+Mark finished work Done (or the configured final status). During periodic cleanup, Archive moves finished tasks to `backlog/completed/` (`backlog task list --completed`); Archive also moves unfinished canceled, parked, or invalid work to `backlog/archive/tasks/` (`backlog task list --archived`) at any time. Both keep the task ID, its record, and every dependency and reference to it. Off-board tasks stay readable with `backlog task view`, where the status line ends in `(archived)`, and they are read-only. A dependency on an off-board task counts as satisfied only when that task is in the final status.
 
-`backlog task restore` moves an archived task back to the board with the same ID and the status it had. Archived tasks cannot be edited: `backlog task edit` on one fails and names the restore command, so restore the task first.
+`backlog task restore` moves a task from `backlog/completed/` or `backlog/archive/tasks/` back to the board with the same ID and the status it had. Off-board tasks cannot be edited: `backlog task edit` on one fails and names the restore command, so restore the task first.
 
-Deleting a task takes two steps: archive it, then run `backlog task delete`. Delete permanently removes the archived task and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. It asks no question, because archiving is the confirming step. A task that is not archived is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
+Deleting a task takes two steps: move it off the board with `backlog task archive`, then run `backlog task delete`. Unfinished tasks in `backlog/archive/tasks/` delete without a prompt, while completed records in `backlog/completed/` require `--force` so completed project history is not erased accidentally. Delete permanently removes the file and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. A task that is still on the board is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
 
 If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board always keeps its ID.
 

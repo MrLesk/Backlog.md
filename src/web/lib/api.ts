@@ -409,9 +409,11 @@ export class ApiClient {
 		parent?: string;
 		priority?: SearchPriorityFilter;
 		labels?: string[];
+		state?: "active" | "completed" | "archived";
 		crossBranch?: boolean;
 	}): Promise<Task[]> {
 		const params = new URLSearchParams();
+		if (options?.state && options.state !== "active") params.append("state", options.state);
 		if (options?.status) params.append("status", options.status);
 		if (options?.excludeStatus) {
 			const statuses = Array.isArray(options.excludeStatus) ? options.excludeStatus : [options.excludeStatus];
@@ -531,8 +533,9 @@ export class ApiClient {
 		});
 	}
 
-	async deleteTask(id: string): Promise<TaskVacancyResponse> {
-		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/delete`, {
+	async deleteTask(id: string, options?: { force?: boolean }): Promise<TaskVacancyResponse> {
+		const query = options?.force ? "?force=true" : "";
+		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/delete${query}`, {
 			method: "POST",
 		});
 		return response.json();

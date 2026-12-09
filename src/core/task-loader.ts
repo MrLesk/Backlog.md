@@ -54,6 +54,7 @@ function extractConfiguredTaskId(filePath: string, prefix: string): string | nul
 const STATE_DIRECTORIES: Array<{ path: string; type: TaskDirectoryType }> = [
 	{ path: "tasks", type: "task" },
 	{ path: "drafts", type: "draft" },
+	{ path: DEFAULT_DIRECTORIES.COMPLETED, type: "archived" },
 	{ path: DEFAULT_DIRECTORIES.ARCHIVE_TASKS, type: "archived" },
 ];
 

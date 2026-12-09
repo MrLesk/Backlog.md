@@ -22,9 +22,9 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - Manage documents under `backlog/docs/` with `backlog doc create "Title" -p guides`, `backlog doc list`, and `backlog doc view doc-1`.
   - Group work into milestones with `backlog milestone add "Release 2.0"` and assign tasks via `-m "Release 2.0"`.
 - **Lifecycle (archive, restore, delete):**
-  - `backlog task archive {{TASK_ID:123}}` moves finished or canceled work off the board into `backlog/archive/tasks/`, keeping its ID reserved and read-only.
-  - `backlog task restore {{TASK_ID:123}}` returns an archived task to the board before any further edits.
-  - `backlog task delete {{TASK_ID:123}}` permanently deletes an archived task and releases its ID once no branch or worktree holds it (`doc` and `decision` follow the same `archive -> restore / delete` lifecycle).
+  - `backlog task archive {{TASK_ID:123}}` moves finished work to `backlog/completed/` (`backlog task list --completed`) and unfinished work to `backlog/archive/tasks/` (`backlog task list --archived`), keeping its ID reserved and read-only.
+  - `backlog task restore {{TASK_ID:123}}` returns a completed or archived task to the board before any further edits.
+  - `backlog task delete {{TASK_ID:123}}` permanently deletes an archived task (requiring `--force` for completed records in `backlog/completed/`) and releases its ID once no branch or worktree holds it (`doc` and `decision` follow the same `archive -> restore / delete` lifecycle).
 - **Workspaces:**
   - Mount child projects with `backlog workspace add ./apps/web ./services/api`, inspect with `backlog workspace list --plain`, and target one project with `--project <project>` (or `--project .` for workspace-root records).
 

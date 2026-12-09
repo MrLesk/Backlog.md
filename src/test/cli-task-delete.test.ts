@@ -22,8 +22,8 @@ async function task(...args: string[]): Promise<{ exitCode: number; stdout: stri
 	return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
-async function taskFiles(folder: "tasks" | "archive/tasks" | "drafts"): Promise<string[]> {
-	return (await readdir(join(TEST_DIR, "backlog", folder))).sort();
+async function taskFiles(folder: "tasks" | "archive/tasks" | "completed" | "drafts"): Promise<string[]> {
+	return (await readdir(join(TEST_DIR, "backlog", folder)).catch(() => [])).sort();
 }
 
 describe("backlog task delete", () => {
@@ -68,23 +68,40 @@ describe("backlog task delete", () => {
 		expect(await Bun.file(path).text()).toBe(before);
 	});
 
-	it("asks nothing and offers no confirmation flag", async () => {
+	it("deletes unfinished archived tasks without a prompt while requiring --force for completed records in backlog/completed/", async () => {
 		await task("create", "No questions");
 		await task("archive", "1");
 
 		const help = await task("delete", "--help");
 		const options = help.stdout.split("\n").flatMap((line) => line.match(/^\s+(?:-\w, )?--[\w-]+/) ?? []);
-		expect(options.map((option) => option.trim())).toEqual(["-h, --help"]);
-		for (const flag of ["--yes", "--force", "-y"]) {
+		expect(options.map((option) => option.trim())).toEqual(["--force", "-h, --help"]);
+		for (const flag of ["--yes", "-y"]) {
 			const rejected = await task("delete", "1", flag);
 			expect(rejected.exitCode).not.toBe(0);
 			expect(rejected.stderr).toContain("unknown option");
 		}
 		expect(await taskFiles("archive/tasks")).toEqual(["task-1 - No-questions.md"]);
 
-		// The test process has no terminal, so a prompt could not have been answered.
+		// Unfinished archived tasks delete without any flag or prompt.
 		expect((await task("delete", "1")).exitCode).toBe(0);
 		expect(await taskFiles("archive/tasks")).toEqual([]);
+
+		// Completed records in backlog/completed/ require --force.
+		await task("create", "Shipped deliverable", "-s", "Done", "--final-summary", "Verified");
+		await task("archive", "1");
+		expect(await taskFiles("completed")).toEqual(["task-1 - Shipped-deliverable.md"]);
+
+		const protectedDelete = await task("delete", "1");
+		expect(protectedDelete.exitCode).toBe(1);
+		expect(protectedDelete.stderr).toContain(
+			"Task TASK-1 is a completed record in backlog/completed/. Pass --force to permanently delete completed project history.",
+		);
+		expect(await taskFiles("completed")).toEqual(["task-1 - Shipped-deliverable.md"]);
+
+		const forcedDelete = await task("delete", "1", "--force");
+		expect(forcedDelete.exitCode).toBe(0);
+		expect(forcedDelete.stdout).toBe("Deleted task TASK-1\n");
+		expect(await taskFiles("completed")).toEqual([]);
 	});
 
 	it("releases the ID, so the next created task receives it", async () => {

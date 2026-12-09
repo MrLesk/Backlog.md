@@ -10,6 +10,8 @@ export const DEFAULT_DIRECTORIES = {
 	HIDDEN_BACKLOG: ".backlog",
 	/** Active tasks directory */
 	TASKS: "tasks",
+	/** Completed tasks directory */
+	COMPLETED: "completed",
 	/** Draft tasks directory */
 	DRAFTS: "drafts",
 	/** Archive root directory */
