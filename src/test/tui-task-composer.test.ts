@@ -42,7 +42,7 @@ function task(overrides: Partial<Task> = {}): Task {
 
 async function initializeGitRepository(testDir: string): Promise<void> {
 	await $`git init -b main`.cwd(testDir).quiet();
-	await $`git add backlog`.cwd(testDir).quiet();
+	await $`git add .`.cwd(testDir).quiet();
 	await $`git commit -m init`.cwd(testDir).quiet();
 }
 

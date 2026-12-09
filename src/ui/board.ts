@@ -1,4 +1,3 @@
-import type { BoxInterface, ListInterface, ScreenInterface } from "neo-neo-bblessed";
 import { box, list } from "neo-neo-bblessed";
 import {
 	type BoardLayout,
@@ -10,11 +9,7 @@ import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
-import {
-	createMilestoneFilterValueResolver,
-	NO_MILESTONE_FILTER_LABEL,
-	NO_MILESTONE_FILTER_VALUE,
-} from "../utils/milestone-filter.ts";
+import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { compareTaskIds, sortTasks } from "../utils/task-sorting.ts";
@@ -22,19 +17,26 @@ import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-con
 import { taskContentSignature } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
+import { bindClickableFooterBox } from "./components/action-bar.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
 import {
 	type FilterPopupChoice,
-	openMultiSelectFilterPopup,
+	openSharedTaskFilterPicker,
 	openSingleSelectFilterPopup,
+	type SharedFilterPickerResult,
 } from "./components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
-import { formatFooterContent, getBoardFooterContent } from "./footer-content.ts";
+import {
+	type FooterHitZone,
+	formatFooterContent,
+	getBoardFooterContent,
+	parseFooterHitZones,
+} from "./footer-content.ts";
 import { getStatusIcon } from "./status-icon.ts";
-import { archiveTaskFromTui, formatArchiveNotice, formatReadOnlyNotice } from "./task-lifecycle.ts";
+import { archiveTaskFromTui, formatArchiveNotice, formatEditTaskOutcomeNotice } from "./task-lifecycle.ts";
 import { createTaskRowPrefix, type TaskRowPrefix } from "./task-row-prefix.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
 import {
@@ -42,8 +44,21 @@ import {
 	resolveListBoundaryNavigation,
 	resolveSearchExitTargetIndex,
 } from "./task-viewer-with-search.ts";
-import { createScreen, formatTuiTitle } from "./tui.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
+import {
+	type BoxInterface,
+	createScreen,
+	formatTuiTitle,
+	type ListInterface,
+	type ListSelectedStyle,
+	type ScreenInterface,
+} from "./tui.ts";
 import { stripBlessedFgTags } from "./utils/strip-tags.ts";
+import { createScopedKeyBinder, type MountedTabController } from "./views/view-types.ts";
+
+export interface BoardMountedController extends MountedTabController {
+	getSelectedTask(): Task | undefined;
+}
 
 export type ColumnData = {
 	status: string;
@@ -60,6 +75,33 @@ type BoardSharedFilters = {
 	milestoneFilter: string;
 	limit?: number;
 };
+
+function applyBoardFilterPick(
+	sharedFilters: BoardSharedFilters & { labelMatch?: LabelMatchMode },
+	header: FilterHeader,
+	picked: SharedFilterPickerResult,
+): boolean {
+	if (picked.kind === "cancelled" || picked.kind === "status") return false;
+	if (picked.kind === "type") {
+		sharedFilters.typeFilter = picked.values;
+		header.setFilters({ taskTypes: picked.values });
+		return true;
+	}
+	if (picked.kind === "labels") {
+		sharedFilters.labelFilter = picked.values;
+		sharedFilters.labelMatch = "any";
+		header.setFilters({ labels: picked.values });
+		return true;
+	}
+	if (picked.kind === "priority") {
+		sharedFilters.priorityFilter = picked.value;
+		header.setFilters({ priority: picked.value });
+		return true;
+	}
+	sharedFilters.milestoneFilter = picked.value;
+	header.setFilters({ milestone: picked.value });
+	return true;
+}
 
 export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolean {
 	return Boolean(
@@ -285,7 +327,6 @@ export async function renderBoardTui(
 	options?: {
 		/** Core instance the board mutates through. Falls back to the runtime working directory. */
 		core?: Core;
-		viewSwitcher?: import("./view-switcher.ts").ViewSwitcher;
 		onTaskSelect?: (task: Task) => void;
 		onTabPress?: () => Promise<void>;
 		onStatisticsPress?: () => Promise<void>;
@@ -332,10 +373,15 @@ export async function renderBoardTui(
 		projectName?: string;
 		createTask?: (input: TaskCreateInput) => Promise<Task>;
 		screen?: ScreenInterface;
+		parent?: BoxInterface;
+		embedded?: boolean;
+		initialSelectedTaskId?: string;
+		onQuit?: () => void;
+		onMounted?: (controller: BoardMountedController) => void;
 		taskComposer?: (options: TaskComposerOptions) => Promise<Task | null>;
 	},
 ): Promise<void> {
-	if (!process.stdout.isTTY) {
+	if (!options?.screen && !process.stdout.isTTY) {
 		const projectName = options?.projectName?.trim() || "Project";
 		// The piped board is the same view, so it hides the same columns the TUI hides.
 		// Milestone lanes filter on the same board-wide emptiness the browser lanes use.
@@ -353,25 +399,29 @@ export async function renderBoardTui(
 	}
 
 	const initialColumns = prepareBoardColumns(initialTasks, statuses);
-	if (initialColumns.length === 0) {
+	if (initialColumns.length === 0 && !options?.embedded) {
 		console.log("No tasks available for the Kanban board.");
 		return;
 	}
 
 	await new Promise<void>((resolve) => {
+		const isEmbedded = Boolean(options?.embedded);
 		const screen = options?.screen ?? createScreen({ title: formatTuiTitle("Board", options?.projectName) });
+		const keys = createScopedKeyBinder(screen);
 		const container = box({
-			parent: screen,
+			parent: options?.parent ?? screen,
 			width: "100%",
 			height: "100%",
-		});
+			style: { bg: "default" },
+		}) as BoxInterface;
 		const boardArea = box({
 			parent: container,
 			top: 0,
 			left: 0,
 			width: "100%",
 			height: "100%-1",
-		});
+			style: { bg: "default" },
+		}) as BoxInterface;
 
 		let currentTasks = initialTasks;
 		let columns: ColumnView[] = [];
@@ -580,15 +630,18 @@ export async function renderBoardTui(
 		};
 
 		const footerBox = box({
-			parent: screen,
+			parent: container,
 			bottom: 0,
 			left: 0,
 			height: 1,
 			width: "100%",
 			tags: true,
+			mouse: true,
 			wrap: true,
+			style: { bg: "default" },
 			content: "",
-		});
+		}) as BoxInterface;
+		let footerZones: FooterHitZone[] = [];
 		let transientFooterContent: string | null = null;
 		let footerRestoreTimer: ReturnType<typeof setTimeout> | null = null;
 		const clearFooterTimer = () => {
@@ -602,7 +655,9 @@ export async function renderBoardTui(
 			const formatted = formatFooterContent(content, getTerminalWidth());
 			footerBox.height = formatted.height;
 			footerBox.setContent(formatted.content);
+			footerZones = transientFooterContent ? [] : parseFooterHitZones(formatted.content);
 		};
+		bindClickableFooterBox(footerBox, screen, () => footerZones);
 
 		const clearColumns = () => {
 			for (const column of columns) {
@@ -658,6 +713,7 @@ export async function renderBoardTui(
 
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
+			const theme = getTuiTheme();
 			const widthPercent = columnWidthFor(data.length);
 			data.forEach((columnData, idx) => {
 				const left = idx * widthPercent;
@@ -669,10 +725,11 @@ export async function renderBoardTui(
 					top: 0,
 					width,
 					height: "100%",
-					border: { type: "line" },
-					style: { border: { fg: "gray" } },
+					mouse: true,
+					border: ROUNDED_BORDER,
+					style: { bg: "default", border: { fg: theme.borderMuted } },
 					label: formatColumnLabel(columnData.status, columnData.tasks.length, configuredWorkflowStatuses),
-				});
+				}) as BoxInterface;
 
 				const taskList = list({
 					parent: columnBox,
@@ -684,8 +741,8 @@ export async function renderBoardTui(
 					mouse: true,
 					scrollable: true,
 					tags: true,
-					style: { selected: {} },
-				});
+					style: { bg: "default", selected: {} },
+				}) as ListInterface;
 
 				const renderedItems = getFormattedItems(columnData.tasks);
 				taskList.setItems(renderedItems.rich);
@@ -698,20 +755,60 @@ export async function renderBoardTui(
 					plainItems: renderedItems.plain,
 				});
 
+				columnBox.on("click", () => {
+					if (popupOpen || filterPopupOpen || modalOpen) return;
+					if (moveOp && !movePending) {
+						collapseHighlight();
+						if (moveOp.targetStatus !== columnData.status) {
+							const size = getTargetColumnSize(columnData.status);
+							moveOp.targetStatus = columnData.status;
+							moveOp.targetIndex = Math.min(moveOp.targetIndex, size);
+							renderView();
+						}
+						return;
+					}
+					if (columnData.tasks.length === 0) {
+						focusColumn(idx);
+					}
+				});
+
 				taskList.on("select item", (_item: unknown, selected: unknown) => {
 					if (programmaticColumnSelection || renderingView || popupOpen || filterPopupOpen || modalOpen) return;
 					const column = columns[idx];
 					if (!column) return;
+					const rowIndex = typeof selected === "number" ? selected : getSelectedRowIndex(column);
+					if (moveOp && !movePending) {
+						collapseHighlight();
+						moveOp.targetStatus = column.status;
+						moveOp.targetIndex = Math.max(0, Math.min(rowIndex, Math.max(0, column.tasks.length - 1)));
+						renderView();
+						return;
+					}
 					if (currentCol !== idx) {
 						setColumnActiveState(columns[currentCol], false);
 						currentCol = idx;
 					}
-					(column.list as MutableList).selected = typeof selected === "number" ? selected : getSelectedRowIndex(column);
+					(column.list as MutableList).selected = rowIndex;
 					currentFocus = "board";
 					setColumnActiveState(column, true);
-					filterHeader?.setBorderColor("cyan");
+					filterHeader?.setBorderColor(theme.borderMuted);
 					updateFooter();
 					if (!renderingView) screen.render();
+				});
+
+				taskList.on("select", (_item: unknown, selected: unknown) => {
+					if (programmaticColumnSelection || renderingView || popupOpen || filterPopupOpen || modalOpen) return;
+					const column = columns[idx];
+					if (!column) return;
+					if (moveOp && !movePending) {
+						void performTaskMove();
+						return;
+					}
+					const rowIndex = typeof selected === "number" ? selected : getSelectedRowIndex(column);
+					const task = column.tasks[rowIndex];
+					if (task) {
+						void openTaskPopup(task);
+					}
 				});
 
 				taskList.on("focus", () => {
@@ -722,7 +819,7 @@ export async function renderBoardTui(
 					}
 					setColumnActiveState(columns[currentCol], true);
 					currentFocus = "board";
-					filterHeader?.setBorderColor("cyan");
+					filterHeader?.setBorderColor(theme.borderMuted);
 					updateFooter();
 					if (!renderingView) screen.render();
 				});
@@ -731,15 +828,14 @@ export async function renderBoardTui(
 
 		const setColumnActiveState = (column: ColumnView | undefined, active: boolean) => {
 			if (!column) return;
-			const listStyle = column.list.style as {
-				selected?: { bg?: string; fg?: string; inverse?: boolean; bold?: boolean };
-			};
+			const theme = getTuiTheme();
+			const listStyle = column.list.style as { selected?: ListSelectedStyle };
 			if (listStyle.selected) {
 				if (active) {
 					listStyle.selected.inverse = true;
 					listStyle.selected.bold = !moveOp;
-					listStyle.selected.bg = moveOp ? "cyan" : undefined;
-					listStyle.selected.fg = moveOp ? "black" : undefined;
+					listStyle.selected.bg = moveOp ? theme.accentPillBg : undefined;
+					listStyle.selected.fg = moveOp ? theme.accentPillFg : undefined;
 				} else {
 					listStyle.selected.inverse = false;
 					listStyle.selected.bold = false;
@@ -748,7 +844,7 @@ export async function renderBoardTui(
 				}
 			}
 			const boxStyle = column.box.style as { border?: { fg?: string } };
-			if (boxStyle.border) boxStyle.border.fg = active ? "yellow" : "gray";
+			if (boxStyle.border) boxStyle.border.fg = active ? theme.borderFocus : theme.borderMuted;
 			syncColumnSelectionDisplay(column, active);
 		};
 
@@ -894,74 +990,21 @@ export async function renderBoardTui(
 			}
 			filterPopupOpen = true;
 			try {
-				if (filterId === "type") {
-					const nextTypes = await openMultiSelectFilterPopup({
-						screen,
-						title: "Task Type Filter",
-						items: configuredTaskTypes,
-						selectedItems: sharedFilters.typeFilter,
-					});
-					if (nextTypes !== null) {
-						sharedFilters.typeFilter = nextTypes;
-						filterHeader.setFilters({ taskTypes: nextTypes });
-						emitFilterChange();
-						renderView();
-					}
-					return;
-				}
-
-				if (filterId === "labels") {
-					const nextLabels = await openMultiSelectFilterPopup({
-						screen,
-						title: "Label Filter",
-						items: [...configuredLabels].sort((a, b) => a.localeCompare(b)),
-						selectedItems: sharedFilters.labelFilter,
-					});
-					if (nextLabels !== null) {
-						sharedFilters.labelFilter = nextLabels;
-						sharedFilters.labelMatch = "any";
-						filterHeader.setFilters({ labels: nextLabels });
-						emitFilterChange();
-						renderView();
-					}
-					return;
-				}
-
-				if (filterId === "priority") {
-					const selected = await openSingleSelectFilterPopup({
-						screen,
-						title: "Priority Filter",
-						selectedValue: sharedFilters.priorityFilter,
-						choices: [
-							{ label: "All", value: "" },
-							...priorityOptions.map((priority) => ({ label: priority.label, value: priority.value })),
-						],
-					});
-					if (selected !== null) {
-						sharedFilters.priorityFilter = selected;
-						filterHeader.setFilters({ priority: selected });
-						emitFilterChange();
-						renderView();
-					}
-					return;
-				}
-
-				const selected = await openSingleSelectFilterPopup({
+				const picked = await openSharedTaskFilterPicker({
 					screen,
-					title: "Milestone Filter",
-					selectedValue: sharedFilters.milestoneFilter,
-					choices: [
-						{ label: "All", value: "" },
-						{ label: NO_MILESTONE_FILTER_LABEL, value: NO_MILESTONE_FILTER_VALUE },
-						...availableMilestones.map((value) => ({ label: value, value })),
-					],
+					field: filterId,
+					taskTypes: configuredTaskTypes,
+					selectedTypes: sharedFilters.typeFilter,
+					priorities: priorityOptions,
+					selectedPriority: sharedFilters.priorityFilter,
+					milestones: availableMilestones,
+					selectedMilestone: sharedFilters.milestoneFilter,
+					labels: configuredLabels,
+					selectedLabels: sharedFilters.labelFilter,
 				});
-				if (selected !== null) {
-					sharedFilters.milestoneFilter = selected;
-					filterHeader.setFilters({ milestone: selected });
-					emitFilterChange();
-					renderView();
-				}
+				if (!applyBoardFilterPick(sharedFilters, filterHeader, picked)) return;
+				emitFilterChange();
+				renderView();
 			} finally {
 				filterPopupOpen = false;
 				focusFilterControl(filterId);
@@ -1084,6 +1127,21 @@ export async function renderBoardTui(
 		 * teardown or replacing the first request's handoff.
 		 */
 		let closingBoard: Promise<void> | null = null;
+		let handleResize: (() => void) | null = null;
+		const teardownWidgets = () => {
+			clearFooterTimer();
+			closeOpenPopup();
+			keys.unbindAll();
+			if (handleResize) {
+				screen.removeListener?.("resize", handleResize);
+				handleResize = null;
+			}
+			clearColumns();
+			filterHeader?.destroy();
+			footerBox.destroy();
+			boardArea.destroy();
+			container.destroy();
+		};
 		const closeBoard = (beforeResolve?: () => Promise<unknown>): Promise<void> => {
 			closingBoard ??= (async () => {
 				// A Shift+H write can still be in flight, and the caller may exit the process
@@ -1092,8 +1150,17 @@ export async function renderBoardTui(
 				// Same for a confirmed move: quitting right after Enter must not let the
 				// process exit before the write the user confirmed has persisted.
 				if (pendingMoveWrite) await pendingMoveWrite;
-				clearFooterTimer();
-				screen.destroy();
+				if (isEmbedded) {
+					teardownWidgets();
+				} else {
+					clearFooterTimer();
+					keys.unbindAll();
+					if (handleResize) {
+						screen.removeListener?.("resize", handleResize);
+						handleResize = null;
+					}
+					screen.destroy();
+				}
 				await beforeResolve?.();
 				resolve();
 			})();
@@ -1132,15 +1199,17 @@ export async function renderBoardTui(
 			screen.render();
 		};
 
-		renderView();
-		const firstColumn = columns[0];
-		if (firstColumn) {
-			currentCol = 0;
-			if (firstColumn.tasks.length > 0) {
-				selectColumnRow(firstColumn, 0, true);
+		renderView(options?.initialSelectedTaskId);
+		if (!options?.initialSelectedTaskId) {
+			const firstColumn = columns[0];
+			if (firstColumn) {
+				currentCol = 0;
+				if (firstColumn.tasks.length > 0) {
+					selectColumnRow(firstColumn, 0, true);
+				}
+				setColumnActiveState(firstColumn, true);
+				firstColumn.list.focus();
 			}
-			setColumnActiveState(firstColumn, true);
-			firstColumn.list.focus();
 		}
 
 		if (options?.startupWarning) {
@@ -1183,11 +1252,12 @@ export async function renderBoardTui(
 
 		options?.subscribeUpdates?.(updateBoard);
 
-		screen.on("resize", () => {
+		handleResize = () => {
 			filterHeader?.rebuild();
 			syncBoardAreaLayout();
 			renderView();
-		});
+		};
+		screen.on("resize", handleResize);
 
 		// Helper to get target column size (excluding the moving task if it's currently there)
 		const getTargetColumnSize = (status: string): number => {
@@ -1202,14 +1272,14 @@ export async function renderBoardTui(
 			return columnData.tasks.length;
 		};
 
-		screen.key(["/", "C-f"], () => {
+		keys.bind(["/", "C-f"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			pendingSearchWrap = null;
 			focusFilterControl("search");
 			updateFooter();
 		});
 
-		screen.key(["n", "N", "S-n"], async () => {
+		keys.bind(["n", "N", "S-n"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
 			taskCreationOpen = true;
 			let task: Task | null = null;
@@ -1259,34 +1329,34 @@ export async function renderBoardTui(
 			renderView(outcome.focusTaskId);
 		});
 
-		screen.key(["u", "U"], () => {
+		keys.bind(["u", "U"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
 			sharedFilters.needsFeedback = !sharedFilters.needsFeedback;
 			emitFilterChange();
 			renderView();
 		});
 
-		screen.key(["p", "P"], () => {
+		keys.bind(["p", "P"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			void openFilterPicker("priority");
 		});
 
-		screen.key(["t", "T"], () => {
+		keys.bind(["t", "T"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			void openFilterPicker("type");
 		});
 
-		screen.key(["f", "F"], () => {
+		keys.bind(["f", "F"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			void openFilterPicker("labels");
 		});
 
-		screen.key(["i", "I"], () => {
+		keys.bind(["i", "I"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			void openFilterPicker("milestone");
 		});
 
-		screen.key(["left", "h"], () => {
+		keys.bind(["left", "h"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			if (moveOp) {
 				if (movePending) return;
@@ -1307,7 +1377,7 @@ export async function renderBoardTui(
 			}
 		});
 
-		screen.key(["right", "l"], () => {
+		keys.bind(["right", "l"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			if (moveOp) {
 				if (movePending) return;
@@ -1372,10 +1442,10 @@ export async function renderBoardTui(
 			screen.render();
 		};
 
-		screen.key(["up"], () => moveBoardSelection("up", "arrow"));
-		screen.key(["k"], () => moveBoardSelection("up", "vim"));
-		screen.key(["down"], () => moveBoardSelection("down", "arrow"));
-		screen.key(["j"], () => moveBoardSelection("down", "vim"));
+		keys.bind(["up"], () => moveBoardSelection("up", "arrow"));
+		keys.bind(["k"], () => moveBoardSelection("up", "vim"));
+		keys.bind(["down"], () => moveBoardSelection("down", "arrow"));
+		keys.bind(["j"], () => moveBoardSelection("down", "vim"));
 
 		const lanePageAmount = () => {
 			const column = columns[currentCol];
@@ -1387,7 +1457,7 @@ export async function renderBoardTui(
 		const isBoardLaneNavigationBlocked = () =>
 			popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || Boolean(moveOp);
 
-		screen.key(["pageup", "C-u"], () => {
+		keys.bind(["pageup", "C-u"], () => {
 			if (isBoardLaneNavigationBlocked()) return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -1397,7 +1467,7 @@ export async function renderBoardTui(
 			screen.render();
 		});
 
-		screen.key(["pagedown", "C-d"], () => {
+		keys.bind(["pagedown", "C-d"], () => {
 			if (isBoardLaneNavigationBlocked()) return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -1409,7 +1479,7 @@ export async function renderBoardTui(
 			screen.render();
 		});
 
-		screen.key(["home"], () => {
+		keys.bind(["home"], () => {
 			if (isBoardLaneNavigationBlocked()) return;
 			const column = columns[currentCol];
 			if (!column || column.tasks.length === 0) return;
@@ -1417,7 +1487,7 @@ export async function renderBoardTui(
 			screen.render();
 		});
 
-		screen.key(["end"], () => {
+		keys.bind(["end"], () => {
 			if (isBoardLaneNavigationBlocked()) return;
 			const column = columns[currentCol];
 			if (!column || column.tasks.length === 0) return;
@@ -1429,38 +1499,13 @@ export async function renderBoardTui(
 			try {
 				const core = await getCore();
 				const result = await core.editTaskInTui(task.id, screen, task);
-				if (result.reason === "read_only") {
-					showTransientFooter(formatReadOnlyNotice(result.task ?? task));
-					return;
-				}
-				if (result.reason === "editor_failed") {
-					showTransientFooter(" {red-fg}Editor exited with an error; task was not modified.{/}");
-					return;
-				}
-				if (result.reason === "not_found") {
-					showTransientFooter(` {red-fg}Task ${task.id} not found on this branch.{/}`);
-					return;
-				}
-				if (result.reason === "identity_conflict") {
-					showTransientFooter(
-						" {red-fg}File identity is inconsistent; make the frontmatter id match the filename, then retry.{/}",
-					);
-					return;
-				}
-				if (result.reason === "unreadable") {
-					showTransientFooter(" {red-fg}Could not read the saved file; fix its YAML/markdown syntax.{/}");
-					return;
-				}
-				if (result.reason === "ambiguous") {
-					showTransientFooter(
-						" {red-fg}Numeric draft id is shared by multiple files; rename or fix their ids, then retry.{/}",
-					);
+				const notice = formatEditTaskOutcomeNotice(task, result);
+				if (result.reason) {
+					showTransientFooter(notice);
 					return;
 				}
 
 				if (result.task) {
-					// Reconcile by file identity first: with task_prefix="draft" a task and a draft
-					// can share one id, so an id match alone may target the wrong record.
 					const editedTask = result.task;
 					const nextTasks = currentTasks.map((existingTask) => {
 						const matchesByFile =
@@ -1469,18 +1514,11 @@ export async function renderBoardTui(
 							existingTask.filePath === editedTask.filePath;
 						return existingTask.id === task.id || matchesByFile ? editedTask : existingTask;
 					});
-					// Feed the edit through the shared update funnel so the board and any open
-					// popup refresh the same way a watcher update would.
 					updateBoard(nextTasks, []);
 				}
 
-				// The editor owned the terminal; repaint even when nothing changed.
 				renderView();
-				showTransientFooter(
-					result.changed
-						? ` {green-fg}Task ${result.task?.id ?? task.id} marked modified.{/}`
-						: ` {gray-fg}No changes detected for ${result.task?.id ?? task.id}.{/}`,
-				);
+				showTransientFooter(notice);
 			} catch (_error) {
 				showTransientFooter(" {red-fg}Failed to open editor.{/}");
 			}
@@ -1507,12 +1545,21 @@ export async function renderBoardTui(
 		const openTaskPopup = async (task: Task): Promise<void> => {
 			popupOpen = true;
 			const signature = popupSignature(task);
+			const dismissFromPopup = () => {
+				closeOpenPopup();
+				const columnIndex = columns.findIndex((column) => column.tasks.some((candidate) => candidate.id === task.id));
+				restoreColumnFocus(
+					columnIndex === -1 ? currentCol : columnIndex,
+					columns[columnIndex]?.tasks.findIndex((candidate) => candidate.id === task.id),
+				);
+			};
 
 			const popup = await createTaskPopup(screen, task, {
 				resolveMilestoneLabel,
 				dateFormat: options?.dateFormat,
 				configuredPriorities: options?.priorities,
 				configuredStatuses: configuredWorkflowStatuses,
+				onDismiss: dismissFromPopup,
 			});
 			if (!popup) {
 				popupOpen = false;
@@ -1523,23 +1570,14 @@ export async function renderBoardTui(
 			const { contentArea, close } = popup;
 			openPopup = { taskId: task.id, signature, close };
 
-			contentArea.key(["escape", "q"], () => {
-				closeOpenPopup();
-				// A status change while the popup was open moves the task to another column,
-				// so follow it instead of returning to the column it was opened from.
-				const columnIndex = columns.findIndex((column) => column.tasks.some((candidate) => candidate.id === task.id));
-				restoreColumnFocus(
-					columnIndex === -1 ? currentCol : columnIndex,
-					columns[columnIndex]?.tasks.findIndex((candidate) => candidate.id === task.id),
-				);
-			});
+			contentArea.key(["escape", "q"], dismissFromPopup);
 
 			contentArea.key(["e", "E", "S-e"], async () => {
 				await openTaskEditor(task);
 			});
 
 			contentArea.key(["y", "Y"], async () => {
-				const success = await copyToClipboard(task.id);
+				const success = await copyToClipboard(task.id, screen);
 				if (success) {
 					showTransientFooter(` {green-fg}Copied ${task.id} to clipboard{/}`);
 				} else {
@@ -1583,7 +1621,7 @@ export async function renderBoardTui(
 		};
 
 		// Program normalizes carriage return to enter and line feed to linefeed.
-		screen.key(["enter", "linefeed"], async () => {
+		keys.bind(["enter", "linefeed"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 
 			// In move mode, Enter confirms the move
@@ -1601,7 +1639,7 @@ export async function renderBoardTui(
 			await openTaskPopup(task);
 		});
 
-		screen.key(["e", "E", "S-e"], async () => {
+		keys.bind(["e", "E", "S-e"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -1679,7 +1717,7 @@ export async function renderBoardTui(
 
 				if (failures.length > 0) {
 					const details = failures.map((failure) => `${failure.taskId}: ${failure.reason}`).join("; ");
-					showTransientFooter(` {red-fg}Could not move ${failures.length} of the selected tasks — ${details}{/}`, 6000);
+					showTransientFooter(` {red-fg}Could not move ${failures.length} of the selected tasks: ${details}{/}`, 6000);
 				}
 			} catch (error) {
 				// On error, cancel the move and restore original positions
@@ -1856,16 +1894,16 @@ export async function renderBoardTui(
 			renderView();
 		};
 
-		screen.key(["S-up"], () => walkRecruitHighlight("up"));
-		screen.key(["S-down"], () => walkRecruitHighlight("down"));
+		keys.bind(["S-up"], () => walkRecruitHighlight("up"));
+		keys.bind(["S-down"], () => walkRecruitHighlight("down"));
 
 		/**
 		 * M toggles a task in or out of the move set. It acts on the recruitment highlight
 		 * when one is active; without one (terminals where shift-arrows never arrive), it
 		 * recruits the nearest unrecruited task below the grabbed row (above at the bottom
-		 * of a column). The fallback skips tasks already in the set — the collapsed block
+		 * of a column). The fallback skips tasks already in the set (the collapsed block
 		 * keeps recruits adjacent to the grabbed task, so pointing at the nearest neighbor
-		 * would only ever toggle the first recruit off — which keeps repeated M presses
+		 * would only ever toggle the first recruit off), which keeps repeated M presses
 		 * growing the set and the flow fully usable with plain arrows and M alone;
 		 * un-recruiting needs the shift-arrow highlight or Esc.
 		 */
@@ -1884,7 +1922,7 @@ export async function renderBoardTui(
 				if (grabbedRow !== -1) {
 					const recruited = new Set(operation.selectedIds);
 					// Cross-branch tasks can never join the set, so the walk skips them the same
-					// way it skips recruits — a read-only neighbor must not dead-end the fallback.
+					// way it skips recruits: a read-only neighbor must not dead-end the fallback.
 					const nearestRecruitable = (from: number, step: number): string | undefined => {
 						for (let index = from; index >= 0 && index < rows.length; index += step) {
 							const row = rows[index];
@@ -1916,7 +1954,7 @@ export async function renderBoardTui(
 			renderView();
 		};
 
-		screen.key(["m"], async () => {
+		keys.bind(["m"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			if (!moveOp) {
 				enterMoveMode();
@@ -1926,7 +1964,7 @@ export async function renderBoardTui(
 			}
 		});
 
-		screen.key(["M", "S-m"], () => {
+		keys.bind(["M", "S-m"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			if (!moveOp) {
 				enterMoveMode();
@@ -1935,31 +1973,27 @@ export async function renderBoardTui(
 			}
 		});
 
-		screen.key(["tab"], async () => {
-			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-			const column = columns[currentCol];
-			if (column) {
-				const idx = column.list.selected ?? 0;
-				if (idx >= 0 && idx < column.tasks.length) {
-					const task = column.tasks[idx];
-					if (task) options?.onTaskSelect?.(task);
+		if (!isEmbedded) {
+			keys.bind(["tab"], async () => {
+				if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
+				const column = columns[currentCol];
+				if (column) {
+					const idx = column.list.selected ?? 0;
+					if (idx >= 0 && idx < column.tasks.length) {
+						const task = column.tasks[idx];
+						if (task) options?.onTaskSelect?.(task);
+					}
 				}
-			}
 
-			if (options?.onTabPress) {
-				await closeBoard(options.onTabPress);
-				return;
-			}
-
-			const viewSwitcher = options?.viewSwitcher;
-			if (viewSwitcher) {
-				await closeBoard(() => viewSwitcher.switchView());
-			}
-		});
+				if (options?.onTabPress) {
+					await closeBoard(options.onTabPress);
+				}
+			});
+		}
 
 		if (options?.superprojectSwitcher) {
 			const switcher = options.superprojectSwitcher;
-			screen.key(["r", "R"], async () => {
+			keys.bind(["r", "R"], async () => {
 				if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 				filterPopupOpen = true;
 				try {
@@ -1972,9 +2006,13 @@ export async function renderBoardTui(
 					});
 					if (chosen && chosen !== switcher.currentId) {
 						filterPopupOpen = false;
-						await closeBoard(async () => {
+						if (isEmbedded) {
 							options?.onSwitchSubproject?.(chosen);
-						});
+						} else {
+							await closeBoard(async () => {
+								options?.onSwitchSubproject?.(chosen);
+							});
+						}
 						return;
 					}
 				} finally {
@@ -1986,18 +2024,22 @@ export async function renderBoardTui(
 
 		if (options?.onStatisticsPress) {
 			const openStats = options.onStatisticsPress;
-			screen.key(["s", "S"], async () => {
+			keys.bind(["s", "S"], async () => {
 				if (popupOpen || filterPopupOpen || modalOpen || moveOp || currentFocus === "filters") return;
-				await closeBoard(openStats);
+				if (isEmbedded) {
+					await openStats();
+				} else {
+					await closeBoard(openStats);
+				}
 			});
 		}
 
-		screen.key(["?"], async () => {
+		keys.bind(["?"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
-			await runWithModalGuard(() => openHelpPopup(screen, "board"));
+			await runWithModalGuard(() => openHelpPopup(screen, isEmbedded ? "shell" : "board"));
 		});
 
-		screen.key(["y", "Y"], async () => {
+		keys.bind(["y", "Y"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -2005,7 +2047,7 @@ export async function renderBoardTui(
 			const task = column.tasks[idx];
 			if (!task) return;
 
-			const success = await copyToClipboard(task.id);
+			const success = await copyToClipboard(task.id, screen);
 			if (success) {
 				showTransientFooter(` {green-fg}Copied ${task.id} to clipboard{/}`);
 			} else {
@@ -2013,7 +2055,7 @@ export async function renderBoardTui(
 			}
 		});
 
-		screen.key(["a", "A"], async () => {
+		keys.bind(["a", "A"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || moveOp) return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -2051,7 +2093,7 @@ export async function renderBoardTui(
 
 		// Shift+H writes the shared hideEmptyColumns setting, so the board, the browser
 		// board and `backlog config` all read the same preference.
-		screen.key(["S-h"], () => {
+		keys.bind(["S-h"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || moveOp) return;
 			// Ignore toggles while a write is in flight: overlapping load/save
 			// cycles would write back stale config snapshots (lost updates).
@@ -2064,12 +2106,17 @@ export async function renderBoardTui(
 				});
 		});
 
-		screen.key(["q", "C-c"], async () => {
+		keys.bind(["q", "C-c"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen) return;
+			if (isEmbedded && options?.onQuit) {
+				await closeBoard();
+				options.onQuit();
+				return;
+			}
 			await closeBoard();
 		});
 
-		screen.key(["escape"], async () => {
+		keys.bind(["escape"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen) return;
 			if (currentFocus === "filters") {
 				focusColumn(currentCol);
@@ -2082,9 +2129,24 @@ export async function renderBoardTui(
 				return;
 			}
 
-			if (!popupOpen) {
+			if (!popupOpen && !isEmbedded) {
 				await closeBoard();
 			}
+		});
+
+		options?.onMounted?.({
+			isModalActive: () => popupOpen || filterPopupOpen || modalOpen || Boolean(moveOp) || currentFocus === "filters",
+			focus: () => focusColumn(currentCol),
+			onResize: () => handleResize?.(),
+			getSelectedTask: () => {
+				const column = columns[currentCol];
+				if (!column) return undefined;
+				const idx = column.list.selected ?? 0;
+				return column.tasks[idx];
+			},
+			destroy: () => {
+				void closeBoard();
+			},
 		});
 
 		screen.render();

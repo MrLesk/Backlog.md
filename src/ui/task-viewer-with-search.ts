@@ -2,8 +2,7 @@
 
 import { dirname } from "node:path";
 import { stdout as output } from "node:process";
-import type { BoxInterface, LineInterface, ScreenInterface, ScrollableTextInterface } from "neo-neo-bblessed";
-import blessed, { box, line, scrollabletext } from "neo-neo-bblessed";
+import blessed, { box, line, scrollabletext, visibleWidth } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
 import {
@@ -42,6 +41,12 @@ import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-con
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatChecklistItem } from "./checklist.ts";
 import { transformCodePaths } from "./code-path.ts";
+import {
+	bindClickableFooterBox,
+	createInlineActionStrip,
+	type InlineActionPill,
+	type InlineActionStrip,
+} from "./components/action-bar.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import {
 	createFilterHeader,
@@ -51,21 +56,88 @@ import {
 } from "./components/filter-header.ts";
 import {
 	type FilterPopupChoice,
-	openMultiSelectFilterPopup,
+	openSharedTaskFilterPicker,
 	openSingleSelectFilterPopup,
+	type SharedFilterPickerResult,
 } from "./components/filter-popup.ts";
 import { type BoundaryNavigationKey, createGenericList, type GenericList } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
+import { openTaskComposer } from "./components/task-composer.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
-import { formatFooterContent, getTaskListFooterContent } from "./footer-content.ts";
+import {
+	type FooterHitZone,
+	formatFooterContent,
+	getTaskListFooterContent,
+	parseFooterHitZones,
+} from "./footer-content.ts";
 import { formatHeading } from "./heading.ts";
 import { createLoadingScreen } from "./loading.ts";
 import { formatPriorityMarker } from "./priority-marker.ts";
 import { formatColoredStatus } from "./status-icon.ts";
-import { archiveTaskFromTui, formatArchiveNotice, formatReadOnlyNotice } from "./task-lifecycle.ts";
+import {
+	archiveTaskFromTui,
+	formatArchiveNotice,
+	formatEditTaskOutcomeNotice,
+	formatReadOnlyNotice,
+} from "./task-lifecycle.ts";
 import { createTaskRowPrefix, type TaskRowPrefix } from "./task-row-prefix.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
-import { addScrollKeys, createScreen, formatTuiTitle } from "./tui.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
+import {
+	addScrollKeys,
+	type BoxInterface,
+	createScreen,
+	formatTuiTitle,
+	type LineInterface,
+	type MouseEventData,
+	type ScreenInterface,
+	type ScrollableTextInterface,
+} from "./tui.ts";
+import { createScopedKeyBinder, type MountedTabController } from "./views/view-types.ts";
+
+interface TaskListFilterDraft {
+	statusFilter: string[];
+	taskTypeFilter: string[];
+	labelFilter: string[];
+	labelMatch: LabelMatchMode;
+	priorityFilter: string;
+	milestoneFilter: string;
+}
+
+function applyTaskListFilterPick(
+	draft: TaskListFilterDraft,
+	header: FilterHeader,
+	picked: SharedFilterPickerResult,
+): boolean {
+	if (picked.kind === "cancelled") return false;
+	switch (picked.kind) {
+		case "status":
+			draft.statusFilter = picked.values;
+			header.setFilters({ status: picked.values });
+			return true;
+		case "type":
+			draft.taskTypeFilter = picked.values;
+			header.setFilters({ taskTypes: picked.values });
+			return true;
+		case "labels":
+			draft.labelFilter = picked.values;
+			draft.labelMatch = "any";
+			header.setFilters({ labels: picked.values });
+			return true;
+		case "priority":
+			draft.priorityFilter = picked.value;
+			header.setFilters({ priority: picked.value });
+			return true;
+		case "milestone":
+			draft.milestoneFilter = picked.value;
+			header.setFilters({ milestone: picked.value });
+			return true;
+	}
+}
+
+export interface TasksMountedController extends MountedTabController {
+	getSelectedTask(): Task | undefined;
+}
 
 export function formatTaskViewerListItem(
 	task: Task,
@@ -267,7 +339,10 @@ export async function viewTaskEnhanced(
 		startWithDetailFocus?: boolean;
 		startWithSearchFocus?: boolean;
 		startupWarning?: string;
-		viewSwitcher?: import("./view-switcher.ts").ViewSwitcher;
+		parent?: BoxInterface;
+		embedded?: boolean;
+		onQuit?: () => void;
+		onMounted?: (controller: TasksMountedController) => void;
 		subscribeUpdates?: (
 			update: (nextTasks: Task[], nextStatuses: string[], nextLabels: string[], nextSelectedTask?: Task) => void,
 		) => void;
@@ -293,7 +368,7 @@ export async function viewTaskEnhanced(
 		}) => void;
 	} = {},
 ): Promise<void> {
-	if (output.isTTY === false) {
+	if (!options.screen && output.isTTY === false) {
 		console.log(formatTaskPlainText(await loadTaskDetail(options.core ?? (await createRuntimeCore()), task)));
 		return;
 	}
@@ -435,15 +510,18 @@ export async function viewTaskEnhanced(
 	let selectionRequestId = 0;
 	let noResultsMessage: string | null = null;
 
+	const isEmbedded = Boolean(options.embedded);
+	const theme = getTuiTheme();
 	const screenTitle = formatTuiTitle(options.title || "Tasks", projectName);
 	const screen = options.screen ?? createScreen({ title: screenTitle });
+	const keys = createScopedKeyBinder(screen);
 
-	// Main container
 	const container = box({
-		parent: screen,
+		parent: options.parent ?? screen,
 		width: "100%",
 		height: "100%",
-	});
+		style: { bg: "default" },
+	}) as BoxInterface;
 
 	// State for tracking focus
 	let currentFocus: "filters" | "list" | "detail" = "list";
@@ -485,90 +563,37 @@ export async function viewTaskEnhanced(
 		filterPopupOpen = true;
 
 		try {
-			if (filterId === "type") {
-				const nextTypes = await openMultiSelectFilterPopup({
-					screen,
-					title: "Task Type Filter",
-					items: configuredTaskTypes,
-					selectedItems: taskTypeFilter,
-				});
-				if (nextTypes !== null) {
-					taskTypeFilter = nextTypes;
-					filterHeader.setFilters({ taskTypes: nextTypes });
-					applyFilters();
-					notifyFilterChange();
-				}
-				return;
-			}
-
-			if (filterId === "labels") {
-				const nextLabels = await openMultiSelectFilterPopup({
-					screen,
-					title: "Label Filter",
-					items: [...availableLabels].sort((a, b) => a.localeCompare(b)),
-					selectedItems: labelFilter,
-				});
-				if (nextLabels !== null) {
-					labelFilter = nextLabels;
-					labelMatch = "any";
-					filterHeader.setFilters({ labels: nextLabels });
-					applyFilters();
-					notifyFilterChange();
-				}
-				return;
-			}
-
-			if (filterId === "status") {
-				const nextStatuses = await openMultiSelectFilterPopup({
-					screen,
-					title: "Status Filter",
-					items: statuses,
-					selectedItems: statusFilter,
-				});
-				if (nextStatuses !== null) {
-					statusFilter = nextStatuses;
-					filterHeader.setFilters({ status: nextStatuses });
-					applyFilters();
-					notifyFilterChange();
-				}
-				return;
-			}
-
-			if (filterId === "priority") {
-				const selected = await openSingleSelectFilterPopup({
-					screen,
-					title: "Priority Filter",
-					selectedValue: priorityFilter,
-					choices: [
-						{ label: "All", value: "" },
-						...priorityOptions.map((priority) => ({ label: priority.label, value: priority.value })),
-					],
-				});
-				if (selected !== null) {
-					priorityFilter = selected;
-					filterHeader.setFilters({ priority: selected });
-					applyFilters();
-					notifyFilterChange();
-				}
-				return;
-			}
-
-			const selected = await openSingleSelectFilterPopup({
+			const picked = await openSharedTaskFilterPicker({
 				screen,
-				title: "Milestone Filter",
-				selectedValue: milestoneFilter,
-				choices: [
-					{ label: "All", value: "" },
-					{ label: NO_MILESTONE_FILTER_LABEL, value: NO_MILESTONE_FILTER_VALUE },
-					...availableMilestoneTitles.map((milestone) => ({ label: milestone, value: milestone })),
-				],
+				field: filterId,
+				statuses,
+				selectedStatuses: statusFilter,
+				taskTypes: configuredTaskTypes,
+				selectedTypes: taskTypeFilter,
+				priorities: priorityOptions,
+				selectedPriority: priorityFilter,
+				milestones: availableMilestoneTitles,
+				selectedMilestone: milestoneFilter,
+				labels: availableLabels,
+				selectedLabels: labelFilter,
 			});
-			if (selected !== null) {
-				milestoneFilter = selected;
-				filterHeader.setFilters({ milestone: selected });
-				applyFilters();
-				notifyFilterChange();
-			}
+			const draft: TaskListFilterDraft = {
+				statusFilter,
+				taskTypeFilter,
+				labelFilter,
+				labelMatch,
+				priorityFilter,
+				milestoneFilter,
+			};
+			if (!applyTaskListFilterPick(draft, filterHeader, picked)) return;
+			statusFilter = draft.statusFilter;
+			taskTypeFilter = draft.taskTypeFilter;
+			labelFilter = draft.labelFilter;
+			labelMatch = draft.labelMatch;
+			priorityFilter = draft.priorityFilter;
+			milestoneFilter = draft.milestoneFilter;
+			applyFilters();
+			notifyFilterChange();
 		} finally {
 			filterPopupOpen = false;
 			focusFilterControl(filterId);
@@ -622,7 +647,7 @@ export async function viewTaskEnhanced(
 		}
 	});
 	filterHeader.setExitRequestHandler((direction) => {
-		filterHeader.setBorderColor("cyan");
+		filterHeader.setBorderColor(theme.borderMuted);
 		const targetPane = resolveFilterExitPane(filterExitPane, Boolean(taskList), Boolean(descriptionBox));
 		if (targetPane === "list" && taskList) {
 			const selected = taskList.getSelectedIndex();
@@ -640,36 +665,32 @@ export async function viewTaskEnhanced(
 		pendingSearchWrap = null;
 	});
 
-	// Get dynamic header height
 	const getHeaderHeight = () => filterHeader.getHeight();
 
-	// Task list pane (left 40%)
 	const taskListPane = box({
 		parent: container,
 		top: getHeaderHeight(),
 		left: 0,
 		width: "40%",
 		height: `100%-${getHeaderHeight() + 1}`,
-		border: { type: "line" },
-		style: { border: { fg: "gray" } },
+		border: ROUNDED_BORDER,
+		style: { bg: "default", border: { fg: theme.borderMuted } },
 		// Every task is listed until a filter or a limit narrows the list; applyFilters() then sets
 		// the count of the rows that are left.
 		label: `\u00A0Tasks (${allTasks.length})\u00A0`,
-	});
+	}) as BoxInterface;
 
-	// Detail pane - use right: 0 to ensure it extends to window edge
 	const detailPane = box({
 		parent: container,
 		top: getHeaderHeight(),
 		left: "40%",
 		right: 0,
 		height: `100%-${getHeaderHeight() + 1}`,
-		border: { type: "line" },
-		style: { border: { fg: "gray" } },
+		border: ROUNDED_BORDER,
+		style: { bg: "default", border: { fg: theme.borderMuted } },
 		label: "\u00A0Details\u00A0",
-	});
+	}) as BoxInterface;
 
-	// Help bar at bottom
 	const helpBar = box({
 		parent: container,
 		bottom: 0,
@@ -677,9 +698,12 @@ export async function viewTaskEnhanced(
 		width: "100%",
 		height: 1,
 		tags: true,
+		mouse: true,
 		wrap: true,
+		style: { bg: "default" },
 		content: "",
-	});
+	}) as BoxInterface;
+	let helpZones: FooterHitZone[] = [];
 	const warningBar = options.startupWarning ? createStartupWarningBar(container, options.startupWarning) : null;
 	let transientHelpContent: string | null = null;
 	let helpRestoreTimer: ReturnType<typeof setTimeout> | null = null;
@@ -720,14 +744,20 @@ export async function viewTaskEnhanced(
 		const formatted = formatFooterContent(content, getTerminalWidth());
 		helpBar.height = formatted.height;
 		helpBar.setContent(formatted.content);
+		helpZones = transientHelpContent ? [] : parseFooterHitZones(formatted.content);
 		syncPaneLayout();
 	}
+	bindClickableFooterBox(helpBar, screen, () => helpZones);
 
 	function setActivePane(active: "list" | "detail" | "none") {
+		const currentTheme = getTuiTheme();
 		const listBorder = taskListPane.style as { border?: { fg?: string } };
 		const detailBorder = detailPane.style as { border?: { fg?: string } };
-		if (listBorder.border) listBorder.border.fg = active === "list" ? "yellow" : "gray";
-		if (detailBorder.border) detailBorder.border.fg = active === "detail" ? "yellow" : "gray";
+		if (listBorder.border)
+			listBorder.border.fg = active === "list" ? currentTheme.borderFocus : currentTheme.borderMuted;
+		if (detailBorder.border) {
+			detailBorder.border.fg = active === "detail" ? currentTheme.borderFocus : currentTheme.borderMuted;
+		}
 	}
 
 	function focusTaskList(targetIndex?: number): void {
@@ -1027,6 +1057,7 @@ export async function viewTaskEnhanced(
 
 	// Detail pane widgets, replaced together by refreshDetailPane()
 	let headerDetailBox: BoxInterface | undefined;
+	let detailActionStrip: InlineActionStrip | undefined;
 	let divider: LineInterface | undefined;
 	let descriptionBox: ScrollableTextInterface | undefined;
 
@@ -1035,7 +1066,7 @@ export async function viewTaskEnhanced(
 	 * replaceTaskList() does: the new widgets take focus before the old ones are destroyed.
 	 */
 	function refreshDetailPane() {
-		const previousWidgets = [headerDetailBox, divider, descriptionBox];
+		const previousWidgets = [headerDetailBox, detailActionStrip, divider, descriptionBox];
 		const detailHadFocus = descriptionBox !== undefined && screen.focused === descriptionBox;
 		buildDetailPane();
 		if (detailHadFocus) {
@@ -1140,10 +1171,11 @@ export async function viewTaskEnhanced(
 			});
 
 			descriptionBox = undefined;
+			detailActionStrip = undefined;
 			divider = undefined;
 			const messageBox = scrollabletext({
 				parent: detailPane,
-				top: (typeof headerDetailBox.bottom === "number" ? headerDetailBox.bottom : 0) + 1,
+				top: (typeof headerDetailBox?.bottom === "number" ? headerDetailBox.bottom : 0) + 1,
 				left: 1,
 				right: 1,
 				bottom: 1,
@@ -1172,12 +1204,11 @@ export async function viewTaskEnhanced(
 
 		// Calculate header height based on content and available width
 		const detailPaneWidth = typeof detailPane.width === "number" ? detailPane.width : 60;
-		const availableWidth = detailPaneWidth - 6; // 2 for border, 2 for box padding, 2 for header padding
+		const availableWidth = Math.max(10, detailPaneWidth - 6);
 
 		let headerLineCount = 0;
 		for (const detailLine of detailContent.headerContent) {
-			const plainText = detailLine.replace(/\{[^}]+\}/g, "");
-			const lineCount = Math.max(1, Math.ceil(plainText.length / availableWidth));
+			const lineCount = Math.max(1, Math.ceil(visibleWidth(detailLine) / availableWidth));
 			headerLineCount += lineCount;
 		}
 
@@ -1191,21 +1222,54 @@ export async function viewTaskEnhanced(
 			wrap: true,
 			scrollable: false,
 			padding: { left: 1, right: 1 },
+			style: { bg: "default" },
 			content: detailContent.headerContent.join("\n"),
+		}) as BoxInterface;
+
+		detailActionStrip = createInlineActionStrip({
+			parent: detailPane,
+			top: headerLineCount,
+			left: 2,
+			right: 2,
 		});
+		const readOnly = isReadOnlyTask(currentSelectedTask);
+		const actionPills: InlineActionPill[] = [];
+		if (typeof core.createTaskFromInput === "function") {
+			actionPills.push({ id: "new", label: "N New", onPress: () => void handleCreateTask() });
+		}
+		if (!readOnly) {
+			actionPills.push({ id: "edit", label: "E Edit", active: true, onPress: () => void openCurrentTaskInEditor() });
+			actionPills.push({ id: "questions", label: "W Questions", onPress: () => void handleQuestions() });
+			if (typeof core.demoteTask === "function" && currentSelectedTask.status.trim().toLowerCase() !== "draft") {
+				actionPills.push({
+					id: "demote",
+					label: "Shift+D Demote",
+					tone: "waiting",
+					onPress: () => void handleDemoteTask(),
+				});
+			}
+			actionPills.push({
+				id: "archive",
+				label: "A Archive",
+				tone: "waiting",
+				onPress: () => void archiveCurrentTask(currentSelectedTask),
+			});
+		}
+		actionPills.push({ id: "yank", label: "Y Yank", onPress: () => void handleYank() });
+		detailActionStrip.update(actionPills);
 
 		divider = line({
 			parent: detailPane,
-			top: headerLineCount,
+			top: headerLineCount + 1,
 			left: 1,
 			right: 1,
 			orientation: "horizontal",
-			style: { fg: "gray" },
-		});
+			style: { fg: theme.borderMuted },
+		}) as LineInterface;
 
 		const bodyContainer = scrollabletext({
 			parent: detailPane,
-			top: headerLineCount + 1,
+			top: headerLineCount + 2,
 			left: 1,
 			right: 1,
 			bottom: 1,
@@ -1217,8 +1281,8 @@ export async function viewTaskEnhanced(
 			padding: { left: 1, right: 1, top: 0, bottom: 0 },
 			content: detailContent.bodyContent.join("\n"),
 			scrollbar: { ch: " ", inverse: true },
-			style: { scrollbar: { bg: "gray" } },
-		});
+			style: { bg: "default", scrollbar: { bg: theme.borderMuted } },
+		}) as ScrollableTextInterface;
 
 		configureDetailBox(bodyContainer);
 	}
@@ -1263,38 +1327,13 @@ export async function viewTaskEnhanced(
 
 		try {
 			const result = await core.editTaskInTui(selectedTask.id, screen, selectedTask);
-			if (result.reason === "read_only") {
-				showTransientHelp(formatReadOnlyNotice(result.task ?? selectedTask));
-				return;
-			}
-			if (result.reason === "editor_failed") {
-				showTransientHelp(" {red-fg}Editor exited with an error; task was not modified.{/}");
-				return;
-			}
-			if (result.reason === "not_found") {
-				showTransientHelp(` {red-fg}Task ${selectedTask.id} was not found on this branch.{/}`);
-				return;
-			}
-			if (result.reason === "identity_conflict") {
-				showTransientHelp(
-					" {red-fg}File identity is inconsistent; make the frontmatter id match the filename, then retry.{/}",
-				);
-				return;
-			}
-			if (result.reason === "unreadable") {
-				showTransientHelp(" {red-fg}Could not read the saved file; fix its YAML/markdown syntax.{/}");
-				return;
-			}
-			if (result.reason === "ambiguous") {
-				showTransientHelp(
-					" {red-fg}Numeric draft id is shared by multiple files; rename or fix their ids, then retry.{/}",
-				);
+			const notice = formatEditTaskOutcomeNotice(selectedTask, result);
+			if (result.reason) {
+				showTransientHelp(notice);
 				return;
 			}
 
 			if (result.task) {
-				// Reconcile by file identity first: with task_prefix="draft" a task and a draft can
-				// share one id, so an id match alone may target the wrong record.
 				const index = allTasks.findIndex(
 					(taskItem) =>
 						(result.task?.filePath !== undefined &&
@@ -1312,11 +1351,7 @@ export async function viewTaskEnhanced(
 			}
 
 			applyFilters();
-			if (result.changed) {
-				showTransientHelp(` {green-fg}Task ${result.task?.id ?? selectedTask.id} marked modified.{/}`);
-				return;
-			}
-			showTransientHelp(` {gray-fg}No changes detected for ${result.task?.id ?? selectedTask.id}.{/}`);
+			showTransientHelp(notice);
 		} catch (_error) {
 			showTransientHelp(" {red-fg}Failed to open editor.{/}");
 		}
@@ -1368,84 +1403,26 @@ export async function viewTaskEnhanced(
 		if (notice) showTransientHelp(notice);
 	};
 
-	// Handle resize
-	screen.on("resize", () => {
-		filterHeader.rebuild();
-		taskList?.updateItems(filteredTasks);
-		updateHelpBar();
-	});
-
-	// Keyboard shortcuts
-	screen.key(["/"], () => {
-		if (modalOpen) return;
-		pendingSearchWrap = null;
-		filterHeader.focusSearch();
-	});
-
-	screen.key(["C-f"], () => {
-		if (modalOpen) return;
-		pendingSearchWrap = null;
-		filterHeader.focusSearch();
-	});
-
-	screen.key(["s", "S"], () => {
-		if (modalOpen) return;
-		void openFilterPicker("status");
-	});
-
-	screen.key(["t", "T"], () => {
-		if (modalOpen || filterPopupOpen) return;
-		void openFilterPicker("type");
-	});
-
-	screen.key(["p", "P"], () => {
-		if (modalOpen) return;
-		void openFilterPicker("priority");
-	});
-
-	screen.key(["l", "L"], () => {
-		if (modalOpen) return;
-		void openFilterPicker("labels");
-	});
-
-	screen.key(["i", "I"], () => {
-		if (modalOpen) return;
-		void openFilterPicker("milestone");
-	});
-
-	screen.key(["e", "E", "S-e"], () => {
-		if (modalOpen) return;
-		void openCurrentTaskInEditor();
-	});
-
-	screen.key(["u", "U"], () => {
-		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
-		needsFeedbackFilter = !needsFeedbackFilter;
-		applyFilters();
-		notifyFilterChange();
-	});
-
-	screen.key(["w", "W"], async () => {
+	const handleQuestions = async () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
-		const task = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
-		if (!task) return;
-		if (isReadOnlyTask(task)) {
-			showTransientHelp(formatReadOnlyNotice(task));
+		const targetTask = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
+		if (!targetTask) return;
+		if (isReadOnlyTask(targetTask)) {
+			showTransientHelp(formatReadOnlyNotice(targetTask));
 			return;
 		}
 		const returnPane = currentFocus;
 		try {
 			const updated = await runWithModalGuard(async () => {
-				// A draft may have the same ID as an active task. Never mutate the other record.
-				if (task.filePath && dirname(task.filePath) === (await core.filesystem.getDraftsDir())) {
+				if (targetTask.filePath && dirname(targetTask.filePath) === (await core.filesystem.getDraftsDir())) {
 					throw new Error("Questions are available on tasks after draft promotion.");
 				}
-				return editTaskQuestions(screen, core, task);
+				return editTaskQuestions(screen, core, targetTask);
 			});
 			if (updated) {
-				const index = allTasks.findIndex((entry) => entry.id === task.id);
+				const index = allTasks.findIndex((entry) => entry.id === targetTask.id);
 				if (index >= 0) allTasks[index] = updated;
-				if (currentSelectedTask.id === task.id) {
+				if (currentSelectedTask.id === targetTask.id) {
 					currentSelectedTask = enrichTask(updated) ?? updated;
 					options.onTaskChange?.(currentSelectedTask);
 				}
@@ -1460,38 +1437,191 @@ export async function viewTaskEnhanced(
 			if (returnPane === "list") focusTaskList();
 			else focusDetailPane();
 		}
-	});
+	};
 
-	screen.key(["y", "Y"], async () => {
+	const handleYank = async () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
-		const task = getCurrentShortcutTask();
-		if (!task) return;
-		const success = await copyToClipboard(task.id);
+		const targetTask = getCurrentShortcutTask();
+		if (!targetTask) return;
+		const success = await copyToClipboard(targetTask.id, screen);
 		if (success) {
-			showTransientHelp(` {green-fg}Copied ${task.id} to clipboard{/}`);
+			showTransientHelp(` {green-fg}Copied ${targetTask.id} to clipboard{/}`);
 		} else {
 			showTransientHelp(" {red-fg}Failed to copy to clipboard{/}");
 		}
+	};
+
+	const handleCreateTask = async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || typeof core.createTaskFromInput !== "function") {
+			return;
+		}
+		const returnPane = currentFocus;
+		try {
+			const created = await runWithModalGuard(() =>
+				openTaskComposer({
+					screen,
+					statuses,
+					types: configuredTaskTypes,
+					priorities: priorityOrder,
+					persist: async (input) => {
+						const cfg = await core.filesystem.loadConfig();
+						return (await core.createTaskFromInput(input, cfg?.autoCommit ?? false)).task;
+					},
+				}),
+			);
+			if (!created) return;
+			if (created.status.trim().toLowerCase() === "draft") {
+				showTransientHelp(` {yellow-fg}Created ${created.id} as a draft.{/}`);
+				return;
+			}
+			allTasks = [...allTasks, created];
+			taskSearchIndex = createTaskSearchIndex(allTasks);
+			currentSelectedTask = enrichTask(created) ?? created;
+			options.onTaskChange?.(currentSelectedTask);
+			applyFilters();
+			showTransientHelp(` {green-fg}Created ${created.id}.{/}`);
+		} catch (error) {
+			showTransientHelp(
+				` {red-fg}${blessed.helpers.escape(error instanceof Error ? error.message : String(error))}{/}`,
+			);
+		} finally {
+			if (returnPane === "detail") focusDetailPane();
+			else focusTaskList();
+		}
+	};
+
+	const handleDemoteTask = async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || typeof core.demoteTask !== "function") return;
+		const targetTask = getCurrentShortcutTask();
+		if (!targetTask || targetTask.status.trim().toLowerCase() === "draft") return;
+		if (isReadOnlyTask(targetTask)) {
+			showTransientHelp(formatReadOnlyNotice(targetTask));
+			return;
+		}
+		const ok = await runWithModalGuard(() =>
+			openConfirmPopup({
+				screen,
+				title: "Demote Task to Draft",
+				message: `Move "${targetTask.id} - ${targetTask.title}" back to Drafts?`,
+			}),
+		);
+		if (!ok) return;
+		try {
+			const res = await core.demoteTask(targetTask.id);
+			if (!res.success) {
+				showTransientHelp(` {red-fg}Could not demote ${targetTask.id}.{/}`);
+				return;
+			}
+			readinessSnapshot = readinessSnapshot?.filter((candidate) => !taskIdsEqual(candidate.id, targetTask.id)) ?? null;
+			removeTaskFromCurrentView(targetTask.id);
+			showTransientHelp(` {green-fg}Demoted ${targetTask.id} to Drafts.{/}`);
+		} catch (error) {
+			showTransientHelp(
+				` {red-fg}${blessed.helpers.escape(error instanceof Error ? error.message : String(error))}{/}`,
+			);
+		}
+	};
+
+	let resolveViewerPromise: (() => void) | null = null;
+	let viewerClosed = false;
+	const handleResize = () => {
+		filterHeader.rebuild();
+		taskList?.updateItems(filteredTasks);
+		updateHelpBar();
+	};
+	screen.on("resize", handleResize);
+
+	const teardownViewer = (destroyScreen: boolean) => {
+		if (viewerClosed) return;
+		viewerClosed = true;
+		if (helpRestoreTimer) {
+			clearTimeout(helpRestoreTimer);
+			helpRestoreTimer = null;
+		}
+		keys.unbindAll();
+		screen.removeListener?.("resize", handleResize);
+		contentStore?.dispose();
+		detailActionStrip?.destroy();
+		taskList?.destroy();
+		filterHeader.destroy();
+		if (destroyScreen) {
+			screen.destroy();
+		} else {
+			container.destroy();
+		}
+		resolveViewerPromise?.();
+	};
+
+	keys.bind(["/", "C-f"], () => {
+		if (modalOpen) return;
+		pendingSearchWrap = null;
+		filterHeader.focusSearch();
 	});
 
-	screen.key(["a", "A"], async () => {
+	keys.bind(["n", "N"], () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
-		const task = getCurrentShortcutTask();
-		if (!task) return;
-		await archiveCurrentTask(task);
+		void handleCreateTask();
 	});
 
-	screen.key(["?"], async () => {
+	keys.bind(["s", "S"], () => {
+		if (modalOpen) return;
+		void openFilterPicker("status");
+	});
+
+	keys.bind(["t", "T"], () => {
 		if (modalOpen || filterPopupOpen) return;
-		await runWithModalGuard(() => openHelpPopup(screen, "task-list"));
+		void openFilterPicker("type");
 	});
 
-	screen.key(["escape"], () => {
+	keys.bind(["p", "P"], () => {
+		if (modalOpen) return;
+		void openFilterPicker("priority");
+	});
+
+	keys.bind(["l", "L"], () => {
+		if (modalOpen) return;
+		void openFilterPicker("labels");
+	});
+
+	keys.bind(["i", "I"], () => {
+		if (modalOpen) return;
+		void openFilterPicker("milestone");
+	});
+
+	keys.bind(["e", "E", "S-e"], () => {
+		if (modalOpen) return;
+		void openCurrentTaskInEditor();
+	});
+
+	keys.bind(["u", "U"], () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		needsFeedbackFilter = !needsFeedbackFilter;
+		applyFilters();
+		notifyFilterChange();
+	});
+
+	keys.bind(["w", "W"], () => void handleQuestions());
+	keys.bind(["y", "Y"], () => void handleYank());
+	keys.bind(["D", "S-d"], () => void handleDemoteTask());
+
+	keys.bind(["a", "A"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		const targetTask = getCurrentShortcutTask();
+		if (!targetTask) return;
+		await archiveCurrentTask(targetTask);
+	});
+
+	keys.bind(["?"], async () => {
+		if (modalOpen || filterPopupOpen) return;
+		await runWithModalGuard(() => openHelpPopup(screen, isEmbedded ? "shell" : "task-list"));
+	});
+
+	keys.bind(["escape"], () => {
 		if (modalOpen || filterPopupOpen) {
 			return;
 		}
 		if (currentFocus === "filters") {
-			filterHeader.setBorderColor("cyan");
+			filterHeader.setBorderColor(theme.borderMuted);
 			const targetPane = resolveFilterExitPane(filterExitPane, Boolean(taskList), Boolean(descriptionBox));
 			if (targetPane === "list" && taskList) {
 				focusTaskList();
@@ -1502,18 +1632,15 @@ export async function viewTaskEnhanced(
 			if (taskList) {
 				focusTaskList();
 			}
-		} else {
-			// If already in task list, quit
-			contentStore?.dispose();
-			filterHeader.destroy();
-			screen.destroy();
+		} else if (!isEmbedded) {
+			teardownViewer(true);
 			if (options.exitOnQuit !== false) process.exit(0);
 		}
 	});
 
 	if (options.superprojectSwitcher) {
 		const switcher = options.superprojectSwitcher;
-		screen.key(["r", "R"], async () => {
+		keys.bind(["r", "R"], async () => {
 			if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
 			filterPopupOpen = true;
 			try {
@@ -1527,9 +1654,9 @@ export async function viewTaskEnhanced(
 				if (chosen && chosen !== switcher.currentId) {
 					filterPopupOpen = false;
 					options.onSwitchSubproject?.(chosen);
-					contentStore?.dispose();
-					filterHeader.destroy();
-					screen.destroy();
+					if (!isEmbedded) {
+						teardownViewer(true);
+					}
 					return;
 				}
 			} finally {
@@ -1539,31 +1666,28 @@ export async function viewTaskEnhanced(
 		});
 	}
 
-	// Tab key handling for view switching - only when in task list
-	if (options.onTabPress) {
-		screen.key(["tab"], async () => {
-			// Keep tab as filter-navigation while filters are focused.
+	if (!isEmbedded && options.onTabPress) {
+		keys.bind(["tab"], async () => {
 			if (modalOpen || filterPopupOpen || currentFocus === "filters") {
 				return;
 			}
 			if (currentFocus === "list" || currentFocus === "detail") {
-				// Cleanup before switching
 				await options.onTabPress?.();
-				contentStore?.dispose();
-				filterHeader.destroy();
-				screen.destroy();
+				teardownViewer(true);
 			}
 		});
 	}
 
-	// Quit handlers
-	screen.key(["q", "C-c"], () => {
+	keys.bind(["q", "C-c"], () => {
 		if (modalOpen || filterPopupOpen) {
 			return;
 		}
-		contentStore?.dispose();
-		filterHeader.destroy();
-		screen.destroy();
+		if (isEmbedded) {
+			teardownViewer(false);
+			options.onQuit?.();
+			return;
+		}
+		teardownViewer(true);
 		if (options.exitOnQuit !== false) process.exit(0);
 	});
 
@@ -1615,15 +1739,31 @@ export async function viewTaskEnhanced(
 		}
 	}
 
+	options.onMounted?.({
+		isModalActive: () => modalOpen || filterPopupOpen || currentFocus === "filters",
+		focus: () => {
+			if (currentFocus === "detail" && descriptionBox) focusDetailPane();
+			else focusTaskList();
+		},
+		onResize: () => handleResize(),
+		getSelectedTask: () => getCurrentShortcutTask() ?? currentSelectedTask,
+		destroy: () => teardownViewer(false),
+	});
+
 	screen.render();
 
-	// Wait for screen to close
 	return new Promise<void>((resolve) => {
+		resolveViewerPromise = resolve;
+		if (viewerClosed) {
+			resolve();
+			return;
+		}
 		screen.on("destroy", () => {
 			if (helpRestoreTimer) {
 				clearTimeout(helpRestoreTimer);
 				helpRestoreTimer = null;
 			}
+			keys.unbindAll();
 			contentStore?.dispose();
 			resolve();
 		});
@@ -1636,6 +1776,7 @@ export interface TaskDetailContentOptions {
 	dateFormat?: string;
 	/** The configured priorities, highest first. The priority marker takes its direction from them. */
 	configuredPriorities?: readonly string[];
+	onDismiss?: () => void;
 }
 
 export function generateDetailContent(
@@ -1883,6 +2024,21 @@ export async function createTaskPopup(
 	close: () => void;
 } | null> {
 	if (output.isTTY === false) return null;
+	const theme = getTuiTheme();
+
+	const background = box({
+		parent: screen,
+		top: 0,
+		left: 0,
+		width: "100%",
+		height: "100%",
+		mouse: true,
+		style: {
+			bg: theme.mode === "none" || theme.mode === "ansi" ? "black" : "#000000",
+			transparent: true,
+			opacity: 0.45,
+		},
+	}) as BoxInterface;
 
 	const popup = box({
 		parent: screen,
@@ -1890,38 +2046,26 @@ export async function createTaskPopup(
 		left: "center",
 		width: "85%",
 		height: "80%",
-		border: "line",
+		border: ROUNDED_BORDER,
 		style: {
-			border: { fg: "gray" },
+			bg: "default",
+			border: { fg: theme.borderFocus },
 		},
 		keys: true,
 		tags: true,
 		autoPadding: true,
-	});
-
-	const background = box({
-		parent: screen,
-		top: Number(popup.top ?? 0) - 1,
-		left: Number(popup.left ?? 0) - 2,
-		width: Number(popup.width ?? 0) + 4,
-		height: Number(popup.height ?? 0) + 2,
-		style: {
-			bg: "black",
-		},
-	});
+	}) as BoxInterface;
 
 	popup.setFront?.();
 
 	const { headerContent, bodyContent } = generateDetailContent(task, options);
 
-	// Calculate header height based on content and available width
 	const popupWidth = typeof popup.width === "number" ? popup.width : 80;
-	const availableWidth = popupWidth - 6;
+	const availableWidth = Math.max(10, popupWidth - 6);
 
 	let headerLineCount = 0;
 	for (const headerLine of headerContent) {
-		const plainText = headerLine.replace(/\{[^}]+\}/g, "");
-		const lineCount = Math.max(1, Math.ceil(plainText.length / availableWidth));
+		const lineCount = Math.max(1, Math.ceil(visibleWidth(headerLine) / availableWidth));
 		headerLineCount += lineCount;
 	}
 
@@ -1935,6 +2079,7 @@ export async function createTaskPopup(
 		wrap: true,
 		scrollable: false,
 		padding: { left: 1, right: 1 },
+		style: { bg: "default" },
 		content: headerContent.join("\n"),
 	});
 
@@ -1944,18 +2089,19 @@ export async function createTaskPopup(
 		left: 1,
 		right: 1,
 		orientation: "horizontal",
-		style: { fg: "gray" },
+		style: { fg: theme.borderMuted },
 	});
 
-	box({
+	const escBadge = box({
 		parent: popup,
 		content: " Esc ",
 		top: -1,
 		right: 1,
 		width: 5,
 		height: 1,
+		mouse: true,
 		style: { inverse: true, bold: true },
-	});
+	}) as BoxInterface;
 
 	const contentArea = scrollabletext({
 		parent: popup,
@@ -1971,41 +2117,61 @@ export async function createTaskPopup(
 		padding: { left: 1, right: 1, top: 0, bottom: 0 },
 		content: bodyContent.join("\n"),
 		scrollbar: { ch: " ", inverse: true },
-		style: { scrollbar: { bg: "gray" } },
-	});
+		style: { bg: "default", scrollbar: { bg: theme.borderMuted } },
+	}) as ScrollableTextInterface;
 
 	addScrollKeys(contentArea, screen);
 
+	let closed = false;
 	const closePopup = () => {
+		if (closed) return;
+		closed = true;
+		escBadge.destroy();
 		popup.destroy();
 		background.destroy();
 		screen.render();
 	};
+	const dismiss = () => {
+		if (options.onDismiss) {
+			options.onDismiss();
+		} else {
+			closePopup();
+		}
+	};
+
+	escBadge.on("click", dismiss);
+	background.on("click", (mouse: MouseEventData) => {
+		const bounds = popup.lpos;
+		if (bounds && mouse.x >= bounds.xi && mouse.x < bounds.xl && mouse.y >= bounds.yi && mouse.y < bounds.yl) {
+			return;
+		}
+		dismiss();
+	});
 
 	popup.key(["escape", "q", "C-c"], () => {
-		closePopup();
+		dismiss();
 		return false;
 	});
 
 	contentArea.on("focus", () => {
 		const popupStyle = popup.style as { border?: { fg?: string } };
-		popupStyle.border = { ...(popupStyle.border ?? {}), fg: "yellow" };
+		popupStyle.border = { ...(popupStyle.border ?? {}), fg: theme.borderFocus };
 		screen.render();
 	});
 
 	contentArea.on("blur", () => {
 		const popupStyle = popup.style as { border?: { fg?: string } };
-		popupStyle.border = { ...(popupStyle.border ?? {}), fg: "gray" };
+		popupStyle.border = { ...(popupStyle.border ?? {}), fg: theme.borderMuted };
 		screen.render();
 	});
 
 	contentArea.key(["escape"], () => {
-		closePopup();
+		dismiss();
 		return false;
 	});
 
 	setImmediate(() => {
-		contentArea.focus();
+		if (!closed) contentArea.focus();
 	});
 
 	return {

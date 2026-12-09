@@ -1,16 +1,13 @@
-import blessed from "neo-neo-bblessed";
+import { visibleWidth } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { Task } from "../types/index.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatAcceptanceCriteriaProgress } from "./acceptance-criteria-progress.ts";
 import { formatColoredStatus } from "./status-icon.ts";
-import { stripBlessedFgTags } from "./utils/strip-tags.ts";
-
-const { unicode } = blessed as unknown as { unicode: { strWidth(value: string): number } };
 
 /** Cells a segment occupies once blessed has consumed its color tags. */
 function displayWidth(segment: string): number {
-	return unicode.strWidth(stripBlessedFgTags(segment));
+	return visibleWidth(segment);
 }
 
 function widestSegment(tasks: Task[], segment: (task: Task) => string): number {

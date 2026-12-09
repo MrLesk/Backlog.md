@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { PassThrough } from "node:stream";
-import { screen as createBlessedScreen, type ScreenInterface, stripBlessedTags } from "neo-neo-bblessed";
+import { screen as createBlessedScreen, stripBlessedTags } from "neo-neo-bblessed";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import { renderStatisticsTui } from "../ui/statistics-tui.ts";
+import type { ScreenInterface } from "../ui/tui.ts";
 
 function makeHeadlessScreen(): { screen: ScreenInterface; input: PassThrough; output: PassThrough } {
 	const input = new PassThrough();

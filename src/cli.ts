@@ -3688,19 +3688,10 @@ addListWindowOptions(draftListCommand)
 			return;
 		}
 
-		// Interactive UI - use unified view with draft support
-		const { runUnifiedView } = await import("./ui/unified-view.ts");
-		await runUnifiedView({
+		const { runBacklogTuiShell } = await import("./ui/app-shell.ts");
+		await runBacklogTuiShell({
 			core,
-			initialView: "task-list",
-			selectedTask: sortedDrafts[0],
-			tasks: sortedDrafts,
-			filter: {
-				filterDescription: "All Drafts",
-				// The view orders its own rows, so it needs the sort this list was printed with.
-				sort: sortField,
-			},
-			title: "Drafts",
+			initialTab: "drafts",
 		});
 	});
 
@@ -5818,18 +5809,18 @@ program
 	.command("overview")
 	.description("display interactive project overview TUI (use 'backlog statistics' for --plain or --json)")
 	.action(async () => {
-		if (!hasInteractiveTTY) {
-			console.error(
-				"Interactive overview requires a TTY. Use 'backlog statistics --plain' or 'backlog statistics --json' instead.",
-			);
-			process.exitCode = 1;
-			return;
-		}
 		try {
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {
 				const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
 				await runSuperprojectOverviewTui(initialContext.root);
+				return;
+			}
+			if (!hasInteractiveTTY) {
+				console.error(
+					"Interactive overview requires a TTY. Use 'backlog statistics --plain' or 'backlog statistics --json' instead.",
+				);
+				process.exitCode = 1;
 				return;
 			}
 			const cwd = await requireProjectRoot();
@@ -5841,9 +5832,11 @@ program
 				process.exit(1);
 			}
 
-			// Import and run the overview command
-			const { runOverviewCommand } = await import("./commands/overview.ts");
-			await runOverviewCommand(core);
+			const { runBacklogTuiShell } = await import("./ui/app-shell.ts");
+			await runBacklogTuiShell({
+				core,
+				initialTab: "overview",
+			});
 		} catch (err) {
 			reportCommandFailure("Failed to display project overview", err);
 		}

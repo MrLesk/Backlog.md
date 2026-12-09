@@ -1,11 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import type { ListInterface, ScreenInterface } from "neo-neo-bblessed";
 import type { Task } from "../types/index.ts";
 import { renderBoardTui } from "../ui/board.ts";
 import { openMultiSelectFilterPopup, openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
 import { GenericList } from "../ui/components/generic-list.ts";
 import { resolveListBoundaryNavigation } from "../ui/task-viewer-with-search.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ListInterface, type ScreenInterface } from "../ui/tui.ts";
 import { withTimeout } from "./test-utils.ts";
 
 type EmittingWidget = { emit: (event: string, ch?: string, key?: { name: string; full: string }) => boolean };

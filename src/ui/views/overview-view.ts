@@ -1,0 +1,645 @@
+import { box, list, markdownview, renderHorizontalSmoothBar } from "neo-neo-bblessed";
+import { computeProjectOverview, firstSummaryLine, type ProjectOverview } from "../../core/overview.ts";
+import { readWorkspaceProjectData } from "../../core/workspace.ts";
+import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
+import type { Decision, Task } from "../../types/index.ts";
+import { isTerminalStatus } from "../../utils/terminal-status.ts";
+import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
+import { openConfirmPopup } from "../components/confirm-popup.ts";
+import { openTaskComposer } from "../components/task-composer.ts";
+import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { getStatusIcon } from "../status-icon.ts";
+import { loadWorkspaceOverviewViewModel } from "../superproject-overview-model.ts";
+import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
+import { addScrollKeys, type BoxInterface, type ListInterface, type MarkdownViewInterface } from "../tui.ts";
+import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
+
+type SingleOverviewRow =
+	| { kind: "heading"; label: string }
+	| { kind: "question"; label: string; detail: string; taskId: string }
+	| { kind: "decision"; label: string; detail: string; decision: Decision }
+	| { kind: "draft"; label: string; detail: string; draft: Task }
+	| { kind: "task"; label: string; detail: string; task: Task };
+
+function buildTaskPreviewMarkdown(task: Task, extraHeader?: string): string {
+	const lines: string[] = [`# ${task.id} - ${task.title}`, ""];
+	if (extraHeader) {
+		lines.push(`> ${extraHeader}`, "");
+	}
+	const meta = [
+		`**Status:** ${task.status}`,
+		...(task.priority ? [`**Priority:** ${task.priority}`] : []),
+		...(task.assignee?.length ? [`**Assignee:** ${task.assignee.join(", ")}`] : []),
+		...(task.milestone ? [`**Milestone:** ${task.milestone}`] : []),
+	];
+	lines.push(meta.join(" · "), "");
+	if (task.description?.trim()) {
+		lines.push("## Description", task.description.trim(), "");
+	}
+	const summary = firstSummaryLine(task.finalSummary);
+	if (summary) {
+		lines.push("## Outcome", summary, "");
+	}
+	return lines.join("\n");
+}
+
+function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] {
+	const theme = getTuiTheme();
+	const rows: SingleOverviewRow[] = [];
+	const hasWaiting =
+		overview.questionEntries.length > 0 || overview.proposed.length > 0 || (overview.drafts?.count ?? 0) > 0;
+
+	if (hasWaiting) {
+		rows.push({ kind: "heading", label: ` ${tuiFg("WAITING FOR YOU", theme.waiting, { bold: true })}` });
+		for (const entry of overview.questionEntries) {
+			const headline = entry.question.body.split("\n")[0] ?? "";
+			const moreTag = entry.more > 0 ? ` (+${entry.more} more)` : "";
+			rows.push({
+				kind: "question",
+				taskId: entry.task.id,
+				label: `  ${tuiFg("?", theme.waiting, { bold: true })} {bold}${entry.task.id}{/bold} ${headline.slice(0, 48)}${moreTag}`,
+				detail: buildTaskPreviewMarkdown(entry.task, `Open Question Q${entry.question.index}: ${entry.question.body}`),
+			});
+		}
+		for (const dec of overview.proposed) {
+			rows.push({
+				kind: "decision",
+				decision: dec,
+				label: `  ${tuiFg("◐", theme.info)} {bold}${dec.id}{/bold} ${dec.title} ${tuiFg("(proposed decision)", theme.muted)}`,
+				detail: `# ${dec.id} - ${dec.title}\n\n**Status:** ${dec.status}\n\n## Context\n${dec.context || "No context"}\n\n## Decision\n${dec.decision || "Pending review"}`,
+			});
+		}
+		for (const draft of (overview.drafts?.items ?? []).slice(0, 6)) {
+			rows.push({
+				kind: "draft",
+				draft,
+				label: `  ${tuiFg("✎", theme.muted)} {bold}${draft.id}{/bold} ${draft.title} ${tuiFg("(draft)", theme.muted)}`,
+				detail: buildTaskPreviewMarkdown(draft, "Draft awaiting triage or promotion"),
+			});
+		}
+	}
+
+	rows.push({ kind: "heading", label: ` ${tuiFg("IN PROGRESS", theme.accentText, { bold: true })}` });
+	if (overview.inProgress.length === 0) {
+		rows.push({ kind: "heading", label: `  ${tuiFg("No tasks currently in progress", theme.muted)}` });
+	} else {
+		for (const task of overview.inProgress) {
+			const icon = getStatusIcon(task.status, false);
+			rows.push({
+				kind: "task",
+				task,
+				label: `  ${tuiFg(icon, theme.accentText)} {bold}${task.id}{/bold} - ${task.title}`,
+				detail: buildTaskPreviewMarkdown(task),
+			});
+		}
+	}
+
+	rows.push({ kind: "heading", label: ` ${tuiFg("UP NEXT (READY)", theme.success, { bold: true })}` });
+	if (overview.upNext.length === 0) {
+		rows.push({ kind: "heading", label: `  ${tuiFg("No ready tasks queued", theme.muted)}` });
+	} else {
+		for (const task of overview.upNext) {
+			rows.push({
+				kind: "task",
+				task,
+				label: `  ${tuiFg("○", theme.success)} {bold}${task.id}{/bold} - ${task.title}`,
+				detail: buildTaskPreviewMarkdown(task, "Ready to start"),
+			});
+		}
+	}
+
+	if ((overview.recentlyCompleted?.length ?? 0) > 0) {
+		rows.push({ kind: "heading", label: ` ${tuiFg("RECENTLY COMPLETED", theme.muted, { bold: true })}` });
+		for (const task of overview.recentlyCompleted ?? []) {
+			rows.push({
+				kind: "task",
+				task,
+				label: `  ${tuiFg("✔", theme.success)} {bold}${task.id}{/bold} - ${task.title}`,
+				detail: buildTaskPreviewMarkdown(task),
+			});
+		}
+	}
+	return rows;
+}
+
+export async function mountOverviewTab(ctx: ShellTabContext): Promise<MountedTabController> {
+	if (ctx.workspaceRoot) {
+		return mountWorkspaceAwareOverviewTab(ctx, ctx.workspaceRoot);
+	}
+	return mountSingleProjectOverviewTab(ctx);
+}
+
+async function mountWorkspaceAwareOverviewTab(
+	ctx: ShellTabContext,
+	workspaceRoot: string,
+): Promise<MountedTabController> {
+	let mode: "workspace" | "project" = "workspace";
+	let inner: MountedTabController | null = null;
+	const modeKeys = createScopedKeyBinder(ctx.screen);
+	let toggleStrip: ReturnType<typeof createInlineActionStrip> | null = null;
+	let innerBox: BoxInterface | null = null;
+
+	const clearInner = () => {
+		inner?.destroy();
+		inner = null;
+		toggleStrip?.destroy();
+		toggleStrip = null;
+		innerBox?.destroy();
+		innerBox = null;
+	};
+
+	const rebuildMode = async () => {
+		clearInner();
+		if (ctx.activeProjectId) {
+			toggleStrip = createInlineActionStrip({
+				parent: ctx.viewport,
+				top: 0,
+				left: 1,
+				right: 1,
+			});
+			toggleStrip.update([
+				{
+					id: "ws",
+					label: "W Workspace",
+					active: mode === "workspace",
+					onPress: () => {
+						if (mode !== "workspace") {
+							mode = "workspace";
+							void rebuildMode();
+						}
+					},
+				},
+				{
+					id: "proj",
+					label: `Project (${ctx.activeProjectId})`,
+					active: mode === "project",
+					onPress: () => {
+						if (mode !== "project") {
+							mode = "project";
+							void rebuildMode();
+						}
+					},
+				},
+			]);
+			innerBox = box({
+				parent: ctx.viewport,
+				top: 1,
+				left: 0,
+				width: "100%",
+				height: "100%-1",
+				style: { bg: "default" },
+			}) as BoxInterface;
+		} else {
+			innerBox = box({
+				parent: ctx.viewport,
+				top: 0,
+				left: 0,
+				width: "100%",
+				height: "100%",
+				style: { bg: "default" },
+			}) as BoxInterface;
+		}
+
+		const subCtx: ShellTabContext = { ...ctx, viewport: innerBox };
+		inner =
+			mode === "workspace" || !ctx.activeProjectId
+				? await mountWorkspaceOverviewTab(subCtx, workspaceRoot)
+				: await mountSingleProjectOverviewTab(subCtx);
+		ctx.screen.render();
+	};
+
+	if (ctx.activeProjectId) {
+		modeKeys.bind(["w", "W"], () => {
+			if (inner?.isModalActive()) return;
+			mode = mode === "workspace" ? "project" : "workspace";
+			void rebuildMode();
+		});
+	}
+
+	await rebuildMode();
+
+	return {
+		isModalActive: () => Boolean(inner?.isModalActive()),
+		focus: () => inner?.focus(),
+		onResize: () => inner?.onResize?.(),
+		destroy: () => {
+			modeKeys.unbindAll();
+			clearInner();
+		},
+	};
+}
+
+async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<MountedTabController> {
+	const theme = getTuiTheme();
+	const keys = createScopedKeyBinder(ctx.screen);
+	let modalOpen = false;
+
+	const summaryBox = box({
+		parent: ctx.viewport,
+		top: 0,
+		left: 0,
+		width: "100%",
+		height: 3,
+		border: ROUNDED_BORDER,
+		tags: true,
+		label: " Project Pulse ",
+		style: { bg: "default", border: { fg: theme.borderMuted } },
+	}) as BoxInterface;
+
+	const leftPane = box({
+		parent: ctx.viewport,
+		top: 3,
+		left: 0,
+		width: "54%",
+		height: "100%-4",
+		border: ROUNDED_BORDER,
+		label: " Attention & Active Work ",
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+	}) as BoxInterface;
+
+	const rightPane = box({
+		parent: ctx.viewport,
+		top: 3,
+		left: "54%",
+		width: "46%",
+		height: "100%-4",
+		border: ROUNDED_BORDER,
+		label: " Preview ",
+		style: { bg: "default", border: { fg: theme.borderMuted } },
+	}) as BoxInterface;
+
+	const navList = list({
+		parent: leftPane,
+		top: 0,
+		left: 1,
+		width: "100%-4",
+		height: "100%-2",
+		items: [],
+		keys: true,
+		vi: true,
+		mouse: true,
+		tags: true,
+		scrollable: true,
+		style: { bg: "default", selected: { inverse: true, bold: true } },
+	}) as ListInterface;
+
+	const actionStrip = createInlineActionStrip({
+		parent: rightPane,
+		top: 0,
+		left: 1,
+		right: 1,
+	});
+
+	const previewReader = markdownview({
+		parent: rightPane,
+		top: 1,
+		left: 1,
+		right: 1,
+		bottom: 0,
+		markdown: "",
+		style: { bg: "default", fg: "default" },
+	}) as MarkdownViewInterface;
+	addScrollKeys(previewReader, ctx.screen);
+
+	const actionBar = new ActionBar({
+		parent: ctx.viewport,
+		screen: ctx.screen,
+		onLayoutChange: (h) => {
+			leftPane.height = `100%-${3 + h}`;
+			rightPane.height = `100%-${3 + h}`;
+		},
+	});
+	actionBar.setContent(
+		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[N]", theme.accentText)} New Task | ${tuiFg("[S]", theme.accentText)} Statistics | ${tuiFg("[?]", theme.accentText)} Help | ${tuiFg("[q]", theme.accentText)} Quit`,
+	);
+
+	let rows: SingleOverviewRow[] = [];
+	let statuses: string[] = ["To Do", "In Progress", "Done"];
+	let types: string[] | undefined;
+	let priorities: string[] | undefined;
+
+	const activateRow = (index = navList.selected ?? 0) => {
+		if (modalOpen) return;
+		const row = rows[index];
+		if (!row || row.kind === "heading") return;
+		switch (row.kind) {
+			case "question":
+				ctx.navigate({ tab: "tasks", selectedTaskId: row.taskId });
+				break;
+			case "task":
+				ctx.navigate({ tab: "tasks", selectedTaskId: row.task.id });
+				break;
+			case "decision":
+				ctx.navigate({ tab: "decisions", selectedDecisionId: row.decision.id });
+				break;
+			case "draft":
+				ctx.navigate({ tab: "drafts", selectedDraftId: row.draft.id });
+				break;
+		}
+	};
+
+	const syncPreview = () => {
+		const row = rows[navList.selected ?? 0];
+		if (!row || row.kind === "heading") {
+			previewReader.setMarkdown("*Select a waiting item, active task, draft, or proposed decision to inspect.*");
+			actionStrip.update([
+				{ id: "new", label: "N New Task", onPress: () => void handleCreateTask() },
+				{ id: "kanban", label: "Open Kanban", onPress: () => ctx.navigate({ tab: "kanban" }) },
+			]);
+		} else {
+			previewReader.setMarkdown(row.detail);
+			actionStrip.update([
+				{ id: "open", label: "Enter Open", active: true, onPress: () => activateRow() },
+				{ id: "new", label: "N New Task", onPress: () => void handleCreateTask() },
+			]);
+		}
+		ctx.screen.render();
+	};
+
+	const reload = async () => {
+		const data = await readWorkspaceProjectData(ctx.core);
+		statuses = data.config.statuses;
+		types = data.config.types;
+		priorities = data.config.priorities;
+		const overview = computeProjectOverview(data, { upNextLimit: 8, recentlyCompletedLimit: 6 });
+
+		const total = data.tasks.length;
+		const done = data.tasks.filter((t) => isTerminalStatus(t.status, statuses)).length;
+		const ratio = total > 0 ? done / total : 0;
+		const bar = renderHorizontalSmoothBar(ratio, 22, { color: theme.success, trackColor: theme.borderMuted });
+		const waitingTotal = overview.questionEntries.length + overview.proposed.length;
+		summaryBox.setContent(
+			` ${bar} {bold}${Math.round(ratio * 100)}%{/bold} (${done}/${total} done)   ` +
+				`${tuiFg("Active:", theme.accentText)} {bold}${overview.inProgress.length}{/bold}   ` +
+				`${tuiFg("Up Next:", theme.success)} {bold}${overview.upNextTotal ?? 0}{/bold}   ` +
+				`${tuiFg("Waiting:", theme.waiting)} {bold}${waitingTotal}{/bold}   ` +
+				`${tuiFg("Drafts:", theme.muted)} {bold}${data.drafts.length}{/bold}`,
+		);
+
+		rows = buildSingleProjectRows(overview);
+		navList.setItems(rows.map((r) => r.label));
+		const firstSelectable = rows.findIndex((r) => r.kind !== "heading");
+		navList.select(Math.max(0, firstSelectable));
+		syncPreview();
+	};
+
+	const handleCreateTask = async () => {
+		if (modalOpen) return;
+		modalOpen = true;
+		try {
+			const created = await openTaskComposer({
+				screen: ctx.screen,
+				statuses,
+				types,
+				priorities,
+				persist: async (input) => {
+					const cfg = await ctx.core.filesystem.loadConfig();
+					return (await ctx.core.createTaskFromInput(input, cfg?.autoCommit ?? false)).task;
+				},
+			});
+			if (created) {
+				ctx.onDataChanged?.();
+				await reload();
+				actionBar.showNotice(` ${tuiFg(`Created ${created.id}.`, theme.success)}`);
+			}
+		} finally {
+			modalOpen = false;
+			navList.focus();
+			ctx.screen.render();
+		}
+	};
+
+	navList.on("select item", syncPreview);
+	navList.key(["enter", "linefeed"], () => activateRow());
+	navList.on("select", (_item: unknown, idx: unknown) => {
+		if (typeof idx === "number") activateRow(idx);
+	});
+
+	keys.bind(["n", "N"], () => void handleCreateTask());
+	keys.bind(["s", "S"], () => {
+		if (!modalOpen) ctx.navigate({ tab: "statistics" });
+	});
+
+	await reload();
+	navList.focus();
+
+	return {
+		isModalActive: () => modalOpen,
+		focus: () => navList.focus(),
+		onResize: () => actionBar.refresh(),
+		destroy: () => {
+			keys.unbindAll();
+			actionBar.destroy();
+			actionStrip.destroy();
+			previewReader.destroy();
+			navList.destroy();
+			leftPane.destroy();
+			rightPane.destroy();
+			summaryBox.destroy();
+		},
+	};
+}
+
+async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: string): Promise<MountedTabController> {
+	const theme = getTuiTheme();
+	const keys = createScopedKeyBinder(ctx.screen);
+	let modalOpen = false;
+
+	const leftBox = box({
+		parent: ctx.viewport,
+		top: 0,
+		left: 0,
+		width: "54%",
+		height: "100%-1",
+		border: ROUNDED_BORDER,
+		label: " Waiting for You & Projects ",
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+	}) as BoxInterface;
+
+	const rightBox = box({
+		parent: ctx.viewport,
+		top: 0,
+		left: "54%",
+		width: "46%",
+		height: "100%-1",
+		border: ROUNDED_BORDER,
+		label: " Details ",
+		style: { bg: "default", border: { fg: theme.borderMuted } },
+	}) as BoxInterface;
+
+	const navList = list({
+		parent: leftBox,
+		top: 0,
+		left: 1,
+		width: "100%-4",
+		height: "100%-2",
+		items: [],
+		keys: true,
+		vi: true,
+		mouse: true,
+		tags: true,
+		scrollable: true,
+		style: { bg: "default", selected: { inverse: true, bold: true } },
+	}) as ListInterface;
+
+	const detailView = box({
+		parent: rightBox,
+		top: 0,
+		left: 1,
+		right: 1,
+		bottom: 0,
+		tags: true,
+		scrollable: true,
+		alwaysScroll: true,
+		keys: true,
+		vi: true,
+		mouse: true,
+		style: { bg: "default", fg: "default" },
+	}) as BoxInterface;
+
+	const actionBar = new ActionBar({
+		parent: ctx.viewport,
+		screen: ctx.screen,
+		onLayoutChange: (h) => {
+			leftBox.height = `100%-${h}`;
+			rightBox.height = `100%-${h}`;
+		},
+	});
+	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)} Parent Scope` : "";
+	actionBar.setContent(
+		` ${tuiFg("[Tab]", theme.accentText)} Kanban | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[A]", theme.accentText)} Add Project | ${tuiFg("[X]", theme.accentText)} Remove | ${tuiFg("[S]", theme.accentText)} Stats${backHint} | ${tuiFg("[q]", theme.accentText)} Quit`,
+	);
+
+	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
+
+	const syncPreview = () => {
+		const current = viewModel.rows[navList.selected ?? 0];
+		const text =
+			current && "detail" in current
+				? current.detail
+				: tuiFg("Select a waiting item or workspace project.", theme.muted);
+		detailView.setContent(text);
+		ctx.screen.render();
+	};
+
+	const renderRows = () => {
+		leftBox.setLabel?.(` Waiting for You & Projects (${viewModel.totalRepos} repos · ${viewModel.totalOpen} open) `);
+		navList.setItems(viewModel.rows.map((r) => r.label));
+		const first = viewModel.rows.findIndex((r) => r.kind !== "heading");
+		navList.select(Math.max(0, first));
+		syncPreview();
+	};
+
+	const activateRow = (index = navList.selected ?? 0) => {
+		if (modalOpen) return;
+		const current = viewModel.rows[index];
+		if (!current) return;
+		if (current.kind === "domain") {
+			ctx.navigate({ tab: "workspace-domain", root: current.root });
+		} else if (current.kind === "question") {
+			ctx.navigate({
+				tab: "workspace-project",
+				projectId: current.projectId,
+				targetTab: "tasks",
+				selectedTask: current.task,
+			});
+		} else if (current.kind === "repo" && !viewModel.entries.find((e) => e.id === current.projectId)?.error) {
+			ctx.navigate({
+				tab: "workspace-project",
+				projectId: current.projectId,
+				targetTab: "kanban",
+			});
+		}
+	};
+
+	navList.on("select item", syncPreview);
+	navList.key(["enter", "linefeed"], () => activateRow());
+	navList.on("select", (_item: unknown, idx: unknown) => {
+		if (typeof idx === "number") activateRow(idx);
+	});
+
+	if (ctx.parentWorkspaceRoot) {
+		keys.bind(["backspace"], () => {
+			if (!modalOpen) ctx.navigate({ tab: "workspace-parent" });
+		});
+	}
+
+	keys.bind(["s", "S"], () => {
+		if (!modalOpen) ctx.navigate({ tab: "statistics" });
+	});
+
+	keys.bind(["a", "A"], async () => {
+		if (modalOpen) return;
+		modalOpen = true;
+		try {
+			const rawPath = await openTextPromptPopup({
+				screen: ctx.screen,
+				title: "Add Project to Workspace",
+				label: "Relative path to an initialized Backlog project:",
+				placeholder: "./services/api",
+				confirmLabel: "Add",
+			});
+			if (!rawPath) return;
+			await addConfiguredSubprojects(workspaceRoot, [rawPath]);
+			viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
+			renderRows();
+			ctx.onDataChanged?.();
+			actionBar.showNotice(` ${tuiFg(`Added ${rawPath}`, theme.success)}`);
+		} catch (error) {
+			actionBar.showNotice(` ${tuiFg(error instanceof Error ? error.message : String(error), theme.danger)}`);
+		} finally {
+			modalOpen = false;
+			navList.focus();
+			ctx.screen.render();
+		}
+	});
+
+	keys.bind(["x", "X", "delete"], async () => {
+		if (modalOpen) return;
+		const current = viewModel.rows[navList.selected ?? 0];
+		if (!current || (current.kind !== "repo" && current.kind !== "domain")) return;
+		if (!current.isDirectChild) {
+			actionBar.showNotice(
+				` ${tuiFg("Scope into the owning nested workspace first to remove this project.", theme.waiting)}`,
+			);
+			return;
+		}
+		modalOpen = true;
+		try {
+			const confirmed = await openConfirmPopup({
+				screen: ctx.screen,
+				title: "Remove Project",
+				message: `Remove "${current.projectId}" from this workspace?\n(Project files stay untouched)`,
+			});
+			if (!confirmed) return;
+			await removeConfiguredSubproject(workspaceRoot, current.projectId);
+			viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
+			renderRows();
+			ctx.onDataChanged?.();
+			actionBar.showNotice(` ${tuiFg(`Removed ${current.projectId}`, theme.success)}`);
+		} catch (error) {
+			actionBar.showNotice(` ${tuiFg(error instanceof Error ? error.message : String(error), theme.danger)}`);
+		} finally {
+			modalOpen = false;
+			navList.focus();
+			ctx.screen.render();
+		}
+	});
+
+	renderRows();
+	navList.focus();
+
+	return {
+		isModalActive: () => modalOpen,
+		focus: () => navList.focus(),
+		onResize: () => actionBar.refresh(),
+		destroy: () => {
+			keys.unbindAll();
+			actionBar.destroy();
+			detailView.destroy();
+			navList.destroy();
+			leftBox.destroy();
+			rightBox.destroy();
+		},
+	};
+}

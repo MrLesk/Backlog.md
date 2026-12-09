@@ -3,10 +3,11 @@
  * Filter items flow left-to-right and wrap to new rows when they don't fit.
  */
 
-import type { BoxInterface, ScreenInterface, TextboxInterface } from "neo-neo-bblessed";
 import { box, textbox } from "neo-neo-bblessed";
 import { formatLabelSummary } from "../../utils/label-filter.ts";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
+import type { BoxInterface, ListSelectedStyle, ScreenInterface, TextboxInterface } from "../tui.ts";
 
 export type FilterControlId = "search" | "status" | "type" | "priority" | "labels" | "milestone";
 
@@ -162,16 +163,17 @@ export class FilterHeader {
 		const availableWidth = parentWidth - 2 - PADDING * 2;
 		this.currentLayout = computeLayout(visibleFilterItems(this.visibleFilterIds), availableWidth);
 
+		const theme = getTuiTheme();
 		this.container = box({
 			parent: this.parent,
 			top: 0,
 			left: 0,
 			width: "100%",
 			height: this.currentLayout.height,
-			border: { type: "line" },
-			style: { border: { fg: "cyan" } },
+			border: ROUNDED_BORDER,
+			style: { bg: "default", border: { fg: theme.borderMuted } },
 			label: options.projectBadge ? `\u00A0${options.projectBadge} · Filters\u00A0` : "\u00A0Filters\u00A0",
-		});
+		}) as BoxInterface;
 
 		this.buildElements();
 	}
@@ -420,6 +422,11 @@ export class FilterHeader {
 			width: item.labelWidth,
 			height: 1,
 			tags: true,
+			mouse: true,
+		}) as BoxInterface;
+		label.on("click", () => {
+			if (item.id === "search") this.focusSearch();
+			else this.options.onFilterPickerOpen(item.id);
 		});
 		this.elements.push(label);
 
@@ -449,7 +456,7 @@ export class FilterHeader {
 	}
 
 	private buildSearchInput(x: number, y: number, width: number): void {
-		this.searchInput = textbox({
+		const searchInput = textbox({
 			parent: this.container,
 			value: this.state.search,
 			top: y,
@@ -462,28 +469,29 @@ export class FilterHeader {
 			style: {
 				focus: { inverse: true, bold: true },
 			},
-		});
-		this.elements.push(this.searchInput);
+		}) as TextboxInterface;
+		this.searchInput = searchInput;
+		this.elements.push(searchInput);
 
-		this.searchInput.on("submit", (value: unknown) => {
+		searchInput.on("submit", (value: unknown) => {
 			this.state.search = String(value || "");
 			this.emitFilterChange();
 		});
 
-		this.searchInput.on("focus", () => {
+		searchInput.on("focus", () => {
 			this.currentFocus = "search";
-			this.setBorderColor("yellow");
+			this.setBorderColor(getTuiTheme().borderFocus);
 			this.searchInput?.readInput?.();
 			this.onFocusChange?.("search");
 		});
 
-		this.searchInput.on("blur", () => {
+		searchInput.on("blur", () => {
 			if (this.currentFocus === "search") {
 				this.commitSearchValue();
 			}
 		});
 
-		this.searchInput.key(["left"], () => {
+		searchInput.key(["left"], () => {
 			this.commitSearchValue();
 			this.searchInput?.cancel();
 			this.suppressNextHorizontalCycle();
@@ -491,7 +499,7 @@ export class FilterHeader {
 			return false;
 		});
 
-		this.searchInput.key(["right"], () => {
+		searchInput.key(["right"], () => {
 			const value = String(this.searchInput?.getValue?.() ?? this.state.search);
 			const behavior = resolveSearchHorizontalNavigation(
 				this.getSearchTextWidth(value),
@@ -508,28 +516,28 @@ export class FilterHeader {
 			return true;
 		});
 
-		this.searchInput.key(["down"], () => {
+		searchInput.key(["down"], () => {
 			this.commitSearchValue();
 			this.searchInput?.cancel();
 			this.requestExit("down");
 			return false;
 		});
 
-		this.searchInput.key(["up"], () => {
+		searchInput.key(["up"], () => {
 			this.commitSearchValue();
 			this.searchInput?.cancel();
 			this.requestExit("up");
 			return false;
 		});
 
-		this.searchInput.key(["escape"], () => {
+		searchInput.key(["escape"], () => {
 			this.searchInput?.cancel();
 			this.requestExit("escape");
 			return false;
 		});
 
 		let searchTimeout: ReturnType<typeof setTimeout> | null = null;
-		this.searchInput.on("keypress", () => {
+		searchInput.on("keypress", () => {
 			if (searchTimeout) {
 				clearTimeout(searchTimeout);
 			}
@@ -571,15 +579,15 @@ export class FilterHeader {
 
 		button.on("focus", () => {
 			this.currentFocus = field;
-			this.setBorderColor("yellow");
-			const style = button.style as { bg?: string; fg?: string; inverse?: boolean; bold?: boolean };
+			this.setBorderColor(getTuiTheme().borderFocus);
+			const style = button.style as ListSelectedStyle;
 			style.inverse = true;
 			style.bold = true;
 			this.onFocusChange?.(field);
 		});
 
 		button.on("blur", () => {
-			const style = button.style as { bg?: string; fg?: string; inverse?: boolean; bold?: boolean };
+			const style = button.style as ListSelectedStyle;
 			style.inverse = false;
 			style.bold = false;
 		});

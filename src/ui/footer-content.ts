@@ -1,3 +1,5 @@
+import { stripBlessedTags, visibleWidth } from "neo-neo-bblessed";
+
 /**
  * Footer shortcut hints for the two task views.
  *
@@ -21,8 +23,66 @@ export function getTaskListFooterContent(options: { hasRepoSwitcher?: boolean; t
 	return ` {cyan-fg}[Tab]{/} ${tabLabel}${repoPart} | {cyan-fg}[/]{/} Search | {cyan-fg}[S/T/P/I/L]{/} Filter | {cyan-fg}[U]{/} Needs feedback | {cyan-fg}[W]{/} Questions | {cyan-fg}[↑↓]{/} Nav | {cyan-fg}[E/A]{/} Edit/Arch | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit`;
 }
 
+export interface FooterHitZone {
+	row: number;
+	startCol: number;
+	endCol: number;
+	keyToken: string;
+	segment: string;
+}
+
+function appendSegmentZones(zones: FooterHitZone[], row: number, col: number, segWidth: number, plain: string): void {
+	const bracketMatch = /\[([^\]]+)\]/.exec(plain);
+	if (!bracketMatch?.[1]) return;
+	const subKeys = bracketMatch[1]
+		.split("/")
+		.map((k) => k.trim())
+		.filter((k) => k.length > 0);
+	if (subKeys.length <= 1) {
+		zones.push({
+			row,
+			startCol: col,
+			endCol: col + segWidth,
+			keyToken: subKeys[0] ?? bracketMatch[1],
+			segment: plain,
+		});
+		return;
+	}
+	for (let kIdx = 0; kIdx < subKeys.length; kIdx += 1) {
+		const subStart = col + Math.floor((kIdx * segWidth) / subKeys.length);
+		const subEnd =
+			kIdx === subKeys.length - 1 ? col + segWidth : col + Math.floor(((kIdx + 1) * segWidth) / subKeys.length);
+		zones.push({
+			row,
+			startCol: subStart,
+			endCol: Math.max(subStart + 1, subEnd),
+			keyToken: subKeys[kIdx] ?? "",
+			segment: plain,
+		});
+	}
+}
+
+export function parseFooterHitZones(formattedContent: string): FooterHitZone[] {
+	const zones: FooterHitZone[] = [];
+	const lines = formattedContent.split("\n");
+	for (let row = 0; row < lines.length; row += 1) {
+		const rawLine = lines[row] ?? "";
+		const segments = rawLine
+			.trim()
+			.split(/\s+\|\s+/)
+			.filter((s) => s.length > 0);
+		let col = rawLine.startsWith(" ") ? 1 : 0;
+		for (const seg of segments) {
+			const segWidth = visibleWidth(seg);
+			appendSegmentZones(zones, row, col, segWidth, stripBlessedTags(seg));
+			col += segWidth + 3;
+		}
+	}
+	return zones;
+}
+
 function visibleLength(value: string): number {
-	return value.replace(/\{[^{}]+\}/g, "").length;
+	return visibleWidth(value);
 }
 
 function joinSegments(segments: string[], leadingSpace: boolean): string {

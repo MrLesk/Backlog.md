@@ -46,7 +46,7 @@
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-to-string": "4.0.0",
     "mermaid": "12.3.0",
-    "neo-neo-bblessed": "1.0.11",
+    "neo-neo-bblessed": "2.0.0",
     "picocolors": "1.1.1",
     "proper-lockfile": "4.1.2",
     "react": "19.3.1",
@@ -105,8 +105,7 @@
     "node-pty"
   ],
   "patchedDependencies": {
-    "gray-matter@4.0.3": "patches/gray-matter@4.0.3.patch",
-    "neo-neo-bblessed@1.0.11": "patches/neo-neo-bblessed@1.0.11.patch"
+    "gray-matter@4.0.3": "patches/gray-matter@4.0.3.patch"
   },
   "overrides": {
     "js-yaml": "4.3.2"

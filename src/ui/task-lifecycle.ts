@@ -51,3 +51,33 @@ export function formatArchiveNotice(task: Task, result: TuiArchiveResult): strin
 		? ` {red-fg}Error archiving task: ${result.error}{/}`
 		: ` {red-fg}${taskNotFoundMessage(task.id)}{/}`;
 }
+
+export interface TuiEditTaskResult {
+	changed?: boolean;
+	task?: Task;
+	reason?: string;
+}
+
+/** Shared footer notice for `core.editTaskInTui` outcomes across Board, Tasks, and Drafts views. */
+export function formatEditTaskOutcomeNotice(fallbackTask: Task, result: TuiEditTaskResult): string {
+	switch (result.reason) {
+		case "read_only":
+			return formatReadOnlyNotice(result.task ?? fallbackTask);
+		case "editor_failed":
+			return " {red-fg}Editor exited with an error; task was not modified.{/}";
+		case "not_found":
+			return ` {red-fg}Task ${fallbackTask.id} was not found on this branch.{/}`;
+		case "identity_conflict":
+			return " {red-fg}File identity is inconsistent; make the frontmatter id match the filename, then retry.{/}";
+		case "unreadable":
+			return " {red-fg}Could not read the saved file; fix its YAML/markdown syntax.{/}";
+		case "ambiguous":
+			return " {red-fg}Numeric draft id is shared by multiple files; rename or fix their ids, then retry.{/}";
+		default: {
+			const id = result.task?.id ?? fallbackTask.id;
+			return result.changed
+				? ` {green-fg}Task ${id} marked modified.{/}`
+				: ` {gray-fg}No changes detected for ${id}.{/}`;
+		}
+	}
+}

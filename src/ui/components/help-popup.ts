@@ -1,17 +1,17 @@
-import type { ScreenInterface } from "neo-neo-bblessed";
+import { getTuiTheme, tuiFg } from "../theme.ts";
+import type { ScreenInterface } from "../tui.ts";
 import { createPopupChrome, createScrollableViewport } from "./filter-popup.ts";
 
-export type HelpPopupContext = "board" | "task-list";
+export type HelpPopupContext = "board" | "task-list" | "shell";
 
 type Shortcut = {
 	key: string;
 	desc: string;
 };
 
-// Letters are uppercase key indicators, matching the footer: `T` means "press the T key",
-// not Shift+T. The bound key is the lowercase letter.
 const BOARD_SHORTCUTS: Shortcut[] = [
-	{ key: "Tab", desc: "Switch View (Kanban/List)" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "N", desc: "Create a task" },
 	{ key: "/", desc: "Search tasks" },
 	{ key: "T", desc: "Filter by Type" },
@@ -27,12 +27,14 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },
 	{ key: "H", desc: "Hide/show empty columns" },
+	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },
 ];
 
 const TASK_LIST_SHORTCUTS: Shortcut[] = [
-	{ key: "Tab", desc: "Switch View (Kanban/List)" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "/", desc: "Search tasks" },
 	{ key: "S", desc: "Filter by Status" },
 	{ key: "T", desc: "Filter by Type" },
@@ -47,23 +49,44 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "E", desc: "Edit task" },
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },
+	{ key: "Mouse", desc: "Click tabs, rows, action pills, or footer actions" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q/Esc", desc: "Quit / Close" },
+];
+
+const SHELL_SHORTCUTS: Shortcut[] = [
+	{ key: "Tab", desc: "Next Top Tab (Overview..Settings)" },
+	{ key: "S-Tab", desc: "Previous Top Tab" },
+	{ key: "Alt+1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "/", desc: "Search or filter current tab" },
+	{ key: "↑↓/jk", desc: "Navigate rows or scroll details" },
+	{ key: "Enter", desc: "Open, toggle, or edit selected item" },
+	{ key: "N", desc: "Create record on active tab" },
+	{ key: "E", desc: "Edit selected record" },
+	{ key: "Y", desc: "Yank selected record ID" },
+	{ key: "Mouse", desc: "Click any tab, row, pill, or footer action" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },
 ];
 
 export function getHelpShortcuts(context: HelpPopupContext = "board"): Shortcut[] {
-	return context === "task-list" ? TASK_LIST_SHORTCUTS : BOARD_SHORTCUTS;
+	if (context === "task-list") return TASK_LIST_SHORTCUTS;
+	if (context === "shell") return SHELL_SHORTCUTS;
+	return BOARD_SHORTCUTS;
 }
 
-/** Popup rows spent on borders, the top spacer and the help line, leaving one row per shortcut. */
 const HELP_POPUP_CHROME_ROWS = 4;
-const HELP_POPUP_WIDTH = 60;
+const HELP_POPUP_WIDTH = 62;
 
 function getHelpText(scrolls: boolean): string {
-	return scrolls ? " {cyan-fg}[↑↓]{/} Scroll | {cyan-fg}[Esc/q]{/} Close Help" : " {cyan-fg}[Esc/q]{/} Close Help";
+	const theme = getTuiTheme();
+	return scrolls
+		? ` ${tuiFg("[↑↓/Wheel]", theme.accentText)} Scroll | ${tuiFg("[Esc/q]", theme.accentText)} Close Help`
+		: ` ${tuiFg("[Esc/q]", theme.accentText)} Close Help`;
 }
 
-export function getHelpPopupHeight(shortcutCount: number, screenHeight: number): number {
+function getHelpPopupHeight(shortcutCount: number, screenHeight: number): number {
 	const boundedScreenHeight = Math.max(1, screenHeight);
 	const preferredHeight = Math.max(5, Math.min(shortcutCount + HELP_POPUP_CHROME_ROWS, boundedScreenHeight - 2));
 	return Math.min(boundedScreenHeight, preferredHeight);
@@ -71,7 +94,9 @@ export function getHelpPopupHeight(shortcutCount: number, screenHeight: number):
 
 export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupContext = "board"): Promise<void> {
 	return new Promise<void>((resolve) => {
+		const theme = getTuiTheme();
 		let settled = false;
+		let finish: () => void = () => {};
 		const shortcuts = getHelpShortcuts(context);
 		let popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
 		const { popup, close, reflow } = createPopupChrome({
@@ -80,11 +105,11 @@ export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupC
 			helpText: getHelpText(false),
 			width: HELP_POPUP_WIDTH,
 			height: popupHeight,
+			onDismiss: () => finish(),
 		});
 
-		const content = shortcuts.map((s) => `{cyan-fg}[${s.key.padStart(5)}]{/} ${s.desc}`).join("\n");
+		const content = shortcuts.map((s) => `${tuiFg(`[${s.key.padStart(7)}]`, theme.accentText)} ${s.desc}`).join("\n");
 
-		// Terminals too short for every shortcut keep the remaining rows reachable by scrolling.
 		const contentBox = createScrollableViewport({
 			parent: popup,
 			top: 1,
@@ -93,6 +118,7 @@ export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupC
 			bottom: 1,
 			content,
 			tags: true,
+			mouse: true,
 		});
 		const getMaxScrollOffset = () => {
 			const visibleRows =
@@ -102,8 +128,6 @@ export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupC
 		const applyLayout = () => {
 			popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
 			reflow(HELP_POPUP_WIDTH, popupHeight);
-			// Rendering reparses the content at its new width, producing the exact number of
-			// visual rows after tag removal and wrapping.
 			screen.render();
 			const maxOffset = getMaxScrollOffset();
 			contentBox.childBase = Math.min(maxOffset, Math.max(0, contentBox.childBase));
@@ -114,14 +138,10 @@ export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupC
 			if (!settled) applyLayout();
 		};
 
-		const finish = () => {
+		finish = () => {
 			if (settled) return;
 			settled = true;
-			(
-				screen as ScreenInterface & {
-					removeListener(event: string, listener: (...args: unknown[]) => void): void;
-				}
-			).removeListener("resize", onResize);
+			screen.removeListener?.("resize", onResize);
 			close();
 			screen.render();
 			resolve();
@@ -138,8 +158,10 @@ export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupC
 			screen.render();
 			return false;
 		};
-		popup.key(["up"], () => scrollBy(-1));
-		popup.key(["down"], () => scrollBy(1));
+		popup.key(["up", "k"], () => scrollBy(-1));
+		popup.key(["down", "j"], () => scrollBy(1));
+		contentBox.on("wheelup", () => scrollBy(-2));
+		contentBox.on("wheeldown", () => scrollBy(2));
 		screen.on("resize", onResize);
 
 		setImmediate(() => {

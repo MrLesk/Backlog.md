@@ -1,4 +1,4 @@
-import { box, list, type ScreenInterface, textbox } from "neo-neo-bblessed";
+import { box, list } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import {
 	collectSuperprojectSearchHits,
@@ -14,15 +14,26 @@ import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import { formatTaskPlainText } from "../formatters/task-plain-text.ts";
 import { relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
+import { bindClickableFooterBox } from "./components/action-bar.ts";
 import {
 	createScrollableViewport,
 	type FilterPopupChoice,
 	openSingleSelectFilterPopup,
 } from "./components/filter-popup.ts";
+import { openTextPromptPopup } from "./components/text-prompt-popup.ts";
+import { parseFooterHitZones } from "./footer-content.ts";
 import { getStatusIcon } from "./status-icon.ts";
 import { runSuperprojectOverviewTui } from "./superproject-overview-tui.ts";
 import { openSubprojectUnifiedSession } from "./superproject-session.ts";
-import { createScreen, formatTuiTitle, keepTuiInputAlive } from "./tui.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
+import {
+	type BoxInterface,
+	createScreen,
+	formatTuiTitle,
+	keepTuiInputAlive,
+	type ListInterface,
+	type ScreenInterface,
+} from "./tui.ts";
 
 async function buildSubtreeFilterChoices(superprojectRoot: string): Promise<FilterPopupChoice[]> {
 	const entries = await readWorkspaceProjects(superprojectRoot);
@@ -54,50 +65,56 @@ function createWorkspaceSplitChrome(
 	rightLabel: string,
 	footerContent: string,
 ) {
+	const theme = getTuiTheme();
 	const headerBox = box({
 		parent: screen,
 		top: 0,
 		left: 0,
 		width: "100%",
 		height: 3,
-		border: { type: "line" },
+		border: ROUNDED_BORDER,
 		label: headerLabel,
 		tags: true,
-		style: { border: { fg: "cyan" } },
-	});
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+	}) as BoxInterface;
 	const leftPane = box({
 		parent: screen,
 		top: 3,
 		left: 0,
 		width: "50%",
 		height: "100%-5",
-		border: { type: "line" },
+		border: ROUNDED_BORDER,
 		label: leftLabel,
-		style: { border: { fg: "cyan" } },
-	});
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+	}) as BoxInterface;
 	const rightPane = createScrollableViewport({
 		parent: screen,
 		top: 3,
 		left: "50%",
 		width: "50%",
 		height: "100%-5",
-		border: { type: "line" },
+		border: ROUNDED_BORDER,
 		label: rightLabel,
 		tags: true,
 		keys: true,
 		vi: true,
 		mouse: true,
-		style: { border: { fg: "gray" } },
+		style: { bg: "default", border: { fg: theme.borderMuted } },
 	});
-	box({
+	const footerBox = box({
 		parent: screen,
 		bottom: 0,
 		left: 0,
 		width: "100%",
 		height: 2,
 		tags: true,
+		mouse: true,
+		style: { bg: "default" },
 		content: footerContent,
-	});
+	}) as BoxInterface;
+	const zones = parseFooterHitZones(footerContent);
+	bindClickableFooterBox(footerBox, screen, () => zones);
+
 	const listWidget = list({
 		parent: leftPane,
 		top: 0,
@@ -110,8 +127,8 @@ function createWorkspaceSplitChrome(
 		mouse: true,
 		tags: true,
 		scrollable: true,
-		style: { selected: { inverse: true, bold: true } },
-	});
+		style: { bg: "default", selected: { inverse: true, bold: true } },
+	}) as ListInterface;
 	return { headerBox, leftPane, rightPane, listWidget };
 }
 
@@ -255,33 +272,25 @@ export async function runSuperprojectTasksTui(
 				screen.render();
 			}
 		});
-		screen.key(["/"], () => {
+		screen.key(["/"], async () => {
 			if (modalOpen) return;
 			modalOpen = true;
-			const inputBox = textbox({
-				parent: headerBox,
-				top: 0,
-				left: 9,
-				width: "40%",
-				height: 1,
-				inputOnFocus: true,
-				style: { fg: "white", bg: "blue" },
+			const next = await openTextPromptPopup({
+				screen,
+				title: "Search Workspace Tasks",
+				label: "Filter across all mounted projects (blank to clear):",
+				initialValue: searchText,
+				allowEmpty: true,
+				confirmLabel: "Search",
 			});
-			inputBox.setValue(searchText);
-			inputBox.focus();
-			screen.render();
-			inputBox.on("submit", (val: unknown) => {
-				searchText = String(val ?? "").trim();
-				inputBox.destroy();
-				modalOpen = false;
-				void reloadAll();
-			});
-			inputBox.on("cancel", () => {
-				inputBox.destroy();
-				modalOpen = false;
+			modalOpen = false;
+			if (next !== null) {
+				searchText = next;
+				await reloadAll();
+			} else {
 				taskList.focus();
 				screen.render();
-			});
+			}
 		});
 		const openSelectedTask = (index?: number) => {
 			if (modalOpen) return;
@@ -412,37 +421,26 @@ export async function runSuperprojectSearchTui(
 		screen.key(["o", "O"], () => {
 			if (!editing) finish({ type: "overview" });
 		});
-		screen.key(["/"], () => {
+		screen.key(["/"], async () => {
 			if (editing) return;
 			editing = true;
-			const inputBox = textbox({
-				parent: headerBox,
-				top: 0,
-				left: 8,
-				width: "60%",
-				height: 1,
-				inputOnFocus: true,
-				style: { fg: "white", bg: "blue" },
+			const next = await openTextPromptPopup({
+				screen,
+				title: "Workspace Search",
+				label: "Search tasks, docs, and decisions across projects:",
+				initialValue: queryText,
+				allowEmpty: true,
+				confirmLabel: "Search",
 			});
-			inputBox.setValue(queryText);
-			inputBox.focus();
-			screen.render();
-			inputBox.on("submit", async (val: unknown) => {
-				queryText = String(val ?? "").trim();
-				inputBox.destroy();
-				editing = false;
+			editing = false;
+			if (next !== null) {
+				queryText = next;
 				hits = await collectSuperprojectSearchHits(superprojectRoot, queryText, options);
 				renderAll();
 				syncPreview();
-				hitList.focus();
-				screen.render();
-			});
-			inputBox.on("cancel", () => {
-				inputBox.destroy();
-				editing = false;
-				hitList.focus();
-				screen.render();
-			});
+			}
+			hitList.focus();
+			screen.render();
 		});
 		const openSelectedHit = (index?: number) => {
 			if (editing) return;

@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { ScreenInterface } from "neo-neo-bblessed";
 import type { Core, TuiTaskEditResult } from "../core/backlog.ts";
 import type { Task } from "../types/index.ts";
 import { renderBoardTui } from "../ui/board.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { waitUntil, withTimeout } from "./test-utils.ts";
 
 type EmittingWidget = {

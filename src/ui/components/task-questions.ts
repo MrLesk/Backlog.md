@@ -1,21 +1,37 @@
-import type { ScreenInterface } from "neo-neo-bblessed";
 import blessed, { textarea } from "neo-neo-bblessed";
 import type { Core } from "../../core/backlog.ts";
 import type { Task } from "../../types/index.ts";
+import { getTuiTheme, tuiFg } from "../theme.ts";
+import type { ScreenInterface, TextareaInterface } from "../tui.ts";
 import { createPopupChrome, openSingleSelectFilterPopup } from "./filter-popup.ts";
 import { openQuestionDecision } from "./question-decision.ts";
 
-/** Ask for Markdown in the terminal. Enter starts a new line; Ctrl+S submits the text. */
-export function promptForText(screen: ScreenInterface, title: string, initial = ""): Promise<string | null> {
+/** Ask for Markdown in the terminal. Enter starts a new line; Ctrl+S (or clicking Save) submits the text. */
+function promptForText(screen: ScreenInterface, title: string, initial = ""): Promise<string | null> {
 	return new Promise((resolve) => {
+		const theme = getTuiTheme();
+		let saved: string | null = null;
+		let input: TextareaInterface | null = null;
+		const saveAndClose = () => {
+			const text = input?.getValue().trim() ?? "";
+			if (text) {
+				saved = text;
+				input?.cancel();
+			}
+		};
 		const { popup, close } = createPopupChrome({
 			screen,
 			title,
-			helpText: " {cyan-fg}[Ctrl+S]{/} Save | {cyan-fg}[Esc]{/} Cancel",
+			helpText: ` ${tuiFg("[Ctrl+S]", theme.accentText)} Save | ${tuiFg("[Esc]", theme.accentText)} Cancel`,
 			width: "78%",
 			height: 10,
+			onDismiss: () => input?.cancel(),
+			onHelpClick: (relX) => {
+				if (relX <= 16) saveAndClose();
+				else input?.cancel();
+			},
 		});
-		const input = textarea({
+		input = textarea({
 			parent: popup,
 			top: 0,
 			left: 1,
@@ -23,15 +39,8 @@ export function promptForText(screen: ScreenInterface, title: string, initial = 
 			bottom: 2,
 			mouse: true,
 			value: initial,
-		});
-		let saved: string | null = null;
-		input.key(["C-s"], () => {
-			const text = input.getValue().trim();
-			if (text) {
-				saved = text;
-				input.cancel();
-			}
-		});
+		}) as TextareaInterface;
+		input.key(["C-s"], saveAndClose);
 		input.readInput(() => {
 			close();
 			screen.render();

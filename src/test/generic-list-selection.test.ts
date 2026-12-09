@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { ListInterface, ScreenInterface } from "neo-neo-bblessed";
 import { GenericList } from "../ui/components/generic-list.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ListInterface, type ScreenInterface } from "../ui/tui.ts";
 
 type RenderedList = ListInterface & {
 	emit: (event: string, ch?: string, key?: { name: string }) => boolean;

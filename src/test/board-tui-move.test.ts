@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ScreenInterface } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import type { Task } from "../types/index.ts";
 import { renderBoardTui } from "../ui/board.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { initializeTestProject, retry, withTimeout } from "./test-utils.ts";
 
 type EmittingWidget = {

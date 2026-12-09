@@ -74,13 +74,13 @@ export async function runStatisticsCommand(options: RunStatisticsCommandOptions)
 			return;
 		}
 
-		const { renderStatisticsTui } = await import("../ui/statistics-tui.ts");
-		await renderStatisticsTui(snapshot, {
-			root: options.root,
-			reloadSnapshot: (days) =>
-				options.kind === "workspace"
-					? loadWorkspaceStatistics(options.root, { windowDays: days })
-					: loadSingleProjectStatistics(new Core(options.root), { windowDays: days, includeCrossBranch: true }),
+		const { runBacklogTuiShell } = await import("../ui/app-shell.ts");
+		await runBacklogTuiShell({
+			core: new Core(options.root),
+			workspaceRoot: options.kind === "workspace" ? options.root : undefined,
+			initialTab: "statistics",
+			initialStatisticsSnapshot: snapshot,
+			initialStatisticsWindowDays: options.windowDays,
 		});
 	} catch (error) {
 		await loadingScreen?.close();

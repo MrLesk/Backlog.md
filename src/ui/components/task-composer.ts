@@ -1,10 +1,11 @@
-import type { BoxInterface, ScreenInterface, TextboxInterface } from "neo-neo-bblessed";
 import { box, textarea, textbox } from "neo-neo-bblessed";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import type { Task, TaskCreateInput } from "../../types/index.ts";
 import { normalizeDueDate } from "../../utils/due-date.ts";
 import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { getTaskTypeValues } from "../../utils/task-type-config.ts";
+import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
+import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
 import {
 	createPopupChrome,
 	createScrollableViewport,
@@ -285,11 +286,11 @@ export function getTaskComposerPriorityChoices(priorities?: readonly string[]): 
 	];
 }
 
-export function createTaskComposerValues(statuses: readonly string[]): TaskComposerValues {
+export function createTaskComposerValues(statuses: readonly string[], initialStatus?: string): TaskComposerValues {
 	return {
 		title: "",
 		description: "",
-		status: getTaskComposerWorkflowStatuses(statuses)[0] ?? "To Do",
+		status: initialStatus || (getTaskComposerWorkflowStatuses(statuses)[0] ?? "To Do"),
 		type: "",
 		priority: "",
 		dueDate: "",
@@ -316,8 +317,8 @@ export class TaskComposerController {
 	error = "";
 	submitting = false;
 
-	constructor(statuses: readonly string[]) {
-		this.values = createTaskComposerValues(statuses);
+	constructor(statuses: readonly string[], initialStatus?: string) {
+		this.values = createTaskComposerValues(statuses, initialStatus);
 	}
 
 	async create(persist: (input: TaskCreateInput) => Promise<Task>): Promise<Task | null> {
@@ -350,6 +351,8 @@ function displayChoice(value: string): string {
 export type TaskComposerOptions = {
 	screen: ScreenInterface;
 	statuses: readonly string[];
+	initialStatus?: string;
+	title?: string;
 	types?: readonly string[];
 	priorities?: readonly string[];
 	persist: (input: TaskCreateInput) => Promise<Task>;
@@ -357,17 +360,20 @@ export type TaskComposerOptions = {
 
 export async function openTaskComposer(options: TaskComposerOptions): Promise<Task | null> {
 	return new Promise<Task | null>((resolve) => {
-		const controller = new TaskComposerController(options.statuses);
+		const theme = getTuiTheme();
+		const controller = new TaskComposerController(options.statuses, options.initialStatus);
 		let settled = false;
 		let pickerOpen = false;
 		let activeField: TaskComposerField = "title";
+		let cancel: () => void = () => {};
 		let layout = getTaskComposerLayout(options.screen.width, options.screen.height, options);
 		const { popup, close, reflow } = createPopupChrome({
 			screen: options.screen,
-			title: "Create Task",
+			title: options.title ?? "Create Task",
 			helpText: getTaskComposerHelpText(options.screen.width, layout.compact),
 			width: layout.popupWidth,
 			height: layout.popupHeight,
+			onDismiss: () => cancel(),
 		});
 
 		// Short terminals cannot show every field at once, so the fields live in a viewport
@@ -388,7 +394,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: 3,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Title ",
 			keys: true,
 			mouse: true,
@@ -396,7 +402,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			// Suppresses the scroll key bindings this widget inherits from its scrollable base.
 			ignoreKeys: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const descriptionInput = textarea({
 			parent: form,
@@ -404,14 +410,14 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: layout.descriptionHeight,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Description ",
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
 			scrollable: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const dueDateInput = textbox({
 			parent: form,
@@ -419,14 +425,14 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: 3,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Due ",
 			keys: true,
 			mouse: true,
 			inputOnFocus: false,
 			ignoreKeys: true,
 			style: { border: { fg: "gray" } },
-		});
+		}) as TextboxInterface;
 
 		const detailsGroup = box({
 			parent: form,
@@ -434,10 +440,10 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			left: 1,
 			right: 1,
 			height: layout.detailsHeight,
-			border: { type: "line" },
+			border: ROUNDED_BORDER,
 			label: " Details ",
-			style: { border: { fg: "cyan" } },
-		});
+			style: { border: { fg: theme.borderMuted } },
+		}) as BoxInterface;
 		// The selectors and buttons sit inside the details frame visually, but stay direct
 		// children of the viewport: blessed drops grandchildren of a scrolled viewport, which
 		// would make them invisible on short terminals.
@@ -666,11 +672,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const finish = (task: Task | null) => {
 			if (settled) return;
 			settled = true;
-			(
-				options.screen as ScreenInterface & {
-					removeListener(event: string, listener: (...args: unknown[]) => void): void;
-				}
-			).removeListener("resize", onResize);
+			options.screen.removeListener?.("resize", onResize);
 			popup.unkey(["escape"], escapeHandler);
 			for (const widget of Object.values(widgets)) {
 				widget.unkey(["escape"], escapeHandler);
@@ -733,7 +735,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			}
 		};
 
-		const cancel = () => {
+		cancel = () => {
 			if (!pickerOpen && !controller.submitting) finish(null);
 		};
 
@@ -818,7 +820,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const ownInputKeys = (input: ComposerInput) => {
 			const listener = input._listener?.bind(input);
 			if (!listener) return;
-			input._listener = (ch, key) => {
+			input._listener = (ch: string, key: { name?: string }) => {
 				if ((key.name && ownedInputKeys.has(key.name)) || ch === "\t") return;
 				if (isTextInsertion(ch)) {
 					insertText(input, ch);

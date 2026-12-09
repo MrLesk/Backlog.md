@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { screen as createBlessedScreen, program as createProgram, list } from "neo-neo-bblessed";
+import { screen as createBlessedScreen, list } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
+import { createProgram } from "../ui/tui.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
 /** Stands in for the terminal's keyboard so a real blessed program can pause and resume it. */

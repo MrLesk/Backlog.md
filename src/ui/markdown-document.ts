@@ -7,10 +7,7 @@ type DocumentText = Pick<Document, "title" | "rawContent">;
 type SaveDocumentText = (changes: { title?: string; content?: string }) => Promise<DocumentText>;
 
 /** Edit only the fields that changed, preserving other metadata and concurrent changes to untouched fields. */
-export async function editMarkdownDocument(
-	current: DocumentText,
-	saveChanges: SaveDocumentText,
-): Promise<DocumentText> {
+async function editMarkdownDocument(current: DocumentText, saveChanges: SaveDocumentText): Promise<DocumentText> {
 	const title = await clack.text({
 		message: "Document title",
 		initialValue: current.title,

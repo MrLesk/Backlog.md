@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { EventEmitter } from "node:events";
-import type { ProgramInterface } from "neo-neo-bblessed";
-import { program as createProgram } from "neo-neo-bblessed";
-import { keepTuiInputAlive } from "../ui/tui.ts";
+import { createProgram, keepTuiInputAlive, type ProgramInterface } from "../ui/tui.ts";
 
 class TestInput extends EventEmitter {
 	isRaw = true;

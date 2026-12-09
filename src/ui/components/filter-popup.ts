@@ -1,5 +1,7 @@
-import type { BoxInterface, ScreenInterface } from "neo-neo-bblessed";
 import { box, list, scrollablebox } from "neo-neo-bblessed";
+import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
+import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
+import type { BoxInterface, ListInterface, MouseEventData, ScreenInterface, ScrollableBoxInterface } from "../tui.ts";
 import { createGenericList } from "./generic-list.ts";
 
 export interface FilterPopupChoice {
@@ -13,6 +15,8 @@ export interface PopupChromeOptions {
 	helpText: string;
 	width?: string | number;
 	height?: string | number;
+	onDismiss?: () => void;
+	onHelpClick?: (relativeX: number) => void;
 }
 
 function resolveDimension(value: string | number, total: number): number {
@@ -30,80 +34,54 @@ function resolveDimension(value: string | number, total: number): number {
 }
 
 /** A viewport that clips its content, with `childBase` as the first visible row. */
-export type ScrollableViewport = BoxInterface & { childBase: number; getScrollHeight(): number };
+export type ScrollableViewport = ScrollableBoxInterface;
 
-/**
- * `box({ scrollable: true })` is a no-op in neo-neo-bblessed: the option is ignored, so the
- * box neither clips nor scrolls and overflowing content draws over the surrounding chrome.
- */
-export function createScrollableViewport(options: Parameters<typeof box>[0]): ScrollableViewport {
-	return scrollablebox(options) as unknown as ScrollableViewport;
+export function createScrollableViewport(options: Record<string, unknown>): ScrollableViewport {
+	return scrollablebox(options) as ScrollableViewport;
 }
 
-/**
- * A popup larger than the screen centers at a negative offset, pushing its bottom rows
- * (actions, errors, help) out of the viewport, so every popup dimension is capped here.
- */
 function fitToScreen(value: string | number, total: number): string | number {
 	return resolveDimension(value, total) > total ? total : value;
 }
 
-function resolvePosition(value: string | number, total: number, size: number): number {
-	if (typeof value === "number") {
-		return value;
-	}
-	if (value === "center") {
-		return Math.max(0, Math.floor((total - size) / 2));
-	}
-	if (value.endsWith("%")) {
-		const percent = Number.parseFloat(value.slice(0, -1));
-		if (!Number.isNaN(percent)) {
-			return Math.floor((percent / 100) * total);
-		}
-	}
-	const parsed = Number.parseInt(value, 10);
-	return Number.isNaN(parsed) ? 0 : parsed;
-}
-
 export function createPopupChrome(options: PopupChromeOptions): {
 	popup: BoxInterface;
+	backdrop: BoxInterface;
 	close: () => void;
 	reflow: (width: string | number, height: string | number, helpText?: string) => void;
 } {
+	const theme = getTuiTheme();
 	const screenWidth = typeof options.screen.width === "number" ? options.screen.width : 120;
 	const screenHeight = typeof options.screen.height === "number" ? options.screen.height : 40;
 	const width = fitToScreen(options.width ?? "50%", screenWidth);
 	const height = fitToScreen(options.height ?? "70%", screenHeight);
+
+	const useTranslucentDim = theme.mode === "dark" || theme.mode === "light";
+	const backdrop = box({
+		parent: options.screen,
+		top: 0,
+		left: 0,
+		width: "100%",
+		height: "100%",
+		mouse: Boolean(options.onDismiss),
+		style: useTranslucentDim ? { bg: "#000000", transparent: true, opacity: 0.45 } : { bg: "default" },
+	}) as BoxInterface;
+
 	const popup = box({
 		parent: options.screen,
 		top: "center",
 		left: "center",
 		width,
 		height,
-		border: { type: "line" },
+		border: ROUNDED_BORDER,
 		style: {
-			border: { fg: "yellow" },
+			border: { fg: theme.borderFocus },
 			bg: "default",
 		},
 		label: ` ${options.title} `,
-	});
+	}) as BoxInterface;
 
-	const popupWidth = resolveDimension(width, screenWidth);
-	const popupHeight = resolveDimension(height, screenHeight);
-	const popupTop = resolvePosition("center", screenHeight, popupHeight);
-	const popupLeft = resolvePosition("center", screenWidth, popupWidth);
-
-	const backdrop = box({
-		parent: options.screen,
-		top: Math.max(0, popupTop - 1),
-		left: Math.max(0, popupLeft - 2),
-		width: Math.min(screenWidth, popupWidth + 4),
-		height: Math.min(screenHeight, popupHeight + 2),
-		style: {
-			bg: "gray",
-		},
-	});
-	(popup as BoxInterface & { setFront?: () => void }).setFront?.();
+	popup.setFront?.();
 
 	const escBadge = box({
 		parent: popup,
@@ -112,8 +90,9 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		right: 1,
 		width: 5,
 		height: 1,
+		mouse: true,
 		style: { inverse: true, bold: true },
-	});
+	}) as BoxInterface;
 
 	const helpBox = box({
 		parent: popup,
@@ -122,29 +101,40 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		right: 1,
 		height: 1,
 		tags: true,
-		style: { fg: "gray", bg: "default" },
+		mouse: Boolean(options.onHelpClick),
+		style: { fg: theme.muted, bg: "default" },
 		content: options.helpText,
-	});
+	}) as BoxInterface;
+
+	if (options.onDismiss) {
+		escBadge.on("click", () => {
+			options.onDismiss?.();
+		});
+		backdrop.on("click", (mouse: MouseEventData) => {
+			const bounds = popup.lpos;
+			if (bounds && mouse.x >= bounds.xi && mouse.x < bounds.xl && mouse.y >= bounds.yi && mouse.y < bounds.yl) {
+				return;
+			}
+			options.onDismiss?.();
+		});
+	}
+
+	if (options.onHelpClick) {
+		helpBox.on("click", (mouse: MouseEventData) => {
+			const relX = mouse.x - (helpBox.lpos?.xi ?? helpBox.aleft ?? 0);
+			options.onHelpClick?.(Math.max(0, relX));
+		});
+	}
 
 	const reflow = (nextWidth: string | number, nextHeight: string | number, helpText?: string) => {
 		const nextScreenWidth = typeof options.screen.width === "number" ? options.screen.width : 120;
 		const nextScreenHeight = typeof options.screen.height === "number" ? options.screen.height : 40;
-		const fittedWidth = fitToScreen(nextWidth, nextScreenWidth);
-		const fittedHeight = fitToScreen(nextHeight, nextScreenHeight);
-		popup.width = fittedWidth;
-		popup.height = fittedHeight;
+		popup.width = fitToScreen(nextWidth, nextScreenWidth);
+		popup.height = fitToScreen(nextHeight, nextScreenHeight);
 		popup.top = "center";
 		popup.left = "center";
-		const nextPopupWidth = resolveDimension(fittedWidth, nextScreenWidth);
-		const nextPopupHeight = resolveDimension(fittedHeight, nextScreenHeight);
-		const nextPopupTop = resolvePosition("center", nextScreenHeight, nextPopupHeight);
-		const nextPopupLeft = resolvePosition("center", nextScreenWidth, nextPopupWidth);
-		backdrop.top = Math.max(0, nextPopupTop - 1);
-		backdrop.left = Math.max(0, nextPopupLeft - 2);
-		backdrop.width = Math.min(nextScreenWidth, nextPopupWidth + 4);
-		backdrop.height = Math.min(nextScreenHeight, nextPopupHeight + 2);
 		if (helpText !== undefined) helpBox.setContent(helpText);
-		(popup as BoxInterface & { setFront?: () => void }).setFront?.();
+		popup.setFront?.();
 	};
 
 	const close = () => {
@@ -154,7 +144,7 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		backdrop.destroy();
 	};
 
-	return { popup, close, reflow };
+	return { popup, backdrop, close, reflow };
 }
 
 export async function openSingleSelectFilterPopup(options: {
@@ -169,14 +159,18 @@ export async function openSingleSelectFilterPopup(options: {
 	}
 
 	return new Promise<string | null>((resolve) => {
+		const theme = getTuiTheme();
 		let settled = false;
+		let finish: (value: string | null) => void = () => {};
 		const { popup, close } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
 			helpText:
-				options.helpText ?? " {cyan-fg}[↑↓/jk]{/} Navigate | {cyan-fg}[Enter]{/} Select | {cyan-fg}[Esc]{/} Cancel",
+				options.helpText ??
+				` ${tuiFg("[↑↓/jk]", theme.accentText)} Navigate | ${tuiFg("[Enter/Click]", theme.accentText)} Select | ${tuiFg("[Esc]", theme.accentText)} Cancel`,
 			width: "48%",
 			height: "60%",
+			onDismiss: () => finish(null),
 		});
 		const contentBox = box({
 			parent: popup,
@@ -185,7 +179,7 @@ export async function openSingleSelectFilterPopup(options: {
 			width: "100%-4",
 			height: "100%-3",
 			style: { bg: "default" },
-		});
+		}) as BoxInterface;
 
 		const selectedIndex = Math.max(
 			0,
@@ -209,12 +203,10 @@ export async function openSingleSelectFilterPopup(options: {
 				selected: { inverse: true, bold: true },
 				item: { bg: "default", hover: { inverse: true } },
 			},
-		});
-		// The list widget always starts on the first row and ignores the `selected` option, so the
-		// current value has to be selected explicitly or Enter would silently confirm a different one.
+		}) as ListInterface;
 		picker.select(selectedIndex);
 
-		const finish = (value: string | null) => {
+		finish = (value: string | null) => {
 			if (settled) return;
 			settled = true;
 			picker.destroy();
@@ -229,7 +221,6 @@ export async function openSingleSelectFilterPopup(options: {
 			return false;
 		});
 
-		// Ensure cancel keys work while list widget has focus.
 		picker.key(["escape", "q"], () => {
 			finish(null);
 			return false;
@@ -242,10 +233,6 @@ export async function openSingleSelectFilterPopup(options: {
 			return false;
 		});
 
-		// The list widget binds j/k only under `vi`, which would also bind l=select, q=cancel,
-		// g/G, H/M/L and Ctrl+B/U/D/F on the picker. Every other list in the TUI wires the vim
-		// keys to plain up/down (see generic-list.ts, which drives the multi-select popup below),
-		// so match that. `select` clamps, which is what the arrow keys already do in this list.
 		const moveBy = (offset: number) => {
 			picker.select((picker.selected ?? 0) + offset);
 			options.screen.render();
@@ -279,15 +266,23 @@ export async function openMultiSelectFilterPopup(options: {
 	}
 
 	return new Promise<string[] | null>((resolve) => {
+		const theme = getTuiTheme();
 		let settled = false;
+		let finish: (value: string[] | null) => void = () => {};
+		let applyCurrentSelection: () => void = () => {};
+		const defaultHelp = ` ${tuiFg("[↑↓/jk]", theme.accentText)} Nav | ${tuiFg("[Space/Click]", theme.accentText)} Toggle | ${tuiFg("[Enter]", theme.accentText)} Apply | ${tuiFg("[Esc]", theme.accentText)} Cancel`;
+
 		const { popup, close } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
-			helpText:
-				options.helpText ??
-				" {cyan-fg}[↑↓/jk]{/} Navigate | {cyan-fg}[Space]{/} Toggle | {cyan-fg}[Enter]{/} Apply | {cyan-fg}[Esc]{/} Cancel",
+			helpText: options.helpText ?? defaultHelp,
 			width: "52%",
 			height: "72%",
+			onDismiss: () => finish(null),
+			onHelpClick: (relX) => {
+				if (relX >= 42 && relX <= 58) applyCurrentSelection();
+				else if (relX >= 59) finish(null);
+			},
 		});
 		const contentBox = box({
 			parent: popup,
@@ -296,7 +291,7 @@ export async function openMultiSelectFilterPopup(options: {
 			width: "100%-4",
 			height: "100%-3",
 			style: { bg: "default" },
-		});
+		}) as BoxInterface;
 
 		const selectedSet = new Set(options.selectedItems.map((item) => item.toLowerCase()));
 		const selectableItems = options.items.map((label) => ({ id: label, title: label }));
@@ -331,7 +326,13 @@ export async function openMultiSelectFilterPopup(options: {
 			},
 		});
 
-		const finish = (value: string[] | null) => {
+		applyCurrentSelection = () => {
+			const selected = picker.getSelected();
+			const chosen = Array.isArray(selected) ? selected.map((item) => item.id) : [];
+			finish(chosen);
+		};
+
+		finish = (value: string[] | null) => {
 			if (settled) return;
 			settled = true;
 			picker.destroy();
@@ -346,7 +347,6 @@ export async function openMultiSelectFilterPopup(options: {
 			return false;
 		});
 
-		// Ensure cancel keys work while generic-list widget has focus.
 		const pickerList = picker.getListBox();
 		pickerList.key(["escape", "q"], () => {
 			finish(null);
@@ -358,4 +358,87 @@ export async function openMultiSelectFilterPopup(options: {
 			options.screen.render();
 		});
 	});
+}
+
+export type SharedFilterFieldId = "status" | "type" | "priority" | "milestone" | "labels";
+
+export interface SharedFilterPickerContext {
+	screen: ScreenInterface;
+	field: SharedFilterFieldId;
+	statuses?: readonly string[];
+	selectedStatuses?: readonly string[];
+	taskTypes: readonly string[];
+	selectedTypes: readonly string[];
+	priorities: ReadonlyArray<{ label: string; value: string }>;
+	selectedPriority: string;
+	milestones: readonly string[];
+	selectedMilestone: string;
+	labels: readonly string[];
+	selectedLabels: readonly string[];
+}
+
+export type SharedFilterPickerResult =
+	| { kind: "cancelled" }
+	| { kind: "status"; values: string[] }
+	| { kind: "type"; values: string[] }
+	| { kind: "labels"; values: string[] }
+	| { kind: "priority"; value: string }
+	| { kind: "milestone"; value: string };
+
+/** Shared filter picker flow across Kanban Board and Tasks List. */
+export async function openSharedTaskFilterPicker(ctx: SharedFilterPickerContext): Promise<SharedFilterPickerResult> {
+	if (ctx.field === "status") {
+		const values = await openMultiSelectFilterPopup({
+			screen: ctx.screen,
+			title: "Status Filter",
+			items: [...(ctx.statuses ?? [])],
+			selectedItems: [...(ctx.selectedStatuses ?? [])],
+		});
+		return values === null ? { kind: "cancelled" } : { kind: "status", values };
+	}
+
+	if (ctx.field === "type") {
+		const values = await openMultiSelectFilterPopup({
+			screen: ctx.screen,
+			title: "Task Type Filter",
+			items: [...ctx.taskTypes],
+			selectedItems: [...ctx.selectedTypes],
+		});
+		return values === null ? { kind: "cancelled" } : { kind: "type", values };
+	}
+
+	if (ctx.field === "labels") {
+		const values = await openMultiSelectFilterPopup({
+			screen: ctx.screen,
+			title: "Label Filter",
+			items: [...ctx.labels].sort((a, b) => a.localeCompare(b)),
+			selectedItems: [...ctx.selectedLabels],
+		});
+		return values === null ? { kind: "cancelled" } : { kind: "labels", values };
+	}
+
+	if (ctx.field === "priority") {
+		const value = await openSingleSelectFilterPopup({
+			screen: ctx.screen,
+			title: "Priority Filter",
+			selectedValue: ctx.selectedPriority,
+			choices: [
+				{ label: "All", value: "" },
+				...ctx.priorities.map((priority) => ({ label: priority.label, value: priority.value })),
+			],
+		});
+		return value === null ? { kind: "cancelled" } : { kind: "priority", value };
+	}
+
+	const value = await openSingleSelectFilterPopup({
+		screen: ctx.screen,
+		title: "Milestone Filter",
+		selectedValue: ctx.selectedMilestone,
+		choices: [
+			{ label: "All", value: "" },
+			{ label: NO_MILESTONE_FILTER_LABEL, value: NO_MILESTONE_FILTER_VALUE },
+			...ctx.milestones.map((milestone) => ({ label: milestone, value: milestone })),
+		],
+	});
+	return value === null ? { kind: "cancelled" } : { kind: "milestone", value };
 }

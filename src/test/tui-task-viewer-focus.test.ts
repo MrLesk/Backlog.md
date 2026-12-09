@@ -1,9 +1,8 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { ScreenInterface, TextareaInterface } from "neo-neo-bblessed";
 import type { Core } from "../core/backlog.ts";
 import type { Task, TaskUpdateInput } from "../types/index.ts";
 import { viewTaskEnhanced } from "../ui/task-viewer-with-search.ts";
-import { createScreen } from "../ui/tui.ts";
+import { createScreen, type ScreenInterface, type TextareaInterface } from "../ui/tui.ts";
 import { withTimeout } from "./test-utils.ts";
 
 type KeyEmitter = { emit: (event: string, ch: string, key: { name: string; full: string; shift: boolean }) => boolean };

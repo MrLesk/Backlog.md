@@ -12,7 +12,7 @@ import {
 } from "./test-utils.ts";
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
-	"cycles Kanban -> Tasks -> Projects via Tab and adds a project from Projects Home",
+	"switches Kanban -> Tasks -> Overview via Tab / Shift+Tab and adds a project from Workspace Overview",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-3tab-pty");
 		try {
@@ -38,14 +38,14 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 			const configPath = join(root, "backlog", "config.yml");
 			await writeFile(configPath, "project_name: Acme Workspace\nprojects:\n  - ./api\n");
 
-			// Start on api's Kanban tab via --project, then Tab -> Tasks -> Tab -> Projects Home -> [A] Add ./auth-api.
+			// Start on api's Kanban tab via --project, then Tab -> Tasks, Shift+Tab twice -> Overview -> [A] Add ./auth-api.
 			const session = await runCliInPseudoTerminal(
 				getTestCliPath(),
 				["board", "--project", "api"],
 				root,
 				{ question: "[Kanban]", keys: "\t" },
-				{ question: "[Tasks]", keys: "\t" },
-				{ question: "[Projects]", keys: "a" },
+				{ question: "[Tasks]", keys: "\x1b[Z\x1b[Z" },
+				{ question: "[Overview]", keys: "a" },
 				{ question: "Relative", keys: "./auth-api\r" },
 				{ question: "Added", keys: "q" },
 			);
@@ -63,7 +63,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 );
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
-	"starts backlog board on Projects Home and Tab opens Kanban while Enter drills into nested workspaces",
+	"starts backlog board on Workspace Overview and Tab opens Kanban while Enter drills into nested workspaces",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-nested-pty");
 		try {
@@ -85,7 +85,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				getTestCliPath(),
 				["board"],
 				root,
-				{ question: "[Projects]", keys: "\t" },
+				{ question: "[Overview]", keys: "\t" },
 				{ question: "[Kanban]", keys: "q" },
 			);
 			expect(tabSession.timedOut, tabSession.output).toBe(false);
@@ -97,7 +97,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				["overview"],
 				root,
 				{ question: "PROJECTS", keys: "\r" },
-				{ question: "[Bksp]", keys: "\r" },
+				{ question: "Bksp", keys: "\r" },
 				{ question: "[Kanban]", keys: "q" },
 			);
 			expect(drillSession.timedOut, drillSession.output).toBe(false);
