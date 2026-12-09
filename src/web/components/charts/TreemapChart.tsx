@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { computeTreemapLayout, type TreemapDatum } from "./treemap-layout";
 
 export interface TreemapTileItem extends TreemapDatum {
@@ -16,7 +17,7 @@ export interface TreemapChartProps {
 	height?: number;
 }
 
-export function TreemapChart({ items, emptyLabel, height = 248 }: TreemapChartProps) {
+export function TreemapChart({ items, emptyLabel, height = 224 }: TreemapChartProps) {
 	if (items.length === 0) {
 		return <p className="py-8 text-center text-[13px] text-ink-3">{emptyLabel}</p>;
 	}
@@ -63,16 +64,32 @@ export function TreemapChart({ items, emptyLabel, height = 248 }: TreemapChartPr
 
 				if (item.href) {
 					return (
-						<a
+						<Link
 							key={item.id}
-							href={item.href}
+							to={item.href}
 							role="listitem"
 							title={tooltip}
 							style={style}
 							className="absolute overflow-hidden rounded-[6px] border transition-transform duration-150 hover:z-10 hover:ring-2 hover:ring-accent-strong focus-ring"
 						>
 							{inner}
-						</a>
+						</Link>
+					);
+				}
+
+				if (item.onClick) {
+					return (
+						<button
+							key={item.id}
+							type="button"
+							role="listitem"
+							title={tooltip}
+							onClick={item.onClick}
+							style={style}
+							className="absolute cursor-pointer overflow-hidden rounded-[6px] border text-left hover:z-10 hover:ring-2 hover:ring-accent-strong focus-ring"
+						>
+							{inner}
+						</button>
 					);
 				}
 
@@ -81,9 +98,8 @@ export function TreemapChart({ items, emptyLabel, height = 248 }: TreemapChartPr
 						key={item.id}
 						role="listitem"
 						title={tooltip}
-						onClick={item.onClick}
 						style={style}
-						className={`absolute overflow-hidden rounded-[6px] border ${item.onClick ? "cursor-pointer hover:ring-2 hover:ring-accent-strong" : ""}`}
+						className="absolute overflow-hidden rounded-[6px] border"
 					>
 						{inner}
 					</div>

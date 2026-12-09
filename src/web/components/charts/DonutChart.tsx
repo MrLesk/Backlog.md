@@ -77,10 +77,25 @@ export function DonutChart({
 							key={slice.key}
 							d={path}
 							fill={slice.color}
-							className={slice.onClick ? "cursor-pointer transition-all duration-150" : "transition-all duration-150"}
+							tabIndex={slice.onClick ? 0 : undefined}
+							role={slice.onClick ? "button" : undefined}
+							aria-label={`${slice.label}: ${slice.value}`}
+							className={
+								slice.onClick
+									? "cursor-pointer transition-all duration-150 focus:outline-none"
+									: "transition-all duration-150"
+							}
 							onMouseEnter={() => setHoveredKey(slice.key)}
 							onMouseLeave={() => setHoveredKey(null)}
+							onFocus={() => setHoveredKey(slice.key)}
+							onBlur={() => setHoveredKey(null)}
 							onClick={slice.onClick}
+							onKeyDown={(event) => {
+								if (slice.onClick && (event.key === "Enter" || event.key === " ")) {
+									event.preventDefault();
+									slice.onClick();
+								}
+							}}
 						>
 							<title>{`${slice.label}: ${slice.value} (${Math.round((slice.value / total) * 100)}%)`}</title>
 						</path>

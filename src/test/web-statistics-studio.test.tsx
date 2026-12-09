@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import type { Task } from "../types/index.ts";
 import Statistics from "../web/components/Statistics.tsx";
@@ -30,6 +30,11 @@ function setupDom() {
 	globalThis.navigator = activeDom.window.navigator as Navigator;
 	globalThis.localStorage = activeDom.window.localStorage;
 	activeRoot = createRoot(document.getElementById("root") as HTMLElement);
+}
+
+function LocationProbe() {
+	const location = useLocation();
+	return <div data-testid="router-location">{`${location.pathname}${location.search}`}</div>;
 }
 
 const sampleTasks: Task[] = [
@@ -243,12 +248,120 @@ describe("Web Statistics Studio 2.0", () => {
 			});
 
 			expect(document.body.textContent).toContain("Super Workspace statistics");
+			expect(document.body.textContent).toContain("Projects health & velocity");
 			expect(document.body.textContent).toContain("Portfolio volume & health");
 			expect(document.body.textContent).toContain("API Service");
 			expect(document.body.textContent).toContain("Docs Portal");
+			// Treemap sizes strictly by openTasks > 0, so completed-only Docs Portal (0 open) does not claim treemap area
+			const treemapTiles = [...document.querySelectorAll("[role='listitem']")];
+			expect(treemapTiles).toHaveLength(1);
+			expect(treemapTiles[0]?.textContent).toContain("API Service");
 			expect(wsFetchSpy).toHaveBeenCalledWith({ scopeId: undefined, windowDays: null });
 		} finally {
 			wsFetchSpy.mockRestore();
+		}
+	});
+
+	it("separates Now live cards from Selected period, auto-hides/collapses Drafts, syncs URL params, shows error banner on failed window switch, and toggles tabular chart data", async () => {
+		let failThirtyDay = true;
+		const drafts = [
+			{
+				id: "DRAFT-9",
+				title: "Collapsible parked draft idea",
+				status: "Draft",
+				assignee: [],
+				labels: [],
+				dependencies: [],
+				createdDate: "2026-11-20",
+			},
+		];
+
+		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockImplementation(async (days) => {
+			if (days === 30 && failThirtyDay) {
+				throw new Error("Transient 30d network failure");
+			}
+			return computeProjectStatistics({
+				projectName: "Backlog Studio",
+				tasks: sampleTasks,
+				drafts: days === 14 ? [] : drafts,
+				statuses: ["To Do", "In Progress", "Done"],
+				priorities: ["high", "medium", "low"],
+				types: ["feature", "bug"],
+				referenceDate: new Date("2026-12-08T12:00:00Z"),
+				windowDays: typeof days === "number" ? days : null,
+			});
+		});
+
+		try {
+			setupDom();
+			await act(async () => {
+				activeRoot?.render(
+					<MemoryRouter initialEntries={["/statistics?assignee=@alice"]}>
+						<LocationProbe />
+						<Statistics statuses={["To Do", "In Progress", "Done"]} priorities={["high", "medium", "low"]} />
+					</MemoryRouter>,
+				);
+			});
+
+			// 1. Live Now zone + Selected period separation, retired hero ring & status donut SVGs, active URL cross-filter banner
+			expect(document.body.textContent).toContain("Now");
+			expect(document.body.textContent).toContain("Selected period (All)");
+			expect(document.querySelector("svg[aria-label*='To Do:']")).toBeNull();
+			expect(document.body.textContent).toContain("Filter: assignee=@alice");
+
+			// 2. Drafts to triage is present and collapsed by default when draftCount > 0, expanding on click
+			const draftsToggle = [...document.querySelectorAll("button")].find((btn) =>
+				btn.textContent?.includes("Drafts to triage (1)"),
+			);
+			expect(draftsToggle).toBeTruthy();
+			expect(draftsToggle?.getAttribute("aria-expanded")).toBe("false");
+			expect(document.body.textContent).not.toContain("Collapsible parked draft idea");
+			await act(async () => {
+				draftsToggle?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(draftsToggle?.getAttribute("aria-expanded")).toBe("true");
+			expect(document.body.textContent).toContain("Collapsible parked draft idea");
+
+			// 3. Failed window switch keeps last loaded snapshot visible, shows role=alert banner, and recovers on Retry
+			const errSpy = spyOn(console, "error").mockImplementation(() => {});
+			const btn30d = [...document.querySelectorAll("button")].find((btn) => btn.textContent === "30d");
+			await act(async () => {
+				btn30d?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(document.querySelector("[data-testid='router-location']")?.textContent).toContain("days=30");
+			const alertBanner = document.querySelector("[role='alert']");
+			expect(alertBanner?.textContent).toContain("Failed to load statistics (showing All)");
+
+			failThirtyDay = false;
+			const retryBtn = [...(alertBanner?.querySelectorAll("button") ?? [])].find((btn) =>
+				btn.textContent?.includes("Retry"),
+			);
+			await act(async () => {
+				retryBtn?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(document.querySelector("[role='alert']")).toBeNull();
+			expect(document.body.textContent).toContain("Selected period (30d)");
+			errSpy.mockRestore();
+
+			// 4. When draftCount === 0 (14d mock above returns []), Drafts to triage section is completely hidden
+			const btn14d = [...document.querySelectorAll("button")].find((btn) => btn.textContent === "14d");
+			await act(async () => {
+				btn14d?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(document.body.textContent).not.toContain("Drafts to triage");
+
+			// 5. Show data tabular fallback on SVG charts + KPI click-through to /tasks
+			const showDataBtn = [...document.querySelectorAll("button")].find((btn) => btn.textContent === "Show data");
+			expect(showDataBtn).toBeTruthy();
+			await act(async () => {
+				showDataBtn?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			expect(document.querySelector("table")).toBeTruthy();
+
+			const readyLink = [...document.querySelectorAll("a")].find((a) => a.textContent?.includes("Ready now"));
+			expect(readyLink?.getAttribute("href")).toBe("/tasks?ready=true");
+		} finally {
+			fetchSpy.mockRestore();
 		}
 	});
 });

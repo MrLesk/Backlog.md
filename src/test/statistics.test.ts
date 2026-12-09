@@ -1,17 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import {
-	computeProjectStatistics,
-	computeWorkspaceStatistics,
-	formatDurationHoursOrDays,
-	getTaskStatistics,
-} from "../core/statistics.ts";
+import { computeProjectStatistics, computeWorkspaceStatistics, formatDurationHoursOrDays } from "../core/statistics.ts";
 import type { Decision, Document, Milestone, Task } from "../types/index.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 
 pinTimeZone("Asia/Taipei");
 
-describe("getTaskStatistics", () => {
+describe("computeProjectStatistics baseline counts & health", () => {
 	const statuses = ["To Do", "In Progress", "Done"];
+
+	const runStats = (tasks: Task[], drafts: Task[] = [], st = statuses, priorities?: readonly string[]) =>
+		computeProjectStatistics({
+			tasks,
+			drafts,
+			statuses: st,
+			priorities,
+			dependencyTasks: tasks,
+		});
 
 	// Helper to create test tasks with required fields
 	const createTask = (partial: Partial<Task>): Task => ({
@@ -36,13 +40,13 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-5", status: "Done", dependencies: ["task-4"] }),
 		];
 
-		const stats = getTaskStatistics(tasks, [], ["To Do", "Done", "Closed"]);
+		const stats = runStats(tasks, [], ["To Do", "Done", "Closed"]);
 		expect(stats.totalTasks).toBe(4);
 		expect(stats.completedTasks).toBe(2);
 		expect(stats.completionPercentage).toBe(50);
-		expect(stats.statusCounts.get("To Do")).toBe(1);
-		expect(stats.statusCounts.get("Done")).toBe(1);
-		expect(stats.statusCounts.get("Closed")).toBe(2);
+		expect(stats.statusCounts["To Do"]).toBe(1);
+		expect(stats.statusCounts.Done).toBe(1);
+		expect(stats.statusCounts.Closed).toBe(2);
 		expect(stats.projectHealth.blockedTasks.map((task) => task.id)).toEqual(["task-5"]);
 		expect(stats.projectHealth.staleTasks.map((task) => task.id)).toEqual(["task-1", "task-5"]);
 	});
@@ -53,19 +57,19 @@ describe("getTaskStatistics", () => {
 			createdDate: "2026-10-18 00:00",
 			updatedDate: "2026-10-18T23:00:00Z",
 		});
-		expect(getTaskStatistics([task], [], statuses).projectHealth.averageTaskAge).toBe(0);
+		expect(runStats([task], [], statuses).projectHealth.averageTaskAge).toBe(0);
 	});
 
 	test("handles empty task list", () => {
-		const stats = getTaskStatistics([], [], statuses);
+		const stats = runStats([], [], statuses);
 
 		expect(stats.totalTasks).toBe(0);
 		expect(stats.completedTasks).toBe(0);
 		expect(stats.completionPercentage).toBe(0);
 		expect(stats.draftCount).toBe(0);
-		expect(stats.statusCounts.get("To Do")).toBe(0);
-		expect(stats.statusCounts.get("In Progress")).toBe(0);
-		expect(stats.statusCounts.get("Done")).toBe(0);
+		expect(stats.statusCounts["To Do"]).toBe(0);
+		expect(stats.statusCounts["In Progress"]).toBe(0);
+		expect(stats.statusCounts.Done).toBe(0);
 	});
 
 	test("counts tasks by status correctly", () => {
@@ -77,14 +81,14 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-5", title: "Task 5", status: "Done" }),
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
 		expect(stats.totalTasks).toBe(5);
 		expect(stats.completedTasks).toBe(2);
 		expect(stats.completionPercentage).toBe(40);
-		expect(stats.statusCounts.get("To Do")).toBe(2);
-		expect(stats.statusCounts.get("In Progress")).toBe(1);
-		expect(stats.statusCounts.get("Done")).toBe(2);
+		expect(stats.statusCounts["To Do"]).toBe(2);
+		expect(stats.statusCounts["In Progress"]).toBe(1);
+		expect(stats.statusCounts.Done).toBe(2);
 	});
 
 	test("counts tasks by priority correctly", () => {
@@ -96,11 +100,11 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-5", title: "Task 5", status: "Done" }), // No priority
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
-		expect(stats.priorityCounts.get("high")).toBe(2);
-		expect(stats.priorityCounts.get("medium")).toBe(1);
-		expect(stats.priorityCounts.get("low")).toBe(1);
+		expect(stats.priorityCounts.high).toBe(2);
+		expect(stats.priorityCounts.medium).toBe(1);
+		expect(stats.priorityCounts.low).toBe(1);
 		expect(stats.noPriorityCount).toBe(1);
 	});
 
@@ -111,10 +115,10 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-3" }),
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses, ["None", "Very High"]);
+		const stats = runStats(tasks, [], statuses, ["None", "Very High"]);
 
-		expect(stats.priorityCounts.get("none")).toBe(1);
-		expect(stats.priorityCounts.get("very high")).toBe(1);
+		expect(stats.priorityCounts.none).toBe(1);
+		expect(stats.priorityCounts["very high"]).toBe(1);
 		expect(stats.noPriorityCount).toBe(1);
 	});
 
@@ -125,7 +129,7 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-3", title: "Draft 2", status: "" }),
 		];
 
-		const stats = getTaskStatistics(tasks, drafts, statuses);
+		const stats = runStats(tasks, drafts, statuses);
 
 		expect(stats.totalTasks).toBe(1);
 		expect(stats.draftCount).toBe(2);
@@ -170,7 +174,7 @@ describe("getTaskStatistics", () => {
 			},
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
 		expect(stats.recentActivity.created.length).toBe(1);
 		expect(stats.recentActivity.created[0]?.id).toBe("task-1");
@@ -216,7 +220,7 @@ describe("getTaskStatistics", () => {
 			},
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
 		expect(stats.projectHealth.staleTasks.length).toBe(1);
 		expect(stats.projectHealth.staleTasks[0]?.id).toBe("task-1");
@@ -230,7 +234,7 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-4", title: "Done Task", status: "Done" }),
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
 		expect(stats.projectHealth.blockedTasks.length).toBe(1);
 		expect(stats.projectHealth.blockedTasks[0]?.id).toBe("task-2");
@@ -278,7 +282,7 @@ describe("getTaskStatistics", () => {
 			},
 		];
 
-		const stats = getTaskStatistics(tasks, [], ["To Do", "In Progress", "Closed"]);
+		const stats = runStats(tasks, [], ["To Do", "In Progress", "Closed"]);
 
 		// Task 1: 10 days (active, so uses current age)
 		// Task 2: 5 days (completed, so uses creation to completion time)
@@ -294,7 +298,7 @@ describe("getTaskStatistics", () => {
 			createTask({ id: "task-3", title: "Task 3", status: "Done" }),
 		];
 
-		const stats = getTaskStatistics(tasks, [], statuses);
+		const stats = runStats(tasks, [], statuses);
 
 		expect(stats.completionPercentage).toBe(100);
 		expect(stats.completedTasks).toBe(3);

@@ -1,10 +1,13 @@
-import { type ReactNode, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import type {
-	ProjectArchetype,
-	StatisticsSnapshot,
-	StatisticsTaskRef,
-	WorkspacePortfolioNode,
+import { type ReactNode, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+	formatDurationHoursOrDays,
+	type MilestoneStatisticsRow,
+	type ProjectArchetype,
+	type StatisticsSnapshot,
+	type StatisticsTaskRef,
+	type UnblockerItem,
+	type WorkspacePortfolioNode,
 } from "../../core/statistics";
 import type { Task } from "../../types";
 import { formatPriorityLabel } from "../../utils/priority-config";
@@ -31,6 +34,63 @@ import StatusMark from "./StatusMark";
 import TaskLink, { isTaskOpeningClick } from "./TaskLink";
 
 export const SECTION_PAIR = "grid @4xl:grid-cols-2 @4xl:divide-x @4xl:divide-line-soft";
+
+export interface StatisticsRouteScope {
+	workspaceMode?: boolean;
+	scopeId?: string;
+}
+
+export interface StatisticsCrossFilter {
+	kind: "assignee" | "label" | "milestone" | "project";
+	value: string;
+}
+
+export function statisticsTasksHref(
+	params: Record<string, string | readonly string[] | undefined>,
+	scope?: StatisticsRouteScope,
+): string {
+	const base = scope?.workspaceMode && scope.scopeId ? `${projectPageBase(scope.scopeId)}/tasks` : "/tasks";
+	const search = new URLSearchParams();
+	for (const [key, raw] of Object.entries(params)) {
+		if (raw === undefined || raw === "") continue;
+		if (typeof raw === "string") {
+			search.set(key, raw);
+		} else {
+			for (const item of raw) {
+				if (item) search.append(key, item);
+			}
+		}
+	}
+	const query = search.toString();
+	return query ? `${base}?${query}` : base;
+}
+
+export function statisticsRecordHref(
+	recordPage: "/drafts" | "/decisions" | "/documentation" | "/milestones",
+	scope?: StatisticsRouteScope,
+): string {
+	if (!scope?.workspaceMode) return recordPage;
+	const prefix = scope.scopeId ? projectPageBase(scope.scopeId) : "/workspace";
+	return `${prefix}${recordPage}`;
+}
+
+export function matchesStatisticsCrossFilter(
+	ref: Pick<StatisticsTaskRef, "assignees" | "labels" | "milestone" | "projectId">,
+	filter: StatisticsCrossFilter | null,
+): boolean {
+	if (!filter) return true;
+	const target = filter.value.toLowerCase();
+	switch (filter.kind) {
+		case "assignee":
+			return ref.assignees.some((a) => a.toLowerCase() === target);
+		case "label":
+			return ref.labels.some((l) => l.toLowerCase() === target);
+		case "milestone":
+			return (ref.milestone ?? "").toLowerCase() === target;
+		case "project":
+			return (ref.projectId ?? ".").toLowerCase() === target;
+	}
+}
 
 function RecordCountChips({ counts, sortByCount = false }: { counts: Record<string, number>; sortByCount?: boolean }) {
 	const entries = Object.entries(counts).filter(([, count]) => count > 0);
@@ -61,7 +121,7 @@ export function Section({
 }) {
 	return (
 		<section className="min-w-0 border-t border-line-soft pt-5 pb-4">
-			<div className="flex items-center justify-between gap-2 panel-gutter pb-3">
+			<div className="flex flex-wrap items-center justify-between gap-2 panel-gutter pb-3">
 				<h2 className="section-caption">{title}</h2>
 				{badge}
 			</div>
@@ -110,50 +170,53 @@ export function RefTaskList({
 	if (items.length === 0) return null;
 	const idWidth = `${Math.max(4, ...items.map((t) => t.id.length))}ch`;
 
+	const renderRow = (item: StatisticsTaskRef) => {
+		const taskObj = refToMinimalTask(item);
+		const overviewProject = workspaceMode ? (item.projectId ?? ".") : undefined;
+		const showProjectChip = Boolean(workspaceMode && item.projectId && item.projectId !== ".");
+		return (
+			<li key={`${item.projectId ?? "."}:${item.id}`}>
+				<div
+					onClick={(event) => {
+						if (!isTaskOpeningClick(event)) return;
+						const target = taskLinkTarget(taskObj, addressLocation, overviewProject);
+						navigate(target.to, { state: target.state, replace: target.replace });
+					}}
+					className="grid cursor-pointer grid-cols-[14px_auto_14px_minmax(0,1fr)_auto] items-center gap-x-2.5 panel-gutter py-2 transition-colors duration-150 hover:bg-hover"
+				>
+					<PriorityBars priority={item.priority ?? undefined} priorities={priorities} />
+					<span className="font-mono text-xs font-medium text-ink-3" style={{ width: idWidth }}>
+						{item.id}
+					</span>
+					<StatusMark status={item.status} statuses={statuses} />
+					<span className="flex min-w-0 items-center gap-2">
+						{showProjectChip && (
+							<span className="inline-flex shrink-0 items-center gap-1 rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+								<ProjectMark id={item.projectId!} />
+								<span>{item.projectName ?? item.projectId}</span>
+							</span>
+						)}
+						<TaskLink
+							task={taskObj}
+							overviewProject={overviewProject}
+							title={item.title}
+							className="min-w-0 truncate rounded-[4px] text-sm font-medium text-ink focus-ring lg:text-[0.8125rem]/5"
+						>
+							{item.title}
+						</TaskLink>
+						<OpenQuestionsMark task={taskObj} />
+					</span>
+					<span className="whitespace-nowrap font-mono text-xs text-ink-3">
+						{rightLabel ? rightLabel(item) : `${item.ageDays}d`}
+					</span>
+				</div>
+			</li>
+		);
+	};
+
 	return (
 		<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
-			{items.map((item) => {
-				const taskObj = refToMinimalTask(item);
-				const overviewProject = workspaceMode ? (item.projectId ?? ".") : undefined;
-				return (
-					<li key={`${item.projectId ?? "."}:${item.id}`}>
-						<div
-							onClick={(event) => {
-								if (!isTaskOpeningClick(event)) return;
-								const target = taskLinkTarget(taskObj, addressLocation, overviewProject);
-								navigate(target.to, { state: target.state, replace: target.replace });
-							}}
-							className="grid cursor-pointer grid-cols-[14px_auto_14px_minmax(0,1fr)_auto] items-center gap-x-2.5 panel-gutter py-2 transition-colors duration-150 hover:bg-hover"
-						>
-							<PriorityBars priority={item.priority ?? undefined} priorities={priorities} />
-							<span className="font-mono text-xs font-medium text-ink-3" style={{ width: idWidth }}>
-								{item.id}
-							</span>
-							<StatusMark status={item.status} statuses={statuses} />
-							<span className="flex min-w-0 items-center gap-2">
-								{workspaceMode && item.projectId && item.projectId !== "." && (
-									<span className="inline-flex shrink-0 items-center gap-1 rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
-										<ProjectMark id={item.projectId} />
-										<span>{item.projectName ?? item.projectId}</span>
-									</span>
-								)}
-								<TaskLink
-									task={taskObj}
-									overviewProject={overviewProject}
-									title={item.title}
-									className="min-w-0 truncate rounded-[4px] text-sm font-medium text-ink focus-ring lg:text-[0.8125rem]/5"
-								>
-									{item.title}
-								</TaskLink>
-								<OpenQuestionsMark task={taskObj} />
-							</span>
-							<span className="whitespace-nowrap font-mono text-xs text-ink-3">
-								{rightLabel ? rightLabel(item) : `${item.ageDays}d`}
-							</span>
-						</div>
-					</li>
-				);
-			})}
+			{items.map(renderRow)}
 		</ul>
 	);
 }
@@ -201,30 +264,126 @@ function archetypeMeta(
 	}
 }
 
+type PortfolioSortKey = "tree" | "open" | "blocked" | "waiting" | "friction";
+
+function sortPortfolioNodes(
+	nodes: readonly WorkspacePortfolioNode[],
+	sortKey: PortfolioSortKey,
+): WorkspacePortfolioNode[] {
+	if (sortKey === "tree") return [...nodes];
+	return [...nodes].sort((a, b) => {
+		if (sortKey === "open") return b.openTasks - a.openTasks || a.name.localeCompare(b.name);
+		if (sortKey === "blocked") return b.stages.blocked - a.stages.blocked || b.openTasks - a.openTasks;
+		if (sortKey === "waiting") return b.waitingCount - a.waitingCount || b.openTasks - a.openTasks;
+		return b.frictionScore - a.frictionScore || b.openTasks - a.openTasks;
+	});
+}
+
+function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey: PortfolioSortKey }) {
+	const { t } = useI18n();
+	const meta = archetypeMeta(node.archetype, t);
+	const depth = sortKey === "tree" && node.treePath ? node.treePath.split("/").length - 1 : 0;
+	const statsHref = node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`;
+	const tasksHref = node.id === "." ? "/tasks" : `${projectPageBase(node.id)}/tasks`;
+
+	return (
+		<li className="panel-gutter py-2.5 transition-colors hover:bg-hover">
+			<div className="grid grid-cols-1 items-center gap-3 @3xl:grid-cols-[minmax(190px,1.4fr)_auto_minmax(140px,1fr)_auto_auto]">
+				<div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 14 }}>
+					{node.id !== "." && <ProjectMark id={node.id} />}
+					<Link to={statsHref} className="truncate text-[13.5px] font-semibold text-ink hover:underline focus-ring">
+						{node.name}
+					</Link>
+					{node.isSuperproject && (
+						<span className="rounded-chip border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2">
+							{node.repoCount}
+						</span>
+					)}
+					{!node.isSuperproject && !node.error && (
+						<span
+							title={node.archetypeReason}
+							className={`rounded-chip px-1.5 py-0.5 text-[11px] font-medium ${meta.chipClass}`}
+						>
+							{meta.label}
+						</span>
+					)}
+					{node.error && (
+						<span
+							title={node.error}
+							className="rounded-chip bg-blocked-bg px-1.5 py-0.5 font-mono text-[10.5px] text-blocked"
+						>
+							Error
+						</span>
+					)}
+				</div>
+
+				<Link
+					to={tasksHref}
+					className="flex items-center gap-1.5 rounded-control font-mono text-xs text-ink-2 hover:text-ink hover:underline focus-ring"
+				>
+					<span>{`${node.openTasks} open / ${node.totalTasks}`}</span>
+					<span className="text-ink-3">{`(${node.completionPercentage}%)`}</span>
+				</Link>
+
+				<StackedBar
+					heightClass="h-2"
+					segments={[
+						{
+							key: "active",
+							label: t("stats.inProgress"),
+							value: node.stages.inProgress,
+							color: "var(--color-accent-strong)",
+						},
+						{ key: "ready", label: t("stats.readyNow"), value: node.stages.ready, color: "var(--color-syntax-string)" },
+						{ key: "blocked", label: t("stats.blocked"), value: node.stages.blocked, color: "var(--color-blocked)" },
+						{ key: "done", label: t("stats.completed"), value: node.stages.done, color: "var(--color-ink)" },
+					]}
+				/>
+
+				<Sparkline values={node.weeklyCompletedSeries} width={72} height={20} />
+
+				<div className="flex items-center justify-end gap-2 font-mono text-xs text-ink-3">
+					{node.waitingCount > 0 && (
+						<Link
+							to={`${tasksHref}?needsFeedback=true`}
+							className="rounded-chip bg-you-bg px-1.5 py-0.5 font-medium text-you hover:underline focus-ring"
+						>
+							{`? ${node.waitingCount}`}
+						</Link>
+					)}
+					<span>{t("stats.daysShort", { days: node.medianLeadTimeDays })}</span>
+				</div>
+			</div>
+		</li>
+	);
+}
+
 export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot }) {
 	const { t } = useI18n();
 	const [archetypeFilter, setArchetypeFilter] = useState<ProjectArchetype | "all">("all");
+	const [sortKey, setSortKey] = useState<PortfolioSortKey>("tree");
 	const portfolio = snapshot.portfolio;
 	if (!portfolio || portfolio.nodes.length === 0) {
 		return <EmptyLine text={t("stats.noTasks")} />;
 	}
 
 	const leafNodes = portfolio.nodes.filter((n) => !n.isSuperproject && !n.error);
-	const treemapItems: TreemapTileItem[] = (leafNodes.length > 0 ? leafNodes : portfolio.nodes)
-		.filter((n) => !n.error)
-		.map((node) => {
-			const meta = archetypeMeta(node.archetype, t);
-			return {
-				id: node.id,
-				value: Math.max(1, node.openTasks || node.totalTasks),
-				title: node.lineage,
-				subtitle: `${node.openTasks} open / ${node.totalTasks} (${node.completionPercentage}%)`,
-				badge: `${meta.label} · ${node.stages.ready} ready`,
-				fill: meta.tileFill,
-				borderColor: meta.borderColor,
-				href: node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`,
-			};
-		});
+	const openTreemapSource = (leafNodes.length > 0 ? leafNodes : portfolio.nodes).filter(
+		(n) => !n.error && n.openTasks > 0,
+	);
+	const treemapItems: TreemapTileItem[] = openTreemapSource.map((node) => {
+		const meta = archetypeMeta(node.archetype, t);
+		return {
+			id: node.id,
+			value: node.openTasks,
+			title: node.lineage,
+			subtitle: `${node.openTasks} open / ${node.totalTasks} (${node.completionPercentage}%)`,
+			badge: `${meta.label} · ${node.stages.ready} ready`,
+			fill: meta.tileFill,
+			borderColor: meta.borderColor,
+			href: node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`,
+		};
+	});
 
 	const allFilterPills: Array<{ key: ProjectArchetype | "all"; label: string; count: number }> = [
 		{ key: "all", label: t("stats.windowAll"), count: portfolio.nodes.length },
@@ -236,116 +395,131 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 	];
 	const filterPills = allFilterPills.filter((item) => item.key === "all" || item.count > 0);
 
-	const visibleNodes = portfolio.nodes.filter(
-		(node) => archetypeFilter === "all" || node.archetype === archetypeFilter,
-	);
+	const visibleNodes = useMemo(() => {
+		const filtered = portfolio.nodes.filter((node) => archetypeFilter === "all" || node.archetype === archetypeFilter);
+		return sortPortfolioNodes(filtered, sortKey);
+	}, [portfolio.nodes, archetypeFilter, sortKey]);
+
+	const sortOptions: Array<{ key: PortfolioSortKey; label: string }> = [
+		{ key: "tree", label: "Hierarchy" },
+		{ key: "open", label: "Open" },
+		{ key: "blocked", label: t("stats.blocked") },
+		{ key: "waiting", label: "Waiting" },
+		{ key: "friction", label: "Friction" },
+	];
 
 	return (
 		<div>
-			<Section title={t("stats.portfolioTreemap")}>
-				<div className="panel-gutter">
-					<TreemapChart items={treemapItems} emptyLabel={t("stats.noTasks")} />
-				</div>
-			</Section>
-
 			<Section
 				title={t("stats.portfolioMatrix")}
 				badge={
-					<div className="flex flex-wrap items-center gap-1">
-						{filterPills.map((pill) => (
-							<button
-								key={pill.key}
-								type="button"
-								onClick={() => setArchetypeFilter(pill.key)}
-								className={`cursor-pointer rounded-chip px-2 py-0.5 font-mono text-[11px] transition-colors focus-ring ${
-									archetypeFilter === pill.key
-										? "bg-ink text-on-ink"
-										: "bg-surface-2 text-ink-2 hover:bg-hover hover:text-ink"
-								}`}
-							>
-								{pill.label} {pill.count}
-							</button>
-						))}
+					<div className="flex flex-wrap items-center gap-2">
+						<div className="flex flex-wrap items-center gap-1">
+							{filterPills.map((pill) => (
+								<button
+									key={pill.key}
+									type="button"
+									onClick={() => setArchetypeFilter(pill.key)}
+									className={`cursor-pointer rounded-chip px-2 py-0.5 font-mono text-[11px] transition-colors focus-ring ${
+										archetypeFilter === pill.key
+											? "bg-ink text-on-ink"
+											: "bg-surface-2 text-ink-2 hover:bg-hover hover:text-ink"
+									}`}
+								>
+									{`${pill.label} ${pill.count}`}
+								</button>
+							))}
+						</div>
+						<div className="flex items-center gap-1 border-l border-line-soft pl-2">
+							{sortOptions.map((opt) => (
+								<button
+									key={opt.key}
+									type="button"
+									onClick={() => setSortKey(opt.key)}
+									className={`cursor-pointer rounded-chip px-1.5 py-0.5 font-mono text-[10.5px] transition-colors focus-ring ${
+										sortKey === opt.key ? "bg-surface text-ink ring-1 ring-inset ring-line" : "text-ink-3 hover:text-ink"
+									}`}
+								>
+									{opt.label}
+								</button>
+							))}
+						</div>
 					</div>
 				}
 			>
 				<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
-					{visibleNodes.map((node: WorkspacePortfolioNode) => {
-						const meta = archetypeMeta(node.archetype, t);
-						const depth = node.treePath ? node.treePath.split("/").length - 1 : 0;
-						const href = node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`;
-						return (
-							<li key={node.id} className="panel-gutter py-2.5 transition-colors hover:bg-hover">
-								<div className="grid grid-cols-1 items-center gap-3 @3xl:grid-cols-[minmax(180px,1.3fr)_auto_minmax(140px,1fr)_auto_auto]">
-									<div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 14 }}>
-										{node.id !== "." && <ProjectMark id={node.id} />}
-										<a
-											href={href}
-											className="truncate text-[13.5px] font-semibold text-ink hover:underline focus-ring"
-										>
-											{node.name}
-										</a>
-										{node.isSuperproject && (
-											<span className="rounded-chip border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2">
-												{node.repoCount}
-											</span>
-										)}
-										{!node.isSuperproject && !node.error && (
-											<span className={`rounded-chip px-1.5 py-0.5 text-[11px] font-medium ${meta.chipClass}`}>
-												{meta.label}
-											</span>
-										)}
-									</div>
-
-									<div className="flex items-center gap-2 font-mono text-xs text-ink-2">
-										<span>
-											{node.openTasks} open / {node.totalTasks}
-										</span>
-										<span className="text-ink-3">({node.completionPercentage}%)</span>
-									</div>
-
-									<StackedBar
-										heightClass="h-2"
-										segments={[
-											{ key: "done", label: t("stats.completed"), value: node.stages.done, color: "var(--color-ink)" },
-											{
-												key: "active",
-												label: t("stats.inProgress"),
-												value: node.stages.inProgress,
-												color: "var(--color-accent-strong)",
-											},
-											{
-												key: "ready",
-												label: t("stats.readyNow"),
-												value: node.stages.ready,
-												color: "var(--color-syntax-string)",
-											},
-											{
-												key: "blocked",
-												label: t("stats.blocked"),
-												value: node.stages.blocked,
-												color: "var(--color-blocked)",
-											},
-										]}
-									/>
-
-									<Sparkline values={node.weeklyCompletedSeries} width={72} height={20} />
-
-									<div className="flex items-center justify-end gap-2 font-mono text-xs text-ink-3">
-										{node.waitingCount > 0 && (
-											<span className="rounded-chip bg-you-bg px-1.5 py-0.5 font-medium text-you">
-												? {node.waitingCount}
-											</span>
-										)}
-										<span>{t("stats.daysShort", { days: node.medianLeadTimeDays })}</span>
-									</div>
-								</div>
-							</li>
-						);
-					})}
+					{visibleNodes.map((node) => (
+						<PortfolioRow key={node.id} node={node} sortKey={sortKey} />
+					))}
 				</ul>
 			</Section>
+
+			<Section
+				title={t("stats.portfolioTreemap")}
+				badge={<span className="font-mono text-xs text-ink-3">Sized by open tasks</span>}
+			>
+				<div className="panel-gutter">
+					<TreemapChart items={treemapItems} emptyLabel="No open tasks across projects" />
+				</div>
+			</Section>
 		</div>
+	);
+}
+
+function UnblockerRow({
+	item,
+	maxImpact,
+	workspaceMode,
+}: {
+	item: UnblockerItem;
+	maxImpact: number;
+	workspaceMode: boolean;
+}) {
+	const { t } = useI18n();
+	const pct = Math.max(4, Math.round((item.transitiveDependentsCount / maxImpact) * 100));
+	const taskObj = refToMinimalTask(item);
+	const overviewProject = workspaceMode ? (item.projectId ?? ".") : undefined;
+	const stateText = item.needsFeedback ? t("stats.waitingOnYou") : item.isReady ? t("stats.readyNow") : item.status;
+	const milestoneSuffix = item.gatedMilestones.length > 0 ? ` · ${item.gatedMilestones.join(", ")}` : "";
+
+	return (
+		<li className="space-y-1.5 panel-gutter py-2.5">
+			<div className="flex items-center justify-between gap-2 text-[13px]">
+				<span className="flex min-w-0 items-center gap-2">
+					{workspaceMode && item.projectId && item.projectId !== "." && <ProjectMark id={item.projectId} />}
+					<span className="font-mono text-xs text-ink-3">{item.id}</span>
+					<TaskLink
+						task={taskObj}
+						overviewProject={overviewProject}
+						className="truncate font-medium text-ink hover:underline focus-ring"
+					>
+						{item.title}
+					</TaskLink>
+				</span>
+				<span className="flex shrink-0 items-center gap-1.5">
+					{item.immediateReadyCount > 0 && (
+						<span className="rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-text">
+							{`${item.immediateReadyCount} ready next`}
+						</span>
+					)}
+					<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-blocked">
+						{t("stats.unblocksCount", { count: item.transitiveDependentsCount })}
+					</span>
+				</span>
+			</div>
+			<div className="flex items-center gap-2">
+				<div className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-surface-2">
+					<div
+						className="h-full rounded-[3px]"
+						style={{
+							width: `${pct}%`,
+							backgroundColor: item.isReady ? "var(--color-accent-strong)" : "var(--color-blocked)",
+						}}
+					/>
+				</div>
+				<span className="font-mono text-[11px] text-ink-3">{`${stateText}${milestoneSuffix}`}</span>
+			</div>
+		</li>
 	);
 }
 
@@ -354,18 +528,25 @@ export function BottlenecksTabView({
 	statuses,
 	priorities,
 	workspaceMode,
+	scopeId,
+	crossFilter,
 }: {
 	snapshot: StatisticsSnapshot;
 	statuses: string[];
 	priorities?: string[];
 	workspaceMode: boolean;
+	scopeId?: string;
+	crossFilter?: StatisticsCrossFilter | null;
 }) {
 	const { t } = useI18n();
 	const { bottlenecks, waiting, timings } = snapshot;
 	const [healthSlice, setHealthSlice] = useState<"blocked" | "stalled" | "stale" | "overdue">("blocked");
+	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
 
-	const unblockers = bottlenecks.unblockers.items.slice(0, 10);
-	const maxImpact = Math.max(1, ...unblockers.map((u) => u.transitiveDependentsCount));
+	const unblockers = bottlenecks.unblockers.items
+		.filter((u) => matchesStatisticsCrossFilter(u, crossFilter ?? null))
+		.slice(0, 10);
+	const maxImpact = Math.max(1, ...unblockers.map((u) => Math.max(u.immediateReadyCount, u.transitiveDependentsCount)));
 
 	const healthGroups = {
 		blocked: bottlenecks.blockedTasks,
@@ -373,7 +554,21 @@ export function BottlenecksTabView({
 		stale: bottlenecks.staleBacklogTasks,
 		overdue: bottlenecks.overdueTasks,
 	};
-	const activeGroup = healthGroups[healthSlice];
+	const filteredHealthItems = healthGroups[healthSlice].items.filter((item) =>
+		matchesStatisticsCrossFilter(item, crossFilter ?? null),
+	);
+
+	const responseStats = waiting.humanResponseTime;
+	const responseDisplay =
+		responseStats.answeredCount > 0
+			? formatDurationHoursOrDays(responseStats.medianHours, Math.round(responseStats.medianHours / 24))
+			: "n/a";
+
+	const healthRightLabel = (item: StatisticsTaskRef) => {
+		if (healthSlice === "blocked" && item.blockerSummary) return item.blockerSummary;
+		if (healthSlice === "overdue" && item.dueDate) return item.dueDate;
+		return `${item.daysSinceUpdate}d`;
+	};
 
 	return (
 		<div>
@@ -386,45 +581,14 @@ export function BottlenecksTabView({
 						<EmptyLine text={t("stats.noBlockers")} />
 					) : (
 						<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
-							{unblockers.map((u) => {
-								const pct = Math.max(12, Math.round((u.transitiveDependentsCount / maxImpact) * 100));
-								const taskObj = refToMinimalTask(u);
-								const overviewProject = workspaceMode ? (u.projectId ?? ".") : undefined;
-								return (
-									<li key={`${u.projectId ?? "."}:${u.id}`} className="space-y-1.5 panel-gutter py-2.5">
-										<div className="flex items-center justify-between gap-2 text-[13px]">
-											<span className="flex min-w-0 items-center gap-2">
-												{workspaceMode && u.projectId && u.projectId !== "." && <ProjectMark id={u.projectId} />}
-												<span className="font-mono text-xs text-ink-3">{u.id}</span>
-												<TaskLink
-													task={taskObj}
-													overviewProject={overviewProject}
-													className="truncate font-medium text-ink hover:underline focus-ring"
-												>
-													{u.title}
-												</TaskLink>
-											</span>
-											<span className="shrink-0 rounded-chip bg-blocked-bg px-1.5 py-0.5 font-mono text-[11px] font-medium text-blocked">
-												{t("stats.unblocksCount", { count: u.transitiveDependentsCount })}
-											</span>
-										</div>
-										<div className="flex items-center gap-2">
-											<div className="h-1.5 flex-1 overflow-hidden rounded-[3px] bg-surface-2">
-												<div
-													className="h-full rounded-[3px]"
-													style={{
-														width: `${pct}%`,
-														backgroundColor: u.isReady ? "var(--color-accent-strong)" : "var(--color-blocked)",
-													}}
-												/>
-											</div>
-											<span className="font-mono text-[11px] text-ink-3">
-												{u.needsFeedback ? t("stats.waitingOnYou") : u.isReady ? t("stats.readyNow") : u.status}
-											</span>
-										</div>
-									</li>
-								);
-							})}
+							{unblockers.map((u) => (
+								<UnblockerRow
+									key={`${u.projectId ?? "."}:${u.id}`}
+									item={u}
+									maxImpact={maxImpact}
+									workspaceMode={workspaceMode}
+								/>
+							))}
 						</ul>
 					)}
 				</Section>
@@ -435,7 +599,10 @@ export function BottlenecksTabView({
 				>
 					<div className="space-y-3 panel-gutter">
 						<div className="grid grid-cols-3 gap-2.5">
-							<div className="rounded-control border border-line bg-surface p-2.5">
+							<Link
+								to={statisticsTasksHref({ needsFeedback: "true" }, routeScope)}
+								className="rounded-control border border-line bg-surface p-2.5 transition-colors hover:bg-hover focus-ring"
+							>
 								<p className="font-mono text-base font-semibold text-you">{waiting.openQuestionsCount}</p>
 								<p className="text-xs text-ink-2">Questions</p>
 								{waiting.downstreamBlockedByQuestionsCount > 0 && (
@@ -443,14 +610,17 @@ export function BottlenecksTabView({
 										{t("stats.downstreamHeld", { count: waiting.downstreamBlockedByQuestionsCount })}
 									</p>
 								)}
-							</div>
-							<div className="rounded-control border border-line bg-surface p-2.5">
+							</Link>
+							<Link
+								to={statisticsRecordHref("/decisions", routeScope)}
+								className="rounded-control border border-line bg-surface p-2.5 transition-colors hover:bg-hover focus-ring"
+							>
 								<p className="font-mono text-base font-semibold text-ink">{waiting.proposedDecisionsCount}</p>
-								<p className="text-xs text-ink-2">Decisions</p>
-							</div>
+								<p className="text-xs text-ink-2">Proposed decisions</p>
+							</Link>
 							<div className="rounded-control border border-line bg-surface p-2.5">
-								<p className="font-mono text-base font-semibold text-ink">{waiting.draftCount}</p>
-								<p className="text-xs text-ink-2">{t("stats.drafts")}</p>
+								<p className="font-mono text-base font-semibold text-ink">{responseDisplay}</p>
+								<p className="text-xs text-ink-2">Median answer time</p>
 							</div>
 						</div>
 
@@ -475,7 +645,9 @@ export function BottlenecksTabView({
 													{q.questionBody}
 												</TaskLink>
 											</span>
-											<span className="shrink-0 font-mono text-xs text-ink-3">{q.waitingDays}d</span>
+											<span className="shrink-0 font-mono text-xs text-ink-3">
+												{`${q.additionalQuestions > 0 ? `+${q.additionalQuestions} · ` : ""}${q.waitingDays}d`}
+											</span>
 										</li>
 									);
 								})}
@@ -533,21 +705,34 @@ export function BottlenecksTabView({
 										: "bg-surface-2 text-ink-2 hover:bg-hover hover:text-ink"
 								}`}
 							>
-								{label} ({count})
+								{`${label} (${count})`}
 							</button>
 						))}
 					</div>
 				}
 			>
-				{activeGroup.items.length > 0 ? (
+				{healthSlice === "blocked" && bottlenecks.blockedTasks.total > 0 && (
+					<div className="flex flex-wrap items-center gap-2 border-t border-line-soft panel-gutter py-2 font-mono text-xs text-ink-2">
+						<span>{`${bottlenecks.blockedByWorkCount} on open work`}</span>
+						{bottlenecks.blockedByUnknownCount > 0 && (
+							<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-blocked">
+								{`${bottlenecks.blockedByUnknownCount} unknown ID`}
+							</span>
+						)}
+						{bottlenecks.blockedByAbandonedCount > 0 && (
+							<span className="rounded-chip bg-you-bg px-1.5 py-0.5 text-you">
+								{`${bottlenecks.blockedByAbandonedCount} archived unfinished`}
+							</span>
+						)}
+					</div>
+				)}
+				{filteredHealthItems.length > 0 ? (
 					<RefTaskList
-						items={activeGroup.items.slice(0, 25)}
+						items={filteredHealthItems.slice(0, 25)}
 						statuses={statuses}
 						priorities={priorities}
 						workspaceMode={workspaceMode}
-						rightLabel={(item) =>
-							healthSlice === "overdue" && item.dueDate ? item.dueDate : `${item.daysSinceUpdate}d`
-						}
+						rightLabel={healthRightLabel}
 					/>
 				) : (
 					<EmptyLine text={t("stats.noTasks")} />
@@ -566,26 +751,96 @@ const TYPE_PALETTE = [
 	"var(--color-ink-2)",
 ];
 
+function MilestoneProgressItem({ row, routeScope }: { row: MilestoneStatisticsRow; routeScope: StatisticsRouteScope }) {
+	const { t } = useI18n();
+	const riskBadge = row.isOverdue ? (
+		<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-blocked">OVERDUE</span>
+	) : row.atRisk ? (
+		<span className="rounded-chip bg-you-bg px-1.5 py-0.5 text-you">AT RISK</span>
+	) : null;
+
+	return (
+		<li className="space-y-2 panel-gutter py-3">
+			<div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+				<Link
+					to={statisticsTasksHref({ milestone: row.id }, routeScope)}
+					className="font-medium text-ink hover:underline focus-ring"
+				>
+					{row.title} <span className="font-mono text-xs text-ink-3">{`(${row.done}/${row.total})`}</span>
+				</Link>
+				<span className="flex items-center gap-2 font-mono text-xs">
+					{row.dueDate && <span className="text-ink-3">{row.dueDate}</span>}
+					{row.projectedWeeksRemaining !== null && row.projectedWeeksRemaining > 0 && (
+						<span className="text-ink-3">{`~${row.projectedWeeksRemaining}w`}</span>
+					)}
+					{riskBadge}
+					<span className="font-semibold text-ink">{`${row.progressPercentage}%`}</span>
+				</span>
+			</div>
+			<StackedBar
+				heightClass="h-2"
+				segments={[
+					{ key: "done", label: t("stats.completed"), value: row.done, color: "var(--color-ink)" },
+					{ key: "active", label: t("stats.inProgress"), value: row.inProgress, color: "var(--color-accent-strong)" },
+					{ key: "ready", label: t("stats.readyNow"), value: row.ready, color: "var(--color-syntax-string)" },
+					{ key: "blocked", label: t("stats.blocked"), value: row.blocked, color: "var(--color-blocked)" },
+				]}
+			/>
+		</li>
+	);
+}
+
+function RigorGauge({
+	percent,
+	color,
+	label,
+	detail,
+}: {
+	percent: number;
+	color: string;
+	label: string;
+	detail: string;
+}) {
+	return (
+		<div className="flex items-center gap-3">
+			<GaugeRing percent={percent} size={56} color={color} />
+			<div>
+				<p className="text-xs font-medium text-ink">{label}</p>
+				<p className="font-mono text-xs text-ink-3">{detail}</p>
+			</div>
+		</div>
+	);
+}
+
 export function DeliveryAndRigorTabView({
 	snapshot,
 	statuses,
 	priorities,
 	workspaceMode,
+	scopeId,
 }: {
 	snapshot: StatisticsSnapshot;
 	statuses: string[];
 	priorities?: string[];
 	workspaceMode: boolean;
+	scopeId?: string;
 }) {
 	const { t } = useI18n();
+	const navigate = useNavigate();
 	const { delivery, distributions, rigor, records, summary } = snapshot;
+	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
 
 	const typeSlices: DonutSliceItem[] = distributions.types.map((row, idx) => ({
 		key: row.type,
 		label: row.type,
 		value: row.total,
 		color: row.type.toLowerCase() === "bug" ? "var(--color-blocked)" : TYPE_PALETTE[idx % TYPE_PALETTE.length]!,
+		onClick: row.type !== "untyped" ? () => navigate(statisticsTasksHref({ type: row.type }, routeScope)) : undefined,
 	}));
+
+	const populatedMilestones = delivery.milestones.filter((m) => m.total > 0);
+	const emptyMilestones = delivery.milestones.filter((m) => m.total === 0);
+	const audit = rigor.finishedCoreLoopAudit;
 
 	return (
 		<div>
@@ -594,53 +849,18 @@ export function DeliveryAndRigorTabView({
 					{delivery.milestones.length === 0 ? (
 						<EmptyLine text={t("milestones.noMilestones")} />
 					) : (
-						<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
-							{delivery.milestones.map((m) => (
-								<li key={`${m.projectId ?? "."}:${m.id}`} className="space-y-2 panel-gutter py-3">
-									<div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-										<span className="font-medium text-ink">
-											{m.title}{" "}
-											<span className="font-mono text-xs text-ink-3">
-												({m.done}/{m.total})
-											</span>
-										</span>
-										<span className="flex items-center gap-2 font-mono text-xs">
-											{m.dueDate && <span className="text-ink-3">{m.dueDate}</span>}
-											{m.isOverdue ? (
-												<span className="rounded-chip bg-blocked-bg px-1.5 py-0.5 text-blocked">OVERDUE</span>
-											) : m.atRisk ? (
-												<span className="rounded-chip bg-you-bg px-1.5 py-0.5 text-you">AT RISK</span>
-											) : null}
-											<span className="font-semibold text-ink">{m.progressPercentage}%</span>
-										</span>
-									</div>
-									<StackedBar
-										heightClass="h-2"
-										segments={[
-											{ key: "done", label: t("stats.completed"), value: m.done, color: "var(--color-ink)" },
-											{
-												key: "active",
-												label: t("stats.inProgress"),
-												value: m.inProgress,
-												color: "var(--color-accent-strong)",
-											},
-											{
-												key: "ready",
-												label: t("stats.readyNow"),
-												value: m.ready,
-												color: "var(--color-syntax-string)",
-											},
-											{
-												key: "blocked",
-												label: t("stats.blocked"),
-												value: m.blocked,
-												color: "var(--color-blocked)",
-											},
-										]}
-									/>
-								</li>
-							))}
-						</ul>
+						<>
+							<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
+								{populatedMilestones.map((m) => (
+									<MilestoneProgressItem key={`${m.projectId ?? "."}:${m.id}`} row={m} routeScope={routeScope} />
+								))}
+							</ul>
+							{emptyMilestones.length > 0 && (
+								<p className="border-t border-line-soft panel-gutter py-2.5 text-xs text-ink-3">
+									{`No assigned tasks: ${emptyMilestones.map((m) => `${m.title} (${m.id})`).join(", ")}`}
+								</p>
+							)}
+						</>
 					)}
 				</Section>
 
@@ -660,28 +880,24 @@ export function DeliveryAndRigorTabView({
 				<Section title={t("stats.coreLoopRigor")}>
 					<div className="space-y-4 panel-gutter">
 						<div className="flex flex-wrap items-center gap-6">
-							<div className="flex items-center gap-3">
-								<GaugeRing
-									percent={rigor.acceptanceCriteria.percentage}
-									size={56}
-									color="var(--color-accent-strong)"
-								/>
-								<div>
-									<p className="text-xs font-medium text-ink">{t("stats.acceptanceCriteria")}</p>
-									<p className="font-mono text-xs text-ink-3">
-										{rigor.acceptanceCriteria.checked}/{rigor.acceptanceCriteria.total}
-									</p>
-								</div>
-							</div>
-							<div className="flex items-center gap-3">
-								<GaugeRing percent={rigor.definitionOfDone.percentage} size={56} color="var(--color-ink)" />
-								<div>
-									<p className="text-xs font-medium text-ink">{t("stats.definitionOfDone")}</p>
-									<p className="font-mono text-xs text-ink-3">
-										{rigor.definitionOfDone.checked}/{rigor.definitionOfDone.total}
-									</p>
-								</div>
-							</div>
+							<RigorGauge
+								percent={rigor.activeWipAcceptanceCriteria.percentage}
+								color="var(--color-accent-strong)"
+								label={`${t("stats.acceptanceCriteria")} (WIP)`}
+								detail={`${rigor.activeWipAcceptanceCriteria.checked}/${rigor.activeWipAcceptanceCriteria.total}`}
+							/>
+							<RigorGauge
+								percent={rigor.activeWipDefinitionOfDone.percentage}
+								color="var(--color-ink)"
+								label={`${t("stats.definitionOfDone")} (WIP)`}
+								detail={`${rigor.activeWipDefinitionOfDone.checked}/${rigor.activeWipDefinitionOfDone.total}`}
+							/>
+							<RigorGauge
+								percent={audit.fullLoopPercentage}
+								color="var(--color-syntax-string)"
+								label="Finished full Core Loop"
+								detail={`${audit.fullLoopCount}/${audit.totalDone} done`}
+							/>
 						</div>
 
 						<div className="grid grid-cols-3 gap-2 font-mono text-xs">
@@ -694,8 +910,8 @@ export function DeliveryAndRigorTabView({
 								<p className="font-sans text-ink-2">{t("stats.onBoardCleanup", { count: summary.boardDoneCount })}</p>
 							</div>
 							<div className="rounded-control bg-surface-2 p-2.5">
-								<p className="text-sm font-semibold text-ink">{rigor.promotedDecisionsCount}</p>
-								<p className="font-sans text-ink-2">Promoted answers</p>
+								<p className="text-sm font-semibold text-ink">{rigor.readyToCloseParents.length}</p>
+								<p className="font-sans text-ink-2">Parents ready to close</p>
 							</div>
 						</div>
 					</div>
@@ -715,9 +931,14 @@ export function DeliveryAndRigorTabView({
 					<div className="space-y-4 panel-gutter">
 						<div>
 							<div className="flex items-center justify-between text-xs">
-								<span className="font-medium text-ink">{t("nav.docs")}</span>
+								<Link
+									to={statisticsRecordHref("/documentation", routeScope)}
+									className="font-medium text-ink hover:underline focus-ring"
+								>
+									{t("nav.docs")}
+								</Link>
 								<span className="font-mono text-ink-2">
-									{records.documents.active} active · {records.documents.archived} archived
+									{`${records.documents.active} active · ${records.documents.archived} archived`}
 								</span>
 							</div>
 							<RecordCountChips counts={records.documents.byLabel} sortByCount />
@@ -725,9 +946,14 @@ export function DeliveryAndRigorTabView({
 
 						<div>
 							<div className="flex items-center justify-between text-xs">
-								<span className="font-medium text-ink">{t("nav.decisions")}</span>
+								<Link
+									to={statisticsRecordHref("/decisions", routeScope)}
+									className="font-medium text-ink hover:underline focus-ring"
+								>
+									{t("nav.decisions")}
+								</Link>
 								<span className="font-mono text-ink-2">
-									{records.decisions.active} active · {records.decisions.archived} archived
+									{`${records.decisions.active} active · ${records.decisions.archived} archived`}
 								</span>
 							</div>
 							<RecordCountChips counts={records.decisions.byStatus} />
@@ -740,12 +966,8 @@ export function DeliveryAndRigorTabView({
 									{delivery.epics.slice(0, 5).map((epic) => (
 										<li key={`${epic.projectId ?? "."}:${epic.id}`} className="text-xs">
 											<div className="mb-1 flex items-center justify-between gap-2">
-												<span className="truncate font-medium text-ink">
-													<span className="font-mono text-ink-3">{epic.id}</span> {epic.title}
-												</span>
-												<span className="font-mono text-ink-2">
-													{epic.completedSubtasks}/{epic.totalSubtasks}
-												</span>
+												<span className="truncate font-medium text-ink">{`${epic.id} ${epic.title}`}</span>
+												<span className="font-mono text-ink-2">{`${epic.completedSubtasks}/${epic.totalSubtasks}`}</span>
 											</div>
 											<StackedBar
 												heightClass="h-1.5"
@@ -765,10 +987,7 @@ export function DeliveryAndRigorTabView({
 													{
 														key: "rem",
 														label: t("stats.remaining"),
-														value: Math.max(
-															0,
-															epic.totalSubtasks - epic.completedSubtasks - epic.inProgressSubtasks,
-														),
+														value: Math.max(0, epic.totalSubtasks - epic.completedSubtasks - epic.inProgressSubtasks),
 														color: "var(--color-ink-3)",
 													},
 												]}
@@ -785,14 +1004,25 @@ export function DeliveryAndRigorTabView({
 	);
 }
 
-export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsSnapshot }) {
+export function WorkloadAndHotspotsTabView({
+	snapshot,
+	workspaceMode,
+	scopeId,
+}: {
+	snapshot: StatisticsSnapshot;
+	workspaceMode?: boolean;
+	scopeId?: string;
+}) {
 	const { t } = useI18n();
+	const navigate = useNavigate();
 	const { distributions, rigor, summary } = snapshot;
+	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
 
 	const assigneeRows: StackedMatrixRow[] = distributions.assignees.slice(0, 14).map((a) => ({
 		key: a.assignee,
 		label: a.assignee,
 		total: a.total,
+		onClick: () => navigate(statisticsTasksHref({ assignee: a.assignee }, routeScope)),
 		segments: [
 			{ key: "active", label: t("stats.inProgress"), value: a.inProgress, color: "var(--color-accent-strong)" },
 			{ key: "ready", label: t("stats.readyNow"), value: a.ready, color: "var(--color-syntax-string)" },
@@ -805,6 +1035,7 @@ export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsS
 		key: lbl.label,
 		label: lbl.label,
 		total: lbl.total,
+		onClick: () => navigate(statisticsTasksHref({ label: lbl.label }, routeScope)),
 		segments: [
 			{ key: "open", label: t("stats.remaining"), value: lbl.open, color: "var(--color-accent-strong)" },
 			{ key: "done", label: t("stats.completed"), value: lbl.done, color: "var(--color-ink)" },
@@ -820,9 +1051,12 @@ export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsS
 					title={t("stats.assigneeWorkload")}
 					badge={
 						summary.unassignedReadyCount > 0 ? (
-							<span className="rounded-chip bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink-2">
+							<Link
+								to={statisticsTasksHref({ assignee: "__unassigned__", ready: "true" }, routeScope)}
+								className="rounded-chip bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink-2 hover:text-ink hover:underline focus-ring"
+							>
 								{t("stats.unassignedCount", { count: summary.unassignedReadyCount })}
-							</span>
+							</Link>
 						) : undefined
 					}
 				>
@@ -854,20 +1088,36 @@ export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsS
 				</Section>
 			</div>
 
-			{rigor.activeCollisions.length > 0 && (
+			{(rigor.collisionPairs.length > 0 || rigor.predictedCollisions.length > 0) && (
 				<Section
 					title={t("stats.activeCollisions")}
 					badge={
 						<span className="rounded-chip bg-blocked-bg px-2 py-0.5 font-mono text-xs text-blocked">
-							{rigor.activeCollisions.length}
+							{rigor.collisionPairs.length + rigor.predictedCollisions.length}
 						</span>
 					}
 				>
 					<div className="grid gap-2.5 panel-gutter @2xl:grid-cols-2">
-						{rigor.activeCollisions.map((col) => (
-							<div key={col.path} className="rounded-control border border-blocked/40 bg-blocked-bg/40 p-3">
-								<p className="font-mono text-xs font-semibold text-ink">{col.path}</p>
-								<p className="mt-1 font-mono text-xs text-blocked">{col.activeTaskIds.join(", ")}</p>
+						{rigor.collisionPairs.map((pair) => (
+							<div
+								key={`${pair.projectId ?? "."}:${pair.taskA}:${pair.taskB}`}
+								className="rounded-control border border-blocked/40 bg-blocked-bg/40 p-3"
+							>
+								<p className="font-mono text-xs font-semibold text-blocked">
+									{`${pair.projectId && pair.projectId !== "." ? `[${pair.projectId}] ` : ""}${pair.taskA} <-> ${pair.taskB}`}
+								</p>
+								<p className="mt-1 font-mono text-xs text-ink">{pair.sharedFiles.join(", ")}</p>
+							</div>
+						))}
+						{rigor.predictedCollisions.map((pred) => (
+							<div
+								key={`pred:${pred.readyTask.projectId ?? "."}:${pred.readyTask.id}`}
+								className="rounded-control border border-you/40 bg-you-bg/40 p-3"
+							>
+								<p className="font-mono text-xs font-semibold text-you">
+									{`Ready ${pred.readyTask.id} overlaps active ${pred.activeTaskIds.join(", ")}`}
+								</p>
+								<p className="mt-1 font-mono text-xs text-ink">{pred.overlappingFiles.join(", ")}</p>
 							</div>
 						))}
 					</div>
@@ -880,7 +1130,7 @@ export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsS
 				) : (
 					<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
 						{rigor.codeHotspots.slice(0, 12).map((h) => {
-							const pct = Math.max(8, Math.round((h.taskCount / maxHotspot) * 100));
+							const pct = Number(((h.taskCount / maxHotspot) * 100).toFixed(2));
 							return (
 								<li
 									key={h.path}
@@ -894,14 +1144,13 @@ export function WorkloadAndHotspotsTabView({ snapshot }: { snapshot: StatisticsS
 											className="h-full rounded-[3px]"
 											style={{
 												width: `${pct}%`,
+												minWidth: h.taskCount > 0 ? 4 : 0,
 												backgroundColor:
 													h.activeInProgressCount >= 2 ? "var(--color-blocked)" : "var(--color-accent-strong)",
 											}}
 										/>
 									</div>
-									<span className="font-mono text-ink-2">
-										{h.openTaskCount} open / {h.taskCount}
-									</span>
+									<span className="font-mono text-ink-2">{`${h.openTaskCount} open / ${h.taskCount}`}</span>
 								</li>
 							);
 						})}
@@ -916,21 +1165,26 @@ export function buildPriorityMatrixRows(
 	snapshot: StatisticsSnapshot,
 	priorities: string[] | undefined,
 	t: ReturnType<typeof useI18n>["t"],
+	onSelectPriority?: (priority: string) => void,
 ): StackedMatrixRow[] {
-	return snapshot.distributions.statusByPriority.map((row) => ({
-		key: `prio:${row.priority}`,
-		label: row.priority === "none" ? t("tasks.noPriority") : formatPriorityLabel(row.priority, priorities),
-		mark: (
-			<span aria-hidden="true" className="inline-flex">
-				<PriorityBars priority={row.priority === "none" ? undefined : row.priority} priorities={priorities} />
-			</span>
-		),
-		total: row.total,
-		segments: [
-			{ key: "active", label: t("stats.inProgress"), value: row.inProgress, color: "var(--color-accent-strong)" },
-			{ key: "ready", label: t("stats.readyNow"), value: row.ready, color: "var(--color-syntax-string)" },
-			{ key: "blocked", label: t("stats.blocked"), value: row.blocked, color: "var(--color-blocked)" },
-			{ key: "done", label: t("stats.completed"), value: row.done, color: "var(--color-ink)" },
-		],
-	}));
+	return snapshot.distributions.statusByPriority.map((row) => {
+		const isUnprioritized = row.priority === "__unprioritized__";
+		return {
+			key: `prio:${row.priority}`,
+			label: isUnprioritized ? t("tasks.noPriority") : formatPriorityLabel(row.priority, priorities),
+			mark: (
+				<span aria-hidden="true" className="inline-flex">
+					<PriorityBars priority={isUnprioritized ? undefined : row.priority} priorities={priorities} />
+				</span>
+			),
+			total: row.total,
+			onClick: !isUnprioritized && onSelectPriority ? () => onSelectPriority(row.priority) : undefined,
+			segments: [
+				{ key: "active", label: t("stats.inProgress"), value: row.inProgress, color: "var(--color-accent-strong)" },
+				{ key: "ready", label: t("stats.readyNow"), value: row.ready, color: "var(--color-syntax-string)" },
+				{ key: "blocked", label: t("stats.blocked"), value: row.blocked, color: "var(--color-blocked)" },
+				{ key: "done", label: t("stats.completed"), value: row.done, color: "var(--color-ink)" },
+			],
+		};
+	});
 }

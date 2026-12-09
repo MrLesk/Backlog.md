@@ -2329,36 +2329,6 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 	};
 }
 
-/**
- * Calculate 1.x TaskStatistics (kept compatible with existing unit and server tests)
- */
-export function getTaskStatistics(
-	tasks: Task[],
-	drafts: Task[],
-	statuses: string[],
-	priorityOrder?: readonly string[],
-	dependencyTasks: readonly Pick<Task, "id" | "status">[] = tasks,
-): TaskStatistics {
-	const snap = computeProjectStatistics({
-		tasks,
-		drafts,
-		statuses,
-		priorities: priorityOrder,
-		dependencyTasks,
-	});
-	return {
-		statusCounts: new Map(snap.distributions.statusOrder.map((s) => [s, snap.statusCounts[s] ?? 0])),
-		priorityCounts: new Map(Object.entries(snap.priorityCounts)),
-		noPriorityCount: snap.noPriorityCount,
-		totalTasks: snap.totalTasks,
-		completedTasks: snap.completedTasks,
-		completionPercentage: snap.completionPercentage,
-		draftCount: snap.draftCount,
-		recentActivity: snap.recentActivity,
-		projectHealth: snap.projectHealth,
-	};
-}
-
 function sumStageBreakdowns(items: readonly StageBreakdown[]): StageBreakdown {
 	const out = emptyStageBreakdown(0);
 	for (const item of items) {

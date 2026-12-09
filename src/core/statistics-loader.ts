@@ -11,6 +11,7 @@ import {
 	type ProjectStatisticsInput,
 	type StatisticsSnapshot,
 	type WorkspaceNodeInput,
+	type WorkspaceStatisticsInput,
 } from "./statistics.ts";
 import { requireWorkspaceProject } from "./workspace.ts";
 
@@ -110,25 +111,32 @@ export interface LoadWorkspaceStatisticsOptions {
 	progressCallback?: (message: string) => void;
 }
 
-export async function loadWorkspaceStatistics(
+export type LoadedStatisticsInput =
+	| { kind: "project"; input: ProjectStatisticsInput }
+	| { kind: "workspace"; input: WorkspaceStatisticsInput };
+
+export async function readWorkspaceStatisticsInput(
 	rootOrConfigPath: string,
 	options: LoadWorkspaceStatisticsOptions = {},
-): Promise<StatisticsSnapshot> {
+): Promise<LoadedStatisticsInput> {
 	const workspaceRoot = resolveSuperprojectRoot(rootOrConfigPath);
 	const rootCore = new Core(workspaceRoot);
 	const rootConfig = await rootCore.filesystem.loadConfig({ useCache: false });
 	const rootName = rootConfig?.projectName || "Workspace";
 
 	if (options.scopeSelector === ".") {
-		return loadSingleProjectStatistics(rootCore, {
-			projectId: ".",
-			projectName: rootName,
-			treePath: ".",
-			windowDays: options.windowDays,
-			includeCrossBranch: false,
-			referenceDate: options.referenceDate,
-			progressCallback: options.progressCallback,
-		});
+		return {
+			kind: "project",
+			input: await readProjectStatisticsInput(rootCore, {
+				projectId: ".",
+				projectName: rootName,
+				treePath: ".",
+				windowDays: options.windowDays,
+				includeCrossBranch: false,
+				referenceDate: options.referenceDate,
+				progressCallback: options.progressCallback,
+			}),
+		};
 	}
 
 	const entries = await readWorkspaceProjects(workspaceRoot);
@@ -141,15 +149,18 @@ export async function loadWorkspaceStatistics(
 		if (!target.isSuperproject || (target.children?.length ?? 0) === 0) {
 			const leafCore = new Core(target.path);
 			const leafConfig = await leafCore.filesystem.loadConfig({ useCache: false });
-			return loadSingleProjectStatistics(leafCore, {
-				projectId: target.id,
-				projectName: target.name ?? leafConfig?.projectName ?? target.id,
-				treePath: target.treePath ?? target.id,
-				windowDays: options.windowDays,
-				includeCrossBranch: false,
-				referenceDate: options.referenceDate,
-				progressCallback: options.progressCallback,
-			});
+			return {
+				kind: "project",
+				input: await readProjectStatisticsInput(leafCore, {
+					projectId: target.id,
+					projectName: target.name ?? leafConfig?.projectName ?? target.id,
+					treePath: target.treePath ?? target.id,
+					windowDays: options.windowDays,
+					includeCrossBranch: false,
+					referenceDate: options.referenceDate,
+					progressCallback: options.progressCallback,
+				}),
+			};
 		}
 		targetScopeId = target.id;
 		scopeName = target.name ?? target.id;
@@ -203,13 +214,56 @@ export async function loadWorkspaceStatistics(
 		}
 	}
 
-	return computeWorkspaceStatistics({
-		scopeId: targetScopeId,
-		scopeName,
-		scopePath,
-		rootInput,
-		nodes,
-		windowDays: options.windowDays,
-		referenceDate: options.referenceDate,
-	});
+	return {
+		kind: "workspace",
+		input: {
+			scopeId: targetScopeId,
+			scopeName,
+			scopePath,
+			rootInput,
+			nodes,
+			windowDays: options.windowDays,
+			referenceDate: options.referenceDate,
+		},
+	};
+}
+
+export function computeStatisticsFromLoadedInput(
+	loaded: LoadedStatisticsInput,
+	windowDays?: number | null,
+): StatisticsSnapshot {
+	const resolvedWindow = windowDays === undefined ? loaded.input.windowDays : windowDays;
+	if (loaded.kind === "project") {
+		return computeProjectStatistics({ ...loaded.input, windowDays: resolvedWindow });
+	}
+	return computeWorkspaceStatistics({ ...loaded.input, windowDays: resolvedWindow });
+}
+
+export async function loadWorkspaceStatistics(
+	rootOrConfigPath: string,
+	options: LoadWorkspaceStatisticsOptions = {},
+): Promise<StatisticsSnapshot> {
+	const loaded = await readWorkspaceStatisticsInput(rootOrConfigPath, options);
+	return computeStatisticsFromLoadedInput(loaded, options.windowDays);
+}
+
+/**
+ * Returns an async window reloader that reads disk/git at most once and recomputes
+ * subsequent window switches (`14d` / `30d` / `90d` / `All`) purely in memory.
+ */
+export function createCachedStatisticsWindowLoader(
+	loadInput: () => Promise<LoadedStatisticsInput>,
+	initialInput?: LoadedStatisticsInput,
+): (windowDays: number | null) => Promise<StatisticsSnapshot> {
+	let cachedPromise: Promise<LoadedStatisticsInput> | null = initialInput ? Promise.resolve(initialInput) : null;
+	return async (windowDays: number | null) => {
+		if (!cachedPromise) {
+			cachedPromise = loadInput().catch((err) => {
+				cachedPromise = null;
+				throw err;
+			});
+		}
+		const loaded = await cachedPromise;
+		return computeStatisticsFromLoadedInput(loaded, windowDays);
+	};
 }
