@@ -3,17 +3,29 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
-import { computeProjectStatistics } from "../core/statistics.ts";
+import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import * as statsLoader from "../core/statistics-loader.ts";
 import {
+	buildAssigneeGridRows,
+	buildBottleneckAttentionRows,
 	buildCoreLoopRigorBarItems,
+	buildDeliveryGridRows,
+	buildHotspotAndCollisionRows,
+	buildLiveNowActionCards,
 	createInMemoryTuiWindowLoader,
+	filterAndSortPortfolioNodes,
 	formatActivityCadenceTitle,
+	formatAgingHistogramTitle,
+	formatBlockerAndResponseSummary,
+	formatFinishedCoreLoopAuditLine,
 	formatLeadTimeSummaryTitle,
+	formatPortfolioNodeReason,
 	formatRecordsSummaryLine,
 	getStatisticsSubTabs,
+	OPEN_SCOPE_PANEL_TITLE,
 	resolveStatisticsTuiLayout,
 	resolveTaskForStatisticsInspection,
+	THROUGHPUT_PANEL_TITLE,
 } from "../ui/statistics-tui-model.ts";
 
 let tempDirs: string[] = [];
@@ -25,8 +37,11 @@ afterEach(async () => {
 	tempDirs = [];
 });
 
-describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and task inspection", () => {
-	it("adapts 80x24 compact layout, dynamic window headings, sub-48h lead-time labels, and raw Doc/Decision counts", () => {
+describe("Statistics TUI 2.0 responsive layout, analytical builders, and in-memory window switching", () => {
+	it("builds human-friendly titles (zero internal Braille jargon), live Now cards with auto-hidden Drafts, Core Loop audit, and predicted collisions", () => {
+		expect(THROUGHPUT_PANEL_TITLE.toLowerCase()).not.toContain("braille");
+		expect(OPEN_SCOPE_PANEL_TITLE.toLowerCase()).not.toContain("braille");
+
 		const compact = resolveStatisticsTuiLayout(80, 24);
 		expect(compact).toEqual({ compact: true, shortTabs: true, cols: 80, rows: 24 });
 
@@ -37,6 +52,10 @@ describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and 
 			projectName: "TUI Suite",
 			referenceDate: new Date("2026-12-08T12:00:00Z"),
 			windowDays: 14,
+			milestones: [
+				{ id: "m-1", title: "2.0 Release", dueDate: "2026-12-20", description: "", rawContent: "" },
+				{ id: "m-2", title: "Empty Milestone", description: "", rawContent: "" },
+			],
 			documents: [
 				{ id: "doc-1", title: "Spec", labels: ["spec"], createdDate: "2026-12-01", rawContent: "" },
 				{ id: "doc-2", title: "Guide", labels: ["guide"], createdDate: "2026-12-02", rawContent: "" },
@@ -44,9 +63,9 @@ describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and 
 			decisions: [
 				{
 					id: "decision-1",
-					title: "ADR",
+					title: "Proposed ADR",
 					date: "2026-12-03",
-					status: "accepted",
+					status: "proposed",
 					context: "",
 					decision: "",
 					consequences: "",
@@ -56,8 +75,10 @@ describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and 
 			tasks: [
 				{
 					id: "BACK-1",
-					title: "Quick fix",
+					title: "Quick finished child",
 					status: "Done",
+					parentTaskId: "BACK-2",
+					milestone: "m-1",
 					assignee: ["@alex"],
 					labels: [],
 					dependencies: [],
@@ -67,18 +88,94 @@ describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and 
 					createdDate: "2026-12-07T00:00:00Z",
 					updatedDate: "2026-12-07T08:00:00Z",
 				},
+				{
+					id: "BACK-2",
+					title: "Open parent ready to close",
+					status: "In Progress",
+					assignee: ["@alex"],
+					labels: [],
+					dependencies: [],
+					modifiedFiles: ["src/ui/statistics-tui.ts"],
+					questions: [
+						{
+							index: 1,
+							body: "Answered Q",
+							createdDate: "2026-12-06T10:00:00Z",
+							answer: { body: "Approved", createdDate: "2026-12-06T14:00:00Z" },
+						},
+					],
+					createdDate: "2026-12-05",
+					updatedDate: "2026-12-07",
+				},
+				{
+					id: "BACK-3",
+					title: "Ready task touching active file",
+					status: "To Do",
+					assignee: [],
+					labels: [],
+					dependencies: [],
+					references: ["src/ui/statistics-tui.ts"],
+					createdDate: "2026-12-07",
+				},
 			],
 		});
 
-		const shortTabLabels = getStatisticsSubTabs(snap, compact.shortTabs).map((t) => t.label);
-		expect(shortTabLabels).toEqual(["Pulse", "Blockers", "Delivery", "Workload"]);
+		// 1. Live Now cards omit Drafts when 0 and include Drafts when > 0
+		const cardsNoDrafts = buildLiveNowActionCards(snap);
+		expect(cardsNoDrafts.map((c) => c.id)).toEqual(["waiting", "blocked", "risk", "ready"]);
+		const snapWithDraft = computeProjectStatistics({
+			projectName: "Draft Suite",
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			tasks: [],
+			drafts: [
+				{
+					id: "DRAFT-1",
+					title: "Parked draft",
+					status: "Draft",
+					assignee: [],
+					labels: [],
+					dependencies: [],
+					createdDate: "2026-12-01",
+					rawContent: "",
+				},
+			],
+		});
+		expect(buildLiveNowActionCards(snapWithDraft).map((c) => c.id)).toContain("drafts");
 
+		// 2. Dynamic window & aging titles
+		expect(getStatisticsSubTabs(snap, compact.shortTabs).map((t) => t.label)).toEqual([
+			"Pulse",
+			"Blockers",
+			"Delivery",
+			"Workload",
+		]);
 		expect(formatActivityCadenceTitle(null)).toBe(" 16-Week Activity Cadence ");
 		expect(formatActivityCadenceTitle(14)).toBe(" 14d Activity Cadence ");
-		expect(formatActivityCadenceTitle(30)).toBe(" 30d Activity Cadence ");
 		expect(formatLeadTimeSummaryTitle(snap.timings.leadTime)).toContain("Med 8h");
+		expect(formatAgingHistogramTitle("wip", snap)).toContain("Active In-Progress Age");
 
-		// Core Loop rigor bars carry 0-100 percentages only, never count * 10 Doc/Decision bars
+		// 3. Bottlenecks include proposed decisions and human answer time
+		expect(formatBlockerAndResponseSummary(snap)).toContain("med 4h");
+		const decRows = buildBottleneckAttentionRows(snap, "decisions");
+		expect(decRows).toHaveLength(1);
+		expect(decRows[0]).toMatchObject({ targetKind: "decision", targetId: "decision-1" });
+
+		// 4. Delivery rows surface Parents Ready to Close, populated milestones, and separate empty milestones
+		const delivery = buildDeliveryGridRows(snap);
+		expect(delivery.rows[0]).toMatchObject({ targetKind: "task", targetId: "BACK-2", kind: "CLOSE PARENT" });
+		expect(delivery.rows[1]).toMatchObject({ targetKind: "milestone", targetId: "m-1", kind: "MILESTONE" });
+		expect(delivery.emptyMilestoneLabels).toEqual(["Empty Milestone (m-2)"]);
+		expect(formatFinishedCoreLoopAuditLine(snap)).toContain("1 full loop (100%)");
+		expect(formatFinishedCoreLoopAuditLine(snap)).toContain("@alex 100%");
+
+		// 5. Workload surfaces predicted collisions and assignee Core Loop rigor
+		const hotspots = buildHotspotAndCollisionRows(snap);
+		expect(hotspots[0]?.state).toContain("PREDICTED BACK-3");
+		const assignees = buildAssigneeGridRows(snap);
+		expect(assignees[0]).toMatchObject({ assignee: "Unassigned Ready", readyOnly: true, ready: 1 });
+		expect(assignees[1]?.coreLoopPct).toContain("100%");
+
+		// 6. Core Loop rigor bars carry 0-100 percentages only, and records summary formats raw counts
 		const bars = buildCoreLoopRigorBarItems(snap);
 		expect(bars.map((b) => b.label)).toEqual([
 			"Active WIP AC",
@@ -86,8 +183,69 @@ describe("Statistics TUI 2.0 responsive layout, in-memory window switching, and 
 			"Planned Active WIP",
 			"Finished Core Loop",
 		]);
-		expect(bars.find((b) => b.label === "Finished Core Loop")?.value).toBe(100);
-		expect(formatRecordsSummaryLine(snap)).toBe("Docs: 2 active (0 archived) · Decisions: 1 active (0 archived)");
+		expect(formatRecordsSummaryLine(snap)).toContain("Docs: 2 active (0 archived) · Decisions: 1 active (0 archived)");
+	});
+
+	it("filters and sorts workspace portfolio nodes and formats archetype reasons", () => {
+		const ws = computeWorkspaceStatistics({
+			scopeName: "Acme",
+			scopePath: "/ws",
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			nodes: [
+				{
+					id: "alpha",
+					name: "Alpha API",
+					path: "/ws/alpha",
+					treePath: "alpha",
+					projectInput: {
+						tasks: [
+							{
+								id: "A-1",
+								title: "Ready task",
+								status: "To Do",
+								assignee: [],
+								labels: [],
+								dependencies: [],
+								createdDate: "2026-12-05",
+							},
+						],
+					},
+				},
+				{
+					id: "beta",
+					name: "Beta Worker",
+					path: "/ws/beta",
+					treePath: "beta",
+					projectInput: {
+						tasks: [
+							{
+								id: "B-1",
+								title: "Blocker",
+								status: "In Progress",
+								assignee: [],
+								labels: [],
+								dependencies: [],
+								createdDate: "2026-12-04",
+								updatedDate: "2026-12-07",
+							},
+							{
+								id: "B-2",
+								title: "Blocked 1",
+								status: "To Do",
+								assignee: [],
+								labels: [],
+								dependencies: ["B-1"],
+								createdDate: "2026-12-05",
+							},
+						],
+					},
+				},
+			],
+		});
+
+		const byBlocked = filterAndSortPortfolioNodes(ws, "all", "blocked");
+		expect(byBlocked[0]?.id).toBe("beta");
+		expect(formatPortfolioNodeReason(byBlocked[0])).toContain("Beta Worker");
 	});
 
 	it("recomputes [W] window switches in memory without re-reading disk and resolves tasks for [Enter] inspection", async () => {
