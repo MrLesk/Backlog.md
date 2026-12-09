@@ -341,6 +341,7 @@ export async function viewTaskEnhanced(
 		startupWarning?: string;
 		parent?: BoxInterface;
 		embedded?: boolean;
+		isOverlayOpen?: () => boolean;
 		onQuit?: () => void;
 		onMounted?: (controller: TasksMountedController) => void;
 		subscribeUpdates?: (
@@ -511,10 +512,11 @@ export async function viewTaskEnhanced(
 	let noResultsMessage: string | null = null;
 
 	const isEmbedded = Boolean(options.embedded);
+	const isExternalOverlayOpen = () => Boolean(options.isOverlayOpen?.());
 	const theme = getTuiTheme();
 	const screenTitle = formatTuiTitle(options.title || "Tasks", projectName);
 	const screen = options.screen ?? createScreen({ title: screenTitle });
-	const keys = createScopedKeyBinder(screen);
+	const keys = createScopedKeyBinder(screen, isExternalOverlayOpen);
 
 	const container = box({
 		parent: options.parent ?? screen,
@@ -557,7 +559,7 @@ export async function viewTaskEnhanced(
 	};
 
 	const openFilterPicker = async (filterId: Exclude<FilterControlId, "search">) => {
-		if (filterPopupOpen) {
+		if (filterPopupOpen || modalOpen || isExternalOverlayOpen()) {
 			return;
 		}
 		filterPopupOpen = true;
@@ -761,6 +763,7 @@ export async function viewTaskEnhanced(
 	}
 
 	function focusTaskList(targetIndex?: number): void {
+		if (isExternalOverlayOpen()) return;
 		if (!taskList) {
 			if (descriptionBox) {
 				currentFocus = "detail";
@@ -782,7 +785,7 @@ export async function viewTaskEnhanced(
 	}
 
 	function focusDetailPane(): void {
-		if (!descriptionBox) return;
+		if (!descriptionBox || isExternalOverlayOpen()) return;
 		currentFocus = "detail";
 		setActivePane("detail");
 		descriptionBox.focus();
@@ -2023,8 +2026,9 @@ export async function createTaskPopup(
 	contentArea: ScrollableTextInterface;
 	close: () => void;
 } | null> {
-	if (output.isTTY === false) return null;
+	if (!screen && output.isTTY === false) return null;
 	const theme = getTuiTheme();
+	const useTranslucentDim = theme.mode === "dark" || theme.mode === "light";
 
 	const background = box({
 		parent: screen,
@@ -2033,11 +2037,7 @@ export async function createTaskPopup(
 		width: "100%",
 		height: "100%",
 		mouse: true,
-		style: {
-			bg: theme.mode === "none" || theme.mode === "ansi" ? "black" : "#000000",
-			transparent: true,
-			opacity: 0.45,
-		},
+		style: useTranslucentDim ? { bg: "#000000", transparent: true, opacity: 0.45 } : { bg: "default" },
 	}) as BoxInterface;
 
 	const popup = box({
@@ -2094,10 +2094,10 @@ export async function createTaskPopup(
 
 	const escBadge = box({
 		parent: popup,
-		content: " Esc ",
+		content: " ✕ Close ",
 		top: -1,
 		right: 1,
-		width: 5,
+		width: 9,
 		height: 1,
 		mouse: true,
 		style: { inverse: true, bold: true },

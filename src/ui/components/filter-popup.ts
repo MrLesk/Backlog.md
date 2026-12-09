@@ -1,7 +1,14 @@
 import { box, list, scrollablebox } from "neo-neo-bblessed";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
-import type { BoxInterface, ListInterface, MouseEventData, ScreenInterface, ScrollableBoxInterface } from "../tui.ts";
+import type {
+	BoxInterface,
+	ElementInterface,
+	ListInterface,
+	MouseEventData,
+	ScreenInterface,
+	ScrollableBoxInterface,
+} from "../tui.ts";
 import { createGenericList } from "./generic-list.ts";
 
 export interface FilterPopupChoice {
@@ -201,7 +208,7 @@ export async function openSingleSelectFilterPopup(options: {
 			style: {
 				bg: "default",
 				selected: { inverse: true, bold: true },
-				item: { bg: "default", hover: { inverse: true } },
+				item: { bg: "default" },
 			},
 		}) as ListInterface;
 		picker.select(selectedIndex);
@@ -245,6 +252,13 @@ export async function openSingleSelectFilterPopup(options: {
 				typeof args[1] === "number" ? args[1] : typeof args[0] === "number" ? args[0] : (picker.selected ?? 0);
 			const choice = options.choices[index];
 			finish(choice?.value ?? null);
+		});
+
+		picker.items.forEach((item, index) => {
+			(item as ElementInterface).on("click", () => {
+				picker.select(index);
+				finish(options.choices[index]?.value ?? null);
+			});
 		});
 
 		setImmediate(() => {

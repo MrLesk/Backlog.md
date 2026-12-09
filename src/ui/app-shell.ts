@@ -1,6 +1,11 @@
 import { box, commandpalette } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import type { StatisticsSnapshot } from "../core/statistics.ts";
+import {
+	computeStatisticsFromLoadedInput,
+	readProjectStatisticsInput,
+	readWorkspaceStatisticsInput,
+} from "../core/statistics-loader.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import { watchConfig } from "../utils/config-watcher.ts";
@@ -23,9 +28,11 @@ import {
 	applyBacklogTheme,
 	cycleTuiColorMode,
 	getTuiTheme,
+	ROUNDED_BORDER,
 	setTuiColorMode,
 	type TuiColorMode,
 	toBlessedWidgetTheme,
+	tuiFg,
 } from "./theme.ts";
 import { type BoxInterface, createScreen, formatTuiTitle, keepTuiInputAlive, type ScreenInterface } from "./tui.ts";
 import {
@@ -83,12 +90,24 @@ interface CommandPaletteCommand {
 
 interface CommandPaletteWidget {
 	hidden?: boolean;
+	options?: { autoFocus?: boolean };
+	resultsBox?: { options?: { autoFocus?: boolean } };
+	searchInput?: { focus(): void };
 	setCommands(commands: CommandPaletteCommand[]): void;
 	open(initialQuery?: string): void;
 	close(): void;
 	applyTheme?(theme: unknown): void;
 	on(event: string, listener: (...args: unknown[]) => void): void;
 	destroy(): void;
+}
+
+const TEXT_INPUT_WIDGET_TYPES = new Set(["textbox", "textarea", "textinput", "input"]);
+
+function isTextInputFocused(screen: ScreenInterface): boolean {
+	const focused = screen.focused as { type?: string; _reading?: boolean } | undefined;
+	if (!focused) return false;
+	if (focused._reading) return true;
+	return typeof focused.type === "string" && TEXT_INPUT_WIDGET_TYPES.has(focused.type);
 }
 
 interface ProjectTaskSession {
@@ -115,6 +134,7 @@ interface TabMountParams {
 	selectedDraftId?: string;
 	selectedDocId?: string;
 	selectedDecisionId?: string;
+	readyFilter?: boolean;
 	startWithDetailFocus?: boolean;
 	startWithSearchFocus?: boolean;
 }
@@ -126,6 +146,120 @@ const THEME_MODES: ReadonlyArray<{ mode: TuiColorMode; label: string }> = [
 	{ mode: "ansi", label: "ANSI 16-Color" },
 	{ mode: "none", label: "Monochrome (No Color)" },
 ];
+
+const SHELL_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
+async function mountStatisticsWithLoader(
+	ctx: ShellTabContext,
+	options: { initialSnapshot?: StatisticsSnapshot; initialWindowDays?: number | null },
+): Promise<MountedTabController> {
+	if (options.initialSnapshot) {
+		return mountStatisticsTab(ctx, options);
+	}
+
+	const theme = getTuiTheme();
+	let cancelled = false;
+	let frameIdx = 0;
+	let progressMessage =
+		ctx.workspaceRoot && !ctx.activeProjectId ? "Loading workspace statistics..." : "Loading project statistics...";
+	let innerController: MountedTabController | null = null;
+
+	const renderContent = () => {
+		const curTheme = getTuiTheme();
+		const glyph = tuiFg(SHELL_SPINNER_FRAMES[frameIdx % SHELL_SPINNER_FRAMES.length] ?? "⠋", curTheme.accentText, {
+			bold: true,
+		});
+		return `\n  ${glyph} ${progressMessage}`;
+	};
+
+	let loadingBox: BoxInterface | null = box({
+		parent: ctx.viewport,
+		top: 1,
+		left: 2,
+		right: 2,
+		height: 5,
+		border: ROUNDED_BORDER,
+		tags: true,
+		label: " Statistics ",
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+		content: renderContent(),
+	}) as BoxInterface;
+
+	let spinnerTimer: ReturnType<typeof setInterval> | null = setInterval(() => {
+		if (cancelled || !loadingBox) return;
+		frameIdx += 1;
+		loadingBox.setContent(renderContent());
+		ctx.screen.render();
+	}, 90);
+
+	const clearLoadingUi = () => {
+		if (spinnerTimer) {
+			clearInterval(spinnerTimer);
+			spinnerTimer = null;
+		}
+		loadingBox?.destroy();
+		loadingBox = null;
+	};
+
+	const onProgress = (msg: string) => {
+		progressMessage = msg;
+		if (loadingBox && !cancelled) {
+			loadingBox.setContent(renderContent());
+			ctx.screen.render();
+		}
+	};
+
+	void (async () => {
+		try {
+			const loaded =
+				ctx.workspaceRoot && !ctx.activeProjectId
+					? await readWorkspaceStatisticsInput(ctx.workspaceRoot, { progressCallback: onProgress })
+					: {
+							kind: "project" as const,
+							input: await readProjectStatisticsInput(ctx.core, {
+								includeCrossBranch: true,
+								progressCallback: onProgress,
+							}),
+						};
+			if (cancelled) return;
+			const snapshot = computeStatisticsFromLoadedInput(loaded, options.initialWindowDays ?? null);
+			clearLoadingUi();
+			const mounted = await mountStatisticsTab(ctx, {
+				initialSnapshot: snapshot,
+				initialWindowDays: options.initialWindowDays,
+			});
+			if (cancelled) {
+				mounted.destroy();
+				return;
+			}
+			innerController = mounted;
+			if (!ctx.isOverlayOpen?.()) innerController.focus();
+			ctx.screen.render();
+		} catch (error) {
+			if (cancelled || !loadingBox) return;
+			if (spinnerTimer) {
+				clearInterval(spinnerTimer);
+				spinnerTimer = null;
+			}
+			const curTheme = getTuiTheme();
+			const msg = error instanceof Error ? error.message : String(error);
+			loadingBox.setContent(`\n  ${tuiFg("Failed to load statistics:", curTheme.danger, { bold: true })} ${msg}`);
+			ctx.screen.render();
+		}
+	})();
+
+	return {
+		isModalActive: () => Boolean(innerController?.isModalActive()),
+		focus: () => innerController?.focus(),
+		onResize: () => innerController?.onResize?.(),
+		destroy: () => {
+			cancelled = true;
+			clearLoadingUi();
+			innerController?.destroy();
+			innerController = null;
+		},
+	};
+}
 
 async function computeShellBadges(
 	core: Core,
@@ -167,6 +301,7 @@ async function mountEmbeddedKanban(args: {
 	switcher?: { currentId: string; loadChoices: () => Promise<FilterPopupChoice[]> };
 	sort?: string;
 	milestoneMode?: boolean;
+	isOverlayOpen: () => boolean;
 	onSwitchSubproject: (chosen: string) => void;
 	onOpenStats: () => Promise<void>;
 	onRefreshBadges: () => void;
@@ -184,6 +319,7 @@ async function mountEmbeddedKanban(args: {
 			screen,
 			parent: viewport,
 			embedded: true,
+			isOverlayOpen: args.isOverlayOpen,
 			initialSelectedTaskId: params.selectedTaskId ?? session.selectedTask?.id,
 			projectBadge: args.projectBadge,
 			superprojectSwitcher: args.switcher,
@@ -237,6 +373,7 @@ async function mountEmbeddedTasks(args: {
 	sort?: string;
 	projectBadge?: string;
 	switcher?: { currentId: string; loadChoices: () => Promise<FilterPopupChoice[]> };
+	isOverlayOpen: () => boolean;
 	onSwitchSubproject: (chosen: string) => void;
 	onQuit: () => void;
 }): Promise<MountedTabController> {
@@ -265,6 +402,7 @@ async function mountEmbeddedTasks(args: {
 			screen,
 			parent: viewport,
 			embedded: true,
+			isOverlayOpen: args.isOverlayOpen,
 			title: args.title,
 			filterDescription: args.filterDescription,
 			searchQuery: session.filters.searchQuery,
@@ -275,7 +413,7 @@ async function mountEmbeddedTasks(args: {
 			milestoneFilter: session.filters.milestoneFilter,
 			labelFilter: session.filters.labelFilter,
 			labelMatch: session.filters.labelMatch,
-			readyFilter: args.readyFilter,
+			readyFilter: params.readyFilter ?? args.readyFilter,
 			needsFeedbackFilter: session.filters.needsFeedback,
 			readinessTasks: session.readinessTasks,
 			limit: session.filters.limit,
@@ -460,14 +598,16 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		let mountGeneration = 0;
 
 		const hasWorkspaceSwitcher = () => Boolean(currentScopeRoot || options.superprojectSwitcher);
+		const isOverlayOpen = () => shellClosed || shellModalOpen || paletteOpen;
 		const isNavigationBlocked = () =>
-			shellClosed || shellModalOpen || paletteOpen || Boolean(activeController?.isModalActive());
+			isOverlayOpen() || Boolean(activeController?.isModalActive()) || isTextInputFocused(screen);
 
 		const topNav = new TopNav({
 			parent: screen,
 			activeTab,
 			projectLabel: initialLabel,
 			hasProjectSwitcher: hasWorkspaceSwitcher(),
+			isInteractionBlocked: () => shellClosed || shellModalOpen || Boolean(activeController?.isModalActive()),
 			onSelectTab: (tab) => {
 				if (!isNavigationBlocked()) void switchToTab(tab);
 			},
@@ -498,9 +638,12 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			maxResults: 12,
 			placeholder: "Jump to view, switch project, or change theme...",
 		}) as unknown as CommandPaletteWidget;
+		if (palette.options) palette.options.autoFocus = false;
+		if (palette.resultsBox?.options) palette.resultsBox.options.autoFocus = false;
 
 		palette.on("open", () => {
 			paletteOpen = true;
+			topNav.clearHover();
 		});
 		palette.on("close", () => {
 			paletteOpen = false;
@@ -588,27 +731,24 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			const cmds: CommandPaletteCommand[] = TUI_TABS.map((tab, idx) => ({
 				id: `tab-${tab.id}`,
 				title: `Go to ${tab.label}`,
-				category: "Navigate",
-				shortcut: `Alt+${idx + 1}`,
-				keywords: [tab.id, tab.shortLabel.toLowerCase()],
+				shortcut: String(idx + 1),
+				keywords: ["navigate", tab.id, tab.shortLabel.toLowerCase(), `alt+${idx + 1}`],
 				action: () => void switchToTab(tab.id),
 			}));
 
 			if (hasWorkspaceSwitcher()) {
 				cmds.push({
 					id: "switch-project",
-					title: "Switch Workspace Project...",
-					category: "Workspace",
+					title: "Workspace: Switch Project...",
 					shortcut: "R",
-					keywords: ["repo", "subproject", "workspace"],
+					keywords: ["workspace", "repo", "subproject"],
 					action: () => void openProjectSwitcherModal(),
 				});
 				if (currentScopeRoot && activeProjectId) {
 					cmds.push({
 						id: "workspace-home",
-						title: "Workspace Projects Home",
-						category: "Workspace",
-						keywords: ["overview", "root", "portfolio"],
+						title: "Workspace: Projects Home",
+						keywords: ["workspace", "overview", "root", "portfolio"],
 						action: () => void switchWorkspaceSubproject("__projects__").then((t) => switchToTab(t, {}, true)),
 					});
 				}
@@ -616,9 +756,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 
 			cmds.push({
 				id: "theme-cycle",
-				title: "Cycle TUI Color Theme",
-				category: "Theme",
-				keywords: ["color", "accent", "dark", "light"],
+				title: "Theme: Cycle Color Mode",
+				keywords: ["theme", "color", "accent", "dark", "light"],
 				action: () => {
 					cycleTuiColorMode();
 					refreshTheme();
@@ -628,9 +767,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			for (const entry of THEME_MODES) {
 				cmds.push({
 					id: `theme-${entry.mode}`,
-					title: `Set Theme: ${entry.label}`,
-					category: "Theme",
-					keywords: ["color", entry.mode],
+					title: `Theme: ${entry.label}`,
+					keywords: ["theme", "color", entry.mode],
 					action: () => {
 						setTuiColorMode(entry.mode);
 						refreshTheme();
@@ -642,23 +780,32 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			cmds.push(
 				{
 					id: "help",
-					title: "Keyboard & Mouse Shortcuts",
-					category: "Help",
+					title: "Help: Keyboard & Mouse Shortcuts",
 					shortcut: "?",
+					keywords: ["help", "keys", "mouse"],
 					action: () => void openShellHelp(),
 				},
 				{
 					id: "quit",
 					title: "Quit Backlog TUI",
-					category: "Session",
 					shortcut: "q",
+					keywords: ["session", "exit", "close"],
 					action: () => quitShell(),
 				},
 			);
 
+			paletteOpen = true;
+			topNav.clearHover();
 			palette.setCommands(cmds);
 			palette.open();
+			palette.searchInput?.focus();
 			screen.render();
+			setImmediate(() => {
+				if (paletteOpen && !shellClosed) {
+					palette.searchInput?.focus();
+					screen.render();
+				}
+			});
 		};
 
 		const handleNavigate = (req: ShellNavigateRequest) => {
@@ -700,11 +847,27 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			}
 
 			void (async () => {
-				if (req.milestoneFilter !== undefined || req.needsFeedback !== undefined || req.selectedTaskId) {
+				const hasTaskFilterMutation =
+					Boolean(req.resetFilters) ||
+					req.milestoneFilter !== undefined ||
+					req.needsFeedback !== undefined ||
+					req.statusFilter !== undefined ||
+					req.priorityFilter !== undefined ||
+					req.labelFilter !== undefined ||
+					req.searchQuery !== undefined ||
+					Boolean(req.selectedTaskId);
+				if (hasTaskFilterMutation) {
 					if (currentScopeRoot && !activeProjectId) await ensureWorkspaceProject();
 					const session = await ensureTaskSession();
+					if (req.resetFilters) {
+						session.filters = createUnifiedViewFilters(undefined);
+					}
 					if (req.milestoneFilter !== undefined) session.filters.milestoneFilter = req.milestoneFilter;
 					if (req.needsFeedback !== undefined) session.filters.needsFeedback = req.needsFeedback;
+					if (req.statusFilter !== undefined) session.filters.statusFilter = req.statusFilter;
+					if (req.priorityFilter !== undefined) session.filters.priorityFilter = req.priorityFilter;
+					if (req.labelFilter !== undefined) session.filters.labelFilter = req.labelFilter;
+					if (req.searchQuery !== undefined) session.filters.searchQuery = req.searchQuery;
 					if (req.selectedTaskId) {
 						const found = session.tasks.find((t) => t.id.toLowerCase() === req.selectedTaskId?.toLowerCase());
 						if (found) session.selectedTask = found;
@@ -717,6 +880,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						selectedDraftId: req.selectedDraftId,
 						selectedDocId: req.selectedDocId,
 						selectedDecisionId: req.selectedDecisionId,
+						readyFilter: req.ready,
 					},
 					true,
 				);
@@ -730,6 +894,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			workspaceRoot: currentScopeRoot,
 			parentWorkspaceRoot: scopeStack.at(-1),
 			activeProjectId,
+			isOverlayOpen,
 			navigate: handleNavigate,
 			onDataChanged: () => {
 				if (taskSession && taskSession.root === activeCore.filesystem.rootDir) {
@@ -776,6 +941,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						switcher,
 						sort: options.filter?.sort,
 						milestoneMode: options.milestoneMode,
+						isOverlayOpen,
 						onSwitchSubproject,
 						onOpenStats: () => switchToTab("statistics"),
 						onRefreshBadges: () => void refreshBadges(),
@@ -794,6 +960,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						sort: options.filter?.sort,
 						projectBadge,
 						switcher,
+						isOverlayOpen,
 						onSwitchSubproject,
 						onQuit: quitShell,
 					}),
@@ -804,7 +971,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				statistics: () => {
 					const useInitialStats = !initialStatsConsumed && options.initialStatisticsSnapshot;
 					initialStatsConsumed = true;
-					return mountStatisticsTab(ctx, {
+					return mountStatisticsWithLoader(ctx, {
 						initialSnapshot: useInitialStats ? options.initialStatisticsSnapshot : undefined,
 						initialWindowDays: options.initialStatisticsWindowDays,
 					});
@@ -864,7 +1031,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			if (!isNavigationBlocked()) void switchToTab(nextTuiTab(activeTab, -1));
 		});
 		TUI_TABS.forEach((spec, idx) => {
-			screen.key([`M-${idx + 1}`], () => {
+			const numKey = String(idx + 1);
+			screen.key([numKey, `M-${numKey}`], () => {
 				if (!isNavigationBlocked()) void switchToTab(spec.id);
 			});
 		});

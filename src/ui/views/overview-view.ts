@@ -135,7 +135,7 @@ async function mountWorkspaceAwareOverviewTab(
 ): Promise<MountedTabController> {
 	let mode: "workspace" | "project" = "workspace";
 	let inner: MountedTabController | null = null;
-	const modeKeys = createScopedKeyBinder(ctx.screen);
+	const modeKeys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let toggleStrip: ReturnType<typeof createInlineActionStrip> | null = null;
 	let innerBox: BoxInterface | null = null;
 
@@ -231,7 +231,7 @@ async function mountWorkspaceAwareOverviewTab(
 
 async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<MountedTabController> {
 	const theme = getTuiTheme();
-	const keys = createScopedKeyBinder(ctx.screen);
+	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
 	const summaryBox = box({
@@ -319,7 +319,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	let priorities: string[] | undefined;
 
 	const activateRow = (index = navList.selected ?? 0) => {
-		if (modalOpen) return;
+		if (modalOpen || ctx.isOverlayOpen?.()) return;
 		const row = rows[index];
 		if (!row || row.kind === "heading") return;
 		switch (row.kind) {
@@ -442,7 +442,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 
 async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: string): Promise<MountedTabController> {
 	const theme = getTuiTheme();
-	const keys = createScopedKeyBinder(ctx.screen);
+	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
 	const leftBox = box({
@@ -531,7 +531,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	};
 
 	const activateRow = (index = navList.selected ?? 0) => {
-		if (modalOpen) return;
+		if (modalOpen || ctx.isOverlayOpen?.()) return;
 		const current = viewModel.rows[index];
 		if (!current) return;
 		if (current.kind === "domain") {

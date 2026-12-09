@@ -15,7 +15,7 @@ import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
-import type { BoxInterface, ListInterface } from "../tui.ts";
+import type { BoxInterface, ElementInterface, ListInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
 
 type MilestoneViewFilter = "active" | "completed" | "archived";
@@ -26,7 +26,7 @@ type DisplayMilestoneEntry =
 
 export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedTabController> {
 	const theme = getTuiTheme();
-	const keys = createScopedKeyBinder(ctx.screen);
+	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	const handlers = new MilestoneHandlers(ctx.core);
 	let modalOpen = false;
 	let filterMode: MilestoneViewFilter = "active";
@@ -126,6 +126,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 	let currentBucketTasks: Task[] = [];
 
 	const setPaneFocus = (pane: "milestones" | "tasks") => {
+		if (ctx.isOverlayOpen?.()) return;
 		activePane = pane;
 		const lStyle = leftPane.style as { border?: { fg?: string } };
 		const rStyle = rightPane.style as { border?: { fg?: string } };
@@ -224,6 +225,12 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 					return ` ${icon} {bold}${t.id}{/bold} - ${t.title} ${tuiFg(`[${t.status}]`, theme.muted)}`;
 				}),
 			);
+			milestoneTaskList.items.forEach((item, index) => {
+				(item as ElementInterface).on("click", () => {
+					milestoneTaskList.select(index);
+					openSelectedMilestoneTask(index);
+				});
+			});
 			milestoneTaskList.select(0);
 		}
 		ctx.screen.render();
@@ -446,7 +453,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 	});
 
 	const openSelectedMilestoneTask = (idx = milestoneTaskList.selected ?? 0) => {
-		if (modalOpen) return;
+		if (modalOpen || ctx.isOverlayOpen?.()) return;
 		const task = currentBucketTasks[idx];
 		if (task) ctx.navigate({ tab: "tasks", selectedTaskId: task.id });
 	};

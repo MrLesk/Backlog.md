@@ -39,6 +39,7 @@ export interface TopNavOptions {
 	projectLabel: string;
 	hasProjectSwitcher?: boolean;
 	badges?: TopNavBadges;
+	isInteractionBlocked?: () => boolean;
 	onSelectTab: (tab: TuiTabId) => void;
 	onOpenProjectSwitcher?: () => void;
 	onOpenCommandPalette?: () => void;
@@ -91,6 +92,7 @@ export class TopNav {
 			height: 1,
 			tags: true,
 			mouse: true,
+			autoFocus: false,
 			wrap: false,
 			style: { bg: "default", fg: "default" },
 		}) as BoxInterface;
@@ -130,6 +132,12 @@ export class TopNav {
 		this.render();
 	}
 
+	clearHover(): void {
+		if (this.hoveredTab === null) return;
+		this.hoveredTab = null;
+		this.render();
+	}
+
 	destroy(): void {
 		this.bar.destroy();
 	}
@@ -140,22 +148,23 @@ export class TopNav {
 		return process.stdout.columns || 120;
 	}
 
-	private formatTabSegment(spec: TuiTabSpec, compact: boolean): string {
+	private formatTabSegment(spec: TuiTabSpec, index: number, compact: boolean): string {
 		const theme = getTuiTheme();
+		const num = index + 1;
 		const baseName = compact ? spec.shortLabel : spec.label;
 		const badgeVal = this.badges[spec.id];
 		const badgeText = badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "" ? ` ${badgeVal}` : "";
 		const active = spec.id === this.activeTab;
 		if (active) {
-			return tuiPill(` [${baseName}]${badgeText} `, true, theme);
+			return tuiPill(` [${num} ${baseName}]${badgeText} `, true, theme);
 		}
 		if (spec.id === this.hoveredTab) {
-			return tuiFg(` ${baseName}${badgeText} `, theme.accentText, { underline: true, bold: true });
+			return tuiFg(` ${num} ${baseName}${badgeText} `, theme.accentText, { underline: true, bold: true });
 		}
 		if (spec.id === "overview" && badgeText) {
-			return ` ${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
+			return ` ${tuiFg(String(num), theme.accentText)} ${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
 		}
-		return tuiFg(` ${baseName}${badgeText} `, theme.muted);
+		return ` ${tuiFg(String(num), theme.accentText)} ${tuiFg(`${baseName}${badgeText}`, theme.muted)} `;
 	}
 
 	render(): void {
@@ -176,16 +185,16 @@ export class TopNav {
 		});
 
 		const rightControls =
-			totalCols >= 104 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
+			totalCols >= 118 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
 		const rightWidth = visibleWidth(rightControls);
 
 		const budget = Math.max(20, totalCols - brandWidth - rightWidth - 1);
-		const fullRendered = TUI_TABS.map((spec) => ({ spec, text: this.formatTabSegment(spec, false) }));
+		const fullRendered = TUI_TABS.map((spec, idx) => ({ spec, text: this.formatTabSegment(spec, idx, false) }));
 		const fullWidth = fullRendered.reduce((sum, item) => sum + visibleWidth(item.text), 0);
 
 		let items = fullRendered;
 		if (fullWidth > budget) {
-			items = TUI_TABS.map((spec) => ({ spec, text: this.formatTabSegment(spec, true) }));
+			items = TUI_TABS.map((spec, idx) => ({ spec, text: this.formatTabSegment(spec, idx, true) }));
 		}
 
 		const itemsWidth = items.reduce((sum, item) => sum + visibleWidth(item.text), 0);
@@ -294,8 +303,10 @@ export class TopNav {
 
 	private bindMouse(): void {
 		this.bar.on("click", (mouse: MouseEventData) => {
+			if (this.options.isInteractionBlocked?.()) return;
 			const hit = this.findHitTarget(mouse);
 			if (!hit) return;
+			this.hoveredTab = null;
 			if (hit.kind === "tab") {
 				this.options.onSelectTab(hit.tab);
 			} else if (hit.kind === "project") {
@@ -310,6 +321,14 @@ export class TopNav {
 		});
 
 		this.bar.on("mousemove", (mouse: MouseEventData) => {
+			if (this.options.isInteractionBlocked?.()) {
+				if (this.hoveredTab !== null) {
+					this.hoveredTab = null;
+					this.render();
+					this.bar.screen?.render();
+				}
+				return;
+			}
 			const hit = this.findHitTarget(mouse);
 			const nextHover = hit?.kind === "tab" ? hit.tab : null;
 			if (nextHover !== this.hoveredTab) {
@@ -319,10 +338,20 @@ export class TopNav {
 			}
 		});
 
+		this.bar.on("mouseout", () => {
+			if (this.hoveredTab !== null) {
+				this.hoveredTab = null;
+				this.render();
+				this.bar.screen?.render();
+			}
+		});
+
 		this.bar.on("wheelup", () => {
+			if (this.options.isInteractionBlocked?.()) return;
 			this.options.onSelectTab(nextTuiTab(this.activeTab, -1));
 		});
 		this.bar.on("wheeldown", () => {
+			if (this.options.isInteractionBlocked?.()) return;
 			this.options.onSelectTab(nextTuiTab(this.activeTab, 1));
 		});
 	}

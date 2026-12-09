@@ -71,6 +71,7 @@ export function bindClickableFooterBox(
 	getZones: () => readonly FooterHitZone[],
 	onTriggerToken?: (token: string) => boolean | undefined,
 ): void {
+	footerBox.options.autoFocus = false;
 	footerBox.on("click", (mouse: MouseEventData) => {
 		const leftOrigin = footerBox.lpos?.xi ?? footerBox.aleft ?? 0;
 		const topOrigin = footerBox.lpos?.yi ?? footerBox.atop ?? 0;
@@ -118,6 +119,7 @@ export class ActionBar {
 			tags: true,
 			wrap: true,
 			mouse: true,
+			autoFocus: false,
 			content: "",
 			style: { bg: "default", fg: "default" },
 		}) as BoxInterface;
@@ -229,6 +231,7 @@ export function createInlineActionStrip(options: {
 		height: 1,
 		tags: true,
 		mouse: true,
+		autoFocus: false,
 		wrap: false,
 		style: { bg: "default", fg: "default" },
 	}) as BoxInterface;

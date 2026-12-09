@@ -37,7 +37,7 @@ export async function mountDocsTab(
 	options: { initialDocId?: string } = {},
 ): Promise<MountedTabController> {
 	const theme = getTuiTheme();
-	const keys = createScopedKeyBinder(ctx.screen);
+	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 	let showArchived = false;
 	let searchQuery = "";

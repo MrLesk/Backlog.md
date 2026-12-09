@@ -165,8 +165,38 @@ export interface MarkdownViewInterface extends ScrollableBoxInterface {
 	refreshMarkdown(width?: number): void;
 }
 
+function configureSgrMouse(program: ProgramInterface): ProgramInterface {
+	const internal = program as ProgramInterface & {
+		isVTE?: boolean;
+		_sgrConfigured?: boolean;
+		setMouse?: (opt: Record<string, boolean>, enable: boolean) => void;
+	};
+	if (internal._sgrConfigured) return program;
+	internal._sgrConfigured = true;
+	// Treat button-held motion codes (32/36/40/48) as mousemove rather than spurious mousedown events.
+	internal.isVTE = true;
+	if (typeof internal.setMouse === "function") {
+		const setMouse = internal.setMouse.bind(internal);
+		program.enableMouse = () => {
+			setMouse(
+				{
+					vt200Mouse: true,
+					cellMotion: true,
+					allMotion: true,
+					utfMouse: false,
+					sgrMouse: true,
+				},
+				true,
+			);
+		};
+	}
+	return program;
+}
+
 export function createProgram(options?: Record<string, unknown>): ProgramInterface {
-	return (createBlessedProgram as unknown as (opts?: Record<string, unknown>) => ProgramInterface)(options);
+	return configureSgrMouse(
+		(createBlessedProgram as unknown as (opts?: Record<string, unknown>) => ProgramInterface)(options),
+	);
 }
 
 type ErrorConstructor = new () => unknown;
@@ -300,7 +330,7 @@ export function keepTuiInputAlive(
 const ASCII_ARROWS = { "↑": "^", "→": ">", "↓": "v", "←": "<" };
 
 export function createScreen(options: Partial<ScreenOptions> = {}): ScreenInterface {
-	const program: ProgramInterface = options.program ?? createProgram({ tput: false });
+	const program: ProgramInterface = configureSgrMouse(options.program ?? createProgram({ tput: false }));
 
 	const managesWindowTitle = typeof options.title === "string" && options.title.length > 0;
 	if (managesWindowTitle) {

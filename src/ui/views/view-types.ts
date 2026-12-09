@@ -12,6 +12,12 @@ export type ShellNavigateRequest =
 			selectedDecisionId?: string;
 			milestoneFilter?: string;
 			needsFeedback?: boolean;
+			ready?: boolean;
+			statusFilter?: string[];
+			priorityFilter?: string;
+			labelFilter?: string[];
+			searchQuery?: string;
+			resetFilters?: boolean;
 	  }
 	| {
 			tab: "workspace-project";
@@ -32,12 +38,16 @@ export interface ScopedKeyBinder {
 	unbindAll(): void;
 }
 
-export function createScopedKeyBinder(screen: ScreenInterface): ScopedKeyBinder {
+export function createScopedKeyBinder(screen: ScreenInterface, isBlocked?: () => boolean): ScopedKeyBinder {
 	const bindings: Array<{ keys: string | string[]; handler: (...args: unknown[]) => unknown }> = [];
 	return {
 		bind(keys, handler) {
-			bindings.push({ keys, handler });
-			screen.key(keys, handler);
+			const wrapped = (...args: unknown[]) => {
+				if (isBlocked?.()) return;
+				return handler(...args);
+			};
+			bindings.push({ keys, handler: wrapped });
+			screen.key(keys, wrapped);
 		},
 		unbindAll() {
 			for (const entry of bindings) {
@@ -55,6 +65,7 @@ export interface ShellTabContext {
 	workspaceRoot?: string;
 	parentWorkspaceRoot?: string;
 	activeProjectId?: string;
+	isOverlayOpen?: () => boolean;
 	navigate: (request: ShellNavigateRequest) => void;
 	onDataChanged?: () => void;
 	onConfigChanged?: (nextConfig: BacklogConfig) => void;

@@ -195,7 +195,7 @@ function formatSummaryMarkdown(
 
 export async function mountSettingsTab(ctx: ShellTabContext): Promise<MountedTabController> {
 	let theme = getTuiTheme();
-	const keys = createScopedKeyBinder(ctx.screen);
+	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 	let config: BacklogConfig = (await ctx.core.filesystem.loadConfig()) ?? {
 		projectName: "Backlog",
