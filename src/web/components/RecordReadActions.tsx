@@ -1,7 +1,7 @@
 import { useI18n } from "../contexts/I18nContext";
 import ActionsMenu, { type MenuAction } from "./ActionsMenu";
 import { RecordEditorButton } from "./OpenInEditor";
-import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button, EditPencilIcon } from "./ui";
 
 interface RecordReadActionsProps {
 	onEdit?: () => void;
@@ -32,25 +32,16 @@ export default function RecordReadActions({
 	return (
 		<>
 			{onEdit && (
-				<button type="button" className={SECONDARY_BUTTON} onClick={onEdit}>
-					<svg
-						viewBox="0 0 16 16"
-						className="size-3.5"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-						aria-hidden="true"
-					>
-						<path d="m10.8 2.8 2.4 2.4-7.7 7.7-3 .6.6-3zM9.4 4.2l2.4 2.4" />
-					</svg>
+				<Button variant="secondary" leadingIcon={<EditPencilIcon />} onClick={onEdit}>
 					{t("common.edit")}
-				</button>
+				</Button>
 			)}
 			<RecordEditorButton onClick={onOpenInEditor} disabled={openingEditor} />
 			{menuItems.length > 0 && (
 				<div className="relative">
 					<ActionsMenu
 						label={t("common.moreActions")}
+						size="md"
 						disabled={archiveDisabled}
 						menuClassName="absolute right-0 top-full mt-1 w-max min-w-40"
 						actions={menuItems}

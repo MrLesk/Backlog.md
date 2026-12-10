@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
 import { ApiError } from "../lib/api";
-import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button, IconButton } from "./ui";
 
 /** Why a file did not open in the editor, and the path the person can copy to open it another way. */
 interface EditorFailure {
@@ -62,34 +62,23 @@ export function EditorFailureNotice({ failure, onDismiss }: { failure: EditorFai
 						<CopyPathButton path={failure.path} />
 					</>
 				)}
-				<button
-					type="button"
-					onClick={onDismiss}
-					className="ml-auto inline-flex compact-control shrink-0 items-center px-2 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
-				>
+				<Button variant="quiet" size="sm" onClick={onDismiss} className="ml-auto">
 					{t("common.dismiss")}
-				</button>
+				</Button>
 			</div>
 		</div>
 	);
 }
 
 /**
- * Open in editor in the head of a document or a decision page, styled like the Edit button beside it until those pages
- * are restyled (BACK-832, BACK-833).
+ * Open in editor in the head of a document or a decision page, styled like the Edit button beside it.
  */
 export function RecordEditorButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
 	const { t } = useI18n();
 	return (
-		<button
-			type="button"
-			onClick={onClick}
-			disabled={disabled}
-			className={SECONDARY_BUTTON}
-		>
-			<EditorIcon />
+		<Button variant="secondary" leadingIcon={<EditorIcon />} onClick={onClick} disabled={disabled}>
 			{t("taskDetails.openInEditor")}
-		</button>
+		</Button>
 	);
 }
 
@@ -119,13 +108,11 @@ export function CopyPathButton({ path }: { path: string }) {
 	if (!navigator.clipboard) return null;
 	const label = copied ? t("taskDetails.pathCopied") : t("taskDetails.copyPath");
 	return (
-		<button
-			type="button"
+		<IconButton
+			label={label}
+			size="sm"
 			// When the browser refuses the copy, the path stays on screen to copy by hand.
 			onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true), () => undefined)}
-			aria-label={label}
-			title={label}
-			className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
 		>
 			<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
 				{copied ? (
@@ -140,7 +127,7 @@ export function CopyPathButton({ path }: { path: string }) {
 					/>
 				)}
 			</svg>
-		</button>
+		</IconButton>
 	);
 }
 

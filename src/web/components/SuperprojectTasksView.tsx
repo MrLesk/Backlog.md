@@ -11,7 +11,7 @@ import { PageHeader } from "./PageHeader";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import StatusMark from "./StatusMark";
 import TaskLink from "./TaskLink";
-import SelectPopover from "./ui/SelectPopover";
+import { Button, buttonClass, SelectPopover } from "./ui";
 
 interface AggregatedTaskRow {
 	project: WorkspaceProjectView;
@@ -43,12 +43,6 @@ function SuperprojectFilterToolbar({
 	leafCount: number;
 }) {
 	const { t } = useI18n();
-	const readyStyle = onlyReady
-		? "border-ink bg-ink text-on-ink"
-		: "border-line bg-surface text-ink-2 hover:bg-hover";
-	const waitingStyle = onlyWaiting
-		? "border-you bg-you/15 text-you"
-		: "border-line bg-surface text-ink-2 hover:bg-hover";
 
 	return (
 		<div className="flex flex-wrap items-center gap-2">
@@ -58,25 +52,25 @@ function SuperprojectFilterToolbar({
 				onChange={(event) => onSearchChange(event.target.value)}
 				placeholder={t("superproject.filterPlaceholder")}
 				aria-label={t("superproject.filterLabel")}
-				className="h-8 w-64 rounded-control border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-3 focus-ring"
+				className="h-8 w-64 rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 focus-ring"
 			/>
-			<button
-				type="button"
+			<Button
+				variant={onlyReady ? "primary" : "secondary"}
 				aria-pressed={onlyReady}
 				onClick={onToggleReady}
-				className={`compact-control rounded-chip border px-2.5 text-xs font-medium focus-ring ${readyStyle}`}
 			>
 				{t("tasks.ready")}
-			</button>
-			<button
-				type="button"
+			</Button>
+			<Button
+				variant="secondary"
+				active={onlyWaiting}
 				aria-pressed={onlyWaiting}
+				leadingIcon={<OpenQuestionsIcon className="size-3.5" />}
 				onClick={onToggleWaiting}
-				className={`compact-control inline-flex items-center gap-1 rounded-chip border px-2.5 text-xs font-medium focus-ring ${waitingStyle}`}
+				className={onlyWaiting ? "border-you bg-you/15 text-you hover:bg-you/20" : undefined}
 			>
-				<OpenQuestionsIcon className="size-3" />
 				{t("nav.waitingForYou")}
-			</button>
+			</Button>
 			<SelectPopover
 				label={t("superproject.filterBySubproject")}
 				value={projectFilter}
@@ -86,7 +80,7 @@ function SuperprojectFilterToolbar({
 				]}
 				onChange={onProjectChange}
 				showCaret
-				triggerClassName="inline-flex compact-control items-center gap-1.5 rounded-chip border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
+				triggerClassName={buttonClass({ variant: "secondary", className: "text-ink-2" })}
 				menuClassName="min-w-52 max-w-80 max-h-64"
 			/>
 		</div>

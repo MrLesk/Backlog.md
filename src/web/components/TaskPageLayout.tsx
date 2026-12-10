@@ -8,6 +8,7 @@ import { buildPopPanelNavigation, readPanelNavigationState } from "../lib/record
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
 import { getEditorToolbarLabels } from "./markdown-editor/labels.ts";
 import { Breadcrumb } from "./PageHeader";
+import { Button, CloseIcon, ExpandIcon, IconButton } from "./ui";
 
 /** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
 interface ViewedFile {
@@ -165,47 +166,40 @@ export default function TaskPageLayout({
 				<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "panel-gutter"}`}>
 					<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
 						{previousPanelItem && !file && (
-							<button
-								type="button"
+							<Button
+								variant="quiet"
+								size="sm"
 								disabled={closeDisabled}
 								onClick={() => {
 									const popNav = buildPopPanelNavigation(addressBarLocation);
 									if (popNav) navigate(popNav.to, { state: popNav.state, replace: true });
 								}}
-								className={QUIET_CONTROL}
 							>
 								<span aria-hidden="true">&larr;</span>
 								<span>{getEditorToolbarLabels(locale).backTo(previousPanelItem.id)}</span>
-							</button>
+							</Button>
 						)}
 						<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
 						<div className="ml-auto flex shrink-0 items-center gap-1.5">
 							{!file && actions}
 							{isPanel && onExpand && (
-								<button
-									type="button"
-									onClick={onExpand}
+								<Button
+									variant="quiet"
+									size="sm"
 									disabled={closeDisabled}
-									className={QUIET_CONTROL}
+									leadingIcon={<ExpandIcon />}
+									onClick={onExpand}
 								>
-									<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-										<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-									</svg>
 									{t("taskDetails.expand")}
-								</button>
+								</Button>
 							)}
-							<button
-								type="button"
-								onClick={onClose}
+							<IconButton
+								label={t("taskDetails.closeTask")}
 								disabled={closeDisabled}
-								aria-label={t("taskDetails.closeTask")}
-								title={t("taskDetails.closeTask")}
-								className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:opacity-50"
+								onClick={onClose}
 							>
-								<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-									<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-								</svg>
-							</button>
+								<CloseIcon />
+							</IconButton>
 						</div>
 					</div>
 					{isPanel && !file && heading && <div className="max-h-[25dvh] overflow-y-auto px-2 -mx-2 pb-4">{heading}</div>}
@@ -333,4 +327,3 @@ function fileNameOf(path: string): string {
 }
 
 export { DESTRUCTIVE_BUTTON, PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./ui/controls";
-import { QUIET_CONTROL } from "./ui/controls";

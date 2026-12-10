@@ -1,0 +1,99 @@
+/**
+ * Shared 16x16 stroke-1.5 icons for Backlog.md Web UI controls.
+ * Using one vector coordinate grid and stroke weight prevents glyph thickness and optical-size drift across buttons.
+ */
+
+interface IconProps {
+	className?: string;
+}
+
+export function PlusIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M8 3.25v9.5M3.25 8h9.5" />
+		</svg>
+	);
+}
+
+export function CloseIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m4 4 8 8M12 4l-8 8" />
+		</svg>
+	);
+}
+
+export function MenuIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+		</svg>
+	);
+}
+
+export function ChevronLeftIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m10 3.5-4.5 4.5 4.5 4.5" />
+		</svg>
+	);
+}
+
+export function ChevronRightIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m6 3.5 4.5 4.5L6 12.5" />
+		</svg>
+	);
+}
+
+export function ChevronDownIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m4 6 4 4 4-4" />
+		</svg>
+	);
+}
+
+export function ExpandIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" />
+		</svg>
+	);
+}
+
+export function EditPencilIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m10.8 2.8 2.4 2.4-7.7 7.7-3 .6.6-3zM9.4 4.2l2.4 2.4" />
+		</svg>
+	);
+}
+
+export function ArchiveBoxIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M3.5 3h9a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM3.5 6v6.5h9V6M6.5 9h3" />
+		</svg>
+	);
+}
+
+export function SearchGlyphIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<circle cx="7" cy="7" r="4.25" />
+			<path d="m10.2 10.2 3.3 3.3" />
+		</svg>
+	);
+}
+
+export function MoreHorizontalIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="currentColor" aria-hidden="true">
+			<circle cx="3.5" cy="8" r="1.2" />
+			<circle cx="8" cy="8" r="1.2" />
+			<circle cx="12.5" cy="8" r="1.2" />
+		</svg>
+	);
+}

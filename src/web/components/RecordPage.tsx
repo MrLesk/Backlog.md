@@ -7,7 +7,15 @@ import { createRecordUrlPath } from "../utils/urlHelpers";
 import Modal from "./Modal";
 import { Breadcrumb, PageHeader } from "./PageHeader";
 import TaskLink from "./TaskLink";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import {
+	Button,
+	ButtonLink,
+	CloseIcon,
+	IconButtonLink,
+	PlusIcon,
+	SearchGlyphIcon,
+	SegmentedControl,
+} from "./ui";
 
 interface FilterOption {
 	value: string;
@@ -25,62 +33,27 @@ export function RecordFilterTabs({
 	value: string;
 	onChange: (value: string) => void;
 }) {
-	return (
-		<div aria-label={label} role="group" className="flex flex-wrap gap-0.5 rounded-[9px] bg-surface-2 p-0.5">
-			{options.map((option) => (
-				<button
-					key={option.value}
-					type="button"
-					aria-pressed={value === option.value}
-					onClick={() => onChange(option.value)}
-					className="rounded-[7px] px-2.5 py-1 text-[13px] font-medium text-ink-2 hover:text-ink focus-ring aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:ring-1 aria-pressed:ring-line"
-				>
-					{option.label}
-				</button>
-			))}
-		</div>
-	);
+	return <SegmentedControl label={label} options={options} value={value} onChange={onChange} />;
 }
 
 interface RecordIndexHeaderProps {
 	title: string;
 	count: string | number;
-	/** Tabs that narrow the list, such as the type of a document. */
+	/** Tabs that narrow the list, such as active vs archived records. */
 	filter?: ReactNode;
 	search: { label: string; value: string; onChange: (value: string) => void };
 	/** New: a link to the page that creates a record, or a button that opens the dialog that creates one. */
 	create?: { label: string; to: string } | { label: string; onClick: () => void };
 }
 
-const CREATE_BUTTON =
-	"inline-flex h-[30px] items-center gap-1.5 rounded-control bg-ink px-3 text-[13px] font-medium text-on-ink hover:opacity-90 focus-ring";
-
 /** The header of a record index: PageHeader with the index's toolbar, its filter, its search field and New. */
 export function RecordIndexHeader({ title, count, filter, search, create }: RecordIndexHeaderProps) {
-	const createLabel = create && (
-		<>
-			<svg className="size-3.5" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-				<path d="M8 3v10M3 8h10" />
-			</svg>
-			{create.label}
-		</>
-	);
 	return (
 		<PageHeader title={title} count={count}>
 			<div className="flex flex-wrap items-center gap-2">
 				{filter}
-				<label className="flex h-[30px] min-w-32 flex-1 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-accent-strong sm:ml-auto sm:max-w-60">
-					<svg
-						className="size-3.5 shrink-0"
-						viewBox="0 0 16 16"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-						aria-hidden="true"
-					>
-						<circle cx="7" cy="7" r="4.25" />
-						<path d="m10.2 10.2 3.3 3.3" />
-					</svg>
+				<label className="flex h-8 min-w-32 flex-1 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-accent-strong sm:ml-auto sm:max-w-60">
+					<SearchGlyphIcon />
 					<input
 						type="search"
 						aria-label={search.label}
@@ -92,13 +65,13 @@ export function RecordIndexHeader({ title, count, filter, search, create }: Reco
 				</label>
 				{create &&
 					("to" in create ? (
-						<Link to={create.to} className={CREATE_BUTTON}>
-							{createLabel}
-						</Link>
+						<ButtonLink to={create.to} variant="primary" leadingIcon={<PlusIcon />}>
+							{create.label}
+						</ButtonLink>
 					) : (
-						<button type="button" onClick={create.onClick} className={CREATE_BUTTON}>
-							{createLabel}
-						</button>
+						<Button variant="primary" leadingIcon={<PlusIcon />} onClick={create.onClick}>
+							{create.label}
+						</Button>
 					))}
 			</div>
 		</PageHeader>
@@ -179,23 +152,9 @@ export function RecordReader({
 				<Breadcrumb page={{ label: index.label, to: indexAddress }} recordId={id} />
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{actions}
-					<Link
-						to={indexAddress}
-						aria-label={closeLabel}
-						title={closeLabel}
-						className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 hover:bg-hover hover:text-ink focus-ring"
-					>
-						<svg
-							className="size-3.5"
-							viewBox="0 0 16 16"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.5"
-							aria-hidden="true"
-						>
-							<path d="m4 4 8 8m0-8-8 8" />
-						</svg>
-					</Link>
+					<IconButtonLink to={indexAddress} label={closeLabel}>
+						<CloseIcon />
+					</IconButtonLink>
 				</div>
 			</header>
 			<div ref={scrollBody} className="min-h-0 flex-1 overflow-y-auto">
@@ -380,17 +339,12 @@ export function DemoteToProjectModal({
 			maxWidthClass="max-w-md"
 			actions={
 				<>
-					<button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={onClose}>
+					<Button variant="secondary" disabled={busy} onClick={onClose}>
 						{t("common.cancel")}
-					</button>
-					<button
-						type="button"
-						className={PRIMARY_BUTTON}
-						disabled={busy || !selected}
-						onClick={() => onConfirm(selected)}
-					>
+					</Button>
+					<Button variant="primary" disabled={busy || !selected} onClick={() => onConfirm(selected)}>
 						{t("common.continue")}
-					</button>
+					</Button>
 				</>
 			}
 		>
@@ -406,7 +360,7 @@ export function DemoteToProjectModal({
 						value={selected}
 						disabled={busy}
 						onChange={(event) => setSelected(event.target.value)}
-						className="h-9 w-full rounded-control border border-line bg-surface px-2.5 text-sm text-ink focus-ring"
+						className="h-8 w-full rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink focus-ring"
 					>
 						{projects.map((project) => (
 							<option key={project.id} value={project.id}>

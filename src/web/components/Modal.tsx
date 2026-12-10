@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { useI18n } from "../contexts/I18nContext";
+import { CloseIcon, IconButton } from "./ui";
 
 // The open list handles the first Escape before a dialog or edit session closes.
 export function isExpandedCombobox(target: EventTarget | null): boolean {
@@ -159,17 +160,13 @@ const Modal: React.FC<ModalProps> = ({
 					</h2>
 					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
 						{actions}
-						<button
-							type="button"
-							onClick={onClose}
+						<IconButton
+							label={t("common.closeModal")}
 							disabled={disableEscapeClose}
-							className="inline-flex size-7 items-center justify-center rounded-[6px] text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:cursor-not-allowed disabled:opacity-50"
-							aria-label={t("common.closeModal")}
+							onClick={onClose}
 						>
-							<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-								<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-							</svg>
-						</button>
+							<CloseIcon />
+						</IconButton>
 					</div>
 					{headerNotice && <div className="w-full">{headerNotice}</div>}
 				</div>

@@ -13,6 +13,7 @@ import { documentUrlPath } from "../utils/urlHelpers";
 import LabelFilterDropdown from "./LabelFilterDropdown";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
 import StoredDate from "./StoredDate";
+import { Button } from "./ui";
 
 const desktopColumns = "@4xl:grid-cols-[minmax(0,1fr)_96px_220px_84px]";
 const chip =
@@ -376,7 +377,7 @@ export default function DocumentationIndex({
 						aria-label={t("workspace.scopeFilter")}
 						value={projectFilter}
 						onChange={(event) => changeFilter("project", event.target.value)}
-						className="h-[30px] rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
+						className="h-8 rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
 					>
 						<option value="">{t("workspace.allProjects")}</option>
 						{projectScopes.map((scope) => (
@@ -410,16 +411,16 @@ export default function DocumentationIndex({
 						<p>
 							{t("docs.unableToLoad")} {effectiveError.message}
 						</p>
-						<button
-							type="button"
+						<Button
+							variant="secondary"
+							className="mt-3"
 							onClick={() => {
 								if (showingArchived && archivedDocs === undefined) setArchivedReload((value) => value + 1);
 								else onRetry();
 							}}
-							className="mt-3 rounded-control border border-line px-3 py-1.5 text-ink hover:bg-hover focus-ring"
 						>
 							{t("common.retry")}
-						</button>
+						</Button>
 					</div>
 				) : effectiveLoading ? (
 					<p role="status" className="panel-gutter py-10 text-center text-sm text-ink-2">

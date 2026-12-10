@@ -4,7 +4,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { type CodeToken, codeLines, type TokenKind } from "../lib/code-tokens";
 import { CopyPathButton, EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { FileIcon } from "./TaskFileList";
-import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 interface TaskFileViewerProps {
 	/** The file, by its path from the project root, as the task lists it. */
@@ -61,12 +61,18 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	return (
 		<section aria-label={t("taskDetails.fileViewer")} className="min-w-0 overflow-hidden rounded-[10px] border border-line">
 			<div className="flex min-h-[46px] flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line-soft px-2 py-1.5">
-				<button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
-					<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-						<path d="M13 8H3.5M7 4 3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
+				<Button
+					variant="secondary"
+					size="sm"
+					onClick={onBack}
+					leadingIcon={
+						<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
+							<path d="M13 8H3.5M7 4 3 8l4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+						</svg>
+					}
+				>
 					{t("common.back")}
-				</button>
+				</Button>
 				<span className="flex min-w-0 items-center gap-[7px] font-mono text-[12.5px] leading-[1.3] font-medium text-ink wrap-anywhere">
 					<span className="flex shrink-0 text-ink-3">
 						<FileIcon />
@@ -79,15 +85,15 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 					</span>
 				)}
 				<span className="ml-auto flex items-center gap-1">
-					<button
-						type="button"
+					<Button
+						variant="secondary"
+						size="sm"
+						leadingIcon={<EditorIcon />}
 						onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(path))}
 						disabled={editor.pending}
-						className={SECONDARY_BUTTON}
 					>
-						<EditorIcon />
 						{t("taskDetails.openInEditor")}
-					</button>
+					</Button>
 					<CopyPathButton path={path} />
 				</span>
 			</div>

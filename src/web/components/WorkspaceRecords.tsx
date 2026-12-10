@@ -12,6 +12,7 @@ import DecisionLog from "./DecisionLog";
 import DocumentationDetail from "./DocumentationDetail";
 import DocumentationIndex from "./DocumentationIndex";
 import { PageHeader } from "./PageHeader";
+import { Button } from "./ui";
 
 /** The same readers and editors as a project, backed by workspace aggregation on index views and own routes on detail views. */
 export default function WorkspaceRecords() {
@@ -76,13 +77,9 @@ export default function WorkspaceRecords() {
 				{waitingHeader}
 				<div role="alert" className="panel-gutter py-6 text-sm">
 					<p>{error.message}</p>
-					<button
-						type="button"
-						className="mt-3 rounded-control border border-line px-3 py-1.5 focus-ring"
-						onClick={refresh}
-					>
+					<Button variant="secondary" className="mt-3" onClick={refresh}>
 						{t("common.retry")}
-					</button>
+					</Button>
 				</div>
 			</>
 		);

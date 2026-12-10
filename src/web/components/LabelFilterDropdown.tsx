@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { POPOVER_ITEM, POPOVER_MENU } from "./ui/controls";
+import { buttonClass, POPOVER_ITEM, POPOVER_MENU } from "./ui";
 
 interface LabelFilterDropdownProps {
 	availableLabels: string[];
@@ -75,7 +75,7 @@ export default function LabelFilterDropdown({
 				onClick={() => setIsOpen((open) => !open)}
 				aria-expanded={isOpen}
 				aria-controls={menuId}
-				className={`${className} h-8 rounded-control border border-line bg-surface px-2.5 text-left text-sm text-ink transition-colors duration-200 hover:bg-hover focus-ring`}
+				className={buttonClass({ variant: "secondary", className: `${className} justify-between text-left font-normal` })}
 			>
 				<div className="flex items-center justify-between gap-2">
 					<span>{effectiveLabel}</span>

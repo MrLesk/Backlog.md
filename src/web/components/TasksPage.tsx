@@ -33,7 +33,7 @@ import { SuccessToast } from "./SuccessToast";
 import TaskFilterPanel from "./TaskFilterPanel";
 import TaskList from "./TaskList";
 import TaskToolbar from "./TaskToolbar";
-import SelectPopover from "./ui/SelectPopover";
+import { Button, SelectPopover } from "./ui";
 
 interface TasksPageProps {
 	/** Which layout this route shows: /tasks is the list, /board the board. */
@@ -430,13 +430,13 @@ export default function TasksPage({
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">
 							<p className="font-medium text-blocked">{t("tasks.failedToLoad")}</p>
 							<p className="mt-1 text-sm text-blocked">{effectiveError.message}</p>
-							<button
-								type="button"
+							<Button
+								variant="destructive"
+								className="mt-4"
 								onClick={() => void (recordState === "active" ? onRefreshData() : loadOffBoardTasks())}
-								className="mt-4 rounded-control bg-blocked px-3 py-1.5 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring"
 							>
 								{t("common.retry")}
-							</button>
+							</Button>
 						</div>
 					</div>
 				) : (

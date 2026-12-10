@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
 import { useI18n } from "../contexts/I18nContext";
 import { DuplicateIdRepairModal } from "./DuplicateIdRepairModal";
+import { Button, CloseIcon, IconButton } from "./ui";
 
 interface DuplicateIdWarningProps {
 	plan: DuplicateRepairPlan | null;
@@ -53,21 +54,17 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 						</p>
 					</div>
 					<div className="ml-auto flex shrink-0 items-center gap-2">
-						<button
-							type="button"
-							onClick={() => setIsRepairOpen(true)}
-							className="rounded-control bg-ink px-3 py-1.5 text-xs font-semibold text-on-ink hover:opacity-90 focus-ring"
-						>
+						<Button variant="primary" size="sm" onClick={() => setIsRepairOpen(true)}>
 							{t("duplicates.reviewRepair")}
-						</button>
-						<button
-							type="button"
+						</Button>
+						<IconButton
+							label={t("duplicates.dismissWarning")}
+							size="sm"
+							className="text-you hover:text-you"
 							onClick={() => setDismissed(true)}
-							className="inline-flex h-8 w-8 items-center justify-center rounded-control text-you hover:bg-hover focus-ring"
-							aria-label={t("duplicates.dismissWarning")}
 						>
-							<span aria-hidden="true" className="text-xl leading-none">×</span>
-						</button>
+							<CloseIcon className="size-3.5 shrink-0" />
+						</IconButton>
 					</div>
 				</div>
 			</section>

@@ -3,6 +3,7 @@ import { Link, type To } from "react-router-dom";
 import { useI18n } from "../contexts/I18nContext";
 import { type PageProject, usePageOwner } from "../contexts/ProjectContext";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
+import { Button, PlusIcon } from "./ui";
 
 interface PageHeaderProps {
 	title: string;
@@ -59,17 +60,9 @@ interface NewButtonProps {
 /** The ink button with a plus that adds a task or a draft from a list page's toolbar: New task, New draft. */
 export function NewButton({ label, onClick, ref }: NewButtonProps) {
 	return (
-		<button
-			ref={ref}
-			type="button"
-			onClick={onClick}
-			className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control bg-ink px-3 text-sm font-medium text-on-ink transition-opacity duration-200 hover:opacity-90 focus-ring"
-		>
-			<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" aria-hidden="true">
-				<path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-			</svg>
+		<Button ref={ref} variant="primary" leadingIcon={<PlusIcon />} onClick={onClick}>
 			{label}
-		</button>
+		</Button>
 	);
 }
 

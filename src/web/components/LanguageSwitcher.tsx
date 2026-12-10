@@ -6,7 +6,12 @@ import {
 	isLocalePreference,
 	SUPPORTED_LOCALES,
 } from "../i18n";
-import SelectPopover, { type SelectChoice } from "./ui/SelectPopover";
+import {
+	buttonClass,
+	iconButtonClass,
+	SelectPopover,
+	type SelectChoice,
+} from "./ui";
 
 interface LanguageSwitcherProps {
 	/**
@@ -92,7 +97,7 @@ export function LanguageSwitcher({ variant = "sidebar", collapsed = false, id }:
 				align="end"
 				showCaret
 				menuClassName="min-w-56 max-w-80 max-h-72"
-				triggerClassName="inline-flex compact-control items-center gap-1.5 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring"
+				triggerClassName={buttonClass({ variant: "secondary", size: "md", className: "text-ink-2" })}
 			>
 				<span className="flex items-center gap-1.5">
 					<GlobeIcon className="size-3.5 shrink-0 text-ink-3" />
@@ -114,9 +119,11 @@ export function LanguageSwitcher({ variant = "sidebar", collapsed = false, id }:
 			side="top"
 			align="start"
 			menuClassName="min-w-56 max-w-80 max-h-72"
-			triggerClassName={`inline-flex items-center justify-center rounded-control text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring ${
-				collapsed ? "size-11 lg:size-8" : "h-11 gap-1 px-2 text-xs font-medium lg:h-[30px]"
-			}`}
+			triggerClassName={
+				collapsed
+					? iconButtonClass({ variant: "quiet", size: "md", touchTarget: true })
+					: buttonClass({ variant: "quiet", size: "md", className: "gap-1 px-2" })
+			}
 		>
 			<GlobeIcon className="size-4 shrink-0" />
 			{!collapsed && <span className="font-mono text-[11px]">{getLocaleShortLabel(locale)}</span>}

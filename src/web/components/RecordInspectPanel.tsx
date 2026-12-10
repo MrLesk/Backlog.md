@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
 	DECISION_SECTION_KEYS,
 	getAdditionalDecisionMarkdown,
@@ -25,7 +25,7 @@ import {
 import { collectReadingSections } from "../utils/reading-markdown";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { getEditorToolbarLabels } from "./markdown-editor/labels";
-import { QUIET_CONTROL } from "./TaskPageLayout";
+import { Button, ButtonLink, CloseIcon, ExpandIcon, IconButton } from "./ui";
 
 function DocumentPanelContent({ doc, theme }: { doc: Document; theme: "light" | "dark" }) {
 	const labels = doc.kind !== "file" ? (doc.labels ?? []) : [];
@@ -167,32 +167,21 @@ function InspectPanelHeader({
 		<header className="shrink-0 border-b border-line-soft px-4 sm:px-6">
 			<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
 				{backLabel && (
-					<button type="button" onClick={onBack} className={QUIET_CONTROL}>
+					<Button variant="quiet" size="sm" onClick={onBack}>
 						<span aria-hidden="true">&larr;</span>
 						<span>{backLabel}</span>
-					</button>
+					</Button>
 				)}
 				<span className="font-mono text-xs font-semibold text-ink-2">{recordId}</span>
 				<div className="ml-auto flex shrink-0 items-center gap-1.5">
 					{expandHref && (
-						<Link to={expandHref} className={QUIET_CONTROL}>
-							<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-								<path d="M9 3h4v4M13 3 8.5 7.5M7 13H3V9m0 4 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-							</svg>
+						<ButtonLink to={expandHref} variant="quiet" size="sm" leadingIcon={<ExpandIcon />}>
 							<span>{expandLabel}</span>
-						</Link>
+						</ButtonLink>
 					)}
-					<button
-						type="button"
-						onClick={onClose}
-						aria-label={closeLabel}
-						title={closeLabel}
-						className="inline-flex size-6 items-center justify-center rounded-[6px] text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-ring"
-					>
-						<svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-							<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-						</svg>
-					</button>
+					<IconButton label={closeLabel} onClick={onClose}>
+						<CloseIcon />
+					</IconButton>
 				</div>
 			</div>
 		</header>

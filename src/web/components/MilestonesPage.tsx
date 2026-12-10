@@ -26,7 +26,7 @@ import StoredDate from "./StoredDate";
 import { SuccessToast } from "./SuccessToast";
 import { DESTRUCTIVE_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./TaskPageLayout";
 import { TaskLayoutIcon } from "./TaskToolbar";
-import SelectPopover from "./ui/SelectPopover";
+import { CloseIcon, IconButton, SelectPopover } from "./ui";
 
 type RemoveTaskHandling = "clear" | "reassign";
 
@@ -529,17 +529,14 @@ export default function MilestonesPage({
 						className="flex items-start gap-3 border-b border-line-soft bg-blocked-bg panel-gutter py-2.5 text-sm text-blocked"
 					>
 						<p className="min-w-0 flex-1 wrap-anywhere">{pageError}</p>
-						<button
-							type="button"
+						<IconButton
+							label={t("common.dismiss")}
+							size="sm"
 							onClick={() => setPageError(null)}
-							aria-label={t("common.dismiss")}
-							title={t("common.dismiss")}
-							className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] transition-colors duration-200 hover:bg-hover focus-ring"
+							className="text-blocked hover:text-blocked"
 						>
-							<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-								<path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-							</svg>
-						</button>
+							<CloseIcon className="size-3.5 shrink-0" />
+						</IconButton>
 					</div>
 				)}
 

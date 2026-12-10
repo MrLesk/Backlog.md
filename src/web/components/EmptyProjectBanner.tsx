@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
+import { Button, PlusIcon } from "./ui";
 
 interface EmptyProjectBannerProps {
 	onCreateTask?: () => void;
@@ -36,26 +36,28 @@ export default function EmptyProjectBanner({ onCreateTask }: EmptyProjectBannerP
 					</p>
 				</div>
 				<div className="flex shrink-0 flex-wrap items-center gap-2">
-					<button type="button" onClick={() => void handleCopyPrompt()} className={SECONDARY_BUTTON}>
-						<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-							{copied ? (
-								<path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-							) : (
-								<>
-									<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.25" />
-									<path d="M3 10.5V4.25A1.25 1.25 0 0 1 4.25 3H10.5" strokeLinecap="round" />
-								</>
-							)}
-						</svg>
-						{copied ? t("onboarding.copiedPrompt") : t("onboarding.copyPrompt")}
-					</button>
-					{onCreateTask && (
-						<button type="button" onClick={onCreateTask} className={PRIMARY_BUTTON}>
-							<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-								<path d="M8 3.5v9M3.5 8h9" />
+					<Button
+						variant="secondary"
+						onClick={() => void handleCopyPrompt()}
+						leadingIcon={
+							<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+								{copied ? (
+									<path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+								) : (
+									<>
+										<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.25" />
+										<path d="M3 10.5V4.25A1.25 1.25 0 0 1 4.25 3H10.5" strokeLinecap="round" />
+									</>
+								)}
 							</svg>
+						}
+					>
+						{copied ? t("onboarding.copiedPrompt") : t("onboarding.copyPrompt")}
+					</Button>
+					{onCreateTask && (
+						<Button variant="primary" leadingIcon={<PlusIcon />} onClick={onCreateTask}>
 							{t("onboarding.createFirstTask")}
-						</button>
+						</Button>
 					)}
 				</div>
 			</div>

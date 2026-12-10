@@ -158,7 +158,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 								aria-label={t("workspace.scopeFilter")}
 								value={projectFilter}
 								onChange={(event) => changeFilter("project", event.target.value)}
-								className="h-[30px] rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
+								className="h-8 rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
 							>
 								<option value="">{t("workspace.allProjects")}</option>
 								{projectScopes.map((scope) => (

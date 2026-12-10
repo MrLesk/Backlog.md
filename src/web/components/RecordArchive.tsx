@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { useI18n } from '../contexts/I18nContext';
 import { readMovedFailureState } from '../lib/api';
-import { SECONDARY_BUTTON } from './TaskPageLayout';
+import { Button, CloseIcon, IconButton } from './ui';
 
 /**
  * The Archive button of the document page and the decision page, and what it does. It extends the
@@ -221,19 +221,19 @@ export function ArchivedRecordActions({
 	return (
 		<>
 			{canRestore && (
-				<button type="button" className={SECONDARY_BUTTON} disabled={disabled} onClick={onRestore}>
+				<Button variant="secondary" disabled={disabled} onClick={onRestore}>
 					{t('common.restore')}
-				</button>
+				</Button>
 			)}
 			{canDelete && (
-				<button
-					type="button"
-					className={`${SECONDARY_BUTTON} text-blocked hover:text-blocked`}
+				<Button
+					variant="secondary"
+					className="text-blocked hover:text-blocked"
 					disabled={disabled}
 					onClick={onDelete}
 				>
 					{t('common.delete')}
-				</button>
+				</Button>
 			)}
 		</>
 	);
@@ -256,16 +256,14 @@ export function ArchiveRefusal({ message, onDismiss }: { message: string; onDism
 		<div role="alert" className="w-full">
 			<div className="flex items-start gap-3 rounded-control border border-blocked bg-blocked-bg px-4 py-3">
 				<span className="flex-1 text-sm text-blocked break-words">{message}</span>
-				<button
-					type="button"
+				<IconButton
+					label={t('common.dismiss')}
+					size="sm"
 					onClick={onDismiss}
-					aria-label={t('common.dismiss')}
-					className="shrink-0 rounded-control text-blocked hover:bg-hover focus-ring"
+					className="text-blocked hover:text-blocked"
 				>
-					<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-					</svg>
-				</button>
+					<CloseIcon className="size-3.5 shrink-0" />
+				</IconButton>
 			</div>
 		</div>
 	);

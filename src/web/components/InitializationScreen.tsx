@@ -11,7 +11,7 @@ import InitializationAdvancedSettings, {
 } from "./InitializationAdvancedSettings";
 import LanguageSwitcher from "./LanguageSwitcher";
 import ThemeToggle from "./ThemeToggle";
-import { INPUT_FIELD, PRIMARY_BUTTON } from "./ui/controls";
+import { Button, INPUT_FIELD } from "./ui";
 
 interface InitializationScreenProps {
 	onInitialized: () => void;
@@ -212,9 +212,9 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 					/>
 
 					<div className="flex items-center justify-end border-t border-line-soft pt-4">
-						<button type="submit" disabled={!canSubmit} className={PRIMARY_BUTTON}>
+						<Button type="submit" variant="primary" disabled={!canSubmit}>
 							{submitLabel}
-						</button>
+						</Button>
 					</div>
 				</form>
 			</div>

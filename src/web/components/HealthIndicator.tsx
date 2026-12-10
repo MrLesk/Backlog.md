@@ -1,5 +1,5 @@
 import { useI18n } from "../contexts/I18nContext";
-import { SECONDARY_BUTTON } from "./ui/controls";
+import { Button } from "./ui";
 
 export function HealthIndicator({ onRetry }: { onRetry: () => void }) {
 	const { t } = useI18n();
@@ -9,9 +9,9 @@ export function HealthIndicator({ onRetry }: { onRetry: () => void }) {
 				<span className="size-2 rounded-circle bg-blocked animate-pulse" />
 				<span className="font-medium">{t("app.serverDisconnected")}</span>
 			</div>
-			<button type="button" onClick={onRetry} className={SECONDARY_BUTTON}>
+			<Button variant="secondary" size="sm" onClick={onRetry}>
 				{t("common.retry")}
-			</button>
+			</Button>
 		</div>
 	);
 }

@@ -31,6 +31,7 @@ import {
 import type { BlockStyleKey } from "./markdown-editor/commands";
 import EditorToolbar from "./markdown-editor/EditorToolbar";
 import { type EditorToolbarLabels, getEditorToolbarLabels } from "./markdown-editor/labels";
+import { CloseIcon, IconButton, SegmentedControl } from "./ui";
 
 export type MarkdownEditorViewMode = "write" | "split" | "preview";
 
@@ -442,21 +443,15 @@ export default function MarkdownEditor({
 				}}
 			/>
 
-			{/* GitHub-style Header Tab Strip */}
-			<div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[10px] border-b border-line bg-surface-2 px-3 pt-2">
-				<div role="group" aria-label={t("editor.modeLabel")} className="flex items-center gap-1">
-					{modeOptions.map((option) => (
-						<button
-							key={option.key}
-							type="button"
-							aria-pressed={mode === option.key}
-							onClick={() => selectMode(option.key)}
-							className="gh-editor-tab focus-ring"
-						>
-							{option.label}
-						</button>
-					))}
-				</div>
+			{/* Editor Header Mode Switch */}
+			<div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[10px] border-b border-line bg-surface-2/60 px-2.5 py-1.5">
+				<SegmentedControl
+					label={t("editor.modeLabel")}
+					size="sm"
+					options={modeOptions.map((option) => ({ value: option.key, label: option.label }))}
+					value={mode}
+					onChange={selectMode}
+				/>
 			</div>
 
 			{/* Jira-style Rich Formatting Toolbar */}
@@ -476,14 +471,14 @@ export default function MarkdownEditor({
 			{uploadError && (
 				<div role="alert" className="flex items-center justify-between gap-2 border-b border-blocked/40 bg-blocked-bg px-3 py-1.5 text-xs text-blocked">
 					<span className="min-w-0 break-words">{uploadError}</span>
-					<button
-						type="button"
-						aria-label={t("common.dismiss")}
+					<IconButton
+						label={t("common.dismiss")}
+						size="sm"
 						onClick={() => setUploadError("")}
-						className="shrink-0 rounded px-1 hover:bg-hover focus-ring"
+						className="text-blocked hover:text-blocked"
 					>
-						&times;
-					</button>
+						<CloseIcon className="size-3.5 shrink-0" />
+					</IconButton>
 				</div>
 			)}
 

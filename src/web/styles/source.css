@@ -790,30 +790,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         overflow-wrap: break-word !important;
     }
 
-    /* CodeMirror 6 Markdown Editor surface and GitHub/Jira toolbar controls */
-    .gh-editor-tab {
-        position: relative;
-        padding: 6px 12px;
-        font-size: 12.5px;
-        font-weight: 500;
-        color: var(--color-ink-2);
-        border: 1px solid transparent;
-        border-bottom: 0;
-        border-radius: 7px 7px 0 0;
-        margin-bottom: -1px;
-        transition: color 120ms ease, background-color 120ms ease;
-    }
-
-    .gh-editor-tab:hover {
-        color: var(--color-ink);
-    }
-
-    .gh-editor-tab[aria-pressed="true"] {
-        background-color: var(--color-surface);
-        color: var(--color-ink);
-        border-color: var(--color-line);
-    }
-
+    /* CodeMirror 6 Markdown Editor surface and toolbar controls */
     .jr-toolbar-btn {
         display: inline-flex;
         align-items: center;

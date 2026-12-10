@@ -1,6 +1,6 @@
 import React from 'react';
 import { useI18n } from '../contexts/I18nContext';
-import { PRIMARY_BUTTON } from './ui/controls';
+import { Button } from './ui';
 
 interface ErrorBoundaryState {
 	hasError: boolean;
@@ -34,13 +34,9 @@ const DefaultErrorFallback: React.FC<{ error?: Error; resetError: () => void }> 
 					</pre>
 				</details>
 			)}
-			<button
-				type="button"
-				onClick={resetError}
-				className={`mt-4 ${PRIMARY_BUTTON}`}
-			>
+			<Button variant="primary" className="mt-4" onClick={resetError}>
 				{t("common.tryAgain")}
-			</button>
+			</Button>
 		</div>
 	</div>
 	);

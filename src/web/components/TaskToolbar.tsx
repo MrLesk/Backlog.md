@@ -1,10 +1,11 @@
 import { useRef } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
 import type { LaneMode } from "../lib/lanes.ts";
 import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
 import { NewButton } from "./PageHeader";
+import { Button, SegmentedNav } from "./ui";
 
 interface TaskToolbarProps {
 	layout: TaskLayout;
@@ -27,9 +28,6 @@ interface TaskToolbarProps {
 	/** Absent without write access. */
 	onNewTask?: () => void;
 }
-
-const QUIET_BUTTON_CLASS =
-	"inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 text-sm font-medium text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink focus-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent";
 
 const LAYOUT_LINKS: Array<{ layout: TaskLayout; labelKey: TranslationKey }> = [
 	{ layout: "list", labelKey: "tasks.list" },
@@ -90,62 +88,54 @@ export default function TaskToolbar({
 	return (
 		<div className="flex flex-wrap items-center gap-2 @container">
 			<div className="flex flex-wrap items-center gap-2">
-				<nav aria-label={t("tasks.layout")} className="inline-flex gap-0.5 rounded-[9px] bg-surface-2 p-0.5">
-					{LAYOUT_LINKS.map((link) => {
-						const isCurrent = link.layout === layout;
-						return (
-							<Link
-								key={link.layout}
-								to={{ pathname: TASK_LAYOUT_PATHS[link.layout], search: query }}
-								aria-current={isCurrent ? "page" : undefined}
-								className={`flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-sm font-medium transition-colors duration-200 focus-ring ${
-									isCurrent ? "bg-surface text-ink ring-1 ring-line" : "text-ink-2 hover:text-ink"
-								}`}
-							>
-								<TaskLayoutIcon layout={link.layout} />
-								{t(link.labelKey)}
-							</Link>
-						);
-					})}
-				</nav>
-				<button
-					type="button"
+				<SegmentedNav
+					label={t("tasks.layout")}
+					items={LAYOUT_LINKS.map((link) => ({
+						key: link.layout,
+						to: { pathname: TASK_LAYOUT_PATHS[link.layout], search: query },
+						label: t(link.labelKey),
+						icon: <TaskLayoutIcon layout={link.layout} />,
+						current: link.layout === layout,
+					}))}
+				/>
+				<Button
+					variant="quiet"
+					active={ready}
 					aria-pressed={ready}
 					title={t("tasks.readyTooltip")}
+					leadingIcon={<ToolbarIcon path="m3.5 8.5 3 3 6-7" />}
 					onClick={onToggleReady}
-					className={`${QUIET_BUTTON_CLASS} aria-pressed:bg-surface-2 aria-pressed:text-accent-text aria-pressed:ring-1 aria-pressed:ring-line`}
+					className={ready ? "text-accent-text" : undefined}
 				>
-					<ToolbarIcon path="m3.5 8.5 3 3 6-7" />
 					{t("tasks.ready")}
-				</button>
+				</Button>
 				{layout === "board" && (
-					<button
-						type="button"
+					<Button
+						variant="quiet"
+						active={laneMode === "milestone"}
 						aria-pressed={laneMode === "milestone"}
 						disabled={!canToggleLanes}
 						title={canToggleLanes ? undefined : t("tasks.milestoneLanesDisabled")}
+						leadingIcon={<ToolbarIcon path="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />}
 						onClick={() => onLaneModeChange(laneMode === "milestone" ? "none" : "milestone")}
-						className={`${QUIET_BUTTON_CLASS} ${laneMode === "milestone" ? "bg-surface-2 text-ink" : ""}`}
 					>
-						<ToolbarIcon path="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
 						{t("tasks.milestoneLanes")}
-					</button>
+					</Button>
 				)}
 			</div>
 
 			<div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 @[60rem]:w-auto">
 				{isFiltered && (
-					<button
-						type="button"
+					<Button
+						variant="quiet"
 						onClick={() => {
 							onClearFilters();
 							// The button goes away with the filters, so keyboard focus moves to Filter instead of being lost.
 							filterButtonRef.current?.focus();
 						}}
-						className={QUIET_BUTTON_CLASS}
 					>
 						{t("tasks.clearFilters")}
-					</button>
+					</Button>
 				)}
 				{/* Below md the search takes a row of its own under the buttons. */}
 				<label className="order-last flex h-8 w-full items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong md:order-none md:w-60">
@@ -156,18 +146,18 @@ export default function TaskToolbar({
 						onChange={(event) => onSearchChange(event.target.value)}
 						placeholder={t("tasks.searchTasks")}
 						aria-label={t("tasks.searchTasks")}
-						className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
+						className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
 					/>
 				</label>
-				<button
+				<Button
 					ref={filterButtonRef}
-					type="button"
+					variant="quiet"
+					active={isFilterPanelOpen}
 					aria-expanded={isFilterPanelOpen}
 					aria-controls={filterPanelId}
+					leadingIcon={<ToolbarIcon path="M2.5 3.5h11L9.5 8.4V12l-3 1.5V8.4z" />}
 					onClick={onToggleFilterPanel}
-					className={`${QUIET_BUTTON_CLASS} ${isFilterPanelOpen ? "bg-surface-2 text-ink" : ""}`}
 				>
-					<ToolbarIcon path="M2.5 3.5h11L9.5 8.4V12l-3 1.5V8.4z" />
 					{t("tasks.filter")}
 					{activeFilterCount > 0 && (
 						<span className="font-mono text-xs text-ink">
@@ -175,7 +165,7 @@ export default function TaskToolbar({
 							<span className="sr-only">{t("tasks.activeFiltersSr")}</span>
 						</span>
 					)}
-				</button>
+				</Button>
 				{onNewTask && <NewButton label={t("tasks.newTask")} onClick={onNewTask} />}
 			</div>
 		</div>
