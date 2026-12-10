@@ -988,7 +988,7 @@ describe("task detail routes", () => {
 	});
 
 	it("opens the task panel on the board and closes it with browser Back", async () => {
-		const container = await renderApp("/");
+		const container = await renderApp("/board");
 		assertState(() => container.textContent?.includes(tasks[0]?.title ?? "") ?? false, "board task");
 		expect(window.location.pathname).toBe("/board");
 		const tasksLink = sidebarTasksLink(container);

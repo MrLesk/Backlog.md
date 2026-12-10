@@ -115,11 +115,18 @@ describe("selected workspace project navigation", () => {
 					</WorkspaceProvider>
 				</ThemeProvider>,
 			);
+			const fragment = JSDOM.fragment(html);
+			// The brand logo stays accessible in both expanded and collapsed rails and always points to top-level /.
+			const brandLink = fragment.querySelector('a[href="/"]');
+			expect(brandLink?.querySelector("svg")).toBeTruthy();
+			// Clicking a child project in the workspace sidebar opens that project's Overview (/projects/<id>).
+			expect(fragment.querySelector('a[href="/projects/alpha"]')?.textContent?.trim()).toBe("alpha");
 			// The theme switch sits in the sidebar's foot in the workspace view too, as without a workspace file.
-			expect(JSDOM.fragment(html).querySelector('button[aria-label="Switch to dark mode"]')).toBeTruthy();
-			const pages = JSDOM.fragment(html).querySelector('[aria-label="beta pages"]');
+			expect(fragment.querySelector('button[aria-label="Switch to dark mode"]')).toBeTruthy();
+			const pages = fragment.querySelector('[aria-label="beta pages"]');
 			expect(pages).toBeTruthy();
 			const expected = [
+				["", "Overview", ""],
 				["/board", "Tasks", "3"], ["/milestones", "Milestones", "4"], ["/drafts", "Drafts", "5"],
 				["/documentation", "Docs", "1"], ["/decisions", "Decisions", "2"], ["/statistics", "Statistics", ""],
 				["/settings", "Settings", ""],

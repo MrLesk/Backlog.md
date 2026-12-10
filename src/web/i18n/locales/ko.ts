@@ -150,6 +150,11 @@ export const ko = {
 	"overview.open": "열기",
 	"overview.draftOne": "초안 {count}개",
 	"overview.draftOther": "초안 {count}개",
+	"overview.showDrafts": "표시",
+	"overview.hideDrafts": "숨기기",
+	"overview.recentlyCompleted": "최근 완료됨",
+	"overview.noRecentlyCompleted": "보드에 완료된 작업이 없습니다",
+	"overview.failedToLoad": "개요를 불러오지 못했습니다",
 	"overview.projectNotFound": '워크스페이스 프로젝트 "{id}"을(를) 찾을 수 없습니다.',
 	"overview.taskLinkNeedsProject": "이 작업 링크에는 워크스페이스 프로젝트가 필요합니다.",
 

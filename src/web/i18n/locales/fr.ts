@@ -149,6 +149,11 @@ export const fr = {
 	"overview.open": "Ouvrir",
 	"overview.draftOne": "{count} brouillon",
 	"overview.draftOther": "{count} brouillons",
+	"overview.showDrafts": "Afficher",
+	"overview.hideDrafts": "Masquer",
+	"overview.recentlyCompleted": "Récemment terminées",
+	"overview.noRecentlyCompleted": "Aucune tâche terminée sur le tableau",
+	"overview.failedToLoad": "Impossible de charger la vue d'ensemble",
 	"overview.projectNotFound": "Le projet « {id} » est introuvable dans l'espace de travail.",
 	"overview.taskLinkNeedsProject": "Ce lien de tâche nécessite un projet de l'espace de travail.",
 

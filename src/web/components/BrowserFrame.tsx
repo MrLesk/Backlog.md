@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useI18n } from "../contexts/I18nContext";
 import BrandMark from "./BrandMark";
+import { IconButton, MenuIcon } from "./ui";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
 
@@ -63,20 +64,17 @@ export default function BrowserFrame({
 					>
 						{sidebar}
 					</dialog>
-					<header className="flex shrink-0 items-center gap-1">
-						<button
-							type="button"
+					<header className="flex min-h-10 shrink-0 items-center gap-2 px-1">
+						<IconButton
+							label={t("nav.openMenu")}
+							touchTarget
 							onClick={openDrawer}
-							aria-label={t("nav.openMenu")}
 							aria-haspopup="dialog"
 							aria-controls="backlog-navigation"
-							className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-hover hover:text-ink focus-ring"
 						>
-							<svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-								<path d="M3 6h18M3 12h18M3 18h18" strokeWidth="2" strokeLinecap="round" />
-							</svg>
-						</button>
-						<BrandMark />
+							<MenuIcon />
+						</IconButton>
+						<BrandMark href="/" label={t("nav.overview")} />
 					</header>
 				</>
 			) : (

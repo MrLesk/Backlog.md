@@ -100,6 +100,7 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 	expect(dom.querySelector("section h2 span")?.textContent).toBe("6");
 	for (const name of names) {
 		const card = dom.querySelector(`article[aria-label="${name}"]`)!;
+		expect(card.querySelector("h3 a")?.getAttribute("href")).toBe(`/projects/${name}`);
 		expect(card.textContent?.includes("Blocked")).toBe(name === "First");
 		const tasks = [...card.querySelectorAll("a[href*='/TASK-']")].map((link) => link.getAttribute("href"));
 		expect(tasks).toEqual(
@@ -125,6 +126,12 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 		]);
 		expect(waiting.map((link) => link.querySelector(".overview-attribution")?.textContent)).toEqual([name, name, name]);
 	}
+	expect(
+		[...dom.querySelectorAll(".overview-completed")].map((link) => link.getAttribute("href")),
+	).toEqual([
+		"/projects/First/board/TASK-4/first-task-4",
+		"/projects/Second/board/TASK-4/second-task-4",
+	]);
 	expect(dom.querySelector('[role="alert"]')?.textContent).toBe("Directory missing");
 });
 
@@ -296,4 +303,81 @@ it("renders 3-level nested Domain Roll-Up Cards, scoped downward attribution, an
 	}
 
 	expect(overviewTaskProject({ pathname: "/projects/commerce", search: "?project=shop-fe&task=FE-1" })).toBe("shop-fe");
+});
+
+it("collapses and expands draft rows inside Waiting for you and persists the toggle state in localStorage", async () => {
+	const domEnv = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+		url: "http://localhost",
+	});
+	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+	const prevWindow = globalThis.window;
+	const prevDoc = globalThis.document;
+	globalThis.window = domEnv.window as unknown as Window & typeof globalThis;
+	globalThis.document = domEnv.window.document as unknown as Document;
+	globalThis.localStorage = domEnv.window.localStorage;
+
+	globalThis.fetch = (async () =>
+		Response.json({
+			config: { projectName: "Alpha", statuses: ["To Do", "In Progress", "Done"], dateFormat: "yyyy-mm-dd" },
+			tasks: [
+				{
+					id: "ALP-1",
+					title: "Ship login",
+					status: "In Progress",
+					assignee: [],
+					labels: [],
+					dependencies: [],
+					createdDate: "2026-12-01",
+					questions: [{ index: 1, body: "Use passkeys?", createdDate: localDaysAgo(1) }],
+				},
+			],
+			openTasks: 1,
+			statusCounts: [
+				["To Do", 0],
+				["In Progress", 1],
+				["Done", 0],
+			],
+			branch: "main",
+			decisions: [],
+			drafts: [
+				{ id: "DRAFT-1", title: "Audit SSO", createdDate: localDaysAgo(5) },
+				{ id: "DRAFT-2", title: "Rotate keys", createdDate: localDaysAgo(2) },
+			],
+		})) as unknown as typeof fetch;
+
+	const project = await readWorkspaceProject({ id: "alpha", path: "/alpha" }, "overview");
+	const mountNode = domEnv.window.document.getElementById("root")!;
+	const root = createRoot(mountNode);
+	try {
+		await act(async () => {
+			root.render(
+				<MemoryRouter>
+					<WorkspaceOverview projects={[project]} />
+				</MemoryRouter>,
+			);
+		});
+		expect(mountNode.querySelector('a[href="/projects/alpha/drafts"]')).toBeTruthy();
+		const toggle = mountNode.querySelector<HTMLButtonElement>(".overview-drafts-toggle")!;
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+		await act(async () => {
+			toggle.click();
+		});
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(domEnv.window.localStorage.getItem("overviewDraftsCollapsed")).toBe("true");
+		expect(mountNode.querySelector('a[href="/projects/alpha/drafts"]')).toBeNull();
+		// Blocking open question stays visible while drafts are collapsed.
+		expect(mountNode.querySelector('a[href*="#q1"]')).toBeTruthy();
+
+		await act(async () => {
+			toggle.click();
+		});
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(domEnv.window.localStorage.getItem("overviewDraftsCollapsed")).toBe("false");
+		expect(mountNode.querySelector('a[href="/projects/alpha/drafts"]')).toBeTruthy();
+	} finally {
+		act(() => root.unmount());
+		globalThis.window = prevWindow;
+		globalThis.document = prevDoc;
+	}
 });

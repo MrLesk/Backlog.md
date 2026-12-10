@@ -30,7 +30,24 @@
 	padding: 0 10px 0 14px;
 }
 
+.overview-waiting--single {
+	grid-template-columns: 14px 92px minmax(0, 1fr) 150px 74px;
+}
+
+.overview-drafts-toggle {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 10px;
+	min-height: 36px;
+	padding: 0 12px 0 14px;
+	background: color-mix(in srgb, var(--color-hover) 45%, transparent);
+	text-align: left;
+}
+
 .overview-waiting + .overview-waiting,
+.overview-waiting + .overview-drafts-toggle,
+.overview-drafts-toggle + .overview-waiting,
 .overview-columns {
 	border-top: 1px solid var(--color-line-soft);
 }
@@ -81,8 +98,23 @@
 	padding-inline: 14px;
 }
 
+.overview-completed {
+	display: grid;
+	grid-template-columns: 14px 86px minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 10px;
+	min-height: 38px;
+	padding-inline: 14px;
+}
+
+.overview-completed + .overview-completed {
+	border-top: 1px solid var(--color-line-soft);
+}
+
 .overview-waiting:hover,
-.overview-task:hover {
+.overview-drafts-toggle:hover,
+.overview-task:hover,
+.overview-completed:hover {
 	background: var(--color-hover);
 }
 
@@ -106,6 +138,9 @@
 @container (width < 840px) {
 	.overview-waiting {
 		grid-template-columns: 14px 92px minmax(0, 1fr) 120px 58px;
+	}
+	.overview-waiting--single {
+		grid-template-columns: 14px 92px minmax(0, 1fr) 68px;
 	}
 	.overview-date {
 		display: none;
@@ -133,12 +168,17 @@
 		row-gap: 3px;
 		padding-block: 7px;
 	}
+	.overview-waiting--single {
+		grid-template-columns: 14px minmax(0, 1fr) auto;
+		grid-template-areas: "mark id action" ". title title";
+	}
 	.overview-id { grid-area: id; }
 	/* A narrow card wraps the title and its count as one text, a long URL or path in it too. */
 	.overview-title { grid-area: title; display: block; white-space: normal; overflow-wrap: anywhere; }
 	.overview-attribution { grid-area: project; }
 	.overview-action { grid-area: action; }
-	.overview-task { grid-template-columns: 14px auto minmax(0,1fr) auto; }
+	.overview-task,
+	.overview-completed { grid-template-columns: 14px auto minmax(0,1fr) auto; }
 }
 
 @media (width < 64rem) {

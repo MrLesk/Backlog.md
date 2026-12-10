@@ -77,10 +77,17 @@ export default function Layout({
 		if (pageScroll.current) pageScroll.current.scrollTop = 0;
 	}, [pagePath]);
 
+	const waitingTasks = tasks.filter(
+		(task) => !task.branch && task.source !== "archived" && needsFeedback(task),
+	).length;
+	const waitingDecisions = decisions.filter(
+		(decision) => !decision.archived && decision.status.trim().toLowerCase() === "proposed",
+	).length;
+
 	return (
 		<BrowserFrame navigation={drawer => <SideNavigation
 			taskCount={tasks.length}
-			feedbackCount={tasks.filter(task => task.source !== "archived" && needsFeedback(task)).length}
+			waitingCount={waitingTasks + waitingDecisions}
 			milestoneCount={milestoneCount}
 			hasArchitecture={hasArchitecture}
 			docs={docs}

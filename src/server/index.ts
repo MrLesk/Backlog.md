@@ -375,11 +375,11 @@ export class BacklogServer {
 		const projects = this.standaloneProject ? [this.standaloneProject] : this.projects.values();
 		for (const project of projects) {
 			const base = project.basePath;
+			addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
 			if (base) {
 				routes[base] = spaIndexHtml;
 				routes[`${base}/`] = spaIndexHtml;
 				addHandlers(`${base}/api/open`, { POST: () => project.open() }, project);
-				addHandlers(`${base}/api/overview`, { GET: (req) => project.overview(req) }, project);
 			}
 			if (base && project.id && entryById.get(project.id)?.isSuperproject) {
 				const subTarget = project.core.filesystem.rootDir;

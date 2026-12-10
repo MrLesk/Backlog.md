@@ -8,6 +8,7 @@ import type { TranslationKey } from "../i18n";
 import { taskLayoutOfPath } from "./task-view.ts";
 
 export const APP_PAGES = {
+	overview: { path: "/", label: "Overview", labelKey: "nav.overview" as TranslationKey },
 	// The Tasks page is at /tasks in the List layout and at /board in the Board layout (task-view.ts).
 	tasks: { path: "/tasks", label: "Tasks", labelKey: "nav.tasks" as TranslationKey },
 	architecture: { path: "/architecture", label: "Architecture", labelKey: "nav.architecture" as TranslationKey },
@@ -30,7 +31,9 @@ export function localizedAppPage(page: AppPageKey | AppPageEntry, t: TranslateFn
 /** The name of the page at `pathname`, or of the page a record at it belongs to, such as a document. */
 export function pageLabelOf(pathname: string, t?: TranslateFn): string | undefined {
 	if (taskLayoutOfPath(pathname)) return t ? t(APP_PAGES.tasks.labelKey) : APP_PAGES.tasks.label;
-	const match = Object.values(APP_PAGES).find(({ path }) => pathname === path || pathname.startsWith(`${path}/`));
+	const match = Object.values(APP_PAGES).find(({ path }) =>
+		path === "/" ? pathname === "/" : pathname === path || pathname.startsWith(`${path}/`),
+	);
 	if (!match) return undefined;
 	return t ? t(match.labelKey) : match.label;
 }

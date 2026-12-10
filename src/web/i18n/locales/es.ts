@@ -150,6 +150,11 @@ export const es = {
 	"overview.open": "Abrir",
 	"overview.draftOne": "{count} borrador",
 	"overview.draftOther": "{count} borradores",
+	"overview.showDrafts": "Mostrar",
+	"overview.hideDrafts": "Ocultar",
+	"overview.recentlyCompleted": "Completadas recientemente",
+	"overview.noRecentlyCompleted": "No hay tareas completadas en el tablero",
+	"overview.failedToLoad": "No se pudo cargar el resumen",
 	"overview.projectNotFound": 'No se encontró el proyecto "{id}" del espacio de trabajo.',
 	"overview.taskLinkNeedsProject": "Este enlace de tarea requiere un proyecto del espacio de trabajo.",
 

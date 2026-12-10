@@ -150,6 +150,11 @@ export const ptBR = {
 	"overview.open": "Abrir",
 	"overview.draftOne": "{count} rascunho",
 	"overview.draftOther": "{count} rascunhos",
+	"overview.showDrafts": "Mostrar",
+	"overview.hideDrafts": "Ocultar",
+	"overview.recentlyCompleted": "Concluídas recentemente",
+	"overview.noRecentlyCompleted": "Nenhuma tarefa concluída no quadro",
+	"overview.failedToLoad": "Falha ao carregar a visão geral",
 	"overview.projectNotFound": 'O projeto "{id}" não foi encontrado no espaço de trabalho.',
 	"overview.taskLinkNeedsProject": "Este link de tarefa precisa de um projeto do espaço de trabalho.",
 

@@ -149,6 +149,11 @@ export const zhCN = {
 	"overview.open": "打开",
 	"overview.draftOne": "{count} 份草稿",
 	"overview.draftOther": "{count} 份草稿",
+	"overview.showDrafts": "显示",
+	"overview.hideDrafts": "隐藏",
+	"overview.recentlyCompleted": "最近完成",
+	"overview.noRecentlyCompleted": "看板上暂无已完成的任务",
+	"overview.failedToLoad": "加载概览失败",
 	"overview.projectNotFound": "未找到工作区项目“{id}”。",
 	"overview.taskLinkNeedsProject": "此任务链接需要指定工作区项目。",
 

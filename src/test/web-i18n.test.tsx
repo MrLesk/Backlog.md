@@ -172,7 +172,7 @@ describe("Web UI internationalization (i18n)", () => {
 				<AppTestProviders>
 					<SideNavigation
 						taskCount={1}
-						feedbackCount={0}
+						waitingCount={0}
 						milestoneCount={0}
 						docs={[]}
 						decisions={[]}

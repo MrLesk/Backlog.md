@@ -153,6 +153,11 @@ export const en = {
 	"overview.open": "Open",
 	"overview.draftOne": "{count} draft",
 	"overview.draftOther": "{count} drafts",
+	"overview.showDrafts": "Show",
+	"overview.hideDrafts": "Hide",
+	"overview.recentlyCompleted": "Recently completed",
+	"overview.noRecentlyCompleted": "No completed tasks on the board",
+	"overview.failedToLoad": "Failed to load overview",
 	"overview.projectNotFound": 'Workspace project "{id}" was not found.',
 	"overview.taskLinkNeedsProject": "This task link needs a workspace project.",
 

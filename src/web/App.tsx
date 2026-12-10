@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Layout from './components/Layout';
+import ProjectOverview from './components/ProjectOverview';
 import ArchitecturePage from './components/ArchitecturePage';
 import TasksPage from './components/TasksPage';
 import DocumentationDetail from './components/DocumentationDetail';
@@ -784,6 +785,17 @@ export function AppContent({
       : <TaskPageLayout taskId={taskView.id} presentation={taskRoute?.presentation} onExpand={expandTask} onClose={closeTaskPage} />
     : undefined;
 
+  const indexRouteElement = canWrite && sections.tasks ? (
+    <ProjectOverview
+      refreshVersion={dataVersion}
+      dateFormat={config?.dateFormat}
+      onNewTask={handleNewTask}
+      onRefreshData={refreshData}
+    />
+  ) : (
+    <Navigate to={{ pathname: landingPath, search: location.search }} replace state={location.state} />
+  );
+
   return (
     <ProjectProvider config={config}>
       <TaskIdIndexProvider tasks={tasks} docs={docs} decisions={decisions}>
@@ -809,10 +821,7 @@ export function AppContent({
               />
             }
           >
-            <Route
-              index
-              element={<Navigate to={{ pathname: landingPath, search: location.search }} replace state={location.state} />}
-            />
+            <Route index element={indexRouteElement} />
             {taskRoutes}
             {canWrite && (
               <Route path="drafts" element={<DraftsList onNewDraft={handleNewDraft} statuses={statuses} priorities={config?.priorities} dateFormat={config?.dateFormat} />} />

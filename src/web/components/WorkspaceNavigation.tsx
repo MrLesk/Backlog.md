@@ -5,7 +5,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import type { TranslationKey } from "../i18n";
-import { projectPageBase, projectTasksPage } from "../lib/workspace";
+import { projectPageBase } from "../lib/workspace";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import { ProjectMark } from "./ProjectMark";
 
@@ -175,11 +175,10 @@ function ScopedSuperprojectLinks({
 
 interface WorkspaceNavigationProps {
 	collapsed: boolean;
-	tasksPath: string;
 	children: ReactNode;
 }
 
-export default function WorkspaceNavigation({ collapsed, tasksPath, children }: WorkspaceNavigationProps) {
+export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNavigationProps) {
 	const workspace = useWorkspace()!;
 	const { canWrite, workspaceRecords } = useBrowserAccess();
 	const { t } = useI18n();
@@ -279,7 +278,7 @@ export default function WorkspaceNavigation({ collapsed, tasksPath, children }: 
 					</span>
 				) : (
 					<a
-						href={projectTasksPage(project.id, tasksPath)}
+						href={projectPageBase(project.id)}
 						title={project.relativePath ? `${name} (${project.relativePath})` : name}
 						className={row + (selected ? " font-semibold text-ink" : "")}
 					>

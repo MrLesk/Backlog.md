@@ -151,6 +151,11 @@ export const de = {
 	"overview.open": "Öffnen",
 	"overview.draftOne": "{count} Entwurf",
 	"overview.draftOther": "{count} Entwürfe",
+	"overview.showDrafts": "Anzeigen",
+	"overview.hideDrafts": "Ausblenden",
+	"overview.recentlyCompleted": "Kürzlich abgeschlossen",
+	"overview.noRecentlyCompleted": "Keine abgeschlossenen Aufgaben auf dem Board",
+	"overview.failedToLoad": "Übersicht konnte nicht geladen werden",
 	"overview.projectNotFound": "Arbeitsbereich-Projekt „{id}“ wurde nicht gefunden.",
 	"overview.taskLinkNeedsProject": "Dieser Aufgaben-Link erfordert ein Projekt im Arbeitsbereich.",
 

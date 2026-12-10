@@ -150,6 +150,11 @@ export const ja = {
 	"overview.open": "開く",
 	"overview.draftOne": "下書き {count} 件",
 	"overview.draftOther": "下書き {count} 件",
+	"overview.showDrafts": "表示",
+	"overview.hideDrafts": "非表示",
+	"overview.recentlyCompleted": "最近完了したタスク",
+	"overview.noRecentlyCompleted": "ボード上に完了したタスクはありません",
+	"overview.failedToLoad": "概要の読み込みに失敗しました",
 	"overview.projectNotFound": "ワークスペースのプロジェクト「{id}」が見つかりませんでした。",
 	"overview.taskLinkNeedsProject": "このタスクリンクにはワークスペースのプロジェクト指定が必要です。",
 

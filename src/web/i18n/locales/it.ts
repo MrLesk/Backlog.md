@@ -150,6 +150,11 @@ export const it = {
 	"overview.open": "Apri",
 	"overview.draftOne": "{count} bozza",
 	"overview.draftOther": "{count} bozze",
+	"overview.showDrafts": "Mostra",
+	"overview.hideDrafts": "Nascondi",
+	"overview.recentlyCompleted": "Completate di recente",
+	"overview.noRecentlyCompleted": "Nessuna attività completata sulla bacheca",
+	"overview.failedToLoad": "Impossibile caricare la panoramica",
 	"overview.projectNotFound": 'Il progetto "{id}" non è stato trovato nell\'area di lavoro.',
 	"overview.taskLinkNeedsProject": "Questo link all'attività richiede un progetto dell'area di lavoro.",
 
