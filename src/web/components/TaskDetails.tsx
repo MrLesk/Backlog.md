@@ -228,15 +228,15 @@ export default function TaskDetails({
   const recordLinkIndices = useRecordLinkIndices();
   const isCreateMode = !task;
   const capabilities = useMemo(
-    () => (task ? getTaskCapabilities(task, { readOnly: !canWrite }) : undefined),
-    [task, canWrite],
+    () => (task ? getTaskCapabilities(task, { readOnly: !canWrite, isDraft: isDraftMode }) : undefined),
+    [task, canWrite, isDraftMode],
   );
   const readOnlyReason = capabilities?.readOnlyReason;
   const isReadOnlyRecord = readOnlyReason === "archived" || readOnlyReason === "cross-branch";
   const isReadOnly = isCreateMode ? !canWrite : Boolean(readOnlyReason) || !canWrite;
   // Promoting a draft replaces it with a new task ID, which the Drafts page does through its own
   // Promote action, so the page shows the draft status without turning the field into a second one.
-  const isOpenDraft = task ? isDraftTaskRecord(task) : Boolean(isDraftMode);
+  const isOpenDraft = task ? isDraftTaskRecord(task, isDraftMode) : Boolean(isDraftMode);
   const recordIdentity = [task?.id, task?.source, task?.branch, isOpenDraft ? "draft" : "task"].join("\0");
   const recordIdentityRef = useRef(recordIdentity);
   recordIdentityRef.current = recordIdentity;

@@ -528,7 +528,7 @@ describe("interactive TUI editor handoff", () => {
 			scenario: "board",
 			cliArgs: ["board"],
 			taskTitle: "Board interactive editor task",
-			readyPattern: "Interactive board - Board",
+			readyPattern: "Interactive board - Kanban",
 		});
 
 		expect(result.editorMarker).toContain("started");

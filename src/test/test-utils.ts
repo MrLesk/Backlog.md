@@ -25,14 +25,14 @@ export function standaloneProjectOf(server: BacklogServer | null) {
 }
 
 /**
- * Creates a unique test directory name to avoid conflicts in parallel execution
- * All test directories are created under tmp/ to keep the root directory clean
+ * Creates a unique test directory name outside the repository to avoid conflicts in parallel
+ * execution and prevent parent-directory backlog discovery from ever reaching the live repository.
  */
 export function createUniqueTestDir(prefix: string): string {
 	const uuid = randomUUID().slice(0, 8); // Short UUID for readability
 	const timestamp = Date.now().toString(36); // Base36 timestamp
 	const pid = process.pid.toString(36); // Process ID for additional uniqueness
-	return join(process.cwd(), "tmp", `${prefix}-${timestamp}-${pid}-${uuid}`);
+	return join(tmpdir(), "backlog-tests", `${prefix}-${timestamp}-${pid}-${uuid}`);
 }
 
 /**
@@ -221,8 +221,10 @@ export async function runCliInPseudoTerminal(
 	const terminalClosed = Promise.withResolvers<void>();
 	let output = "";
 	let nextAnswer = 0;
+	const term = process.env.TERM && process.env.TERM !== "dumb" ? process.env.TERM : "xterm-256color";
 	const child = Bun.spawn([process.execPath, cliPath, ...args], {
 		cwd,
+		env: { ...process.env, TERM: term },
 		terminal: {
 			cols: 120,
 			rows: 40,

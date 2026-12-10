@@ -217,7 +217,7 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 								<DraftRow
 									key={draft.id}
 									draft={draft}
-									capabilities={getTaskCapabilities(draft, { readOnly: !canWrite })}
+									capabilities={getTaskCapabilities(draft, { readOnly: !canWrite, isDraft: true })}
 									statuses={statuses}
 									priorities={priorities}
 									idWidth={idWidth}

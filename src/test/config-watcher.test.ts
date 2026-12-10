@@ -321,40 +321,28 @@ describe("config watcher", () => {
 		expect((await rootFilesystem.loadConfig())?.projectName).toBe("Initial");
 		const originalParseConfig = rootFilesystem.parseConfig.bind(rootFilesystem);
 		let injectedInterveningContent = false;
-		let sparseRootAttempts = 0;
-		let malformedPointerAttempts = 0;
-		let invalidPointerAttempts = 0;
-		let resolveSparseRootAttempts: () => void = () => {};
-		let resolveMalformedPointerAttempts: () => void = () => {};
-		let resolveInvalidPointerAttempts: () => void = () => {};
-		const sparseRootAttemptsExhausted = new Promise<void>((resolve) => {
-			resolveSparseRootAttempts = resolve;
-		});
-		const invalidPointerAttemptsExhausted = new Promise<void>((resolve) => {
-			resolveInvalidPointerAttempts = resolve;
-		});
-		const malformedPointerAttemptsExhausted = new Promise<void>((resolve) => {
-			resolveMalformedPointerAttempts = resolve;
-		});
+		const attemptGates = new Map<string, { count: number; resolve: () => void }>();
+		const waitForEightAttempts = (expectedContent: string) =>
+			new Promise<void>((resolve) => {
+				attemptGates.set(expectedContent, { count: 0, resolve });
+			});
+		const sparseRootAttemptsExhausted = waitForEightAttempts(sparseRootContent);
+		const invalidPointerAttemptsExhausted = waitForEightAttempts(invalidPointerContent);
+		const malformedPointerAttemptsExhausted = waitForEightAttempts(malformedPointerContent);
 		rootFilesystem.parseConfig = (content) => {
-			const config = originalParseConfig(content);
-			if (!injectedInterveningContent && content === candidateContent) {
-				injectedInterveningContent = true;
-				writeFileSync(rootConfigPath, interveningInvalidContent);
+			try {
+				return originalParseConfig(content);
+			} finally {
+				if (!injectedInterveningContent && content === candidateContent) {
+					injectedInterveningContent = true;
+					writeFileSync(rootConfigPath, interveningInvalidContent);
+				}
+				const gate = attemptGates.get(content);
+				if (gate) {
+					gate.count += 1;
+					if (gate.count >= 8) gate.resolve();
+				}
 			}
-			if (content === sparseRootContent) {
-				sparseRootAttempts += 1;
-				if (sparseRootAttempts >= 8) resolveSparseRootAttempts();
-			}
-			if (content === malformedPointerContent) {
-				malformedPointerAttempts += 1;
-				if (malformedPointerAttempts >= 8) resolveMalformedPointerAttempts();
-			}
-			if (content === invalidPointerContent) {
-				invalidPointerAttempts += 1;
-				if (invalidPointerAttempts >= 8) resolveInvalidPointerAttempts();
-			}
-			return config;
 		};
 		type RootConfigSnapshot = { config: BacklogConfig; backlogDirName: string; configPath: string };
 		let callbackCount = 0;

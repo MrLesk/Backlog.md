@@ -1,9 +1,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { Content, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { AssetSaveInput, SavedAsset } from "../types/index.ts";
 import { RecordRefusedError } from "./backlog.ts";
+
+type MarkdownRoot = ReturnType<typeof fromMarkdown>;
+type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];
 
 export const MAX_ASSET_BYTES = 20 * 1024 * 1024;
 
@@ -166,7 +168,7 @@ function normalizeAssetUrlTarget(rawUrl: string): string | null {
 	return subPath;
 }
 
-function collectAstAssetTargets(node: Root | Content, collected: Set<string>): void {
+function collectAstAssetTargets(node: MarkdownNode, collected: Set<string>): void {
 	if (node.type === "code" || node.type === "inlineCode") return;
 	if ((node.type === "image" || node.type === "link" || node.type === "definition") && "url" in node) {
 		const filename = normalizeAssetUrlTarget(node.url);
@@ -180,7 +182,7 @@ function collectAstAssetTargets(node: Root | Content, collected: Set<string>): v
 	}
 	if ("children" in node && Array.isArray(node.children)) {
 		for (const child of node.children) {
-			collectAstAssetTargets(child as Content, collected);
+			collectAstAssetTargets(child as MarkdownNode, collected);
 		}
 	}
 }

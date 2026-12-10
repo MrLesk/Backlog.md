@@ -127,7 +127,11 @@ export type TaskDetail = Task & {
  * Readiness and the dependency graph are answered from the same corpus in the same call, so the
  * two can never describe different records of the same project.
  */
-export function toTaskDetail(task: Task, corpus: TaskCorpus, options: { readOnly?: boolean } = {}): TaskDetail {
+export function toTaskDetail(
+	task: Task,
+	corpus: TaskCorpus,
+	options: { readOnly?: boolean; isDraft?: boolean } = {},
+): TaskDetail {
 	const capabilities = resolveTaskCapabilities(task, options);
 	return {
 		...task,
@@ -158,9 +162,15 @@ export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem 
 export async function loadTaskDetail(
 	core: Core,
 	task: Task,
-	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
+	options: { includeCrossBranch?: boolean; isDraft?: boolean } = {},
 ): Promise<TaskDetail> {
-	const detail = toTaskDetail(task, await loadTaskCorpus(core, options));
+	const detail = toTaskDetail(
+		task,
+		await loadTaskCorpus(core, { includeCrossBranch: Boolean(options.includeCrossBranch) }),
+		{
+			isDraft: options.isDraft,
+		},
+	);
 	const hasLinkedQuestions = task.questions?.some((q) => q.decisionId) ?? false;
 	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
 	if (!hasLinkedQuestions && !hasGoverningDecisions) return detail;

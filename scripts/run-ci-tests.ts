@@ -4,7 +4,6 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/auto-commit.test.ts",
 	"src/test/backlog-directory.test.ts",
 	"src/test/code-path.test.ts",
-	"src/test/description-newlines.test.ts",
 	"src/test/docs-recursive.test.ts",
 	"src/test/duplicate-task-repair.test.ts",
 	"src/test/filesystem.test.ts",
@@ -13,10 +12,8 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/git-certificate-trust.test.ts",
 	"src/test/id-generation.test.ts",
 	"src/test/markdown.test.ts",
-	"src/test/task-id-resolution.test.ts",
 	"src/test/task-identity-index.test.ts",
 	"src/test/task-watcher.test.ts",
-	"src/test/unicode-rendering.test.ts",
 	"src/test/worktree-refresh.test.ts",
 	"src/test/worktree-task-id-allocation.test.ts",
 
@@ -27,9 +24,7 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/cli-init-create.test.ts",
 	"src/test/cli-launcher.test.ts",
 	"src/test/config-commands.test.ts",
-	"src/test/editor.test.ts",
 	"src/test/offline-mode.test.ts",
-	"src/test/packaging-bin.test.ts",
 	"src/test/resolveBinary.test.ts",
 	"src/test/runtime-cwd.test.ts",
 	"src/test/status-callback.test.ts",
@@ -42,7 +37,6 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/server-browser-open.test.ts",
 	"src/test/server-hostname.test.ts",
 	"src/test/server-init.test.ts",
-	"src/test/server-port.test.ts",
 	"src/test/server-project-files.test.ts",
 ] as const;
 

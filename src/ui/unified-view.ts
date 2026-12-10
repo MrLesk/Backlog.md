@@ -272,6 +272,27 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<strin
 		loadingScreenFactory: options.loadingScreenFactory,
 	});
 	const baseTasks = (loaded.tasks || []).filter((t) => t.id && t.id.trim() !== "" && hasAnyPrefix(t.id));
+	if (!process.stdout.isTTY && options.initialView === "kanban") {
+		try {
+			const [config, milestoneEntities] = await Promise.all([
+				options.core.filesystem.loadConfig(),
+				options.milestoneEntities
+					? Promise.resolve(options.milestoneEntities)
+					: options.core.filesystem.listMilestones(),
+			]);
+			const { renderBoardTui } = await import("./board.ts");
+			await renderBoardTui(baseTasks, loaded.statuses, "horizontal", config?.maxColumnWidth || 20, {
+				projectName: config?.projectName,
+				hideEmptyColumns: config?.hideEmptyColumns,
+				milestoneMode: options.milestoneMode,
+				milestoneEntities,
+			});
+			return;
+		} finally {
+			options.core.disposeSearchService();
+			options.core.disposeContentStore();
+		}
+	}
 	if (baseTasks.length === 0) {
 		const emptyMessage = getEmptyUnifiedViewMessage(options.initialView, options.filter?.parentTaskId);
 		if (emptyMessage) {

@@ -643,13 +643,17 @@ export class BrowserProject {
 	 * Resolve the one task a detail read is about, or the response that explains why it could not be
 	 * resolved. Shared so every detail endpoint fails closed on an ambiguous ID the same way.
 	 */
-	private async resolveDetailTask(taskId: string): Promise<Task | Response> {
+	private async resolveDetailTask(taskId: string): Promise<{ task: Task; isDraft: boolean } | Response> {
 		if (!isValidTaskId(taskId)) return Response.json({ error: `Invalid task ID: ${taskId}` }, { status: 400 });
 		if (isDraftId(taskId)) {
 			try {
 				const draft =
 					(await this.core.filesystem.loadDraft(taskId)) ?? (await this.core.filesystem.loadArchivedDraft(taskId));
-				return draft ?? Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+				if (draft) return { task: draft, isDraft: true };
+				const config = await this.core.filesystem.loadConfig();
+				if ((config?.prefixes?.task ?? "").trim().toLowerCase() !== "draft") {
+					return Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+				}
 			} catch (error) {
 				if (isAmbiguousIdError(error)) {
 					return Response.json({ error: error.message }, { status: 409 });
@@ -667,7 +671,9 @@ export class BrowserProject {
 				: error.message;
 			return Response.json({ error: message }, { status: 409 });
 		}
-		return resolvedTask ?? Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
+		return resolvedTask
+			? { task: resolvedTask, isDraft: false }
+			: Response.json({ error: `Task ${taskId} not found` }, { status: 404 });
 	}
 
 	/**
@@ -678,7 +684,9 @@ export class BrowserProject {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
 		await this.ensureServicesReady();
-		return Response.json(await loadTaskDetail(this.core, resolved, { includeCrossBranch: true }));
+		return Response.json(
+			await loadTaskDetail(this.core, resolved.task, { includeCrossBranch: true, isDraft: resolved.isDraft }),
+		);
 	}
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {

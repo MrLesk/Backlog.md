@@ -25,8 +25,9 @@ export interface TaskCapabilities {
 	readOnlyReason?: TaskReadOnlyReason;
 }
 
-export function isDraftTaskRecord(task: Pick<Task, "id" | "status">): boolean {
-	return (task.status ?? "").trim().toLowerCase() === "draft" || /^draft-\d+$/i.test(task.id.trim());
+export function isDraftTaskRecord(task: Pick<Task, "status">, isDraft?: boolean): boolean {
+	if (isDraft !== undefined) return isDraft;
+	return (task.status ?? "").trim().toLowerCase() === "draft";
 }
 
 function readOnlyCapabilities(reason: TaskReadOnlyReason, allowArchiveLifecycle = false): TaskCapabilities {
@@ -42,7 +43,10 @@ function readOnlyCapabilities(reason: TaskReadOnlyReason, allowArchiveLifecycle 
 	};
 }
 
-export function resolveTaskCapabilities(task: Task, options: { readOnly?: boolean } = {}): TaskCapabilities {
+export function resolveTaskCapabilities(
+	task: Task,
+	options: { readOnly?: boolean; isDraft?: boolean } = {},
+): TaskCapabilities {
 	if (options.readOnly) {
 		return readOnlyCapabilities("static-export");
 	}
@@ -53,7 +57,7 @@ export function resolveTaskCapabilities(task: Task, options: { readOnly?: boolea
 		return readOnlyCapabilities("archived", true);
 	}
 
-	const isDraft = isDraftTaskRecord(task);
+	const isDraft = isDraftTaskRecord(task, options.isDraft);
 	return {
 		canEdit: true,
 		canChangeProperties: true,
@@ -67,10 +71,10 @@ export function resolveTaskCapabilities(task: Task, options: { readOnly?: boolea
 
 export function getTaskCapabilities(
 	task: Task | (Task & { capabilities?: TaskCapabilities }),
-	options: { readOnly?: boolean } = {},
+	options: { readOnly?: boolean; isDraft?: boolean } = {},
 ): TaskCapabilities {
-	if (options.readOnly) {
-		return resolveTaskCapabilities(task, { readOnly: true });
+	if (options.readOnly || options.isDraft !== undefined) {
+		return resolveTaskCapabilities(task, options);
 	}
 	return (task as { capabilities?: TaskCapabilities }).capabilities ?? resolveTaskCapabilities(task);
 }
