@@ -1,14 +1,18 @@
 ---
+updated_date: '2026-12-08T21:56:05Z'
 id: decision-1
 title: Use Tailwind CSS v4 for web UI development
 date: '2025-06-22'
-status: proposed
+status: accepted
 ---
 ## Context
+<!-- SECTION:CONTEXT:BEGIN -->
 
 The web UI implementation for Backlog.md requires a CSS framework. Tailwind CSS v4 was recently released with significant breaking changes from v3. Given that AI agents may have knowledge cutoffs that include Tailwind v3 instructions, we need clear guidance to prevent setup confusion.
 
+<!-- SECTION:CONTEXT:END -->
 ## Decision
+<!-- SECTION:DECISION:BEGIN -->
 
 We will use **Tailwind CSS v4** for all web UI development in this project.
 
@@ -24,6 +28,7 @@ We will use **Tailwind CSS v4** for all web UI development in this project.
 3. **Future-proofing**: Latest version with ongoing support
 4. **Vite integration**: First-party Vite plugin for optimal performance
 
+<!-- SECTION:DECISION:END -->
 ## Setup Instructions
 
 ### Installation
@@ -76,6 +81,7 @@ module.exports = {
 ```
 
 ## Consequences
+<!-- SECTION:CONSEQUENCES:BEGIN -->
 
 ### Positive:
 - **Better Performance**: v4's Vite plugin provides faster builds
@@ -94,6 +100,7 @@ module.exports = {
 - Reference this decision in all relevant tasks
 - Provide specific examples for common use cases
 
+<!-- SECTION:CONSEQUENCES:END -->
 ## References
 
 - [Tailwind CSS v4 Blog Post](https://tailwindcss.com/blog/tailwindcss-v4)
