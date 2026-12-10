@@ -35,7 +35,7 @@
             url = "https://github.com/oven-sh/bun/releases/download/bun-v1.3.13/bun-linux-x64.zip";
             hash = "sha256-ecB3H6i5LDOq5B4VoODTB+qZ0OLwAxfHHGxTI3p44lo=";
           };
-          packageJson = builtins.fromJSON (builtins.readFile ./package.json);
+          packageJson = pkgs.lib.importJSON ./package.json;
           bunDeps = pkgs.bun2nix.fetchBunDeps {
             bunNix = ./bun.nix;
             overrides = pkgs.bun2nix.patchedDependenciesToOverrides {
@@ -157,7 +157,7 @@
           };
           backlog-md = pkgs.bun2nix.mkDerivation {
             pname = "backlog";
-            inherit (packageJson) version;
+            packageJson = ./package.json;
             src = ./.;
 
             inherit bunDeps;

@@ -1,8 +1,16 @@
 // Resolve the pinned generator with the project's Node/npm build tools.
 const { execFileSync } = require("node:child_process");
 const { X509Certificate } = require("node:crypto");
-const { existsSync, readFileSync } = require("node:fs");
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
+
+function ensureTrailingNewline(filePath) {
+	if (!existsSync(filePath)) return;
+	const content = readFileSync(filePath, "utf8");
+	if (content.length > 0 && !content.endsWith("\n")) {
+		writeFileSync(filePath, `${content}\n`);
+	}
+}
 
 function main() {
 	const [major, minor, patch] = process.versions.node.split(".").map(Number);
@@ -35,6 +43,7 @@ function main() {
 	if (localVersion !== undefined) {
 		if (!/^bun2nix,? 2\.1\.2$/.test(localVersion)) throw new Error("Local bun2nix must report version 2.1.2");
 		execFileSync("bun2nix", ["-o", "bun.nix"], { env, stdio: "inherit" });
+		ensureTrailingNewline("bun.nix");
 		return;
 	}
 
@@ -72,6 +81,7 @@ function main() {
 		],
 		{ env, stdio: "inherit" },
 	);
+	ensureTrailingNewline("bun.nix");
 }
 
 try {

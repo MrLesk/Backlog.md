@@ -5,6 +5,7 @@
 
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -24,6 +25,8 @@ export function standaloneProjectOf(server: BacklogServer | null) {
 	return server.standaloneProject;
 }
 
+const CANONICAL_TMP_DIR = realpathSync.native(tmpdir());
+
 /**
  * Creates a unique test directory name outside the repository to avoid conflicts in parallel
  * execution and prevent parent-directory backlog discovery from ever reaching the live repository.
@@ -32,7 +35,7 @@ export function createUniqueTestDir(prefix: string): string {
 	const uuid = randomUUID().slice(0, 8); // Short UUID for readability
 	const timestamp = Date.now().toString(36); // Base36 timestamp
 	const pid = process.pid.toString(36); // Process ID for additional uniqueness
-	return join(tmpdir(), "backlog-tests", `${prefix}-${timestamp}-${pid}-${uuid}`);
+	return join(CANONICAL_TMP_DIR, "backlog-tests", `${prefix}-${timestamp}-${pid}-${uuid}`);
 }
 
 /**
@@ -41,7 +44,7 @@ export function createUniqueTestDir(prefix: string): string {
  * outlives a directory under the repository's own tmp/ would act on the repository's backlog.
  */
 export async function createTestDirOutsideRepository(prefix: string): Promise<string> {
-	return await mkdtemp(join(tmpdir(), `${prefix}-`));
+	return await mkdtemp(join(CANONICAL_TMP_DIR, `${prefix}-`));
 }
 
 export async function commitSamePathBranchTaskVariant(

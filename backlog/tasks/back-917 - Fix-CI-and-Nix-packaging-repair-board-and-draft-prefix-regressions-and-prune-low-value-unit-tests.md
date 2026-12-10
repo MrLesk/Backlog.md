@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@antigravity'
 created_date: '2026-12-10T21:39:51Z'
-updated_date: '2026-12-10T22:03:24Z'
+updated_date: '2026-12-10T22:28:18Z'
 labels: []
 dependencies: []
 references:
@@ -33,6 +33,9 @@ modified_files:
   - src/test/config-watcher.test.ts
   - scripts/run-ci-tests.ts
   - src/test/test-utils.ts
+  - scripts/update-nix.cjs
+  - scripts/update-nix.test.cjs
+  - flake.nix
   - bun.nix
 priority: high
 type: chore
@@ -81,6 +84,8 @@ Verified under both macOS and Docker Linux (nixos/nix:latest):
 - Verified CI platform profile (501/501 pass in 20.6s), full parallel + DOM profiles (1,724/1,724 pass in 89.4s), interactive PTY suite (11/11 pass), compiled binary smoke + PTY suite (6/6 pass), Biome check, and codehygiene.
 
 Moved createUniqueTestDir in src/test/test-utils.ts under OS tmpdir() so uninitialized or post-cleanup test directories cannot resolve parent backlog paths into the live repository backlog/ directory.
+
+Follow-up CI polish: canonicalized tmpdir() via realpathSync.native in src/test/test-utils.ts so macOS /private/var symlinks and Windows 8.3 short paths match git worktree realpaths, normalized trailing newline in scripts/update-nix.cjs and bun.nix so native pkgs.bun2nix matches npm bun2nix@2.1.2 output, and adopted bun2nix 2.1.2 packageJson helpers in flake.nix.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
