@@ -1,0 +1,38 @@
+diff --git a/dist/blessed.js b/dist/blessed.js
+index c0251414a05822dc81bf6046cbd9bb953a571ea0..abd44980cd76039ecc444a7110f27cc1c19cf6b3 100644
+--- a/dist/blessed.js
++++ b/dist/blessed.js
+@@ -11547,6 +11547,14 @@ var init_node = __esm({
+     };
+     Node.prototype.destroy = function() {
+       this.detach();
++      // Removing the root unregisters only that node, leaving its descendants behind.
++      var destroyedNodes = new Set(this.collectDescendants(true));
++      this.screen.clickable = this.screen.clickable.filter(function(el) {
++        return !destroyedNodes.has(el);
++      });
++      this.screen.keyable = this.screen.keyable.filter(function(el) {
++        return !destroyedNodes.has(el);
++      });
+       this.forDescendants(function(el) {
+         el.free();
+         el.destroyed = true;
+diff --git a/dist/blessed.mjs b/dist/blessed.mjs
+index b91a710c833440686a870780e501d186944976bc..af6e564ff7181f5a22964cfdaa7e1f69586126d3 100644
+--- a/dist/blessed.mjs
++++ b/dist/blessed.mjs
+@@ -11515,6 +11515,14 @@ var init_node = __esm({
+     };
+     Node.prototype.destroy = function() {
+       this.detach();
++      // Removing the root unregisters only that node, leaving its descendants behind.
++      var destroyedNodes = new Set(this.collectDescendants(true));
++      this.screen.clickable = this.screen.clickable.filter(function(el) {
++        return !destroyedNodes.has(el);
++      });
++      this.screen.keyable = this.screen.keyable.filter(function(el) {
++        return !destroyedNodes.has(el);
++      });
+       this.forDescendants(function(el) {
+         el.free();
+         el.destroyed = true;
