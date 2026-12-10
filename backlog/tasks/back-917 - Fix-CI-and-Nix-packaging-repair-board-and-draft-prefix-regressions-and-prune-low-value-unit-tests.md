@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@antigravity'
 created_date: '2026-12-10T21:39:51Z'
-updated_date: '2026-12-10T22:28:18Z'
+updated_date: '2026-12-10T22:35:59Z'
 labels: []
 dependencies: []
 references:
@@ -30,6 +30,7 @@ modified_files:
   - src/web/components/DraftsList.tsx
   - src/web/components/TaskDetails.tsx
   - src/test/tui-interactive-editor-handoff.test.ts
+  - src/test/tui-app-shell.test.ts
   - src/test/config-watcher.test.ts
   - scripts/run-ci-tests.ts
   - src/test/test-utils.ts
@@ -86,6 +87,8 @@ Verified under both macOS and Docker Linux (nixos/nix:latest):
 Moved createUniqueTestDir in src/test/test-utils.ts under OS tmpdir() so uninitialized or post-cleanup test directories cannot resolve parent backlog paths into the live repository backlog/ directory.
 
 Follow-up CI polish: canonicalized tmpdir() via realpathSync.native in src/test/test-utils.ts so macOS /private/var symlinks and Windows 8.3 short paths match git worktree realpaths, normalized trailing newline in scripts/update-nix.cjs and bun.nix so native pkgs.bun2nix matches npm bun2nix@2.1.2 output, and adopted bun2nix 2.1.2 packageJson helpers in flake.nix.
+
+Fixed async view-mount race in src/test/tui-app-shell.test.ts where post-mount and post-tab-switch assertions read screen text synchronously before Overview, Milestones, Docs, Decisions, Drafts, and Settings finished async reload() on 2-vCPU Ubuntu CI.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

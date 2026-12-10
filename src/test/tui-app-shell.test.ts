@@ -220,7 +220,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			]) {
 				expect(topBar).toContain(numberedLabel);
 			}
-			expect(harness.getText()).toContain("Ship 9-tab TUI shell");
+			await harness.waitFor(() => harness.getText().includes("Ship 9-tab TUI shell"));
 
 			// Tab -> Kanban -> Tab -> Tasks -> Shift+Tab -> Kanban -> Shift+Tab -> Overview
 			harness.press("tab");
@@ -235,11 +235,11 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			// Direct 1-9 number key switching
 			harness.typeText("4");
 			await harness.waitFor(() => harness.getLine(0).includes("[4 Milestones]"));
-			expect(harness.getText()).toContain("v2.0 Launch");
+			await harness.waitFor(() => harness.getText().includes("v2.0 Launch"));
 
 			harness.typeText("6");
 			await harness.waitFor(() => harness.getLine(0).includes("[6 Docs]"));
-			expect(harness.getText()).toContain("TUI Architecture");
+			await harness.waitFor(() => harness.getText().includes("TUI Architecture"));
 
 			const clickTopBarLabel = (needle: string) => {
 				const line0 = harness.getLine(0);
@@ -257,7 +257,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			// Mouse-click Decisions tab -> click [C Accept] action pill in right pane
 			clickTopBarLabel("7 Decisions");
 			await harness.waitFor(() => harness.getLine(0).includes("[7 Decisions]"));
-			expect(harness.getText()).toContain("Adopt neo-neo-bblessed 2.0");
+			await harness.waitFor(() => harness.getText().includes("Adopt neo-neo-bblessed 2.0"));
 			const acceptRow = harness.getLines().findIndex((line) => line.includes("C Accept"));
 			expect(acceptRow).toBeGreaterThan(0);
 			const acceptCol = harness.getLine(acceptRow).indexOf("C Accept");
@@ -268,7 +268,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			// Mouse-click Drafts tab -> click [P Promote to Task] action pill
 			clickTopBarLabel("5 Drafts");
 			await harness.waitFor(() => harness.getLine(0).includes("[5 Drafts]"));
-			expect(harness.getText()).toContain(draftRes.task.id);
+			await harness.waitFor(() => harness.getText().includes(draftRes.task.id));
 			const promoteRow = harness.getLines().findIndex((line) => line.includes("P Promote to Task"));
 			expect(promoteRow).toBeGreaterThan(0);
 			const promoteCol = harness.getLine(promoteRow).indexOf("P Promote to Task");
@@ -279,6 +279,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			// Mouse-click Settings tab -> single-click Hide Empty Columns toggle row
 			clickTopBarLabel("9 Settings");
 			await harness.waitFor(() => harness.getLine(0).includes("[9 Settings]"));
+			await harness.waitFor(() => harness.getText().includes("Hide Empty Columns"));
 			const hideEmptyRow = harness.getLines().findIndex((line) => line.includes("Hide Empty Columns"));
 			expect(hideEmptyRow).toBeGreaterThan(0);
 			harness.click(6, hideEmptyRow);
