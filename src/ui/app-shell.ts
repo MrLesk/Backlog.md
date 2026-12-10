@@ -15,6 +15,7 @@ import { watchTasks } from "../utils/task-watcher.ts";
 import { type BoardMountedController, renderBoardTui } from "./board.ts";
 import { type FilterPopupChoice, openSingleSelectFilterPopup } from "./components/filter-popup.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
+import { openSplashPopup } from "./components/splash-popup.ts";
 import { nextTuiTab, TopNav, type TopNavBadges, TUI_TABS, type TuiTabId } from "./components/top-nav.ts";
 import { mountStatisticsTab } from "./statistics-tui.ts";
 import { loadWorkspaceOverviewViewModel } from "./superproject-overview-model.ts";
@@ -684,12 +685,37 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		const openShellHelp = async () => {
 			if (shellModalOpen || paletteOpen) return;
 			shellModalOpen = true;
+			topNav.clearHover();
 			try {
 				await openHelpPopup(screen, "shell");
 			} finally {
 				shellModalOpen = false;
 				activeController?.focus();
 				screen.render();
+			}
+		};
+
+		const openShellSplash = async () => {
+			if (shellModalOpen || paletteOpen) return;
+			shellModalOpen = true;
+			topNav.clearHover();
+			try {
+				const label = await resolveProjectLabel();
+				await openSplashPopup({
+					screen,
+					isWorkspace: Boolean(currentScopeRoot && !activeProjectId),
+					projectLabel: label,
+					onClose: () => {
+						shellModalOpen = false;
+						activeController?.focus();
+					},
+				});
+			} finally {
+				if (shellModalOpen) {
+					shellModalOpen = false;
+					activeController?.focus();
+					screen.render();
+				}
 			}
 		};
 
@@ -778,6 +804,13 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			}
 
 			cmds.push(
+				{
+					id: "intro-splash",
+					title: "Intro: Backlog.md Splash & CLI Guides",
+					shortcut: "0",
+					keywords: ["intro", "splash", "instructions", "guides", "welcome", "cli"],
+					action: () => void openShellSplash(),
+				},
 				{
 					id: "help",
 					title: "Help: Keyboard & Mouse Shortcuts",
@@ -917,6 +950,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			},
 			onThemeChanged: refreshTheme,
 			onOpenHelp: () => void openShellHelp(),
+			onOpenSplash: () => void openShellSplash(),
 			onQuit: quitShell,
 		});
 
@@ -1035,6 +1069,9 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			screen.key([numKey, `M-${numKey}`], () => {
 				if (!isNavigationBlocked()) void switchToTab(spec.id);
 			});
+		});
+		screen.key(["0", "M-0"], () => {
+			if (!isNavigationBlocked()) void openShellSplash();
 		});
 		screen.key(["C-p"], () => {
 			if (!shellClosed && !shellModalOpen && !activeController?.isModalActive()) openPalette();

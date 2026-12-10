@@ -15,14 +15,14 @@ const ANSI = {
 	section: "\u001B[1;33m",
 } as const;
 
-const LOGO_LINES = [
+export const BACKLOG_ASCII_LOGO_LINES = [
 	"██████╗  █████╗  █████╗ ██╗  ██╗██╗      █████╗  ██████╗    ███╗   ███╗██████╗ ",
 	"██╔══██╗██╔══██╗██╔══██╗██║ ██╔╝██║     ██╔══██╗██╔════╝    ████╗ ████║██╔══██╗",
 	"██████╦╝███████║██║  ╚═╝█████═╝ ██║     ██║  ██║██║  ██╗    ██╔████╔██║██║  ██║",
 	"██╔══██╗██╔══██║██║  ██╗██╔═██╗ ██║     ██║  ██║██║  ╚██╗   ██║╚██╔╝██║██║  ██║",
 	"██████╦╝██║  ██║╚█████╔╝██║ ╚██╗███████╗╚█████╔╝╚██████╔╝██╗██║ ╚═╝ ██║██████╔╝",
 	"╚═════╝ ╚═╝  ╚═╝ ╚════╝ ╚═╝  ╚═╝╚══════╝ ╚════╝  ╚═════╝ ╚═╝╚═╝     ╚═╝╚═════╝ ",
-];
+] as const;
 
 function commandLine(command: string, description: string): string {
 	return `  ${command.padEnd(46)} ${description}`;
@@ -37,11 +37,12 @@ function sectionTitle(value: string, color: boolean): string {
 }
 
 export function formatRootEntry({ version, initialized, workspace, color = false }: RootEntryOptions): string {
-	const logoLines = LOGO_LINES.map((line) => colorize(line, ANSI.logo, color));
+	const logoLines = BACKLOG_ASCII_LOGO_LINES.map((line) => colorize(line, ANSI.logo, color));
 	const lines: string[] = [...logoLines, "", `${colorize("Backlog.md", ANSI.title, color)} v${version}`, ""];
 
 	if (workspace) {
 		lines.push(sectionTitle("Workspace:", color));
+		lines.push(commandLine("backlog", "Open the 9-tab workspace TUI on Overview"));
 		lines.push(commandLine("backlog board", "Open the 9-tab workspace TUI"));
 		lines.push(commandLine("backlog overview", "Open Workspace Projects Home & Waiting for You"));
 		lines.push(commandLine("backlog statistics --plain", "Summarize workspace metrics and portfolio health"));
@@ -59,6 +60,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 		lines.push("");
 	} else {
 		lines.push(sectionTitle("Common workflow:", color));
+		lines.push(commandLine("backlog", "Open the 9-tab TUI on Project Overview"));
 		lines.push(commandLine('backlog search "query" --plain', "Search tasks, docs, and decisions"));
 		lines.push(commandLine("backlog statistics --plain", "Inspect project flow, velocity, and bottlenecks"));
 		lines.push(commandLine("backlog task list --plain", "List tasks"));

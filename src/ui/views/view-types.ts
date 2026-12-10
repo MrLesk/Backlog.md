@@ -71,6 +71,7 @@ export interface ShellTabContext {
 	onConfigChanged?: (nextConfig: BacklogConfig) => void;
 	onThemeChanged?: () => void;
 	onOpenHelp?: () => void;
+	onOpenSplash?: () => void;
 	onQuit: () => void;
 }
 

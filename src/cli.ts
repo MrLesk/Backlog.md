@@ -898,10 +898,12 @@ try {
 	}
 	const wantsHelp = rawArgs.includes("-h") || rawArgs.includes("--help");
 	const wantsVersion = rawArgs.includes("-v") || rawArgs.includes("--version");
-	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && rawArgs[0] === "--plain");
+	const wantsPlain = rawArgs.includes("--plain");
+	const isBareRoot = rawArgs.length === 0 || (rawArgs.length === 1 && wantsPlain);
 	if (isBareRoot && !wantsHelp && !wantsVersion) {
 		let initialized = false;
 		let workspace = false;
+		let resolvedRoot: string | undefined;
 		try {
 			const runtimeCwd = await resolveRuntimeCwd();
 			const context = await findBacklogContext(runtimeCwd.cwd).catch((error: unknown) => {
@@ -909,6 +911,7 @@ try {
 				process.exit(1);
 			});
 			workspace = context?.kind === "workspace";
+			resolvedRoot = context?.root;
 			if (context?.kind === "project") {
 				const core = new Core(context.root);
 				const cfg = await core.filesystem.loadConfig();
@@ -924,12 +927,31 @@ try {
 			initialized = false;
 		}
 
+		if (hasInteractiveTTY && !wantsPlain && resolvedRoot && (workspace || initialized)) {
+			try {
+				if (workspace) {
+					const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
+					await runSuperprojectOverviewTui(resolvedRoot);
+				} else {
+					const { runBacklogTuiShell } = await import("./ui/app-shell.ts");
+					await runBacklogTuiShell({
+						core: new Core(resolvedRoot),
+						initialTab: "overview",
+					});
+				}
+			} catch (tuiError) {
+				reportCommandFailure("Failed to display project overview", tuiError);
+				process.exit(1);
+			}
+			process.exit(0);
+		}
+
 		const { printRootEntry } = await import("./ui/root-entry.ts");
 		await printRootEntry({
 			version,
 			workspace,
 			initialized,
-			...(rawArgs.includes("--plain") ? { color: false } : {}),
+			...(wantsPlain ? { color: false } : {}),
 		});
 		// Ensure we don't enter Commander command parsing
 		process.exit(0);

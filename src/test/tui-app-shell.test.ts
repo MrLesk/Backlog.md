@@ -445,4 +445,63 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.destroy();
 		}
 	});
+
+	it("renders empty-project welcome instructions in Overview and toggles the Splash & Guides popup via 0 and mouse clicks", async () => {
+		const harness = createHeadlessHarness(148, 38);
+		const shellPromise = runBacklogTuiShell({
+			core,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+
+		try {
+			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			// Empty project automatically shows welcome quick-start CLI instructions in the Overview Preview pane
+			await harness.waitFor(
+				() =>
+					harness.getText().includes("0 Intro & Guides") &&
+					harness.getText().includes("Common CLI Workflow") &&
+					harness.getText().includes("backlog --plain"),
+			);
+
+			// Click [0 Intro & Guides] pill in Overview -> opens Splash & Guides popup with ASCII logo + guide tabs
+			const introRow = harness.getLines().findIndex((line) => line.includes("0 Intro & Guides"));
+			expect(introRow).toBeGreaterThan(0);
+			const introCol = harness.getLine(introRow).indexOf("0 Intro & Guides");
+			harness.click(introCol + 2, introRow);
+			await harness.waitFor(
+				() =>
+					harness.getText().includes("██████╗") &&
+					harness.getText().includes("1 Quick Start") &&
+					harness.getText().includes("2 Overview Guide") &&
+					harness.getText().includes("4 Agent Guides"),
+			);
+
+			// Switch to Agent Guides tab inside popup via key 4
+			harness.typeText("4");
+			await harness.waitFor(() => harness.getText().includes("Backlog.md Agent Overview"));
+
+			// Press 0 to toggle Splash & Guides popup closed
+			harness.typeText("0");
+			await harness.waitFor(() => !harness.getText().includes("1 Quick Start"));
+
+			// Switch to [2 Kanban], press 0 to toggle Splash & Guides popup open, then click [0 Close] pill
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getLine(0).includes("[2 Kanban]"));
+			harness.typeText("0");
+			await harness.waitFor(() => harness.getText().includes("1 Quick Start"));
+
+			const closePillRow = harness.getLines().findIndex((line) => line.includes("0 Close"));
+			expect(closePillRow).toBeGreaterThan(0);
+			const closePillCol = harness.getLine(closePillRow).indexOf("0 Close");
+			harness.click(closePillCol + 2, closePillRow);
+			await harness.waitFor(() => !harness.getText().includes("1 Quick Start"));
+
+			harness.typeText("q");
+			await shellPromise;
+		} finally {
+			harness.destroy();
+		}
+	});
 });

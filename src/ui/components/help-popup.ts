@@ -11,6 +11,7 @@ type Shortcut = {
 
 const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
 	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
 	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "N", desc: "Create a task" },
@@ -35,6 +36,7 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 
 const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
 	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
 	{ key: "C-p", desc: "Open Command Palette" },
 	{ key: "/", desc: "Search tasks" },
@@ -58,6 +60,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 
 const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
 	{ key: "Tab", desc: "Next Top Tab (Overview..Settings)" },
 	{ key: "S-Tab", desc: "Previous Top Tab" },
 	{ key: "C-p", desc: "Open Command Palette" },

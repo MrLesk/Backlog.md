@@ -4,8 +4,10 @@ import { readWorkspaceProjectData } from "../../core/workspace.ts";
 import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
 import type { Decision, Task } from "../../types/index.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
+import { getVersion } from "../../utils/version.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
+import { buildOverviewWelcomeMarkdown } from "../components/splash-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { getStatusIcon } from "../status-icon.ts";
@@ -231,6 +233,7 @@ async function mountWorkspaceAwareOverviewTab(
 
 async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<MountedTabController> {
 	const theme = getTuiTheme();
+	const version = await getVersion();
 	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
@@ -242,7 +245,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		height: 3,
 		border: ROUNDED_BORDER,
 		tags: true,
-		label: " Project Pulse ",
+		label: ` Project Pulse · Backlog.md v${version} `,
 		style: { bg: "default", border: { fg: theme.borderMuted } },
 	}) as BoxInterface;
 
@@ -310,7 +313,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[N]", theme.accentText)} New Task | ${tuiFg("[S]", theme.accentText)} Statistics | ${tuiFg("[?]", theme.accentText)} Help | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[N]", theme.accentText)} New Task | ${tuiFg("[0]", theme.accentText)} Intro | ${tuiFg("[S]", theme.accentText)} Stats | ${tuiFg("[?]", theme.accentText)} Help | ${tuiFg("[q]", theme.accentText)} Quit`,
 	);
 
 	let rows: SingleOverviewRow[] = [];
@@ -341,9 +344,10 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	const syncPreview = () => {
 		const row = rows[navList.selected ?? 0];
 		if (!row || row.kind === "heading") {
-			previewReader.setMarkdown("*Select a waiting item, active task, draft, or proposed decision to inspect.*");
+			previewReader.setMarkdown(buildOverviewWelcomeMarkdown({ version, isWorkspace: false }));
 			actionStrip.update([
-				{ id: "new", label: "N New Task", onPress: () => void handleCreateTask() },
+				{ id: "new", label: "N New Task", active: true, onPress: () => void handleCreateTask() },
+				...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
 				{ id: "kanban", label: "Open Kanban", onPress: () => ctx.navigate({ tab: "kanban" }) },
 			]);
 		} else {
@@ -351,6 +355,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 			actionStrip.update([
 				{ id: "open", label: "Enter Open", active: true, onPress: () => activateRow() },
 				{ id: "new", label: "N New Task", onPress: () => void handleCreateTask() },
+				...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
 			]);
 		}
 		ctx.screen.render();
@@ -442,6 +447,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 
 async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: string): Promise<MountedTabController> {
 	const theme = getTuiTheme();
+	const version = await getVersion();
 	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
@@ -482,9 +488,16 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		style: { bg: "default", selected: { inverse: true, bold: true } },
 	}) as ListInterface;
 
-	const detailView = box({
+	const actionStrip = createInlineActionStrip({
 		parent: rightBox,
 		top: 0,
+		left: 1,
+		right: 1,
+	});
+
+	const detailView = box({
+		parent: rightBox,
+		top: 1,
 		left: 1,
 		right: 1,
 		bottom: 0,
@@ -505,20 +518,59 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 			rightBox.height = `100%-${h}`;
 		},
 	});
-	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)} Parent Scope` : "";
+	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)} Parent` : "";
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Kanban | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[A]", theme.accentText)} Add Project | ${tuiFg("[X]", theme.accentText)} Remove | ${tuiFg("[S]", theme.accentText)} Stats${backHint} | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)} Kanban | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[A]", theme.accentText)} Add | ${tuiFg("[X]", theme.accentText)} Remove | ${tuiFg("[0]", theme.accentText)} Intro | ${tuiFg("[S]", theme.accentText)} Stats${backHint} | ${tuiFg("[q]", theme.accentText)} Quit`,
 	);
 
 	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
 
+	const formatWorkspaceWelcomeText = () =>
+		[
+			` ${tuiFg("◈", theme.accent, { bold: true })} {bold}Backlog.md{/bold} ${tuiFg(`v${version}`, theme.accentText)}`,
+			"",
+			` ${tuiFg("Workspace Quick Start:", theme.waiting, { bold: true })}`,
+			`  • Press ${tuiFg("[A]", theme.accentText)} to add an initialized Backlog project to this workspace`,
+			`  • Press ${tuiFg("[0]", theme.accentText)} or click ${tuiFg("[0 Intro & Guides]", theme.accentText)} for full CLI and agent guides`,
+			`  • Run ${tuiFg("backlog workspace list", theme.accentText)} or ${tuiFg("backlog browser", theme.accentText)} from your shell`,
+		].join("\n");
+
+	const promptAddProject = async () => {
+		if (modalOpen) return;
+		modalOpen = true;
+		try {
+			const rawPath = await openTextPromptPopup({
+				screen: ctx.screen,
+				title: "Add Project to Workspace",
+				label: "Relative path to an initialized Backlog project:",
+				placeholder: "./services/api",
+				confirmLabel: "Add",
+			});
+			if (!rawPath) return;
+			await addConfiguredSubprojects(workspaceRoot, [rawPath]);
+			viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
+			renderRows();
+			ctx.onDataChanged?.();
+			actionBar.showNotice(` ${tuiFg(`Added ${rawPath}`, theme.success)}`);
+		} catch (error) {
+			actionBar.showNotice(` ${tuiFg(error instanceof Error ? error.message : String(error), theme.danger)}`);
+		} finally {
+			modalOpen = false;
+			navList.focus();
+			ctx.screen.render();
+		}
+	};
+
 	const syncPreview = () => {
 		const current = viewModel.rows[navList.selected ?? 0];
-		const text =
-			current && "detail" in current
-				? current.detail
-				: tuiFg("Select a waiting item or workspace project.", theme.muted);
+		const hasDetail = Boolean(current && "detail" in current);
+		const text = current && "detail" in current ? current.detail : formatWorkspaceWelcomeText();
 		detailView.setContent(text);
+		actionStrip.update([
+			...(hasDetail ? [{ id: "open", label: "Enter Open", active: true, onPress: () => activateRow() }] : []),
+			{ id: "add", label: "A Add Project", active: !hasDetail, onPress: () => void promptAddProject() },
+			...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
+		]);
 		ctx.screen.render();
 	};
 
@@ -568,31 +620,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		if (!modalOpen) ctx.navigate({ tab: "statistics" });
 	});
 
-	keys.bind(["a", "A"], async () => {
-		if (modalOpen) return;
-		modalOpen = true;
-		try {
-			const rawPath = await openTextPromptPopup({
-				screen: ctx.screen,
-				title: "Add Project to Workspace",
-				label: "Relative path to an initialized Backlog project:",
-				placeholder: "./services/api",
-				confirmLabel: "Add",
-			});
-			if (!rawPath) return;
-			await addConfiguredSubprojects(workspaceRoot, [rawPath]);
-			viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
-			renderRows();
-			ctx.onDataChanged?.();
-			actionBar.showNotice(` ${tuiFg(`Added ${rawPath}`, theme.success)}`);
-		} catch (error) {
-			actionBar.showNotice(` ${tuiFg(error instanceof Error ? error.message : String(error), theme.danger)}`);
-		} finally {
-			modalOpen = false;
-			navList.focus();
-			ctx.screen.render();
-		}
-	});
+	keys.bind(["a", "A"], () => void promptAddProject());
 
 	keys.bind(["x", "X", "delete"], async () => {
 		if (modalOpen) return;
@@ -636,6 +664,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		destroy: () => {
 			keys.unbindAll();
 			actionBar.destroy();
+			actionStrip.destroy();
 			detailView.destroy();
 			navList.destroy();
 			leftBox.destroy();
