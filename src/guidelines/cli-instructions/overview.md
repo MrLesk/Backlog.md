@@ -8,9 +8,9 @@ Search for existing work first. Create a task when work requires planning, decis
 
 ### Find and Read Work
 
-- `backlog search "query"`
-- `backlog statistics`
-- `backlog task list --ready`
+- `backlog search "query"` (`--type task,document,decision`, `-a @name`, `-l label`, `--modified-file src/path.ts`)
+- `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`)
+- `backlog task list --ready` (or `--needs-feedback` for open questions, `--completed` for finished history, `--archived` for parked work)
 - `backlog task list --status "{{STATUS_ACTIVE}}" --search "login"`
 - `backlog task view {{TASK_ID:123}}`
 

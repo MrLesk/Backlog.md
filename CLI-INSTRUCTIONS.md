@@ -27,7 +27,15 @@ Humans can run `backlog instructions` (or `backlog instructions authoring`) to r
 
 ## Work with several projects
 
-List child project paths under `projects` in `backlog/config.yml` (or `backlog.config.yml`) or run `backlog workspace add ./services/api ./apps/web` in the folder you open as your workspace. Every project in the workspace tree must have a unique project name. Run `backlog workspace list --plain` to see the project IDs and relative paths. Pass `--project <project>` before or after any command to run inside that project (for example, `backlog task view TASK-1 --project api --plain` or `backlog board --project api`). Pass `--project .` to target records stored directly in the workspace root.
+List child project paths under `projects` in `backlog/config.yml` (or `backlog.config.yml`) or run `backlog workspace add ./services/api ./apps/web` in the folder you open as your workspace. Every project in the workspace tree must have a unique project name. Run `backlog workspace list --plain` (or `--json`) to see the project IDs, relative paths, prefixes, and task counts. Pass `--project <project>` before or after any command to run inside that project (for example, `backlog task view TASK-1 --project api --plain` or `backlog board --project api`). Pass `--project .` to target records stored directly in the workspace root.
+
+| Action | Example |
+|--------|---------|
+| List workspace projects | `backlog workspace list --plain` (or `--json`) |
+| Add projects to workspace | `backlog workspace add ./services/api ./apps/web` |
+| Remove project from workspace | `backlog workspace remove api` |
+| Target one project | `backlog --project api task list --plain` |
+| Target workspace root records | `backlog --project . doc list --plain` |
 
 Run `backlog init` in the workspace folder to install or refresh the startup instruction in `AGENTS.md` (and `CLAUDE.md` when present). The instruction runs `backlog agent-instructions` in the current folder. A person or agent starting inside a child project uses the usual project commands and sees only its own records.
 
@@ -55,16 +63,19 @@ Use the document ID for a managed record or the exact path under the configured 
 | Create with status | `backlog task create "Feature" -s "In Progress"`    |
 | Create with labels | `backlog task create "Feature" -l auth,backend`     |
 | Create with priority | `backlog task create "Feature" --priority high`     |
+| Create with type | `backlog task create "Feature" --type bug` |
 | Create with due date | `backlog task create "Feature" --due-date 2026-08-10` |
+| Create with ordinal | `backlog task create "Feature" --ordinal 100` |
 | Create with plan | `backlog task create "Feature" --plan "1. Research\n2. Implement"`     |
-| Create with AC | `backlog task create "Feature" --ac "Must work,Must be tested"` |
+| Create with AC | `backlog task create "Feature" --ac "Must work" --ac "Must be tested"` |
 | Add DoD items on create | `backlog task create "Feature" --dod "Run tests"` |
 | Create without DoD defaults | `backlog task create "Feature" --no-dod-defaults` |
 | Create with notes | `backlog task create "Feature" --notes "Started initial research"` |
 | Create with final summary | `backlog task create "Feature" --final-summary "Completion summary"` |
 | Create with deps | `backlog task create "Feature" --dep task-1,task-2` |
 | Create with refs | `backlog task create "Feature" --ref https://docs.example.com --ref src/api.ts` |
-| Create with docs | `backlog task create "Feature" --doc https://design-docs.example.com --doc docs/spec.md` |
+| Create with docs | `backlog task create "Feature" --doc doc-1 --doc docs/spec.md` |
+| Create with decisions | `backlog task create "Feature" --decision decision-1` |
 | Create sub task | `backlog task create -p 14 "Add Login with Google"`|
 | Create (all options) | `backlog task create "Feature" -d "Description" -a @sara -s "To Do" -l auth --priority high --ac "Must work" --notes "Initial setup done" --dep task-1 --ref src/api.ts --doc docs/spec.md -p 14` |
 | List tasks  | `backlog task list [-s <status>] [-a <assignee>] [-p <parent>] [--labels <labels>] [--search <query>] [--limit <n>]` |
@@ -72,7 +83,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | List in windows | `backlog task list --max-count 20 --skip 20 --plain` |
 | Count tasks | `backlog task list --status "To Do" --count` |
 | List as JSON | `backlog task list --status "To Do" --json` |
-| Watch as JSON | `backlog task list --json --watch` |
+| Watch as plain text or JSON | `backlog task list --plain --watch` / `backlog task list --json --watch` |
 | List by parent | `backlog task list --parent 42` or `backlog task list -p task-42` |
 | List completed | `backlog task list --completed --plain` |
 | List archived | `backlog task list --archived --plain` |
@@ -84,6 +95,9 @@ Use the document ID for a managed record or the exact path under the configured 
 | Add documentation | `backlog task edit 7 --add-doc docs/spec.md --add-doc docs/api.md` |
 | Remove documentation | `backlog task edit 7 --remove-doc docs/spec.md` |
 | Clear documentation | `backlog task edit 7 --clear-docs` |
+| Link or edit decisions | `backlog task edit 7 --decision decision-1` / `--add-decision decision-2` / `--remove-decision decision-1` / `--clear-decisions` |
+| Edit references | `backlog task edit 7 --add-ref src/api.ts` / `--remove-ref src/old.ts` / `--clear-refs` |
+| Record modified files | `backlog task edit 7 --modified-file src/api.ts --modified-file src/cli.ts` |
 | Add plan    | `backlog task edit 7 --plan "Implementation approach"`    |
 | Add AC      | `backlog task edit 7 --ac "New criterion" --ac "Another one"` |
 | Add DoD     | `backlog task edit 7 --dod "Ship notes"` |
@@ -101,6 +115,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | Add comment | `backlog task edit 7 --comment "Reviewed the export sample" --comment-author @sara` |
 | Ask a question | `backlog task ask 7 "Which time zone should exports use?" --author @sam` |
 | Answer question 1 | `backlog task answer 7 1 "Use UTC." --author @sara` |
+| Promote answer to decision | `backlog task promote-answer 7 1 --title "Use UTC for exports"` |
 | Find tasks needing feedback | `backlog task list --needs-feedback --plain` |
 | Add final summary | `backlog task edit 7 --final-summary "Completion summary"` |
 | Append final summary | `backlog task edit 7 --append-final-summary "More details"` |
@@ -130,7 +145,7 @@ Without `--sort`, `task list` orders tasks by ordinal, then priority, then ID: t
 
 ### Paging long lists
 
-`task list`, `search`, `draft list`, `milestone list`, `doc list`, `doc search`, and `decision list` print every match by default. `--max-count <n>` prints at most `n` items and `--skip <n>` leaves out the first `n`, as in `git log`. Both apply after filtering, sorting, and `--limit`. `task list` takes the window from the sorted list, so `--plain` and `--json` select the same tasks; plain output then groups only those tasks by status, as it does for `--limit`, unless `--sort priority` prints one flat list. The other lists take the window in the order their output prints: plain `search` prints tasks, then documents, then decisions, and `milestone list` prints active milestones before completed ones. Each list has a stable order: tasks, drafts, and decisions break ties by ID, documents sort by title and then path, search results by score and then corpus order, and milestones follow their files and then the tasks that name them. So consecutive windows of an unchanged backlog neither overlap nor leave items out. With `--json`, `search` windows its results in relevance order, so read all windows of a search in one output mode. The options print text instead of opening an interactive view.
+In plain text, `task list`, `search`, `draft list`, `milestone list`, `doc list`, `doc search`, `decision list`, and `decision search` print 50 items per page by default; `--json` returns all matching items unless `--max-count <n>` or `--skip <n>` is passed. `--max-count <n>` prints at most `n` items and `--skip <n>` leaves out the first `n`, as in `git log`. Both apply after filtering, sorting, and `--limit`. `task list` takes the window from the sorted list, so `--plain` and `--json` select the same tasks; plain output then groups only those tasks by status, as it does for `--limit`, unless `--sort priority` prints one flat list. The other lists take the window in the order their output prints: plain `search` prints tasks, then documents, then decisions, and `milestone list` prints active milestones before completed ones. Each list has a stable order: tasks, drafts, and decisions break ties by ID, documents sort by title and then path, search results by score and then corpus order, and milestones follow their files and then the tasks that name them. So consecutive windows of an unchanged backlog neither overlap nor leave items out. With `--json`, `search` windows its results in relevance order, so read all windows of a search in one output mode. The options print text instead of opening an interactive view.
 
 Output cut by a window ends with the shown range, the total, and the command that prints the following items:
 
@@ -163,17 +178,23 @@ backlog task list --json --watch | jq --unbuffered -c '.tasks'
 
 Each response replaces the subscriber's previous list, including an empty `tasks` array. Filters, sorting, limits, and local editable task scope are unchanged; archived tasks, drafts, and other branches are not added to the list. Dependency and configuration changes can update derived fields or which tasks match. Unchanged results are suppressed, and rapid edits or slow consumers may coalesce intermediate states. The command reconciles periodically as well as on file notifications; this is a current-state subscription, not an edit history. Restart it to receive a fresh full list.
 
-`--watch` requires `--json` and cannot be combined with `--plain`. Stop it with Ctrl+C or terminate the process; closing the output pipe also stops it. It also ends when the process that started it ends. A failure after earlier responses writes a diagnostic to stderr and exits nonzero without emitting a replacement for that failed read.
+`--watch` requires `--plain` or `--json`. Stop it with Ctrl+C or terminate the process; closing the output pipe also stops it. It also ends when the process that started it ends. A failure after earlier responses writes a diagnostic to stderr and exits nonzero without emitting a replacement for that failed read.
 
-Each successful response is one pretty-printed JSON document followed by a newline. The top-level contract is versioned and identifies the command result:
+Each successful JSON response is one pretty-printed JSON document followed by a newline. The top-level contract is versioned and identifies the command result:
 
 | Command | Envelope |
 |---------|----------|
 | `task list --json` | `{ "schemaVersion": 1, "kind": "task-list", "tasks": [...] }` |
 | `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 1, "kind": "task-view", "task": {...} }` |
 | `draft list --json` | `{ "schemaVersion": 1, "kind": "draft-list", "drafts": [...] }` |
+| `doc list --json` | `{ "schemaVersion": 1, "kind": "document-list", "documents": [...] }` |
+| `doc view <id> --json` | `{ "schemaVersion": 1, "kind": "document-view", "document": {...} }` |
+| `doc search <query> --json` | `{ "schemaVersion": 1, "kind": "document-search", "results": [...] }` |
 | `decision list --json` | `{ "schemaVersion": 1, "kind": "decision-list", "decisions": [...] }` |
+| `decision view <id> --json` | `{ "schemaVersion": 1, "kind": "decision-view", "decision": {...} }` |
+| `decision search <query> --json` | `{ "schemaVersion": 1, "kind": "decision-search", "results": [...] }` |
 | `search [query] --json` | `{ "schemaVersion": 1, "kind": "search", "results": [...] }` |
+| `statistics --json` | `{ "schemaVersion": 1, "kind": "statistics", ... }` |
 
 Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` only for a task on the board in the first configured status whose dependencies all resolve to completed tasks. Started and finished tasks are excluded. Unknown or ambiguous dependencies keep a task out of Ready. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
 
@@ -284,6 +305,7 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 |--------|---------|
 | List milestones | `backlog milestone list --plain` |
 | List completed milestones too | `backlog milestone list --show-completed --plain` |
+| List archived milestones | `backlog milestone list --archived --plain` |
 | Add milestone | `backlog milestone add "Release 1.0"` |
 | Add with description | `backlog milestone add "Beta" --description "Beta scope"` |
 | Add with due date | `backlog milestone add "Beta" --due-date 2026-08-10` |
@@ -295,6 +317,8 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 | Remove and keep task values | `backlog milestone remove "Release 1.0" --task-handling keep` |
 | Remove and reassign tasks | `backlog milestone remove "Release 1.0" --task-handling reassign --reassign-to "Release 2.0"` |
 | Archive milestone | `backlog milestone archive m-1` |
+| Restore archived milestone | `backlog milestone restore m-1` |
+| Delete archived milestone | `backlog milestone delete m-1` |
 
 `milestone remove` task handling modes are `clear` (default), `keep`, and `reassign`. `--reassign-to` is required when using `--task-handling reassign`, and the target must be an active milestone file.
 
@@ -304,10 +328,14 @@ Find tasks, documents, and decisions across your entire backlog with fuzzy searc
 
 | Action             | Example                                              |
 |--------------------|------------------------------------------------------|
-| Search tasks       | `backlog search "auth"`                        |
+| Search all records | `backlog search "auth"`                        |
+| Limit record types | `backlog search "auth" --type task,document` |
 | Filter by status   | `backlog search "api" --status "In Progress"`   |
 | Filter by priority | `backlog search "bug" --priority high`        |
-| Combine filters    | `backlog search "web" --status "To Do" --priority medium` |
+| Filter by task type | `backlog search "crash" --task-type bug` |
+| Filter by assignee | `backlog search "oauth" -a @sara` |
+| Filter by labels   | `backlog search "auth" -l backend,security` |
+| Combine filters    | `backlog search "web" --status "To Do" --priority medium -l frontend` |
 | Plain text output  | `backlog search "feature" --plain` (for scripts/AI) |
 | JSON output        | `backlog search "feature" --json` (for structured integrations) |
 | Find by modified file | `backlog search --modified-file src/path.ts --plain` |
@@ -323,9 +351,15 @@ Find tasks, documents, and decisions across your entire backlog with fuzzy searc
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| Create draft | `backlog task create "Feature" --draft`             |
-| Draft flow  | `backlog draft create "Spike GraphQL"` → `backlog draft promote 3.1` |
-| Demote to draft| `backlog task demote <id>` |
+| Create draft | `backlog draft create "Spike GraphQL" -d "Explore schema caching"` (or `backlog task create "Feature" --draft`) |
+| List drafts | `backlog draft list` (add `--archived`, `--sort id`, `--plain`, or `--json`) |
+| View draft  | `backlog draft view DRAFT-1 --plain` |
+| Edit draft  | `backlog draft edit DRAFT-1 -t "Renamed draft" --ac "First check"` |
+| Promote to task | `backlog draft promote DRAFT-1` |
+| Demote task to draft | `backlog task demote <id>` |
+| Archive draft | `backlog draft archive DRAFT-1` |
+| Restore archived draft | `backlog draft restore DRAFT-1` |
+| Delete archived draft | `backlog draft delete DRAFT-1` |
 
 ## Dependency Management
 
@@ -351,8 +385,7 @@ Task detail shows the whole dependency context around the selected task, under `
 `backlog task view --plain` renders this layout, while `task create` and `task edit` print compact confirmations. `--json` is unaffected: `task.dependencies` remains the editable direct list alongside `task.dependencyGraph`.
 
 ```text
-Dependency Graph:
---------------------------------------------------
+## Dependency Graph
 Depends on (1 direct, 2 total):
 └─ BACK-2 - Parser rewrite [In Progress]
    └─ BACK-1 - Token schema [completed]
@@ -373,7 +406,7 @@ Dependents (2 direct, 2 total):
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| Kanban board      | `backlog board` (interactive UI, press 'E' to edit in editor) |
+| Kanban board / 9-tab TUI | `backlog board` (interactive 9-tab terminal UI, press 'E' to edit in editor) |
 | Export board | `backlog board export [file]` (exports Kanban board to markdown) |
 | Export with version | `backlog board export --export-version "v1.0.0"` (includes version in export) |
 
@@ -381,7 +414,11 @@ Dependents (2 direct, 2 total):
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| Project overview | `backlog overview` (interactive TUI showing project statistics) |
+| Project / workspace overview | `backlog overview` (opens the Overview tab in the interactive TUI) |
+| Interactive statistics | `backlog statistics` (opens the Statistics tab in the interactive TUI) |
+| Plain or JSON statistics | `backlog statistics --plain` / `backlog statistics --json` |
+| Rolling day window | `backlog statistics --days 30 --plain` (1-3650 days or `all`) |
+| Focused section & top N | `backlog statistics --section actions --max-count 5 --json` (`summary`, `actions`, `flow`, `portfolio`) |
 
 ## Web Interface
 
@@ -389,6 +426,7 @@ Dependents (2 direct, 2 total):
 |-------------|------------------------------------------------------|
 | Web interface | `backlog browser` (opens the web UI on `127.0.0.1:6420` by default) |
 | Web custom port | `backlog browser --port 8080 --no-open` |
+| Static site export | `backlog browser export public/backlog` (or filter sections with `--tasks`, `--docs`, `--decisions`, `--milestones`) |
 
 With default settings, the Web UI listens only on `127.0.0.1`; it is not reachable from other devices on the LAN or VPN.
 
@@ -454,7 +492,8 @@ The four section flags replace content; an empty value clears that section and o
 
 | Action      | Example                                                                                      |
 |-------------|----------------------------------------------------------------------------------------------|
-| Cleanup done tasks | `backlog cleanup` (archive old finished tasks to clean up the kanban board; asks for an age, so its input and its output must both be an interactive terminal) |
+| Diagnose duplicate IDs & defects | `backlog doctor` (add `--fix` to repair duplicate record IDs while preserving board task IDs) |
+| Cleanup done tasks | `backlog cleanup` (archive old finished tasks to `backlog/completed/`; asks for an age, so its input and its output must both be an interactive terminal) |
 
 Full help: `backlog --help`
 
@@ -485,6 +524,18 @@ backlog board export --readme --export-version "Release 2024.12.1-beta"
 ```
 
 Perfect for sharing project status, creating reports, or storing snapshots in version control.
+
+### Browser Static Export
+
+Export a read-only static web bundle of your active tasks, documents, decisions, and milestones (drafts and archived records are excluded):
+
+```bash
+# Export all four sections
+backlog browser export public/backlog
+
+# Export only selected sections
+backlog browser export public/backlog --tasks --milestones
+```
 
 ---
 

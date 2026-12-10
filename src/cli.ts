@@ -1741,6 +1741,30 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		}
 	});
 
+function resolveCliSearchTypes(input: {
+	rawTypes: string[] | undefined;
+	hasTaskOnlyFilter: boolean;
+	hasLabelFilter: boolean;
+}): { ok: true; types: SearchResultType[] } | { ok: false; error: string } {
+	const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
+	const types: SearchResultType[] = input.rawTypes
+		? input.rawTypes
+				.map((value: string) => value.toLowerCase())
+				.filter((value: string): value is SearchResultType => {
+					if (!allowedTypes.includes(value as SearchResultType)) {
+						console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
+						return false;
+					}
+					return true;
+				})
+		: input.hasTaskOnlyFilter
+			? ["task"]
+			: input.hasLabelFilter
+				? ["task", "document"]
+				: allowedTypes;
+	return { ok: true, types };
+}
+
 const searchCommand = addHelpSchema(program.command("search [query]"), {
 	arguments: [{ name: "query", description: "Fuzzy search text across tasks, documents, and decisions" }],
 	options: [
@@ -1757,7 +1781,9 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		'backlog search "auth"',
 		'backlog search "auth" --json',
 		'backlog search "api" --type task --status "{{STATUS_ACTIVE}}"',
+		'backlog search "auth" -a @sara -l backend',
 		'backlog search "crash" --task-type {{TASK_TYPE:1}}',
+		"backlog search --modified-file src/cli.ts",
 		'backlog search "auth" --max-count 20 --skip 20',
 	],
 })
@@ -1779,6 +1805,16 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		createMultiValueAccumulator(),
 	)
 	.option("--priority <priority>", "filter task results by priority (configured priorities)")
+	.option(
+		"-a, --assignee <assignee>",
+		"filter task results by @name (comma-separated or repeatable)",
+		createMultiValueAccumulator(),
+	)
+	.option(
+		"-l, --labels <labels>",
+		"filter task and document results requiring every listed label (comma-separated or repeatable)",
+		createMultiValueAccumulator(),
+	)
 	.option(
 		"--modified-file <path>",
 		"filter task results by modified file path substring",
@@ -1806,23 +1842,30 @@ addListWindowOptions(searchCommand)
 
 		const modifiedFileFilters = parseDelimitedStringList(options.modifiedFile);
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
-		const rawTypes = options.type ? (Array.isArray(options.type) ? options.type : [options.type]) : undefined;
-		const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
-		const types = rawTypes
-			? rawTypes
-					.map((value: string) => value.toLowerCase())
-					.filter((value: string): value is SearchResultType => {
-						if (!allowedTypes.includes(value as SearchResultType)) {
-							console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
-							return false;
-						}
-						return true;
-					})
-			: modifiedFileFilters?.length || rawTaskTypes.length > 0
-				? ["task"]
-				: allowedTypes;
+		const assigneeFilters = parseDelimitedStringList(options.assignee) ?? [];
+		const labelFilters = parseDelimitedStringList(options.labels) ?? [];
+		const rawTypes = parseDelimitedStringList(options.type);
+		const resolvedTypes = resolveCliSearchTypes({
+			rawTypes,
+			hasTaskOnlyFilter: Boolean(modifiedFileFilters?.length || rawTaskTypes.length > 0 || assigneeFilters.length > 0),
+			hasLabelFilter: labelFilters.length > 0,
+		});
+		if (!resolvedTypes.ok) return;
+		const { types } = resolvedTypes;
 		if (rawTaskTypes.length > 0 && rawTypes && !types.includes("task")) {
 			console.error("--task-type filters task results. Include --type task or omit --type.");
+			process.exitCode = 1;
+			return;
+		}
+		if (assigneeFilters.length > 0 && rawTypes && !types.includes("task")) {
+			console.error("--assignee filters task results. Include --type task or omit --type.");
+			process.exitCode = 1;
+			return;
+		}
+		if (labelFilters.length > 0 && rawTypes && !types.includes("task") && !types.includes("document")) {
+			console.error(
+				"--labels filters task and document results. Include --type task or --type document, or omit --type.",
+			);
 			process.exitCode = 1;
 			return;
 		}
@@ -1832,6 +1875,9 @@ addListWindowOptions(searchCommand)
 			excludeStatus?: string[];
 			type?: string[];
 			priority?: SearchPriorityFilter;
+			assignee?: string[];
+			labels?: string[];
+			labelMatch?: "all";
 			modifiedFiles?: string[];
 		} = {};
 		if (options.status) {
@@ -1858,6 +1904,13 @@ addListWindowOptions(searchCommand)
 				return;
 			}
 			filters.priority = priority;
+		}
+		if (assigneeFilters.length > 0) {
+			filters.assignee = assigneeFilters;
+		}
+		if (labelFilters.length > 0) {
+			filters.labels = labelFilters;
+			filters.labelMatch = "all";
 		}
 		if (modifiedFileFilters?.length) {
 			filters.modifiedFiles = modifiedFileFilters;
@@ -1917,10 +1970,10 @@ addListWindowOptions(searchCommand)
 		}
 
 		// Only filters the interactive view cannot edit may narrow the set it loads. Modified-file
-		// filters have no in-view control, so the view would never be able to widen past them.
-		// Project does have one, and it is applied below as a view filter, so prefiltering here
-		// would leave clearing it in the picker unable to reveal anything it had excluded.
-		const requiresPrefilteredTaskSet = Boolean(modifiedFileFilters?.length);
+		// and assignee filters have no in-view control, so the view would never be able to widen
+		// past them. Project does have one, and it is applied below as a view filter, so prefiltering
+		// here would leave clearing it in the picker unable to reveal anything it had excluded.
+		const requiresPrefilteredTaskSet = Boolean(modifiedFileFilters?.length || assigneeFilters.length > 0);
 		const interactiveTasks = requiresPrefilteredTaskSet ? searchResultTasks : allTasks;
 		if (interactiveTasks.length === 0) {
 			printSearchResults(searchResultsInPrintedOrder(searchResults, "plain"));
@@ -1946,6 +1999,8 @@ addListWindowOptions(searchCommand)
 					excludeStatus: filters.excludeStatus,
 					type: filters.type,
 					priority: priorityFilter,
+					assignee: filters.assignee,
+					labels: filters.labels,
 					query: query ?? "",
 					modifiedFiles: modifiedFileFilters ?? [],
 				}),
@@ -1953,6 +2008,8 @@ addListWindowOptions(searchCommand)
 				excludeStatus: filters.excludeStatus,
 				type: filters.type,
 				priority: priorityFilter,
+				labels: filters.labels,
+				labelMatch: filters.labelMatch,
 				searchQuery: query ?? "", // Pre-populate search with the query
 			},
 		});
@@ -1990,6 +2047,8 @@ function buildSearchFilterDescription(filters: {
 	excludeStatus?: string[];
 	type?: string[];
 	priority?: SearchPriorityFilter;
+	assignee?: string[];
+	labels?: string[];
 	query?: string;
 	modifiedFiles?: string[];
 }): string {
@@ -2009,6 +2068,12 @@ function buildSearchFilterDescription(filters: {
 	}
 	if (filters.priority) {
 		parts.push(`Priority: ${filters.priority}`);
+	}
+	if (filters.assignee?.length) {
+		parts.push(`Assignee: ${filters.assignee.join(", ")}`);
+	}
+	if (filters.labels?.length) {
+		parts.push(`Labels: ${filters.labels.join(", ")}`);
 	}
 	if (filters.modifiedFiles?.length) {
 		parts.push(`Modified files: ${filters.modifiedFiles.join(", ")}`);
@@ -2490,6 +2555,8 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 		"backlog task list --json",
 		"backlog task list --parent {{TASK_ID:1}}",
 		'backlog task list --labels frontend,bug --search "login" --limit 10',
+		'backlog task list --completed --search "oauth"',
+		"backlog task list --archived",
 		'backlog task list --status "{{STATUS_INITIAL}}" --count',
 	],
 })
@@ -3295,7 +3362,10 @@ addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
 		{ name: "taskId", description: "Task ID to ask about" },
 		{ name: "question", description: "Question Markdown text to record on the task" },
 	],
-	notes: ["Find tasks with unanswered questions using 'backlog task list --needs-feedback'."],
+	notes: [
+		"Multi-line Markdown values need real newlines (a literal \\n is stored as text), e.g. backlog task ask {{TASK_ID:1}} $'First line\\nSecond line'.",
+		"Find tasks with unanswered questions using 'backlog task list --needs-feedback'.",
+	],
 	examples: ['backlog task ask {{TASK_ID:1}} "Which time zone should exports use?" --author @sam'],
 })
 	.description("ask a numbered question on a task")
@@ -3313,6 +3383,9 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 		{ name: "taskId", description: "Task ID holding the question" },
 		{ name: "number", description: "1-based question number shown by 'backlog task view'" },
 		{ name: "answer", description: "Answer Markdown text to record under the question" },
+	],
+	notes: [
+		"Multi-line Markdown values need real newlines (a literal \\n is stored as text), e.g. backlog task answer {{TASK_ID:1}} 1 $'First line\\nSecond line'.",
 	],
 	examples: ['backlog task answer {{TASK_ID:1}} 1 "Use UTC." --author @alex'],
 })
@@ -3469,7 +3542,7 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	],
 })
 	.description(
-		"permanently delete an archived task and release its ID once no other branch or worktree still holds the task",
+		"permanently delete an off-board task and release its ID once no other branch or worktree still holds the task",
 	)
 	.option("--force", "permanently delete a completed record in backlog/completed/")
 	.action(async (taskId: string, options: { force?: boolean }) => {
@@ -3492,11 +3565,11 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	});
 
 addHelpSchema(taskCmd.command("restore <taskId>"), {
-	arguments: [{ name: "taskId", description: "Archived task ID to restore" }],
-	notes: ["Archived tasks are read-only, so restore a task before editing it."],
+	arguments: [{ name: "taskId", description: "Completed or archived off-board task ID to restore" }],
+	notes: ["Completed and archived off-board tasks are read-only, so restore a task before editing it."],
 	examples: ["backlog task restore {{TASK_ID:1}}"],
 })
-	.description("move an archived task back to the board, keeping its ID and status")
+	.description("move an off-board task back to the board, keeping its ID and status")
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -3747,6 +3820,9 @@ configureEditCommand(draftEditCommand).action(async (taskId: string | undefined,
 
 addHelpSchema(draftCmd.command("archive <taskId>"), {
 	arguments: [{ name: "taskId", description: "Active draft ID to archive" }],
+	notes: [
+		"Moves the draft to backlog/archive/drafts/ where it stays viewable via 'backlog draft view' and listable via 'backlog draft list --archived'.",
+	],
 	examples: ["backlog draft archive DRAFT-1"],
 })
 	.description("archive a draft")
@@ -3770,6 +3846,7 @@ addHelpSchema(draftCmd.command("archive <taskId>"), {
 
 addHelpSchema(draftCmd.command("restore <taskId>"), {
 	arguments: [{ name: "taskId", description: "Archived draft ID to restore" }],
+	notes: ["Moves an archived draft back to backlog/drafts/ so it can be edited or promoted again."],
 	examples: ["backlog draft restore DRAFT-1"],
 })
 	.description("restore an archived draft")
@@ -3791,7 +3868,10 @@ addHelpSchema(draftCmd.command("restore <taskId>"), {
 
 addHelpSchema(draftCmd.command("delete <taskId>"), {
 	arguments: [{ name: "taskId", description: "Archived draft ID to delete permanently" }],
-	examples: ["backlog draft delete DRAFT-1"],
+	notes: [
+		"Archive the draft first with 'backlog draft archive <id>'. Permanently removes the archived draft file without a prompt.",
+	],
+	examples: ["backlog draft archive DRAFT-1", "backlog draft delete DRAFT-1"],
 })
 	.description("permanently delete an archived draft")
 	.action(async (taskId: string) => {
@@ -3810,8 +3890,11 @@ addHelpSchema(draftCmd.command("delete <taskId>"), {
 		}
 	});
 
-draftCmd
-	.command("promote <taskId>")
+addHelpSchema(draftCmd.command("promote <taskId>"), {
+	arguments: [{ name: "taskId", description: "Active draft ID to promote into a board task" }],
+	notes: ["Allocates the next task ID in backlog/tasks/ and moves the draft onto the board."],
+	examples: ["backlog draft promote DRAFT-1"],
+})
 	.description("promote draft to task")
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
@@ -3830,10 +3913,12 @@ draftCmd
 		}
 	});
 
-draftCmd
-	.command("view <taskId>")
+addHelpSchema(draftCmd.command("view <taskId>"), {
+	arguments: [{ name: "taskId", description: "Active or archived draft ID to display" }],
+	examples: ["backlog draft view DRAFT-1", "backlog draft view DRAFT-1 --plain"],
+})
 	.description("display draft details")
-	.option("--plain", "use plain text output instead of interactive UI")
+	.option("--plain", "print plain text output (default outside interactive terminals)")
 	.action(async (taskId: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);

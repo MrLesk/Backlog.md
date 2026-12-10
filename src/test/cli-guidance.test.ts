@@ -97,9 +97,13 @@ describe("CLI Integration", () => {
 			try {
 				await Bun.write(join(workspaceDir, "backlog", "config.yml"), 'project_name: "WS"\nprojects: ["app"]\n');
 				const workspaceOut = normalizeCliOutput(await $`bun ${CLI_PATH} agent-instructions`.cwd(workspaceDir).text());
+				const workspaceRootEntry = normalizeCliOutput(await $`bun ${CLI_PATH} --plain`.cwd(workspaceDir).text());
 				expect(workspaceOut).toContain("## Backlog.md Workspace Overview");
+				expect(workspaceOut).toContain("--section summary|actions|flow|portfolio");
 				expect(workspaceOut).toContain("### Guides");
 				expect(workspaceOut).toContain("backlog agent-instructions records");
+				expect(workspaceRootEntry).toContain("Open the 9-tab workspace TUI");
+				expect(workspaceRootEntry).not.toContain("3-tab");
 			} finally {
 				await safeCleanup(workspaceDir);
 			}
@@ -139,8 +143,12 @@ describe("CLI Integration", () => {
 			expect(overview).toContain("### When to Track Work");
 			expect(overview).toContain("### Find and Read Work");
 			expect(overview).toContain('backlog search "query"');
+			expect(overview).toContain("--modified-file src/path.ts");
 			expect(overview).toContain("backlog statistics");
+			expect(overview).toContain("--section summary|actions|flow|portfolio");
 			expect(overview).toContain("backlog task list --ready");
+			expect(overview).toContain("--needs-feedback");
+			expect(overview).toContain("--completed");
 			expect(overview).toContain("backlog task view TASK-123");
 			expect(overview).toContain("50 items per page by default");
 			expect(overview).toContain(
@@ -164,6 +172,8 @@ describe("CLI Integration", () => {
 			expect(taskCreation).toContain(
 				'backlog task list --type "bug" --search "desktop app" --labels frontend,bug --limit 20',
 			);
+			expect(taskCreation).toContain('backlog task list --completed --search "desktop app"');
+			expect(taskCreation).toContain('backlog task ask TASK-123 "Question?" --author @your-name');
 			expect(taskCreation).toContain("omitting `-a` applies configured `defaultAssignee` when set");
 			expect(taskCreation).toContain(
 				"Do not pass milestone IDs such as `m-0` to `--parent`; assign milestones with `--milestone` (`-m`).",
@@ -202,6 +212,9 @@ describe("CLI Integration", () => {
 			expect(taskExecution).toContain(
 				'backlog task edit TASK-123 --plan "1. Revised approach" --append-plan "2. Verify it"',
 			);
+			expect(taskExecution).toContain("Check `Questions and Answers` for unanswered questions before coding");
+			expect(taskExecution).toContain("--comment");
+			expect(taskExecution).toContain('backlog task promote-answer TASK-123 1 --title "Use UTC for exports"');
 			expect(taskExecution).toContain(
 				"Do not check acceptance criteria, write `--final-summary`, or move the task to a terminal status from this guide alone.",
 			);
@@ -406,7 +419,10 @@ describe("CLI Integration", () => {
 			expect(deleteHelp).toContain("A task must be moved off the board first (backlog task archive).");
 			expect(deleteHelp).toContain("completed records in backlog/completed/ require --force");
 			expect(deleteHelp).toContain("removes dependencies and references that other tasks and drafts hold to it");
-			expect(restoreHelp).toContain("Archived tasks are read-only, so restore a task before editing it.");
+			expect(restoreHelp).toContain(
+				"Completed and archived off-board tasks are read-only, so restore a task before editing it.",
+			);
+			expect(listHelpCompact).toContain('backlog task list --completed --search "oauth"');
 			expect(taskHelp).toContain("archive <taskId>");
 			expect(taskHelp).toContain("delete [options] <taskId>");
 			expect(taskHelp).toContain("restore <taskId>");
@@ -421,6 +437,8 @@ describe("CLI Integration", () => {
 			const docCreateHelp = await $`bun ${CLI_PATH} doc create --help`.cwd(TEST_DIR).text();
 			const milestoneHelp = await $`bun ${CLI_PATH} milestone add --help`.cwd(TEST_DIR).text();
 			const draftHelp = await $`bun ${CLI_PATH} draft create --help`.cwd(TEST_DIR).text();
+			const askHelp = await $`bun ${CLI_PATH} task ask --help`.cwd(TEST_DIR).text();
+			const answerHelp = await $`bun ${CLI_PATH} task answer --help`.cwd(TEST_DIR).text();
 
 			for (const help of [createHelp, editHelp, milestoneHelp, draftHelp]) {
 				expect(help).toContain("Multi-line Markdown values need real newlines");
@@ -430,6 +448,9 @@ describe("CLI Integration", () => {
 			for (const help of [docHelp, docCreateHelp]) {
 				expect(help).toContain("Multi-line Markdown values need real newlines");
 				expect(help).toContain("--content $'First line\\nSecond line'");
+			}
+			for (const help of [askHelp, answerHelp]) {
+				expect(help).toContain("Multi-line Markdown values need real newlines");
 			}
 			expect(listHelp).not.toContain("Multi-line Markdown values need real newlines");
 		}, 15_000);
@@ -470,6 +491,11 @@ describe("CLI Integration", () => {
 			const configHelp = (await $`bun ${CLI_PATH} config set --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
 			const searchHelp = (await $`bun ${CLI_PATH} search --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
 			const cleanupHelp = (await $`bun ${CLI_PATH} cleanup --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
+			const draftPromoteHelp = (await $`bun ${CLI_PATH} draft promote --help`.cwd(TEST_DIR).text()).replace(
+				/\s+/g,
+				" ",
+			);
+			const draftViewHelp = (await $`bun ${CLI_PATH} draft view --help`.cwd(TEST_DIR).text()).replace(/\s+/g, " ");
 
 			expect(docCreateHelp).toContain("create a new document");
 			expect(docCreateHelp).toContain("-p, --path <path> subdirectory under backlog/docs");
@@ -479,7 +505,13 @@ describe("CLI Integration", () => {
 			expect(searchHelp).toContain("limit results to type: task, document, decision");
 			expect(searchHelp).toContain("filter task results by status: To Do, In Progress, Done");
 			expect(searchHelp).toContain("filter task results by priority: High, Medium, Low");
+			expect(searchHelp).toContain("-a, --assignee <assignee>");
+			expect(searchHelp).toContain("-l, --labels <labels>");
 			expect(searchHelp).toContain("--modified-file <path>");
+			expect(draftPromoteHelp).toContain("Active draft ID to promote into a board task");
+			expect(draftPromoteHelp).toContain("backlog draft promote DRAFT-1");
+			expect(draftViewHelp).toContain("Active or archived draft ID to display");
+			expect(draftViewHelp).toContain("backlog draft view DRAFT-1");
 			expect(cleanupHelp).toContain("both stdin and stdout must be an interactive TTY");
 		});
 	});

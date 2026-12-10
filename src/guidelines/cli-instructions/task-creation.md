@@ -4,14 +4,15 @@ Read this guide before creating, scoping, or splitting Backlog tasks.
 
 ### 1. Search First
 
-Check whether the work is already tracked before creating duplicates:
+Check whether the work is already tracked on the board or in off-board history before creating duplicates:
 
-- `backlog search "desktop app"`
+- `backlog search "desktop app"` (active tasks, docs, and decisions; supports `-a`, `-l`, `--task-type`, `--modified-file`)
 - `backlog task list --exclude-status "{{STATUS_FINAL}}"`
 - `backlog task list --type {{TASK_TYPE:1}} --search "desktop app" --labels frontend,bug --limit 20`
+- `backlog task list --completed --search "desktop app"` (or `--archived` for parked unfinished tasks)
 - `backlog task view {{TASK_ID:123}}`
 
-Filter large backlogs with `--status`, `--exclude-status` (repeatable or comma-separated), `--type` (repeatable or comma-separated), `--assignee`, `--unassigned`, `--parent`, `--priority`, `--labels`, `--search`, `--ready`, or `--limit`, or check totals first with `--count`.
+Filter large backlogs with `--status`, `--exclude-status` (repeatable or comma-separated), `--type` (repeatable or comma-separated), `--assignee`, `--unassigned`, `--parent`, `--priority`, `--labels`, `--search`, `--ready`, `--needs-feedback`, `--completed`, `--archived`, or `--limit`, or check totals first with `--count`.
 
 ### 2. Scope and Structure
 
@@ -30,6 +31,7 @@ Write every task so a future human or agent can act on it without prior chat his
 - **Acceptance criteria (`--ac`):** Specific, testable, single-line outcomes (repeat `--ac` for each item; embedded line breaks are rejected).
 - **Assignee (`-a`):** Known owner; omitting `-a` applies configured `defaultAssignee` when set, while `-a ""` leaves the task unassigned.
 - **Links & DoD:** Add `--doc`, `--ref`, or `--decision` when relevant. Project Definition of Done defaults apply automatically; add `--dod` only for task-specific checks.
+- **Open questions:** When scope has an unresolved question for asynchronous human review, record it after creating the task with `backlog task ask {{TASK_ID:123}} "Question?" --author @your-name` (listed by `backlog task list --needs-feedback` and answered with `backlog task answer`).
 - **No premature plans:** For future work, do **not** add `--plan` or speculative implementation steps at creation time. The worker researches the codebase and records `--plan` when activating the task. The narrow exception is already-started work created directly in a configured active status (such as `{{STATUS_ACTIVE}}`).
 
 Example:

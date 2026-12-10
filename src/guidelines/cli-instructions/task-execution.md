@@ -7,7 +7,7 @@ Read this guide before planning, claiming, updating, or implementing an existing
 Follow this order before writing code for non-trivial work:
 
 1. **Read the task:** `backlog task view {{TASK_ID:123}}`
-2. **Review its current status, description, acceptance criteria, dependencies, references, and documentation:** Confirm eligibility and scope. In `Dependency Graph`, `Depends on` shows upstream blockers and `Dependents` shows downstream waiters; `unknown task ID` and `ambiguous task ID` are unresolved identities (run `backlog doctor` rather than treating them as satisfied).
+2. **Review its current status, description, acceptance criteria, questions, dependencies, references, and documentation:** Confirm eligibility and scope. Check `Questions and Answers` for unanswered questions before coding and resolve open blockers first. In `Dependency Graph`, `Depends on` shows upstream blockers and `Dependents` shows downstream waiters; `unknown task ID` and `ambiguous task ID` are unresolved identities (run `backlog doctor` rather than treating them as satisfied).
 3. **Claim and activate:** `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @your-name` (inspect configured statuses via `backlog task edit --help`).
 4. **Research the current system:** Inspect relevant code, tests, conventions, and recent changes rather than relying on assumptions from creation time.
 5. **Record the current plan in the task before coding:**
@@ -20,12 +20,14 @@ Follow this order before writing code for non-trivial work:
 Work in short verified loops:
 
 1. Implement a focused slice and run relevant checks/tests.
-2. Record meaningful progress and file links:
-   - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added unit tests."`
+2. Record meaningful progress, file links, and collaboration comments:
+   - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added unit tests."` (execution progress)
    - `backlog task edit {{TASK_ID:123}} --modified-file src/parser.ts`
-3. Record open questions on the task when blocked on a decision:
+   - `backlog task edit {{TASK_ID:123}} --comment "Confirmed schema edge case with API team." --comment-author @your-name` (append-only discussion)
+3. Record open questions on the task when blocked on a decision or handing off asynchronously:
    - `backlog task ask {{TASK_ID:123}} "Which time zone should exports use?" --author @your-name`
    - List open questions with `backlog task list --needs-feedback`, read question numbers with `backlog task view {{TASK_ID:123}}`, and answer with `backlog task answer {{TASK_ID:123}} 1 "Use UTC." --author @your-name`.
+   - When an answered question sets a lasting project rule, promote it to a decision with `backlog task promote-answer {{TASK_ID:123}} 1 --title "Use UTC for exports"`.
 4. Keep scope aligned:
    - If new work falls outside acceptance criteria, stop and ask whether to expand the task or create follow-up work.
    - `--ac` appends a single-line criterion; `--acceptance-criteria` replaces the full list while preserving check state on matching trimmed lines. Edit check states separately via `--check-ac` / `--uncheck-ac`.

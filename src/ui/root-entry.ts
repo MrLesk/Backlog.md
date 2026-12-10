@@ -42,7 +42,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 
 	if (workspace) {
 		lines.push(sectionTitle("Workspace:", color));
-		lines.push(commandLine("backlog board", "Open the 3-tab Projects / Kanban / Tasks TUI"));
+		lines.push(commandLine("backlog board", "Open the 9-tab workspace TUI"));
 		lines.push(commandLine("backlog overview", "Open Workspace Projects Home & Waiting for You"));
 		lines.push(commandLine("backlog statistics --plain", "Summarize workspace metrics and portfolio health"));
 		lines.push(commandLine("backlog workspace list", "List workspace projects and task counts"));

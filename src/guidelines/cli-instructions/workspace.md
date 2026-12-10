@@ -9,9 +9,9 @@ This folder mounts nested Backlog projects recursively via `projects` in `backlo
   - `backlog task view TASK-1 --project api`
   - `backlog board --project api`
 - Aggregate reads across all mounted projects from the workspace root:
-  - `backlog statistics` (or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
-  - `backlog task list` lists active tasks across all projects (`--needs-feedback --plain --watch` or `--json --watch` streams open questions)
-  - `backlog search "auth"` searches tasks, docs, and decisions across the tree (pass `--project <project>` to `view` when an ID exists in multiple projects)
+  - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`, or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
+  - `backlog task list` lists tasks across all projects (`--ready`, `--completed`, `--archived`, or `--needs-feedback --plain --watch` / `--json --watch` to stream open questions)
+  - `backlog search "auth"` (`-a @name`, `-l label`, `--type`) searches tasks, docs, and decisions across the tree (pass `--project <project>` to `view` when an ID exists in multiple projects)
 - Manage workspace records and child repositories:
   - `backlog doc` and `backlog decision` manage workspace-level docs and decisions (`promote` and `demote` move records between projects and workspace; read `backlog agent-instructions records`)
   - `backlog workspace add ./shop-fe ./shop-be` and `backlog workspace remove shop-fe`

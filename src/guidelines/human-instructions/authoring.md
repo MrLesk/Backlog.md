@@ -8,6 +8,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output; piped commands default to plain text automatically)
   - `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @alex`
   - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1 --modified-file src/app.ts`
+  - `backlog task edit {{TASK_ID:123}} --comment "Reviewed edge cases" --comment-author @alex`
 - **Questions and decisions:**
   - Ask and answer open questions on a task: `backlog task ask {{TASK_ID:123}} "Question?"` and `backlog task answer {{TASK_ID:123}} 1 "Answer"`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
   - Promote an answer to a project decision with `backlog task promote-answer {{TASK_ID:123}} 1 --title "Decision title"`, or author decisions directly with `backlog decision create "Title" --context "Why" --decision "Choice" --consequences "Tradeoffs"`.
@@ -18,13 +19,13 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - Plain lists and searches print 50 items per page by default; use `--max-count <n>`, `--skip <n>`, or `--count` to adjust paging, or `--json` for full structured payloads.
   - Stream live task changes with `backlog task list --plain --watch` or `backlog task list --json --watch`.
 - **Drafts, documents, and milestones:**
-  - Capture early ideas with `backlog draft create "Idea"` and promote with `backlog draft promote DRAFT-1` (or demote a task with `backlog task demote {{TASK_ID:123}}`).
-  - Manage documents under `backlog/docs/` with `backlog doc create "Title" -p guides`, `backlog doc list`, and `backlog doc view doc-1`.
-  - Group work into milestones with `backlog milestone add "Release 2.0"` and assign tasks via `-m "Release 2.0"`.
+  - Capture early ideas with `backlog draft create "Idea"`, list with `backlog draft list` (`--archived` for archived drafts), and promote with `backlog draft promote DRAFT-1` (or demote a task with `backlog task demote {{TASK_ID:123}}`).
+  - Manage documents under `backlog/docs/` with `backlog doc create "Title" -p guides`, `backlog doc list`, `backlog doc search "query"`, and `backlog doc view doc-1`.
+  - Group work into milestones with `backlog milestone add "Release 2.0"`, inspect with `backlog milestone list` (`--archived` for archived milestones), and assign tasks via `-m "Release 2.0"`.
 - **Lifecycle (archive, restore, delete):**
   - `backlog task archive {{TASK_ID:123}}` moves finished work to `backlog/completed/` (`backlog task list --completed`) and unfinished work to `backlog/archive/tasks/` (`backlog task list --archived`), keeping its ID reserved and read-only.
   - `backlog task restore {{TASK_ID:123}}` returns a completed or archived task to the board before any further edits.
-  - `backlog task delete {{TASK_ID:123}}` permanently deletes an archived task (requiring `--force` for completed records in `backlog/completed/`) and releases its ID once no branch or worktree holds it (`doc` and `decision` follow the same `archive -> restore / delete` lifecycle).
+  - `backlog task delete {{TASK_ID:123}}` permanently deletes an off-board task (requiring `--force` for completed records in `backlog/completed/`) and releases its ID once no branch or worktree holds it (`doc`, `decision`, `milestone`, and `draft` follow the same `archive -> restore / delete` lifecycle).
 - **Workspaces:**
   - Mount child projects with `backlog workspace add ./apps/web ./services/api`, inspect with `backlog workspace list --plain`, and target one project with `--project <project>` (or `--project .` for workspace-root records).
 

@@ -11,6 +11,7 @@ import {
 	collectSuperprojectTasks,
 	formatScopeTag,
 	loadReadableScopes,
+	parseListOption,
 	resolveSuperprojectDecisionForView,
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
@@ -151,6 +152,21 @@ export async function runSuperprojectSearch(
 	options: OptionValues,
 	listOutput: ListExecutionMode,
 ): Promise<void> {
+	const rawTypes = parseListOption(options.type).map((item) => item.toLowerCase());
+	if (rawTypes.length > 0) {
+		if (parseListOption(options.assignee).length > 0 && !rawTypes.includes("task")) {
+			console.error("--assignee filters task results. Include --type task or omit --type.");
+			process.exitCode = 1;
+			return;
+		}
+		if (parseListOption(options.labels).length > 0 && !rawTypes.includes("task") && !rawTypes.includes("document")) {
+			console.error(
+				"--labels filters task and document results. Include --type task or --type document, or omit --type.",
+			);
+			process.exitCode = 1;
+			return;
+		}
+	}
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectSearchTui } = await import("../ui/superproject-tui.ts");
 		await runSuperprojectSearchTui(workspaceRoot, query, options);

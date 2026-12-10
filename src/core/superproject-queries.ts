@@ -295,25 +295,39 @@ export async function collectSuperprojectTasks(
 	return limit && Number.isFinite(limit) && limit > 0 ? ordered.slice(0, limit) : ordered;
 }
 
+interface ScopeSearchCriteria {
+	allowedTypes: ReadonlySet<string>;
+	statusFilter: string[];
+	excludeStatusFilter: string[];
+	assigneeFilter: string[];
+	labelFilter: string[];
+	needle: string;
+}
+
 async function collectScopeSearchHits(
 	scope: ReadableSubprojectScope,
-	allowedTypes: ReadonlySet<string>,
-	statusFilter: string[],
-	excludeStatusFilter: string[],
-	needle: string,
+	criteria: ScopeSearchCriteria,
 ): Promise<ScopedSearchHit[]> {
 	const hits: ScopedSearchHit[] = [];
 	const core = new Core(scope.root);
 	const config = await core.filesystem.loadConfig({ useCache: false });
 	const projectName = scope.name ?? config?.projectName ?? scope.id;
 
-	if (allowedTypes.has("task")) {
+	if (criteria.allowedTypes.has("task")) {
 		const data = await readWorkspaceProjectData(core);
 		for (const task of data.tasks) {
-			if (statusFilter.length && !matchesCaseInsensitiveList(task.status, statusFilter)) continue;
-			if (excludeStatusFilter.length && matchesCaseInsensitiveList(task.status, excludeStatusFilter)) continue;
+			if (criteria.statusFilter.length && !matchesCaseInsensitiveList(task.status, criteria.statusFilter)) continue;
+			if (criteria.excludeStatusFilter.length && matchesCaseInsensitiveList(task.status, criteria.excludeStatusFilter))
+				continue;
+			if (
+				criteria.assigneeFilter.length &&
+				!(task.assignee ?? []).some((person) => matchesCaseInsensitiveList(person, criteria.assigneeFilter))
+			) {
+				continue;
+			}
+			if (criteria.labelFilter.length && !matchesLabelFilter(task.labels, criteria.labelFilter, "all")) continue;
 			const text = [task.id, task.title, task.description ?? "", ...(task.labels ?? [])].join(" ").toLowerCase();
-			if (!needle || text.includes(needle)) {
+			if (!criteria.needle || text.includes(criteria.needle)) {
 				hits.push({
 					subproject: scope.id,
 					treePath: scope.treePath,
@@ -327,12 +341,13 @@ async function collectScopeSearchHits(
 			}
 		}
 	}
-	if (allowedTypes.has("document")) {
+	if (criteria.allowedTypes.has("document")) {
 		const docs: Document[] = await core.filesystem.listDocuments();
 		for (const doc of docs) {
+			if (criteria.labelFilter.length && !matchesLabelFilter(doc.labels, criteria.labelFilter, "all")) continue;
 			const id = documentSelector(doc);
-			const text = [id, doc.title, doc.rawContent ?? ""].join(" ").toLowerCase();
-			if (!needle || text.includes(needle)) {
+			const text = [id, doc.title, doc.rawContent ?? "", ...(doc.labels ?? [])].join(" ").toLowerCase();
+			if (!criteria.needle || text.includes(criteria.needle)) {
 				hits.push({
 					subproject: scope.id,
 					treePath: scope.treePath,
@@ -345,11 +360,11 @@ async function collectScopeSearchHits(
 			}
 		}
 	}
-	if (allowedTypes.has("decision")) {
+	if (criteria.allowedTypes.has("decision")) {
 		const decisions: Decision[] = await core.filesystem.listDecisions();
 		for (const dec of decisions) {
 			const text = [dec.id, dec.title, dec.context, dec.decision, dec.consequences].join(" ").toLowerCase();
-			if (!needle || text.includes(needle)) {
+			if (!criteria.needle || text.includes(criteria.needle)) {
 				hits.push({
 					subproject: scope.id,
 					treePath: scope.treePath,
@@ -369,20 +384,38 @@ async function collectScopeSearchHits(
 export async function collectSuperprojectSearchHits(
 	superprojectRoot: string,
 	query: string | undefined,
-	options: { type?: unknown; status?: unknown; excludeStatus?: unknown; limit?: unknown } = {},
+	options: {
+		type?: unknown;
+		status?: unknown;
+		excludeStatus?: unknown;
+		assignee?: unknown;
+		labels?: unknown;
+		limit?: unknown;
+	} = {},
 	subprojectFilter?: string,
 ): Promise<ScopedSearchHit[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const rawTypes = parseListOption(options.type).map((item) => item.toLowerCase());
-	const allowedTypes = new Set(rawTypes.length ? rawTypes : ["task", "document", "decision"]);
-	const statusFilter = parseListOption(options.status);
-	const excludeStatusFilter = parseListOption(options.excludeStatus);
-	const needle = (query ?? "").trim().toLowerCase();
+	const assigneeFilter = parseListOption(options.assignee);
+	const labelFilter = parseListOption(options.labels);
+	const defaultTypes = assigneeFilter.length
+		? ["task"]
+		: labelFilter.length
+			? ["task", "document"]
+			: ["task", "document", "decision"];
+	const criteria: ScopeSearchCriteria = {
+		allowedTypes: new Set(rawTypes.length ? rawTypes : defaultTypes),
+		statusFilter: parseListOption(options.status),
+		excludeStatusFilter: parseListOption(options.excludeStatus),
+		assigneeFilter,
+		labelFilter,
+		needle: (query ?? "").trim().toLowerCase(),
+	};
 
 	const hits: ScopedSearchHit[] = [];
 	for (const scope of scopes) {
 		try {
-			hits.push(...(await collectScopeSearchHits(scope, allowedTypes, statusFilter, excludeStatusFilter, needle)));
+			hits.push(...(await collectScopeSearchHits(scope, criteria)));
 		} catch {
 			// Skip unreadable scopes during aggregated search.
 		}
