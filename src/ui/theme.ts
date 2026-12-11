@@ -197,11 +197,12 @@ export function tuiFg(text: string, color: string, options: { bold?: boolean; un
 	if (color && color !== "default") {
 		out = `{${color}-fg}${out}{/${color}-fg}`;
 	}
-	if (options.underline) {
-		out = `{underline}${out}{/underline}`;
-	}
-	if (options.bold) {
-		out = `{bold}${out}{/bold}`;
+	const flags: string[] = [];
+	if (options.bold) flags.push("bold");
+	if (options.underline) flags.push("underline");
+	if (flags.length > 0) {
+		const flagTag = flags.join(",");
+		out = `{${flagTag}}${out}{/${flagTag}}`;
 	}
 	return out;
 }
@@ -212,7 +213,7 @@ export function tuiPill(text: string, active: boolean, theme: BacklogTuiTheme = 
 		return tuiFg(text, theme.muted);
 	}
 	if (theme.mode === "none" || theme.accentPillBg === "default") {
-		return `{inverse}{bold}${text}{/bold}{/inverse}`;
+		return `{inverse,bold}${text}{/inverse,bold}`;
 	}
 	return `{bold}{${theme.accentPillBg}-bg}{${theme.accentPillFg}-fg}${text}{/${theme.accentPillFg}-fg}{/${theme.accentPillBg}-bg}{/bold}`;
 }
