@@ -74,15 +74,18 @@ export async function openTextPromptPopup(options: TextPromptPopupOptions): Prom
 			content: "",
 		}) as BoxInterface;
 
+		const confirmWord = options.confirmLabel ?? "Save";
+		const confirmPillText = ` [Enter] ${confirmWord} `;
 		const buttonsBox = box({
 			parent: popup,
 			bottom: 1,
 			left: 2,
-			width: 24,
+			width: confirmPillText.length + 2 + 12,
 			height: 1,
 			tags: true,
 			mouse: true,
-			content: `${tuiPill(` ${options.confirmLabel ?? "Save"} `, true, theme)}  ${tuiFg("[ Cancel ]", theme.muted)}`,
+			autoFocus: false,
+			content: `${tuiPill(confirmPillText, true, theme)}  ${tuiFg("[Esc]", theme.accentText)} ${tuiFg("Cancel", theme.muted)}`,
 		}) as BoxInterface;
 
 		finish = (result: string | null) => {
@@ -114,7 +117,7 @@ export async function openTextPromptPopup(options: TextPromptPopupOptions): Prom
 
 		buttonsBox.on("click", (mouse) => {
 			const relX = mouse.x - (buttonsBox.lpos?.xi ?? buttonsBox.aleft ?? 0);
-			if (relX < 10) submitCurrent();
+			if (relX < confirmPillText.length + 1) submitCurrent();
 			else finish(null);
 		});
 

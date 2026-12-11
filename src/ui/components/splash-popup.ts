@@ -18,14 +18,15 @@ export type SplashGuideTabId = "quickstart" | "overview" | "authoring" | "agents
 
 interface SplashGuideTabSpec {
 	readonly id: SplashGuideTabId;
+	readonly shortcut: string;
 	readonly label: string;
 }
 
 const SPLASH_GUIDE_TABS: readonly SplashGuideTabSpec[] = [
-	{ id: "quickstart", label: "1 Quick Start" },
-	{ id: "overview", label: "2 Overview Guide" },
-	{ id: "authoring", label: "3 Authoring" },
-	{ id: "agents", label: "4 Agent Guides" },
+	{ id: "quickstart", shortcut: "1", label: "Quick Start" },
+	{ id: "overview", shortcut: "2", label: "Overview Guide" },
+	{ id: "authoring", shortcut: "3", label: "Authoring" },
+	{ id: "agents", shortcut: "4", label: "Agent Guides" },
 ] as const;
 
 export function buildQuickStartMarkdown(options: { version: string; isWorkspace?: boolean }): string {
@@ -204,13 +205,15 @@ export async function openSplashPopup(options: OpenSplashPopupOptions): Promise<
 			tabStrip.update([
 				...SPLASH_GUIDE_TABS.map((spec) => ({
 					id: spec.id,
+					shortcut: spec.shortcut,
 					label: spec.label,
 					active: spec.id === activeTab,
 					onPress: () => selectTab(spec.id),
 				})),
 				{
 					id: "close",
-					label: "0 Close",
+					shortcut: "0",
+					label: "Close",
 					tone: "muted" as const,
 					onPress: () => finish(),
 				},

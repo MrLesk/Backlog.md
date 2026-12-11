@@ -71,7 +71,7 @@ describe("CLI root entry (bare run)", () => {
 	});
 
 	it.skipIf(!HAS_PSEUDO_TERMINAL)(
-		"opens the 9-tab TUI on [1 Overview] in an interactive TTY when initialized, while --plain and uninitialized TTY runs print the splash screen",
+		"opens the 9-tab TUI on [1] Overview in an interactive TTY when initialized, while --plain and uninitialized TTY runs print the splash screen",
 		async () => {
 			const uninitDir = await createTestDirOutsideRepository("root-entry-uninit-pty");
 			const projectDir = await createTestDirOutsideRepository("root-entry-init-pty");
@@ -93,12 +93,13 @@ describe("CLI root entry (bare run)", () => {
 				expect(plainPtySession.output).not.toContain("\u001B[");
 
 				const tuiSession = await runCliInPseudoTerminal(CLI_PATH, [], projectDir, {
-					question: "[1 Overview]",
+					question: "Pulse",
 					keys: "q",
 				});
 				expect(tuiSession.timedOut, tuiSession.output).toBe(false);
 				expect(tuiSession.exitCode, tuiSession.output).toBe(0);
-				expect(tuiSession.output).toContain("[1 Overview]");
+				expect(tuiSession.output).toContain("[1] Overview");
+				expect(tuiSession.output).toContain("Pulse");
 			} finally {
 				await safeCleanup(uninitDir);
 				await safeCleanup(projectDir);

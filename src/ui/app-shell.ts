@@ -91,6 +91,7 @@ interface CommandPaletteCommand {
 
 interface CommandPaletteWidget {
 	hidden?: boolean;
+	card?: BoxInterface;
 	options?: { autoFocus?: boolean };
 	resultsBox?: { options?: { autoFocus?: boolean } };
 	searchInput?: { focus(): void };
@@ -642,6 +643,22 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		if (palette.options) palette.options.autoFocus = false;
 		if (palette.resultsBox?.options) palette.resultsBox.options.autoFocus = false;
 
+		if (palette.card) {
+			const paletteCloseBadge = box({
+				parent: palette.card,
+				content: " [Esc] Close ",
+				top: -1,
+				right: 1,
+				width: 13,
+				height: 1,
+				mouse: true,
+				style: { inverse: true, bold: true },
+			}) as BoxInterface;
+			paletteCloseBadge.on("click", () => {
+				palette.close();
+			});
+		}
+
 		palette.on("open", () => {
 			paletteOpen = true;
 			topNav.clearHover();
@@ -757,7 +774,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			const cmds: CommandPaletteCommand[] = TUI_TABS.map((tab, idx) => ({
 				id: `tab-${tab.id}`,
 				title: `Go to ${tab.label}`,
-				shortcut: String(idx + 1),
+				shortcut: `[${idx + 1}]`,
 				keywords: ["navigate", tab.id, tab.shortLabel.toLowerCase(), `alt+${idx + 1}`],
 				action: () => void switchToTab(tab.id),
 			}));
@@ -766,7 +783,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				cmds.push({
 					id: "switch-project",
 					title: "Workspace: Switch Project...",
-					shortcut: "R",
+					shortcut: "[R]",
 					keywords: ["workspace", "repo", "subproject"],
 					action: () => void openProjectSwitcherModal(),
 				});
@@ -807,21 +824,21 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				{
 					id: "intro-splash",
 					title: "Intro: Backlog.md Splash & CLI Guides",
-					shortcut: "0",
+					shortcut: "[0]",
 					keywords: ["intro", "splash", "instructions", "guides", "welcome", "cli"],
 					action: () => void openShellSplash(),
 				},
 				{
 					id: "help",
 					title: "Help: Keyboard & Mouse Shortcuts",
-					shortcut: "?",
+					shortcut: "[?]",
 					keywords: ["help", "keys", "mouse"],
 					action: () => void openShellHelp(),
 				},
 				{
 					id: "quit",
 					title: "Quit Backlog TUI",
-					shortcut: "q",
+					shortcut: "[q]",
 					keywords: ["session", "exit", "close"],
 					action: () => quitShell(),
 				},

@@ -300,24 +300,32 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		const scopePart = opts.embedded ? " " : ` {bold}${scopeBadge}{/bold} `;
 		let col = visibleWidth(scopePart);
 
-		// Clickable window pills: [14d] [30d] [90d] [All] on wide screens, active [Win] pill on compact
+		// Clickable window pills: [W] 14d 30d 90d All on wide screens, [W] Win on compact
 		const windowSegments: string[] = [];
 		if (layout.compact) {
-			const winText = `[${formatWindowPillLabel(current.trends.windowDays)}]`;
-			const styled = tuiFg(winText, theme.waiting, { bold: true });
+			const winLabel = formatWindowPillLabel(current.trends.windowDays);
+			const winText = `[W] ${winLabel}`;
+			const styled = `${tuiFg("[W]", theme.accentText, { bold: true })} ${tuiFg(winLabel, theme.waiting, { bold: true })}`;
 			if (opts.reloadSnapshot) {
 				zones.push({ startCol: col, endCol: col + visibleWidth(winText), onPress: () => void cycleWindow() });
 			}
 			col += visibleWidth(winText);
 			windowSegments.push(styled);
 		} else {
+			if (opts.reloadSnapshot) {
+				const keyBadge = `${tuiFg("[W]", theme.accentText)} `;
+				const keyW = visibleWidth(keyBadge);
+				zones.push({ startCol: col, endCol: col + keyW, onPress: () => void cycleWindow() });
+				col += keyW;
+				windowSegments.push(keyBadge);
+			}
 			STATISTICS_WINDOWS.forEach((winDays, idx) => {
 				if (idx > 0) {
 					windowSegments.push(" ");
 					col += 1;
 				}
 				const isCurrent = current.trends.windowDays === winDays;
-				const raw = isCurrent ? ` ${formatWindowPillLabel(winDays)} ` : `[${formatWindowPillLabel(winDays)}]`;
+				const raw = ` ${formatWindowPillLabel(winDays)} `;
 				const styled = isCurrent ? tuiPill(raw, true, theme) : tuiFg(raw, theme.muted);
 				const w = visibleWidth(raw);
 				if (opts.reloadSnapshot) {
@@ -339,10 +347,19 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 				tabParts.push(sep);
 				col += sepWidth;
 			}
-			const prefix = opts.embedded ? "" : `${idx + 1}:`;
-			const rawLabel = t.id === activeTab ? `[${prefix}${t.label}]` : `${prefix}${t.label}`;
-			const styled =
-				t.id === activeTab ? tuiFg(rawLabel, theme.accentText, { bold: true }) : tuiFg(rawLabel, theme.muted);
+			const isActive = t.id === activeTab;
+			let rawLabel: string;
+			let styled: string;
+			if (opts.embedded) {
+				rawLabel = isActive ? ` ${t.label} ` : t.label;
+				styled = isActive ? tuiPill(rawLabel, true, theme) : tuiFg(rawLabel, theme.muted);
+			} else {
+				const keyTag = `[${idx + 1}]`;
+				rawLabel = isActive ? ` ${keyTag} ${t.label} ` : `${keyTag} ${t.label}`;
+				styled = isActive
+					? tuiPill(rawLabel, true, theme)
+					: `${tuiFg(keyTag, theme.accentText)} ${tuiFg(t.label, theme.muted)}`;
+			}
 			const w = visibleWidth(rawLabel);
 			zones.push({
 				startCol: col,
@@ -889,7 +906,8 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		if (!compact) {
 			slicePills.push({
 				id: "toggle-aging",
-				label: agingMode === "lead" ? "Chart: Lead Time [A]" : "Chart: Active Age [A]",
+				shortcut: "A",
+				label: agingMode === "lead" ? "Chart: Lead Time" : "Chart: Active Age",
 				tone: "muted",
 				onPress: () => toggleAgingChartMode(),
 			});

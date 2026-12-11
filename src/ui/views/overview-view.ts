@@ -162,7 +162,8 @@ async function mountWorkspaceAwareOverviewTab(
 			toggleStrip.update([
 				{
 					id: "ws",
-					label: "W Workspace",
+					shortcut: "W",
+					label: "Workspace",
 					active: mode === "workspace",
 					onPress: () => {
 						if (mode !== "workspace") {
@@ -346,16 +347,20 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		if (!row || row.kind === "heading") {
 			previewReader.setMarkdown(buildOverviewWelcomeMarkdown({ version, isWorkspace: false }));
 			actionStrip.update([
-				{ id: "new", label: "N New Task", active: true, onPress: () => void handleCreateTask() },
-				...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
-				{ id: "kanban", label: "Open Kanban", onPress: () => ctx.navigate({ tab: "kanban" }) },
+				{ id: "new", shortcut: "N", label: "New Task", active: true, onPress: () => void handleCreateTask() },
+				...(ctx.onOpenSplash
+					? [{ id: "intro", shortcut: "0", label: "Intro & Guides", onPress: () => ctx.onOpenSplash?.() }]
+					: []),
+				{ id: "kanban", shortcut: "2", label: "Open Kanban", onPress: () => ctx.navigate({ tab: "kanban" }) },
 			]);
 		} else {
 			previewReader.setMarkdown(row.detail);
 			actionStrip.update([
-				{ id: "open", label: "Enter Open", active: true, onPress: () => activateRow() },
-				{ id: "new", label: "N New Task", onPress: () => void handleCreateTask() },
-				...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
+				{ id: "open", shortcut: "Enter", label: "Open", active: true, onPress: () => activateRow() },
+				{ id: "new", shortcut: "N", label: "New Task", onPress: () => void handleCreateTask() },
+				...(ctx.onOpenSplash
+					? [{ id: "intro", shortcut: "0", label: "Intro & Guides", onPress: () => ctx.onOpenSplash?.() }]
+					: []),
 			]);
 		}
 		ctx.screen.render();
@@ -531,7 +536,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 			"",
 			` ${tuiFg("Workspace Quick Start:", theme.waiting, { bold: true })}`,
 			`  • Press ${tuiFg("[A]", theme.accentText)} to add an initialized Backlog project to this workspace`,
-			`  • Press ${tuiFg("[0]", theme.accentText)} or click ${tuiFg("[0 Intro & Guides]", theme.accentText)} for full CLI and agent guides`,
+			`  • Press ${tuiFg("[0]", theme.accentText)} or click ${tuiFg("[0] Intro & Guides", theme.accentText)} for full CLI and agent guides`,
 			`  • Run ${tuiFg("backlog workspace list", theme.accentText)} or ${tuiFg("backlog browser", theme.accentText)} from your shell`,
 		].join("\n");
 
@@ -567,9 +572,13 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		const text = current && "detail" in current ? current.detail : formatWorkspaceWelcomeText();
 		detailView.setContent(text);
 		actionStrip.update([
-			...(hasDetail ? [{ id: "open", label: "Enter Open", active: true, onPress: () => activateRow() }] : []),
-			{ id: "add", label: "A Add Project", active: !hasDetail, onPress: () => void promptAddProject() },
-			...(ctx.onOpenSplash ? [{ id: "intro", label: "0 Intro & Guides", onPress: () => ctx.onOpenSplash?.() }] : []),
+			...(hasDetail
+				? [{ id: "open", shortcut: "Enter", label: "Open", active: true, onPress: () => activateRow() }]
+				: []),
+			{ id: "add", shortcut: "A", label: "Add Project", active: !hasDetail, onPress: () => void promptAddProject() },
+			...(ctx.onOpenSplash
+				? [{ id: "intro", shortcut: "0", label: "Intro & Guides", onPress: () => ctx.onOpenSplash?.() }]
+				: []),
 		]);
 		ctx.screen.render();
 	};

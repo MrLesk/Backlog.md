@@ -187,6 +187,7 @@ export class ActionBar {
 
 export interface InlineActionPill {
 	id: string;
+	shortcut?: string;
 	label: string;
 	active?: boolean;
 	tone?: "accent" | "danger" | "waiting" | "success" | "muted";
@@ -200,8 +201,9 @@ export interface InlineActionStrip {
 }
 
 function formatPillText(pill: InlineActionPill, theme: ReturnType<typeof getTuiTheme>): string {
+	const keyPrefix = pill.shortcut ? `[${pill.shortcut}] ` : "";
 	if (pill.active) {
-		return tuiPill(` ${pill.label} `, true, theme);
+		return tuiPill(` ${keyPrefix}${pill.label} `, true, theme);
 	}
 	const toneColors: Record<NonNullable<InlineActionPill["tone"]>, string> = {
 		accent: theme.accentText,
@@ -210,8 +212,13 @@ function formatPillText(pill: InlineActionPill, theme: ReturnType<typeof getTuiT
 		success: theme.success,
 		muted: theme.muted,
 	};
-	const color = toneColors[pill.tone ?? "accent"];
-	return tuiFg(`[${pill.label}]`, color);
+	if (pill.shortcut) {
+		const keyColor = pill.tone && pill.tone !== "muted" ? toneColors[pill.tone] : theme.accentText;
+		const labelColor = pill.tone && pill.tone !== "accent" ? toneColors[pill.tone] : theme.ink;
+		return `${tuiFg(`[${pill.shortcut}]`, keyColor, { bold: true })} ${tuiFg(pill.label, labelColor)}`;
+	}
+	const labelColor = pill.tone ? toneColors[pill.tone] : theme.muted;
+	return tuiFg(` ${pill.label} `, labelColor);
 }
 export function createInlineActionStrip(options: {
 	parent: ElementInterface | ScreenInterface;
@@ -244,12 +251,24 @@ export function createInlineActionStrip(options: {
 		let line = prefixText;
 		let cursor = visibleWidth(prefixText);
 
-		for (const pill of pills) {
+		const renderedPills = pills.map((pill) => ({
+			pill,
+			rendered: formatPillText(pill, theme),
+		}));
+		const boxCols =
+			typeof stripBox.width === "number" && stripBox.width > 0
+				? stripBox.width
+				: typeof options.parent.width === "number" && options.parent.width > 0
+					? options.parent.width
+					: 120;
+		const pillsWidth = renderedPills.reduce((sum, item) => sum + visibleWidth(item.rendered), 0);
+		const gapCount = renderedPills.length - (cursor > 0 ? 0 : 1);
+		const gap = cursor + pillsWidth + Math.max(0, gapCount) * 2 <= boxCols ? "  " : " ";
+		for (const { pill, rendered } of renderedPills) {
 			if (cursor > 0) {
-				line += " ";
-				cursor += 1;
+				line += gap;
+				cursor += gap.length;
 			}
-			const rendered = formatPillText(pill, theme);
 			const w = visibleWidth(rendered);
 			zones.push({ startCol: cursor, endCol: cursor + w, onPress: pill.onPress });
 			line += rendered;

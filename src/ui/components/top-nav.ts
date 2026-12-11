@@ -150,21 +150,21 @@ export class TopNav {
 
 	private formatTabSegment(spec: TuiTabSpec, index: number, compact: boolean): string {
 		const theme = getTuiTheme();
-		const num = index + 1;
+		const keyTag = `[${index + 1}]`;
 		const baseName = compact ? spec.shortLabel : spec.label;
 		const badgeVal = this.badges[spec.id];
 		const badgeText = badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "" ? ` ${badgeVal}` : "";
 		const active = spec.id === this.activeTab;
 		if (active) {
-			return tuiPill(` [${num} ${baseName}]${badgeText} `, true, theme);
+			return tuiPill(` ${keyTag} ${baseName}${badgeText} `, true, theme);
 		}
 		if (spec.id === this.hoveredTab) {
-			return tuiFg(` ${num} ${baseName}${badgeText} `, theme.accentText, { underline: true, bold: true });
+			return ` ${tuiFg(`${keyTag} ${baseName}${badgeText}`, theme.accentText, { underline: true, bold: true })} `;
 		}
 		if (spec.id === "overview" && badgeText) {
-			return ` ${tuiFg(String(num), theme.accentText)} ${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
+			return ` ${tuiFg(keyTag, theme.accentText)} ${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
 		}
-		return ` ${tuiFg(String(num), theme.accentText)} ${tuiFg(`${baseName}${badgeText}`, theme.muted)} `;
+		return ` ${tuiFg(keyTag, theme.accentText)} ${tuiFg(`${baseName}${badgeText}`, theme.muted)} `;
 	}
 
 	render(): void {
@@ -185,7 +185,7 @@ export class TopNav {
 		});
 
 		const rightControls =
-			totalCols >= 118 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
+			totalCols >= 132 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
 		const rightWidth = visibleWidth(rightControls);
 
 		const budget = Math.max(20, totalCols - brandWidth - rightWidth - 1);

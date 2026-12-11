@@ -124,7 +124,7 @@ function buildSettingRows(config: BacklogConfig): SettingRow[] {
 }
 
 function formatBooleanBadge(on: boolean, theme: BacklogTuiTheme): string {
-	return on ? tuiFg("[● ON]", theme.success, { bold: true }) : tuiFg("[○ OFF]", theme.muted);
+	return on ? tuiFg("● ON", theme.success, { bold: true }) : tuiFg("○ OFF", theme.muted);
 }
 
 function formatSettingRow(row: SettingRow, config: BacklogConfig, theme: BacklogTuiTheme): string {
@@ -134,7 +134,7 @@ function formatSettingRow(row: SettingRow, config: BacklogConfig, theme: Backlog
 		case "theme": {
 			const mode = getTuiColorMode();
 			const active = `${mode} (${theme.mode})`;
-			return ` {bold}TUI Color Theme{/bold} · ${tuiFg(`[${active}]`, theme.accentText, { bold: true })}`;
+			return ` {bold}TUI Color Theme{/bold} · ${tuiFg(active, theme.accentText, { bold: true })}`;
 		}
 		case "boolean": {
 			const badge = formatBooleanBadge(readBooleanValue(config, row.key), theme);
@@ -156,9 +156,9 @@ function formatSettingRow(row: SettingRow, config: BacklogConfig, theme: Backlog
 		case "dod-item":
 			return `   ${tuiFg(`#${row.index + 1}`, theme.accentText)} ${blessed.helpers.escape(row.text)}`;
 		case "dod-add":
-			return `   ${tuiFg("[+ Add Definition of Done Item]", theme.accentText, { bold: true })}`;
+			return `   ${tuiFg("[+]", theme.accentText, { bold: true })} ${tuiFg("Add Definition of Done Item", theme.ink)}`;
 		case "open-config":
-			return ` ${tuiFg("[Open config.yml in Editor]", theme.accentText, { bold: true })}`;
+			return ` ${tuiFg("[E]", theme.accentText, { bold: true })} ${tuiFg("Open config.yml in Editor", theme.ink)}`;
 	}
 }
 
@@ -291,22 +291,29 @@ export async function mountSettingsTab(ctx: ShellTabContext): Promise<MountedTab
 		const selected = currentRow();
 		const pills: InlineActionPill[] = [];
 		if (selected && selected.kind !== "section" && selected.kind !== "readonly") {
-			const label = selected.kind === "boolean" ? "Space Toggle" : "Enter Edit";
-			pills.push({ id: "activate", label, active: true, onPress: () => void activateSelectedRow() });
+			const isBoolean = selected.kind === "boolean";
+			pills.push({
+				id: "activate",
+				shortcut: isBoolean ? "Space" : "Enter",
+				label: isBoolean ? "Toggle" : "Edit",
+				active: true,
+				onPress: () => void activateSelectedRow(),
+			});
 		}
 		if (selected && selected.kind === "theme") {
-			pills.push({ id: "pick-theme", label: "T Pick Theme", onPress: () => void pickThemeModal() });
+			pills.push({ id: "pick-theme", shortcut: "T", label: "Pick Theme", onPress: () => void pickThemeModal() });
 		}
 		if (selected && selected.kind === "dod-item") {
 			pills.push({
 				id: "remove-dod",
-				label: "X Remove Item",
+				shortcut: "X",
+				label: "Remove Item",
 				tone: "danger",
 				onPress: () => void removeSelectedDodItem(),
 			});
 		}
-		pills.push({ id: "add-dod", label: "+ Add DoD", onPress: () => void addDodItem() });
-		pills.push({ id: "open-cfg", label: "E config.yml", onPress: () => void openConfigInEditor() });
+		pills.push({ id: "add-dod", shortcut: "+", label: "Add DoD", onPress: () => void addDodItem() });
+		pills.push({ id: "open-cfg", shortcut: "E", label: "config.yml", onPress: () => void openConfigInEditor() });
 		actionStrip.update(pills);
 
 		summaryView.setMarkdown(formatSummaryMarkdown(config, ctx.core.filesystem.configFilePath, selected, theme));

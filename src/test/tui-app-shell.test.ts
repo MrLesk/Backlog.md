@@ -18,6 +18,8 @@ const KEY_SEQUENCES: Record<"tab" | "S-tab" | "escape" | "enter", string> = {
 interface HeadlessHarness {
 	screen: ScreenInterface;
 	getRawOutput(): string;
+	hasCellUnderline(col: number, row: number): boolean;
+	isTopTabActive(tabLabel: string): boolean;
 	getLine(row: number): string;
 	getLines(): string[];
 	getText(): string;
@@ -29,7 +31,7 @@ interface HeadlessHarness {
 	destroy(): void;
 }
 
-function createHeadlessHarness(cols = 145, rows = 38): HeadlessHarness {
+function createHeadlessHarness(cols = 160, rows = 38): HeadlessHarness {
 	const input = new PassThrough() as PassThrough & { isTTY?: boolean; setRawMode?: () => void };
 	input.isTTY = true;
 	input.setRawMode = () => {};
@@ -55,10 +57,27 @@ function createHeadlessHarness(cols = 145, rows = 38): HeadlessHarness {
 		forceUnicode: true,
 	}) as ScreenInterface & {
 		lines?: Array<Array<[number, string]>>;
+		codeAttr?: (id: number) => string;
 		enableInput?: () => void;
 		destroyed?: boolean;
 	};
 	rawScreen.enableInput?.();
+
+	const getCellSgrCodes = (col: number, row: number): string[] => {
+		const cell = rawScreen.lines?.[row]?.[col];
+		if (!cell || typeof rawScreen.codeAttr !== "function") return [];
+		const sgr = rawScreen.codeAttr(cell[0]);
+		if (!sgr.startsWith("\x1b[") || !sgr.endsWith("m")) return [];
+		return sgr.slice(2, -1).split(";");
+	};
+
+	const hasCellUnderline = (col: number, row: number): boolean => getCellSgrCodes(col, row).includes("4");
+
+	const hasCellPillBg = (col: number, row: number): boolean =>
+		getCellSgrCodes(col, row).some((code) => {
+			const n = Number(code);
+			return n === 7 || n === 48 || (n >= 40 && n <= 47) || (n >= 100 && n <= 107);
+		});
 
 	const getLine = (row: number): string => {
 		const cells = rawScreen.lines?.[row];
@@ -70,6 +89,16 @@ function createHeadlessHarness(cols = 145, rows = 38): HeadlessHarness {
 			out += ch;
 		}
 		return out.replace(/\s+$/, "");
+	};
+
+	const isTopTabActive = (tabLabel: string): boolean => {
+		const line0 = getLine(0);
+		const idx = line0.indexOf(tabLabel);
+		if (idx < 0) return false;
+		const startAttr = rawScreen.lines?.[0]?.[idx]?.[0];
+		const endAttr = rawScreen.lines?.[0]?.[idx + tabLabel.length - 1]?.[0];
+		const outsideAttr = rawScreen.lines?.[0]?.[Math.max(0, idx - 2)]?.[0];
+		return startAttr !== undefined && startAttr === endAttr && startAttr !== outsideAttr && hasCellPillBg(idx, 0);
 	};
 
 	const getLines = (): string[] => Array.from({ length: rows }, (_, r) => getLine(r));
@@ -96,6 +125,7 @@ function createHeadlessHarness(cols = 145, rows = 38): HeadlessHarness {
 	};
 
 	const waitFor = async (predicate: () => boolean, timeoutMs = 2000): Promise<void> => {
+		await new Promise<void>((r) => setImmediate(r));
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
 			rawScreen.render();
@@ -117,6 +147,8 @@ function createHeadlessHarness(cols = 145, rows = 38): HeadlessHarness {
 	return {
 		screen: rawScreen,
 		getRawOutput: () => rawOutput,
+		hasCellUnderline,
+		isTopTabActive,
 		getLine,
 		getLines,
 		getText,
@@ -192,7 +224,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			consequences: "Zero runtime dependencies.",
 		});
 
-		const harness = createHeadlessHarness(148, 38);
+		const harness = createHeadlessHarness(160, 38);
 		const shellPromise = runBacklogTuiShell({
 			core,
 			initialTab: "overview",
@@ -201,44 +233,48 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		});
 
 		try {
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(
+				() => harness.isTopTabActive("[1] Overview") && harness.getText().includes("Ship 9-tab TUI shell"),
+			);
 			// Verify SGR mouse mode (?1006h) is enabled and broken UTF-8 mouse mode (?1005l) is disabled
 			expect(harness.getRawOutput()).toContain("\x1b[?1006h");
 			expect(harness.getRawOutput()).toContain("\x1b[?1005l");
 
 			const topBar = harness.getLine(0);
 			for (const numberedLabel of [
-				"[1 Overview]",
-				"2 Kanban",
-				"3 Tasks",
-				"4 Milestones",
-				"5 Drafts",
-				"6 Docs",
-				"7 Decisions",
-				"8 Statistics",
-				"9 Settings",
+				"[1] Overview",
+				"[2] Kanban",
+				"[3] Tasks",
+				"[4] Milestones",
+				"[5] Drafts",
+				"[6] Docs",
+				"[7] Decisions",
+				"[8] Statistics",
+				"[9] Settings",
 			]) {
 				expect(topBar).toContain(numberedLabel);
 			}
+			expect(topBar).not.toContain("[1 Overview]");
+			expect(harness.isTopTabActive("[2] Kanban")).toBe(false);
 			await harness.waitFor(() => harness.getText().includes("Ship 9-tab TUI shell"));
 
 			// Tab -> Kanban -> Tab -> Tasks -> Shift+Tab -> Kanban -> Shift+Tab -> Overview
 			harness.press("tab");
-			await harness.waitFor(() => harness.getLine(0).includes("[2 Kanban]"));
+			await harness.waitFor(() => harness.isTopTabActive("[2] Kanban"));
 			harness.press("tab");
-			await harness.waitFor(() => harness.getLine(0).includes("[3 Tasks]"));
+			await harness.waitFor(() => harness.isTopTabActive("[3] Tasks"));
 			harness.press("S-tab");
-			await harness.waitFor(() => harness.getLine(0).includes("[2 Kanban]"));
+			await harness.waitFor(() => harness.isTopTabActive("[2] Kanban"));
 			harness.press("S-tab");
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(() => harness.isTopTabActive("[1] Overview"));
 
 			// Direct 1-9 number key switching
 			harness.typeText("4");
-			await harness.waitFor(() => harness.getLine(0).includes("[4 Milestones]"));
+			await harness.waitFor(() => harness.isTopTabActive("[4] Milestones"));
 			await harness.waitFor(() => harness.getText().includes("v2.0 Launch"));
 
 			harness.typeText("6");
-			await harness.waitFor(() => harness.getLine(0).includes("[6 Docs]"));
+			await harness.waitFor(() => harness.isTopTabActive("[6] Docs"));
 			await harness.waitFor(() => harness.getText().includes("TUI Architecture"));
 
 			const clickTopBarLabel = (needle: string) => {
@@ -248,37 +284,61 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				harness.click(col + 1, 0);
 			};
 
-			// Hover over 7 Decisions on row 0 and move cursor off row 0 to verify mouseout clears hover
-			const decisionsCol = harness.getLine(0).indexOf("7 Decisions");
-			expect(decisionsCol).toBeGreaterThan(0);
-			harness.moveMouse(decisionsCol + 2, 0);
-			harness.moveMouse(decisionsCol + 2, 6);
+			// Hover over [4] Milestones on row 0: only "[4] Milestones" is underlined (not padding spaces or tabs to its right)
+			const milesLabel = "[4] Milestones";
+			const milesCol = harness.getLine(0).indexOf(milesLabel);
+			const draftsCol = harness.getLine(0).indexOf("[5] Drafts");
+			const decisionsCol = harness.getLine(0).indexOf("[7] Decisions");
+			const settingsCol = harness.getLine(0).indexOf("[9] Settings");
+			expect(milesCol).toBeGreaterThan(0);
+			harness.moveMouse(milesCol + 2, 0);
+			await harness.waitFor(() => harness.hasCellUnderline(milesCol, 0));
+			expect(harness.hasCellUnderline(milesCol + milesLabel.length - 1, 0)).toBe(true);
+			expect(harness.hasCellUnderline(milesCol - 1, 0)).toBe(false);
+			expect(harness.hasCellUnderline(milesCol + milesLabel.length, 0)).toBe(false);
+			expect(harness.hasCellUnderline(draftsCol, 0)).toBe(false);
+			expect(harness.hasCellUnderline(decisionsCol, 0)).toBe(false);
+			expect(harness.hasCellUnderline(settingsCol, 0)).toBe(false);
 
-			// Mouse-click Decisions tab -> click [C Accept] action pill in right pane
-			clickTopBarLabel("7 Decisions");
-			await harness.waitFor(() => harness.getLine(0).includes("[7 Decisions]"));
+			// Moving cursor off row 0 triggers mouseout and clears the underline completely
+			harness.moveMouse(milesCol + 2, 6);
+			await harness.waitFor(() => !harness.hasCellUnderline(milesCol, 0));
+
+			// Mouse-click Decisions tab -> click [C] Accept action pill in right pane (and verify mouse-only filter pills omit brackets)
+			clickTopBarLabel("[7] Decisions");
+			await harness.waitFor(() => harness.isTopTabActive("[7] Decisions"));
 			await harness.waitFor(() => harness.getText().includes("Adopt neo-neo-bblessed 2.0"));
-			const acceptRow = harness.getLines().findIndex((line) => line.includes("C Accept"));
+			expect(harness.getText()).not.toContain("[Archived]");
+			const acceptRow = harness.getLines().findIndex((line) => line.includes("[C] Accept"));
 			expect(acceptRow).toBeGreaterThan(0);
-			const acceptCol = harness.getLine(acceptRow).indexOf("C Accept");
+			const acceptCol = harness.getLine(acceptRow).indexOf("[C] Accept");
 			harness.click(acceptCol + 1, acceptRow);
 			await harness.waitFor(() => harness.getText().includes(`Accepted ${adr.id}`));
 			expect((await core.getDecision(adr.id))?.status.toLowerCase()).toBe("accepted");
 
-			// Mouse-click Drafts tab -> click [P Promote to Task] action pill
-			clickTopBarLabel("5 Drafts");
-			await harness.waitFor(() => harness.getLine(0).includes("[5 Drafts]"));
+			// Mouse-click Drafts tab -> verify ConfirmPopup [Y] Yes / [N] No buttons via [A] Archive, then click [P] Promote to Task
+			clickTopBarLabel("[5] Drafts");
+			await harness.waitFor(() => harness.isTopTabActive("[5] Drafts"));
 			await harness.waitFor(() => harness.getText().includes(draftRes.task.id));
-			const promoteRow = harness.getLines().findIndex((line) => line.includes("P Promote to Task"));
+			const archiveRow = harness.getLines().findIndex((line) => line.includes("[A] Archive"));
+			expect(archiveRow).toBeGreaterThan(0);
+			harness.click(harness.getLine(archiveRow).indexOf("[A] Archive") + 2, archiveRow);
+			await harness.waitFor(() => harness.getText().includes("[Y] Yes") && harness.getText().includes("[N] No"));
+			expect(harness.getText()).not.toContain("[ No ]");
+			const noBtnRow = harness.getLines().findIndex((line) => line.includes("[N] No"));
+			harness.click(harness.getLine(noBtnRow).indexOf("[N] No") + 1, noBtnRow);
+			await harness.waitFor(() => !harness.getText().includes("Archive Draft"));
+
+			const promoteRow = harness.getLines().findIndex((line) => line.includes("[P] Promote to Task"));
 			expect(promoteRow).toBeGreaterThan(0);
-			const promoteCol = harness.getLine(promoteRow).indexOf("P Promote to Task");
+			const promoteCol = harness.getLine(promoteRow).indexOf("[P] Promote to Task");
 			harness.click(promoteCol + 2, promoteRow);
 			await harness.waitFor(() => harness.getText().includes("Promoted"));
 			expect(await core.filesystem.listDrafts()).toHaveLength(0);
 
-			// Mouse-click Settings tab -> single-click Hide Empty Columns toggle row
-			clickTopBarLabel("9 Settings");
-			await harness.waitFor(() => harness.getLine(0).includes("[9 Settings]"));
+			// Mouse-click Settings tab -> single-click Hide Empty Columns toggle row, and verify TextPromptPopup [Enter] Add / [Esc] Cancel buttons
+			clickTopBarLabel("[9] Settings");
+			await harness.waitFor(() => harness.isTopTabActive("[9] Settings"));
 			await harness.waitFor(() => harness.getText().includes("Hide Empty Columns"));
 			const hideEmptyRow = harness.getLines().findIndex((line) => line.includes("Hide Empty Columns"));
 			expect(hideEmptyRow).toBeGreaterThan(0);
@@ -286,13 +346,26 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("hideEmptyColumns: ON"));
 			expect((await core.filesystem.loadConfig())?.hideEmptyColumns).toBe(true);
 
+			const addDodRow = harness.getLines().findIndex((line) => line.includes("[+] Add DoD"));
+			expect(addDodRow).toBeGreaterThan(0);
+			harness.click(harness.getLine(addDodRow).indexOf("[+] Add DoD") + 2, addDodRow);
+			await harness.waitFor(
+				() => harness.getText().includes("[Enter] Add") && harness.getText().includes("[Esc] Cancel"),
+			);
+			expect(harness.getText()).not.toContain("[ Cancel ]");
+			const cancelBtnRow = harness
+				.getLines()
+				.findIndex((line) => line.includes("[Esc] Cancel") && line.includes("[Enter] Add"));
+			harness.click(harness.getLine(cancelBtnRow).indexOf("[Esc] Cancel") + 2, cancelBtnRow);
+			await harness.waitFor(() => !harness.getText().includes("[Enter] Add"));
+
 			// Re-open CommandPalette and click "Go to Overview" row with the mouse
 			clickTopBarLabel("[Ctrl+P]");
 			await harness.waitFor(() => harness.getText().includes("Go to Overview"));
 			const overviewCmdRow = harness.getLines().findIndex((line) => line.includes("Go to Overview"));
 			expect(overviewCmdRow).toBeGreaterThan(0);
 			harness.click(48, overviewCmdRow);
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(() => harness.isTopTabActive("[1] Overview"));
 
 			// Mouse-click [q] Quit in footer ActionBar
 			const footerRow = 37;
@@ -317,7 +390,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			status: "To Do",
 		});
 
-		const harness = createHeadlessHarness(148, 38);
+		const harness = createHeadlessHarness(160, 38);
 		const shellPromise = runBacklogTuiShell({
 			core,
 			initialTab: "kanban",
@@ -326,22 +399,23 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		});
 
 		try {
-			await harness.waitFor(() => harness.getLine(0).includes("[2 Kanban]"));
+			await harness.waitFor(() => harness.isTopTabActive("[2] Kanban"));
 			await harness.waitFor(() => harness.getText().includes(second.task.id));
 
-			// Single-click the UNSELECTED second task card on Kanban -> detail popup opens immediately
+			// Single-click the UNSELECTED second task card on Kanban -> detail popup opens immediately with [Esc] Close
 			const secondCardRow = harness.getLines().findIndex((line) => line.includes(second.task.id));
 			expect(secondCardRow).toBeGreaterThan(0);
 			const secondCardCol = harness.getLine(secondCardRow).indexOf(second.task.id);
 			harness.click(secondCardCol + 2, secondCardRow);
 			await harness.waitFor(
-				() => harness.getText().includes("Second card detailed body") && harness.getText().includes("✕ Close"),
+				() => harness.getText().includes("Second card detailed body") && harness.getText().includes("[Esc] Close"),
 			);
+			expect(harness.getText()).not.toContain("✕ Close");
 
-			// Single-click [✕ Close] badge on the popup border -> popup closes
-			const closeRow = harness.getLines().findIndex((line) => line.includes("✕ Close"));
+			// Single-click [Esc] Close badge on the popup border -> popup closes
+			const closeRow = harness.getLines().findIndex((line) => line.includes("[Esc] Close"));
 			expect(closeRow).toBeGreaterThan(0);
-			const closeCol = harness.getLine(closeRow).indexOf("✕ Close");
+			const closeCol = harness.getLine(closeRow).indexOf("[Esc] Close");
 			harness.click(closeCol + 2, closeRow);
 			await harness.waitFor(() => !harness.getText().includes("Second card detailed body"));
 
@@ -358,20 +432,33 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("(Live search)"));
 			harness.typeText("941");
 			await Bun.sleep(40);
-			expect(harness.getLine(0)).toContain("[2 Kanban]");
+			expect(harness.isTopTabActive("[2] Kanban")).toBe(true);
 			harness.press("escape");
 			await harness.waitFor(() => !harness.getText().includes("(Live search)"));
 
-			// Click [Ctrl+P] while on Kanban and type letters that match Kanban shortcuts (s, e, t, i, n)
+			// Click [Ctrl+P] while on Kanban, type letters matching Kanban shortcuts (s, e, t, i, n), then click [Esc] Close
 			const palettePillCol = harness.getLine(0).indexOf("[Ctrl+P]");
 			expect(palettePillCol).toBeGreaterThan(0);
+			harness.click(palettePillCol + 2, 0);
+			await harness.waitFor(
+				() => harness.getText().includes("Command Palette") && harness.getText().includes("[Esc] Close"),
+			);
+			harness.typeText("settings");
+			await harness.waitFor(() => harness.getText().includes("Go to Settings"));
+			expect(harness.getText()).toContain("Filters");
+			const paletteCloseRow = harness.getLines().findIndex((line) => line.includes("[Esc] Close"));
+			expect(paletteCloseRow).toBeGreaterThan(0);
+			harness.click(harness.getLine(paletteCloseRow).indexOf("[Esc] Close") + 2, paletteCloseRow);
+			await harness.waitFor(() => !harness.getText().includes("Command Palette"));
+			expect(harness.isTopTabActive("[2] Kanban")).toBe(true);
+
+			// Re-open [Ctrl+P], filter "settings", and press Enter to jump to [9] Settings
 			harness.click(palettePillCol + 2, 0);
 			await harness.waitFor(() => harness.getText().includes("Command Palette"));
 			harness.typeText("settings");
 			await harness.waitFor(() => harness.getText().includes("Go to Settings"));
-			expect(harness.getLine(0)).toContain("[2 Kanban]");
 			harness.press("enter");
-			await harness.waitFor(() => harness.getLine(0).includes("[9 Settings]"));
+			await harness.waitFor(() => harness.isTopTabActive("[9] Settings"));
 
 			// Press q to exit from Settings
 			harness.typeText("q");
@@ -403,7 +490,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			return realLoader(progressCallback);
 		};
 
-		const harness = createHeadlessHarness(148, 38);
+		const harness = createHeadlessHarness(160, 38);
 		const shellPromise = runBacklogTuiShell({
 			core,
 			initialTab: "overview",
@@ -412,13 +499,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		});
 
 		try {
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(
+				() => harness.isTopTabActive("[1] Overview") && harness.getText().includes("Project Pulse"),
+			);
 
-			// Press 8 -> TopNav highlights [8 Statistics] immediately and shows initial loading spinner
+			// Press 8 -> TopNav highlights [8] Statistics immediately and shows initial loading spinner
 			harness.typeText("8");
 			await harness.waitFor(
-				() =>
-					harness.getLine(0).includes("[8 Statistics]") && harness.getText().includes("Loading project statistics..."),
+				() => harness.isTopTabActive("[8] Statistics") && harness.getText().includes("Loading project statistics..."),
 			);
 
 			// Emit progress update -> loading card updates live
@@ -434,9 +522,9 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 					harness.getText().includes("Apollo Studio"),
 			);
 
-			// Pressing 1 on embedded Statistics jumps back to [1 Overview] instead of colliding with sub-tabs
+			// Pressing 1 on embedded Statistics jumps back to [1] Overview instead of colliding with sub-tabs
 			harness.typeText("1");
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(() => harness.isTopTabActive("[1] Overview"));
 
 			harness.typeText("q");
 			await shellPromise;
@@ -448,7 +536,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 	});
 
 	it("renders empty-project welcome instructions in Overview and toggles the Splash & Guides popup via 0 and mouse clicks", async () => {
-		const harness = createHeadlessHarness(148, 38);
+		const harness = createHeadlessHarness(160, 38);
 		const shellPromise = runBacklogTuiShell({
 			core,
 			initialTab: "overview",
@@ -457,26 +545,29 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		});
 
 		try {
-			await harness.waitFor(() => harness.getLine(0).includes("[1 Overview]"));
+			await harness.waitFor(
+				() => harness.isTopTabActive("[1] Overview") && harness.getText().includes("Project Pulse"),
+			);
 			// Empty project automatically shows welcome quick-start CLI instructions in the Overview Preview pane
 			await harness.waitFor(
 				() =>
-					harness.getText().includes("0 Intro & Guides") &&
+					harness.getText().includes("[0] Intro & Guides") &&
 					harness.getText().includes("Common CLI Workflow") &&
 					harness.getText().includes("backlog --plain"),
 			);
 
-			// Click [0 Intro & Guides] pill in Overview -> opens Splash & Guides popup with ASCII logo + guide tabs
-			const introRow = harness.getLines().findIndex((line) => line.includes("0 Intro & Guides"));
+			// Click [0] Intro & Guides pill in Overview -> opens Splash & Guides popup with ASCII logo + guide tabs + [Esc] Close
+			const introRow = harness.getLines().findIndex((line) => line.includes("[0] Intro & Guides"));
 			expect(introRow).toBeGreaterThan(0);
-			const introCol = harness.getLine(introRow).indexOf("0 Intro & Guides");
+			const introCol = harness.getLine(introRow).indexOf("[0] Intro & Guides");
 			harness.click(introCol + 2, introRow);
 			await harness.waitFor(
 				() =>
 					harness.getText().includes("██████╗") &&
-					harness.getText().includes("1 Quick Start") &&
-					harness.getText().includes("2 Overview Guide") &&
-					harness.getText().includes("4 Agent Guides"),
+					harness.getText().includes("[Esc] Close") &&
+					harness.getText().includes("[1] Quick Start") &&
+					harness.getText().includes("[2] Overview Guide") &&
+					harness.getText().includes("[4] Agent Guides"),
 			);
 
 			// Switch to Agent Guides tab inside popup via key 4
@@ -485,19 +576,19 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 
 			// Press 0 to toggle Splash & Guides popup closed
 			harness.typeText("0");
-			await harness.waitFor(() => !harness.getText().includes("1 Quick Start"));
+			await harness.waitFor(() => !harness.getText().includes("[1] Quick Start"));
 
-			// Switch to [2 Kanban], press 0 to toggle Splash & Guides popup open, then click [0 Close] pill
+			// Switch to [2] Kanban, press 0 to toggle Splash & Guides popup open, then click [0] Close pill
 			harness.typeText("2");
-			await harness.waitFor(() => harness.getLine(0).includes("[2 Kanban]"));
+			await harness.waitFor(() => harness.isTopTabActive("[2] Kanban"));
 			harness.typeText("0");
-			await harness.waitFor(() => harness.getText().includes("1 Quick Start"));
+			await harness.waitFor(() => harness.getText().includes("[1] Quick Start"));
 
-			const closePillRow = harness.getLines().findIndex((line) => line.includes("0 Close"));
+			const closePillRow = harness.getLines().findIndex((line) => line.includes("[0] Close"));
 			expect(closePillRow).toBeGreaterThan(0);
-			const closePillCol = harness.getLine(closePillRow).indexOf("0 Close");
+			const closePillCol = harness.getLine(closePillRow).indexOf("[0] Close");
 			harness.click(closePillCol + 2, closePillRow);
-			await harness.waitFor(() => !harness.getText().includes("1 Quick Start"));
+			await harness.waitFor(() => !harness.getText().includes("[1] Quick Start"));
 
 			harness.typeText("q");
 			await shellPromise;

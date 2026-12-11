@@ -90,12 +90,13 @@ export function createPopupChrome(options: PopupChromeOptions): {
 
 	popup.setFront?.();
 
+	const closeBadgeContent = resolveDimension(width, screenWidth) >= 36 ? " [Esc] Close " : " [Esc] ";
 	const escBadge = box({
 		parent: popup,
-		content: " Esc ",
+		content: closeBadgeContent,
 		top: -1,
 		right: 1,
-		width: 5,
+		width: closeBadgeContent.length,
 		height: 1,
 		mouse: true,
 		style: { inverse: true, bold: true },
@@ -136,10 +137,14 @@ export function createPopupChrome(options: PopupChromeOptions): {
 	const reflow = (nextWidth: string | number, nextHeight: string | number, helpText?: string) => {
 		const nextScreenWidth = typeof options.screen.width === "number" ? options.screen.width : 120;
 		const nextScreenHeight = typeof options.screen.height === "number" ? options.screen.height : 40;
-		popup.width = fitToScreen(nextWidth, nextScreenWidth);
+		const fittedWidth = fitToScreen(nextWidth, nextScreenWidth);
+		popup.width = fittedWidth;
 		popup.height = fitToScreen(nextHeight, nextScreenHeight);
 		popup.top = "center";
 		popup.left = "center";
+		const nextBadge = resolveDimension(fittedWidth, nextScreenWidth) >= 36 ? " [Esc] Close " : " [Esc] ";
+		escBadge.width = nextBadge.length;
+		escBadge.setContent(nextBadge);
 		if (helpText !== undefined) helpBox.setContent(helpText);
 		popup.setFront?.();
 	};

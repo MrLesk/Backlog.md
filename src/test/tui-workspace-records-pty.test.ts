@@ -43,17 +43,17 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				getTestCliPath(),
 				["board", "--project", "api"],
 				root,
-				{ question: "[2 Kanban]", keys: "\t" },
-				{ question: "[3 Tasks]", keys: "\x1b[Z\x1b[Z" },
-				{ question: "[1 Overview]", keys: "a" },
+				{ question: "Filters", keys: "\t" },
+				{ question: "Demote", keys: "\x1b[Z\x1b[Z" },
+				{ question: "WAITING", keys: "a" },
 				{ question: "Relative", keys: "./auth-api\r" },
 				{ question: "Added", keys: "q" },
 			);
 			expect(session.timedOut, session.output).toBe(false);
 			expect(session.exitCode, session.output).toBe(0);
 			expect(session.output).toContain("WAITING");
-			expect(session.output).toContain("[2 Kanban]");
-			expect(session.output).toContain("[3 Tasks]");
+			expect(session.output).toContain("[2] Kanban");
+			expect(session.output).toContain("[3] Tasks");
 			expect(await readFile(configPath, "utf8")).toContain("./auth-api");
 		} finally {
 			await safeCleanup(root);
@@ -85,8 +85,8 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				getTestCliPath(),
 				["board"],
 				root,
-				{ question: "[1 Overview]", keys: "\t" },
-				{ question: "[2 Kanban]", keys: "q" },
+				{ question: "repos", keys: "\t" },
+				{ question: "(shop-fe)", keys: "q" },
 			);
 			expect(tabSession.timedOut, tabSession.output).toBe(false);
 			expect(tabSession.exitCode, tabSession.output).toBe(0);
@@ -98,7 +98,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				root,
 				{ question: "PROJECTS", keys: "\r" },
 				{ question: "Bksp", keys: "\r" },
-				{ question: "[2 Kanban]", keys: "q" },
+				{ question: "[R]", keys: "q" },
 			);
 			expect(drillSession.timedOut, drillSession.output).toBe(false);
 			expect(drillSession.exitCode, drillSession.output).toBe(0);

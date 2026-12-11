@@ -1238,27 +1238,40 @@ export async function viewTaskEnhanced(
 		const readOnly = isReadOnlyTask(currentSelectedTask);
 		const actionPills: InlineActionPill[] = [];
 		if (typeof core.createTaskFromInput === "function") {
-			actionPills.push({ id: "new", label: "N New", onPress: () => void handleCreateTask() });
+			actionPills.push({ id: "new", shortcut: "N", label: "New", onPress: () => void handleCreateTask() });
 		}
 		if (!readOnly) {
-			actionPills.push({ id: "edit", label: "E Edit", active: true, onPress: () => void openCurrentTaskInEditor() });
-			actionPills.push({ id: "questions", label: "W Questions", onPress: () => void handleQuestions() });
+			actionPills.push({
+				id: "edit",
+				shortcut: "E",
+				label: "Edit",
+				active: true,
+				onPress: () => void openCurrentTaskInEditor(),
+			});
+			actionPills.push({
+				id: "questions",
+				shortcut: "W",
+				label: "Questions",
+				onPress: () => void handleQuestions(),
+			});
 			if (typeof core.demoteTask === "function" && currentSelectedTask.status.trim().toLowerCase() !== "draft") {
 				actionPills.push({
 					id: "demote",
-					label: "Shift+D Demote",
+					shortcut: "Shift+D",
+					label: "Demote",
 					tone: "waiting",
 					onPress: () => void handleDemoteTask(),
 				});
 			}
 			actionPills.push({
 				id: "archive",
-				label: "A Archive",
+				shortcut: "A",
+				label: "Archive",
 				tone: "waiting",
 				onPress: () => void archiveCurrentTask(currentSelectedTask),
 			});
 		}
-		actionPills.push({ id: "yank", label: "Y Yank", onPress: () => void handleYank() });
+		actionPills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		detailActionStrip.update(actionPills);
 
 		divider = line({
@@ -2092,12 +2105,13 @@ export async function createTaskPopup(
 		style: { fg: theme.borderMuted },
 	});
 
+	const closeBadgeContent = popupWidth >= 36 ? " [Esc] Close " : " [Esc] ";
 	const escBadge = box({
 		parent: popup,
-		content: " ✕ Close ",
+		content: closeBadgeContent,
 		top: -1,
 		right: 1,
-		width: 9,
+		width: closeBadgeContent.length,
 		height: 1,
 		mouse: true,
 		style: { inverse: true, bold: true },

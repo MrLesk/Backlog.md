@@ -201,13 +201,15 @@ export async function mountDecisionsTab(
 			},
 			{
 				id: "status",
-				label: statusFilter ? `S ${statusFilter}` : "S Status",
+				shortcut: "S",
+				label: statusFilter || "Status",
 				tone: statusFilter ? "waiting" : "accent",
 				onPress: () => void handleStatusFilter(),
 			},
 			{
 				id: "search",
-				label: searchQuery ? `/ ${searchQuery}` : "/ Search",
+				shortcut: "/",
+				label: searchQuery || "Search",
 				tone: searchQuery ? "waiting" : "accent",
 				onPress: () => void handleSearch(),
 			},
@@ -215,35 +217,47 @@ export async function mountDecisionsTab(
 
 		const selected = currentDecision();
 		if (!selected) {
-			actionStrip.update([{ id: "new", label: "N New Decision", onPress: () => void handleCreate() }]);
+			actionStrip.update([{ id: "new", shortcut: "N", label: "New Decision", onPress: () => void handleCreate() }]);
 			reader.setMarkdown(
-				"*No decisions match the current filter. Press **N** or click **[N New Decision]** to create one.*",
+				"*No decisions match the current filter. Press **[N]** or click **[N] New Decision** to create one.*",
 			);
 			ctx.screen.render();
 			return;
 		}
 
 		const caps = resolveDecisionCapabilities(selected, configuredStatuses);
-		const pills: InlineActionPill[] = [{ id: "new", label: "N New", onPress: () => void handleCreate() }];
+		const pills: InlineActionPill[] = [{ id: "new", shortcut: "N", label: "New", onPress: () => void handleCreate() }];
 		if (caps.canEdit) {
-			pills.push({ id: "edit", label: "E Edit", active: true, onPress: () => void handleEdit() });
+			pills.push({ id: "edit", shortcut: "E", label: "Edit", active: true, onPress: () => void handleEdit() });
 		}
 		if (caps.canAccept) {
-			pills.push({ id: "accept", label: "C Accept", tone: "success", onPress: () => void handleAccept() });
+			pills.push({ id: "accept", shortcut: "C", label: "Accept", tone: "success", onPress: () => void handleAccept() });
 		}
 		if (caps.canReject) {
-			pills.push({ id: "reject", label: "D Reject", tone: "danger", onPress: () => void handleReject() });
+			pills.push({ id: "reject", shortcut: "D", label: "Reject", tone: "danger", onPress: () => void handleReject() });
 		}
 		if (caps.canArchive) {
-			pills.push({ id: "archive", label: "A Archive", tone: "waiting", onPress: () => void handleArchive() });
+			pills.push({
+				id: "archive",
+				shortcut: "A",
+				label: "Archive",
+				tone: "waiting",
+				onPress: () => void handleArchive(),
+			});
 		}
 		if (caps.canRestore) {
-			pills.push({ id: "restore", label: "R Restore", tone: "success", onPress: () => void handleRestore() });
+			pills.push({
+				id: "restore",
+				shortcut: "R",
+				label: "Restore",
+				tone: "success",
+				onPress: () => void handleRestore(),
+			});
 		}
 		if (caps.canDelete) {
-			pills.push({ id: "delete", label: "X Delete", tone: "danger", onPress: () => void handleDelete() });
+			pills.push({ id: "delete", shortcut: "X", label: "Delete", tone: "danger", onPress: () => void handleDelete() });
 		}
-		pills.push({ id: "yank", label: "Y Yank", onPress: () => void handleYank() });
+		pills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		actionStrip.update(pills);
 
 		reader.setMarkdown(formatDecisionMarkdown(selected, allDecisions));

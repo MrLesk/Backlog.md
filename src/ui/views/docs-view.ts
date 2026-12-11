@@ -146,13 +146,15 @@ export async function mountDocsTab(
 			},
 			{
 				id: "search",
-				label: searchQuery ? `/ ${searchQuery}` : "/ Search",
+				shortcut: "/",
+				label: searchQuery || "Search",
 				tone: searchQuery ? "waiting" : "accent",
 				onPress: () => void handleSearch(),
 			},
 			{
 				id: "labels",
-				label: labelFilter.length > 0 ? `L (${labelFilter.length})` : "L Labels",
+				shortcut: "L",
+				label: labelFilter.length > 0 ? `Labels (${labelFilter.length})` : "Labels",
 				tone: labelFilter.length > 0 ? "waiting" : "accent",
 				onPress: () => void handleLabels(),
 			},
@@ -160,29 +162,42 @@ export async function mountDocsTab(
 
 		const selected = currentDoc();
 		if (!selected) {
-			actionStrip.update([{ id: "new", label: "N New Doc", onPress: () => void handleCreate() }]);
+			actionStrip.update([{ id: "new", shortcut: "N", label: "New Doc", onPress: () => void handleCreate() }]);
 			reader.setMarkdown(
-				"*No documents match the current filter. Press **N** or click **[N New Doc]** to create one.*",
+				"*No documents match the current filter. Press **[N]** or click **[N] New Doc** to create one.*",
 			);
 			ctx.screen.render();
 			return;
 		}
 
 		const caps = resolveDocumentCapabilities(selected);
-		const pills: InlineActionPill[] = [{ id: "new", label: "N New", onPress: () => void handleCreate() }];
-		if (caps.canEdit) pills.push({ id: "edit", label: "E Edit", active: true, onPress: () => void handleEdit() });
+		const pills: InlineActionPill[] = [{ id: "new", shortcut: "N", label: "New", onPress: () => void handleCreate() }];
+		if (caps.canEdit)
+			pills.push({ id: "edit", shortcut: "E", label: "Edit", active: true, onPress: () => void handleEdit() });
 		if (caps.canAdopt)
-			pills.push({ id: "adopt", label: "P Adopt", tone: "success", onPress: () => void handleAdopt() });
+			pills.push({ id: "adopt", shortcut: "P", label: "Adopt", tone: "success", onPress: () => void handleAdopt() });
 		if (caps.canArchive) {
-			pills.push({ id: "archive", label: "A Archive", tone: "waiting", onPress: () => void handleArchive() });
+			pills.push({
+				id: "archive",
+				shortcut: "A",
+				label: "Archive",
+				tone: "waiting",
+				onPress: () => void handleArchive(),
+			});
 		}
 		if (caps.canRestore) {
-			pills.push({ id: "restore", label: "R Restore", tone: "success", onPress: () => void handleRestore() });
+			pills.push({
+				id: "restore",
+				shortcut: "R",
+				label: "Restore",
+				tone: "success",
+				onPress: () => void handleRestore(),
+			});
 		}
 		if (caps.canDelete) {
-			pills.push({ id: "delete", label: "X Delete", tone: "danger", onPress: () => void handleDelete() });
+			pills.push({ id: "delete", shortcut: "X", label: "Delete", tone: "danger", onPress: () => void handleDelete() });
 		}
-		pills.push({ id: "yank", label: "Y Yank", onPress: () => void handleYank() });
+		pills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		actionStrip.update(pills);
 
 		reader.setMarkdown(formatDocMarkdown(selected));
