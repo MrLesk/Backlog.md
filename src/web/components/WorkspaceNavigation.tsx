@@ -195,7 +195,7 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 	const row = `flex items-center gap-[9px] rounded-control px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink focus-ring lg:text-[13px] ${collapsed ? "min-h-11 justify-center" : "min-h-11 lg:min-h-[30px]"}`;
 	const activeRow = " bg-surface font-medium text-ink ring-1 ring-inset ring-line";
 
-	const totalOpenTasks = sumSubtreeOpenTasks(workspace.projects);
+	const totalOpenTasks = sumSubtreeOpenTasks(workspace.projectsWithRoot);
 
 	const byId = new Map(workspace.projects.map((project) => [project.id, project]));
 	const topLevelProjects = workspace.projects.filter((project) => !project.parentId || !byId.has(project.parentId));

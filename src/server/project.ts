@@ -25,6 +25,7 @@ import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
+import { projectPageBase } from "../web/lib/workspace.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
 
@@ -110,7 +111,7 @@ export class BrowserProject {
 	) {
 		this.core = new Core(projectPath, { enableWatchers: true });
 		if (id) this.core.filesystem.pinBacklogDirectory();
-		this.basePath = id ? `/projects/${id}` : "";
+		this.basePath = id ? projectPageBase(id) : "";
 	}
 
 	private async resolveMilestoneInput(milestone: string): Promise<string> {

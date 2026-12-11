@@ -1,6 +1,5 @@
-import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
-import { computeProjectOverview } from "../../core/overview";
-import type { WorkspaceOverviewTask, WorkspaceProjectData } from "../../core/workspace";
+import { type MouseEvent, type ReactNode, useState } from "react";
+import type { WorkspaceOverviewTask } from "../../core/workspace";
 import type { Decision } from "../../types";
 import {
 	countLeafReposInSubtree,
@@ -197,21 +196,6 @@ function buildWaitingRowsForProject(
 	return { questions, decisions, drafts };
 }
 
-async function fetchRootSuperprojectView(): Promise<WorkspaceProjectView | null> {
-	const response = await fetch("/workspace/api/overview?records=true");
-	if (!response.ok) return null;
-	const data = (await response.json()) as WorkspaceProjectData;
-	const overview = computeProjectOverview(data);
-	return {
-		id: ".",
-		path: ".",
-		relativePath: ".",
-		name: data.config.projectName || "Superproject",
-		openTasks: overview.openTasks,
-		overview,
-	};
-}
-
 function collectWorkspaceRecentlyCompleted(
 	sources: WorkspaceProjectView[],
 	scopeId: string | undefined,
@@ -243,31 +227,12 @@ export default function WorkspaceOverview({
 }) {
 	const workspace = useWorkspace();
 	const { t, tPlural } = useI18n();
-	const [rootView, setRootView] = useState<WorkspaceProjectView | null>(null);
 	const [reviewTarget, setReviewTarget] = useState<{ decision: Decision; project: WorkspaceProjectView } | null>(null);
-	const [rootRevision, setRootRevision] = useState(0);
 	const [draftsCollapsed, toggleDraftsCollapsed] = useOverviewDraftsCollapsed();
-
-	useEffect(() => {
-		if (!workspace || scopeId) {
-			setRootView(null);
-			return;
-		}
-		let active = true;
-		fetchRootSuperprojectView()
-			.then((view) => {
-				if (active) setRootView(view);
-			})
-			.catch(() => {});
-		return () => {
-			active = false;
-		};
-	}, [workspace, scopeId, rootRevision]);
 
 	const treeSource = workspace?.projects ?? projects;
 	const byId = new Map(treeSource.map((item) => [item.id, item]));
-	const ownScopeSource = scopeId ? scopeEntry : rootView;
-	const allTriageSources = [...(ownScopeSource ? [ownScopeSource] : []), ...projects];
+	const allTriageSources = scopeEntry ? [scopeEntry, ...projects] : projects;
 	const categorized = allTriageSources.map((source) =>
 		buildWaitingRowsForProject(
 			source,
@@ -292,7 +257,7 @@ export default function WorkspaceOverview({
 	const directChildren = directChildrenOfScope(treeSource, scopeId);
 	const defaultExpanded = countLeafReposInSubtree(treeSource, scopeId) <= 6;
 	const showScopeOwnCard = Boolean(
-		scopeEntry?.hasOwnRecords &&
+		scopeId && scopeEntry?.hasOwnRecords &&
 			scopeEntry.overview &&
 			(scopeEntry.overview.inProgress.length > 0 || scopeEntry.overview.upNext.length > 0),
 	);
@@ -369,7 +334,6 @@ export default function WorkspaceOverview({
 					onClose={() => setReviewTarget(null)}
 					onResolved={() => {
 						setReviewTarget(null);
-						setRootRevision((n) => n + 1);
 						workspace?.refreshAll();
 					}}
 				/>

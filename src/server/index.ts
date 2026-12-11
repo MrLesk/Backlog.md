@@ -29,7 +29,7 @@ import { launchBrowser } from "../utils/browser-launch.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
-import type { BrowserWorkspace } from "../web/lib/workspace.ts";
+import { type BrowserWorkspace, projectIdFromPath } from "../web/lib/workspace.ts";
 import { GROMA_PLUGIN_PREFIX, GROMA_WORK_ROUTE_PREFIX, GromaPluginHost, hasGromaArchitecture } from "./groma-plugin.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
@@ -181,7 +181,6 @@ const projectPagePaths = [
 export class BacklogServer {
 	readonly standaloneProject?: BrowserProject;
 	private readonly workspace?: { root: string; file: string; projects: WorkspaceProject[] };
-	private readonly workspaceRootProject?: BrowserProject;
 	private readonly gromaPlugin: GromaPluginHost;
 	private readonly projects = new Map<string, BrowserProject>();
 	private server: Server<ProjectSocketData> | null = null;
@@ -206,13 +205,10 @@ export class BacklogServer {
 				file: project.file,
 				projects: project.projects.map((entry) => ({ ...entry })),
 			};
-			if (resolveBacklogDirectory(rootDir).configPath) {
-				this.workspaceRootProject = new BrowserProject(rootDir, ".");
-			}
 			this.gromaPlugin = new GromaPluginHost(
 				rootDir,
 				() => this.getPort(),
-				() => [...(this.workspaceRootProject ? [this.workspaceRootProject] : []), ...this.projects.values()],
+				() => [...this.projects.values()],
 			);
 		}
 	}
@@ -251,8 +247,9 @@ export class BacklogServer {
 				}
 			}),
 		);
-		const rootConfig = await this.workspaceRootProject?.core.filesystem
-			.loadConfig({ useCache: false })
+		const rootConfig = await this.projects
+			.get(".")
+			?.core.filesystem.loadConfig({ useCache: false })
 			.catch(() => null);
 		const rootName = rootConfig?.projectName || undefined;
 		const hasArchitecture = hasGromaArchitecture(this.workspace.root, this.workspace.projects);
@@ -330,10 +327,6 @@ export class BacklogServer {
 					return workspaceRecordEvents(workspaceTarget, AbortSignal.any([req.signal, this.recordConnections.signal]));
 				},
 			});
-			if (this.workspaceRootProject) {
-				const rootProject = this.workspaceRootProject;
-				addHandlers("/workspace/api/overview", { GET: (req) => rootProject.overview(req) }, rootProject);
-			}
 			for (const path of ["/documentation", "/documentation/*", "/decisions", "/decisions/*"]) {
 				routes[`/workspace${path}`] = spaIndexHtml;
 			}
@@ -401,7 +394,7 @@ export class BacklogServer {
 					project,
 				);
 			}
-			if (workspaceTarget && project.id) {
+			if (workspaceTarget && project.id && project.id !== ".") {
 				const projectId = project.id;
 				addHandlers(
 					`${base}/api/decisions/:id/move-to-workspace`,
@@ -494,7 +487,11 @@ export class BacklogServer {
 		}
 		// Load config (migration is handled globally by CLI)
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
-		if (this.workspace) await this.loadWorkspaceProjects(this.workspace.projects);
+		if (this.workspace) {
+			const { root, projects } = this.workspace;
+			if (resolveBacklogDirectory(root).configPath) this.projects.set(".", new BrowserProject(root, "."));
+			await this.loadWorkspaceProjects(projects);
+		}
 
 		// Use config default port if no port specified
 		const finalPort = port ?? config?.defaultPort ?? 6420;
@@ -647,9 +644,7 @@ export class BacklogServer {
 		this.recordConnections = new AbortController();
 		const drained = this.server?.stop();
 		this.gromaPlugin.stop();
-		const projects = this.standaloneProject
-			? [this.standaloneProject]
-			: [...(this.workspaceRootProject ? [this.workspaceRootProject] : []), ...Array.from(this.projects.values())];
+		const projects = this.standaloneProject ? [this.standaloneProject] : [...this.projects.values()];
 		for (const project of projects) project.closeSockets();
 		try {
 			await drained;
@@ -676,9 +671,8 @@ export class BacklogServer {
 		const path = url.pathname;
 		let project = this.standaloneProject;
 		if (this.workspace) {
-			const match = /^\/projects\/([^/]+)(?:\/|$)/.exec(path);
-			if (!match) return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
-			const id = match[1] ?? "";
+			const id = projectIdFromPath(path);
+			if (!id) return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
 			project = this.projects.get(id);
 			if (!project) {
 				const entry = this.workspace.projects.find((item) => item.id === id);

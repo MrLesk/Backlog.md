@@ -7,7 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskQuestion } from "../types";
 import SuperprojectTasksView from "../web/components/SuperprojectTasksView";
 import WorkspaceOverview from "../web/components/WorkspaceOverview";
+import WorkspacePage from "../web/components/WorkspacePage";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { overviewTaskProject } from "../web/lib/task-links";
+import { projectIdFromPath } from "../web/lib/workspace";
 import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../web/lib/workspace-overview";
 import { findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
@@ -133,6 +136,73 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 		"/projects/Second/board/TASK-4/second-task-4",
 	]);
 	expect(dom.querySelector('[role="alert"]')?.textContent).toBe("Directory missing");
+});
+
+it("includes root tasks once in All Tasks and keeps their links distinct from a project named root", async () => {
+	const dom = new JSDOM("<div id='app'></div>", { url: "http://localhost/tasks" });
+	const previous = {
+		window: globalThis.window,
+		document: globalThis.document,
+		WebSocket: globalThis.WebSocket,
+		Event: globalThis.Event,
+		CustomEvent: globalThis.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
+	};
+	Object.assign(globalThis, {
+		window: dom.window,
+		document: dom.window.document,
+		Event: dom.window.Event,
+		CustomEvent: dom.window.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		localStorage: dom.window.localStorage,
+		WebSocket: class { close() {} },
+	});
+
+	const mount = document.getElementById("app")!;
+	const root = createRoot(mount);
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input), "http://localhost");
+		if (!url.pathname.endsWith("/api/overview")) return Response.json({});
+		const name = projectIdFromPath(url.pathname) === "root" ? "Child" : "Platform";
+		return Response.json({
+			config: { projectName: name, statuses: ["To Do", "Done"] },
+			openTasks: 1,
+			statusCounts: [["To Do", 1], ["Done", 0]],
+			tasks: [
+				{
+					id: "TASK-1",
+					title: name + " launch",
+					status: "To Do",
+					labels: [],
+					dependencies: [],
+					assignee: [],
+					createdDate: "2026-12-01",
+				},
+			],
+			decisions: [],
+			drafts: [],
+		});
+	}) as typeof fetch;
+	try {
+		await act(async () => {
+			root.render(
+				<WorkspaceProvider rootName="Platform" projects={[{ id: "root", path: "./root" }]}>
+					<WorkspacePage />
+				</WorkspaceProvider>,
+			);
+		});
+		expect(mount.querySelector('nav a[href="/tasks"]')?.textContent).toContain("2");
+		const links = [...mount.querySelectorAll<HTMLAnchorElement>('main a[href*="/TASK-1/"]')];
+		expect(links).toHaveLength(2);
+		for (const [title, owner] of [["Platform launch", "."], ["Child launch", "root"]] as const) {
+			const link = links.find((item) => item.textContent?.includes(title))!;
+			expect(overviewTaskProject(new URL(link.href))).toBe(owner);
+		}
+	} finally {
+		act(() => root.unmount());
+		Object.assign(globalThis, previous);
+		dom.window.close();
+	}
 });
 
 it("identifies two checkouts with the same display name in mixed project lists", () => {

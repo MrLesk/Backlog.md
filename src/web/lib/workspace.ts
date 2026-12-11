@@ -9,8 +9,11 @@ export type BrowserWorkspace =
 			projects: Array<WorkspaceProject & { projectName?: string }>;
 	  };
 
+// Browsers remove "." path segments. Mounted project IDs never contain "@".
+const ROOT_SEGMENT = "@root";
+
 export function projectPageBase(projectId: string): string {
-	return `/projects/${encodeURIComponent(projectId)}`;
+	return `/projects/${projectId === "." ? ROOT_SEGMENT : encodeURIComponent(projectId)}`;
 }
 
 /**
@@ -23,7 +26,8 @@ export function projectTasksPage(projectId: string, tasksPath: string): string {
 
 export function projectIdFromPath(pathname: string): string | undefined {
 	const segment = /^\/projects\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
-	return segment === undefined ? undefined : decodeURIComponent(segment);
+	if (!segment) return undefined;
+	return segment === ROOT_SEGMENT ? "." : decodeURIComponent(segment);
 }
 
 export async function fetchBrowserWorkspace(): Promise<BrowserWorkspace> {

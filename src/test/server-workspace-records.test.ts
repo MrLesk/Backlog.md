@@ -7,6 +7,7 @@ import { Core } from "../core/backlog.ts";
 import { openWorkspaceRecords } from "../core/workspace-records.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
+import { projectIdFromPath, projectPageBase } from "../web/lib/workspace.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -47,6 +48,23 @@ function post(path: string, value?: unknown) {
 		body: JSON.stringify(value),
 	});
 }
+
+it("opens a root task without confusing it with the same task ID in a child", async () => {
+	const workspace = new Core(workspaceDir);
+	const { task } = await workspace.createTaskFromInput({ title: "Coordinate launch" });
+	const child = await project.createTaskFromInput({ title: "Publish API" });
+	expect(task.id).toBe(child.task.id);
+
+	const base = projectPageBase(".");
+	const page = new URL(`${base}/tasks/${task.id}`, origin);
+	expect((await fetch(page)).ok).toBe(true);
+	expect(projectIdFromPath(page.pathname)).toBe(".");
+	expect((await post(`${base}/api/open`)).ok).toBe(true);
+	const detail = await fetch(`${origin}${base}/api/tasks/${task.id}`);
+	expect(await detail.json()).toMatchObject({ title: "Coordinate launch" });
+	const childDetail = await fetch(`${origin}/projects/api/api/tasks/${task.id}`);
+	expect(await childDetail.json()).toMatchObject({ title: "Publish API" });
+});
 
 it("reads and edits superproject records separately and moves only the selected project's decision", async () => {
 	const source = await project.createDecisionFromInput({

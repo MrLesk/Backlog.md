@@ -125,16 +125,14 @@ function OverviewTask({ id, presentation, onClose, onDependencyCleanup }: {
 function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const { onDependencyCleanup, toast } = useDependencyCleanupNotice();
 	const { t, tPlural } = useI18n();
-	const { projects, rootName } = useWorkspace()!;
+	const { projects, projectsWithRoot, rootName } = useWorkspace()!;
 	const location = useLocation();
 	const navigate = useNavigate();
 	const { workspaceRecords } = useBrowserAccess();
 	const hasOverlayPanel = Boolean(readActivePanelRecord(location)?.overlay);
 	const route = workspaceRecords ? null : taskRouteOf(location);
 	const selectedId = route ? overviewTaskProject(location) : undefined;
-	const isRootTask = selectedId === ".";
-	const project = selectedId && !isRootTask ? projects.find((entry) => entry.id === selectedId) : undefined;
-	const hasValidOwner = Boolean(project || isRootTask);
+	const hasValidOwner = projectsWithRoot.some((entry) => entry.id === selectedId);
 	const error = route && !hasValidOwner
 		? (selectedId ? t("overview.projectNotFound", { id: selectedId }) : t("overview.taskLinkNeedsProject"))
 		: readTaskRouteState(location.state).taskRouteError;
@@ -143,7 +141,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 		if (route) closeSelection();
 		else navigate(location, { replace: true, state: null });
 	};
-	const scopeEntry = scopeId ? projects.find((entry) => entry.id === scopeId) : undefined;
+	const scopeEntry = projectsWithRoot.find((entry) => entry.id === (scopeId ?? "."));
 	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
 	const isAllTasks = !workspaceRecords && location.pathname === `${scopeBase}/tasks`;
 	const isArchitecture = !workspaceRecords && location.pathname === `${scopeBase}/architecture`;
@@ -156,7 +154,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 				? "/statistics"
 				: "";
 	const scopedDescendants = descendantProjectsOfScope(projects, scopeId);
-	const scopedSubtree = subtreeProjectsOfScope(projects, scopeId);
+	const scopedSubtree = subtreeProjectsOfScope(projectsWithRoot, scopeId);
 	const leafCount = countLeafReposInSubtree(projects, scopeId);
 	const headerName = scopeEntry ? (scopeEntry.name ?? scopeEntry.id) : rootName;
 	return (
@@ -198,8 +196,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 					<TaskPageLayer presentation={route.presentation}>
 						<BrowserAccessProvider
 							key={selectedId}
-							projectId={isRootTask ? undefined : project?.id}
-							workspaceRecords={isRootTask}
+							projectId={selectedId}
 						>
 							<OverviewTask
 								id={route.taskId}

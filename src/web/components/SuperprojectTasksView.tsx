@@ -153,7 +153,7 @@ export default function SuperprojectTasksView({
 				.filter(
 					(project) =>
 						!project.error &&
-						(project.id !== scopeId || (project.allTasks?.length ?? 0) > 0 || (project.openTasks ?? 0) > 0),
+						(project.id !== (scopeId ?? ".") || (project.allTasks?.length ?? 0) > 0 || (project.openTasks ?? 0) > 0),
 				)
 				.map((project) => ({
 					id: project.id,

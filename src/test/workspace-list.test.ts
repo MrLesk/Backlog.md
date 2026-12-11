@@ -82,6 +82,11 @@ describe("workspace list and recursive discovery", () => {
 			'project_name: Acme Platform\nmilestones: ["Legacy release"]\nprojects:\n  - ./commerce\n  - ./identity\n',
 		);
 
+		await new Core(root).createTaskFromInput({ title: "Coordinate launch", status: "To Do" });
+		const commerce = new Core(join(root, "commerce"));
+		await commerce.createTaskFromInput({ title: "Coordinate checkout", status: "In Progress" });
+		await commerce.createTaskFromInput({ title: "Agree on scope", status: "Done" });
+
 		const before = await snapshotWorkspace();
 		const result = await list(root, "--json");
 		expect(result.exitCode).toBe(0);
@@ -104,6 +109,10 @@ describe("workspace list and recursive discovery", () => {
 		expect(plain.exitCode).toBe(0);
 		expect(plain.text()).toContain("Commerce (commerce) - ./commerce");
 		expect(plain.text()).toContain("  commerce/shop-fe (shop-fe) - ./commerce/shop-fe");
+		const overview = await cli(root, "overview");
+		expect(overview.text()).toContain("3 repositories · 5 open · 17% completed (1/6)");
+		const nested = await cli(join(root, "commerce"), "overview");
+		expect(nested.text()).toContain("2 repositories · 3 open · 25% completed (1/4)");
 		expect(await snapshotWorkspace()).toEqual(before);
 	});
 

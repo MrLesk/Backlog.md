@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useReducer, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import type { WorkspaceProject } from "../../file-system/workspace";
 import { useBrowserAccess } from "./BrowserAccessContext";
 import { useBrowserConnection } from "../hooks/useBrowserConnection";
@@ -11,6 +11,7 @@ import {
 
 interface WorkspaceState {
 	projects: WorkspaceProjectView[];
+	projectsWithRoot: WorkspaceProjectView[];
 	selectedId?: string;
 	scopeId?: string;
 	hasArchitecture?: boolean;
@@ -90,6 +91,12 @@ export function WorkspaceProvider({
 	const publish = useCallback((view: WorkspaceProjectView) => {
 		setViews((current) => new Map(current).set(view.id, view));
 	}, []);
+	// The root owns tasks like any other project, but is not a child in the navigation tree.
+	const subscriptions = useMemo<WorkspaceProject[]>(() => {
+		if (!rootName) return projects;
+		return [{ id: ".", path: ".", name: rootName, isSuperproject: true, hasOwnRecords: true }, ...projects];
+	}, [projects, rootName]);
+	const projectsWithRoot = labelWorkspaceProjects(subscriptions.map((project) => views.get(project.id) ?? project));
 	return (
 		<WorkspaceContext.Provider
 			value={{
@@ -98,10 +105,11 @@ export function WorkspaceProvider({
 				hasArchitecture,
 				rootName,
 				refreshAll,
-				projects: labelWorkspaceProjects(projects.map((project) => views.get(project.id) ?? project)),
+				projects: projectsWithRoot.filter((project) => project.id !== "."),
+				projectsWithRoot,
 			}}
 		>
-			{projects
+			{subscriptions
 				.filter((project) => !project.error)
 				.map((project) => (
 					<ProjectSubscription

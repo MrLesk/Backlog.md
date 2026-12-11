@@ -168,6 +168,11 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 	let totalOpen = 0;
 	let totalDone = 0;
 	let totalTasks = 0;
+	for (const { snap } of sources) {
+		totalOpen += snap.openTasks;
+		totalDone += snap.doneTasks;
+		totalTasks += snap.totalTasks;
+	}
 
 	if (entries.length === 0) {
 		rows.push({
@@ -208,9 +213,6 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 		}
 		const snap = snapshots.get(entry.id);
 		if (!snap) continue;
-		totalOpen += snap.openTasks;
-		totalDone += snap.doneTasks;
-		totalTasks += snap.totalTasks;
 		const lineage = relativeLineageLabel({ ...entry, name: snap.projectName }, undefined, byId);
 		const activeMark = entry.id === activeProjectId ? "{cyan-fg}★{/cyan-fg}" : "●";
 		rows.push({
