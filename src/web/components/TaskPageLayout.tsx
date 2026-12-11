@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
-import { pageLabelOf } from "../lib/app-pages.ts";
+import { APP_PAGES, pageLabelOf } from "../lib/app-pages.ts";
 import { buildPopPanelNavigation, readPanelNavigationState } from "../lib/record-panel.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
 import { getEditorToolbarLabels } from "./markdown-editor/labels.ts";
@@ -72,6 +72,7 @@ export default function TaskPageLayout({
 	const addressBarLocation = useAddressBarLocation();
 	const navigate = useNavigate();
 	const isPanel = presentation === "panel";
+	const inMap = isPanel && addressBarLocation.pathname.endsWith(APP_PAGES.architecture.path);
 	const panelNav = readPanelNavigationState(addressBarLocation.state);
 	const previousPanelItem = isPanel ? panelNav.panelStack?.at(-1) : undefined;
 	const pageRef = useRef<HTMLElement>(null);
@@ -133,6 +134,37 @@ export default function TaskPageLayout({
 		fileOpenerRef.current = null;
 	}, [filePath]);
 
+	const breadcrumb = inMap && !file ? (
+		<div className="map-task-label min-w-0 flex-[1_1_100px]">
+			<Breadcrumb recordId={taskId} />
+		</div>
+	) : (
+		<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
+	);
+	const expandButton = isPanel && onExpand && (inMap ? (
+		<IconButton variant="secondary" label={t("taskDetails.expand")} disabled={closeDisabled} onClick={onExpand}>
+			<ExpandIcon />
+		</IconButton>
+	) : (
+		<Button variant="quiet" size="sm" disabled={closeDisabled} leadingIcon={<ExpandIcon />} onClick={onExpand}>
+			{t("taskDetails.expand")}
+		</Button>
+	));
+	const controls = (
+		<div className="ml-auto flex shrink-0 items-center gap-1.5">
+			{!file && actions}
+			{expandButton}
+			<IconButton
+				variant={inMap ? "secondary" : "quiet"}
+				label={t("taskDetails.closeTask")}
+				disabled={closeDisabled}
+				onClick={onClose}
+			>
+				<CloseIcon />
+			</IconButton>
+		</div>
+	);
+
 	return (
 		<>
 			{isPanel && (
@@ -148,6 +180,7 @@ export default function TaskPageLayout({
 			)}
 			<article
 				ref={pageRef}
+				data-map-task={inMap || undefined}
 				tabIndex={-1}
 				aria-label={label ?? taskId}
 				aria-busy={main === undefined}
@@ -179,28 +212,8 @@ export default function TaskPageLayout({
 								<span>{getEditorToolbarLabels(locale).backTo(previousPanelItem.id)}</span>
 							</Button>
 						)}
-						<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
-						<div className="ml-auto flex shrink-0 items-center gap-1.5">
-							{!file && actions}
-							{isPanel && onExpand && (
-								<Button
-									variant="quiet"
-									size="sm"
-									disabled={closeDisabled}
-									leadingIcon={<ExpandIcon />}
-									onClick={onExpand}
-								>
-									{t("taskDetails.expand")}
-								</Button>
-							)}
-							<IconButton
-								label={t("taskDetails.closeTask")}
-								disabled={closeDisabled}
-								onClick={onClose}
-							>
-								<CloseIcon />
-							</IconButton>
-						</div>
+						{breadcrumb}
+						{controls}
 					</div>
 					{isPanel && !file && heading && <div className="max-h-[25dvh] overflow-y-auto px-2 -mx-2 pb-4">{heading}</div>}
 				</header>

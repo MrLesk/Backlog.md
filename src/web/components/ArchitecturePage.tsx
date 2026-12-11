@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
@@ -163,6 +163,40 @@ function UninitializedGromaCard({ onStartSetup }: { onStartSetup: () => void }) 
 	);
 }
 
+/** Groma owns the responsive details column. Its same-origin iframe can sit below a workspace breadcrumb. */
+function useGromaTaskDock(iframeRef: RefObject<HTMLIFrameElement | null>, dock: HTMLElement | null, open: boolean) {
+	useLayoutEffect(() => {
+		const iframe = iframeRef.current;
+		const main = iframe?.closest("main");
+		if (!iframe || !dock || !main) return;
+		const position = () => {
+			const page = main.getBoundingClientRect();
+			const frame = iframe.getBoundingClientRect();
+			const panel = dock.getBoundingClientRect();
+			const top = frame.top + panel.top - page.top;
+			const right = page.right - frame.left - panel.right;
+			const bottom = page.bottom - frame.top - panel.bottom;
+			main.style.setProperty("--groma-task-inset", `${top}px ${right}px ${bottom}px auto`);
+			main.style.setProperty("--groma-task-width", `${panel.width}px`);
+		};
+		position();
+		main.setAttribute("data-groma-dock", "");
+		const observer = new ResizeObserver(position);
+		observer.observe(iframe);
+		observer.observe(dock);
+		return () => {
+			observer.disconnect();
+			main.removeAttribute("data-groma-dock");
+			main.style.removeProperty("--groma-task-inset");
+			main.style.removeProperty("--groma-task-width");
+		};
+	}, [iframeRef, dock]);
+
+	useLayoutEffect(() => {
+		dock?.toggleAttribute("data-backlog-task", open);
+	}, [dock, open]);
+}
+
 export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const { theme } = useTheme();
 	const { t } = useI18n();
@@ -170,10 +204,13 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const workspace = useWorkspace();
 	const location = useAddressBarLocation();
 	const navigate = useNavigate();
+	const mapEntry = useRef(location.key);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
+	const [dock, setDock] = useState<HTMLElement | null>(null);
 	const initialThemeRef = useRef(theme);
 	const openTask = taskRouteOf(location);
 	const elementSearch = gromaElementSearch(location.search);
+	useGromaTaskDock(iframeRef, dock, openTask?.presentation === "panel");
 
 	const [status, setStatus] = useState<GromaStatusResponse | null>(null);
 	const [loadingStatus, setLoadingStatus] = useState(true);
@@ -260,10 +297,12 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 
 	useEffect(() => {
 		if (openTask) return;
-		// A pin clears the map selection. Closing its panel can leave the iframe URL unchanged.
-		const message = elementSearch ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
+		// Back returns to the same history entry. An element link creates a new entry even for the same URL.
+		const returning = location.key === mapEntry.current;
+		mapEntry.current = location.key;
+		const message = elementSearch && !returning ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
 		iframeRef.current?.contentWindow?.postMessage(message, window.location.origin);
-	}, [openTask, elementSearch]);
+	}, [openTask, elementSearch, location.key]);
 
 	useEffect(() => {
 		const handleMessage = (event: MessageEvent<GromaOpenTaskMessage>) => {
@@ -330,14 +369,15 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	}
 
 	return (
-		<div className="flex h-full min-h-[calc(100dvh-3rem)] w-full flex-1 flex-col bg-surface">
-			<iframe
-				ref={iframeRef}
-				title={t("nav.architectureMap")}
-				src={iframeSrc}
-				onLoad={syncIframeTheme}
-				className="h-full w-full flex-1 border-0"
-			/>
-		</div>
+		<iframe
+			ref={iframeRef}
+			title={t("nav.architectureMap")}
+			src={iframeSrc}
+			onLoad={({ currentTarget }) => {
+				setDock(currentTarget.contentDocument?.getElementById("details-dock") ?? null);
+				syncIframeTheme();
+			}}
+			className="architecture-map block h-full w-full border-0"
+		/>
 	);
 }

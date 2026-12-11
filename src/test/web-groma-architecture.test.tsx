@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
 import TaskFileList from "../web/components/TaskFileList.tsx";
+import { AddressBarLocationProvider } from "../web/contexts/AddressBarLocationContext.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -152,15 +153,28 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(map.searchParams.get("component")).toBe("storefront::wishlist");
 	});
 
-	it("opens a nested repository by its mount key and restores its element when a pin closes", async () => {
+	it("keeps the live map on Back but reopens the linked element on explicit navigation", async () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) =>
 			String(input).startsWith("/api/groma/status")
 				? Response.json({ cliInstalled: true, architectureInitialized: true })
 				: Response.json({ projectName: "Storefront", openTasks: 1 })) as typeof fetch;
 		const storefront = { id: "storefront", path: "./commerce/storefront", treePath: "commerce/storefront" };
+		function ProjectMap() {
+			// Single-project pages render their own route beneath the address bar's task.
+			const location = useLocation();
+			const navigate = useNavigate();
+			return (
+				<AddressBarLocationProvider>
+					<Routes location={location}>
+						<Route path="/architecture" element={<ArchitecturePage projectId="storefront" />} />
+					</Routes>
+					<button type="button" onClick={() => navigate(-1)}>Back</button>
+				</AddressBarLocationProvider>
+			);
+		}
 		await renderWithProviders(
 			<WorkspaceProvider selectedId="storefront" projects={[storefront]}>
-				<ArchitecturePage projectId="storefront" />
+				<ProjectMap />
 			</WorkspaceProvider>,
 			"dark",
 			"/architecture?component=wishlist",
@@ -171,6 +185,10 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		if (!frame) throw new Error("Missing embedded map");
 		const messages: unknown[] = [];
 		frame.postMessage = (data: unknown) => messages.push(data);
+		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
+		await act(async () => document.querySelector("button")?.click());
+		expect(messages).toContainEqual({ gromaClearTask: true });
+		expect(messages).not.toContainEqual({ gromaView: "?component=wishlist" });
 		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
 		await sendMapMessage({ gromaCloseTask: true });
 		expect(messages).toContainEqual({ gromaView: "?component=wishlist" });

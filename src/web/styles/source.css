@@ -98,6 +98,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    other comment, and this one is how the full license text ships inside every build together with the fonts.
    scripts/smoke-compiled-build.ts fails if the text is missing from the built stylesheet. */
 @import "tailwindcss";
+@import "./architecture.css";
 @import "./workspace-overview.css";
 @import '@uiw/react-markdown-preview/markdown.css';
 
