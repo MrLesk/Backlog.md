@@ -2980,6 +2980,7 @@ ${description || `Milestone: ${title}`}`,
 		config.bypassGitHooks = readBoolean("bypass_git_hooks");
 		config.checkActiveBranches = readBoolean("check_active_branches");
 		config.activeBranchDays = readNumber("active_branch_days");
+		config.cliReadsActiveBranches = readBoolean("cli_reads_active_branches");
 		config.onStatusChange = readString("onStatusChange");
 		const taskPrefix = readString("task_prefix");
 		if (taskPrefix !== undefined) {
@@ -3013,6 +3014,7 @@ ${description || `Milestone: ${title}`}`,
 			bypassGitHooks: config.bypassGitHooks,
 			checkActiveBranches: config.checkActiveBranches,
 			activeBranchDays: config.activeBranchDays,
+			cliReadsActiveBranches: config.cliReadsActiveBranches,
 			onStatusChange: config.onStatusChange,
 			prefixes: config.prefixes,
 			backlogDirectory: config.backlogDirectory,

@@ -2384,10 +2384,14 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			baseFilters.parentTaskId = resolvedParentId;
 		}
 
-		const tasks = await core.queryWorkingCopyTasks({
+		// The working copy alone unless the project routes this read through the cross-branch index
+		// (`cli_reads_active_branches`), where a task shows the status the board shows for it.
+		const includeCrossBranch = await core.cliReadsActiveBranches();
+		const tasks = await core.queryTasks({
 			query: searchQuery || undefined,
 			filters: Object.keys(baseFilters).length > 0 ? baseFilters : undefined,
 			state: listState,
+			includeCrossBranch,
 		});
 		const config = await core.filesystem.loadConfig();
 
@@ -2409,7 +2413,8 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 		// a row selected as ready can never be serialized from a second, later verdict. A read that
 		// matched nothing describes nothing, so it reads no corpus at all.
 		const derivesReadiness = Boolean(options.ready) || outputMode === "json";
-		const readinessRows = derivesReadiness && tasks.length > 0 ? await loadTaskListItems(core, tasks) : [];
+		const readinessRows =
+			derivesReadiness && tasks.length > 0 ? await loadTaskListItems(core, tasks, { includeCrossBranch }) : [];
 		const readyRows = options.ready ? readinessRows.filter((row) => row.isReady) : readinessRows;
 		if (outputMode === "json") {
 			const page = selectListWindow(narrowForDisplay(readyRows), listWindow);
@@ -2535,11 +2540,12 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			updateProgress("Loading configuration...");
 			const config = await core.filesystem.loadConfig();
 
-			updateProgress("Loading local tasks...");
+			const includeCrossBranch = await core.cliReadsActiveBranches();
+			updateProgress(includeCrossBranch ? "Loading tasks across active branches..." : "Loading local tasks...");
 			const tasks = await core.queryTasks({
 				filters: Object.keys(interactiveLoaderFilters).length > 0 ? interactiveLoaderFilters : undefined,
 				state: listState,
-				includeCrossBranch: false,
+				includeCrossBranch,
 			});
 
 			// Throws before anything is displayed when the parent is missing or ambiguous.
@@ -2555,7 +2561,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 				statuses: config?.statuses || [],
 				// The filters above narrow what is displayed. Dependency readiness must still see
 				// every task, or a dependency assigned to someone else reads as unknown.
-				readinessTasks: prefiltersDisplayList ? await core.queryTasks({ includeCrossBranch: false }) : undefined,
+				readinessTasks: prefiltersDisplayList ? await core.queryTasks({ includeCrossBranch }) : undefined,
 			};
 		},
 		filter: initialUnifiedFilter,
@@ -3480,9 +3486,16 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		const localTasks = await core.fs.listTasks();
-		const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
+		// The working copy alone unless the project routes this read through the cross-branch index
+		// (`cli_reads_active_branches`), where the task shows the status the board shows for it.
+		const readOptions = { includeCrossBranch: await core.cliReadsActiveBranches() };
+		const task = await core.getTaskWithSubtasks(taskId, localTasks, readOptions);
 		if (!task) {
-			console.error(`Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`);
+			console.error(
+				readOptions.includeCrossBranch
+					? `Task ${taskId} not found.`
+					: `Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
+			);
 			process.exitCode = 1;
 			return;
 		}
@@ -3493,12 +3506,12 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 
 		// Plain text output for non-interactive environments
 		if (outputMode === "json") {
-			printJson(taskViewJson(await loadTaskDetail(core, task), cwd));
+			printJson(taskViewJson(await loadTaskDetail(core, task, readOptions), cwd));
 			return;
 		}
 
 		if (outputMode === "plain") {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, task)));
+			console.log(formatTaskPlainText(await loadTaskDetail(core, task, readOptions)));
 			return;
 		}
 
@@ -3666,9 +3679,16 @@ taskCmd
 		const core = new Core(cwd);
 
 		const localTasks = await core.fs.listTasks();
-		const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
+		// The working copy alone unless the project routes this read through the cross-branch index
+		// (`cli_reads_active_branches`), where the task shows the status the board shows for it.
+		const readOptions = { includeCrossBranch: await core.cliReadsActiveBranches() };
+		const task = await core.getTaskWithSubtasks(taskId, localTasks, readOptions);
 		if (!task) {
-			console.error(`Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`);
+			console.error(
+				readOptions.includeCrossBranch
+					? `Task ${taskId} not found.`
+					: `Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
+			);
 			process.exitCode = 1;
 			return;
 		}
@@ -3679,12 +3699,12 @@ taskCmd
 
 		// Plain text output for non-interactive environments
 		if (outputMode === "json") {
-			printJson(taskViewJson(await loadTaskDetail(core, task), cwd));
+			printJson(taskViewJson(await loadTaskDetail(core, task, readOptions), cwd));
 			return;
 		}
 
 		if (outputMode === "plain") {
-			console.log(formatTaskPlainText(await loadTaskDetail(core, task)));
+			console.log(formatTaskPlainText(await loadTaskDetail(core, task, readOptions)));
 			return;
 		}
 
