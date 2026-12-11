@@ -127,6 +127,26 @@ describe("workspace browser server", () => {
 		expect((await lib.core.getTask("TASK-1"))?.questions?.[0]?.decisionId).toBe(decision.id);
 	});
 
+	it("resolves exact Groma references only in the project that owns the task", async () => {
+		const references = ["wishlist", "src/App.tsx", "https://example.com", "unrelated"];
+		for (const project of [app, lib]) {
+			await project.core.updateTaskFromInput("TASK-1", { references });
+		}
+		const bundle = join(app.entry.path, ".groma");
+		await Bun.write(join(bundle, "index.md"), "# Contents\n");
+		const components = join(bundle, "systems/shop/containers/web/components");
+		await Bun.write(
+			join(components, "wishlist.md"),
+			"---\ntype: C4 Component\ntitle: Wishlist\nstatus: draft\ngroma:\n  id: wishlist\n  parent: web\n---\n",
+		);
+		await Bun.write(join(components, "unrelated.md"), "---\ntype: C4 Component\ngroma:\n  id: other\n---\n");
+
+		const storefront = await (await fetch(`${origin}/projects/app/api/task/TASK-1`)).json();
+		expect(storefront.gromaReferences).toEqual([{ id: "wishlist", kind: "component" }]);
+		const library = await (await fetch(`${origin}/projects/lib/api/task/TASK-1`)).json();
+		expect(library.gromaReferences).toBeUndefined();
+	});
+
 	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {
 		const descriptor = await (await fetch(`${origin}/api/workspace`)).json();
 		expect(descriptor.mode).toBe("workspace");

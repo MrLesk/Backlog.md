@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { fetchGromaStatus, type GromaStatusResponse, installGromaGlobal } from "../lib/api";
+import { gromaElementSearch } from "../lib/groma-links";
 import { readTaskRouteState, taskRouteOf } from "../lib/task-links";
 import { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./ui/controls";
+import { ArchitectureIcon } from "./ui/icons";
 
 const GROMA_PLUGIN_PREFIX = "/plugins/groma";
 
@@ -54,12 +57,7 @@ function resolveWorkspaceTaskProjectId(
 function ArchitectureBadgeIcon() {
 	return (
 		<div className="mb-4 flex size-10 items-center justify-center rounded-control border border-line bg-surface-2 text-accent-text">
-			<svg aria-hidden="true" viewBox="0 0 16 16" className="size-5 fill-none stroke-current" strokeWidth="1.4">
-				<rect x="2" y="2" width="4.5" height="3.5" rx="0.8" />
-				<rect x="9.5" y="2" width="4.5" height="3.5" rx="0.8" />
-				<rect x="5.75" y="10.5" width="4.5" height="3.5" rx="0.8" />
-				<path d="M4.25 5.5V8h7.5V5.5M8 8v2.5" strokeLinecap="round" strokeLinejoin="round" />
-			</svg>
+			<ArchitectureIcon className="size-5" />
 		</div>
 	);
 }
@@ -170,11 +168,12 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const { t } = useI18n();
 	const { canWrite } = useBrowserAccess();
 	const workspace = useWorkspace();
-	const location = useLocation();
+	const location = useAddressBarLocation();
 	const navigate = useNavigate();
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const initialThemeRef = useRef(theme);
 	const openTask = taskRouteOf(location);
+	const elementSearch = gromaElementSearch(location.search);
 
 	const [status, setStatus] = useState<GromaStatusResponse | null>(null);
 	const [loadingStatus, setLoadingStatus] = useState(true);
@@ -235,17 +234,17 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		status === null ? !loadingStatus : status.cliInstalled && (status.architectureInitialized || setupStarted);
 
 	const iframeSrc = useMemo(() => {
-		const gromaKey = targetEntry?.treePath ?? projectId;
+		// Groma mounts every repository by key, including grandchildren.
 		const path =
-			workspace && gromaKey
-				? `${GROMA_PLUGIN_PREFIX}/projects/${encodeURIComponent(gromaKey)}/`
+			workspace && projectId && projectId !== "."
+				? `${GROMA_PLUGIN_PREFIX}/projects/${encodeURIComponent(projectId)}/`
 				: `${GROMA_PLUGIN_PREFIX}/`;
 		const params = new URLSearchParams({
 			embed: "backlog",
 			theme: gromaThemeId(initialThemeRef.current),
 		});
-		return `${path}?${params.toString()}`;
-	}, [projectId, targetEntry, workspace, setupStarted]);
+		return `${path}?${params}${elementSearch ? `&${elementSearch}` : ""}`;
+	}, [projectId, workspace, setupStarted, elementSearch]);
 
 	const syncIframeTheme = useCallback(() => {
 		iframeRef.current?.contentWindow?.postMessage({ gromaTheme: gromaThemeId(theme) }, window.location.origin);
@@ -260,10 +259,11 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	}, [shouldShowIframe, syncIframeTheme, theme]);
 
 	useEffect(() => {
-		if (!openTask) {
-			iframeRef.current?.contentWindow?.postMessage({ gromaClearTask: true }, window.location.origin);
-		}
-	}, [openTask]);
+		if (openTask) return;
+		// A pin clears the map selection. Closing its panel can leave the iframe URL unchanged.
+		const message = elementSearch ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
+		iframeRef.current?.contentWindow?.postMessage(message, window.location.origin);
+	}, [openTask, elementSearch]);
 
 	useEffect(() => {
 		const handleMessage = (event: MessageEvent<GromaOpenTaskMessage>) => {
@@ -279,7 +279,7 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 					else params.delete("project");
 				}
 				params.set("task", taskId);
-				const origin = { pathname: location.pathname, search: "" };
+				const origin = { pathname: location.pathname, search: location.search };
 				navigate(
 					{ pathname: location.pathname, search: `?${params.toString()}` },
 					{

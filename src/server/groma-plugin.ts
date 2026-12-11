@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { readWorkspaceProjectData } from "../core/workspace.ts";
+import type { FileSystem } from "../file-system/operations.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
+import { parseFrontmatter } from "../markdown/frontmatter.ts";
+import { GROMA_ELEMENT_TYPES, type GromaReference } from "../web/lib/groma-links.ts";
 import { type EphemeralGromaThemes, writeEphemeralGromaThemes } from "./groma-themes.ts";
 import type { BrowserProject } from "./project.ts";
 
@@ -40,13 +43,42 @@ export interface GromaInstallResult {
 	status: GromaPluginStatus;
 }
 
-export function directoryHasGroma(projectDir: string): boolean {
-	return (
-		existsSync(join(projectDir, "groma", "config.json")) ||
-		existsSync(join(projectDir, "groma", "index.md")) ||
-		existsSync(join(projectDir, ".groma", "config.json")) ||
-		existsSync(join(projectDir, ".groma", "index.md"))
+function gromaDirectory(projectDir: string): string | undefined {
+	return ["groma", ".groma"].find(
+		(dir) => existsSync(join(projectDir, dir, "config.json")) || existsSync(join(projectDir, dir, "index.md")),
 	);
+}
+
+export function directoryHasGroma(projectDir: string): boolean {
+	return gromaDirectory(projectDir) !== undefined;
+}
+
+/** The saved architecture identifies links even when the CLI still needs to be installed. */
+export async function resolveGromaReferences(
+	files: FileSystem,
+	references: readonly string[],
+): Promise<GromaReference[]> {
+	const ids = new Set(references.filter((ref) => !ref.includes("/") && !ref.includes(".")));
+	if (!ids.size) return [];
+	const directory = gromaDirectory(files.rootDir);
+	if (!directory) return [];
+
+	const links: GromaReference[] = [];
+	const concepts = new Bun.Glob("{actors,externals,systems}/**/*.md");
+	for await (const path of concepts.scan({ cwd: join(files.rootDir, directory) })) {
+		// Systems and containers use <id>/system.md and <id>/container.md. Other elements use <id>.md.
+		if (!ids.has(basename(path, ".md")) && !ids.has(basename(dirname(path)))) continue;
+		try {
+			const { data } = parseFrontmatter(await files.readProjectFileText(join(directory, path)));
+			const kind = typeof data.type === "string" && GROMA_ELEMENT_TYPES.get(data.type);
+			const meta = data.groma;
+			if (!kind || !meta || typeof meta !== "object" || !("id" in meta)) continue;
+			if (typeof meta.id === "string" && ids.has(meta.id)) links.push({ id: meta.id, kind });
+		} catch {
+			// A missing or unreadable architecture record must not prevent opening the task.
+		}
+	}
+	return links;
 }
 
 export function hasGromaArchitecture(rootDir: string, subprojects?: readonly WorkspaceProject[]): boolean {

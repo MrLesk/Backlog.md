@@ -7,6 +7,24 @@ interface IconProps {
 	className?: string;
 }
 
+export function ArchitectureIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg
+			aria-hidden="true"
+			viewBox="0 0 16 16"
+			className={className}
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.4"
+		>
+			<rect x="2" y="2" width="4.5" height="3.5" rx="0.8" />
+			<rect x="9.5" y="2" width="4.5" height="3.5" rx="0.8" />
+			<rect x="5.75" y="10.5" width="4.5" height="3.5" rx="0.8" />
+			<path d="M4.25 5.5V8h7.5V5.5M8 8v2.5" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 export function PlusIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
 	return (
 		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

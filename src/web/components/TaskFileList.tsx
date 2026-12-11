@@ -3,15 +3,19 @@ import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { useOverviewTaskProject, useWorkspace } from "../contexts/WorkspaceContext";
+import { architectureLink, type GromaReference } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { TaskPanel } from "./TaskPageLayout";
+import { ArchitectureIcon } from "./ui/icons";
 
 interface TaskFileListProps {
 	/** The panel's caption: "References", "Modified files" or "Documentation". */
 	title: string;
-	/** Paths from the project root and URLs, in the order the task lists them. */
+	/** Paths, element IDs and URLs, in the order the task lists them. */
 	items: string[];
+	gromaReferences?: GromaReference[];
 	/** What the panel says while the list is empty. */
 	emptyText: string;
 	/** The singular name of an entry, for the remove buttons: "reference", "modified file". */
@@ -35,13 +39,12 @@ interface TaskFileListProps {
 const isUrl = (value: string) => value.startsWith("http://") || value.startsWith("https://");
 
 /**
- * A panel beside the task's reading column that lists files and links: each row has a file or link icon and the path
- * in mono, a URL opens in a new tab, a path can open in the file viewer and the editor (fileViewer), and while the
- * task can be changed a row can be removed and a new entry added.
+ * A task reference opens its file, architecture element or URL. Only files can open in an editor.
  */
 export default function TaskFileList({
 	title,
 	items,
+	gromaReferences,
 	emptyText,
 	entryName,
 	onRemove,
@@ -71,15 +74,20 @@ export default function TaskFileList({
 			{items.length > 0 ? (
 				<ul role="list" className={`-mx-1.5 flex flex-col gap-px ${scrolls ? "max-h-64 overflow-y-auto overscroll-contain" : ""}`}>
 					{items.map((item, index) => {
-						const opensInViewer = fileViewer !== undefined && !isUrl(item);
-						const isViewed = opensInViewer && fileViewer.viewedFile === item;
+						const linked = fileViewer !== undefined && !isUrl(item);
+						const element = gromaReferences?.find((reference) => reference.id === item);
+						const isViewed = linked && !element && fileViewer.viewedFile === item;
 						return (
 							<li
 								key={`${index}-${item}`}
 								className={`group flex min-h-[30px] items-center gap-0.5 rounded-[7px] pr-0.5 pl-1.5 ${isViewed ? "bg-surface-2 ring-1 ring-line ring-inset" : "hover:bg-hover"}`}
 							>
-								{opensInViewer ? <FileLink path={item} isViewed={isViewed} /> : <EntryText entry={item} />}
-								{opensInViewer && (
+								{linked ? (
+									<ReferenceLink item={item} isViewed={isViewed} element={element} />
+								) : (
+									<EntryText entry={item} />
+								)}
+								{linked && !element && (
 									<button
 										type="button"
 										onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(item))}
@@ -136,21 +144,21 @@ export default function TaskFileList({
 	);
 }
 
-/** A file the task names, as a link that shows it in the viewer in place of the task text (taskFileLinkTarget). */
-function FileLink({ path, isViewed }: { path: string; isViewed: boolean }) {
-	const target = taskFileLinkTarget(path, useAddressBarLocation());
+function ReferenceLink({ item, isViewed, element }: { item: string; isViewed: boolean; element?: GromaReference }) {
+	const location = useAddressBarLocation();
+	const project = useOverviewTaskProject();
+	const scopeId = useWorkspace()?.scopeId;
+	const { t } = useI18n();
+	const target = element ? { to: architectureLink(element, project, scopeId) } : taskFileLinkTarget(item, location);
 	return (
 		<Link
-			to={target.to}
-			state={target.state}
-			replace={target.replace}
+			{...target}
+			title={element ? t("nav.architectureMap") : undefined}
 			aria-current={isViewed ? "true" : undefined}
 			className={`flex min-w-0 flex-1 items-center gap-[7px] rounded-[4px] py-[5px] font-mono text-[11.5px] leading-[1.35] wrap-anywhere transition-colors duration-200 hover:text-ink focus-ring ${isViewed ? "text-ink" : "text-ink-2"}`}
 		>
-			<span className="flex shrink-0 text-ink-3">
-				<FileIcon />
-			</span>
-			<span className="min-w-0">{path}</span>
+			<span className="flex shrink-0 text-ink-3">{element ? <ArchitectureIcon /> : <FileIcon />}</span>
+			<span className="min-w-0">{item}</span>
 		</Link>
 	);
 }

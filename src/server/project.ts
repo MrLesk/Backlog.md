@@ -26,6 +26,7 @@ import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { projectPageBase } from "../web/lib/workspace.ts";
+import { resolveGromaReferences } from "./groma-plugin.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
 
@@ -685,9 +686,11 @@ export class BrowserProject {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
 		await this.ensureServicesReady();
-		return Response.json(
-			await loadTaskDetail(this.core, resolved.task, { includeCrossBranch: true, isDraft: resolved.isDraft }),
-		);
+		const [detail, gromaReferences] = await Promise.all([
+			loadTaskDetail(this.core, resolved.task, { includeCrossBranch: true, isDraft: resolved.isDraft }),
+			resolveGromaReferences(this.core.filesystem, resolved.task.references ?? []),
+		]);
+		return Response.json(gromaReferences.length ? { ...detail, gromaReferences } : detail);
 	}
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {

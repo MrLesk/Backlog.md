@@ -213,6 +213,10 @@ bundle. It reads your Backlog.md tasks, so the two work well together:
 
 * 📝 **Still plain files** -- both run locally, need no account, and keep everything as Markdown in your repo
 
+To link a task to a planned or existing element, add its exact Groma ID under **References** or run
+`backlog task edit TASK-1 --add-ref checkout-form`. In the live Backlog browser, click the ID to open
+the element on the map. Click the task pin to return to the task. File paths still open in the file viewer.
+
 Groma.md is a separate install, and Backlog.md works fine without it. To add the map to a repo that
 already uses Backlog.md:
 

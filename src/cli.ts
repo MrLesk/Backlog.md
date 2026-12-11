@@ -1648,7 +1648,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
 	.option("--dep <taskIds>", "set task dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
 	.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
-	.option("--ref <reference>", "add reference URL or path (repeatable)", createMultiValueAccumulator())
+	.option("--ref <reference>", "add a URL, path, or Groma element ID (repeatable)", createMultiValueAccumulator())
 	.option("--doc <documentation>", "link documentation ID, URL, or path (repeatable)", createMultiValueAccumulator())
 	.option(
 		"--decision <decisions>",
@@ -3334,7 +3334,7 @@ function configureEditCommand(cmd: Command) {
 		.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
 		.option("--clear-deps", "remove all dependencies")
 		.option("--ref <reference>", 'replace all references ("" clears)', createMultiValueAccumulator())
-		.option("--add-ref <reference>", "add references", createMultiValueAccumulator())
+		.option("--add-ref <reference>", "add a URL, path, or Groma element ID", createMultiValueAccumulator())
 		.option("--remove-ref <reference>", "remove specific references", createMultiValueAccumulator())
 		.option("--clear-refs", "remove all references")
 		.option("--doc <documentation>", 'replace all documentation links ("" clears)', createMultiValueAccumulator())

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
+import TaskFileList from "../web/components/TaskFileList.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -44,6 +45,11 @@ beforeEach(() => {
 	globalThis.HTMLIFrameElement = dom.window.HTMLIFrameElement;
 	globalThis.Event = dom.window.Event;
 	globalThis.CustomEvent = dom.window.CustomEvent;
+	Object.assign(globalThis, {
+		WebSocket: class {
+			close() {}
+		},
+	});
 	dom.window.matchMedia = ((query: string) => ({
 		matches: query.includes("dark"),
 		media: query,
@@ -70,13 +76,13 @@ afterEach(() => {
 	}
 });
 
-function renderWithProviders(ui: ReactNode, initialTheme: "light" | "dark" = "dark") {
+function renderWithProviders(ui: ReactNode, initialTheme: "light" | "dark" = "dark", entry = "/architecture") {
 	localStorage.setItem("backlog-theme", initialTheme);
 	const container = document.getElementById("root")!;
 	root = createRoot(container);
 	return act(async () => {
 		root!.render(
-			<MemoryRouter initialEntries={["/architecture"]}>
+			<MemoryRouter initialEntries={[entry]}>
 				<I18nProvider>
 					<ThemeProvider>
 						<BrowserAccessProvider>{ui}</BrowserAccessProvider>
@@ -87,13 +93,90 @@ function renderWithProviders(ui: ReactNode, initialTheme: "light" | "dark" = "da
 	});
 }
 
+async function sendMapMessage(data: object) {
+	await act(async () => {
+		window.dispatchEvent(
+			new window.MessageEvent("message", {
+				origin: window.location.origin,
+				source: document.querySelector("iframe")?.contentWindow,
+				data,
+			}),
+		);
+	});
+}
+
 describe("Architecture navigation and Groma onboarding states", () => {
+	it("keeps a child element selected on a nested map after checking for Groma again", async () => {
+		let installed = false;
+		globalThis.fetch = (async () =>
+			Response.json({
+				cliInstalled: installed,
+				architectureInitialized: true,
+				installer: { manager: null, command: null },
+			})) as unknown as typeof fetch;
+		function TaskOrMap() {
+			const { pathname } = useLocation();
+			if (pathname === "/projects/commerce/architecture") return <ArchitecturePage projectId="commerce" />;
+			return (
+				<BrowserAccessProvider projectId="storefront">
+					<TaskFileList
+						title="References"
+						items={["wishlist", "src/App.tsx", "https://example.com"]}
+						gromaReferences={[{ id: "wishlist", kind: "component" }]}
+						emptyText=""
+						entryName="reference"
+						fileViewer={{ viewedFile: null }}
+					/>
+				</BrowserAccessProvider>
+			);
+		}
+		await renderWithProviders(
+			<WorkspaceProvider scopeId="commerce" projects={[]}>
+				<TaskOrMap />
+			</WorkspaceProvider>,
+			"dark",
+			"/projects/commerce/tasks?project=storefront&task=TASK-1",
+		);
+		const [element, file, url] = document.querySelectorAll("a");
+		expect(file?.hash).toBe("#file=src/App.tsx");
+		expect(url?.getAttribute("href")).toBe("https://example.com");
+		expect(element?.closest("li")?.querySelector("button")).toBeNull();
+		await act(async () => element?.click());
+		expect(document.querySelector("iframe")).toBeNull();
+		installed = true;
+		const checkAgain = [...document.querySelectorAll("button")].find((button) => button.textContent === "Check again");
+		expect(checkAgain).toBeDefined();
+		await act(async () => checkAgain?.click());
+		const map = new URL(document.querySelector("iframe")?.src ?? "");
+		expect(map.pathname).toBe("/plugins/groma/projects/commerce/");
+		expect(map.searchParams.get("component")).toBe("storefront::wishlist");
+	});
+
+	it("opens a nested repository by its mount key and restores its element when a pin closes", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL) =>
+			String(input).startsWith("/api/groma/status")
+				? Response.json({ cliInstalled: true, architectureInitialized: true })
+				: Response.json({ projectName: "Storefront", openTasks: 1 })) as typeof fetch;
+		const storefront = { id: "storefront", path: "./commerce/storefront", treePath: "commerce/storefront" };
+		await renderWithProviders(
+			<WorkspaceProvider selectedId="storefront" projects={[storefront]}>
+				<ArchitecturePage projectId="storefront" />
+			</WorkspaceProvider>,
+			"dark",
+			"/architecture?component=wishlist",
+		);
+		const iframe = document.querySelector("iframe");
+		expect(new URL(iframe?.src ?? "").pathname).toBe("/plugins/groma/projects/storefront/");
+		const frame = iframe?.contentWindow;
+		if (!frame) throw new Error("Missing embedded map");
+		const messages: unknown[] = [];
+		frame.postMessage = (data: unknown) => messages.push(data);
+		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
+		await sendMapMessage({ gromaCloseTask: true });
+		expect(messages).toContainEqual({ gromaView: "?component=wishlist" });
+	});
+
 	it("resolves embedded tasks in the displayed scope and never guesses a shared task owner", async () => {
-		Object.assign(globalThis, {
-			WebSocket: class {
-				close() {}
-			},
-		});
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const path = new URL(String(input), window.location.origin).pathname;
 			if (path === "/api/groma/status") return Response.json({ cliInstalled: true, architectureInitialized: true });
@@ -119,15 +202,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			</WorkspaceProvider>,
 		);
 		async function openTask(taskId: string, projectKey?: string) {
-			await act(async () => {
-				window.dispatchEvent(
-					new window.MessageEvent("message", {
-						origin: window.location.origin,
-						source: document.querySelector("iframe")?.contentWindow,
-						data: { gromaOpenTask: { taskId, projectKey } },
-					}),
-				);
-			});
+			await sendMapMessage({ gromaOpenTask: { taskId, projectKey } });
 			return document.querySelector("output")?.textContent;
 		}
 

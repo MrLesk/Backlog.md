@@ -14,7 +14,7 @@ import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { decisionIdKey } from "../../utils/decision-id";
 import Modal, { isExpandedCombobox } from "./Modal";
-import { ApiError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, type BrowserTaskDetail, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
 import { type TranslateFn, type TranslatePluralFn, useI18n } from "../contexts/I18nContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -56,7 +56,7 @@ import SubtaskTree from "./SubtaskTree";
 interface Props {
   presentation?: TaskPresentation;
   onExpand?: () => void;
-  task?: Task | TaskDetail; // Absent while creating a task or a draft
+  task?: Task | BrowserTaskDetail; // Absent while creating a task or a draft
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
   onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
@@ -1812,7 +1812,7 @@ export default function TaskDetails({
   }, [decisions, recordLinkIndices.decisions, task]);
 
   // Removing an entry saves at once whenever the task can be changed; the field that adds one is offered in preview mode.
-  // References and modified files open in the file viewer and the editor while the task is being read.
+  // Only references can name architecture elements. Modified files always use the file viewer.
   const fileViewer = canOpenFiles ? { viewedFile } : undefined;
   const fileLists = (
     <>
@@ -1820,6 +1820,7 @@ export default function TaskDetails({
         <TaskFileList
           title={t("taskDetails.references")}
           items={references}
+          gromaReferences={task && "gromaReferences" in task ? task.gromaReferences : undefined}
           emptyText={t("taskDetails.noReferences")}
           entryName={t("taskDetails.entryReference")}
           onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}

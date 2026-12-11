@@ -54,9 +54,12 @@ import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
+import type { GromaReference } from "./groma-links.ts";
 import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
+
+export type BrowserTaskDetail = TaskDetail & { gromaReferences?: GromaReference[] };
 
 function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
 	if (kind === "file") {
@@ -472,7 +475,7 @@ export class ApiClient {
 	}
 
 	/** Reads one task through the detail path, so the response already carries its dependency graph. */
-	async fetchTask(id: string): Promise<TaskDetail> {
+	async fetchTask(id: string): Promise<BrowserTaskDetail> {
 		if (this.snapshot) {
 			const corpus = publishedTaskCorpus(this.snapshot);
 			const result = resolveTaskById(corpus.tasks, id);
@@ -487,7 +490,7 @@ export class ApiClient {
 					throw new ApiError(`Task ${id} not found`, 404);
 			}
 		}
-		return this.fetchJson<TaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
+		return this.fetchJson<BrowserTaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
 	}
 
 	async createTask(task: Omit<Task, "id" | "createdDate">): Promise<Task> {
