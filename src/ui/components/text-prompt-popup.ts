@@ -25,15 +25,17 @@ export async function openTextPromptPopup(options: TextPromptPopupOptions): Prom
 		let finish: (result: string | null) => void = () => {};
 		let submitCurrent: () => void = () => {};
 
+		const confirmWord = options.confirmLabel ?? "Save";
+		const cancelHelpCol = 1 + 7 + confirmWord.length + 2;
 		const { popup, close } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
-			helpText: ` ${tuiFg("[Enter]", theme.accentText)} ${options.confirmLabel ?? "Save"} | ${tuiFg("[Esc]", theme.accentText)} Cancel`,
+			helpText: ` ${tuiFg("[Enter]", theme.accentText)}${confirmWord} | ${tuiFg("[Esc]", theme.accentText)}Cancel`,
 			width: 64,
 			height: 11,
 			onDismiss: () => finish(null),
 			onHelpClick: (relX) => {
-				if (relX <= 16) submitCurrent();
+				if (relX < cancelHelpCol) submitCurrent();
 				else finish(null);
 			},
 		});
@@ -74,18 +76,17 @@ export async function openTextPromptPopup(options: TextPromptPopupOptions): Prom
 			content: "",
 		}) as BoxInterface;
 
-		const confirmWord = options.confirmLabel ?? "Save";
-		const confirmPillText = ` [Enter] ${confirmWord} `;
+		const confirmPillText = ` [Enter]${confirmWord} `;
 		const buttonsBox = box({
 			parent: popup,
 			bottom: 1,
 			left: 2,
-			width: confirmPillText.length + 2 + 12,
+			width: confirmPillText.length + 2 + 11,
 			height: 1,
 			tags: true,
 			mouse: true,
 			autoFocus: false,
-			content: `${tuiPill(confirmPillText, true, theme)}  ${tuiFg("[Esc]", theme.accentText)} ${tuiFg("Cancel", theme.muted)}`,
+			content: `${tuiPill(confirmPillText, true, theme)}  ${tuiFg("[Esc]", theme.accentText)}${tuiFg("Cancel", theme.muted)}`,
 		}) as BoxInterface;
 
 		finish = (result: string | null) => {

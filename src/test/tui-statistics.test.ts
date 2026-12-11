@@ -457,7 +457,7 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 			const h = makeHeadlessScreen(80, 24);
 			const p = renderStatisticsTui(compactSnapshot, { screenFactory: () => h.screen });
 			const txt = collectScreenText(h.screen);
-			expect(txt).toContain("[1] Pulse");
+			expect(txt).toContain("[1]Pulse");
 			expect(txt).toContain("Selected Period (All)");
 			assertZeroInternalRenderingJargon(txt);
 			h.input.write("q");
@@ -475,8 +475,8 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		});
 
 		const pulse80 = collectScreenText(screen);
-		expect(pulse80).toContain("[1] Pulse");
-		expect(pulse80).toContain("[2] Blockers");
+		expect(pulse80).toContain("[1]Pulse");
+		expect(pulse80).toContain("[2]Blockers");
 		expect(pulse80).toContain("Selected Period (All)");
 
 		// Tab 3 shows raw Doc/Decision counts
@@ -607,7 +607,7 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		}
 	});
 
-	it("jumps end-to-end from embedded AppShell [8] Statistics pills and rows into filtered [3] Tasks, [5] Drafts, and [7] Decisions", async () => {
+	it("jumps end-to-end from embedded AppShell [8]Statistics pills and rows into filtered [3]Tasks, [5]Drafts, and [7]Decisions", async () => {
 		const testDir = await mkdtemp(join(tmpdir(), "tui-stats-shell-"));
 		const core = new Core(testDir);
 		await initializeFilesystemTestProject(core, "Shell Drilldown");
@@ -643,7 +643,7 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 				decisions: [decision],
 			});
 
-			const harness = makeHeadlessScreen(160, 38);
+			const harness = makeHeadlessScreen(152, 38);
 			const waitFor = async (pred: () => boolean) => {
 				const deadline = Date.now() + 2000;
 				while (Date.now() < deadline) {
@@ -665,26 +665,26 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 			try {
 				await waitFor(
 					() =>
-						harness.getLine(0).includes("[8] Statistics") && collectScreenText(harness.screen).includes("Ready Now: 1"),
+						harness.getLine(0).includes("[8]Statistics") && collectScreenText(harness.screen).includes("Ready Now: 1"),
 				);
 
-				// Click Ready Now: 1 -> jumps to [3] Tasks filtered to Ready (shows readyTask, hides blockedTask)
+				// Click Ready Now: 1 -> jumps to [3]Tasks filtered to Ready (shows readyTask, hides blockedTask)
 				harness.clickNeedle("Ready Now: 1");
 				await waitFor(
 					() =>
-						harness.getLine(0).includes("[3] Tasks") &&
+						harness.getLine(0).includes("[3]Tasks") &&
 						collectScreenText(harness.screen).includes("Tasks (1)") &&
 						collectScreenText(harness.screen).includes(readyTask.task.id),
 				);
 				expect(collectScreenText(harness.screen)).not.toContain(`○ To Do ${blockedTask.task.id}`);
 
-				// Press 8 -> back to Statistics -> click Drafts to Triage: 1 -> jumps to [5] Drafts
+				// Press 8 -> back to Statistics -> click Drafts to Triage: 1 -> jumps to [5]Drafts
 				harness.input.write("8");
 				await waitFor(() => collectScreenText(harness.screen).includes("Drafts to Triage: 1"));
 				harness.clickNeedle("Drafts to Triage: 1");
 				await waitFor(
 					() =>
-						harness.getLine(0).includes("[5] Drafts") &&
+						harness.getLine(0).includes("[5]Drafts") &&
 						collectScreenText(harness.screen).includes("Draft idea from stats"),
 				);
 

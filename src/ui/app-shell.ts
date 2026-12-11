@@ -646,10 +646,10 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		if (palette.card) {
 			const paletteCloseBadge = box({
 				parent: palette.card,
-				content: " [Esc] Close ",
+				content: " [Esc]Close ",
 				top: -1,
 				right: 1,
-				width: 13,
+				width: 12,
 				height: 1,
 				mouse: true,
 				style: { inverse: true, bold: true },

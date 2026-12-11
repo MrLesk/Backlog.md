@@ -156,9 +156,9 @@ describe("TUI board single-task mover", () => {
 		await withBoard(({ screen, footer }) => {
 			pressKey(screen, "m");
 			expect(footer()).toContain("MOVE MODE");
-			expect(footer()).toContain("{cyan-fg}[Shift+↑↓]{/} Highlight");
-			expect(footer()).toContain("{cyan-fg}[Shift+M]{/} Select");
-			expect(footer()).toContain("{cyan-fg}[Enter]{/} Confirm");
+			expect(footer()).toContain("{cyan-fg}[Shift+↑↓]{/}Highlight");
+			expect(footer()).toContain("{cyan-fg}[Shift+M]{/}Select");
+			expect(footer()).toContain("{cyan-fg}[Enter]{/}Confirm");
 
 			pressKey(screen, "escape");
 			expect(footer()).not.toContain("MOVE MODE");

@@ -156,9 +156,9 @@ function formatSettingRow(row: SettingRow, config: BacklogConfig, theme: Backlog
 		case "dod-item":
 			return `   ${tuiFg(`#${row.index + 1}`, theme.accentText)} ${blessed.helpers.escape(row.text)}`;
 		case "dod-add":
-			return `   ${tuiFg("[+]", theme.accentText, { bold: true })} ${tuiFg("Add Definition of Done Item", theme.ink)}`;
+			return `   ${tuiFg("[+]", theme.accentText, { bold: true })}${tuiFg("Add Definition of Done Item", theme.ink)}`;
 		case "open-config":
-			return ` ${tuiFg("[E]", theme.accentText, { bold: true })} ${tuiFg("Open config.yml in Editor", theme.ink)}`;
+			return ` ${tuiFg("[E]", theme.accentText, { bold: true })}${tuiFg("Open config.yml in Editor", theme.ink)}`;
 	}
 }
 
@@ -271,13 +271,13 @@ export async function mountSettingsTab(ctx: ShellTabContext): Promise<MountedTab
 	});
 	const renderFooter = () => {
 		const parts = [
-			`${tuiFg("[Tab]", theme.accentText)} Next Tab`,
-			`${tuiFg("[Enter/Space]", theme.accentText)} Toggle / Edit`,
-			`${tuiFg("[T]", theme.accentText)} Cycle Theme`,
-			`${tuiFg("[+]", theme.accentText)} Add DoD`,
-			`${tuiFg("[X]", theme.accentText)} Remove DoD`,
-			`${tuiFg("[E]", theme.accentText)} Open config.yml`,
-			`${tuiFg("[q]", theme.accentText)} Quit`,
+			`${tuiFg("[Tab]", theme.accentText)}Next Tab`,
+			`${tuiFg("[Enter/Space]", theme.accentText)}Toggle / Edit`,
+			`${tuiFg("[T]", theme.accentText)}Cycle Theme`,
+			`${tuiFg("[+]", theme.accentText)}Add DoD`,
+			`${tuiFg("[X]", theme.accentText)}Remove DoD`,
+			`${tuiFg("[E]", theme.accentText)}Open config.yml`,
+			`${tuiFg("[q]", theme.accentText)}Quit`,
 		];
 		actionBar.setContent(` ${parts.join(" | ")}`);
 	};

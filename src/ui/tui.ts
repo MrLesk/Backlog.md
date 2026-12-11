@@ -411,12 +411,12 @@ export async function scrollableViewer(content: string, editable = false): Promi
 				height: 1,
 				tags: true,
 				mouse: true,
-				content: ` ${tuiFg("[e]", theme.accentText)} Edit   ${tuiFg("[q]", theme.accentText)} Close`,
+				content: ` ${tuiFg("[e]", theme.accentText)}Edit   ${tuiFg("[q]", theme.accentText)}Close`,
 			}) as BoxInterface;
 			footer.on("click", (mouse: MouseEventData) => {
 				const relX = mouse.x - (footer.aleft ?? 0);
-				if (relX >= 0 && relX <= 10) finish("edit");
-				else if (relX >= 11 && relX <= 22) finish("close");
+				if (relX >= 0 && relX <= 9) finish("edit");
+				else if (relX >= 10 && relX <= 20) finish("close");
 			});
 		}
 

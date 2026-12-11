@@ -240,12 +240,12 @@ export function getTaskComposerLayout(
 function getTaskComposerHelpText(screenWidth: number, compact: boolean): string {
 	// Each variant has to fit the popup width it is shown at, so drop hints as the screen narrows.
 	if (screenWidth < 60) {
-		return " {cyan-fg}[↑↓←→/Tab]{/} Nav | {cyan-fg}[Enter]{/} Choose";
+		return " {cyan-fg}[↑↓←→/Tab]{/}Nav | {cyan-fg}[Enter]{/}Choose";
 	}
 	if (compact) {
-		return " {cyan-fg}[↑↓←→/Tab]{/} Nav | {cyan-fg}[Enter]{/} Choose | {cyan-fg}[Esc]{/} Cancel";
+		return " {cyan-fg}[↑↓←→/Tab]{/}Nav | {cyan-fg}[Enter]{/}Choose | {cyan-fg}[Esc]{/}Cancel";
 	}
-	return " {cyan-fg}[↑↓/←→/Tab]{/} Navigate | {cyan-fg}[Enter/Space]{/} Choose | {cyan-fg}[Esc]{/} Cancel";
+	return " {cyan-fg}[↑↓/←→/Tab]{/}Navigate | {cyan-fg}[Enter/Space]{/}Choose | {cyan-fg}[Esc]{/}Cancel";
 }
 
 type TaskComposerField = "title" | "description" | "dueDate" | "status" | "type" | "priority" | "create" | "cancel";

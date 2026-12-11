@@ -173,13 +173,13 @@ export async function runSuperprojectTasksTui(
 			` ${rootTitle} · All Tasks `,
 			` Tasks (${rows.length}) `,
 			" Details ",
-			" {cyan-fg}[↑↓/jk]{/} Nav | {cyan-fg}[Enter]{/} Open in Project | {cyan-fg}[/]{/} Search | {cyan-fg}[R]{/} Project | {cyan-fg}[Y]{/} Ready | {cyan-fg}[U]{/} Needs feedback | {cyan-fg}[O]{/} Projects Home | {cyan-fg}[q]{/} Quit",
+			" {cyan-fg}[↑↓/jk]{/}Nav | {cyan-fg}[Enter]{/}Open in Project | {cyan-fg}[/]{/}Search | {cyan-fg}[R]{/}Project | {cyan-fg}[Y]{/}Ready | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[O]{/}Projects Home | {cyan-fg}[q]{/}Quit",
 		);
 
 		const renderHeader = () => {
 			const subLabel = filterChoices.find((item) => item.value === subprojectFilter)?.label ?? "All projects";
-			const readyBadge = onlyReady ? "{green-fg}[Ready: ON]{/green-fg}" : "Ready: All";
-			const waitBadge = onlyWaiting ? "{yellow-fg}[Waiting: ON]{/yellow-fg}" : "Waiting: All";
+			const readyBadge = onlyReady ? "{green-fg}Ready: ON{/green-fg}" : "Ready: All";
+			const waitBadge = onlyWaiting ? "{yellow-fg}Waiting: ON{/yellow-fg}" : "Waiting: All";
 			headerBox.setContent(
 				` Search: ${searchText || "{gray-fg}(press /){/gray-fg}"}   |   Project: {bold}${subLabel}{/bold}   |   ${readyBadge}   |   ${waitBadge}`,
 			);
@@ -369,7 +369,7 @@ export async function runSuperprojectSearchTui(
 			` ${rootTitle} · Workspace Search `,
 			` Results (${hits.length}) `,
 			" Preview ",
-			" {cyan-fg}[↑↓/jk]{/} Nav | {cyan-fg}[Enter]{/} Open Task | {cyan-fg}[/]{/} Edit Query | {cyan-fg}[O]{/} Projects Home | {cyan-fg}[q]{/} Quit",
+			" {cyan-fg}[↑↓/jk]{/}Nav | {cyan-fg}[Enter]{/}Open Task | {cyan-fg}[/]{/}Edit Query | {cyan-fg}[O]{/}Projects Home | {cyan-fg}[q]{/}Quit",
 		);
 
 		const renderAll = () => {

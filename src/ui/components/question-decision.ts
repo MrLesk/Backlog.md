@@ -24,7 +24,8 @@ async function readQuestionDecision(screen: ScreenInterface, decision: Decision,
 			height: "80%",
 			onDismiss: () => finish(),
 			onHelpClick: (relX) => {
-				if (relX <= 28) toggleView();
+				const toggleEnd = 1 + 7 + (atSource ? decision.id : source).length + 1;
+				if (relX <= toggleEnd) toggleView();
 				else finish();
 			},
 		});
@@ -52,7 +53,7 @@ async function readQuestionDecision(screen: ScreenInterface, decision: Decision,
 		const present = () => {
 			viewer.setContent(atSource ? questionText : decisionText);
 			viewer.setScrollPerc?.(0);
-			reflow("85%", "80%", ` [Enter] ${atSource ? decision.id : source} | [Esc] Back to task`);
+			reflow("85%", "80%", ` [Enter]${atSource ? decision.id : source} | [Esc]Back to task`);
 			screen.render();
 		};
 		toggleView = () => {

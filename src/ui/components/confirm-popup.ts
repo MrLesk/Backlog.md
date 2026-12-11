@@ -17,7 +17,7 @@ export async function openConfirmPopup(options: {
 		const { popup, close } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
-			helpText: ` ${tuiFg("[Enter/y]", theme.accentText)} Yes | ${tuiFg("[Esc/n]", theme.accentText)} No`,
+			helpText: ` ${tuiFg("[Enter/y]", theme.accentText)}Yes | ${tuiFg("[Esc/n]", theme.accentText)}No`,
 			width: 44,
 			height: 10,
 			onDismiss: () => finish(false),
@@ -36,8 +36,8 @@ export async function openConfirmPopup(options: {
 
 		const confirmWord = options.confirmLabel ?? "Yes";
 		const cancelWord = options.cancelLabel ?? "No";
-		const confirmPillText = ` [Y] ${confirmWord} `;
-		const buttonRowWidth = confirmPillText.length + 3 + 4 + cancelWord.length;
+		const confirmPillText = ` [Y]${confirmWord} `;
+		const buttonRowWidth = confirmPillText.length + 3 + 3 + cancelWord.length;
 
 		const yesBtn = box({
 			parent: popup,
@@ -49,7 +49,7 @@ export async function openConfirmPopup(options: {
 			tags: true,
 			mouse: true,
 			autoFocus: false,
-			content: `${tuiPill(confirmPillText, true, theme)}   ${tuiFg("[N]", theme.accentText)} ${tuiFg(cancelWord, theme.muted)}`,
+			content: `${tuiPill(confirmPillText, true, theme)}   ${tuiFg("[N]", theme.accentText)}${tuiFg(cancelWord, theme.muted)}`,
 		}) as BoxInterface;
 
 		finish = (value: boolean) => {

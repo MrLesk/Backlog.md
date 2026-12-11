@@ -119,7 +119,7 @@ export async function mountDraftsTab(
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[V]", theme.accentText)} Active/Arch | ${tuiFg("[/]", theme.accentText)} Search | ${tuiFg("[N]", theme.accentText)} New Draft | ${tuiFg("[P]", theme.accentText)} Promote | ${tuiFg("[E]", theme.accentText)} Edit | ${tuiFg("[A/R/X]", theme.accentText)} Lifecycle | ${tuiFg("[Y]", theme.accentText)} Yank | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Arch | ${tuiFg("[/]", theme.accentText)}Search | ${tuiFg("[N]", theme.accentText)}New Draft | ${tuiFg("[P]", theme.accentText)}Promote | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[Y]", theme.accentText)}Yank | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
 
 	let visibleDrafts: Task[] = [];
@@ -164,7 +164,7 @@ export async function mountDraftsTab(
 			reader.setMarkdown(
 				showArchived
 					? "*No archived drafts found.*"
-					: "*No active drafts. Press **[N]** or click **[N] New Draft** to capture an idea.*",
+					: "*No active drafts. Press **[N]** or click **[N]New Draft** to capture an idea.*",
 			);
 			ctx.screen.render();
 			return;

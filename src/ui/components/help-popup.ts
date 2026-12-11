@@ -87,8 +87,8 @@ const HELP_POPUP_WIDTH = 62;
 function getHelpText(scrolls: boolean): string {
 	const theme = getTuiTheme();
 	return scrolls
-		? ` ${tuiFg("[↑↓/Wheel]", theme.accentText)} Scroll | ${tuiFg("[Esc/q]", theme.accentText)} Close Help`
-		: ` ${tuiFg("[Esc/q]", theme.accentText)} Close Help`;
+		? ` ${tuiFg("[↑↓/Wheel]", theme.accentText)}Scroll | ${tuiFg("[Esc/q]", theme.accentText)}Close Help`
+		: ` ${tuiFg("[Esc/q]", theme.accentText)}Close Help`;
 }
 
 function getHelpPopupHeight(shortcutCount: number, screenHeight: number): number {

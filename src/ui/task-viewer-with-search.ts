@@ -1317,13 +1317,13 @@ export async function viewTaskEnhanced(
 		if (currentFocus === "filters" && filterFocus) {
 			if (filterFocus === "search") {
 				content =
-					" {cyan-fg}[←/→]{/} Cursor (edge=Prev/Next) | {cyan-fg}[↑/↓]{/} Back to Tasks | {cyan-fg}[Esc]{/} Cancel | {gray-fg}(Live search){/}";
+					" {cyan-fg}[←/→]{/}Cursor (edge=Prev/Next) | {cyan-fg}[↑/↓]{/}Back to Tasks | {cyan-fg}[Esc]{/}Cancel | {gray-fg}(Live search){/}";
 			} else {
-				content = " {cyan-fg}[Enter/Space]{/} Open Picker | {cyan-fg}[←/→]{/} Prev/Next | {cyan-fg}[Esc]{/} Back";
+				content = " {cyan-fg}[Enter/Space]{/}Open Picker | {cyan-fg}[←/→]{/}Prev/Next | {cyan-fg}[Esc]{/}Back";
 			}
 		} else if (currentFocus === "detail") {
 			content =
-				" {cyan-fg}[Tab]{/} View | {cyan-fg}[←]{/} List | {cyan-fg}[↑↓]{/} Scroll | {cyan-fg}[E]{/} Edit | {cyan-fg}[W]{/} Questions | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit";
+				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
 		} else {
 			// Task list help
 			content = getTaskListFooterContent({
@@ -2105,7 +2105,7 @@ export async function createTaskPopup(
 		style: { fg: theme.borderMuted },
 	});
 
-	const closeBadgeContent = popupWidth >= 36 ? " [Esc] Close " : " [Esc] ";
+	const closeBadgeContent = popupWidth >= 36 ? " [Esc]Close " : " [Esc] ";
 	const escBadge = box({
 		parent: popup,
 		content: closeBadgeContent,

@@ -1,4 +1,4 @@
-import { box, list, scrollablebox } from "neo-neo-bblessed";
+import { box, list, scrollablebox, stripBlessedTags } from "neo-neo-bblessed";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import type {
@@ -90,7 +90,7 @@ export function createPopupChrome(options: PopupChromeOptions): {
 
 	popup.setFront?.();
 
-	const closeBadgeContent = resolveDimension(width, screenWidth) >= 36 ? " [Esc] Close " : " [Esc] ";
+	const closeBadgeContent = resolveDimension(width, screenWidth) >= 36 ? " [Esc]Close " : " [Esc] ";
 	const escBadge = box({
 		parent: popup,
 		content: closeBadgeContent,
@@ -142,7 +142,7 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		popup.height = fitToScreen(nextHeight, nextScreenHeight);
 		popup.top = "center";
 		popup.left = "center";
-		const nextBadge = resolveDimension(fittedWidth, nextScreenWidth) >= 36 ? " [Esc] Close " : " [Esc] ";
+		const nextBadge = resolveDimension(fittedWidth, nextScreenWidth) >= 36 ? " [Esc]Close " : " [Esc] ";
 		escBadge.width = nextBadge.length;
 		escBadge.setContent(nextBadge);
 		if (helpText !== undefined) helpBox.setContent(helpText);
@@ -179,7 +179,7 @@ export async function openSingleSelectFilterPopup(options: {
 			title: options.title,
 			helpText:
 				options.helpText ??
-				` ${tuiFg("[↑↓/jk]", theme.accentText)} Navigate | ${tuiFg("[Enter/Click]", theme.accentText)} Select | ${tuiFg("[Esc]", theme.accentText)} Cancel`,
+				` ${tuiFg("[↑↓/jk]", theme.accentText)}Navigate | ${tuiFg("[Enter/Click]", theme.accentText)}Select | ${tuiFg("[Esc]", theme.accentText)}Cancel`,
 			width: "48%",
 			height: "60%",
 			onDismiss: () => finish(null),
@@ -289,18 +289,22 @@ export async function openMultiSelectFilterPopup(options: {
 		let settled = false;
 		let finish: (value: string[] | null) => void = () => {};
 		let applyCurrentSelection: () => void = () => {};
-		const defaultHelp = ` ${tuiFg("[↑↓/jk]", theme.accentText)} Nav | ${tuiFg("[Space/Click]", theme.accentText)} Toggle | ${tuiFg("[Enter]", theme.accentText)} Apply | ${tuiFg("[Esc]", theme.accentText)} Cancel`;
+		const defaultHelp = ` ${tuiFg("[↑↓/jk]", theme.accentText)}Nav | ${tuiFg("[Space/Click]", theme.accentText)}Toggle | ${tuiFg("[Enter]", theme.accentText)}Apply | ${tuiFg("[Esc]", theme.accentText)}Cancel`;
+		const effectiveHelp = options.helpText ?? defaultHelp;
+		const plainHelp = stripBlessedTags(effectiveHelp);
+		const applyCol = plainHelp.indexOf("[Enter]");
+		const cancelCol = plainHelp.indexOf("[Esc]");
 
 		const { popup, close } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
-			helpText: options.helpText ?? defaultHelp,
+			helpText: effectiveHelp,
 			width: "52%",
 			height: "72%",
 			onDismiss: () => finish(null),
 			onHelpClick: (relX) => {
-				if (relX >= 42 && relX <= 58) applyCurrentSelection();
-				else if (relX >= 59) finish(null);
+				if (applyCol >= 0 && relX >= applyCol && (cancelCol < 0 || relX < cancelCol - 1)) applyCurrentSelection();
+				else if (cancelCol >= 0 && relX >= cancelCol - 1) finish(null);
 			},
 		});
 		const contentBox = box({

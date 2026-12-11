@@ -116,7 +116,7 @@ export async function mountDocsTab(
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[V]", theme.accentText)} Active/Arch | ${tuiFg("[/]", theme.accentText)} Search | ${tuiFg("[L]", theme.accentText)} Labels | ${tuiFg("[N]", theme.accentText)} New Doc | ${tuiFg("[E]", theme.accentText)} Edit | ${tuiFg("[A/R/X]", theme.accentText)} Lifecycle | ${tuiFg("[Y]", theme.accentText)} Yank | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Arch | ${tuiFg("[/]", theme.accentText)}Search | ${tuiFg("[L]", theme.accentText)}Labels | ${tuiFg("[N]", theme.accentText)}New Doc | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[Y]", theme.accentText)}Yank | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
 
 	let visibleDocs: Document[] = [];
@@ -164,7 +164,7 @@ export async function mountDocsTab(
 		if (!selected) {
 			actionStrip.update([{ id: "new", shortcut: "N", label: "New Doc", onPress: () => void handleCreate() }]);
 			reader.setMarkdown(
-				"*No documents match the current filter. Press **[N]** or click **[N] New Doc** to create one.*",
+				"*No documents match the current filter. Press **[N]** or click **[N]New Doc** to create one.*",
 			);
 			ctx.screen.render();
 			return;

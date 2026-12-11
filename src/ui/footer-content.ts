@@ -12,15 +12,15 @@ export function getBoardFooterContent(
 	options: { hasRepoSwitcher?: boolean; hasStats?: boolean; tabHint?: string } = {},
 ): string {
 	const tabLabel = options.tabHint ?? "View";
-	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/} Project" : "";
-	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/} Stats" : "";
-	return ` {cyan-fg}[Tab]{/} ${tabLabel}${repoPart}${statsPart} | {cyan-fg}[N]{/} New | {cyan-fg}[/]{/} Search | {cyan-fg}[T/P/I/F/U]{/} Filter | {cyan-fg}[←→/↑↓]{/} Nav | {cyan-fg}[Enter]{/} Details | {cyan-fg}[E/M/A]{/} Edit/Move/Arch | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit`;
+	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
+	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
+	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E/M/A]{/}Edit/Move/Arch | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export function getTaskListFooterContent(options: { hasRepoSwitcher?: boolean; tabHint?: string } = {}): string {
 	const tabLabel = options.tabHint ?? "View";
-	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/} Project" : "";
-	return ` {cyan-fg}[Tab]{/} ${tabLabel}${repoPart} | {cyan-fg}[/]{/} Search | {cyan-fg}[S/T/P/I/L]{/} Filter | {cyan-fg}[U]{/} Needs feedback | {cyan-fg}[W]{/} Questions | {cyan-fg}[↑↓]{/} Nav | {cyan-fg}[E/A]{/} Edit/Arch | {cyan-fg}[Y]{/} Yank | {cyan-fg}[?]{/} Help | {cyan-fg}[q]{/} Quit`;
+	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
+	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart} | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E/A]{/}Edit/Arch | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export interface FooterHitZone {

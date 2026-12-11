@@ -300,12 +300,12 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		const scopePart = opts.embedded ? " " : ` {bold}${scopeBadge}{/bold} `;
 		let col = visibleWidth(scopePart);
 
-		// Clickable window pills: [W] 14d 30d 90d All on wide screens, [W] Win on compact
+		// Clickable window pills: [W] 14d 30d 90d All on wide screens, [W]Win on compact
 		const windowSegments: string[] = [];
 		if (layout.compact) {
 			const winLabel = formatWindowPillLabel(current.trends.windowDays);
-			const winText = `[W] ${winLabel}`;
-			const styled = `${tuiFg("[W]", theme.accentText, { bold: true })} ${tuiFg(winLabel, theme.waiting, { bold: true })}`;
+			const winText = `[W]${winLabel}`;
+			const styled = `${tuiFg("[W]", theme.accentText, { bold: true })}${tuiFg(winLabel, theme.waiting, { bold: true })}`;
 			if (opts.reloadSnapshot) {
 				zones.push({ startCol: col, endCol: col + visibleWidth(winText), onPress: () => void cycleWindow() });
 			}
@@ -355,10 +355,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 				styled = isActive ? tuiPill(rawLabel, true, theme) : tuiFg(rawLabel, theme.muted);
 			} else {
 				const keyTag = `[${idx + 1}]`;
-				rawLabel = isActive ? ` ${keyTag} ${t.label} ` : `${keyTag} ${t.label}`;
+				rawLabel = isActive ? ` ${keyTag}${t.label} ` : `${keyTag}${t.label}`;
 				styled = isActive
 					? tuiPill(rawLabel, true, theme)
-					: `${tuiFg(keyTag, theme.accentText)} ${tuiFg(t.label, theme.muted)}`;
+					: `${tuiFg(keyTag, theme.accentText)}${tuiFg(t.label, theme.muted)}`;
 			}
 			const w = visibleWidth(rawLabel);
 			zones.push({
@@ -383,23 +383,23 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 
 		const tabRange = `1-${tabs.length}`;
 		const switchHint = opts.embedded
-			? `${tuiFg("[←→]", theme.accentText)} Sub-Tab`
-			: `${tuiFg(`[${tabRange}/Tab/←→]`, theme.accentText)} Tab`;
+			? `${tuiFg("[←→]", theme.accentText)}Sub-Tab`
+			: `${tuiFg(`[${tabRange}/Tab/←→]`, theme.accentText)}Tab`;
 		const winHint = opts.reloadSnapshot
-			? ` | ${tuiFg("[W]", theme.accentText)} Window (${formatWindowPillLabel(current.trends.windowDays)})`
+			? ` | ${tuiFg("[W]", theme.accentText)}Window (${formatWindowPillLabel(current.trends.windowDays)})`
 			: "";
 		const contextHints: string[] = [];
 		if (activeTab === "portfolio") {
-			contextHints.push(`${tuiFg("[F]", theme.accentText)} Filter`, `${tuiFg("[O]", theme.accentText)} Sort`);
+			contextHints.push(`${tuiFg("[F]", theme.accentText)}Filter`, `${tuiFg("[O]", theme.accentText)}Sort`);
 		} else if (activeTab === "bottlenecks") {
-			contextHints.push(`${tuiFg("[F]", theme.accentText)} Slice`, `${tuiFg("[A]", theme.accentText)} Age Chart`);
+			contextHints.push(`${tuiFg("[F]", theme.accentText)}Slice`, `${tuiFg("[A]", theme.accentText)}Age Chart`);
 		}
 		if (opts.onSelectTask || opts.onNavigate) {
-			contextHints.push(`${tuiFg("[Enter]", theme.accentText)} Open`);
+			contextHints.push(`${tuiFg("[Enter]", theme.accentText)}Open`);
 		}
 		const ctxPart = contextHints.length > 0 ? ` | ${contextHints.join(" | ")}` : "";
-		const backHint = !opts.embedded && opts.canGoBack ? ` | ${tuiFg("[Bksp]", theme.accentText)} Back` : "";
-		footerText = ` ${switchHint}${winHint}${ctxPart} | ${tuiFg("[↑↓]", theme.accentText)} Scroll${backHint} | ${tuiFg("[q]", theme.accentText)} Quit`;
+		const backHint = !opts.embedded && opts.canGoBack ? ` | ${tuiFg("[Bksp]", theme.accentText)}Back` : "";
+		footerText = ` ${switchHint}${winHint}${ctxPart} | ${tuiFg("[↑↓]", theme.accentText)}Scroll${backHint} | ${tuiFg("[q]", theme.accentText)}Quit`;
 		footerBox.setContent(footerText);
 	};
 

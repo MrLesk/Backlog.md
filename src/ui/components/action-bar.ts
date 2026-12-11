@@ -201,7 +201,7 @@ export interface InlineActionStrip {
 }
 
 function formatPillText(pill: InlineActionPill, theme: ReturnType<typeof getTuiTheme>): string {
-	const keyPrefix = pill.shortcut ? `[${pill.shortcut}] ` : "";
+	const keyPrefix = pill.shortcut ? `[${pill.shortcut}]` : "";
 	if (pill.active) {
 		return tuiPill(` ${keyPrefix}${pill.label} `, true, theme);
 	}
@@ -215,7 +215,7 @@ function formatPillText(pill: InlineActionPill, theme: ReturnType<typeof getTuiT
 	if (pill.shortcut) {
 		const keyColor = pill.tone && pill.tone !== "muted" ? toneColors[pill.tone] : theme.accentText;
 		const labelColor = pill.tone && pill.tone !== "accent" ? toneColors[pill.tone] : theme.ink;
-		return `${tuiFg(`[${pill.shortcut}]`, keyColor, { bold: true })} ${tuiFg(pill.label, labelColor)}`;
+		return `${tuiFg(`[${pill.shortcut}]`, keyColor, { bold: true })}${tuiFg(pill.label, labelColor)}`;
 	}
 	const labelColor = pill.tone ? toneColors[pill.tone] : theme.muted;
 	return tuiFg(` ${pill.label} `, labelColor);

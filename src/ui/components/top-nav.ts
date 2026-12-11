@@ -156,15 +156,15 @@ export class TopNav {
 		const badgeText = badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "" ? ` ${badgeVal}` : "";
 		const active = spec.id === this.activeTab;
 		if (active) {
-			return tuiPill(` ${keyTag} ${baseName}${badgeText} `, true, theme);
+			return tuiPill(` ${keyTag}${baseName}${badgeText} `, true, theme);
 		}
 		if (spec.id === this.hoveredTab) {
-			return ` ${tuiFg(`${keyTag} ${baseName}${badgeText}`, theme.accentText, { underline: true, bold: true })} `;
+			return ` ${tuiFg(`${keyTag}${baseName}${badgeText}`, theme.accentText, { underline: true, bold: true })} `;
 		}
 		if (spec.id === "overview" && badgeText) {
-			return ` ${tuiFg(keyTag, theme.accentText)} ${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
+			return ` ${tuiFg(keyTag, theme.accentText)}${tuiFg(baseName, theme.muted)} ${tuiFg(String(badgeVal), theme.waiting, { bold: true })} `;
 		}
-		return ` ${tuiFg(keyTag, theme.accentText)} ${tuiFg(`${baseName}${badgeText}`, theme.muted)} `;
+		return ` ${tuiFg(keyTag, theme.accentText)}${tuiFg(`${baseName}${badgeText}`, theme.muted)} `;
 	}
 
 	render(): void {
@@ -185,7 +185,7 @@ export class TopNav {
 		});
 
 		const rightControls =
-			totalCols >= 132 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
+			totalCols >= 123 ? ` ${tuiFg("[Ctrl+P]", theme.accentText)} ${tuiFg("[?]", theme.accentText)} ` : "";
 		const rightWidth = visibleWidth(rightControls);
 
 		const budget = Math.max(20, totalCols - brandWidth - rightWidth - 1);

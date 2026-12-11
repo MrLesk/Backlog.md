@@ -160,16 +160,16 @@ export async function mountDecisionsTab(
 		},
 	});
 	const footerParts = [
-		`${tuiFg("[Tab]", theme.accentText)} Next Tab`,
-		`${tuiFg("[V]", theme.accentText)} Active/Arch`,
-		`${tuiFg("[S]", theme.accentText)} Status`,
-		`${tuiFg("[/]", theme.accentText)} Search`,
-		`${tuiFg("[N]", theme.accentText)} New`,
-		`${tuiFg("[E]", theme.accentText)} Edit`,
-		`${tuiFg("[C/D]", theme.accentText)} Accept/Reject`,
-		`${tuiFg("[A/R/X]", theme.accentText)} Lifecycle`,
-		`${tuiFg("[Y]", theme.accentText)} Yank`,
-		`${tuiFg("[q]", theme.accentText)} Quit`,
+		`${tuiFg("[Tab]", theme.accentText)}Next Tab`,
+		`${tuiFg("[V]", theme.accentText)}Active/Arch`,
+		`${tuiFg("[S]", theme.accentText)}Status`,
+		`${tuiFg("[/]", theme.accentText)}Search`,
+		`${tuiFg("[N]", theme.accentText)}New`,
+		`${tuiFg("[E]", theme.accentText)}Edit`,
+		`${tuiFg("[C/D]", theme.accentText)}Accept/Reject`,
+		`${tuiFg("[A/R/X]", theme.accentText)}Lifecycle`,
+		`${tuiFg("[Y]", theme.accentText)}Yank`,
+		`${tuiFg("[q]", theme.accentText)}Quit`,
 	];
 	actionBar.setContent(` ${footerParts.join(" | ")}`);
 
@@ -219,7 +219,7 @@ export async function mountDecisionsTab(
 		if (!selected) {
 			actionStrip.update([{ id: "new", shortcut: "N", label: "New Decision", onPress: () => void handleCreate() }]);
 			reader.setMarkdown(
-				"*No decisions match the current filter. Press **[N]** or click **[N] New Decision** to create one.*",
+				"*No decisions match the current filter. Press **[N]** or click **[N]New Decision** to create one.*",
 			);
 			ctx.screen.render();
 			return;

@@ -117,7 +117,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[V]", theme.accentText)} Active/Done/Arch | ${tuiFg("[←→]", theme.accentText)} Pane | ${tuiFg("[N]", theme.accentText)} New | ${tuiFg("[E]", theme.accentText)} Edit | ${tuiFg("[M]", theme.accentText)} Reassign Task | ${tuiFg("[K/T]", theme.accentText)} Board/Tasks | ${tuiFg("[A/R/X]", theme.accentText)} Lifecycle | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Done/Arch | ${tuiFg("[←→]", theme.accentText)}Pane | ${tuiFg("[N]", theme.accentText)}New | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[M]", theme.accentText)}Reassign Task | ${tuiFg("[K/T]", theme.accentText)}Board/Tasks | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
 
 	let entries: DisplayMilestoneEntry[] = [];

@@ -52,8 +52,8 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 			expect(session.timedOut, session.output).toBe(false);
 			expect(session.exitCode, session.output).toBe(0);
 			expect(session.output).toContain("WAITING");
-			expect(session.output).toContain("[2] Kanban");
-			expect(session.output).toContain("[3] Tasks");
+			expect(session.output).toContain("[2]Kanban");
+			expect(session.output).toContain("[3]Tasks");
 			expect(await readFile(configPath, "utf8")).toContain("./auth-api");
 		} finally {
 			await safeCleanup(root);

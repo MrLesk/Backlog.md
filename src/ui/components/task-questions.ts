@@ -22,12 +22,12 @@ function promptForText(screen: ScreenInterface, title: string, initial = ""): Pr
 		const { popup, close } = createPopupChrome({
 			screen,
 			title,
-			helpText: ` ${tuiFg("[Ctrl+S]", theme.accentText)} Save | ${tuiFg("[Esc]", theme.accentText)} Cancel`,
+			helpText: ` ${tuiFg("[Ctrl+S]", theme.accentText)}Save | ${tuiFg("[Esc]", theme.accentText)}Cancel`,
 			width: "78%",
 			height: 10,
 			onDismiss: () => input?.cancel(),
 			onHelpClick: (relX) => {
-				if (relX <= 16) saveAndClose();
+				if (relX <= 14) saveAndClose();
 				else input?.cancel();
 			},
 		});

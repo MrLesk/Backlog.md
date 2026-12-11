@@ -314,7 +314,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[N]", theme.accentText)} New Task | ${tuiFg("[0]", theme.accentText)} Intro | ${tuiFg("[S]", theme.accentText)} Stats | ${tuiFg("[?]", theme.accentText)} Help | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[N]", theme.accentText)}New Task | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats | ${tuiFg("[?]", theme.accentText)}Help | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
 
 	let rows: SingleOverviewRow[] = [];
@@ -523,9 +523,9 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 			rightBox.height = `100%-${h}`;
 		},
 	});
-	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)} Parent` : "";
+	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)}Parent` : "";
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)} Kanban | ${tuiFg("[Enter/Click]", theme.accentText)} Open | ${tuiFg("[A]", theme.accentText)} Add | ${tuiFg("[X]", theme.accentText)} Remove | ${tuiFg("[0]", theme.accentText)} Intro | ${tuiFg("[S]", theme.accentText)} Stats${backHint} | ${tuiFg("[q]", theme.accentText)} Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Kanban | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[A]", theme.accentText)}Add | ${tuiFg("[X]", theme.accentText)}Remove | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats${backHint} | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
 
 	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
@@ -536,7 +536,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 			"",
 			` ${tuiFg("Workspace Quick Start:", theme.waiting, { bold: true })}`,
 			`  • Press ${tuiFg("[A]", theme.accentText)} to add an initialized Backlog project to this workspace`,
-			`  • Press ${tuiFg("[0]", theme.accentText)} or click ${tuiFg("[0] Intro & Guides", theme.accentText)} for full CLI and agent guides`,
+			`  • Press ${tuiFg("[0]", theme.accentText)} or click ${tuiFg("[0]Intro & Guides", theme.accentText)} for full CLI and agent guides`,
 			`  • Run ${tuiFg("backlog workspace list", theme.accentText)} or ${tuiFg("backlog browser", theme.accentText)} from your shell`,
 		].join("\n");
 

@@ -138,7 +138,7 @@ export async function openSplashPopup(options: OpenSplashPopupOptions): Promise<
 		let closed = false;
 		let finish = () => {};
 
-		const helpText = ` ${tuiFg("[←→/1-4]", theme.accentText)} Guide | ${tuiFg("[↑↓/PgUp/PgDn]", theme.accentText)} Scroll | ${tuiFg("[0/Esc/q]", theme.accentText)} Close`;
+		const helpText = ` ${tuiFg("[←→/1-4]", theme.accentText)}Guide | ${tuiFg("[↑↓/PgUp/PgDn]", theme.accentText)}Scroll | ${tuiFg("[0/Esc/q]", theme.accentText)}Close`;
 		const { popup, close, reflow } = createPopupChrome({
 			screen: options.screen,
 			title: `Backlog.md v${version}`,
