@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext.tsx";
 import type { GromaStatusResponse } from "../web/lib/api.ts";
+import { overviewTaskProject } from "../web/lib/task-links.ts";
 
 const originalFetch = globalThis.fetch;
 const globals = [
@@ -22,6 +24,7 @@ const globals = [
 	"HTMLIFrameElement",
 	"Event",
 	"CustomEvent",
+	"WebSocket",
 	"IS_REACT_ACT_ENVIRONMENT",
 ];
 const originalGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -85,6 +88,56 @@ function renderWithProviders(ui: ReactNode, initialTheme: "light" | "dark" = "da
 }
 
 describe("Architecture navigation and Groma onboarding states", () => {
+	it("resolves embedded tasks in the displayed scope and never guesses a shared task owner", async () => {
+		Object.assign(globalThis, {
+			WebSocket: class {
+				close() {}
+			},
+		});
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const path = new URL(String(input), window.location.origin).pathname;
+			if (path === "/api/groma/status") return Response.json({ cliInstalled: true, architectureInitialized: true });
+			const ids = path.startsWith("/projects/checkout/") ? ["TASK-1"] : ["TASK-1", "TASK-2"];
+			return Response.json({
+				config: { statuses: ["To Do", "Done"] },
+				tasks: ids.map((id) => ({ id, title: id, status: "To Do", labels: [], assignee: [], dependencies: [] })),
+				decisions: [],
+				drafts: [],
+			});
+		}) as typeof fetch;
+		const projects = [
+			{ id: "commerce", path: "./commerce", treePath: "commerce", children: ["checkout"] },
+			{ id: "checkout", path: "./commerce/checkout", treePath: "commerce/checkout", parentId: "commerce" },
+		];
+		function TaskOwner() {
+			return <output>{overviewTaskProject(useLocation())}</output>;
+		}
+		await renderWithProviders(
+			<WorkspaceProvider rootName="Company" projects={projects}>
+				<ArchitecturePage projectId="commerce" />
+				<TaskOwner />
+			</WorkspaceProvider>,
+		);
+		async function openTask(taskId: string, projectKey?: string) {
+			await act(async () => {
+				window.dispatchEvent(
+					new window.MessageEvent("message", {
+						origin: window.location.origin,
+						source: document.querySelector("iframe")?.contentWindow,
+						data: { gromaOpenTask: { taskId, projectKey } },
+					}),
+				);
+			});
+			return document.querySelector("output")?.textContent;
+		}
+
+		expect(await openTask("TASK-1", "root")).toBe("commerce");
+		expect(await openTask("TASK-1", "checkout")).toBe("checkout");
+		expect(await openTask("TASK-1")).toBe("");
+		expect(await openTask("TASK-2")).toBe("commerce");
+		expect(await openTask("TASK-1", "unknown")).toBe("");
+	});
+
 	it("always shows Architecture in SideNavigation on live sessions", async () => {
 		globalThis.fetch = (async () => new Response(JSON.stringify({ version: "2.0.0" }))) as unknown as typeof fetch;
 		await renderWithProviders(<SideNavigation hasArchitecture={false} />);

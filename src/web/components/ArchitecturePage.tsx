@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
@@ -34,19 +35,20 @@ function resolveWorkspaceTaskProjectId(
 	projectKey: string | undefined,
 ): string | undefined {
 	if (projectKey === "root" || projectKey === ".") return projectId ?? ".";
+	const scope = subtreeProjectsOfScope(workspace.projectsWithRoot, projectId);
 	if (projectKey) {
 		const scopedTreePath = targetEntry?.treePath ? `${targetEntry.treePath}/${projectKey}` : projectKey;
-		const match =
-			workspace.projects.find((item) => item.treePath === scopedTreePath) ??
-			workspace.projects.find((item) => item.id === projectKey) ??
-			workspace.projects.find((item) => item.treePath === projectKey) ??
-			workspace.projects.find((item) => item.treePath?.endsWith(`/${projectKey}`));
-		return match?.id;
+		const matches = scope.filter(
+			(item) => item.id === projectKey || item.treePath === scopedTreePath || item.treePath === projectKey,
+		);
+		return matches.length === 1 ? matches[0]?.id : undefined;
 	}
-	const owner = workspace.projects.find((item) =>
+	// A bare ID is only unambiguous once every project in the map has supplied its tasks.
+	if (scope.some((item) => !item.allTasks)) return undefined;
+	const owners = scope.filter((item) =>
 		item.allTasks?.some((itemTask) => itemTask.id.toLowerCase() === taskId.toLowerCase()),
 	);
-	return owner?.id;
+	return owners.length === 1 ? owners[0]?.id : undefined;
 }
 
 function ArchitectureBadgeIcon() {
@@ -272,14 +274,9 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 				if (!taskId) return;
 				const params = new URLSearchParams(location.search);
 				if (workspace && !workspace.selectedId) {
-					const resolvedProject = resolveWorkspaceTaskProjectId(
-						workspace,
-						targetEntry,
-						projectId,
-						taskId,
-						projectKey,
-					);
+					const resolvedProject = resolveWorkspaceTaskProjectId(workspace, targetEntry, projectId, taskId, projectKey);
 					if (resolvedProject) params.set("project", resolvedProject);
+					else params.delete("project");
 				}
 				params.set("task", taskId);
 				const origin = { pathname: location.pathname, search: "" };
