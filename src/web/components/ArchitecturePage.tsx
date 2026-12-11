@@ -8,7 +8,8 @@ import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { fetchGromaStatus, type GromaStatusResponse, installGromaGlobal } from "../lib/api";
 import { gromaElementSearch } from "../lib/groma-links";
-import { readTaskRouteState, taskRouteOf } from "../lib/task-links";
+import { overviewTaskProject, pageBeneath, readTaskRouteState, taskRouteOf } from "../lib/task-links";
+import { useCloseTaskRoute } from "./TaskLink";
 import { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./ui/controls";
 import { ArchitectureIcon } from "./ui/icons";
 
@@ -204,12 +205,16 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const workspace = useWorkspace();
 	const location = useAddressBarLocation();
 	const navigate = useNavigate();
-	const mapEntry = useRef(location.key);
+	const mapEntry = useRef<string | null>(null);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const [dock, setDock] = useState<HTMLElement | null>(null);
 	const initialThemeRef = useRef(theme);
+
 	const openTask = taskRouteOf(location);
-	const elementSearch = gromaElementSearch(location.search);
+	const overviewProject = workspace && !workspace.selectedId ? overviewTaskProject(location) : undefined;
+	const closeTask = useCloseTaskRoute(overviewProject);
+	const mapPage = openTask ? pageBeneath(location, overviewProject) : location;
+	const elementSearch = gromaElementSearch(mapPage.search);
 	useGromaTaskDock(iframeRef, dock, openTask?.presentation === "panel");
 
 	const [status, setStatus] = useState<GromaStatusResponse | null>(null);
@@ -297,10 +302,11 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 
 	useEffect(() => {
 		if (openTask) return;
-		// Back returns to the same history entry. An element link creates a new entry even for the same URL.
-		const returning = location.key === mapEntry.current;
+		// The frame already has the initial view, even when a shared link starts with a task open.
+		// Back returns to the same entry. An explicit element link creates a new one even for the same URL.
+		const newEntry = mapEntry.current !== null && location.key !== mapEntry.current;
 		mapEntry.current = location.key;
-		const message = elementSearch && !returning ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
+		const message = elementSearch && newEntry ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
 		iframeRef.current?.contentWindow?.postMessage(message, window.location.origin);
 	}, [openTask, elementSearch, location.key]);
 
@@ -329,18 +335,12 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 				return;
 			}
 
-			if (event.data.gromaCloseTask && openTask) {
-				const params = new URLSearchParams(location.search);
-				params.delete("task");
-				if (workspace && !workspace.selectedId) params.delete("project");
-				const query = params.toString();
-				navigate({ pathname: location.pathname, search: query ? `?${query}` : "" }, { replace: true });
-			}
+			if (event.data.gromaCloseTask && openTask) closeTask();
 		};
 
 		window.addEventListener("message", handleMessage);
 		return () => window.removeEventListener("message", handleMessage);
-	}, [location, navigate, openTask, projectId, targetEntry, workspace]);
+	}, [location, navigate, openTask, closeTask, projectId, targetEntry, workspace]);
 
 	if (loadingStatus && status === null) {
 		return (

@@ -12,7 +12,7 @@ import { I18nProvider, useI18n } from "../contexts/I18nContext";
 import { ThemeProvider } from "../contexts/ThemeContext";
 import { type ReportDependencyCleanup, useDependencyCleanupNotice } from "../hooks/useDependencyCleanupNotice";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { overviewTaskProject, readTaskRouteState, type TaskPresentation, taskRouteOf } from "../lib/task-links";
+import { overviewTaskProject, pageBeneath, readTaskRouteState, type TaskPresentation, taskRouteOf } from "../lib/task-links";
 import { readActivePanelRecord } from "../lib/record-panel";
 import { projectPageBase } from "../lib/workspace";
 import { TaskPageLayer } from "./Layout";
@@ -143,8 +143,9 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	};
 	const scopeEntry = projectsWithRoot.find((entry) => entry.id === (scopeId ?? "."));
 	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
+	const page = route ? pageBeneath(location, selectedId) : location;
 	const isAllTasks = !workspaceRecords && location.pathname === `${scopeBase}/tasks`;
-	const isArchitecture = !workspaceRecords && location.pathname === `${scopeBase}/architecture`;
+	const isArchitecture = !workspaceRecords && page.pathname === `${scopeBase}/architecture`;
 	const isStatistics = !workspaceRecords && location.pathname === `${scopeBase}/statistics`;
 	const subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics" = isAllTasks
 		? "/tasks"

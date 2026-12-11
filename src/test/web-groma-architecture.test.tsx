@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
 import TaskFileList from "../web/components/TaskFileList.tsx";
+import WorkspacePage from "../web/components/WorkspacePage.tsx";
 import { AddressBarLocationProvider } from "../web/contexts/AddressBarLocationContext.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
@@ -153,7 +154,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(map.searchParams.get("component")).toBe("storefront::wishlist");
 	});
 
-	it("keeps the live map on Back but reopens the linked element on explicit navigation", async () => {
+	it("keeps the live map on Back or Close but focuses an explicit element link", async () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) =>
 			String(input).startsWith("/api/groma/status")
 				? Response.json({ cliInstalled: true, architectureInitialized: true })
@@ -169,6 +170,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 						<Route path="/architecture" element={<ArchitecturePage projectId="storefront" />} />
 					</Routes>
 					<button type="button" onClick={() => navigate(-1)}>Back</button>
+					<Link to="/architecture?component=wishlist">Wishlist</Link>
 				</AddressBarLocationProvider>
 			);
 		}
@@ -177,7 +179,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 				<ProjectMap />
 			</WorkspaceProvider>,
 			"dark",
-			"/architecture?component=wishlist",
+			"/architecture?component=wishlist&task=TASK-1",
 		);
 		const iframe = document.querySelector("iframe");
 		expect(new URL(iframe?.src ?? "").pathname).toBe("/plugins/groma/projects/storefront/");
@@ -185,13 +187,60 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		if (!frame) throw new Error("Missing embedded map");
 		const messages: unknown[] = [];
 		frame.postMessage = (data: unknown) => messages.push(data);
+		function expectTaskClearedInPlace() {
+			expect(messages).toContainEqual({ gromaClearTask: true });
+			expect(messages).not.toContainEqual({ gromaView: "?component=wishlist" });
+			messages.length = 0;
+		}
+
+		await sendMapMessage({ gromaCloseTask: true });
+		expectTaskClearedInPlace();
 		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
 		await act(async () => document.querySelector("button")?.click());
-		expect(messages).toContainEqual({ gromaClearTask: true });
-		expect(messages).not.toContainEqual({ gromaView: "?component=wishlist" });
+		expectTaskClearedInPlace();
 		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
 		await sendMapMessage({ gromaCloseTask: true });
+		expectTaskClearedInPlace();
+		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1" } });
+		await act(async () => document.querySelector("a")!.click());
 		expect(messages).toContainEqual({ gromaView: "?component=wishlist" });
+	});
+
+	it("keeps the workspace map loaded under an expanded task and on return", async () => {
+		const address = "/architecture?component=storefront%3A%3Awishlist";
+		window.history.replaceState(null, "", address);
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const path = new URL(String(input), window.location.origin).pathname;
+			if (path === "/api/groma/status") return Response.json({ cliInstalled: true, architectureInitialized: true });
+			if (path.endsWith("/api/status")) return Response.json({ initialized: true });
+			if (path.endsWith("/api/overview")) return Response.json({ projectName: "Storefront", openTasks: 1 });
+			if (path.endsWith("/api/task/TASK-1")) {
+				return Response.json({ id: "TASK-1", title: "Wishlist", status: "To Do", labels: [], assignee: [], dependencies: [] });
+			}
+			return Response.json([]);
+		}) as typeof fetch;
+		root = createRoot(document.getElementById("root")!);
+		await act(async () => {
+			root!.render(
+				<WorkspaceProvider rootName="Company" projects={[{ id: "storefront", path: "./storefront" }]}>
+					<WorkspacePage />
+				</WorkspaceProvider>,
+			);
+		});
+		const map = document.querySelector("iframe")?.contentDocument;
+		expect(map).toBeTruthy();
+		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1", projectKey: "storefront" } });
+		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
+		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Expand"]')!.click());
+		expect(window.location.pathname).toContain("/TASK-1");
+		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
+		await act(async () => {
+			const back = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+			document.querySelector<HTMLButtonElement>('button[aria-label="Close task"]')!.click();
+			await back;
+		});
+		expect(window.location.pathname + window.location.search).toBe(address);
+		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
 	});
 
 	it("resolves embedded tasks in the displayed scope and never guesses a shared task owner", async () => {
