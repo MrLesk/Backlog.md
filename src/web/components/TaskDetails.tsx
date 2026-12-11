@@ -21,7 +21,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
-import ActionsMenu, { type MenuAction } from "./ActionsMenu";
+import type { MenuAction } from "./ActionsMenu";
 import { DecisionStatusMark, ReplacementDecisionLink } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
@@ -1893,19 +1893,12 @@ export default function TaskDetails({
   const pageActions = isEditing ? (
     editActions
   ) : canEditPreview ? (
-    <>
-      <button type="button" onClick={() => setMode("edit")} disabled={demoting} className={SECONDARY_BUTTON}>
-        <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-          <path d="M10.8 2.8 13.2 5.2 5.5 12.9 2.5 13.5l.6-3zM9.5 4.1l2.4 2.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-        </svg>
-        {t("common.edit")}
-      </button>
-      {moreActions.length > 0 && (
-        <div className="relative">
-          <ActionsMenu label={t("common.moreActions")} actions={moreActions} menuClassName="absolute right-0 top-full mt-1 w-48" disabled={demoting} />
-        </div>
-      )}
-    </>
+    <button type="button" onClick={() => setMode("edit")} disabled={demoting} className={SECONDARY_BUTTON}>
+      <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+        <path d="M10.8 2.8 13.2 5.2 5.5 12.9 2.5 13.5l.6-3zM9.5 4.1l2.4 2.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      </svg>
+      {t("common.edit")}
+    </button>
   ) : canRestore || canDelete ? (
     <ArchivedRecordActions
       canRestore={canRestore}
@@ -1994,6 +1987,7 @@ export default function TaskDetails({
       onClose={closeTask}
       closeDisabled={demoting}
       actions={pageActions}
+      moreActions={canEditPreview ? moreActions : undefined}
       notices={notices}
       heading={
         mode === "edit" ? (

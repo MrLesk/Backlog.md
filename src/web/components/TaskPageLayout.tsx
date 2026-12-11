@@ -6,6 +6,7 @@ import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import { APP_PAGES, pageLabelOf } from "../lib/app-pages.ts";
 import { buildPopPanelNavigation, readPanelNavigationState } from "../lib/record-panel.ts";
 import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-links.ts";
+import ActionsMenu, { type MenuAction } from "./ActionsMenu";
 import { getEditorToolbarLabels } from "./markdown-editor/labels.ts";
 import { Breadcrumb } from "./PageHeader";
 import { Button, CloseIcon, ExpandIcon, IconButton } from "./ui";
@@ -27,8 +28,9 @@ interface TaskPageLayoutProps {
 	onClose: () => void;
 	/** While true, the page cannot be closed (a demotion is running). */
 	closeDisabled?: boolean;
-	/** The controls before the close button: Edit and More actions, or Cancel and Save. */
+	/** The main controls, such as Edit or Cancel and Save. */
 	actions?: ReactNode;
+	moreActions?: MenuAction[];
 	/** Messages above the title, such as the read-only note. */
 	notices?: ReactNode;
 	/** The title, or the field that edits it. */
@@ -60,6 +62,7 @@ export default function TaskPageLayout({
 	onClose,
 	closeDisabled = false,
 	actions,
+	moreActions = [],
 	notices,
 	heading,
 	main,
@@ -150,12 +153,25 @@ export default function TaskPageLayout({
 			{t("taskDetails.expand")}
 		</Button>
 	));
+	const iconVariant = inMap ? "secondary" : "quiet";
 	const controls = (
 		<div className="ml-auto flex shrink-0 items-center gap-1.5">
 			{!file && actions}
+			{!file && moreActions.length > 0 && (
+				<div className="relative">
+					<ActionsMenu
+						label={t("common.moreActions")}
+						actions={moreActions}
+						menuClassName="absolute right-0 top-full mt-1 w-48"
+						size={inMap ? "md" : "sm"}
+						variant={iconVariant}
+						disabled={closeDisabled}
+					/>
+				</div>
+			)}
 			{expandButton}
 			<IconButton
-				variant={inMap ? "secondary" : "quiet"}
+				variant={iconVariant}
 				label={t("taskDetails.closeTask")}
 				disabled={closeDisabled}
 				onClick={onClose}

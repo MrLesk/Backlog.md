@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type ControlSize, IconButton, MoreHorizontalIcon, POPOVER_ITEM, POPOVER_MENU } from "./ui";
+import { type ButtonVariant, type ControlSize, IconButton, MoreHorizontalIcon, POPOVER_ITEM, POPOVER_MENU } from "./ui";
 
 export interface MenuAction {
 	label: string;
@@ -18,6 +18,7 @@ interface ActionsMenuProps {
 	menuClassName: string;
 	disabled?: boolean;
 	size?: ControlSize;
+	variant?: ButtonVariant;
 }
 
 /**
@@ -25,7 +26,7 @@ interface ActionsMenuProps {
  * focus to the button, and choosing an action closes it and returns focus to the button before the action runs, so a
  * confirmation the action asks for and the person cancels leaves focus on the button.
  */
-export default function ActionsMenu({ label, actions, menuClassName, disabled = false, size = "sm" }: ActionsMenuProps) {
+export default function ActionsMenu({ label, actions, menuClassName, disabled = false, size = "sm", variant }: ActionsMenuProps) {
 	const [isOpen, setIsOpen] = useState(false);
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -55,6 +56,7 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 				ref={buttonRef}
 				label={label}
 				size={size}
+				variant={variant}
 				active={isOpen}
 				onClick={() => setIsOpen((open) => !open)}
 				disabled={disabled}
