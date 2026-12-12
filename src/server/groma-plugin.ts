@@ -423,6 +423,9 @@ export class GromaPluginHost {
 	async proxyRequest(req: Request, disableTimeout?: (req: Request) => void): Promise<Response> {
 		const incoming = new URL(req.url);
 		const suffix = incoming.pathname.slice(GROMA_PLUGIN_PREFIX.length);
+		if (suffix.startsWith("//") || suffix.includes("\\")) {
+			return new Response("Invalid Groma path", { status: 400 });
+		}
 		if (suffix === "" || (/^\/(?:projects|linked)\/[^/]+$/.test(suffix) && !suffix.endsWith("/"))) {
 			return Response.redirect(`${incoming.pathname}/${incoming.search}`, 302);
 		}
@@ -434,7 +437,11 @@ export class GromaPluginHost {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 503 });
 		}
 
-		const upstreamUrl = new URL(`${suffix || "/"}${incoming.search}`, origin);
+		// Only the local Groma process supplies the origin. Treat the request path as data.
+		const upstreamUrl = new URL(origin);
+		upstreamUrl.pathname = suffix;
+		upstreamUrl.search = incoming.search;
+
 		const headers = new Headers();
 		const contentType = req.headers.get("content-type");
 		if (contentType) headers.set("content-type", contentType);
