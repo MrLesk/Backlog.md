@@ -379,6 +379,44 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("keeps subtask IDs and titles visible in the list and on the board at 80 columns", async () => {
+		const parent = await core.createTaskFromInput({
+			title: "Totals",
+			status: "In Progress",
+			type: "feature",
+			priority: "high",
+			acceptanceCriteria: [{ text: "Sum items" }],
+		});
+		const child = await core.createTaskFromInput({
+			title: "Badge",
+			parentTaskId: parent.task.id,
+			status: "To Do",
+			type: "enhancement",
+			dueDate: "2027-01-05",
+		});
+		const harness = createHeadlessHarness(80, 24);
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("[W]Questions"));
+			const rows = harness
+				.getLines()
+				.map((line) => line.slice(0, 32))
+				.join("\n");
+			expect(rows).toContain(`${child.task.id} - Badge`);
+			expect(rows).toContain(`${parent.task.id} ↑ Totals`);
+			expect(rows).toContain("0/1");
+			expect(harness.getText()).not.toContain("[Shift+D]");
+			harness.typeText("2");
+			await harness.waitFor(() => harness.isTopTabActive("[2]Kanban") && harness.getText().includes(child.task.id));
+			expect(harness.getText()).toContain(`${child.task.id} - Badge`);
+			expect(harness.getText()).toContain(`${parent.task.id} - Totals`);
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("reads the selected task's saved architecture from Tasks and Kanban and returns to the same details", async () => {
 		const directory = join(testDir, ".groma");
 		const components = join(directory, "systems/web/containers/site/components");

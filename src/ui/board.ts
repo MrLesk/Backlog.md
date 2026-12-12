@@ -16,7 +16,6 @@ import { compareTaskIds, sortTasks } from "../utils/task-sorting.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 import { taskContentSignature } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
-import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
@@ -38,8 +37,7 @@ import {
 } from "./footer-content.ts";
 import { getStatusIcon } from "./status-icon.ts";
 import { archiveTaskFromTui, formatArchiveNotice, formatEditTaskOutcomeNotice } from "./task-lifecycle.ts";
-import { createTaskRowPrefix, type TaskRowPrefix } from "./task-row-prefix.ts";
-import { formatTaskTypeBadge } from "./task-type.ts";
+import { createTaskRowFormatter } from "./task-row.ts";
 import {
 	createTaskPopup,
 	resolveListBoundaryNavigation,
@@ -192,53 +190,6 @@ export function prepareBoardColumns(
 		const orderedTasks = buildColumnTasks(items, byId, isTerminalStatus(status, configuredStatuses));
 		return { status, tasks: orderedTasks };
 	});
-}
-
-export function formatTaskListItem(
-	task: Task,
-	isMoving = false,
-	dateFormat?: string,
-	// Board columns already name the status, so the prefix here is progress alone. Rendering a
-	// lone row aligns it against itself.
-	formatPrefix: TaskRowPrefix = createTaskRowPrefix([task], { showStatus: false }),
-): string {
-	const assignee = task.assignee?.[0]
-		? ` {cyan-fg}${task.assignee[0].startsWith("@") ? task.assignee[0] : `@${task.assignee[0]}`}{/}`
-		: "";
-	const labels = task.labels?.length ? ` {yellow-fg}[${task.labels.join(", ")}]{/}` : "";
-	const dueDate = task.dueDate ? ` {gray-fg}(due ${formatUtcDateForDisplay(task.dueDate, { dateFormat })}){/}` : "";
-	const typeBadge = formatTaskTypeBadge(task.type);
-	const type = typeBadge ? ` ${typeBadge}` : "";
-	const isCrossBranch = Boolean((task as Task & { branch?: string }).branch);
-	const branch = isCrossBranch ? ` {green-fg}(${(task as Task & { branch?: string }).branch}){/}` : "";
-	// The prefix stays outside the row-level color tags: its own {/} would close them, and
-	// keeping it there also holds the reserved columns still while a task moves.
-	const prefix = formatPrefix(task);
-
-	// Cross-branch tasks are dimmed to indicate read-only status
-	const content = `{bold}${task.id}{/bold}${type}${dueDate} - ${task.title}${assignee}${labels}${branch}`;
-	if (isMoving) {
-		return `${prefix}{magenta-fg}► ${content}{/}`;
-	}
-	if (isCrossBranch) {
-		return `${prefix}{gray-fg}${content}{/}`;
-	}
-	return `${prefix}${content}`;
-}
-
-function buildRenderedTaskListItems(
-	tasks: Task[],
-	movingTaskIds?: ReadonlySet<string>,
-	dateFormat?: string,
-): { rich: string[]; plain: string[] } {
-	const formatPrefix = createTaskRowPrefix(tasks, { showStatus: false });
-	const rich = tasks.map((task) =>
-		formatTaskListItem(task, movingTaskIds?.has(task.id) ?? false, dateFormat, formatPrefix),
-	);
-	return {
-		rich,
-		plain: rich.map((item) => stripBlessedFgTags(item)),
-	};
 }
 
 function formatColumnLabel(status: string, count: number, configuredStatuses: string[]): string {
@@ -711,8 +662,13 @@ export async function renderBoardTui(
 			syncColumnSelectionDisplay(column, active);
 		};
 
-		const getFormattedItems = (tasks: Task[]) =>
-			buildRenderedTaskListItems(tasks, moveOp ? new Set(getMoveSetIds(moveOp)) : undefined, options?.dateFormat);
+		const getFormattedItems = (tasks: Task[], taskList: ListInterface) => {
+			const width = typeof taskList.width === "number" ? taskList.width : getTerminalWidth();
+			const formatRow = createTaskRowFormatter(tasks, { view: "board", width, dateFormat: options?.dateFormat });
+			const moving = moveOp ? new Set(getMoveSetIds(moveOp)) : undefined;
+			const rich = tasks.map((task) => formatRow(task, moving?.has(task.id)));
+			return { rich, plain: rich.map((item) => stripBlessedFgTags(item)) };
+		};
 
 		const canHandleColumnPointer = (): boolean =>
 			!programmaticColumnSelection &&
@@ -794,7 +750,7 @@ export async function renderBoardTui(
 					style: { bg: "default", selected: {} },
 				}) as ListInterface;
 
-				const renderedItems = getFormattedItems(columnData.tasks);
+				const renderedItems = getFormattedItems(columnData.tasks, taskList);
 				taskList.setItems(renderedItems.rich);
 				columns.push({
 					status: columnData.status,
@@ -926,7 +882,7 @@ export async function renderBoardTui(
 				if (!column) return;
 				column.status = columnData.status;
 				column.tasks = columnData.tasks;
-				const renderedItems = getFormattedItems(columnData.tasks);
+				const renderedItems = getFormattedItems(columnData.tasks, column.list);
 				column.richItems = renderedItems.rich;
 				column.plainItems = renderedItems.plain;
 				column.highlightedIndex = undefined;

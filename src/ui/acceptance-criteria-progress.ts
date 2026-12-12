@@ -44,7 +44,7 @@ export function formatAcceptanceCriteriaSummarySuffix(task: Task): string {
 /**
  * Format live acceptance-criteria completion for one-line TUI task summaries: a pie glyph
  * and the checked/total count for In Progress tasks with criteria, empty for every other
- * row. createTaskRowPrefix reserves the column this occupies.
+ * row. createTaskRowFormatter reserves the column this occupies.
  *
  * The glyph is wrapped in a deliberate blessed color tag and no task-derived text enters
  * the cell, so callers can embed the result in tag-parsed content without escaping.

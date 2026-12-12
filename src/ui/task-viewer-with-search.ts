@@ -81,7 +81,7 @@ import {
 	formatEditTaskOutcomeNotice,
 	formatReadOnlyNotice,
 } from "./task-lifecycle.ts";
-import { createTaskRowPrefix, type TaskRowPrefix } from "./task-row-prefix.ts";
+import { createTaskRowFormatter } from "./task-row.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
 import {
@@ -155,34 +155,6 @@ function applyTaskListFilterPick(
 
 export interface TasksMountedController extends MountedTabController {
 	getSelectedTask(): Task | undefined;
-}
-
-export function formatTaskViewerListItem(
-	task: Task,
-	dateFormat?: string,
-	configuredPriorities?: readonly string[],
-	// The list mixes statuses and nothing else names them, so the prefix carries the status
-	// label. Rendering a lone row aligns it against itself.
-	formatPrefix: TaskRowPrefix = createTaskRowPrefix([task], { showStatus: true }),
-): string {
-	const assigneeText = task.assignee?.length
-		? ` {cyan-fg}${task.assignee[0]?.startsWith("@") ? task.assignee[0] : `@${task.assignee[0]}`}{/}`
-		: "";
-	const labelsText = task.labels?.length ? ` {yellow-fg}[${task.labels.join(", ")}]{/}` : "";
-	const typeBadge = formatTaskTypeBadge(task.type);
-	const typeText = typeBadge ? ` ${typeBadge}` : "";
-	// The priority marker takes the place of the dash between ID and title, so it adds no columns
-	// and cannot push the title out of a narrow list.
-	const titleSeparator = formatPriorityMarker(task.priority, configuredPriorities) || "-";
-	const dueDateText = task.dueDate ? ` {gray-fg}(due ${formatDateForDisplay(task.dueDate, { dateFormat })}){/}` : "";
-	const isCrossBranch = Boolean((task as Task & { branch?: string }).branch);
-	const branchText = isCrossBranch ? ` {green-fg}(${(task as Task & { branch?: string }).branch}){/}` : "";
-
-	// The prefix keeps its own color tags, whose {/} would close the cross-branch dim, so the
-	// dim starts at the task id.
-	const prefix = formatPrefix(task);
-	const content = `{bold}${task.id}{/bold}${typeText}${dueDateText} ${titleSeparator} ${task.title}${assigneeText}${labelsText}${branchText}`;
-	return `${prefix}${isCrossBranch ? `{gray-fg}${content}{/}` : content}`;
 }
 
 export function buildTaskViewerMilestoneFilterModel(
@@ -859,11 +831,22 @@ export async function viewTaskEnhanced(
 		return sectionTasks(limitedTasks, options.sort, statuses).flatMap((section) => section.tasks);
 	}
 
+	function taskRowFormatter() {
+		const paneWidth = typeof taskListPane.width === "number" ? taskListPane.width : getTerminalWidth();
+		return createTaskRowFormatter(filteredTasks, {
+			view: "list",
+			width: paneWidth - 4,
+			dateFormat,
+			statuses,
+			priorities: priorityOrder,
+		});
+	}
+
 	// Recomputes the rows and refreshes the task list, keeping the selection on the same task. When
 	// that task is no longer among the rows, the selection moves to the first row.
 	function applyFilters() {
 		filteredTasks = listRows();
-		taskRowPrefix = createTaskRowPrefix(filteredTasks, { showStatus: true, statuses });
+		formatRow = taskRowFormatter();
 
 		// Update the task list label
 		if (taskListPane.setLabel) {
@@ -1012,7 +995,7 @@ export async function viewTaskEnhanced(
 			left: 1,
 			width: "100%-4",
 			height: "100%-3",
-			itemRenderer: (task: Task) => formatTaskViewerListItem(task, dateFormat, priorityOrder, taskRowPrefix),
+			itemRenderer: (task: Task) => formatRow(task),
 			onSelect: (selected: Task | Task[]) => {
 				const selectedTask = Array.isArray(selected) ? selected[0] : selected;
 				void applySelection(selectedTask || null);
@@ -1572,6 +1555,7 @@ export async function viewTaskEnhanced(
 	let viewerClosed = false;
 	const handleResize = () => {
 		filterHeader.rebuild();
+		formatRow = taskRowFormatter();
 		taskList?.updateItems(filteredTasks);
 		updateHelpBar();
 	};
@@ -1743,7 +1727,7 @@ export async function viewTaskEnhanced(
 
 	// The rows the list shows. applyFilters() replaces them whenever the tasks or the filters change.
 	let filteredTasks = listRows();
-	let taskRowPrefix = createTaskRowPrefix(filteredTasks, { showStatus: true, statuses });
+	let formatRow = taskRowFormatter();
 
 	// A list opened on a chosen task keeps showing that task's details even when the list has no
 	// rows (a draft opened in a project without tasks, for example). Otherwise it starts on its

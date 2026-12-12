@@ -245,7 +245,9 @@ export function createInlineActionStrip(options: {
 
 	let zones: Array<{ startCol: number; endCol: number; onPress: () => void }> = [];
 
-	const update = (pills: readonly InlineActionPill[], prefixText = "") => {
+	let pills = options.pills ?? [];
+	let prefixText = options.prefixText ?? "";
+	const layout = () => {
 		const theme = getTuiTheme();
 		zones = [];
 		let line = prefixText;
@@ -265,11 +267,12 @@ export function createInlineActionStrip(options: {
 		const gapCount = renderedPills.length - (cursor > 0 ? 0 : 1);
 		const gap = cursor + pillsWidth + Math.max(0, gapCount) * 2 <= boxCols ? "  " : " ";
 		for (const { pill, rendered } of renderedPills) {
+			const w = visibleWidth(rendered);
+			if (cursor && cursor + gap.length + w > boxCols) break;
 			if (cursor > 0) {
 				line += gap;
 				cursor += gap.length;
 			}
-			const w = visibleWidth(rendered);
 			zones.push({ startCol: cursor, endCol: cursor + w, onPress: pill.onPress });
 			line += rendered;
 			cursor += w;
@@ -288,13 +291,16 @@ export function createInlineActionStrip(options: {
 		}
 	});
 
-	if (options.pills) {
-		update(options.pills, options.prefixText);
-	}
+	stripBox.on("resize", layout);
+	layout();
 
 	return {
 		box: stripBox,
-		update,
+		update(nextPills, nextPrefix = "") {
+			pills = nextPills;
+			prefixText = nextPrefix;
+			layout();
+		},
 		destroy: () => stripBox.destroy(),
 	};
 }
