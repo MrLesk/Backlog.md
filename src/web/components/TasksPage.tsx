@@ -248,7 +248,8 @@ export default function TasksPage({
 		() => ({ all: taskHierarchy, visible: visibleTaskHierarchy, isFiltered: filtered }),
 		[taskHierarchy, visibleTaskHierarchy, filtered],
 	);
-	const showsNoMatches = filtered && !effectiveLoading && visibleTasks.length === 0;
+	// Flow shows its own empty state below the milestone picker so the filter stays usable.
+	const showsNoMatches = layout !== "flow" && filtered && !effectiveLoading && visibleTasks.length === 0;
 	const showsEmptyOnboarding =
 		recordState === "active" && !filtered && !effectiveLoading && !effectiveError && sourceTasks.length === 0;
 

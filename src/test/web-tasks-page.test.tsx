@@ -267,6 +267,25 @@ describe("Tasks page layouts", () => {
 		expect(selectedId()).toBe(finish.id);
 	});
 
+	it("keeps the Flow milestone picker available to recover from no matches without clearing other filters", async () => {
+		const page = renderPage("/flow?assignee=alice", {
+			tasks: withReadiness(TASKS, { tasks: TASKS, archivedTasks: [], statuses: STATUSES }),
+		});
+		const milestone = () => select(page, "Filter by milestone");
+		await setSelectValue(milestone(), "__none");
+
+		expect(milestone().closest("[hidden]")).toBeNull();
+		expect(comboboxValue(milestone())).toBe("__none");
+		expect(page.textContent).toContain("No tasks match these filters");
+		expect(page.textContent).not.toContain("No open tasks");
+
+		await setSelectValue(milestone(), "");
+		expect(search().has("milestone")).toBe(false);
+		expect(search().get("assignee")).toBe("alice");
+		expect(page.textContent).toContain("Fix login bug");
+		expect(page.textContent).not.toContain("Write docs");
+	});
+
 	it("keeps Ready in the Flow filter panel and carries it between layouts with the milestone", async () => {
 		const tasks = [
 			createTask({ title: "Build", milestone: "m-1" }),

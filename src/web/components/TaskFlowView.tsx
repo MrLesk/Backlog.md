@@ -153,7 +153,9 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 				)}
 				{!compact && graph.independent.length > 0 && group(t(graph.columns.size ? "flow.independent" : "flow.now"), graph.independent)}
 				{graph.stalled.length > 0 && group(t("flow.unresolved"), graph.stalled)}
-				{!nodes.length && <p className="py-6 text-sm text-ink-2">{t("flow.empty")}</p>}
+				{!nodes.length && (
+					<p className="py-6 text-sm text-ink-2">{t(visibleTasks.length ? "flow.empty" : "tasks.noTasksMatch")}</p>
+				)}
 			</div>
 			{selected && (
 				<div className="flow-detail panel-gutter sticky bottom-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-surface py-3">
