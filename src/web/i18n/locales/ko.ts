@@ -703,6 +703,7 @@ export const ko = {
 	"onboarding.copiedPrompt": "프롬프트 복사됨",
 
 	"architecture.loadingStatus": "Groma 상태 확인 중...",
+	"architecture.projectUnavailable": "Groma에서 일치하는 프로젝트를 찾을 수 없습니다.",
 	"architecture.upgradeTitle": "지도를 열려면 Groma를 업데이트하세요",
 	"architecture.upgradeBody": "현재 설치된 Groma에서는 프로젝트를 스캔하지 않고 지도를 열 수 없습니다.",
 	"architecture.upgradeAction": "Groma 업데이트",

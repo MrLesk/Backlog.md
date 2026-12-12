@@ -704,6 +704,7 @@ export const fr = {
 	"onboarding.copiedPrompt": "Prompt copié",
 
 	"architecture.loadingStatus": "Vérification de Groma...",
+	"architecture.projectUnavailable": "Groma n’a pas trouvé le projet correspondant.",
 	"architecture.upgradeTitle": "Mettre à jour Groma pour ouvrir la carte",
 	"architecture.upgradeBody": "La version installée de Groma ne peut pas ouvrir la carte sans analyser votre projet.",
 	"architecture.upgradeAction": "Mettre à jour Groma",

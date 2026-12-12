@@ -14,6 +14,7 @@ import type {
 	GromaInstallerInfo,
 	GromaInstallResponse,
 	GromaPackageManager,
+	GromaProjectLink,
 	GromaStatusResponse,
 } from "../types/groma.ts";
 import { getVersion } from "../utils/version.ts";
@@ -96,17 +97,18 @@ export function resolveGromaCommand(): string[] | null {
 	return null;
 }
 
+async function readGromaOutput(args: string[], cwd?: string): Promise<string> {
+	const proc = Bun.spawn(args, { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+	const [exitCode, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+	return exitCode === 0 ? output : "";
+}
+
 async function inspectGromaCli() {
 	const command = resolveGromaCommand();
 	if (!command) return null;
 	try {
-		const proc = Bun.spawn([...command, "web", "--help"], {
-			stdin: "ignore",
-			stdout: "pipe",
-			stderr: "ignore",
-		});
-		const [exitCode, helpText] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-		const options = exitCode === 0 ? helpText.split(/\s+/) : [];
+		const helpText = await readGromaOutput([...command, "web", "--help"]);
+		const options = helpText.split(/\s+/);
 		return {
 			command,
 			needsUpgrade: !options.includes("--no-scan"),
@@ -114,6 +116,24 @@ async function inspectGromaCli() {
 		};
 	} catch {
 		return null;
+	}
+}
+
+interface GromaMount {
+	root: string;
+	key: string;
+	treePath: string;
+	found: boolean;
+}
+
+async function listGromaProjects(command: string[], cwd: string): Promise<GromaMount[]> {
+	try {
+		const output = await readGromaOutput([...command, "project", "list", "--json"], cwd);
+		const { projects } = JSON.parse(output) as { projects: GromaMount[] };
+		return projects.filter((project) => project.found);
+	} catch {
+		// Without a directory match a same-named project could be a different checkout.
+		return [];
 	}
 }
 
@@ -135,7 +155,7 @@ export class GromaPluginHost {
 	private child: Subprocess<"ignore", "pipe", "pipe"> | null = null;
 	private gromaOrigin: string | null = null;
 	private starting: Promise<string> | null = null;
-	private installing: Promise<GromaInstallResponse> | null = null;
+	private installing: Promise<Omit<GromaInstallResponse, "status">> | null = null;
 	private ephemeralThemes: EphemeralGromaThemes | null = null;
 
 	constructor(
@@ -163,11 +183,43 @@ export class GromaPluginHost {
 		return false;
 	}
 
+	private async resolveMapProjects(command: string[], projectId?: string) {
+		const idsByRoot = new Map<string, string>();
+		for (const project of this.getProjects()) {
+			if (!project.id || project.id === ".") continue;
+			const root = await realpath(project.core.filesystem.rootDir).catch(() => null);
+			if (root) idsByRoot.set(root, project.id);
+		}
+		if (!idsByRoot.size) return {};
+
+		const workspace = await listGromaProjects(command, this.rootDir);
+		let mountKey: string | undefined;
+		let onMap = workspace;
+		if (projectId && projectId !== ".") {
+			const mount = workspace.find((item) => idsByRoot.get(item.root) === projectId);
+			if (!mount) return {};
+			mountKey = mount.key;
+			// A nested map assigns keys again, without collisions from other branches.
+			const hasChildren = workspace.some((item) => item.treePath.startsWith(`${mount.treePath}/`));
+			onMap = hasChildren ? await listGromaProjects(command, mount.root) : [];
+		}
+
+		const projectLinks: GromaProjectLink[] = [];
+		for (const item of onMap) {
+			const backlogId = idsByRoot.get(item.root);
+			if (backlogId) projectLinks.push({ backlogId, gromaKey: item.key });
+		}
+		return { mountKey, projectLinks };
+	}
+
 	async getStatus(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaStatusResponse> {
 		const running = this.isRunning();
 		const cli = running ? null : await inspectGromaCli();
+		const command = running ? resolveGromaCommand() : cli?.command;
+		const projects = command && !cli?.needsUpgrade ? await this.resolveMapProjects(command, options.projectId) : {};
 		const installer = await detectGromaInstaller();
 		return {
+			...projects,
 			cliInstalled: running || cli !== null,
 			needsUpgrade: cli?.needsUpgrade ?? false,
 			architectureInitialized: this.isProjectInitialized(options.projectId),
@@ -179,15 +231,14 @@ export class GromaPluginHost {
 	}
 
 	async installGromaCli(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaInstallResponse> {
-		if (this.installing) return await this.installing;
-		this.installing = (async () => {
+		// Tabs share the global install, but each requested map has its own project keys.
+		this.installing ??= (async () => {
 			const installer = await detectGromaInstaller();
 			if (!installer.manager || !installer.command) {
 				return {
 					success: false,
 					command: "",
 					output: "Neither bun nor npm was found on PATH.",
-					status: await this.getStatus(options),
 				};
 			}
 			const args = gromaInstallCommandArgs(installer.manager);
@@ -207,17 +258,13 @@ export class GromaPluginHost {
 				new Response(proc.stderr).text().catch(() => ""),
 			]);
 			const output = [stdoutText.trim(), stderrText.trim()].filter(Boolean).join("\n");
-			const status = await this.getStatus(options);
-			return {
-				success: exitCode === 0 && status.cliInstalled && !status.needsUpgrade,
-				command: installer.command,
-				output,
-				status,
-			};
+			return { success: exitCode === 0, command: installer.command, output };
 		})().finally(() => {
 			this.installing = null;
 		});
-		return await this.installing;
+		const result = await this.installing;
+		const status = await this.getStatus(options);
+		return { ...result, status, success: result.success && status.cliInstalled && !status.needsUpgrade };
 	}
 
 	private isAuthorizedWorkRequest(req: Request): boolean {

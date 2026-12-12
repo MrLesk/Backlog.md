@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { GromaStatusResponse } from "../../types/groma";
+import type { GromaProjectLink, GromaStatusResponse } from "../../types/groma";
 import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -34,7 +34,7 @@ interface GromaOpenTaskMessage {
 
 function resolveWorkspaceTaskProjectId(
 	workspace: NonNullable<ReturnType<typeof useWorkspace>>,
-	targetEntry: { treePath?: string } | undefined,
+	links: GromaProjectLink[] | undefined,
 	projectId: string | undefined,
 	taskId: string,
 	projectKey: string | undefined,
@@ -42,11 +42,8 @@ function resolveWorkspaceTaskProjectId(
 	if (projectKey === "root" || projectKey === ".") return projectId ?? ".";
 	const scope = subtreeProjectsOfScope(workspace.projectsWithRoot, projectId);
 	if (projectKey) {
-		const scopedTreePath = targetEntry?.treePath ? `${targetEntry.treePath}/${projectKey}` : projectKey;
-		const matches = scope.filter(
-			(item) => item.id === projectKey || item.treePath === scopedTreePath || item.treePath === projectKey,
-		);
-		return matches.length === 1 ? matches[0]?.id : undefined;
+		const link = links?.find((item) => item.gromaKey === projectKey);
+		return scope.find((item) => item.id === link?.backlogId)?.id;
 	}
 	// A bare ID is only unambiguous once every project in the map has supplied its tasks.
 	if (scope.some((item) => !item.allTasks)) return undefined;
@@ -223,7 +220,6 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const overviewProject = workspace && !workspace.selectedId ? overviewTaskProject(location) : undefined;
 	const closeTask = useCloseTaskRoute(overviewProject);
 	const mapPage = openTask ? pageBeneath(location, overviewProject) : location;
-	const elementSearch = gromaElementSearch(mapPage.search);
 
 	const [status, setStatus] = useState<GromaStatusResponse | null>(null);
 	const [loadingStatus, setLoadingStatus] = useState(true);
@@ -275,27 +271,25 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		setSetupStarted(true);
 	};
 
-	const targetEntry = useMemo(
-		() => (projectId ? workspace?.projects.find((item) => item.id === projectId) : undefined),
-		[projectId, workspace],
-	);
-
+	const mountKey = status?.mountKey;
+	const projectLinks = status?.projectLinks;
+	const elementSearch = gromaElementSearch(mapPage.search, projectLinks);
+	const loading = loadingStatus && status === null;
 	const needsInstall = status && (!status.cliInstalled || status.needsUpgrade);
-	const shouldShowIframe =
-		status === null ? !loadingStatus : !needsInstall && (status.architectureInitialized || setupStarted);
+	const missingProject = (workspace && projectId && projectId !== "." && !mountKey) || elementSearch === undefined;
+	const needsSetup = status && !status.architectureInitialized && !setupStarted;
+	const shouldShowIframe = !loading && !needsInstall && !missingProject && !needsSetup;
 
 	const iframeSrc = useMemo(() => {
-		// Groma mounts every repository by key, including grandchildren.
-		const path =
-			workspace && projectId && projectId !== "."
-				? `${GROMA_PLUGIN_PREFIX}/projects/${encodeURIComponent(projectId)}/`
-				: `${GROMA_PLUGIN_PREFIX}/`;
+		const path = mountKey
+			? `${GROMA_PLUGIN_PREFIX}/projects/${encodeURIComponent(mountKey)}/`
+			: `${GROMA_PLUGIN_PREFIX}/`;
 		const params = new URLSearchParams({
 			embed: "backlog",
 			theme: gromaThemeId(initialThemeRef.current),
 		});
 		return `${path}?${params}${elementSearch ? `&${elementSearch}` : ""}`;
-	}, [projectId, workspace, setupStarted, elementSearch]);
+	}, [mountKey, setupStarted, elementSearch]);
 
 	// Safari paints the iframe white before its styles arrive. Keep the themed panel visible and the map sized.
 	const frameReady = loadedFrame?.src === iframeSrc;
@@ -332,7 +326,7 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 				if (!taskId) return;
 				const params = new URLSearchParams(location.search);
 				if (workspace && !workspace.selectedId) {
-					const resolvedProject = resolveWorkspaceTaskProjectId(workspace, targetEntry, projectId, taskId, projectKey);
+					const resolvedProject = resolveWorkspaceTaskProjectId(workspace, projectLinks, projectId, taskId, projectKey);
 					if (resolvedProject) params.set("project", resolvedProject);
 					else params.delete("project");
 				}
@@ -353,9 +347,9 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 
 		window.addEventListener("message", handleMessage);
 		return () => window.removeEventListener("message", handleMessage);
-	}, [location, navigate, openTask, closeTask, projectId, targetEntry, workspace]);
+	}, [location, navigate, openTask, closeTask, projectId, projectLinks, workspace]);
 
-	if (loadingStatus && status === null) {
+	if (loading) {
 		return (
 			<div className="flex h-full min-h-[calc(100dvh-3rem)] w-full flex-1 items-center justify-center bg-surface text-xs text-ink-3">
 				{t("architecture.loadingStatus")}
@@ -377,7 +371,18 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		);
 	}
 
-	if (status && !status.architectureInitialized && !setupStarted) {
+	if (missingProject) {
+		return (
+			<div className="flex h-full flex-col items-center justify-center gap-3 bg-surface text-sm text-ink">
+				<p role="alert">{t("architecture.projectUnavailable")}</p>
+				<button type="button" onClick={() => void loadStatus()} disabled={loadingStatus} className={SECONDARY_BUTTON}>
+					{t("architecture.checkAgain")}
+				</button>
+			</div>
+		);
+	}
+
+	if (needsSetup) {
 		return <UninitializedGromaCard onStartSetup={handleStartSetup} />;
 	}
 

@@ -113,6 +113,8 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		globalThis.fetch = (async () =>
 			Response.json({
 				cliInstalled: installed,
+				mountKey: "shop",
+				projectLinks: [{ backlogId: "storefront_web", gromaKey: "storefront-web" }],
 				architectureInitialized: true,
 				installer: { manager: null, command: null },
 			})) as unknown as typeof fetch;
@@ -120,7 +122,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			const { pathname } = useLocation();
 			if (pathname === "/projects/commerce/architecture") return <ArchitecturePage projectId="commerce" />;
 			return (
-				<BrowserAccessProvider projectId="storefront">
+				<BrowserAccessProvider projectId="storefront_web">
 					<TaskFileList
 						title="References"
 						items={["wishlist", "src/App.tsx", "https://example.com"]}
@@ -137,9 +139,10 @@ describe("Architecture navigation and Groma onboarding states", () => {
 				<TaskOrMap />
 			</WorkspaceProvider>,
 			"dark",
-			"/projects/commerce/tasks?project=storefront&task=TASK-1",
+			"/projects/commerce/tasks?project=storefront_web&task=TASK-1",
 		);
 		const [element, file, url] = document.querySelectorAll("a");
+		expect(new URL(element!.href).searchParams.get("component")).toBe("storefront_web::wishlist");
 		expect(file?.hash).toBe("#file=src/App.tsx");
 		expect(url?.getAttribute("href")).toBe("https://example.com");
 		expect(element?.closest("li")?.querySelector("button")).toBeNull();
@@ -150,14 +153,14 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(checkAgain).toBeDefined();
 		await act(async () => checkAgain?.click());
 		const map = new URL(document.querySelector("iframe")?.src ?? "");
-		expect(map.pathname).toBe("/plugins/groma/projects/commerce/");
-		expect(map.searchParams.get("component")).toBe("storefront::wishlist");
+		expect(map.pathname).toBe("/plugins/groma/projects/shop/");
+		expect(map.searchParams.get("component")).toBe("storefront-web::wishlist");
 	});
 
 	it("keeps the live map on Back or Close but focuses an explicit element link", async () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) =>
 			String(input).startsWith("/api/groma/status")
-				? Response.json({ cliInstalled: true, architectureInitialized: true })
+				? Response.json({ cliInstalled: true, architectureInitialized: true, mountKey: "storefront" })
 				: Response.json({ projectName: "Storefront", openTasks: 1 })) as typeof fetch;
 		const storefront = { id: "storefront", path: "./commerce/storefront", treePath: "commerce/storefront" };
 		function ProjectMap() {
@@ -211,7 +214,13 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		window.history.replaceState(null, "", address);
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const path = new URL(String(input), window.location.origin).pathname;
-			if (path === "/api/groma/status") return Response.json({ cliInstalled: true, architectureInitialized: true });
+			if (path === "/api/groma/status") {
+				return Response.json({
+					cliInstalled: true,
+					architectureInitialized: true,
+					projectLinks: [{ backlogId: "storefront", gromaKey: "sales-storefront" }],
+				});
+			}
 			if (path.endsWith("/api/status")) return Response.json({ initialized: true });
 			if (path.endsWith("/api/overview")) return Response.json({ projectName: "Storefront", openTasks: 1 });
 			if (path.endsWith("/api/task/TASK-1")) {
@@ -228,6 +237,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			);
 		});
 		const iframe = document.querySelector("iframe")!;
+		expect(new URL(iframe.src).searchParams.get("component")).toBe("sales-storefront::wishlist");
 		const map = iframe.contentDocument;
 		expect(map).toBeTruthy();
 		expect(window.getComputedStyle(iframe).visibility).toBe("hidden");
@@ -235,7 +245,8 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			iframe.dispatchEvent(new Event("load"));
 		});
 		expect(window.getComputedStyle(iframe).visibility).toBe("visible");
-		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1", projectKey: "storefront" } });
+		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1", projectKey: "sales-storefront" } });
+		expect(new URLSearchParams(window.location.search).get("project")).toBe("storefront");
 		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
 		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Expand"]')!.click());
 		expect(window.location.pathname).toContain("/TASK-1");
@@ -253,7 +264,14 @@ describe("Architecture navigation and Groma onboarding states", () => {
 	it("resolves embedded tasks in the displayed scope and never guesses a shared task owner", async () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const path = new URL(String(input), window.location.origin).pathname;
-			if (path === "/api/groma/status") return Response.json({ cliInstalled: true, architectureInitialized: true });
+			if (path === "/api/groma/status") {
+				return Response.json({
+					cliInstalled: true,
+					architectureInitialized: true,
+					mountKey: "commerce",
+					projectLinks: [{ backlogId: "checkout", gromaKey: "checkout-api" }],
+				});
+			}
 			const ids = path.startsWith("/projects/checkout/") ? ["TASK-1"] : ["TASK-1", "TASK-2"];
 			return Response.json({
 				config: { statuses: ["To Do", "Done"] },
@@ -281,10 +299,23 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		}
 
 		expect(await openTask("TASK-1", "root")).toBe("commerce");
-		expect(await openTask("TASK-1", "checkout")).toBe("checkout");
+		expect(await openTask("TASK-1", "checkout-api")).toBe("checkout");
+		expect(await openTask("TASK-1", "checkout")).toBe("");
 		expect(await openTask("TASK-1")).toBe("");
 		expect(await openTask("TASK-2")).toBe("commerce");
 		expect(await openTask("TASK-1", "unknown")).toBe("");
+	});
+
+	it("does not open a same-named Groma project without a matching checkout", async () => {
+		globalThis.fetch = (async () =>
+			Response.json({ cliInstalled: true, architectureInitialized: true, projectLinks: [] })) as unknown as typeof fetch;
+		await renderWithProviders(
+			<WorkspaceProvider selectedId="checkout" projects={[]}>
+				<ArchitecturePage projectId="checkout" />
+			</WorkspaceProvider>,
+		);
+		expect(document.querySelector("iframe")).toBeNull();
+		expect(document.querySelector('[role="alert"]')).not.toBeNull();
 	});
 
 	it("always shows Architecture in SideNavigation on live sessions", async () => {
@@ -383,6 +414,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			const status = {
 				cliInstalled: true,
 				needsUpgrade,
+				mountKey: "storefront",
 				architectureInitialized: true,
 				canInstall: true,
 				installer: { manager: "bun", command: "bun add -g groma.md@latest" },

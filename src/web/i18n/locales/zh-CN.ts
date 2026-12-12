@@ -692,6 +692,7 @@ export const zhCN = {
 	"onboarding.copiedPrompt": "提示词已复制",
 
 	"architecture.loadingStatus": "正在检查 Groma 状态...",
+	"architecture.projectUnavailable": "Groma 找不到匹配的项目。",
 	"architecture.upgradeTitle": "升级 Groma 以打开架构图",
 	"architecture.upgradeBody": "当前安装的 Groma 无法在不扫描项目的情况下打开架构图。",
 	"architecture.upgradeAction": "升级 Groma",

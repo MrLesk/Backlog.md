@@ -127,6 +127,40 @@ describe("workspace browser server", () => {
 		expect((await lib.core.getTask("TASK-1"))?.questions?.[0]?.decisionId).toBe(decision.id);
 	});
 
+	it("matches Groma mounts by checkout and uses the selected map's own keys for descendants", async () => {
+		const previous = process.env.GROMA_BIN;
+		const cli = join(root, "groma.js");
+		await Bun.write(
+			cli,
+			`const path = require("node:path");
+			const args = process.argv.slice(2).join(" ");
+			if (args === "web --help") console.log("--no-scan");
+			if (args === "project list --json") {
+				const projects = process.cwd() === __dirname
+					? [["sales", "app"], ["sales-store", "lib"], ["app", "unrelated"]]
+					: [["store", "lib"]];
+				console.log(JSON.stringify({ projects: projects.map(([key, folder]) => ({
+					key, root: path.join(__dirname, folder), found: true,
+					treePath: key === "sales-store" ? "sales/sales-store" : key
+				})) }));
+			}`,
+		);
+		try {
+			process.env.GROMA_BIN = `bun ${cli}`;
+			const workspace = await (await fetch(`${origin}/api/groma/status`)).json();
+			expect(workspace.projectLinks).toEqual([
+				{ backlogId: "app", gromaKey: "sales" },
+				{ backlogId: "lib", gromaKey: "sales-store" },
+			]);
+			const nested = await (await fetch(`${origin}/api/groma/status?project=app`)).json();
+			expect(nested.mountKey).toBe("sales");
+			expect(nested.projectLinks).toEqual([{ backlogId: "lib", gromaKey: "store" }]);
+		} finally {
+			if (previous === undefined) delete process.env.GROMA_BIN;
+			else process.env.GROMA_BIN = previous;
+		}
+	});
+
 	it("resolves exact Groma references only in the project that owns the task", async () => {
 		const references = ["wishlist", "src/App.tsx", "https://example.com", "unrelated"];
 		for (const project of [app, lib]) {

@@ -704,6 +704,7 @@ export const es = {
 	"onboarding.copiedPrompt": "Prompt copiado",
 
 	"architecture.loadingStatus": "Comprobando estado de Groma...",
+	"architecture.projectUnavailable": "Groma no pudo encontrar el proyecto correspondiente.",
 	"architecture.upgradeTitle": "Actualiza Groma para abrir el mapa",
 	"architecture.upgradeBody": "La instalación actual de Groma no puede abrir el mapa sin escanear el proyecto.",
 	"architecture.upgradeAction": "Actualizar Groma",

@@ -12,10 +12,19 @@ export interface GromaInstallerInfo {
 	command: string | null;
 }
 
+export interface GromaProjectLink {
+	backlogId: string;
+	gromaKey: string;
+}
+
 export interface GromaStatusResponse {
 	cliInstalled: boolean;
 	needsUpgrade: boolean;
 	architectureInitialized: boolean;
+	/** The displayed project's key in the workspace viewer's /projects/ route. */
+	mountKey?: string;
+	/** Descendant keys are local to the displayed map. */
+	projectLinks?: GromaProjectLink[];
 	running: boolean;
 	canInstall: boolean;
 	installer: GromaInstallerInfo;

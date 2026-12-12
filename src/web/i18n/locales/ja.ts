@@ -706,6 +706,7 @@ export const ja = {
 	"onboarding.copiedPrompt": "コピーしました",
 
 	"architecture.loadingStatus": "Groma の状態を確認中...",
+	"architecture.projectUnavailable": "Groma で対応するプロジェクトが見つかりませんでした。",
 	"architecture.upgradeTitle": "マップを開くには Groma を更新してください",
 	"architecture.upgradeBody":
 		"インストール済みの Groma では、プロジェクトをスキャンせずにマップを開くことができません。",

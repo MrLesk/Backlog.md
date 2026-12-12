@@ -704,6 +704,7 @@ export const ptBR = {
 	"onboarding.copiedPrompt": "Prompt copiado",
 
 	"architecture.loadingStatus": "Verificando status do Groma...",
+	"architecture.projectUnavailable": "O Groma não encontrou o projeto correspondente.",
 	"architecture.upgradeTitle": "Atualize o Groma para abrir o mapa",
 	"architecture.upgradeBody": "A instalação atual do Groma não consegue abrir o mapa sem analisar o projeto.",
 	"architecture.upgradeAction": "Atualizar Groma",
