@@ -1,13 +1,21 @@
 ## Records and Lifecycle Guide
 
-Read this guide when creating, editing, linking, moving, archiving, restoring, or deleting documents, decisions, drafts, or tasks.
+### Choose the right record
 
-### Decision Records (`backlog decision`)
+- **Task Questions and Answers** — Which columns belong in this export? Keep the question and its answer on that task with `backlog task ask` and `backlog task answer`.
+- **Document** — How do contributors add an export? Write reusable instructions or update the existing guide.
+- **Project decision** — Why do all exports use UTC? Record a choice that governs future work, its rationale and its consequences. A choice for a single task stays in Questions and Answers.
+
+Search first with `backlog search "exports" --type document,decision`. If the user or project keeps docs or decisions elsewhere, use that system for those records and link the original URL or path with `--add-doc`. Avoid duplicate records.
+
+### Project decisions (`backlog decision`)
+
+You can propose a project choice for review. Mark it accepted only when the user or project maintainers have approved it.
 
 - **Create and read:** `backlog decision create "Title" --context "Why" --decision "Choice"` (`--consequences`, `--alternatives`, `-s <status>`). Read or search with `backlog decision view decision-1` (also reads archived decisions), `backlog decision list` (`--archived`, `-s`, `--search`, `--json`), or `backlog decision search "query"`.
 - **Edit sections and status:** `backlog decision edit decision-1 -t "New title" --context "Updated context"`. Multi-line section values require real newlines (`--context $'First line\nSecond line'`); an empty string `""` clears a section and omitted flags keep existing text. Run `backlog config get decisionStatuses` to inspect configured statuses.
 - **Transitions and supersession:** Use `backlog decision accept decision-1`, `backlog decision reject decision-1`, or `backlog decision supersede decision-1 --with decision-2` (`backlog decision supersede decision-1 "Replacement title" --decision "New choice"` creates and links atomically). For low-level link updates, `backlog decision edit decision-1 --superseded-by decision-2` sets the link (`""` clears it; self-links and cycles are rejected).
-- **Promote a task answer:** `backlog task promote-answer {{TASK_ID:123}} 1 --title "Use UTC for exports"` creates a proposed decision from an answered task question and cross-links both records (idempotent on repeat calls).
+- **Promote an answer only when it sets a project rule.** If the answer to question 2 explicitly applies to all exports, `backlog task promote-answer {{TASK_ID:123}} 2 --title "Use UTC for all exports"` creates a proposal and links it to the answer. Repeating the command returns the same record.
 
 ### Documents and Drafts (`backlog doc`, `backlog draft`)
 

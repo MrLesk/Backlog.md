@@ -4,7 +4,7 @@ Read this guide before creating, scoping, or splitting Backlog tasks.
 
 ### 1. Search First
 
-Check whether the work is already tracked on the board or in off-board history before creating duplicates:
+Look for existing tasks, relevant docs and project decisions before defining scope. Check off-board history for earlier work.
 
 - `backlog search "desktop app"` (active tasks, docs, and decisions; supports `-a`, `-l`, `--task-type`, `--modified-file`)
 - `backlog task list --exclude-status "{{STATUS_FINAL}}"`
@@ -30,9 +30,10 @@ Write every task so a future human or agent can act on it without prior chat his
 - **Description (`-d`):** Capture *why* the task exists: the problem, trigger, or user need behind it, plus context not obvious from the code. Acceptance criteria state what will be true when finished; do not restate them in `-d`.
 - **Acceptance criteria (`--ac`):** Specific, testable, single-line outcomes (repeat `--ac` for each item; embedded line breaks are rejected).
 - **Assignee (`-a`):** Known owner; omitting `-a` applies configured `defaultAssignee` when set, while `-a ""` leaves the task unassigned.
-- **Links & DoD:** Add `--doc`, `--ref`, or `--decision` when relevant. Project Definition of Done defaults apply automatically; add `--dod` only for task-specific checks.
+- **Links** — Link relevant guidance with `--doc` (ID, URL or path). Use `--decision` only for an existing project decision that governs this work. For example, `--doc doc-1 --decision decision-1` links both records.
   - For a Groma project, link planned work with a local element ID (`--ref cartdrawer`) or exact project-relative source path (`--ref src/App.tsx`). A combined map adds a `project::` prefix only for display. Omit it from the task.
-- **Open questions:** When scope has an unresolved question for asynchronous human review, record it after creating the task with `backlog task ask {{TASK_ID:123}} "Question?" --author @your-name` (listed by `backlog task list --needs-feedback` and answered with `backlog task answer`).
+- **Definition of Done** — Project defaults apply automatically. Add `--dod` only for task-specific checks.
+- **Questions and Answers** — Keep task-specific choices here. After creating the task, ask `backlog task ask {{TASK_ID:123}} "Which columns should this export include?" --author @your-name`. Record the answer with `backlog task answer`. Find pending questions with `backlog task list --needs-feedback`.
 - **No premature plans:** For future work, do **not** add `--plan` or speculative implementation steps at creation time. The worker researches the codebase and records `--plan` when activating the task. The narrow exception is already-started work created directly in a configured active status (such as `{{STATUS_ACTIVE}}`).
 
 Example:

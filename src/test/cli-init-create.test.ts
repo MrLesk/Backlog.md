@@ -107,9 +107,8 @@ describe("CLI Integration", () => {
 			expect(await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists()).toBe(false);
 			const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 			expect(agents).toContain(CLI_AGENT_NUDGE);
-			expect(agents).toContain(
-				"Before searching, creating, planning, implementing, or finishing tracked work, run `backlog agent-instructions` and read only the guide for your current step.",
-			);
+			expect(agents).toContain("`backlog agent-instructions`");
+			expect(agents).toContain("`backlog <command> --help`");
 			expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 		});
 

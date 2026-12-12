@@ -126,16 +126,12 @@ describe("addAgentInstructions", () => {
 		}
 	});
 
-	it("generated CLI nudge uses conditional triggering and CLI-only mutation guidance without shouting tags", async () => {
+	it("points agents to the guide for Backlog work and the CLI for record changes", async () => {
 		await addAgentInstructions(TEST_DIR, undefined, ["AGENTS.md"]);
 		const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
 
-		expect(agents).toContain(
-			"Before searching, creating, planning, implementing, or finishing tracked work, run `backlog agent-instructions` and read only the guide for your current step.",
-		);
-		expect(agents).toContain(
-			"Change Backlog records exclusively through the `backlog` CLI (`backlog <command> --help`), not by editing files under `backlog/` directly.",
-		);
+		expect(agents).toMatch(/`backlog agent-instructions`.*Backlog work/i);
+		expect(agents).toMatch(/`backlog <command> --help`.*CLI only/i);
 		expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 	});
 

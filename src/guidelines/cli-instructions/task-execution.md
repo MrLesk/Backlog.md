@@ -10,7 +10,7 @@ Follow this order before writing code for non-trivial work:
 2. **Review its current status, description, acceptance criteria, questions, dependencies, references, and documentation:** Confirm eligibility and scope. Check `Questions and Answers` for unanswered questions before coding and resolve open blockers first. In `Dependency Graph`, `Depends on` shows upstream blockers and `Dependents` shows downstream waiters; `unknown task ID` and `ambiguous task ID` are unresolved identities (run `backlog doctor` rather than treating them as satisfied).
    - To see which tasks can start together, run `backlog task flow --json`. Step zero includes ready and started work. A null step means a blocker needs attention. Add `-m m-1` to focus on a milestone and keep outside prerequisites visible.
 3. **Claim and activate:** `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @your-name` (inspect configured statuses via `backlog task edit --help`).
-4. **Research the current system:** Inspect relevant code, tests, conventions, and recent changes rather than relying on assumptions from creation time.
+4. **Research the current system.** Read linked docs and project decisions. Search for related guidance with `backlog search "exports" --type document,decision` or in the system the team uses. Check which decisions are current and approved. Inspect relevant code, tests, conventions and recent changes.
    - If the project uses Groma, follow `groma agent-instructions backlog`. Use `groma view src/components/CartDrawer.tsx --plain` to find the owning component. Add a planned link with `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` to keep existing references.
 5. **Record the current plan in the task before coding:**
    - `backlog task edit {{TASK_ID:123}} --plan $'1. First step\n2. Second step'`
@@ -26,17 +26,19 @@ Work in short verified loops:
    - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added unit tests."` (execution progress)
    - `--modified-file` replaces the complete list. Read the task first, keep existing paths and repeat the flag for each changed file, e.g. `backlog task edit {{TASK_ID:123}} --modified-file src/parser.ts --modified-file src/parser.test.ts`. Groma links these project-relative paths to their saved owners.
    - `backlog task edit {{TASK_ID:123}} --comment "Confirmed schema edge case with API team." --comment-author @your-name` (append-only discussion)
-3. Record open questions on the task when blocked on a decision or handing off asynchronously:
-   - `backlog task ask {{TASK_ID:123}} "Which time zone should exports use?" --author @your-name`
-   - List open questions with `backlog task list --needs-feedback`, read question numbers with `backlog task view {{TASK_ID:123}}`, and answer with `backlog task answer {{TASK_ID:123}} 1 "Use UTC." --author @your-name`.
-   - When an answered question sets a lasting project rule, promote it to a decision with `backlog task promote-answer {{TASK_ID:123}} 1 --title "Use UTC for exports"`.
+3. Keep choices about this task in its **Questions and Answers**.
+   - `backlog task ask {{TASK_ID:123}} "Which columns should this export include?" --author @your-name`
+   - Find open questions with `backlog task list --needs-feedback`. Read question numbers with `backlog task view {{TASK_ID:123}}` and record the answer with `backlog task answer {{TASK_ID:123}} 1 "Order ID and total." --author @your-name`.
+   - Leave that answer on the task. Use `backlog task promote-answer` only if an answer sets a rule for future work across the project.
 4. Keep scope aligned:
    - If new work falls outside acceptance criteria, stop and ask whether to expand the task or create follow-up work.
    - `--ac` appends a single-line criterion; `--acceptance-criteria` replaces the full list while preserving check state on matching trimmed lines. Edit check states separately via `--check-ac` / `--uncheck-ac`.
    - Editing `--title` renames the Markdown file while preserving the task ID.
    - For subtasks, complete one subtask at a time with its own plan, notes, checked criteria, and summary; if assigned a single subtask, ask before starting the next.
 
-Run `backlog task edit --help` before changing unfamiliar fields, and read `backlog agent-instructions records` when creating, linking, promoting, or archiving docs, decisions, or drafts.
+When the work produces reusable guidance, update the relevant doc or create one. You can propose a project decision when a choice affects future tasks. Link relevant records with `backlog task edit {{TASK_ID:123}} --add-doc doc-1 --add-decision decision-1`. If the team keeps either elsewhere, link the original URL or path with `--add-doc`.
+
+Run `backlog task edit --help` before changing unfamiliar fields. Read `backlog agent-instructions records` for docs, project decisions and drafts.
 
 ### Handoff to Finalization
 

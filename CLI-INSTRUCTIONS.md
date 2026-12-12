@@ -47,7 +47,7 @@ Use the document ID for a managed record or the exact path under the configured 
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The created output includes the persisted docs-relative file path, such as `backlog/docs/guides/doc-1 - New-Guide.md`.
 - Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Use `backlog doc adopt ./guides/README.md` to promote an ordinary Markdown file in `backlog/docs` into an ID-managed `doc-N` record.
-- Use `backlog doc search "query"` to search documents. Each result includes its ID or file selector and a command to open it. Use `--limit <number>` to cap results, or `--json` for structured output. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc edit`.
+- Use `backlog doc search "query"` to search documents. Open a result with its ID (`backlog doc view doc-1`) or file selector (`backlog doc view ./guides/README.md`). Use `--limit <number>` to cap results, or `--json` for structured output. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc edit`.
 - Use `backlog doc archive doc-1` to archive a document you no longer need. Its file moves unchanged to the same relative path under `backlog/archive/docs/`, and its ID stays reserved, so no new document receives it. An archived document leaves `backlog doc list` (use `--archived` to list archived docs) and search, stays viewable with `backlog doc view <docId>`, and is read-only: `backlog doc edit` on it fails until it is restored. Archiving changes no task. The command prints the tasks and drafts whose documentation list names the moved file, so you can update them.
 - Use `backlog doc restore doc-1` to bring an archived document back. Its file moves unchanged to the same relative path under `backlog/docs/`, and it keeps its ID and can be edited again. A file already at that path is never replaced.
 - Removing a document takes two steps: `backlog doc archive doc-1`, then `backlog doc delete doc-1`. Delete works only on an archived document and asks no question. It removes the file from `backlog/archive/docs/` (a file that is a symbolic link is removed as a link) and releases the ID once no other file and no committed file on any branch uses the number. Delete changes no task: it prints the tasks and drafts whose documentation list names the removed file, by its archive path or by the path it had before it was archived.
@@ -113,9 +113,8 @@ Use the document ID for a managed record or the exact path under the configured 
 | Add notes   | `backlog task edit 7 --notes "Completed X, working on Y"` (replaces existing) |
 | Append notes | `backlog task edit 7 --append-notes "New findings"` |
 | Add comment | `backlog task edit 7 --comment "Reviewed the export sample" --comment-author @sara` |
-| Ask a question | `backlog task ask 7 "Which time zone should exports use?" --author @sam` |
-| Answer question 1 | `backlog task answer 7 1 "Use UTC." --author @sara` |
-| Promote answer to decision | `backlog task promote-answer 7 1 --title "Use UTC for exports"` |
+| Ask about this task | `backlog task ask 7 "Which columns should this export include?" --author @sam` |
+| Keep the choice in Questions and Answers | `backlog task answer 7 1 "Order ID and total." --author @sara` |
 | Find tasks needing feedback | `backlog task list --needs-feedback --plain` |
 | Add final summary | `backlog task edit 7 --final-summary "Completion summary"` |
 | Append final summary | `backlog task edit 7 --append-final-summary "More details"` |
@@ -434,6 +433,8 @@ To keep the Web UI running in the background with auto-start on boot, see [Runni
 
 ## Documentation
 
+Use docs for guidance people can reuse across tasks, such as how to add an export. If your team keeps documentation elsewhere, link the original with `backlog task edit 7 --add-doc docs/exports.md`.
+
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
 | Create doc | `backlog doc create "API Guidelines"` |
@@ -455,6 +456,10 @@ To keep the Web UI running in the background with auto-start on boot, see [Runni
 Document and decision updates automatically keep unknown top-level YAML frontmatter keys, including their written values and comments. No configuration is needed. If preserving a YAML reference would break it or prevent applying a change to a Backlog-owned field, the save fails with a clear error and leaves the file and path unchanged. For example, `owner: *name` refers to the value marked with `&name`; edit that reference or its anchor in the file before trying again.
 
 ## Decisions
+
+Reserve decision records for project choices that guide future work. Keep choices about one task in its Questions and Answers. Only promote an answer that sets a broader rule. For example, if the answer to question 2 covers every export, `backlog task promote-answer 7 2 --title "Use UTC for all exports"` links the proposed decision to that answer.
+
+Mark decisions accepted only after approval. If your team already keeps project decisions elsewhere, link those records with `--add-doc`. Use `--add-decision` for Backlog decision IDs.
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|

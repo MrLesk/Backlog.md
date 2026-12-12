@@ -1,10 +1,15 @@
 ## Backlog.md Agent Overview
 
-Backlog.md tracks committed repository work: tasks, plans, documents, decisions, and milestones.
+### Where to record work
 
-### When to Track Work
+Search first. Create a task for work that needs planning, decisions or handoff notes. Skip task creation for pure questions, read-only exploration and trivial mechanical edits.
 
-Search for existing work first. Create a task when work requires planning, decisions, or handoff notes; skip task creation for pure questions, read-only exploration, and trivial mechanical edits.
+- Keep scope, plans and progress on the **task**. Record choices specific to that task in its **Questions and Answers** (`backlog task ask`, `backlog task answer`).
+- Use a **doc** for knowledge others can reuse, such as a guide to adding an export.
+- Use a **project decision** only for a choice that guides future work, such as using UTC for all exports. Record why it matters.
+- Use a **draft** for an idea still under consideration.
+
+Use your judgment to create or update docs and propose project decisions when useful. If the user or project has chosen another system for either, use it for that purpose and link to the original.
 
 ### Find and Read Work
 

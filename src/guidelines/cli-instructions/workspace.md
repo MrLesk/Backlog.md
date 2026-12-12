@@ -12,6 +12,10 @@ This folder mounts nested Backlog projects recursively via `projects` in `backlo
   - `backlog task flow --json` keeps each project's dependency steps separate.
   - `backlog task list` lists tasks across all projects (`--ready`, `--completed`, `--archived`, or `--needs-feedback --plain --watch` / `--json --watch` to stream open questions)
   - `backlog search "auth"` (`-a @name`, `-l label`, `--type`) searches tasks, docs, and decisions across the tree (pass `--project <project>` to `view` when an ID exists in multiple projects)
-- Manage workspace records and child repositories:
-  - `backlog doc` and `backlog decision` manage workspace-level docs and decisions (`promote` and `demote` move records between projects and workspace; read `backlog agent-instructions records`)
-  - `backlog workspace add ./shop-fe ./shop-be` and `backlog workspace remove shop-fe`
+- Manage child projects with `backlog workspace add ./shop-fe ./shop-be` and `backlog workspace remove shop-fe`.
+
+### Where to record work
+
+Keep task-specific choices in the task's **Questions and Answers**. Use `backlog doc` for reusable guidance and `backlog decision` only for project choices that guide future work. If the user or project has chosen another system for either, use it for that purpose.
+
+Keep records in the project they apply to. Use the workspace root for guidance and decisions shared across projects. See `backlog agent-instructions records` for `promote` and `demote`.

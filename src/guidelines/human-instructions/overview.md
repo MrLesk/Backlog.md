@@ -15,9 +15,11 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
 3. `backlog board` (or `backlog overview`) opens the interactive 9-tab terminal UI, and `backlog statistics` summarizes flow, velocity, and bottlenecks (`--plain` for text, `--json` for scripts, `--days 30` for rolling windows, `--section summary|actions|flow|portfolio` for focused sections).
 4. `backlog search <query>` finds tasks, documents, and decisions across the project or workspace (`-a`, `-l`, `--type`, `--modified-file`; `--plain` for text in a terminal, `--json` for scripts; plain lists page 50 items by default and accept `--max-count`, `--skip`, and `--count`).
 5. Change records through the `backlog` CLI, terminal UI, or web UI rather than editing Backlog-managed Markdown files directly:
-   - `backlog task` creates, lists, views, edits, asks/answers questions, archives, restores, and deletes tasks.
+   - `backlog task` creates, lists, views, edits, archives, restores, and deletes tasks.
+   - `backlog task ask` and `backlog task answer` keep task-specific choices in the task's Questions and Answers.
    - `backlog draft` captures exploratory ideas and promotes them into tasks when ready.
-   - `backlog doc` and `backlog decision` manage project documentation and architecture decision records.
+   - `backlog doc` holds reusable guidance such as setup instructions and specifications.
+   - `backlog decision` records choices that guide future work across the project and explains why.
    - `backlog milestone` groups tasks into release or delivery milestones.
    - `backlog workspace` mounts child repositories in `backlog/config.yml` (`projects:`) so one workspace aggregates tasks, search, statistics, and boards; pass `--project <project>` to target a specific project.
 6. `backlog cleanup` archives finished tasks off the board while preserving their IDs and links, and `backlog doctor` diagnoses and repairs duplicate IDs or reports dependency defects.

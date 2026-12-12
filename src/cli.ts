@@ -1620,6 +1620,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		'backlog task create "Add OAuth" -d "Why OAuth is needed" --ac "Login succeeds"',
 		'backlog task create "Fix session expiry" --type {{TASK_TYPE:1}} --priority high',
 		'backlog task create "Show the cart total" --ref cartdrawer',
+		'backlog task create "Export orders" --doc doc-1 --decision decision-1',
 		'backlog task create -p {{TASK_ID:1}} "Add tests"',
 	],
 })
@@ -1660,7 +1661,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("--doc <documentation>", "link documentation ID, URL, or path (repeatable)", createMultiValueAccumulator())
 	.option(
 		"--decision <decisions>",
-		"link governing decision IDs (comma-separated or repeatable)",
+		"link project decisions that govern this task (IDs, comma-separated or repeatable)",
 		createMultiValueAccumulator(),
 	)
 	.option(
@@ -3374,11 +3375,15 @@ function configureEditCommand(cmd: Command) {
 		.option("--remove-ref <reference>", "remove specific references", createMultiValueAccumulator())
 		.option("--clear-refs", "remove all references")
 		.option("--doc <documentation>", 'replace all documentation links ("" clears)', createMultiValueAccumulator())
-		.option("--add-doc <documentation>", "add documentation links", createMultiValueAccumulator())
+		.option("--add-doc <documentation>", "add a documentation ID, URL, or path", createMultiValueAccumulator())
 		.option("--remove-doc <documentation>", "remove specific documentation links", createMultiValueAccumulator())
 		.option("--clear-docs", "remove all documentation links")
 		.option("--decision <decisions>", 'replace all governing decision IDs ("" clears)', createMultiValueAccumulator())
-		.option("--add-decision <decisions>", "add governing decision IDs", createMultiValueAccumulator())
+		.option(
+			"--add-decision <decisions>",
+			"add IDs of project decisions that govern this work",
+			createMultiValueAccumulator(),
+		)
 		.option("--remove-decision <decisions>", "remove specific governing decision IDs", createMultiValueAccumulator())
 		.option("--clear-decisions", "remove all governing decision IDs")
 		.optionsGroup("Output:")
@@ -3407,6 +3412,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		"backlog task edit {{TASK_ID:1}} --type {{TASK_TYPE:1}}",
 		"backlog task edit {{TASK_ID:1}} --check-ac 1 --check-dod 1",
 		"backlog task edit {{TASK_ID:1}} --add-ref cartdrawer",
+		"backlog task edit {{TASK_ID:1}} --add-doc doc-1 --add-decision decision-1",
 		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} -s "{{STATUS_ACTIVE}}"',
 	],
 }).description("edit an existing task");
@@ -3425,7 +3431,7 @@ addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
 		"Multi-line Markdown values need real newlines (a literal \\n is stored as text), e.g. backlog task ask {{TASK_ID:1}} $'First line\\nSecond line'.",
 		"Find tasks with unanswered questions using 'backlog task list --needs-feedback'.",
 	],
-	examples: ['backlog task ask {{TASK_ID:1}} "Which time zone should exports use?" --author @sam'],
+	examples: ['backlog task ask {{TASK_ID:1}} "Which columns should this export include?" --author @sam'],
 })
 	.description("ask a numbered question on a task")
 	.option("--author <name>", "name to record with the question")
@@ -3446,9 +3452,9 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 	notes: [
 		"Multi-line Markdown values need real newlines (a literal \\n is stored as text), e.g. backlog task answer {{TASK_ID:1}} 1 $'First line\\nSecond line'.",
 	],
-	examples: ['backlog task answer {{TASK_ID:1}} 1 "Use UTC." --author @alex'],
+	examples: ['backlog task answer {{TASK_ID:1}} 1 "Order ID and total." --author @alex'],
 })
-	.description("answer an open task question")
+	.description("answer an open question to record a choice on this task")
 	.option("--author <name>", "name to record with the answer")
 	.action(async (id: string, number: string, body: string, options: { author?: string }) => {
 		const index = parsePositiveIntegerOption(number, "Question number", "backlog task answer --help");
@@ -3550,10 +3556,13 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 		{ name: "number", description: "1-based question number shown by 'backlog task view'" },
 	],
 	markdownFlag: "decision",
-	notes: ["Creates a proposed project decision and cross-links both records (idempotent when repeated)."],
-	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Store export dates in UTC"'],
+	notes: [
+		"Only promote an answer that sets a rule for future work. Task-specific choices stay in Questions and Answers.",
+		"Links the project decision to the answer. The initial status is proposed when configured. Repeating the command returns the same record.",
+	],
+	examples: ['backlog task promote-answer {{TASK_ID:1}} 2 --title "Use UTC for all exports"'],
 })
-	.description("promote a task answer to a project decision")
+	.description("propose a project decision from a task answer")
 	.option("-t, --title <title>", "override the decision title (defaults to question first line)")
 	.option("--decision <text>", "override the decision text (defaults to the answer)")
 	.action(async (id: string, number: string, edits: { title?: string; decision?: string }) => {
@@ -4424,8 +4433,8 @@ boardCmd
 	});
 
 function registerRecordCommands(parent: Command) {
-	const docCmd = parent.command("doc").description("manage project documents");
-	const decisionCmd = parent.command("decision").description("manage architectural and product decisions");
+	const docCmd = parent.command("doc").description("maintain reusable project guides, specifications, and conventions");
+	const decisionCmd = parent.command("decision").description("record project decisions that guide future work");
 	async function getCore() {
 		const context = await findBacklogContext(await requireRuntimeCwd());
 		if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
@@ -4541,9 +4550,11 @@ function registerRecordCommands(parent: Command) {
 	addHelpSchema(docCmd.command("create <title>"), {
 		arguments: [{ name: "title", description: "Document title" }],
 		markdownFlag: "content",
-		examples: ['backlog doc create "API Guidelines" -p guides/api -l guide,api -c "# API Guidelines"'],
+		examples: [
+			'backlog doc create "How to add an export" -p guides -l guide -c "Define the columns and add a sample file."',
+		],
 	})
-		.description("create a new document")
+		.description("write guidance others can reuse across tasks")
 		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths and .. are rejected)")
 		.option(
 			"-l, --labels <labels>",
@@ -4971,12 +4982,16 @@ function registerRecordCommands(parent: Command) {
 				},
 			],
 			markdownFlag: "context",
+			notes: [
+				"Keep task-specific choices in Questions and Answers with 'task ask' and 'task answer'.",
+				"Mark a project decision accepted only after approval.",
+			],
 			examples: [
-				'backlog decision create "Use PostgreSQL" --context "Need transactions" --decision "Use PostgreSQL" -s accepted',
+				'backlog decision create "Use UTC for all exports" --context "Teams compare files across time zones" --decision "Write every export timestamp in UTC"',
 			],
 		}),
 	)
-		.description("create a decision")
+		.description("record a project decision and its rationale")
 		.option("-s, --status <status>", "set decision status")
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {

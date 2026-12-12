@@ -61,7 +61,7 @@ export const INSTRUCTION_GUIDES: WorkflowGuideDefinition[] = [
 	{
 		key: "records",
 		name: "Records & Lifecycle",
-		description: "Manage docs, decisions, drafts, workspace moves, archive, restore, and delete",
+		description: "Choose task Q&A, docs or project decisions. Manage drafts, moves, archive, restore and delete.",
 		resourceText: CLI_RECORDS_GUIDE,
 	},
 	{

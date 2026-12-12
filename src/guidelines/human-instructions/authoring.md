@@ -14,9 +14,14 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - For a component called `cartdrawer`, use `backlog task create "Show the cart total" --ref cartdrawer` or `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` on an existing task.
   - Record the files you changed with `backlog task edit {{TASK_ID:123}} --modified-file src/App.tsx --modified-file src/components/CartDrawer.tsx`. This replaces the whole list, so include earlier files too.
   - In a workspace, match paths in `backlog workspace list` and `groma project list`. Use `backlog --project <backlog-key>` and `groma --in <groma-key>` for that child. Save the local ID without the map's `project::` prefix.
-- **Questions and decisions:**
-  - Ask and answer open questions on a task: `backlog task ask {{TASK_ID:123}} "Question?"` and `backlog task answer {{TASK_ID:123}} 1 "Answer"`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
-  - Promote an answer to a project decision with `backlog task promote-answer {{TASK_ID:123}} 1 --title "Decision title"`, or author decisions directly with `backlog decision create "Title" --context "Why" --decision "Choice" --consequences "Tradeoffs"`.
+- **Task Questions and Answers**
+  - Keep choices about one task here. For example, `backlog task ask {{TASK_ID:123}} "Which columns should this export include?"` and `backlog task answer {{TASK_ID:123}} 1 "Order ID and total."`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
+- **Docs and project decisions**
+  - Search first with `backlog search "exports" --type document,decision`. If your team keeps docs or decisions elsewhere, link the original URL or path with `--add-doc`.
+  - Use a doc for reusable instructions. Try `backlog doc create "How to add an export" -p guides`, `backlog doc list`, `backlog doc search "export"` and `backlog doc view doc-1`.
+  - Reserve decisions for choices that guide future work. For example, `backlog decision create "Use UTC for all exports" --context "Teams compare files across time zones" --decision "Write every export timestamp in UTC"`. Use `--consequences` to explain tradeoffs.
+  - If a task answer already sets this project rule, you can promote it directly. For example, if question 2 covers all exports, `backlog task promote-answer {{TASK_ID:123}} 2 --title "Use UTC for all exports"` links the proposal to the answer. Mark decisions accepted only after approval.
+  - Link relevant records to the task with `backlog task edit {{TASK_ID:123}} --add-doc doc-1 --add-decision decision-1`.
 - **Subtasks and dependencies:**
   - Create a subtask under an existing parent task ID with `backlog task create -p {{TASK_ID:10}} "Subtask title"`.
   - Express execution order with `--dep {{TASK_ID:1}},{{TASK_ID:2}}`. Find unblocked tasks ready to start with `backlog task list --ready --plain`.
@@ -24,9 +29,8 @@ Write tasks so a teammate or future agent can understand why the work matters an
 - **Paging and scripting:**
   - Plain lists and searches print 50 items per page by default; use `--max-count <n>`, `--skip <n>`, or `--count` to adjust paging, or `--json` for full structured payloads.
   - Stream live task changes with `backlog task list --plain --watch` or `backlog task list --json --watch`.
-- **Drafts, documents, and milestones:**
+- **Drafts and milestones**
   - Capture early ideas with `backlog draft create "Idea"`, list with `backlog draft list` (`--archived` for archived drafts), and promote with `backlog draft promote DRAFT-1` (or demote a task with `backlog task demote {{TASK_ID:123}}`).
-  - Manage documents under `backlog/docs/` with `backlog doc create "Title" -p guides`, `backlog doc list`, `backlog doc search "query"`, and `backlog doc view doc-1`.
   - Group work into milestones with `backlog milestone add "Release 2.0"`, inspect with `backlog milestone list` (`--archived` for archived milestones), and assign tasks via `-m "Release 2.0"`.
 - **Lifecycle (archive, restore, delete):**
   - `backlog task archive {{TASK_ID:123}}` moves finished work to `backlog/completed/` (`backlog task list --completed`) and unfinished work to `backlog/archive/tasks/` (`backlog task list --archived`), keeping its ID reserved and read-only.

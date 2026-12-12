@@ -7,7 +7,8 @@ Read this guide when implementation is complete and ready to verify and close.
 1. **Read the task:** `backlog task view {{TASK_ID:123}}` and identify objective evidence for every acceptance criterion and Definition of Done item.
 2. **Verify actual behavior:** Run required tests, typecheckers, and linters. For UI or interactive work, exercise the behavior through a browser, DOM script, test runner, or documented manual interaction. Code presence, grep output, and implementation intent are not verification evidence.
 3. **Check only proven items:** `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1`. Fix any unmet item before proceeding.
-4. **Sync task record:** Confirm `--plan`, `--append-notes`, `--modified-file`, and documentation or configuration updates reflect the final solution. Record open questions with `backlog task ask`.
+4. **Sync the task.** Confirm `--plan`, `--append-notes`, `--modified-file` and configuration updates reflect the final solution. Keep task-specific choices in Questions and Answers (`backlog task ask`, `backlog task answer`).
+   - Did the work change reusable guidance or establish a project rule for future work? If so, update or link the relevant doc or project decision in the team's chosen system. See `backlog agent-instructions records` for Backlog commands.
 5. **Record final summary:** `backlog task edit {{TASK_ID:123}} --final-summary "Concise summary of what changed, why, verification evidence, and risks or follow-ups."` Complete any required user review before marking the task finished.
 6. **Mark configured final status:** `backlog task edit {{TASK_ID:123}} -s "{{STATUS_FINAL}}"` (check configured statuses with `backlog task edit --help`).
 
