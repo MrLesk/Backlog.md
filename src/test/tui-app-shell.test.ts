@@ -525,7 +525,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 	});
 
 	it.each(["tasks", "kanban"] as const)(
-		"previews and undoes an unlock in %s without changing task status",
+		"traces both sides of a dependency in %s without changing task status",
 		async (initialTab) => {
 			const first = await core.createTaskFromInput({ title: "Design API", status: "In Progress" });
 			const next = await core.createTaskFromInput({ title: "Publish API", dependencies: [first.task.id] });
@@ -535,12 +535,9 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				await harness.waitFor(() => harness.getText().includes("[V]Flow"));
 				harness.typeText("v");
 				await harness.waitFor(() => harness.getText().includes(`Unlocks ${next.task.id}`));
-				harness.typeText(" ");
-				await harness.waitFor(() => harness.getText().includes(`Recommended next · ${next.task.id}`));
-				expect(harness.getText()).not.toContain("1 step away");
-				expect(harness.getLines().filter((line) => line.includes("Publish API"))).toHaveLength(2); // List and detail.
-				harness.typeText("u");
-				await harness.waitFor(() => harness.getText().includes(`Unlocks ${next.task.id}`));
+				expect(harness.getText()).toContain("1 step away");
+				harness.typeText("j");
+				await harness.waitFor(() => harness.getText().includes(`Needs ${first.task.id}`));
 				harness.press("escape");
 				await harness.waitFor(() => !harness.getText().includes("Task Flow"));
 				harness.typeText("q");

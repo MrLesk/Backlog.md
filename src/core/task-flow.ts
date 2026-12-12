@@ -22,7 +22,6 @@ export type FlowNode = FlowIdentity &
 export interface TaskFlow {
 	nodes: FlowNode[];
 	recommendedId: string | null;
-	previewed: string[];
 }
 
 function unresolved(node: FlowNode): boolean {
@@ -55,7 +54,6 @@ export function buildTaskFlow(
 	tasks: readonly TaskListItem[],
 	visible: ReadonlySet<string>,
 	priorities?: readonly string[],
-	preview: readonly string[] = [],
 ): TaskFlow {
 	const available = new Map<string, FlowNode>();
 	const include = new Set<string>();
@@ -87,20 +85,8 @@ export function buildTaskFlow(
 		for (const blocker of node.blockers) include.add(blocker);
 	}
 
-	const completed = new Set<string>();
-	for (const requested of preview) {
-		const key = canonicalTaskId(requested);
-		const node = [...nodes.values()].find((item) => canonicalTaskId(item.id) === key);
-		if (!node || unresolved(node) || node.blockers.some((id) => !completed.has(id))) {
-			throw new Error(`Cannot preview ${requested}. Choose a unique, unblocked task from Now.`);
-		}
-		nodes.delete(node.id);
-		completed.add(node.id);
-	}
-
 	const dependents = new Map<string, Set<string>>();
 	for (const node of nodes.values()) {
-		node.blockers = node.blockers.filter((id) => !completed.has(id));
 		for (const id of node.blockers) {
 			const children = dependents.get(id) ?? new Set<string>();
 			children.add(node.id);
@@ -125,5 +111,5 @@ export function buildTaskFlow(
 			b.downstreamCount - a.downstreamCount,
 	);
 	ordered.sort((a, b) => (a.step ?? Number.POSITIVE_INFINITY) - (b.step ?? Number.POSITIVE_INFINITY));
-	return { nodes: ordered, recommendedId: ready[0]?.id ?? null, previewed: [...completed] };
+	return { nodes: ordered, recommendedId: ready[0]?.id ?? null };
 }

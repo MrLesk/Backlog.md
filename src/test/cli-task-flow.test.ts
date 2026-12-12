@@ -31,15 +31,16 @@ ${fields}
 		return file;
 	}
 
-	function run(...args: string[]) {
-		return $`bun ${getTestCliPath()} task flow --json ${args}`.cwd(dir).quiet();
-	}
-
 	async function read(...args: string[]): Promise<TaskFlow> {
-		return (await run(...args)).json().projects[0];
+		const result = await $`bun ${getTestCliPath()} task flow --json ${args}`.cwd(dir).quiet();
+		return result.json().projects[0];
 	}
 
-	it("keeps a milestone's outside prerequisites and waits for every path without writing previews", async () => {
+	async function complete(id: string) {
+		await $`bun ${getTestCliPath()} task edit ${id} -s Done`.cwd(dir).quiet();
+	}
+
+	it("keeps a milestone's outside prerequisites and waits for every path to finish", async () => {
 		const first = await record(1, []);
 		const original = await readFile(first, "utf8");
 		await record(2, [], "milestone: m-1");
@@ -58,14 +59,14 @@ ${fields}
 			["TASK-4", 2],
 		]);
 		expect(initial.nodes[0]).toMatchObject({ outsideScope: true, immediateReadyIds: ["TASK-3"], downstreamCount: 2 });
-		const preview = [...filter, "--preview-done", "task-01", "--preview-done", "TASK-3"];
-		const remaining = await read(...preview);
-		expect(remaining.nodes.at(-1)).toMatchObject({ step: 1, blockers: ["TASK-2"] });
-		expect((await read(...preview, "--preview-done", "TASK-2")).recommendedId).toBe("TASK-4");
-		const blocked = await run(...preview, "--preview-done", "TASK-4").nothrow();
-		expect(blocked.exitCode).toBe(1);
 		expect(await readFile(first, "utf8")).toBe(original);
-		expect(await read(...filter)).toEqual(initial);
+
+		await complete("TASK-1");
+		await complete("TASK-3");
+		const remaining = await read(...filter);
+		expect(remaining.nodes.at(-1)).toMatchObject({ step: 1, blockers: ["TASK-2"] });
+		await complete("TASK-2");
+		expect((await read(...filter)).recommendedId).toBe("TASK-4");
 	});
 
 	it("does not borrow a title or a prerequisite from either claimant of a contested ID", async () => {
@@ -81,7 +82,7 @@ ${fields}
 		}
 	});
 
-	it("never offers a step or preview for a cycle, missing, contested or abandoned dependency", async () => {
+	it("never offers a step for a cycle, missing, contested or abandoned dependency", async () => {
 		await record(1, [2]);
 		await record(2, [1]);
 		await record(3, [99]);
@@ -96,9 +97,5 @@ ${fields}
 		expect(flow.nodes.every((node) => node.step === null)).toBe(true);
 		expect(flow.nodes.find((node) => node.id === "TASK-6")?.archived).toEqual(["TASK-5"]);
 		expect(flow.nodes.find((node) => node.id === "TASK-8")?.missing).toEqual(["TASK-7"]);
-		for (const id of ["TASK-1", "TASK-3", "TASK-6", "TASK-7"]) {
-			const invalid = await run("--preview-done", id).nothrow();
-			expect(invalid.exitCode).toBe(1);
-		}
 	});
 });

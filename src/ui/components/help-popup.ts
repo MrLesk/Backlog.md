@@ -9,7 +9,7 @@ type Shortcut = {
 	desc: string;
 };
 
-const TASK_FLOW: Shortcut = { key: "V", desc: "Preview task Flow in Tasks or Kanban" };
+const TASK_FLOW: Shortcut = { key: "V", desc: "Open Flow in Tasks or Kanban" };
 const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
 
 const BOARD_SHORTCUTS: Shortcut[] = [

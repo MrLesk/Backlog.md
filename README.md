@@ -173,7 +173,7 @@ backlog task edit BACK-1 -d "Detailed context" --ac "Clear acceptance criteria"
 # Track work
 backlog task list -s "To Do"
 backlog task flow
-backlog task flow -m m-1 --preview-done BACK-1
+backlog task flow -m m-1
 backlog task list --json | jq '.tasks[] | .id'
 backlog task edit BACK-1 --comment "Can we split the UI work into a separate PR?" --comment-author @sara
 backlog search "kanban"
@@ -278,7 +278,7 @@ From the workspace root, `backlog board` opens Overview. Press **Tab** to move t
 
 Run `backlog workspace list` to find project keys. Use `backlog --project api board` to open a child's board or `backlog --project api task list` to list its tasks. Keep `--project api` on each command for that child. Use `--project .` for the workspace's own tasks.
 
-`backlog task flow --json` returns a separate plan per project. Choose a project before previewing, for example `backlog --project api task flow --preview-done API-1`. Step zero includes ready tasks and work already in progress. Later steps assume every earlier prerequisite finishes. A task with no reachable step has `step: null`. A milestone filter includes outside prerequisites and marks them with `outsideScope`. The recommendation ranks ready tasks by configured priority, immediate unlocks, total downstream tasks, then normal list order.
+`backlog task flow --json` returns a separate plan per project. Use `backlog --project api task flow` to focus on one project. Step zero includes ready tasks and work already in progress. Each later step waits for all its prerequisites. A task with no reachable step has `step: null`. A milestone filter includes outside prerequisites and marks them with `outsideScope`. The recommendation ranks ready tasks by configured priority, immediate unlocks, total downstream tasks, then normal list order.
 
 Use `backlog doc` and `backlog decision` at the workspace root to manage shared records. For example, `backlog decision promote decision-1 --project api` moves the child's decision into the workspace. Use `backlog decision demote <workspace-decision-id>` to move it back.
 
@@ -286,7 +286,7 @@ Use `backlog doc` and `backlog decision` at the workspace root to manage shared 
 
 - **Waiting for you inbox**: dedicated sidebar view collecting open agent questions (`backlog task ask`) and proposed decisions so human review never gets buried.
 - **Kanban Board & List**: tonal status columns with drag-and-drop, multi-card batch moves, column sorting (priority, due date, creation date), milestone swimlanes, and inline `+ Add task` creation inside any column.
-- **Flow** shows open tasks by dependency step. Start from **Tasks → Flow** or open **Flow** on a milestone. Select a task to trace its path. **Preview completion** and **Undo** let you try an order without changing any task. In the terminal, press `V` in Tasks or Kanban, `Space` to preview and `U` to undo.
+- **Flow** shows open tasks by dependency step. Start from **Tasks → Flow** or open **Flow** on a milestone. Select a task to see what blocks it and what it unlocks. In the terminal, press `V` in Tasks or Kanban, then `Enter` for task details.
 - **Ready filter**: toggle **Ready** in List or Board to show tasks in the first status whose dependencies are complete (`backlog task list --ready`).
 - **Embedded Groma Architecture tab**: when a project contains a `groma/` architecture bundle (and `groma` is installed), the Web UI embeds the live C4 architecture map directly in the sidebar.
 - **9 built-in UI languages**: switch between English, Español, Français, Deutsch, Português (Brasil), Italiano, 日本語, 简体中文, and 한국어 from the sidebar footer, Settings, or Initialization screen (stored per browser in `localStorage`; CLI output stays canonical English).

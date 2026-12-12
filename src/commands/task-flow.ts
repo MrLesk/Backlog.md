@@ -6,15 +6,7 @@ import { formatFlow } from "../formatters/task-flow.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 
-export async function runTaskFlow(
-	root: string,
-	workspace: boolean,
-	json: boolean,
-	milestone?: string,
-	preview?: string[],
-) {
-	if (workspace && preview?.length)
-		throw new Error("Choose one project with --project <key> before previewing completion.");
+export async function runTaskFlow(root: string, workspace: boolean, json: boolean, milestone?: string) {
 	const scopes = workspace
 		? await loadReadableScopes(root)
 		: [{ id: process.env.BACKLOG_ACTIVE_SUBPROJECT ?? ".", root }];
@@ -31,7 +23,7 @@ export async function runTaskFlow(
 					]),
 				})
 			: tasks;
-		const flow = buildTaskFlow(tasks, new Set(matching.map((task) => task.id)), config.priorities, preview);
+		const flow = buildTaskFlow(tasks, new Set(matching.map((task) => task.id)), config.priorities);
 		projects.push({ project: scope.id, name: config.projectName, ...flow });
 	}
 	if (json) {

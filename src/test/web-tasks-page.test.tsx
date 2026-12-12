@@ -245,7 +245,7 @@ describe("Tasks page layouts", () => {
 		expect(window.location.search).toBe(query);
 	});
 
-	it("keeps a milestone's outside blocker in Flow and refreshes the preview after a real change", async () => {
+	it("traces an outside blocker in milestone Flow and selects the newly ready task when the blocker finishes", async () => {
 		const start = createTask({ id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress" });
 		const finish = createTask({ id: "task-2", title: "Ship", milestone: "m-2", dependencies: [start.id] });
 		const data = (tasks: Task[]) => ({ tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }) });
@@ -258,15 +258,13 @@ describe("Tasks page layouts", () => {
 		if (!target) throw new Error("Missing dependent");
 		await click(target);
 		await click(button(container, "Show blocker"));
-		await click(button(container, "Preview completion"));
+		const selectedId = () => idOf(container.querySelector("a[aria-label^='Open ']")?.getAttribute("aria-label") ?? null);
+		expect(selectedId()).toBe(start.id);
+
+		renderTaskRoutes(data([{ ...start, status: "Done" }, finish]));
 		expect(container.textContent).not.toContain("Prepare");
 		expect(ship()?.getAttribute("aria-pressed")).toBe("true");
-		await click(button(container, "Undo"));
-		expect(container.textContent).toContain("Prepare");
-		await click(button(container, "Preview completion"));
-		renderTaskRoutes(data([{ ...start, status: "Done" }, finish]));
-		expect(container.textContent).not.toContain("Undo");
-		expect(button(container, "Preview completion").disabled).toBe(false);
+		expect(selectedId()).toBe(finish.id);
 	});
 
 	it("filters both layouts by readiness and keeps the other filters when Ready is toggled", async () => {

@@ -16,24 +16,14 @@ interface FlowProps {
 	filter?: ReactNode;
 }
 
-/** Start a fresh preview when a filter, status or dependency changes, including edits from another client. */
-export default function TaskFlowView({ tasks, visibleTasks, ...props }: FlowProps) {
+export default function TaskFlowView({ tasks, visibleTasks, priorities, project, filter }: FlowProps) {
+	const { t, tPlural } = useI18n();
 	const items = useMemo(() => tasks.filter((task): task is TaskListItem => "flow" in task && Boolean(task.flow)), [tasks]);
 	const visible = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks]);
-	const revision = useMemo(() => JSON.stringify(items.map((task) =>
-		[task.id, task.status, task.flow, visible.has(task.id)])), [items, visible]);
-	return <FlowPreview key={revision} tasks={items} visible={visible} {...props} />;
-}
-
-function FlowPreview({ tasks, visible, priorities, project, filter }:
-	Omit<FlowProps, "tasks" | "visibleTasks"> & { tasks: TaskListItem[]; visible: Set<string> }) {
-	const { t, tPlural } = useI18n();
-	const [preview, setPreview] = useState<string[]>([]);
+	const { nodes, recommendedId } = useMemo(() => buildTaskFlow(items, visible, priorities), [items, visible, priorities]);
 	const [selectedId, setSelectedId] = useState<string>();
 	const cards = useRef(new Map<string, HTMLButtonElement>());
-	const flow = useMemo(() => buildTaskFlow(tasks, visible, priorities, preview), [tasks, visible, priorities, preview]);
-	const { nodes, recommendedId } = flow;
-	const selected = nodes.find((node) => node.id === (selectedId ?? recommendedId)) ?? nodes[0];
+	const selected = nodes.find((node) => node.id === selectedId) ?? nodes.find((node) => node.id === recommendedId) ?? nodes[0];
 	const graph = useMemo(() => layoutFlow(nodes, recommendedId), [nodes, recommendedId]);
 	const path = useMemo(() => selected ? graph.selectedPath(selected.id) : new Set<string>(), [graph, selected]);
 	const ready = nodes.filter((node) => node.step === 0 && !node.started).length;
@@ -44,11 +34,6 @@ function FlowPreview({ tasks, visible, priorities, project, filter }:
 		const card = cards.current.get(id);
 		card?.focus({ preventScroll: true });
 		card?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-	}
-
-	function undo() {
-		setSelectedId(preview.at(-1));
-		setPreview(preview.slice(0, -1));
 	}
 
 	function card(node: FlowNode) {
@@ -147,33 +132,18 @@ function FlowPreview({ tasks, visible, priorities, project, filter }:
 				{graph.stalled.length > 0 && group(t("flow.unresolved"), graph.stalled)}
 				{!nodes.length && <p className="py-6 text-sm text-ink-2">{t("flow.empty")}</p>}
 			</div>
-			{(selected || preview.length > 0) && (
+			{selected && (
 				<div className="flow-detail panel-gutter sticky bottom-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-surface py-3">
-					{selected && (
-						<div className="min-w-0 flex-1 text-[13px]" aria-live="polite">
-							{selected.ambiguous ? selected.id : (
-								<TaskLink task={selected} overviewProject={project} aria-label={taskLinkLabel(selected, t)}
-									className="font-medium hover:text-accent-text hover:underline focus-ring">
-									{selected.id} · {selected.title} ↗
-								</TaskLink>
-							)}
-							<div className="mt-1 text-xs text-ink-2">{showReason(selected)}</div>
-						</div>
-					)}
-					<div className="flex flex-wrap items-center gap-2">
-						{preview.length > 0 && <>
-							<span className="text-xs text-accent-text">{t("flow.previewed", { count: preview.length })}</span>
-							<Button onClick={undo}>{t("flow.undo")}</Button>
-						</>}
-						{selected?.step === 0 ? (
-							<Button variant="primary" onClick={() => {
-								setPreview([...preview, selected.id]);
-								setSelectedId(selected.immediateReadyIds[0]);
-							}}>{t("flow.preview")}</Button>
-						) : blocker && (
-							<Button onClick={() => show(blocker)}>{t("flow.showBlocker")}</Button>
+					<div className="min-w-0 flex-1 text-[13px]" aria-live="polite">
+						{selected.ambiguous ? selected.id : (
+							<TaskLink task={selected} overviewProject={project} aria-label={taskLinkLabel(selected, t)}
+								className="font-medium hover:text-accent-text hover:underline focus-ring">
+								{selected.id} · {selected.title} ↗
+							</TaskLink>
 						)}
+						<div className="mt-1 text-xs text-ink-2">{showReason(selected)}</div>
 					</div>
+					{blocker && <Button onClick={() => show(blocker)}>{t("flow.showBlocker")}</Button>}
 				</div>
 			)}
 		</div>

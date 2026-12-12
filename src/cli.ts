@@ -2575,13 +2575,11 @@ addHelpSchema(taskCmd.command("flow"), {
 	notes: [
 		"Each step waits for every prerequisite. Outside blockers stay visible when filtering.",
 		"Recommendations prefer priority, immediate unlocks, downstream work, then list order.",
-		"Preview tasks from Now in order. This never updates task files.",
 	],
-	examples: ["backlog task flow", "backlog task flow -m m-1 --json", "backlog task flow --preview-done {{TASK_ID:1}}"],
+	examples: ["backlog task flow", "backlog task flow -m m-1 --json"],
 })
 	.description("show open tasks in dependency steps for each project")
 	.option("-m, --milestone <milestone>", "filter by milestone ID or title")
-	.option("--preview-done <taskId>", "simulate completion in order (repeatable)", createMultiValueAccumulator())
 	.option("--plain", "print plain text output")
 	.option("--json", "print versioned machine-readable JSON output")
 	.action(async (options) => {
@@ -2595,7 +2593,6 @@ addHelpSchema(taskCmd.command("flow"), {
 				workspace,
 				mode === "json",
 				options.milestone,
-				options.previewDone,
 			);
 		} catch (error) {
 			reportCommandFailure("Failed to show task flow", error);

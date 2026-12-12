@@ -22,7 +22,6 @@ export function flowTaskSummary(node: FlowNode): string {
 
 export function formatFlow(flow: TaskFlow) {
 	const lines: string[] = [];
-	if (flow.previewed.length) lines.push(`Preview only · ${flow.previewed.join(" → ")}`);
 	if (flow.recommendedId) lines.push(`Recommended next · ${flow.recommendedId}`);
 	if (!flow.nodes.length) lines.push("No open tasks.");
 	let lastStep: number | null | undefined;
