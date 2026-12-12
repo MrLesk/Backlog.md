@@ -10,6 +10,7 @@ Follow this order before writing code for non-trivial work:
 2. **Review its current status, description, acceptance criteria, questions, dependencies, references, and documentation:** Confirm eligibility and scope. Check `Questions and Answers` for unanswered questions before coding and resolve open blockers first. In `Dependency Graph`, `Depends on` shows upstream blockers and `Dependents` shows downstream waiters; `unknown task ID` and `ambiguous task ID` are unresolved identities (run `backlog doctor` rather than treating them as satisfied).
 3. **Claim and activate:** `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @your-name` (inspect configured statuses via `backlog task edit --help`).
 4. **Research the current system:** Inspect relevant code, tests, conventions, and recent changes rather than relying on assumptions from creation time.
+   - If the project uses Groma, follow `groma agent-instructions backlog`. Use `groma view src/components/CartDrawer.tsx --plain` to find the owning component. Add a planned link with `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` to keep existing references.
 5. **Record the current plan in the task before coding:**
    - `backlog task edit {{TASK_ID:123}} --plan $'1. First step\n2. Second step'`
    - Extend an existing plan with repeatable `--append-plan`, or combine `--plan` and `--append-plan` to replace first and append in CLI order (`backlog task edit {{TASK_ID:123}} --plan "1. Revised approach" --append-plan "2. Verify it"`).
@@ -22,7 +23,7 @@ Work in short verified loops:
 1. Implement a focused slice and run relevant checks/tests.
 2. Record meaningful progress, file links, and collaboration comments:
    - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added unit tests."` (execution progress)
-   - `backlog task edit {{TASK_ID:123}} --modified-file src/parser.ts`
+   - `--modified-file` replaces the complete list. Read the task first, keep existing paths and repeat the flag for each changed file, e.g. `backlog task edit {{TASK_ID:123}} --modified-file src/parser.ts --modified-file src/parser.test.ts`. Groma links these project-relative paths to their saved owners.
    - `backlog task edit {{TASK_ID:123}} --comment "Confirmed schema edge case with API team." --comment-author @your-name` (append-only discussion)
 3. Record open questions on the task when blocked on a decision or handing off asynchronously:
    - `backlog task ask {{TASK_ID:123}} "Which time zone should exports use?" --author @your-name`

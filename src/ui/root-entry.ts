@@ -49,7 +49,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 		lines.push(commandLine("backlog workspace list", "List workspace projects and task counts"));
 		lines.push(commandLine("backlog workspace add <path>", "Add a Backlog project to this workspace"));
 		lines.push(commandLine("backlog task list", "Browse or stream tasks across all projects"));
-		lines.push(commandLine("backlog browser", "Open the workspace Web UI and C4 map"));
+		lines.push(commandLine("backlog browser", "Open the workspace and optional Groma map"));
 		lines.push("");
 	} else if (!initialized) {
 		lines.push("This directory is not initialized for Backlog.md.", "");
@@ -67,7 +67,7 @@ export function formatRootEntry({ version, initialized, workspace, color = false
 		lines.push(commandLine(renderConfiguredTaskIds("backlog task view {{TASK_ID:123}} --plain"), "Read task context"));
 		lines.push(commandLine('backlog task create "Title" -d "Description"', "Create a task"));
 		lines.push(commandLine("backlog board", "Open the TUI Kanban board"));
-		lines.push(commandLine("backlog browser", "Open the Web UI Kanban board"));
+		lines.push(commandLine("backlog browser", "Open the Web UI Kanban board and optional Groma map"));
 		lines.push("");
 	}
 

@@ -22,6 +22,12 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
    - `backlog workspace` mounts child repositories in `backlog/config.yml` (`projects:`) so one workspace aggregates tasks, search, statistics, and boards; pass `--project <project>` to target a specific project.
 6. `backlog cleanup` archives finished tasks off the board while preserving their IDs and links, and `backlog doctor` diagnoses and repairs duplicate IDs or reports dependency defects.
 
+## Architecture with Groma
+
+Open **Architecture** in `backlog browser` to see the map. If Groma is missing, choose **Install Groma** when available or install it manually and choose **Check again**. If the project has no map, choose **Set up architecture map**.
+
+Select an element and open **Tasks** to see related work. From a task, follow a linked element back to the map. In terminal task details, press **Ctrl+G** or click **Architecture** to read saved links even without the Groma executable. **Esc** returns to the task.
+
 ## Rules of engagement
 
 - Do not edit Backlog task, draft, document, decision, or milestone files by hand; CLI commands keep IDs, filenames, frontmatter, and relationships consistent.

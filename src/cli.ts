@@ -1617,6 +1617,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	examples: [
 		'backlog task create "Add OAuth" -d "Why OAuth is needed" --ac "Login succeeds"',
 		'backlog task create "Fix session expiry" --type {{TASK_TYPE:1}} --priority high',
+		'backlog task create "Show the cart total" --ref cartdrawer',
 		'backlog task create -p {{TASK_ID:1}} "Add tests"',
 	],
 })
@@ -3327,7 +3328,7 @@ function configureEditCommand(cmd: Command) {
 		.option("--comment-author <author>", "author to record on appended comments")
 		.option(
 			"--modified-file <path>",
-			"replace modified file paths (project-relative; repeatable)",
+			"replace the complete list of changed paths (repeat for every project-relative path)",
 			createMultiValueAccumulator(),
 		)
 		.optionsGroup("Labels and links:")
@@ -3375,6 +3376,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		'backlog task edit {{TASK_ID:1}} -s "{{STATUS_ACTIVE}}" -a @sara',
 		"backlog task edit {{TASK_ID:1}} --type {{TASK_TYPE:1}}",
 		"backlog task edit {{TASK_ID:1}} --check-ac 1 --check-dod 1",
+		"backlog task edit {{TASK_ID:1}} --add-ref cartdrawer",
 		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} -s "{{STATUS_ACTIVE}}"',
 	],
 }).description("edit an existing task");
@@ -3469,6 +3471,7 @@ async function handleSuperprojectTaskView(
 
 addHelpSchema(taskCmd.command("view <taskId>"), {
 	arguments: [{ name: "taskId", description: "Task ID to display" }],
+	notes: ["In terminal task details, press Ctrl+G to read linked elements from a saved Groma map."],
 	examples: ["backlog task view {{TASK_ID:1}}", "backlog task view {{TASK_ID:1}} --json"],
 })
 	.description("display task details")
@@ -5803,7 +5806,9 @@ async function resolveBrowserTarget() {
 
 const browserCmd = program
 	.command("browser")
-	.description("open browser interface (default host: 127.0.0.1; press Ctrl+C or Cmd+C to stop)")
+	.description(
+		"open the web interface with optional Groma architecture (default host 127.0.0.1, Ctrl+C or Cmd+C to stop)",
+	)
 	.option("-p, --port <port>", "port to run server on")
 	.option(
 		"--host <hostname>",
@@ -5811,6 +5816,10 @@ const browserCmd = program
 	)
 	.option("--no-open", "don't automatically open browser")
 	.option("--non-interactive", "automatically use next free port without asking")
+	.addHelpText(
+		"after",
+		"\nOpen Architecture to install Groma or set up a map. After a manual install, choose Check again.\n",
+	)
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {

@@ -13,6 +13,7 @@ Search for existing work first. Create a task when work requires planning, decis
 - `backlog task list --ready` (or `--needs-feedback` for open questions, `--completed` for finished history, `--archived` for parked work)
 - `backlog task list --status "{{STATUS_ACTIVE}}" --search "login"`
 - `backlog task view {{TASK_ID:123}}`
+- If the project uses Groma, run `groma agent-instructions backlog` for architecture links. Use `groma view <id-or-path> --plain` to read a saved element or find a file's owner without scanning.
 
 ### CLI Rules
 

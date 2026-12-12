@@ -31,6 +31,7 @@ Write every task so a future human or agent can act on it without prior chat his
 - **Acceptance criteria (`--ac`):** Specific, testable, single-line outcomes (repeat `--ac` for each item; embedded line breaks are rejected).
 - **Assignee (`-a`):** Known owner; omitting `-a` applies configured `defaultAssignee` when set, while `-a ""` leaves the task unassigned.
 - **Links & DoD:** Add `--doc`, `--ref`, or `--decision` when relevant. Project Definition of Done defaults apply automatically; add `--dod` only for task-specific checks.
+  - For a Groma project, link planned work with a local element ID (`--ref cartdrawer`) or exact project-relative source path (`--ref src/App.tsx`). A combined map adds a `project::` prefix only for display. Omit it from the task.
 - **Open questions:** When scope has an unresolved question for asynchronous human review, record it after creating the task with `backlog task ask {{TASK_ID:123}} "Question?" --author @your-name` (listed by `backlog task list --needs-feedback` and answered with `backlog task answer`).
 - **No premature plans:** For future work, do **not** add `--plan` or speculative implementation steps at creation time. The worker researches the codebase and records `--plan` when activating the task. The narrow exception is already-started work created directly in a configured active status (such as `{{STATUS_ACTIVE}}`).
 

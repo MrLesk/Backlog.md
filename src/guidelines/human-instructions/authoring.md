@@ -7,8 +7,13 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task create "Title" -d "Why this matters" --ac "First outcome" --ac "Second outcome" -l backend --priority high`
   - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output; piped commands default to plain text automatically)
   - `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @alex`
-  - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1 --modified-file src/app.ts`
+  - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1`
   - `backlog task edit {{TASK_ID:123}} --comment "Reviewed edge cases" --comment-author @alex`
+- **Link work to architecture with Groma**
+  - Look up the component that owns a file with `groma view src/components/CartDrawer.tsx --plain`. Use the local ID it returns or the exact project-relative file path.
+  - For a component called `cartdrawer`, use `backlog task create "Show the cart total" --ref cartdrawer` or `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` on an existing task.
+  - Record the files you changed with `backlog task edit {{TASK_ID:123}} --modified-file src/App.tsx --modified-file src/components/CartDrawer.tsx`. This replaces the whole list, so include earlier files too.
+  - In a workspace, match paths in `backlog workspace list` and `groma project list`. Use `backlog --project <backlog-key>` and `groma --in <groma-key>` for that child. Save the local ID without the map's `project::` prefix.
 - **Questions and decisions:**
   - Ask and answer open questions on a task: `backlog task ask {{TASK_ID:123}} "Question?"` and `backlog task answer {{TASK_ID:123}} 1 "Answer"`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
   - Promote an answer to a project decision with `backlog task promote-answer {{TASK_ID:123}} 1 --title "Decision title"`, or author decisions directly with `backlog decision create "Title" --context "Why" --decision "Choice" --consequences "Tradeoffs"`.
