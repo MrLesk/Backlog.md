@@ -29,6 +29,7 @@ export const CONFIG_GET_KEYS = [
 	"zeroPaddedIds",
 	"checkActiveBranches",
 	"activeBranchDays",
+	"cliReadsActiveBranches",
 ] as const;
 
 export const CONFIG_SET_KEYS = [
@@ -48,6 +49,7 @@ export const CONFIG_SET_KEYS = [
 	"zeroPaddedIds",
 	"checkActiveBranches",
 	"activeBranchDays",
+	"cliReadsActiveBranches",
 ] as const;
 
 export const BROWSER_MUTABLE_CONFIG_KEYS = [
@@ -95,6 +97,7 @@ export const CONFIG_SCHEMA: Record<string, ConfigKeyDescriptor> = {
 	bypassGitHooks: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	checkActiveBranches: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	activeBranchDays: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
+	cliReadsActiveBranches: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	onStatusChange: { tier: "cli-only", cliReadable: false, cliMutable: false, browserMutable: false },
 	browserHostname: { tier: "cli-only", cliReadable: false, cliMutable: false, browserMutable: false },
 	statuses: { tier: "managed", cliReadable: true, cliMutable: false, browserMutable: false },
@@ -210,6 +213,8 @@ export function formatConfigGetValue(
 			return { ok: true, output: config.checkActiveBranches?.toString() || "true" };
 		case "activeBranchDays":
 			return { ok: true, output: config.activeBranchDays?.toString() || "30" };
+		case "cliReadsActiveBranches":
+			return { ok: true, output: config.cliReadsActiveBranches?.toString() || "false" };
 		default:
 			return {
 				ok: false,
@@ -251,6 +256,7 @@ export function formatConfigListLines(config: BacklogConfig, options: { mileston
 		`  taskPrefix: ${config.prefixes?.task || "task"} (read-only)`,
 		`  checkActiveBranches: ${config.checkActiveBranches ?? "true"}`,
 		`  activeBranchDays: ${config.activeBranchDays ?? "30"}`,
+		`  cliReadsActiveBranches: ${config.cliReadsActiveBranches ?? "false"}`,
 	];
 }
 
@@ -316,6 +322,7 @@ const CLI_BOOLEAN_FIELDS = [
 	"autoCommit",
 	"bypassGitHooks",
 	"checkActiveBranches",
+	"cliReadsActiveBranches",
 ] as const;
 
 export function applyCliConfigSet(current: BacklogConfig, key: string, value: string): CliConfigSetResult {
