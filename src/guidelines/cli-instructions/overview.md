@@ -11,12 +11,13 @@ Search for existing work first. Create a task when work requires planning, decis
 - `backlog search "query"` (`--type task,document,decision`, `-a @name`, `-l label`, `--modified-file src/path.ts`)
 - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`)
 - `backlog task list --ready` (or `--needs-feedback` for open questions, `--completed` for finished history, `--archived` for parked work)
+- `backlog task flow --json` shows ready work, blockers and dependency steps. Add `-m m-1` for a milestone.
 - `backlog task list --status "{{STATUS_ACTIVE}}" --search "login"`
 - `backlog task view {{TASK_ID:123}}`
 - If the project uses Groma, run `groma agent-instructions backlog` for architecture links. Use `groma view <id-or-path> --plain` to read a saved element or find a file's owner without scanning.
 
 ### CLI Rules
 
-- **Output modes:** Non-TTY commands print plain text automatically. For programmatic reads, `statistics`, `search`, `task list`, `task view`, `task <id>`, `draft list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, and `decision search` accept `--json` (`task list --json --watch` emits complete replacement snapshots).
+- **Output modes:** Non-TTY commands print plain text automatically. For programmatic reads, `statistics`, `search`, `task list`, `task flow`, `task view`, `task <id>`, `draft list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, and `decision search` accept `--json` (`task list --json --watch` emits complete replacement snapshots).
 - **Paging:** Plain list and search commands print 50 items per page by default and end with the `Next:` command when cut. Use `--max-count <n>`, `--skip <n>`, or `--count` to control paging.
 - **Mutations:** Never edit task, draft, document, decision, or milestone Markdown files directly; use the `backlog` CLI so metadata, relationships, and history stay consistent. `task create` and `task edit` print a compact confirmation; run `backlog task view <id>` only if you need to read the full record back.

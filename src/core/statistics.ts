@@ -1,6 +1,7 @@
 import { DEFAULT_DECISION_STATUSES, DEFAULT_STATUSES } from "../constants/index.ts";
 import type { BacklogConfig, Decision, Document, Milestone, Task } from "../types/index.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
+import { reachableTaskIds } from "../utils/dependency-graph.ts";
 import { formatPriorityLabel, getPriorityValues, normalizePriorityValue } from "../utils/priority-config.ts";
 import {
 	createReadinessGraph,
@@ -916,16 +917,7 @@ function computeTransitiveDependents(
 		const owner = unfinishedRefsByCanonicalId.get(blockerKey);
 		if (!owner || directSet.size === 0) continue;
 
-		const visited = new Set<string>();
-		const queue = [...directSet];
-		while (queue.length > 0) {
-			const current = queue.shift();
-			if (!current || current === blockerKey || visited.has(current)) continue;
-			visited.add(current);
-			const next = directDependents.get(current);
-			if (next) queue.push(...next);
-		}
-
+		const visited = reachableTaskIds(blockerKey, directDependents);
 		transitiveMap.set(blockerKey, visited);
 		const dependentRefs = [...visited]
 			.map((key) => unfinishedRefsByCanonicalId.get(key))

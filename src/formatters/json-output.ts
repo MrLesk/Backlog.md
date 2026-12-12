@@ -208,7 +208,7 @@ function toTaskEntryJson(entry: { body: string; createdDate: string; author?: st
 
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
-		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady }),
+		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady, isBlocked: task.readiness.isBlocked }),
 		path: toProjectRelativePath(projectRoot, task.filePath),
 		description: nullableDescription(task.description),
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),

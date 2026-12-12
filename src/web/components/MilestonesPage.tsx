@@ -61,7 +61,7 @@ const NOTE_ACTION = "rounded-[4px] font-medium text-ink-2 transition-colors dura
 /**
  * The Milestones page: the tasks of each milestone, and the tasks without one, in groups that look like the status
  * groups of the Tasks list. A task moves to another milestone by dragging its row onto that milestone's group. Each
- * milestone links to its List and Board on the Tasks page; Edit, Archive and Remove are in its More actions menu.
+ * milestone links to its task layouts on the Tasks page; Edit, Archive and Remove are in its More actions menu.
  */
 export default function MilestonesPage({
 	tasks,
@@ -416,6 +416,10 @@ export default function MilestonesPage({
 							<TaskLayoutIcon layout="board" />
 							{t("tasks.board")}
 						</Link>
+						<Link to={`/flow?milestone=${encodeURIComponent(milestoneId)}`} className={QUIET_CONTROL}>
+							<TaskLayoutIcon layout="flow" />
+							{t("tasks.flow")}
+						</Link>
 						{(activeCapabilities.canEdit || activeCapabilities.canArchive || activeCapabilities.canRemove) && (
 							<div className="relative">
 								<ActionsMenu
@@ -704,7 +708,7 @@ interface GroupBarProps {
 	controls: string;
 	/** A milestone's progress, counts per status and due date. */
 	summary?: ReactNode;
-	/** A milestone's List and Board links and its More actions. */
+	/** A milestone's task layout links and its More actions. */
 	actions?: ReactNode;
 }
 

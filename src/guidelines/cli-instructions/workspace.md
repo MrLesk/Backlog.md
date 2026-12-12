@@ -9,6 +9,7 @@ This folder mounts nested Backlog projects recursively via `projects` in `backlo
 - For Groma, match checkout paths in `backlog workspace list` and `groma project list`. The keys can differ. Use `groma --in <groma-key> view <element-id> --plain` for a child and omit `--in` for the root. See `groma agent-instructions backlog` for linking work.
 - Aggregate reads across all mounted projects from the workspace root:
   - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`, or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
+  - `backlog task flow --json` keeps each project's dependency steps separate. Select one project before a preview with `backlog --project <key> task flow --preview-done <task-id>`.
   - `backlog task list` lists tasks across all projects (`--ready`, `--completed`, `--archived`, or `--needs-feedback --plain --watch` / `--json --watch` to stream open questions)
   - `backlog search "auth"` (`-a @name`, `-l label`, `--type`) searches tasks, docs, and decisions across the tree (pass `--project <project>` to `view` when an ID exists in multiple projects)
 - Manage workspace records and child repositories:

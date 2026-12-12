@@ -11,6 +11,7 @@ export interface WorkspaceProjectView extends WorkspaceProject {
 	openTasks?: number;
 	draftCount?: number;
 	allTasks?: WorkspaceOverviewTask[];
+	priorities?: string[];
 	overview?: ProjectOverview;
 }
 
@@ -48,6 +49,7 @@ export async function readWorkspaceProject(
 		name: project.name ?? data.config.projectName,
 		openTasks: data.openTasks,
 		allTasks: ordered,
+		priorities: data.config.priorities,
 		overview,
 	};
 }

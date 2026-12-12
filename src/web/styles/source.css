@@ -99,6 +99,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    scripts/smoke-compiled-build.ts fails if the text is missing from the built stylesheet. */
 @import "tailwindcss";
 @import "./architecture.css";
+@import "./task-flow.css";
 @import "./workspace-overview.css";
 @import '@uiw/react-markdown-preview/markdown.css';
 

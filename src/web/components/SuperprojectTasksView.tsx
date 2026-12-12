@@ -10,8 +10,10 @@ import { OpenQuestionsIcon } from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import StatusMark from "./StatusMark";
+import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
-import { Button, buttonClass, SelectPopover } from "./ui";
+import { TaskLayoutIcon } from "./TaskToolbar";
+import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 
 interface AggregatedTaskRow {
 	project: WorkspaceProjectView;
@@ -134,6 +136,7 @@ export default function SuperprojectTasksView({
 }) {
 	const { t } = useI18n();
 	const [search, setSearch] = useState("");
+	const [layout, setLayout] = useState<"list" | "flow">("list");
 	const [projectFilter, setProjectFilter] = useState<string>("");
 	const [onlyReady, setOnlyReady] = useState(false);
 	const [onlyWaiting, setOnlyWaiting] = useState(false);
@@ -224,6 +227,15 @@ export default function SuperprojectTasksView({
 				count={countLabel}
 				progress={allRows.length > 0 ? { done: completedTotal, total: allRows.length } : undefined}
 			>
+				<SegmentedControl
+					label={t("tasks.layout")}
+					value={layout}
+					onChange={setLayout}
+					options={[
+						{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
+						{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
+					]}
+				/>
 				<SuperprojectFilterToolbar
 					search={search}
 					onSearchChange={setSearch}
@@ -239,7 +251,18 @@ export default function SuperprojectTasksView({
 			</PageHeader>
 
 			<div className="overview-content">
-				{groups.map((group) => (
+				{layout === "flow" ? activeProjects.map((project) => {
+					const visibleTasks = filtered.filter((row) => row.project.id === project.id && row.stage !== "completed").map((row) => row.task);
+					if (!visibleTasks.length || !project.allTasks) return null;
+					return (
+						<section key={project.id} className="flex flex-col gap-2">
+							<h2 className="section-caption">{relativeLineageLabel(project, scopeId, byId)}</h2>
+							<div className="overview-card">
+								<TaskFlowView tasks={project.allTasks} visibleTasks={visibleTasks} priorities={project.priorities} project={project.id} />
+							</div>
+						</section>
+					);
+				}) : groups.map((group) => (
 					<section key={group.key} className="flex flex-col gap-2">
 						<h2 className="section-caption flex items-center gap-2">
 							<span>{group.label}</span>
@@ -257,7 +280,7 @@ export default function SuperprojectTasksView({
 						</div>
 					</section>
 				))}
-				{groups.length === 0 && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
+				{(layout === "flow" ? filtered.every((row) => row.stage === "completed") : groups.length === 0) && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
 			</div>
 		</div>
 	);

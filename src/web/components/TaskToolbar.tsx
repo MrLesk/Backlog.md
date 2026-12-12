@@ -32,9 +32,11 @@ interface TaskToolbarProps {
 const LAYOUT_LINKS: Array<{ layout: TaskLayout; labelKey: TranslationKey }> = [
 	{ layout: "list", labelKey: "tasks.list" },
 	{ layout: "board", labelKey: "tasks.board" },
+	{ layout: "flow", labelKey: "tasks.flow" },
 ];
 
 const LAYOUT_ICON_PATHS: Record<TaskLayout, string> = {
+	flow: "M1.5 6h4v4h-4zM10.5 1.5h4v4h-4zM10.5 10.5h4v4h-4zM5.5 8H8V3.5h2.5M8 8v4.5h2.5",
 	list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
 	board: "M2.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1zM9.5 3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1z",
 };

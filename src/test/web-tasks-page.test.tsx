@@ -121,6 +121,7 @@ const renderTaskRoutes = (options: PageOptions) => {
 				<Routes>
 					<Route path="/tasks" element={page("list")} />
 					<Route path="/board" element={page("board")} />
+					<Route path="/flow" element={page("flow")} />
 				</Routes>
 			</BrowserRouter>,
 		);
@@ -175,7 +176,7 @@ const button = (container: HTMLElement, name: string): HTMLButtonElement => {
 	return match as HTMLButtonElement;
 };
 
-const layoutLink = (container: HTMLElement, name: "List" | "Board"): HTMLAnchorElement => {
+const layoutLink = (container: HTMLElement, name: "List" | "Board" | "Flow"): HTMLAnchorElement => {
 	const link = Array.from(container.querySelectorAll("nav[aria-label='Layout'] a")).find(
 		(element) => element.textContent?.trim() === name,
 	);
@@ -242,6 +243,30 @@ describe("Tasks page layouts", () => {
 		await click(layoutLink(container, "List"));
 		expect(window.location.pathname).toBe("/tasks");
 		expect(window.location.search).toBe(query);
+	});
+
+	it("keeps a milestone's outside blocker in Flow and refreshes the preview after a real change", async () => {
+		const start = createTask({ id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress" });
+		const finish = createTask({ id: "task-2", title: "Ship", milestone: "m-2", dependencies: [start.id] });
+		const data = (tasks: Task[]) => ({ tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }) });
+		const container = renderPage("/tasks?milestone=m-2", data([start, finish]));
+		await click(layoutLink(container, "Flow"));
+		expect(window.location.search).toBe("?milestone=m-2");
+		expect(container.textContent).toContain("Outside filter");
+		const ship = () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.includes("Ship"));
+		const target = ship();
+		if (!target) throw new Error("Missing dependent");
+		await click(target);
+		await click(button(container, "Show blocker"));
+		await click(button(container, "Preview completion"));
+		expect(container.textContent).not.toContain("Prepare");
+		expect(ship()?.getAttribute("aria-pressed")).toBe("true");
+		await click(button(container, "Undo"));
+		expect(container.textContent).toContain("Prepare");
+		await click(button(container, "Preview completion"));
+		renderTaskRoutes(data([{ ...start, status: "Done" }, finish]));
+		expect(container.textContent).not.toContain("Undo");
+		expect(button(container, "Preview completion").disabled).toBe(false);
 	});
 
 	it("filters both layouts by readiness and keeps the other filters when Ready is toggled", async () => {

@@ -1,0 +1,119 @@
+.task-flow {
+    container-type: inline-size;
+    min-width: 0;
+    background: var(--color-paper);
+}
+
+.flow-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 1.25px solid var(--color-ink-3);
+}
+
+.flow-dot[data-status="ready"] {
+    background: var(--color-accent-strong);
+    border-color: var(--color-accent-strong);
+}
+
+.flow-dot[data-status="active"] {
+    border-color: var(--color-syntax-keyword);
+    background: linear-gradient(90deg, var(--color-syntax-keyword) 50%, transparent 50%);
+}
+
+.flow-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 194px), 1fr));
+    gap: 12px;
+}
+
+.flow-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding: 11px 12px;
+    cursor: pointer;
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-control);
+    color: var(--color-ink);
+    text-align: left;
+    font-size: 13px;
+    line-height: 18px;
+    overflow-wrap: anywhere;
+    scroll-margin: 8px 8px 120px;
+}
+
+.flow-card[data-status="ready"] {
+    background: color-mix(in srgb, var(--color-accent-strong) 9%, var(--color-surface));
+}
+
+.flow-card:hover, .flow-card[data-path="true"] {
+    border-color: color-mix(in srgb, var(--color-accent-strong) 55%, var(--color-line));
+}
+
+.flow-card[aria-pressed="true"] {
+    border-color: var(--color-accent-strong);
+    box-shadow: 0 0 0 1px var(--color-accent-strong);
+    background: color-mix(in srgb, var(--color-accent-strong) 15%, var(--color-surface));
+}
+
+.flow-scroll {
+    overflow-x: auto;
+    margin-inline: -3px;
+    padding-inline: 3px;
+}
+
+.flow-map {
+    position: relative;
+    display: flex;
+    gap: 40px;
+    width: var(--width);
+    height: var(--height);
+}
+
+.flow-map section {
+    flex: none;
+    width: var(--card-width);
+}
+
+.flow-map .flow-card {
+    position: absolute;
+    width: var(--card-width);
+    height: var(--card-height);
+}
+
+.flow-map .flow-needs {
+    display: none;
+}
+
+.flow-detail {
+    overflow-wrap: anywhere;
+}
+
+@container (max-width: 38rem) {
+    .flow-map, .flow-map section, .flow-map .flow-card {
+        position: static;
+        width: auto;
+        height: auto;
+    }
+
+    .flow-map, .flow-map .flow-needs {
+        display: block;
+    }
+
+    .flow-map svg {
+        display: none;
+    }
+
+    .flow-map section + section {
+        margin-top: 12px;
+    }
+
+    .flow-detail > div:first-child {
+        flex-basis: 100%;
+    }
+}

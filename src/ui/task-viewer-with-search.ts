@@ -64,6 +64,7 @@ import { type BoundaryNavigationKey, createGenericList, type GenericList } from 
 import { openHelpPopup } from "./components/help-popup.ts";
 import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task-architecture.ts";
 import { openTaskComposer } from "./components/task-composer.ts";
+import { openTaskFlow } from "./components/task-flow.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
 import {
 	type FooterHitZone,
@@ -1605,6 +1606,34 @@ export async function viewTaskEnhanced(
 		needsFeedbackFilter = !needsFeedbackFilter;
 		applyFilters();
 		notifyFilterChange();
+	});
+
+	keys.bind(["v", "V"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		const chosen = await runWithModalGuard(() => openTaskFlow(screen, core, filteredTasks));
+		if (!chosen) return;
+		const index = filteredTasks.findIndex((task) => task.id === chosen.id);
+		if (index < 0) {
+			// Outside blockers have no matching list row. Keep shortcuts on the original selection.
+			await runWithModalGuard(async () => {
+				const dismissed = Promise.withResolvers<void>();
+				const popup = await createTaskPopup(screen, chosen, {
+					configuredPriorities: priorityOrder,
+					configuredStatuses: statuses,
+					dateFormat,
+					resolveMilestoneLabel,
+					onDismiss: dismissed.resolve,
+				});
+				if (!popup) return;
+				popup.contentArea.key(["q"], () => dismissed.resolve());
+				await dismissed.promise;
+				popup.close();
+			});
+			focusTaskList();
+			return;
+		}
+		focusTaskList(index);
+		focusDetailPane();
 	});
 
 	keys.bind(["C-g"], () => void handleArchitecture());

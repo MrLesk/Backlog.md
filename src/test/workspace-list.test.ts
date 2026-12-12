@@ -105,6 +105,18 @@ describe("workspace list and recursive discovery", () => {
 			statusCounts: { "2": 1, "1": 0 },
 		});
 
+		const flow = await cli(root, "task", "flow", "--json");
+		expect(flow.exitCode).toBe(0);
+		const plans = flow.json().projects;
+		expect(plans).toContainEqual(expect.objectContaining({ project: "shop-fe", recommendedId: null }));
+		expect(plans).toContainEqual(expect.objectContaining({ project: "shop-be", recommendedId: apiTask.task.id }));
+		const preview = ["task", "flow", "--preview-done", webTask.task.id, "--json"];
+		const unscoped = await cli(root, ...preview);
+		expect(unscoped.exitCode).toBe(1);
+		expect(unscoped.stderr.toString()).toContain("--project");
+		const scoped = await cli(root, "--project", "shop-fe", ...preview);
+		expect(scoped.json().projects).toMatchObject([{ project: "shop-fe", nodes: [], previewed: [webTask.task.id] }]);
+
 		const plain = await cli(root, "workspace", "list", "--plain");
 		expect(plain.exitCode).toBe(0);
 		expect(plain.text()).toContain("Commerce (commerce) - ./commerce");

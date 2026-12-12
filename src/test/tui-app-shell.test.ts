@@ -524,6 +524,68 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it.each(["tasks", "kanban"] as const)(
+		"previews and undoes an unlock in %s without changing task status",
+		async (initialTab) => {
+			const first = await core.createTaskFromInput({ title: "Design API", status: "In Progress" });
+			const next = await core.createTaskFromInput({ title: "Publish API", dependencies: [first.task.id] });
+			const harness = createHeadlessHarness(95, 28);
+			const shell = runBacklogTuiShell({ core, initialTab, screen: harness.screen, exitOnQuit: false });
+			try {
+				await harness.waitFor(() => harness.getText().includes("[V]Flow"));
+				harness.typeText("v");
+				await harness.waitFor(() => harness.getText().includes(`Unlocks ${next.task.id}`));
+				harness.typeText(" ");
+				await harness.waitFor(() => harness.getText().includes(`Recommended next · ${next.task.id}`));
+				expect(harness.getText()).not.toContain("1 step away");
+				expect(harness.getLines().filter((line) => line.includes("Publish API"))).toHaveLength(2); // List and detail.
+				harness.typeText("u");
+				await harness.waitFor(() => harness.getText().includes(`Unlocks ${next.task.id}`));
+				harness.press("escape");
+				await harness.waitFor(() => !harness.getText().includes("Task Flow"));
+				harness.typeText("q");
+				await shell;
+				expect((await core.loadTaskById(first.task.id))?.status).toBe("In Progress");
+			} finally {
+				harness.destroy();
+			}
+		},
+	);
+
+	it("keeps list shortcuts on the filtered task while inspecting an outside Flow blocker", async () => {
+		const first = await core.createTaskFromInput({ title: "Prepare", description: "Outside prerequisite" });
+		const next = await core.createTaskFromInput({ title: "Ship", dependencies: [first.task.id] });
+		const harness = createHeadlessHarness(95, 28);
+		const shell = runBacklogTuiShell({
+			core,
+			initialTab: "tasks",
+			filter: { searchQuery: "Ship" },
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("[V]Flow"));
+			harness.typeText("v");
+			await harness.waitFor(() => harness.getText().includes("[outside filter]"));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Outside prerequisite"));
+			harness.typeText("a");
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			harness.screen.render();
+			expect(harness.getText()).not.toContain("Archive Task");
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("Outside prerequisite"));
+			harness.typeText("a");
+			await harness.waitFor(() => harness.getText().includes(`Archive ${next.task.id}?`));
+			harness.typeText("n");
+			await harness.waitFor(() => !harness.getText().includes("Archive Task"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("opens the filter named by the clicked key and keeps the last shortcuts visible after resize", async () => {
 		await core.createTaskFromInput({ title: "Check footer", status: "To Do", labels: ["design"] });
 		const harness = createHeadlessHarness(110, 30);

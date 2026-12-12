@@ -1,0 +1,181 @@
+import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
+import type { TaskListItem } from "../../core/task-detail.ts";
+import { buildTaskFlow, type FlowNode } from "../../core/task-flow.ts";
+import type { Task } from "../../types";
+import { useI18n } from "../contexts/I18nContext";
+import { CARD_HEIGHT, CARD_WIDTH, layoutFlow } from "../lib/flow-layout";
+import { taskLinkLabel } from "../lib/task-links";
+import TaskLink from "./TaskLink";
+import { Button } from "./ui";
+
+interface FlowProps {
+	tasks: Task[];
+	visibleTasks: Task[];
+	priorities?: string[];
+	project?: string;
+	filter?: ReactNode;
+}
+
+/** Start a fresh preview when a filter, status or dependency changes, including edits from another client. */
+export default function TaskFlowView({ tasks, visibleTasks, ...props }: FlowProps) {
+	const items = useMemo(() => tasks.filter((task): task is TaskListItem => "flow" in task && Boolean(task.flow)), [tasks]);
+	const visible = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks]);
+	const revision = useMemo(() => JSON.stringify(items.map((task) =>
+		[task.id, task.status, task.flow, visible.has(task.id)])), [items, visible]);
+	return <FlowPreview key={revision} tasks={items} visible={visible} {...props} />;
+}
+
+function FlowPreview({ tasks, visible, priorities, project, filter }:
+	Omit<FlowProps, "tasks" | "visibleTasks"> & { tasks: TaskListItem[]; visible: Set<string> }) {
+	const { t, tPlural } = useI18n();
+	const [preview, setPreview] = useState<string[]>([]);
+	const [selectedId, setSelectedId] = useState<string>();
+	const cards = useRef(new Map<string, HTMLButtonElement>());
+	const flow = useMemo(() => buildTaskFlow(tasks, visible, priorities, preview), [tasks, visible, priorities, preview]);
+	const { nodes, recommendedId } = flow;
+	const selected = nodes.find((node) => node.id === (selectedId ?? recommendedId)) ?? nodes[0];
+	const graph = useMemo(() => layoutFlow(nodes, recommendedId), [nodes, recommendedId]);
+	const path = useMemo(() => selected ? graph.selectedPath(selected.id) : new Set<string>(), [graph, selected]);
+	const ready = nodes.filter((node) => node.step === 0 && !node.started).length;
+	const active = nodes.filter((node) => node.step === 0 && node.started).length;
+
+	function show(id: string) {
+		setSelectedId(id);
+		const card = cards.current.get(id);
+		card?.focus({ preventScroll: true });
+		card?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}
+
+	function undo() {
+		setSelectedId(preview.at(-1));
+		setPreview(preview.slice(0, -1));
+	}
+
+	function card(node: FlowNode) {
+		const position = graph.positions.get(node.id);
+		const state = node.step !== 0 ? "waiting" : node.started ? "active" : "ready";
+		const label = state === "active" ? node.status : t(state === "ready" ? "tasks.ready" : "flow.waiting");
+		return (
+			<button
+				type="button"
+				key={node.id}
+				ref={(element) => {
+					if (element) cards.current.set(node.id, element);
+					else cards.current.delete(node.id);
+				}}
+				className="flow-card focus-ring"
+				data-status={state}
+				data-path={path.has(node.id)}
+				aria-pressed={selected?.id === node.id}
+				title={node.title}
+				onClick={() => setSelectedId(node.id)}
+				style={position && { left: position.x, top: position.y }}
+			>
+				<span className="flex items-center gap-1.5 text-[11px] text-ink-2">
+					<span className="flow-dot" data-status={state} />
+					<span className="font-mono truncate">{node.id}</span>
+					{node.outsideScope && <span className="ml-auto truncate text-you">{t("flow.outside")}</span>}
+					<span className="sr-only">{label}</span>
+				</span>
+				<span className="line-clamp-2 break-words">{node.title ?? t("flow.ambiguous")}</span>
+				{node.blockers.length > 0 && (
+					<span className="flow-needs text-xs text-ink-3">{t("taskDetails.blockedBy", { ids: node.blockers.join(", ") })}</span>
+				)}
+			</button>
+		);
+	}
+
+	const columnName = (step: number) => step === 0 ? t("flow.now") : tPlural(step, "flow.step", "flow.steps", { count: step });
+	function group(label: string, items: FlowNode[]) {
+		return (
+			<section key={label}>
+				<h3 className="flex h-8 items-center gap-2 text-xs font-medium text-ink-2">
+					{label} <span className="rounded-chip bg-surface-2 px-1.5 font-mono text-ink-3">{items.length}</span>
+				</h3>
+				<div className="flow-cards">{items.map(card)}</div>
+			</section>
+		);
+	}
+
+	const blocker = selected?.blockers[0];
+	const showReason = (node: FlowNode) => {
+		const reasons = [];
+		if (node.id === recommendedId) reasons.push(t("flow.suggested"));
+		if (node.ambiguous) reasons.push(t("flow.ambiguous"));
+		if (node.missing.length) reasons.push(tPlural(node.missing.length, "taskDetails.unknownDependencyOne", "taskDetails.unknownDependencyOther", { ids: node.missing.join(", ") }));
+		if (node.archived.length) reasons.push(t("flow.archived", { ids: node.archived.join(", ") }));
+		if (node.step === null && !reasons.length) reasons.push(t("flow.stalled"));
+		if (node.blockers.length) reasons.push(t("taskDetails.blockedBy", { ids: node.blockers.join(", ") }));
+		if (node.immediateReadyIds.length) reasons.push(t("flow.unlocks", { ids: node.immediateReadyIds.join(", ") }));
+		else if (node.downstreamCount) reasons.push(t("stats.downstreamHeld", { count: node.downstreamCount }));
+		return reasons.join(" · ") || node.status;
+	};
+
+	return (
+		<div className="task-flow flex grow flex-col">
+			<div className="panel-gutter flex flex-wrap items-center gap-3 border-b border-line-soft py-2.5">
+				{filter}
+				<div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-ink-2" aria-live="polite">
+					<span><i className="flow-dot" data-status="ready" /> {ready} {t("tasks.ready")}</span>
+					<span><i className="flow-dot" data-status="active" /> {active} {t("stats.inProgress")}</span>
+					<span><i className="flow-dot" /> {nodes.length - ready - active} {t("flow.waiting")}</span>
+				</div>
+			</div>
+			<div className="panel-gutter flex grow flex-col gap-3 pb-5 pt-2">
+				{graph.columns.size > 0 && (
+					<div className="flow-scroll">
+						<div className="flow-map" style={{
+							"--width": graph.width + "px", "--height": graph.height + "px",
+							"--card-width": CARD_WIDTH + "px", "--card-height": CARD_HEIGHT + "px",
+						} as CSSProperties}>
+							<svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full">
+								{graph.links.map(({ from, to, line, x, y }) => {
+									const focused = path.has(from) && path.has(to);
+									return (
+										<g key={from + "/" + to} className={focused ? "text-accent-strong" : "text-ink-3/60"}>
+											<path d={line} stroke="currentColor" strokeWidth={focused ? 2 : 1.25} fill="none" />
+											<circle cx={x} cy={y} r="2.5" fill="currentColor" />
+										</g>
+									);
+								})}
+							</svg>
+							{[...graph.columns].map(([step, items]) => group(columnName(step), items))}
+						</div>
+					</div>
+				)}
+				{graph.independent.length > 0 && group(t(graph.columns.size ? "flow.independent" : "flow.now"), graph.independent)}
+				{graph.stalled.length > 0 && group(t("flow.unresolved"), graph.stalled)}
+				{!nodes.length && <p className="py-6 text-sm text-ink-2">{t("flow.empty")}</p>}
+			</div>
+			{(selected || preview.length > 0) && (
+				<div className="flow-detail panel-gutter sticky bottom-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-surface py-3">
+					{selected && (
+						<div className="min-w-0 flex-1 text-[13px]" aria-live="polite">
+							{selected.ambiguous ? selected.id : (
+								<TaskLink task={selected} overviewProject={project} aria-label={taskLinkLabel(selected, t)}
+									className="font-medium hover:text-accent-text hover:underline focus-ring">
+									{selected.id} · {selected.title} ↗
+								</TaskLink>
+							)}
+							<div className="mt-1 text-xs text-ink-2">{showReason(selected)}</div>
+						</div>
+					)}
+					<div className="flex flex-wrap items-center gap-2">
+						{preview.length > 0 && <>
+							<span className="text-xs text-accent-text">{t("flow.previewed", { count: preview.length })}</span>
+							<Button onClick={undo}>{t("flow.undo")}</Button>
+						</>}
+						{selected?.step === 0 ? (
+							<Button variant="primary" onClick={() => {
+								setPreview([...preview, selected.id]);
+								setSelectedId(selected.immediateReadyIds[0]);
+							}}>{t("flow.preview")}</Button>
+						) : blocker && (
+							<Button onClick={() => show(blocker)}>{t("flow.showBlocker")}</Button>
+						)}
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}

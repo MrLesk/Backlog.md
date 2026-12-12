@@ -174,6 +174,8 @@ const projectPagePaths = [
 	"/tasks/*",
 	"/board",
 	"/board/*",
+	"/flow",
+	"/flow/*",
 	"/architecture",
 	"/milestones",
 	"/drafts",

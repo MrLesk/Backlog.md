@@ -498,7 +498,7 @@ export function AppContent({
         return update;
       }
       // Reordering a task in the same column preserves its Core verdict.
-      return 'isReady' in task ? { ...update, isReady: task.isReady } : update;
+      return { ...task, ...update };
     });
     tasksRef.current = next;
     setTasks(next);
@@ -698,6 +698,8 @@ export function AppContent({
     <>
       <Route path="board" element={tasksPage('board')} />
       <Route path="board/*" element={invalidTaskLink} />
+      <Route path="flow" element={tasksPage('flow')} />
+      <Route path="flow/*" element={invalidTaskLink} />
       <Route path="tasks" element={tasksPage('list')} />
       <Route path="tasks/*" element={invalidTaskLink} />
       <Route path="architecture" element={<ArchitecturePage projectId={projectId} />} />

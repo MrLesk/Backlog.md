@@ -3,6 +3,7 @@ import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
+import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
 import { evaluateTaskGoverningDecisions } from "./record-links.ts";
@@ -94,12 +95,18 @@ export function taskCorpusFromSnapshot({
 	};
 }
 
-/**
- * A task as a list, search, or board read returns it: the stored record plus the one readiness
- * verdict a list renders. The blockers behind the verdict belong to the detail read, so a list of
- * any size stays the size it already was.
- */
-export type TaskListItem = Task & { isReady: boolean };
+/** Only open tasks carry Flow data. Resolve edges before filtering, while the archive and collisions are known. */
+export type TaskListItem = Task & {
+	isReady: boolean;
+	isBlocked: boolean;
+	flow?: {
+		started: boolean;
+		ambiguous: boolean;
+		blockers: string[];
+		missing: string[];
+		archived: string[];
+	};
+};
 
 /**
  * A task as a detail read returns it: the stored record plus the relationships derived from the
@@ -155,7 +162,27 @@ export function withReadiness(tasks: readonly Task[], corpus: TaskCorpus): TaskL
 }
 
 export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem {
-	return { ...task, isReady: getTaskReadiness(task, graph).isReady };
+	const { isReady, isBlocked, blockingDependencies, missingDependencies } = getTaskReadiness(task, graph);
+	if (isTerminalStatus(task.status, graph.statuses) || graph.isArchivedRecord(task.id))
+		return { ...task, isReady, isBlocked };
+
+	const blockers: string[] = [];
+	const archived: string[] = [];
+	for (const id of new Set(blockingDependencies)) {
+		(graph.isArchivedRecord(id) ? archived : blockers).push(id);
+	}
+	return {
+		...task,
+		isReady,
+		isBlocked,
+		flow: {
+			started: !isInitialStatus(task.status, graph.statuses),
+			ambiguous: graph.resolveDependency(task.id).state === "unresolved",
+			blockers,
+			missing: missingDependencies,
+			archived,
+		},
+	};
 }
 
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */

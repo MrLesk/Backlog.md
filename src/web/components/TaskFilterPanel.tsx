@@ -63,6 +63,23 @@ function FilterSelect({ name, label, value, options, onChange }: FilterSelectPro
 	);
 }
 
+export function MilestoneFilter({ filters, milestones, milestoneEntities, onChange }:
+	Pick<TaskFilterPanelProps, "filters" | "milestones" | "milestoneEntities" | "onChange">) {
+	const { t } = useI18n();
+	return (
+		<FilterSelect
+			name={t("common.milestone")}
+			label={t("tasks.filterByMilestone")}
+			value={filters.milestone}
+			options={[
+				{ value: NO_MILESTONE, label: t("tasks.noMilestone") },
+				...milestones.map((milestone) => ({ value: milestone, label: getMilestoneLabel(milestone, milestoneEntities) })),
+			]}
+			onChange={(milestone) => onChange({ milestone })}
+		/>
+	);
+}
+
 /** The filters of the Tasks page. Every change goes to the URL through `onChange`, so both layouts follow it. */
 export default function TaskFilterPanel({
 	id,
@@ -134,16 +151,7 @@ export default function TaskFilterPanel({
 				options={getPriorityOptions(priorities)}
 				onChange={(priority) => onChange({ priority })}
 			/>
-			<FilterSelect
-				name={t("common.milestone")}
-				label={t("tasks.filterByMilestone")}
-				value={filters.milestone}
-				options={[
-					{ value: NO_MILESTONE, label: t("tasks.noMilestone") },
-					...milestones.map((milestone) => ({ value: milestone, label: getMilestoneLabel(milestone, milestoneEntities) })),
-				]}
-				onChange={(milestone) => onChange({ milestone })}
-			/>
+			<MilestoneFilter filters={filters} milestones={milestones} milestoneEntities={milestoneEntities} onChange={onChange} />
 		</div>
 	);
 }

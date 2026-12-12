@@ -9,9 +9,9 @@ import {
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
-import { createReadinessGraph, getTaskReadiness, type TaskReadiness } from "../utils/readiness.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
+import { type TaskListItem, withReadiness } from "./task-detail.ts";
 
 export interface WorkspaceProjectCounts {
 	projectName: string;
@@ -19,7 +19,7 @@ export interface WorkspaceProjectCounts {
 	draftCount?: number;
 }
 
-export type WorkspaceOverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
+export type WorkspaceOverviewTask = TaskListItem;
 
 export interface WorkspaceProjectData {
 	config: BacklogConfig;
@@ -55,26 +55,28 @@ export async function readWorkspaceProjectCounts(
 	return { ...counts, draftCount: (await core.filesystem.listDrafts()).length };
 }
 
-export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
+export async function readCheckoutTaskList(core: Core) {
 	const { config, index, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
-	const [branch, decisions, drafts] = await Promise.all([
-		config.filesystemOnly ? null : core.git.getCurrentBranch(),
-		core.filesystem.listDecisions(),
-		core.filesystem.listDrafts(),
-	]);
 	const archivedTasks = index.getTasks(true).filter((task) => task.source === "archived");
-	const graph = createReadinessGraph({
+	const items = withReadiness(tasks, {
 		tasks,
 		archivedTasks,
 		statuses: config.statuses,
 		ambiguousIds: index.getContestedIds(),
 	});
+	return { config, tasks: items, statusCounts, openTasks };
+}
+
+export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
+	const { config, tasks, statusCounts, openTasks } = await readCheckoutTaskList(core);
+	const [branch, decisions, drafts] = await Promise.all([
+		config.filesystemOnly ? null : core.git.getCurrentBranch(),
+		core.filesystem.listDecisions(),
+		core.filesystem.listDrafts(),
+	]);
 	return {
 		config,
-		tasks: tasks.map((task) => {
-			const { isReady, isBlocked } = getTaskReadiness(task, graph);
-			return { ...task, isReady, isBlocked };
-		}),
+		tasks,
 		openTasks,
 		statusCounts: [...statusCounts],
 		branch: branch || null,

@@ -31,6 +31,7 @@ import {
 	runSuperprojectSearch,
 	runSuperprojectTaskList,
 } from "./commands/subproject-read.ts";
+import { runTaskFlow } from "./commands/task-flow.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
 import { watchJson } from "./commands/watch-json.ts";
 import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
@@ -1014,7 +1015,7 @@ program.hook("preAction", async (_program, command) => {
 			"statistics",
 		].includes(top.name()) ||
 		(top.name() === "board" && command.name() !== "export") ||
-		(top.name() === "task" && (command.name() === "list" || command.name() === "view" || command === taskCmd)) ||
+		(top.name() === "task" && (["list", "view", "flow"].includes(command.name()) || command === taskCmd)) ||
 		(top.name() === "draft" && command.name() === "list");
 	if (top === browserCmd) return;
 	const { cwd } = await resolveRuntimeCwd();
@@ -1597,7 +1598,7 @@ function getTaskReadOutputMode(options: ReadOutputOptions): ReadOutputMode | nul
 }
 
 taskCmd.hook("preSubcommand", (command, subcommand) => {
-	if (command.opts().json && !["list", "view"].includes(subcommand.name())) {
+	if (command.opts().json && !["list", "view", "flow"].includes(subcommand.name())) {
 		// Reported by the subcommand, like any other option it does not accept.
 		subcommand.error("error: unknown option '--json'", { code: "commander.unknownOption", exitCode: 1 });
 	}
@@ -2569,6 +2570,37 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 	});
 	cleanup();
 }
+
+addHelpSchema(taskCmd.command("flow"), {
+	notes: [
+		"Each step waits for every prerequisite. Outside blockers stay visible when filtering.",
+		"Recommendations prefer priority, immediate unlocks, downstream work, then list order.",
+		"Preview tasks from Now in order. This never updates task files.",
+	],
+	examples: ["backlog task flow", "backlog task flow -m m-1 --json", "backlog task flow --preview-done {{TASK_ID:1}}"],
+})
+	.description("show open tasks in dependency steps for each project")
+	.option("-m, --milestone <milestone>", "filter by milestone ID or title")
+	.option("--preview-done <taskId>", "simulate completion in order (repeatable)", createMultiValueAccumulator())
+	.option("--plain", "print plain text output")
+	.option("--json", "print versioned machine-readable JSON output")
+	.action(async (options) => {
+		const mode = getTaskReadOutputMode(options);
+		if (!mode) return;
+		try {
+			const context = await findBacklogContext(await requireRuntimeCwd());
+			const workspace = context?.kind === "workspace";
+			await runTaskFlow(
+				workspace ? context.root : await requireProjectRoot(),
+				workspace,
+				mode === "json",
+				options.milestone,
+				options.previewDone,
+			);
+		} catch (error) {
+			reportCommandFailure("Failed to show task flow", error);
+		}
+	});
 
 const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	options: [

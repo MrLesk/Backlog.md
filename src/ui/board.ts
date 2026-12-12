@@ -29,6 +29,7 @@ import type { BoundaryNavigationKey } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
 import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task-architecture.ts";
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
+import { openTaskFlow } from "./components/task-flow.ts";
 import {
 	type FooterHitZone,
 	formatFooterContent,
@@ -1960,6 +1961,12 @@ export async function renderBoardTui(
 				}
 			});
 		}
+
+		keys.bind(["v", "V"], async () => {
+			if (isBoardLaneNavigationBlocked()) return;
+			const chosen = await runWithModalGuard(async () => openTaskFlow(screen, await getCore(), getFilteredTasks()));
+			if (chosen) await openTaskPopup(chosen);
+		});
 
 		keys.bind(["?"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;

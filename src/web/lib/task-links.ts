@@ -26,7 +26,7 @@ export function readTaskRouteState(state: unknown): TaskRouteState {
 	return state && typeof state === "object" ? (state as TaskRouteState) : {};
 }
 
-const TASK_PAGE_PATH = /^(?:\/projects\/[^/]+)?\/(tasks|board)\/([^/]+)(?:\/[^/]+)?\/?$/i;
+const TASK_PAGE_PATH = /^(?:\/projects\/[^/]+)?\/(tasks|board|flow)\/([^/]+)(?:\/[^/]+)?\/?$/i;
 
 export type TaskPresentation = "panel" | "page";
 

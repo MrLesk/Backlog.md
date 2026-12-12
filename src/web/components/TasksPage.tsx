@@ -30,13 +30,14 @@ import { OpenQuestionsIcon } from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
 import { RecordFilterTabs } from "./RecordPage";
 import { SuccessToast } from "./SuccessToast";
-import TaskFilterPanel from "./TaskFilterPanel";
+import TaskFilterPanel, { MilestoneFilter } from "./TaskFilterPanel";
+import TaskFlowView from "./TaskFlowView";
 import TaskList from "./TaskList";
 import TaskToolbar from "./TaskToolbar";
 import { Button, SelectPopover } from "./ui";
 
 interface TasksPageProps {
-	/** Which layout this route shows: /tasks is the list, /board the board. */
+	/** The layout named by the current route. */
 	layout: TaskLayout;
 	/** Every task the page can show before its filters. */
 	tasks: Task[];
@@ -76,9 +77,7 @@ function collectAssignees(tasks: Task[]): string[] {
 }
 
 /**
- * The Tasks page: one set of filters in the URL and two layouts, List (/tasks) and Board (/board), that show the
- * tasks those filters keep. This component owns the filters and the data flow; TaskList shows the tasks, and Board
- * shows them and moves them.
+ * List, Board and Flow share one set of filters in the URL. Flow also needs the full list to show outside blockers.
  */
 export default function TasksPage({
 	layout,
@@ -271,7 +270,7 @@ export default function TasksPage({
 	);
 	const priorityChoices = availablePriorities?.length ? availablePriorities : ["high", "medium", "low"];
 	const showStateTabs = layout === "list" && canWrite;
-	const showQuickChips = !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
+	const showQuickChips = layout !== "flow" && !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
 
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
@@ -447,7 +446,18 @@ export default function TasksPage({
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}
 						<div hidden={showsNoMatches} className="flex grow flex-col">
-							{layout === "list" ? (
+							{layout === "flow" ? (
+								!effectiveLoading && !showsEmptyOnboarding && (
+									<TaskFlowView
+										tasks={tasks}
+										visibleTasks={visibleTasks}
+										priorities={availablePriorities}
+										filter={!isFilterPanelOpen && (
+											<MilestoneFilter filters={filters} milestones={milestones} milestoneEntities={allMilestones} onChange={changeFilters} />
+										)}
+									/>
+								)
+							) : layout === "list" ? (
 								<TaskList
 									tasks={visibleTasks}
 									nesting={nesting}

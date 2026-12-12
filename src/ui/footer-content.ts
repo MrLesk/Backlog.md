@@ -13,13 +13,13 @@ export function getBoardFooterContent(
 	const tabLabel = options.tabHint ?? "View";
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
 	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
-	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export function getTaskListFooterContent(options: { hasRepoSwitcher?: boolean; tabHint?: string } = {}): string {
 	const tabLabel = options.tabHint ?? "View";
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
-	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart} | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export interface FooterHitZone {

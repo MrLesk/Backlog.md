@@ -4,6 +4,16 @@ import { createTaskRecordIndex, type TaskDependencyRecord } from "./task-record-
 import { compareTaskIds } from "./task-sorting.ts";
 import { isTerminalStatus } from "./terminal-status.ts";
 
+/** Collect each reachable task once, even when paths join or lead back to the starting task. */
+export function reachableTaskIds(id: string, edges: ReadonlyMap<string, Iterable<string>>): Set<string> {
+	const result = new Set(edges.get(id));
+	for (const child of result) {
+		for (const next of edges.get(child) ?? []) result.add(next);
+	}
+	result.delete(id);
+	return result;
+}
+
 /** Which way a traversal walks the dependency edges away from the selected task. */
 export type DependencyDirection = "dependencies" | "dependents";
 
