@@ -193,13 +193,19 @@ describe("workspace list and recursive discovery", () => {
 	});
 
 	it("supports workspace add/remove, --project before or after subcommands, aggregated reads, and doc create -c", async () => {
-		const api = await createProject("api", ["To Do", "Done"]);
+		const api = await createProject("api", ["To Do", "Review API", "Done"]);
 		const web = await createProject("web", ["To Do", "Done"]);
 		const task = (await api.createTaskFromInput({ title: "API endpoint" })).task;
 		await web.createTaskFromInput({ title: "Web storefront" });
 
 		const added = await cli(root, "workspace", "add", "./api", "./web");
 		expect(added.exitCode, added.stderr.toString()).toBe(0);
+
+		const scopedHelp = await cli(root, "--project", "api", "task", "edit", "--help");
+		expect(scopedHelp.text()).toContain(`task edit ${task.id}`);
+		expect(scopedHelp.text()).toContain("Review API");
+		const createHelp = await cli(root, "task", "create", "--project", "api", "-h");
+		expect(createHelp.text()).toContain("Review API");
 
 		const aggregated = await cli(root, "task", "list", "--plain");
 		expect(aggregated.exitCode).toBe(0);

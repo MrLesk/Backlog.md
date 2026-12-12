@@ -969,15 +969,15 @@ program
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see arguments, options, and examples.");
 
-program.hook("preAction", async (_program, command) => {
-	let top = command;
-	while (top.parent && top.parent !== program) top = top.parent;
+// Commander renders --help before preAction. Resolve the project before dispatch so
+// help and the command itself read the same task prefix and workflow configuration.
+program.hook("preSubcommand", async (root, top) => {
 	if (top.name() === "init") return;
-	const opts = program.opts();
-	const targetProject: string | undefined = opts.project;
+	const targetProject: string | undefined = root.opts().project;
+	// A move names a child but runs from the workspace that contains it.
+	const subcommand = root.args[1];
 	const isWorkspaceRecordMove =
-		(top.name() === "decision" || top.name() === "doc") &&
-		(command.name() === "promote" || command.name() === "demote");
+		(top.name() === "decision" || top.name() === "doc") && (subcommand === "promote" || subcommand === "demote");
 	if (targetProject !== undefined && !isWorkspaceRecordMove) {
 		const workspaceRoot = await resolveWorkspaceTarget();
 		process.env.BACKLOG_SUPERPROJECT_ROOT = workspaceRoot;
@@ -993,7 +993,12 @@ program.hook("preAction", async (_program, command) => {
 			process.env[BACKLOG_CWD_ENV] = project.path;
 		}
 	}
-	if (top.name() === "workspace") return;
+});
+
+program.hook("preAction", async (_program, command) => {
+	let top = command;
+	while (top.parent && top.parent !== program) top = top.parent;
+	if (top.name() === "init" || top.name() === "workspace") return;
 	const workspaceEntry =
 		command === browserCmd ||
 		[
