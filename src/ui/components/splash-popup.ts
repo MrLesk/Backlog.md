@@ -278,12 +278,7 @@ export async function openSplashPopup(options: OpenSplashPopupOptions): Promise<
 			});
 		}
 
+		reader.focus();
 		syncLayoutAndContent(true);
-		setImmediate(() => {
-			if (!closed) {
-				reader.focus();
-				options.screen.render();
-			}
-		});
 	});
 }

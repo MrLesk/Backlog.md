@@ -663,15 +663,21 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			const introRow = harness.getLines().findIndex((line) => line.includes("[0]Intro & Guides"));
 			expect(introRow).toBeGreaterThan(0);
 			const introCol = harness.getLine(introRow).indexOf("[0]Intro & Guides");
+			// Press the shortcut on the first frame that offers it, before another event-loop turn.
+			const guideOpened = Promise.withResolvers<string>();
+			const onRender = () => {
+				const frame = harness.getText();
+				if (!frame.includes("[4]Agent Guides")) return;
+				harness.screen.removeListener?.("render", onRender);
+				guideOpened.resolve(frame);
+			};
+			harness.screen.on("render", onRender);
 			harness.click(introCol + 2, introRow);
-			await harness.waitFor(
-				() =>
-					harness.getText().includes("██████╗") &&
-					harness.getText().includes("[Esc]Close") &&
-					harness.getText().includes("[1]Quick Start") &&
-					harness.getText().includes("[2]Overview Guide") &&
-					harness.getText().includes("[4]Agent Guides"),
-			);
+			const firstFrame = await guideOpened.promise;
+			expect(firstFrame).toContain("██████╗");
+			expect(firstFrame).toContain("[Esc]Close");
+			expect(firstFrame).toContain("[1]Quick Start");
+			expect(firstFrame).toContain("[2]Overview Guide");
 
 			// Switch to Agent Guides tab inside popup via key 4
 			harness.typeText("4");
