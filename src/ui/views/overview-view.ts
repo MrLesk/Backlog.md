@@ -590,7 +590,10 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	};
 
 	const renderRows = () => {
-		leftBox.setLabel?.(` Waiting for You & Projects (${viewModel.totalRepos} repos · ${viewModel.totalOpen} open) `);
+		const count = viewModel.entries.length;
+		leftBox.setLabel?.(
+			` Waiting for You · ${count} ${count === 1 ? "project" : "projects"} · ${viewModel.totalOpen} open `,
+		);
 		navList.setItems(viewModel.rows.map((r) => r.label));
 		const first = viewModel.rows.findIndex((r) => r.kind !== "heading");
 		navList.select(Math.max(0, first));

@@ -2016,7 +2016,7 @@ export async function renderBoardTui(
 					const choices = await switcher.loadChoices();
 					const chosen = await openSingleSelectFilterPopup({
 						screen,
-						title: "Switch Repository",
+						title: "Switch Project",
 						choices,
 						selectedValue: switcher.currentId,
 					});

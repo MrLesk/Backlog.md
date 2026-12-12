@@ -2,6 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
+import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import {
 	createTestDirOutsideRepository,
@@ -63,6 +64,49 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 );
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
+	"switches from a leaf board to the parent or root project's own tasks",
+	async () => {
+		const root = await createTestDirOutsideRepository("workspace-switch-pty");
+		try {
+			const commerce = join(root, "commerce");
+			const shop = join(commerce, "shop");
+			await mkdir(shop, { recursive: true });
+			for (const [dir, name, title] of [
+				[root, "Acme", "Roadmap"],
+				[commerce, "Commerce", "Pricing"],
+				[shop, "Shop", "Storefront"],
+			] as const) {
+				const core = new Core(dir);
+				await initializeFilesystemTestProject(core, name);
+				await core.createTaskFromInput({ title });
+			}
+			await addConfiguredSubprojects(commerce, ["./shop"]);
+			await addConfiguredSubprojects(root, ["./commerce"]);
+
+			for (const [keys, title] of [
+				["k", "Pricing"],
+				["kk", "Roadmap"],
+			] as const) {
+				const session = await runCliInPseudoTerminal(
+					getTestCliPath(),
+					["board", "--project", "shop"],
+					root,
+					{ question: "[R]", keys: "r" },
+					{ question: "Switch", keys: `${keys}\r` },
+					{ question: title, keys: "q" },
+				);
+				expect(session.timedOut, session.output).toBe(false);
+				expect(session.exitCode, session.output).toBe(0);
+				expect(session.output).toContain(title);
+			}
+		} finally {
+			await safeCleanup(root);
+		}
+	},
+	30_000,
+);
+
+it.skipIf(!HAS_PSEUDO_TERMINAL)(
 	"starts backlog board on Workspace Overview and Tab opens Kanban while Enter drills into nested workspaces",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-nested-pty");
@@ -85,7 +129,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				getTestCliPath(),
 				["board"],
 				root,
-				{ question: "repos", keys: "\t" },
+				{ question: "PROJECTS", keys: "\t" },
 				// The project ID is also in the overview. Wait for the board shortcut before quitting.
 				{ question: "[R]", keys: "q" },
 			);

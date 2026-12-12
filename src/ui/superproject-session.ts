@@ -2,7 +2,7 @@ import { Core } from "../core/backlog.ts";
 import { readWorkspaceProjectSummary } from "../core/workspace.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Task } from "../types/index.ts";
-import { relativeLineageLabel } from "../utils/subproject-tree.ts";
+import { isLeafOrRecordProject, relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { runBacklogTuiShell } from "./app-shell.ts";
 import type { FilterPopupChoice } from "./components/filter-popup.ts";
 import type { TuiTabId } from "./components/top-nav.ts";
@@ -15,21 +15,20 @@ export async function buildSubprojectSwitcherChoices(
 	includeProjectsHome = true,
 ): Promise<FilterPopupChoice[]> {
 	const entries = await readWorkspaceProjects(workspaceRoot);
-	const summaries = await Promise.all(entries.map((entry) => readWorkspaceProjectSummary(entry)));
-	const byId = new Map(entries.map((item) => [item.id, item]));
+	const projects = [{ id: ".", path: workspaceRoot }, ...entries.filter(isLeafOrRecordProject)];
+	const summaries = await Promise.all(projects.map(readWorkspaceProjectSummary));
+	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const choices: FilterPopupChoice[] = [];
 	if (includeProjectsHome) {
 		choices.push({ value: "__projects__", label: "★ Projects Home (Workspace Overview)" });
 	}
 	for (const summary of summaries) {
-		const entry = byId.get(summary.id);
-		if (!entry || entry.error || entry.isSuperproject) continue;
-		const lineage = relativeLineageLabel({ ...entry, name: summary.name }, undefined, byId);
-		const openCount = "openTasks" in summary && typeof summary.openTasks === "number" ? summary.openTasks : 0;
-		const prefix = "taskPrefix" in summary && summary.taskPrefix ? `${summary.taskPrefix.toUpperCase()} · ` : "";
+		if ("error" in summary) continue;
+		const lineage = summary.id === "." ? `${summary.name} (root)` : relativeLineageLabel(summary, undefined, byId);
+		const prefix = summary.taskPrefix ? `${summary.taskPrefix.toUpperCase()} · ` : "";
 		choices.push({
-			value: entry.id,
-			label: `${lineage}  (${prefix}${openCount} open)`,
+			value: summary.id,
+			label: `${lineage}  (${prefix}${summary.openTasks} open)`,
 		});
 	}
 	return choices;

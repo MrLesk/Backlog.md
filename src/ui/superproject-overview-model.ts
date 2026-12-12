@@ -3,7 +3,7 @@ import { readWorkspaceProjectData, type WorkspaceOverviewTask } from "../core/wo
 import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import type { Decision, Task } from "../types/index.ts";
-import { countLeafReposInSubtree, relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
+import { relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { newestOpenQuestion } from "../utils/task-questions.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
 
@@ -89,7 +89,7 @@ function formatRepoPreview(snap: OverviewNodeSnapshot, lineage: string): string 
 			lines.push(`  ○ ${task.id} - ${task.title}`);
 		}
 	}
-	lines.push("", "Press Enter or Tab to open this project's Kanban Board.");
+	lines.push("", "Press Enter to open this project's Kanban Board.");
 	return lines.join("\n");
 }
 
@@ -197,14 +197,14 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 			continue;
 		}
 		if (entry.isSuperproject) {
-			const repoCount = countLeafReposInSubtree(entries, entry.id);
 			const subtree = subtreeProjectsOfScope(entries, entry.id);
+			const children = subtree.length - 1;
 			const subtreeOpen = subtree.reduce((sum, node) => sum + (snapshots.get(node.id)?.openTasks ?? 0), 0);
 			const name = entry.name ?? entry.id;
 			rows.push({
 				kind: "domain",
-				label: `${indent}{bold}▸ ${name}{/bold} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg} · ${repoCount} ${repoCount === 1 ? "repo" : "repos"} · ${subtreeOpen} open`,
-				detail: `{bold}${name} (Nested Workspace){/bold}\nKey: ${entry.id}\nPath: ${entry.relativePath ?? entry.path}\nDescendant repositories: ${repoCount}\nOpen tasks across subtree: ${subtreeOpen}\n\nPress Enter to scope Projects into ${name}.`,
+				label: `${indent}{bold}▸ ${name}{/bold} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg} · ${children} ${children === 1 ? "project" : "projects"} · ${subtreeOpen} open`,
+				detail: `{bold}${name} (Nested Workspace){/bold}\nKey: ${entry.id}\nPath: ${entry.relativePath ?? entry.path}\nNested projects: ${children}\nOpen tasks including nested projects: ${subtreeOpen}\n\nPress Enter to open ${name}.`,
 				root: entry.path,
 				projectId: entry.id,
 				isDirectChild,
