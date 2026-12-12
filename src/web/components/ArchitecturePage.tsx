@@ -207,7 +207,7 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const navigate = useNavigate();
 	const mapEntry = useRef<string | null>(null);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
-	const [dock, setDock] = useState<HTMLElement | null>(null);
+	const [loadedFrame, setLoadedFrame] = useState<{ src: string; dock: HTMLElement | null }>();
 	const initialThemeRef = useRef(theme);
 
 	const openTask = taskRouteOf(location);
@@ -215,7 +215,6 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const closeTask = useCloseTaskRoute(overviewProject);
 	const mapPage = openTask ? pageBeneath(location, overviewProject) : location;
 	const elementSearch = gromaElementSearch(mapPage.search);
-	useGromaTaskDock(iframeRef, dock, openTask?.presentation === "panel");
 
 	const [status, setStatus] = useState<GromaStatusResponse | null>(null);
 	const [loadingStatus, setLoadingStatus] = useState(true);
@@ -287,6 +286,10 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		});
 		return `${path}?${params}${elementSearch ? `&${elementSearch}` : ""}`;
 	}, [projectId, workspace, setupStarted, elementSearch]);
+
+	// Safari paints the iframe white before its styles arrive. Keep the themed panel visible and the map sized.
+	const frameReady = loadedFrame?.src === iframeSrc;
+	useGromaTaskDock(iframeRef, frameReady ? loadedFrame.dock : null, openTask?.presentation === "panel");
 
 	const syncIframeTheme = useCallback(() => {
 		iframeRef.current?.contentWindow?.postMessage({ gromaTheme: gromaThemeId(theme) }, window.location.origin);
@@ -373,8 +376,10 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 			ref={iframeRef}
 			title={t("nav.architectureMap")}
 			src={iframeSrc}
+			style={{ visibility: frameReady ? "visible" : "hidden" }}
 			onLoad={({ currentTarget }) => {
-				setDock(currentTarget.contentDocument?.getElementById("details-dock") ?? null);
+				const dock = currentTarget.contentDocument?.getElementById("details-dock") ?? null;
+				setLoadedFrame({ src: iframeSrc, dock });
 				syncIframeTheme();
 			}}
 			className="architecture-map block h-full w-full border-0"

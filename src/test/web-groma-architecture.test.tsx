@@ -227,8 +227,14 @@ describe("Architecture navigation and Groma onboarding states", () => {
 				</WorkspaceProvider>,
 			);
 		});
-		const map = document.querySelector("iframe")?.contentDocument;
+		const iframe = document.querySelector("iframe")!;
+		const map = iframe.contentDocument;
 		expect(map).toBeTruthy();
+		expect(window.getComputedStyle(iframe).visibility).toBe("hidden");
+		await act(async () => {
+			iframe.dispatchEvent(new Event("load"));
+		});
+		expect(window.getComputedStyle(iframe).visibility).toBe("visible");
 		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1", projectKey: "storefront" } });
 		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
 		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Expand"]')!.click());
@@ -241,6 +247,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		});
 		expect(window.location.pathname + window.location.search).toBe(address);
 		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
+		expect(window.getComputedStyle(iframe).visibility).toBe("visible");
 	});
 
 	it("resolves embedded tasks in the displayed scope and never guesses a shared task owner", async () => {
