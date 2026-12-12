@@ -17,6 +17,7 @@ import type {
 	GromaProjectLink,
 	GromaStatusResponse,
 } from "../types/groma.ts";
+import { sortTasks } from "../utils/task-sorting.ts";
 import { getVersion } from "../utils/version.ts";
 import { type EphemeralGromaThemes, writeEphemeralGromaThemes } from "./groma-themes.ts";
 import type { BrowserProject } from "./project.ts";
@@ -362,7 +363,7 @@ export class GromaPluginHost {
 		if (!data) return Response.json({ statuses: [], defaultStatus: "", items: [] });
 		const statuses = data.config.statuses?.length ? data.config.statuses : [...DEFAULT_STATUSES];
 		const defaultStatus = data.config.defaultStatus || statuses[0] || "To Do";
-		const items = data.tasks.map((task) => {
+		const items = sortTasks(data.tasks, undefined, data.config.priorities).map((task) => {
 			const criteria = task.acceptanceCriteriaItems ?? [];
 			return {
 				id: task.id,
