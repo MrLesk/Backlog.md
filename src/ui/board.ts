@@ -114,11 +114,6 @@ export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolea
 	);
 }
 
-type MutableList = ListInterface & {
-	selected?: number;
-	setItem?: (index: number, content: string) => void;
-};
-
 type ColumnView = {
 	status: string;
 	tasks: Task[];
@@ -407,7 +402,6 @@ export async function renderBoardTui(
 		let taskCreationOpen = false;
 		let taskCreationPendingUpdate = false;
 		let pendingSearchWrap: "to-first" | "to-last" | null = null;
-		let programmaticColumnSelection = false;
 		let renderingView = false;
 		let fallbackCore: Core | null = null;
 		// Board mutations reuse the caller's Core so every surface reads the same project root.
@@ -623,7 +617,7 @@ export async function renderBoardTui(
 		const columnWidthFor = (count: number) => Math.max(1, Math.floor(100 / Math.max(1, count)));
 
 		const getSelectedRowIndex = (column: ColumnView): number => {
-			const selected = (column.list as MutableList).selected ?? 0;
+			const selected = column.list.selected ?? 0;
 			return Math.max(0, Math.min(selected, Math.max(0, column.tasks.length - 1)));
 		};
 
@@ -631,7 +625,7 @@ export async function renderBoardTui(
 			if (index < 0 || index >= column.tasks.length) return;
 			const content = usePlain ? column.plainItems[index] : column.richItems[index];
 			if (!content) return;
-			(column.list as MutableList).setItem?.(index, content);
+			column.list.setItem?.(index, content);
 		};
 
 		const syncColumnSelectionDisplay = (column: ColumnView | undefined, active: boolean) => {
@@ -652,13 +646,7 @@ export async function renderBoardTui(
 				return;
 			}
 			const nextIndex = Math.max(0, Math.min(index, column.tasks.length - 1));
-			programmaticColumnSelection = true;
-			try {
-				column.list.select(nextIndex);
-			} finally {
-				programmaticColumnSelection = false;
-			}
-			(column.list as MutableList).selected = nextIndex;
+			column.list.select(nextIndex);
 			syncColumnSelectionDisplay(column, active);
 		};
 
@@ -671,51 +659,7 @@ export async function renderBoardTui(
 		};
 
 		const canHandleColumnPointer = (): boolean =>
-			!programmaticColumnSelection &&
-			!renderingView &&
-			!popupOpen &&
-			!filterPopupOpen &&
-			!modalOpen &&
-			!isExternalOverlayOpen();
-
-		const handleMoveRowClick = (column: ColumnView, rowIndex: number, confirmMove: boolean): void => {
-			if (!moveOp || movePending) return;
-			if (confirmMove) {
-				void performTaskMove();
-				return;
-			}
-			collapseHighlight();
-			moveOp.targetStatus = column.status;
-			moveOp.targetIndex = Math.max(0, Math.min(rowIndex, Math.max(0, column.tasks.length - 1)));
-			renderView();
-		};
-
-		const handleTaskRowClick = (colIndex: number, selected: unknown, confirmMove: boolean): void => {
-			if (!canHandleColumnPointer()) return;
-			const column = columns[colIndex];
-			if (!column) return;
-			const rowIndex = typeof selected === "number" ? selected : getSelectedRowIndex(column);
-			if (moveOp && !movePending) {
-				handleMoveRowClick(column, rowIndex, confirmMove);
-				return;
-			}
-			if (currentCol !== colIndex) {
-				setColumnActiveState(columns[currentCol], false);
-				currentCol = colIndex;
-			}
-			(column.list as MutableList).selected = rowIndex;
-			currentFocus = "board";
-			setColumnActiveState(column, true);
-			filterHeader?.setBorderColor(getTuiTheme().borderMuted);
-			updateFooter();
-			const task = column.tasks[rowIndex];
-			if (task) {
-				options?.onTaskSelect?.(task);
-				void openTaskPopup(task);
-				return;
-			}
-			if (!renderingView) screen.render();
-		};
+			!renderingView && !movePending && !popupOpen && !filterPopupOpen && !modalOpen && !isExternalOverlayOpen();
 
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
@@ -752,51 +696,77 @@ export async function renderBoardTui(
 
 				const renderedItems = getFormattedItems(columnData.tasks, taskList);
 				taskList.setItems(renderedItems.rich);
-				columns.push({
+				const column: ColumnView = {
 					status: columnData.status,
 					tasks: columnData.tasks,
 					list: taskList,
 					box: columnBox,
 					richItems: renderedItems.rich,
 					plainItems: renderedItems.plain,
-				});
+				};
+				columns.push(column);
 
 				columnBox.on("click", () => {
-					if (popupOpen || filterPopupOpen || modalOpen || isExternalOverlayOpen()) return;
-					if (moveOp && !movePending) {
+					if (!canHandleColumnPointer()) return;
+					if (moveOp) {
 						collapseHighlight();
-						if (moveOp.targetStatus !== columnData.status) {
-							const size = getTargetColumnSize(columnData.status);
-							moveOp.targetStatus = columnData.status;
+						if (moveOp.targetStatus !== column.status) {
+							const size = getTargetColumnSize(column.status);
+							moveOp.targetStatus = column.status;
 							moveOp.targetIndex = Math.min(moveOp.targetIndex, size);
 							renderView();
 						}
 						return;
 					}
-					if (columnData.tasks.length === 0 || currentCol !== idx || currentFocus !== "board") {
+					if (column.tasks.length === 0 || currentCol !== idx || currentFocus !== "board") {
 						focusColumn(idx);
 					}
 				});
 
-				taskList.on("select item", (_item: unknown, selected: unknown) => {
-					handleTaskRowClick(idx, selected, false);
-				});
-
-				taskList.on("select", (_item: unknown, selected: unknown) => {
-					handleTaskRowClick(idx, selected, true);
-				});
-
-				taskList.on("focus", () => {
+				const activateColumn = () => {
 					if (popupOpen || filterPopupOpen || modalOpen || isExternalOverlayOpen()) return;
 					if (currentCol !== idx) {
 						setColumnActiveState(columns[currentCol], false);
 						currentCol = idx;
 					}
-					setColumnActiveState(columns[currentCol], true);
+					setColumnActiveState(column, true);
 					currentFocus = "board";
 					filterHeader?.setBorderColor(theme.borderMuted);
 					updateFooter();
 					if (!renderingView) screen.render();
+				};
+				taskList.on("focus", activateColumn);
+
+				const previewMove = (rowIndex: number) => {
+					if (!moveOp) return;
+					collapseHighlight();
+					moveOp.targetStatus = column.status;
+					moveOp.targetIndex = rowIndex;
+					renderView();
+				};
+
+				// The list updates its selection before both events. Only a row click can activate a task.
+				const onWheel = () => {
+					if (!canHandleColumnPointer() || column.tasks.length === 0) return;
+					if (moveOp) previewMove(getSelectedRowIndex(column));
+					else activateColumn();
+				};
+				taskList.on("element wheelup", onWheel);
+				taskList.on("element wheeldown", onWheel);
+				taskList.on("element click", (item: unknown) => {
+					if (!canHandleColumnPointer()) return;
+					const rowIndex = getSelectedRowIndex(column);
+					if (item !== taskList.items[rowIndex]) return;
+					const task = column.tasks[rowIndex];
+					if (!task) return;
+					if (moveOp) {
+						if (task.id === moveOp.taskId) void performTaskMove();
+						else previewMove(rowIndex);
+						return;
+					}
+					activateColumn();
+					options?.onTaskSelect?.(task);
+					void openTaskPopup(task);
 				});
 			});
 		};

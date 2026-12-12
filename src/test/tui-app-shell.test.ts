@@ -19,6 +19,7 @@ interface HeadlessHarness {
 	screen: ScreenInterface;
 	getRawOutput(): string;
 	hasCellUnderline(col: number, row: number): boolean;
+	hasCellPillBg(col: number, row: number): boolean;
 	isTopTabActive(tabLabel: string): boolean;
 	getLine(row: number): string;
 	getLines(): string[];
@@ -26,6 +27,7 @@ interface HeadlessHarness {
 	press(key: "tab" | "S-tab" | "escape" | "enter"): void;
 	typeText(value: string): void;
 	click(x: number, y: number): void;
+	wheel(x: number, y: number, direction: "up" | "down"): void;
 	moveMouse(x: number, y: number): void;
 	waitFor(predicate: () => boolean, timeoutMs?: number): Promise<void>;
 	destroy(): void;
@@ -110,6 +112,11 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		input.write(Buffer.from(`\x1b[<0;${cx};${cy}M\x1b[<0;${cx};${cy}m`, "utf8"));
 	};
 
+	const wheel = (x: number, y: number, direction: "up" | "down"): void => {
+		const button = direction === "up" ? 64 : 65;
+		input.write(`\x1b[<${button};${x + 1};${y + 1}M`);
+	};
+
 	const moveMouse = (x: number, y: number): void => {
 		const cx = Math.max(1, Math.floor(x) + 1);
 		const cy = Math.max(1, Math.floor(y) + 1);
@@ -148,6 +155,7 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		screen: rawScreen,
 		getRawOutput: () => rawOutput,
 		hasCellUnderline,
+		hasCellPillBg,
 		isTopTabActive,
 		getLine,
 		getLines,
@@ -155,6 +163,7 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		press,
 		typeText,
 		click,
+		wheel,
 		moveMouse,
 		waitFor,
 		destroy,
@@ -464,6 +473,78 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("Keep the basket open"));
 			harness.press("escape");
 			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("scrolls the Kanban column under the wheel without opening a task until Enter or a click", async () => {
+		await core.createTaskFromInput({ title: "Initially selected", status: "To Do" });
+		const first = await core.createTaskFromInput({
+			title: "First card",
+			description: "First details",
+			status: "In Progress",
+		});
+		const last = await core.createTaskFromInput({
+			title: "Last card",
+			description: "Last details",
+			status: "In Progress",
+		});
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes(last.task.id));
+			const firstRow = harness.getLines().findIndex((line) => line.includes(first.task.id));
+			const lastRow = harness.getLines().findIndex((line) => line.includes(last.task.id));
+			const col = harness.getLine(firstRow).indexOf(first.task.id);
+
+			harness.wheel(col, firstRow, "down");
+			await harness.waitFor(() => harness.hasCellPillBg(col, lastRow));
+			expect(harness.getText()).not.toContain("[Esc]Close");
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Last details"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+
+			harness.wheel(col, firstRow, "up");
+			await harness.waitFor(() => harness.hasCellPillBg(col, firstRow));
+			expect(harness.getText()).not.toContain("[Esc]Close");
+			harness.click(col, firstRow);
+			await harness.waitFor(() => harness.getText().includes("First details"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("previews a move to another column's first row before a click can confirm it", async () => {
+		const moving = await core.createTaskFromInput({ title: "Moving", status: "To Do" });
+		await core.createTaskFromInput({ title: "Neighbor", status: "To Do" });
+		const target = await core.createTaskFromInput({ title: "Destination", status: "In Progress" });
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes(target.task.id));
+			harness.typeText("m");
+			await harness.waitFor(() => harness.getText().includes("MOVE MODE"));
+			const row = harness.getLines().findIndex((line) => line.includes(moving.task.id));
+			const targetCol = harness.getLine(row).indexOf(target.task.id);
+
+			harness.wheel(harness.getLine(row).indexOf(moving.task.id), row, "down");
+			await harness.waitFor(() => harness.getLine(row + 1).includes(moving.task.id));
+			harness.click(targetCol, row);
+			await harness.waitFor(() => harness.getLine(row).indexOf(moving.task.id) >= targetCol);
+			expect(harness.getText()).toContain("MOVE MODE");
+			expect((await core.filesystem.loadTask(moving.task.id))?.status).toBe("To Do");
+
+			harness.click(targetCol, row);
+			await harness.waitFor(() => !harness.getText().includes("MOVE MODE"));
+			expect((await core.filesystem.loadTask(moving.task.id))?.status).toBe("In Progress");
 			harness.typeText("q");
 			await shell;
 		} finally {
