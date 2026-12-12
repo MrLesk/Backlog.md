@@ -162,7 +162,10 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
               ref={textareaRef}
               id={inputId}
               aria-label={resolvedLabel || t('taskDetails.addDependency')}
+              aria-autocomplete="list"
+              aria-controls={suggestions.length > 0 ? `${inputId}-options` : undefined}
               value={inputValue}
+              data-pending-entry
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
               placeholder={value.length === 0 ? t('taskDetails.addDependency') : t('taskDetails.addAnotherDependency')}
@@ -173,7 +176,7 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
         </div>
 
         {onChange && suggestions.length > 0 && (
-          <div className="absolute left-0 top-full z-10 mt-1 max-h-64 w-full overflow-auto overscroll-contain rounded-control border border-line bg-surface py-1 shadow-lg">
+          <div id={`${inputId}-options`} className="dependency-options absolute left-0 top-full z-10 mt-1 max-h-64 w-full overflow-auto overscroll-contain rounded-control border border-line bg-surface py-1 shadow-lg">
             {suggestions.map((task, index) => (
               <button
                 key={task.id}

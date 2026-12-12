@@ -268,6 +268,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 }
 
+/* The create form shares fields with the task page, with room for aligned inputs instead of inline values. */
+.task-create {
+    .section-caption {
+        @apply font-sans text-sm font-medium normal-case tracking-normal text-ink;
+    }
+
+    .task-section {
+        @apply my-3.5 gap-1.5;
+    }
+
+    .bl-cm-host {
+        @apply overflow-hidden rounded-b-[9px];
+    }
+
+    .task-panel {
+        @apply gap-1.5 border-0 p-0;
+    }
+
+    dt {
+        @apply min-h-8 text-[13px] text-ink-2;
+    }
+
+    .property-field {
+        @apply ml-0 min-h-8 w-full min-w-0 text-[13px] font-normal;
+    }
+
+    .property-field:has(input, textarea) {
+        @apply grid items-center;
+    }
+
+    /* Dependencies are last in the form. Open their suggestions above the field, away from the action bar. */
+    .dependency-options {
+        @apply top-auto bottom-full mt-0 mb-1 max-h-48;
+    }
+
+    .property-field :is(input, textarea) {
+        @apply placeholder:font-sans placeholder:text-[13px];
+    }
+}
+
 /* A checkbox drawn the same in both themes: an ink-3 outline on the surface, and once checked an ink box with an
    on-ink check. The browser's own box would be a gray square on the dark surface. A disabled box, on a task that
    cannot be changed, is dimmed: a hairline on surface-2, or ink-3 once checked, with a not-allowed cursor. */

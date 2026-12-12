@@ -7,7 +7,7 @@ import type { Task } from "../types/index.ts";
 import TaskDetails from "../web/components/TaskDetails";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext";
-import { setNativeInputValue } from "./react-dom-input.ts";
+import { findCombobox, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 let activeRoot: Root | null = null;
 let activeDom: JSDOM | null = null;
@@ -91,7 +91,7 @@ function LocationProbe() {
 // The task view inside the app's router, with a link outside it that stands for the sidebar.
 const renderTask = async (
 	shownTask: Task | undefined,
-	options: { availableTasks?: Task[]; onClose?: () => void } = {},
+	options: { availableTasks?: Task[]; onClose?: () => void; onSubmit?: () => Promise<void> } = {},
 ): Promise<HTMLElement> => {
 	setupDom();
 	currentPath = "";
@@ -107,6 +107,7 @@ const renderTask = async (
 						<TaskDetails
 							task={shownTask}
 							onClose={options.onClose ?? (() => {})}
+							onSubmit={options.onSubmit}
 							availableTasks={options.availableTasks ?? [task, dependency]}
 						/>
 					</TaskIdIndexProvider>
@@ -120,8 +121,7 @@ const renderTask = async (
 
 /** Existing task, opens in preview mode. */
 const mountPage = () => renderTask(task);
-/** No task, opens in create mode. */
-const mountCreateDialog = () => renderTask(undefined);
+const mountCreateDialog = (onClose: () => void) => renderTask(undefined, { onClose });
 
 const click = async (element: Element): Promise<MouseEvent> => {
 	const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
@@ -139,9 +139,9 @@ const typeInto = async (element: HTMLInputElement | HTMLTextAreaElement, value: 
 	});
 };
 
-const pressEnter = async (element: Element) => {
+const pressKey = async (element: Element, key: string) => {
 	await act(async () => {
-		element.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		element.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 		await Promise.resolve();
 	});
 };
@@ -240,13 +240,94 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(currentPath).toBe("/tasks/BACK-1");
 	});
 
+	it("focuses the title and closes an untouched create dialog with the close button", async () => {
+		let closes = 0;
+		const container = await mountCreateDialog(() => (closes += 1));
+		const close = container.querySelector<HTMLButtonElement>("button[aria-label='Close modal']")!;
+		expect(close.disabled).toBe(false);
+		expect(document.activeElement).toBe(container.querySelector("input[aria-label='Title']"));
+		await click(close);
+		expect(closes).toBe(1);
+	});
+
+	it("keeps the dialog open until creation finishes and closes once", async () => {
+		const pending = Promise.withResolvers<void>();
+		let closes = 0;
+		const container = await renderTask(undefined, { onClose: () => (closes += 1), onSubmit: () => pending.promise });
+		const title = container.querySelector<HTMLInputElement>("input[aria-label='Title']")!;
+		const buttons = Array.from(container.querySelectorAll("button"));
+		const create = buttons.find((button) => button.textContent === "Create")!;
+		expect(create.disabled).toBe(true);
+		await typeInto(title, "Review keyboard focus");
+		await click(create);
+		expect(container.querySelector<HTMLButtonElement>("button[aria-label='Close modal']")!.disabled).toBe(true);
+		expect(buttons.find((button) => button.textContent === "Cancel")!.disabled).toBe(true);
+		await pressKey(title, "Escape");
+		await click(container.querySelector("[role='dialog']")!.parentElement!);
+		expect(closes).toBe(0);
+
+		await act(async () => pending.resolve());
+		expect(closes).toBe(1);
+	});
+
+	it("lets an open picker handle Escape before asking to discard a status-only change", async () => {
+		let closes = 0;
+		const container = await mountCreateDialog(() => (closes += 1));
+		const status = findCombobox(container, "Task status");
+		await selectComboboxOption(status, "In Progress");
+		const prompts = declineOnConfirm();
+		await click(status);
+		await pressKey(status, "Escape");
+		expect(status.getAttribute("aria-expanded")).toBe("false");
+		expect(prompts).toHaveLength(0);
+		expect(closes).toBe(0);
+
+		await pressKey(status, "Escape");
+		expect(prompts).toHaveLength(1);
+		expect(closes).toBe(0);
+		window.confirm = () => true;
+		await pressKey(status, "Escape");
+		expect(closes).toBe(1);
+	});
+
+	it("dismisses dependency suggestions before the create dialog", async () => {
+		let closes = 0;
+		const container = await mountCreateDialog(() => (closes += 1));
+		const search = container.querySelector<HTMLTextAreaElement>("#dependency-input")!;
+		await typeInto(search, dependency.id);
+		expect(container.textContent).toContain(dependency.title);
+		await pressKey(search, "Escape");
+		expect(container.textContent).not.toContain(dependency.title);
+		expect(closes).toBe(0);
+		await pressKey(search, "Escape");
+		expect(closes).toBe(1);
+	});
+
+	it("asks before discarding an unfinished checklist entry, until the user clears it", async () => {
+		let closes = 0;
+		const container = await mountCreateDialog(() => (closes += 1));
+		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
+		const close = container.querySelector("button[aria-label='Close modal']")!;
+		const prompts = declineOnConfirm();
+		await typeInto(entry, "Keyboard focus returns");
+		await click(close);
+		expect(prompts).toHaveLength(1);
+		expect(closes).toBe(0);
+		expect(entry.value).toBe("Keyboard focus returns");
+
+		await typeInto(entry, "");
+		await click(close);
+		expect(closes).toBe(1);
+	});
+
 	it("protects create-mode metadata entered before any title", async () => {
-		const container = await mountCreateDialog();
+		let closes = 0;
+		const container = await mountCreateDialog(() => (closes += 1));
 
 		const dependencyInput = container.querySelector("#dependency-input");
 		expect(dependencyInput).toBeTruthy();
 		await typeInto(dependencyInput as HTMLTextAreaElement, dependency.id);
-		await pressEnter(dependencyInput as Element);
+		await pressKey(dependencyInput as Element, "Enter");
 
 		const prompts = declineOnConfirm();
 		const event = await click(findChipLink(container));
@@ -254,6 +335,16 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(prompts.length).toBe(1);
 		expect(event.defaultPrevented).toBe(true);
 		expect(currentPath).toBe("/tasks/BACK-1");
+
+		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel")!;
+		await click(cancel);
+		await click(container.querySelector("button[aria-label='Close modal']")!);
+		await click(container.querySelector("[role='dialog']")!.parentElement!);
+		expect(prompts).toHaveLength(4);
+		expect(closes).toBe(0);
+		window.confirm = () => true;
+		await click(cancel);
+		expect(closes).toBe(1);
 	});
 
 	it("blocks an auto-linked task ID in a comment when the discard prompt is declined", async () => {

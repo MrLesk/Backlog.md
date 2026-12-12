@@ -117,9 +117,9 @@ export default function TaskFileList({
 						);
 					})}
 				</ul>
-			) : (
+			) : emptyText ? (
 				<p className="text-xs text-ink-3">{emptyText}</p>
-			)}
+			) : null}
 			{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
 			{onAdd && (
 				<form onSubmit={addEntry} className="flex gap-1.5">
@@ -129,6 +129,7 @@ export default function TaskFileList({
 					<input
 						id={inputId}
 						name="entry"
+						data-pending-entry
 						type="text"
 						placeholder={addPlaceholder}
 						className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"

@@ -38,7 +38,7 @@ import TaskQuestions from "./TaskQuestions";
 import TaskFileList from "./TaskFileList";
 import TaskFileViewer from "./TaskFileViewer";
 import TaskLink, { useOpenTask } from "./TaskLink";
-import TaskPageLayout, { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON, TaskColumns, TaskPanel, TaskSection } from "./TaskPageLayout";
+import TaskPageLayout, { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON, TaskPanel, TaskSection } from "./TaskPageLayout";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
@@ -284,7 +284,8 @@ export default function TaskDetails({
   const saveBlocked = isReadOnly || demoting || lifecycleMutating || newVersionAvailable || refreshing || hasPendingUpdates;
   const [error, setError] = useState<string | null>(null);
 
-  // Title field for create mode
+  const createFormRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(task?.title || "");
 
   // Editable fields (edit mode)
@@ -616,11 +617,10 @@ export default function TaskDetails({
   // Nothing is persisted while creating, so any entered field is unsaved work.
   const hasCreateModeEntries =
     isCreateMode &&
-    (title.trim() !== "" ||
+    ((baseline !== null && status !== baseline.status) ||
       taskType.trim() !== "" ||
       priority.trim() !== "" ||
       milestone.trim() !== "" ||
-      dueDate.trim() !== "" ||
       // The prefilled default is not the user's work, but removing or replacing it is.
       !areJsonEqual(assignee, createModeAssignee) ||
       labels.length > 0 ||
@@ -634,7 +634,13 @@ export default function TaskDetails({
   const leaveWithUnsavedEditsMessage = t("taskDetails.discardUnsavedLeave");
   // Every way out of this task asks this before it leaves unsaved edits behind: closing it, a subtask row, and any
   // link in the window (the guard below).
-  const mayLeaveEdits = () => !hasUnsavedEdits || window.confirm(leaveWithUnsavedEditsMessage);
+  const mayLeaveEdits = useCallback(() => {
+    // Add and Enter fields keep their text locally until it becomes part of the task.
+    const pending = createFormRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-pending-entry]");
+    const hasPendingText = pending && Array.from(pending).some(field => field.value.trim() !== "");
+    if (!hasUnsavedEdits && !hasPendingText) return true;
+    return window.confirm(leaveWithUnsavedEditsMessage);
+  }, [hasUnsavedEdits, leaveWithUnsavedEditsMessage]);
 
   // A click on a subtask row outside its title link opens that subtask.
   const openTask = useOpenTask();
@@ -646,7 +652,7 @@ export default function TaskDetails({
   // breadcrumb, the sidebar) asks the same question first. It listens on the document, before the link's own handler,
   // because the page is not modal: the sidebar and the header stay usable while a task is open.
   useEffect(() => {
-    if (!hasUnsavedEdits) return;
+    if (!hasUnsavedEdits && !isCreateMode) return;
     const askBeforeLeaving = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
       // A link opened in another tab or window leaves nothing behind.
@@ -658,23 +664,24 @@ export default function TaskDetails({
       if (destination.protocol !== "http:" && destination.protocol !== "https:") return;
       // Same-page anchors (markdown heading links) do not unload the form.
       if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
-      if (window.confirm(leaveWithUnsavedEditsMessage)) return;
+      if (mayLeaveEdits()) return;
       event.preventDefault();
       event.stopPropagation();
     };
     document.addEventListener("click", askBeforeLeaving, true);
     return () => document.removeEventListener("click", askBeforeLeaving, true);
-  }, [hasUnsavedEdits, leaveWithUnsavedEditsMessage]);
+  }, [hasUnsavedEdits, isCreateMode, mayLeaveEdits]);
 
   // The close button: back to where the task was opened from, after the same question.
   const closeTask = () => {
-    if (demoting || !mayLeaveEdits()) return;
+    if (demoting || (isCreateMode && saveInFlightRef.current) || !mayLeaveEdits()) return;
     editSessionRef.current += 1;
     refreshAfterCommentChange();
     onClose();
   };
 
   const handleCancelEdit = () => {
+    if (isCreateMode) return closeTask();
     if (demoting) return;
     if (isDirty) {
       const confirmDiscard = window.confirm(t("taskDetails.discardUnsaved"));
@@ -684,24 +691,19 @@ export default function TaskDetails({
     setRefreshing(false);
     saveInFlightRef.current = false;
     setSaving(false);
-    if (isCreateMode) {
-      // In create mode, close the modal on cancel
-      onClose();
-    } else {
-      // Props may still precede an acknowledged own write. Cancel discards local edits,
-      // while retaining that saved baseline unless a newer incoming version was reported.
-      const next = newVersionAvailable || !formBaselineRef.current
-        ? buildTaskDetailsFormState({ task, isCreateMode, isDraftMode, availableStatuses,
-          defaultDefinitionOfDone, createModeAssignee })
-        : formBaselineRef.current;
-      resetForm(next, newVersionAvailable ? task?.revision : formRevisionRef.current);
-      lastIncomingVersionRef.current = task?.revision;
-      setCommentBody("");
-      setCommentAuthor("");
-      modeRef.current = "preview";
-      setMode("preview");
-      refreshAfterCommentChange();
-    }
+    // Props may still precede an acknowledged own write. Cancel discards local edits,
+    // while retaining that saved baseline unless a newer incoming version was reported.
+    const next = newVersionAvailable || !formBaselineRef.current
+      ? buildTaskDetailsFormState({ task, isCreateMode, isDraftMode, availableStatuses,
+        defaultDefinitionOfDone, createModeAssignee })
+      : formBaselineRef.current;
+    resetForm(next, newVersionAvailable ? task?.revision : formRevisionRef.current);
+    lastIncomingVersionRef.current = task?.revision;
+    setCommentBody("");
+    setCommentAuthor("");
+    modeRef.current = "preview";
+    setMode("preview");
+    refreshAfterCommentChange();
   };
 
   const normalizeChecklistItems = (items: AcceptanceCriterion[]): AcceptanceCriterion[] => {
@@ -892,8 +894,7 @@ export default function TaskDetails({
         Object.assign(taskData, buildDefinitionOfDoneCreatePayload());
         // Create new task
         await onSubmit({ ...taskData, dueDate: taskData.dueDate ?? undefined } as Partial<Task>);
-        // Only close if successful (no error thrown)
-        onClose();
+        if (isCurrent()) onClose();
       } else if (task) {
         Object.assign(taskData, buildDefinitionOfDoneEditPayload());
         // Update existing task
@@ -1233,10 +1234,10 @@ export default function TaskDetails({
 
   const editActions = (
     <>
-      <button type="button" onClick={handleCancelEdit} disabled={demoting} className={SECONDARY_BUTTON}>
+      <button type="button" onClick={handleCancelEdit} disabled={demoting || (isCreateMode && saving)} className={SECONDARY_BUTTON}>
         {t("common.cancel")}
       </button>
-      <button type="button" onClick={() => void handleSave()} disabled={saving || saveBlocked} className={PRIMARY_BUTTON}>
+      <button type="button" onClick={() => void handleSave()} disabled={saving || saveBlocked || (isCreateMode && !title.trim())} className={PRIMARY_BUTTON}>
         {saving ? t("common.savingEllipsis") : isCreateMode ? t("common.create") : t("common.save")}
       </button>
     </>
@@ -1247,13 +1248,15 @@ export default function TaskDetails({
   // it into the field. 8px also fits the page's narrowest side gutter, so the field never sticks out of the page.
   const titleField = (
     <input
+      ref={titleRef}
       type="text"
       aria-label={t("common.title")}
       value={title}
       onChange={(event) => setTitle(event.target.value)}
       placeholder={t("taskDetails.enterTitle")}
-      className={`rounded-control border border-line bg-surface px-[7px] py-1.5 text-2xl font-semibold leading-tight tracking-tight text-ink placeholder:font-normal placeholder:text-ink-3 focus-ring ${
-        isCreateMode ? "w-full" : "-mx-2 -my-[7px] w-[calc(100%+1rem)]"
+      required={isCreateMode}
+      className={`rounded-control border border-line bg-surface font-semibold leading-tight tracking-tight text-ink placeholder:font-normal placeholder:text-ink-3 focus-ring ${
+        isCreateMode ? "w-full px-3 py-2 text-lg" : "-mx-2 -my-[7px] w-[calc(100%+1rem)] px-[7px] py-1.5 text-2xl"
       }`}
     />
   );
@@ -1282,10 +1285,9 @@ export default function TaskDetails({
 
   const sections = (
     <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
-      {isCreateMode && <TaskSection title={t("common.title")}>{titleField}</TaskSection>}
-
       <TaskSection title={t("taskDetails.description")}>
         <MarkdownField
+          compactLabel={isCreateMode ? t("taskDetails.description") : undefined}
           value={description}
           onChange={setDescription}
           isEditing={isEditing}
@@ -1400,8 +1402,9 @@ export default function TaskDetails({
       )}
 
       {(!isCompactPanelPreview || plan.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.implementationPlan")}>
+        <TaskSection title={t("taskDetails.implementationPlan")} collapsible={isCreateMode}>
           <MarkdownField
+            compactLabel={isCreateMode ? t("taskDetails.implementationPlan") : undefined}
             value={plan}
             onChange={setPlan}
             isEditing={isEditing}
@@ -1413,8 +1416,9 @@ export default function TaskDetails({
       )}
 
       {(!isCompactPanelPreview || notes.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.implementationNotes")}>
+        <TaskSection title={t("taskDetails.implementationNotes")} collapsible={isCreateMode}>
           <MarkdownField
+            compactLabel={isCreateMode ? t("taskDetails.implementationNotes") : undefined}
             value={notes}
             onChange={setNotes}
             isEditing={isEditing}
@@ -1504,8 +1508,9 @@ export default function TaskDetails({
       )}
 
       {(isEditing || finalSummary.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.finalSummary")}>
+        <TaskSection title={t("taskDetails.finalSummary")} collapsible={isCreateMode}>
           <MarkdownField
+            compactLabel={isCreateMode ? t("taskDetails.finalSummary") : undefined}
             value={finalSummary}
             onChange={setFinalSummary}
             isEditing={isEditing}
@@ -1542,6 +1547,7 @@ export default function TaskDetails({
       {canChangeProperties ? (
         <PropertySelect
           label={t("taskDetails.taskType")}
+          framed={isCreateMode}
           value={typeSelectionValue}
           choices={typeChoices}
           onChange={(value) => void handleTaskTypeChange(value)}
@@ -1569,6 +1575,7 @@ export default function TaskDetails({
       {canChangeProperties ? (
         <PropertySelect
           label={t("taskDetails.taskMilestone")}
+          framed={isCreateMode}
           value={milestoneSelectionValue}
           choices={milestoneChoices}
           onChange={(value) => {
@@ -1634,13 +1641,14 @@ export default function TaskDetails({
     <TaskPanel title={t("common.properties")} plain={presentation === "panel"}>
       <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
         <dl
-          className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1"
+          className={`grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-2.5 ${isCreateMode ? "gap-y-2" : "gap-y-1"}`}
           data-framed-fields={isCreateMode || undefined}
         >
           <PropertyRow label={t("common.status")}>
             {canChangeProperties && !isOpenDraft ? (
               <PropertySelect
                 label={t("taskDetails.taskStatus")}
+                framed={isCreateMode}
                 value={status}
                 choices={statusChoices.some((choice) => choice.value === status) || !status ? statusChoices : [{ value: status, label: status }, ...statusChoices]}
                 onChange={(value) => void handleInlineMetaUpdate({ status: value })}
@@ -1660,6 +1668,7 @@ export default function TaskDetails({
             {canChangeProperties ? (
               <PropertySelect
                 label={t("taskDetails.taskPriority")}
+                framed={isCreateMode}
                 value={priority}
                 choices={[{ value: "", label: t("tasks.noPriority") }, ...priorityOptions]}
                 onChange={(value) => void handleInlineMetaUpdate({ priority: value as Task["priority"] })}
@@ -1821,7 +1830,7 @@ export default function TaskDetails({
           title={t("taskDetails.references")}
           items={references}
           gromaReferences={task && "gromaReferences" in task ? task.gromaReferences : undefined}
-          emptyText={t("taskDetails.noReferences")}
+          emptyText={isCreateMode ? "" : t("taskDetails.noReferences")}
           entryName={t("taskDetails.entryReference")}
           onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}
           onAdd={canChangeProperties ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
@@ -1829,7 +1838,7 @@ export default function TaskDetails({
           fileViewer={fileViewer}
         />
       )}
-      {(!isCompactPanelPreview || modifiedFiles.length > 0) && (canWrite || modifiedFiles.length > 0) && (
+      {((!isCreateMode && !isCompactPanelPreview && canWrite) || modifiedFiles.length > 0) && (
         <TaskFileList
           title={t("taskDetails.modifiedFiles")}
           items={modifiedFiles}
@@ -1845,6 +1854,7 @@ export default function TaskDetails({
       {(!isCompactPanelPreview || decisions.length > 0) && (canWrite || decisions.length > 0) && (
         <TaskDecisionsPanel
           items={decisions}
+          showEmpty={!isCreateMode}
           resolved={governingDecisionEvaluation.resolvedDecisions}
           onRemove={
             canChangeProperties
@@ -1877,11 +1887,25 @@ export default function TaskDetails({
         onClose={closeTask}
         title={isDraftMode ? t("taskDetails.createNewDraft") : t("taskDetails.createNewTask")}
         maxWidthClass="max-w-5xl"
-        disableEscapeClose
-        actions={<div className="flex flex-nowrap items-center justify-end gap-2">{editActions}</div>}
+        initialFocusRef={titleRef}
+        disableEscapeClose={saving}
+        footer={
+          <>
+            {error && <p role="alert" className="mr-auto min-w-0 text-sm wrap-anywhere text-blocked">{error}</p>}
+            {editActions}
+          </>
+        }
       >
-        {error && <p role="alert" className="mb-3 text-sm text-blocked">{error}</p>}
-        <TaskColumns main={sections} properties={properties} files={fileLists} />
+        <div ref={createFormRef} className="task-create grid min-w-0 gap-5 md:grid-cols-[minmax(0,1fr)_21rem] md:gap-6">
+          <div className="min-w-0">
+            {titleField}
+            {sections}
+          </div>
+          <aside aria-label={t("taskDetails.taskProperties")} className="flex min-w-0 flex-col gap-4 border-t border-line-soft pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-6">
+            {properties}
+            {fileLists}
+          </aside>
+        </div>
       </Modal>
     );
   }
@@ -2109,6 +2133,7 @@ function MarkdownText({ source, theme }: { source: string; theme: "light" | "dar
 function MarkdownField({
   value,
   onChange,
+  compactLabel,
   isEditing,
   emptyText,
   editorHeight,
@@ -2120,22 +2145,35 @@ function MarkdownField({
   isEditing: boolean;
   emptyText: string;
   editorHeight: number;
+  compactLabel?: string;
   theme: "light" | "dark";
   placeholder?: string;
 }) {
   if (!isEditing) {
     return value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{emptyText}</p>;
   }
-  return <MarkdownEditor value={value} onChange={onChange} height={editorHeight} placeholder={placeholder} />;
+  return (
+    <MarkdownEditor
+      value={value}
+      onChange={onChange}
+      label={compactLabel}
+      compact={Boolean(compactLabel)}
+      defaultMode={compactLabel ? "write" : undefined}
+      height={compactLabel ? 120 : editorHeight}
+      placeholder={placeholder}
+    />
+  );
 }
 
 function TaskDecisionsPanel({
   items,
+  showEmpty,
   resolved,
   onRemove,
   onAdd,
 }: {
   items: string[];
+  showEmpty: boolean;
   resolved: readonly LinkedDecisionSummary[];
   onRemove?: (index: number) => void;
   onAdd?: (value: string) => void;
@@ -2206,9 +2244,9 @@ function TaskDecisionsPanel({
             );
           })}
         </ul>
-      ) : (
+      ) : showEmpty ? (
         <p className="text-xs text-ink-3">{t("taskDetails.noDecisions")}</p>
-      )}
+      ) : null}
       {onAdd && (
         <form onSubmit={handleSubmit} className="flex gap-1.5">
           <label htmlFor={inputId} className="sr-only">
@@ -2217,6 +2255,7 @@ function TaskDecisionsPanel({
           <input
             id={inputId}
             name="decisionEntry"
+            data-pending-entry
             type="text"
             placeholder={t("taskDetails.decisionPlaceholder")}
             className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"

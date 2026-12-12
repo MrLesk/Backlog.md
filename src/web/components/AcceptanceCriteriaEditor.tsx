@@ -148,6 +148,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             rows={1}
             aria-label={t("taskDetails.newChecklistItem", { label: resolvedLabel })}
             value={newCriterion}
+            data-pending-entry
             onChange={(e) => {
               if (validateText(e.target.value)) setNewCriterion(e.target.value);
             }}

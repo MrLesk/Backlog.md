@@ -126,6 +126,7 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
             onFocus={() => setShowSuggestions(true)}
             onBlur={closeSuggestions}
             value={inputValue}
+            data-pending-entry
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             placeholder={value.length === 0 ? placeholder : ''}

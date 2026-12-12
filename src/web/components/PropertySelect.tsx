@@ -8,6 +8,8 @@ interface PropertySelectProps {
 	choices: readonly SelectChoice[];
 	onChange: (value: string) => void;
 	disabled?: boolean;
+	/** Use all available space and show the dropdown arrow in a form. */
+	framed?: boolean;
 	/** While the chosen value is being saved: the field dims as when disabled, but the control keeps keyboard focus. */
 	saving?: boolean;
 	describedBy?: string;
@@ -28,6 +30,7 @@ export default function PropertySelect({
 	choices,
 	onChange,
 	disabled,
+	framed,
 	saving,
 	describedBy,
 	invalid,
@@ -45,10 +48,11 @@ export default function PropertySelect({
 			saving={saving}
 			describedBy={describedBy}
 			invalid={invalid}
-			wrapperClassName="relative inline-flex min-w-0"
+			showCaret={framed}
+			wrapperClassName={`relative inline-flex min-w-0 ${framed ? "w-full" : ""}`}
 			triggerClassName="inline-flex property-field min-w-0 items-center gap-[7px] text-left hover:bg-hover focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:opacity-60"
 		>
-			<span className="flex min-w-0 items-center gap-[7px]">{children}</span>
+			<span className={`flex min-w-0 items-center gap-[7px] ${framed ? "flex-1" : ""}`}>{children}</span>
 		</SelectPopover>
 	);
 }

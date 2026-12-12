@@ -1,4 +1,4 @@
-import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
+import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useI18n } from "../contexts/I18nContext";
@@ -9,7 +9,7 @@ import { pageBeneath, type TaskPresentation, taskTextTarget } from "../lib/task-
 import ActionsMenu, { type MenuAction } from "./ActionsMenu";
 import { getEditorToolbarLabels } from "./markdown-editor/labels.ts";
 import { Breadcrumb } from "./PageHeader";
-import { Button, CloseIcon, ExpandIcon, IconButton } from "./ui";
+import { Button, ChevronRightIcon, CloseIcon, ExpandIcon, IconButton } from "./ui";
 
 /** The file of the task its viewer shows: its path from the project root, the viewer, and the way back to the text. */
 interface ViewedFile {
@@ -321,10 +321,31 @@ export function TaskColumns({
 }
 
 /** A section of the reading column: a caption, an optional detail beside it, and the content. */
-export function TaskSection({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
+export function TaskSection({ title, detail, collapsible, children }: {
+	title: string;
+	detail?: ReactNode;
+	collapsible?: boolean;
+	children: ReactNode;
+}) {
 	const headingId = useId();
+	const [expanded, setExpanded] = useState(false);
+	if (collapsible) {
+		return (
+			<section aria-labelledby={headingId} className="min-w-0 border-t border-line-soft">
+				<h3 id={headingId}>
+					<button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+						className="flex w-full items-center gap-2 rounded-control py-2 text-left text-[13px] font-medium text-ink-2 hover:text-ink focus-ring">
+						<ChevronRightIcon className={`size-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`} />
+						{title}
+						{detail}
+					</button>
+				</h3>
+				{expanded && <div className="pb-3">{children}</div>}
+			</section>
+		);
+	}
 	return (
-		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
+		<section aria-labelledby={headingId} className="task-section flex min-w-0 flex-col gap-2">
 			<div className="flex min-h-5 items-center gap-2">
 				<h3 id={headingId} className="section-caption">
 					{title}
@@ -340,7 +361,7 @@ export function TaskSection({ title, detail, children }: { title: string; detail
 export function TaskPanel({ title, count, plain = false, children }: { title: string; count?: number; plain?: boolean; children: ReactNode }) {
 	const headingId = useId();
 	return (
-		<section aria-labelledby={headingId} className={plain ? "min-w-0" : "flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-line px-4 py-3.5"}>
+		<section aria-labelledby={headingId} className={plain ? "min-w-0" : "task-panel flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-line px-4 py-3.5"}>
 			<h3 id={headingId} className={plain ? "sr-only" : "section-caption flex items-center gap-2"}>
 				{title}
 				{count !== undefined && count > 0 && <span className="tracking-normal">{count}</span>}
