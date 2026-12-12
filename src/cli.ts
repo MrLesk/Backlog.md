@@ -141,6 +141,7 @@ import {
 	parseListWindow,
 	parsePositiveIntegerOption,
 	printListWindow,
+	quoteShellArgument,
 	selectListWindow,
 } from "./utils/list-window.ts";
 import { resolveMilestoneInputForStorage } from "./utils/milestone-storage.ts";
@@ -4160,6 +4161,10 @@ const boardCmd = program.command("board");
 
 function addBoardOptions(cmd: Command) {
 	return cmd
+		.addHelpText(
+			"after",
+			"\nFrom a workspace, start in Overview or use --project <key> to open a project's Kanban board.\nPress Tab to switch tabs. In task details, press Ctrl+G for linked architecture.",
+		)
 		.option("-l, --layout <layout>", "board layout (horizontal|vertical)", "horizontal")
 		.option("--vertical", "use vertical layout (shortcut for --layout vertical)")
 		.option("-m, --milestones", "group tasks by milestone");
@@ -4401,6 +4406,15 @@ function registerRecordCommands(parent: Command) {
 		return new Core(await requireProjectRoot());
 	}
 
+	// Record moves run from the workspace. The selector names the source or destination.
+	function moveExample(command: string) {
+		return () => {
+			const project: string | undefined = parent.opts().project;
+			const child = project && project !== "." ? quoteShellArgument(project) : "shop-fe";
+			return `backlog --project ${child} ${command}`;
+		};
+	}
+
 	addHelpSchema(decisionCmd.command("promote <decisionId>"), {
 		arguments: [
 			{
@@ -4409,7 +4423,7 @@ function registerRecordCommands(parent: Command) {
 			},
 		],
 		notes: ["Pass the global --project <project> option to name the source project."],
-		examples: ["backlog --project shop-fe decision promote decision-1"],
+		examples: [moveExample("decision promote decision-1")],
 	})
 		.description("move a project decision up into this workspace")
 		.action(async (decisionId: string) => {
@@ -4431,7 +4445,7 @@ function registerRecordCommands(parent: Command) {
 		notes: [
 			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
 		],
-		examples: ["backlog decision demote decision-1", "backlog --project shop-fe decision demote decision-1"],
+		examples: ["backlog decision demote decision-1", moveExample("decision demote decision-1")],
 	})
 		.description("move a workspace decision down into a workspace project")
 		.action(async (decisionId: string) => {
@@ -4457,7 +4471,7 @@ function registerRecordCommands(parent: Command) {
 		notes: [
 			"Pass the global --project <project> option to name the source project. Exclusively referenced backlog/assets files move with the document.",
 		],
-		examples: ["backlog --project shop-fe doc promote doc-1"],
+		examples: [moveExample("doc promote doc-1")],
 	})
 		.description("move a project document up into this workspace")
 		.action(async (docId: string) => {
@@ -4479,7 +4493,7 @@ function registerRecordCommands(parent: Command) {
 		notes: [
 			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
 		],
-		examples: ["backlog doc demote doc-1", "backlog --project shop-fe doc demote doc-1"],
+		examples: ["backlog doc demote doc-1", moveExample("doc demote doc-1")],
 	})
 		.description("move a workspace document down into a workspace project")
 		.action(async (docId: string) => {
@@ -5979,13 +5993,13 @@ addHelpSchema(
 		.option("--max-count <n>", "limit ranked task/item lists in plain or JSON output to at most n items")
 		.option("--skip <n>", "skip the first n items of ranked lists in plain or JSON output"),
 	{
+		notes: ["In a workspace, use --project <key> for one project or --project . for root tasks."],
 		examples: [
 			"backlog statistics",
 			"backlog statistics --plain",
 			"backlog statistics --json",
 			"backlog statistics --days 30 --plain",
 			"backlog statistics --section actions --max-count 5 --json",
-			"backlog --project commerce statistics --json",
 		],
 	},
 ).action(

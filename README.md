@@ -272,7 +272,11 @@ When `backlog browser` opens a workspace, it discovers nested projects recursive
 - **All Tasks**: unified filterable task list across every project with repository lineage badges.
 - **Per-project scope**: switch into any project from the sidebar switcher without restarting the server.
 
-From the CLI, run `backlog board` (or `backlog overview`) for the unified 3-tab terminal view (`Projects`, `Kanban`, `Tasks`), pass `--project <project>` to run commands inside a specific project (`backlog task list --project api`), and use `backlog doc` / `backlog decision` at the workspace root to manage shared documentation and decisions (`backlog decision promote decision-1 --project api` and `backlog decision demote decision-1`).
+From the workspace root, `backlog board` opens Overview. Press **Tab** to move through the nine tabs or **2** to go straight to Kanban. Use **R** from Kanban or Tasks to switch projects. In task details, press **Ctrl+G** to inspect linked architecture and **Esc** to return.
+
+Run `backlog workspace list` to find project keys. Use `backlog --project api board` to open a child's board or `backlog --project api task list` to list its tasks. Keep `--project api` on each command for that child. Use `--project .` for the workspace's own tasks.
+
+Use `backlog doc` and `backlog decision` at the workspace root to manage shared records. For example, `backlog decision promote decision-1 --project api` moves the child's decision into the workspace. Use `backlog decision demote <workspace-decision-id>` to move it back.
 
 **Web UI Highlights**
 

@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { type Argument, type Command, Help, type Option } from "commander";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
+import { quoteShellArgument } from "../utils/list-window.ts";
 import { getPriorityLabels } from "../utils/priority-config.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
@@ -26,7 +27,7 @@ export interface HelpSchema {
 	options?: HelpOption[];
 	markdownFlag?: string;
 	notes?: ResolvableText[];
-	examples?: string[];
+	examples?: ResolvableText[];
 }
 
 function resolveText(value: ResolvableText | undefined): string {
@@ -82,9 +83,11 @@ function renderAfterHelp(schema: HelpSchema): string {
 		sections.push(["Notes:", ...notes.map((note) => `  - ${note}`)].join("\n"));
 	}
 	if (schema.examples && schema.examples.length > 0) {
-		sections.push(
-			["Examples:", ...schema.examples.map((example) => `  ${renderConfiguredTaskIds(example)}`)].join("\n"),
-		);
+		const examples = schema.examples.map((example) => {
+			const text = typeof example === "string" ? renderConfiguredTaskIds(example) : example();
+			return `  ${renderProjectCommands(text)}`;
+		});
+		sections.push(["Examples:", ...examples].join("\n"));
 	}
 
 	return sections.length > 0 ? `\n${sections.join("\n\n")}\n` : "";
@@ -296,6 +299,25 @@ export function getCliTaskPrefix(): string {
 
 export function taskIdExample(body: string): string {
 	return `${getCliTaskPrefix().toUpperCase()}-${body}`;
+}
+
+/** Scope command lines and inline code in help and guides, leaving workspace operations at the root. */
+export function renderProjectCommands(text: string): string {
+	const project = process.env.BACKLOG_ACTIVE_SUBPROJECT;
+	if (!project) return text;
+	const scoped = text.replace(
+		/(^|`)backlog (?!--project\b|init\b|workspace\b|(?:doc|decision) (?:promote|demote)\b)/gm,
+		`$1backlog --project ${project} `,
+	);
+
+	// Groma and Backlog can name the same checkout differently. Both accept its path.
+	const workspace = process.env.BACKLOG_SUPERPROJECT_ROOT;
+	if (!workspace || project === ".") return scoped;
+	const checkout = relative(workspace, getRuntimeConfigStartDir()).split(sep).join("/");
+	return scoped.replace(
+		/`groma (?=view |agent-instructions\b)/g,
+		() => `\`groma --in ${quoteShellArgument(checkout)} `,
+	);
 }
 
 export function renderConfiguredTaskIds(text: string): string {

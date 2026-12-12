@@ -150,7 +150,7 @@ export function milestoneSectionsInWindow(
 	};
 }
 
-function quoteShellArgument(argument: string): string {
+export function quoteShellArgument(argument: string): string {
 	return /^[\w@+:,./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
 }
 

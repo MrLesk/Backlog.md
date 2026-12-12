@@ -2,13 +2,11 @@
 
 This folder mounts nested Backlog projects recursively via `projects` in `backlog/config.yml` (or `backlog.config.yml`). Run `backlog workspace list` to inspect project IDs, relative paths, prefixes, and task counts.
 
-### Targeting vs Aggregating
+### Choose where to work
 
-- Target one project with `--project <project>` (accepted before or after subcommands, or `--project .` for records in this workspace root):
-  - `backlog task list --project api`
-  - `backlog task view TASK-1 --project api`
-  - `backlog board --project api`
-- For projects using Groma, match checkout paths in `backlog workspace list` and `groma project list`. The two keys can differ. Use `backlog --project <backlog-key> task view <task-id> --plain` and `groma --in <groma-key> view <element-id> --plain` for the same child. For root records use `--project .` and omit `--in`. See `groma agent-instructions backlog` for linking work.
+- Select a child with `backlog --project <key> agent-instructions` and keep that selector on each command. For example, `backlog --project <key> task list` shows the IDs to use with `backlog --project <key> task view <task-id>`.
+- Use `backlog --project .` for the workspace's own records. If a child also mounts projects, reads include its descendants. To edit that child's own tasks, run `backlog --project .` from its directory.
+- For Groma, match checkout paths in `backlog workspace list` and `groma project list`. The keys can differ. Use `groma --in <groma-key> view <element-id> --plain` for a child and omit `--in` for the root. See `groma agent-instructions backlog` for linking work.
 - Aggregate reads across all mounted projects from the workspace root:
   - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`, or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
   - `backlog task list` lists tasks across all projects (`--ready`, `--completed`, `--archived`, or `--needs-feedback --plain --watch` / `--json --watch` to stream open questions)

@@ -18,7 +18,7 @@ import {
 import { scrollableViewer } from "../ui/tui.ts";
 import { findBacklogContext } from "../utils/find-backlog-root.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
-import { addHelpSchema, choiceType, renderConfiguredTaskIds } from "./help-schema.ts";
+import { addHelpSchema, choiceType, renderConfiguredTaskIds, renderProjectCommands } from "./help-schema.ts";
 
 type HumanInstructionsOptions = {
 	plain?: boolean;
@@ -42,7 +42,7 @@ function guideCommand(guide: WorkflowGuideDefinition): string {
 }
 
 function quoteCommand(command: string): string {
-	return `'${command}'`;
+	return `'${renderProjectCommands(command)}'`;
 }
 
 function commandLine(command: string, description: string): string {
@@ -55,7 +55,7 @@ export function formatHumanGuideIndex(): string {
 		lines.push(commandLine(`backlog instructions ${guide.key}`, guide.description));
 	}
 	lines.push("");
-	lines.push("Run `backlog agent-instructions` for AI agent workflow guides.");
+	lines.push(renderProjectCommands("Run `backlog agent-instructions` for AI agent workflow guides."));
 	lines.push("");
 	return lines.join("\n");
 }
@@ -101,7 +101,7 @@ export function formatAgentOverviewWithGuides(overviewMarkdown: string): string 
 }
 
 export function formatInstructionGuideMarkdown(markdown: string): string {
-	const rendered = renderConfiguredTaskIds(markdown);
+	const rendered = renderProjectCommands(renderConfiguredTaskIds(markdown));
 	return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
 }
 

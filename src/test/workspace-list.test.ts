@@ -202,10 +202,21 @@ describe("workspace list and recursive discovery", () => {
 		expect(added.exitCode, added.stderr.toString()).toBe(0);
 
 		const scopedHelp = await cli(root, "--project", "api", "task", "edit", "--help");
-		expect(scopedHelp.text()).toContain(`task edit ${task.id}`);
+		expect(scopedHelp.text()).toContain(`backlog --project api task edit ${task.id}`);
 		expect(scopedHelp.text()).toContain("Review API");
 		const createHelp = await cli(root, "task", "create", "--project", "api", "-h");
 		expect(createHelp.text()).toContain("Review API");
+		expect(createHelp.text()).toContain("backlog --project api task create");
+
+		const overview = await cli(root, "--project", "./api", "agent-instructions");
+		expect(overview.text()).toContain("backlog --project api agent-instructions task-creation");
+		const guide = await cli(root, "--project", "api", "agent-instructions", "task-creation");
+		expect(guide.text()).toContain("backlog --project api task create");
+		const rootGuide = await cli(root, "--project", ".", "instructions", "authoring", "--plain");
+		expect(rootGuide.text()).toContain("backlog --project . task create");
+
+		const promotionHelp = await cli(root, "--project", "api", "doc", "promote", "--help");
+		expect(promotionHelp.text()).toContain("backlog --project api doc promote");
 
 		const aggregated = await cli(root, "task", "list", "--plain");
 		expect(aggregated.exitCode).toBe(0);
@@ -357,6 +368,10 @@ describe("workspace list and recursive discovery", () => {
 			join(root, "backlog", "config.yml"),
 			"project_name: Acme Platform\nprojects:\n  - ./commerce\n  - ./identity\n",
 		);
+
+		const childGuide = await cli(root, "--project", "Shop Storefront", "agent-instructions");
+		expect(childGuide.text()).toContain("backlog --project shop-fe task view FE-");
+		expect(childGuide.text()).toContain("groma --in commerce/checkout/shop-fe view ");
 
 		// --project <intermediate> works with workspace commands recursively.
 		const inCommerceList = await cli(root, "workspace", "list", "--project", "commerce", "--json");
