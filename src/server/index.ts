@@ -80,7 +80,14 @@ export async function isPortAvailable(port: number, hostname = DEFAULT_BROWSER_H
 	return new Promise((resolve, reject) => {
 		const srv = net.createServer();
 		srv.listen(port, hostname, () => srv.close(() => resolve(true)));
-		srv.on("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? resolve(false) : reject(error)));
+		srv.on("error", (error: NodeJS.ErrnoException) => {
+			// Windows can report EACCES when another process holds the port exclusively.
+			if (error.code === "EADDRINUSE" || (process.platform === "win32" && error.code === "EACCES")) {
+				resolve(false);
+			} else {
+				reject(error);
+			}
+		});
 	});
 }
 
