@@ -28,6 +28,7 @@ import {
 } from "./components/filter-popup.ts";
 import type { BoundaryNavigationKey } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
+import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task-architecture.ts";
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
 import {
 	type FooterHitZone,
@@ -1570,7 +1571,12 @@ export async function renderBoardTui(
 				);
 			};
 
+			const files = options?.core?.filesystem;
 			const popup = await createTaskPopup(screen, task, {
+				onArchitecture:
+					files && canReadTaskArchitecture(files, task)
+						? () => runWithModalGuard(() => openTaskArchitecture(screen, files, task))
+						: undefined,
 				resolveMilestoneLabel,
 				dateFormat: options?.dateFormat,
 				configuredPriorities: options?.priorities,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -379,6 +379,60 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("reads the selected task's saved architecture from Tasks and Kanban and returns to the same details", async () => {
+		const directory = join(testDir, ".groma");
+		const components = join(directory, "systems/web/containers/site/components");
+		await mkdir(components, { recursive: true });
+		await writeFile(join(directory, "index.md"), "# Web");
+		await writeFile(
+			join(components, "wishlist.md"),
+			"---\ntype: C4 Component\ntitle: Wish list drawer\nstatus: draft\ngroma:\n  id: wishlist\n---\nSaves items across visits.",
+		);
+		await writeFile(
+			join(components, "shell.md"),
+			"---\ntype: C4 Component\ntitle: Storefront shell\ngroma:\n  id: shell\n  code:\n    - file: src/App.tsx\n    - file: src/App.tsx\n---\n",
+		);
+		await core.createTaskFromInput({
+			title: "Save products",
+			description: "Keep the basket open",
+			status: "To Do",
+			references: ["wishlist", "src/App.tsx", "https://example.com"],
+		});
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Keep the basket open"));
+			expect(harness.getText()).toContain("Ctrl+G");
+			harness.typeText("\x07");
+			await harness.waitFor(() => harness.getText().includes("Saves items across visits"));
+			expect(harness.getText()).toContain("Wish list drawer");
+			expect(harness.getText().match(/Storefront shell/g)).toHaveLength(1);
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("https://example.com"));
+			harness.typeText("2");
+			await harness.waitFor(() => harness.isTopTabActive("[2]Kanban") && harness.getText().includes("Save products"));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Keep the basket open"));
+			const row = harness.getLines().findIndex((line) => line.includes("Ctrl+G"));
+			expect(row).toBeGreaterThan(0);
+			harness.click(harness.getLine(row).indexOf("Ctrl+G") + 1, row);
+			await harness.waitFor(() => harness.getText().includes("Wish list drawer"));
+			const closeRow = harness.getLines().findIndex((line) => line.includes("[Esc]Close"));
+			harness.click(harness.getLine(closeRow).indexOf("[Esc]Close") + 1, closeRow);
+			await harness.waitFor(() => harness.getText().includes("Keep the basket open"));
+			harness.typeText("\x07");
+			await harness.waitFor(() => harness.getText().includes("Wish list drawer"));
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("Keep the basket open"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("opens and closes Kanban task popups on single click, preserves CommandPalette input focus on Kanban, and suppresses 1-9 while searching", async () => {
 		const first = await core.createTaskFromInput({
 			title: "First Kanban card",
@@ -412,6 +466,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				() => harness.getText().includes("Second card detailed body") && harness.getText().includes("[Esc]Close"),
 			);
 			expect(harness.getText()).not.toContain("✕ Close");
+			expect(harness.getText()).not.toContain("Ctrl+G");
 
 			// Single-click [Esc]Close badge on the popup border -> popup closes
 			const closeRow = harness.getLines().findIndex((line) => line.includes("[Esc]Close"));

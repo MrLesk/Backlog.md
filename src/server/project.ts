@@ -3,6 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
 import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
 import type { ContentStore } from "../core/content-store.ts";
+import { readGromaElements } from "../core/groma-references.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
@@ -26,7 +27,6 @@ import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
 import { projectPageBase } from "../web/lib/workspace.ts";
-import { resolveGromaReferences } from "./groma-plugin.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
 
@@ -686,10 +686,11 @@ export class BrowserProject {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
 		await this.ensureServicesReady();
-		const [detail, gromaReferences] = await Promise.all([
+		const [detail, elements] = await Promise.all([
 			loadTaskDetail(this.core, resolved.task, { includeCrossBranch: true, isDraft: resolved.isDraft }),
-			resolveGromaReferences(this.core.filesystem, resolved.task.references ?? []),
+			readGromaElements(this.core.filesystem, resolved.task.references ?? []),
 		]);
+		const gromaReferences = elements.map(({ id, kind }) => ({ id, kind }));
 		return Response.json(gromaReferences.length ? { ...detail, gromaReferences } : detail);
 	}
 

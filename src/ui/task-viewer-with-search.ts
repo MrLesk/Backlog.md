@@ -62,6 +62,7 @@ import {
 } from "./components/filter-popup.ts";
 import { type BoundaryNavigationKey, createGenericList, type GenericList } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
+import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task-architecture.ts";
 import { openTaskComposer } from "./components/task-composer.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
 import {
@@ -94,6 +95,23 @@ import {
 	type ScrollableTextInterface,
 } from "./tui.ts";
 import { createScopedKeyBinder, type MountedTabController } from "./views/view-types.ts";
+
+function addArchitectureButton(parent: BoxInterface, open: () => void, right = 1): BoxInterface {
+	const label = typeof parent.width === "number" && parent.width < 40 ? " [Ctrl+G] " : " [Ctrl+G]Architecture ";
+	const button = box({
+		parent,
+		content: label,
+		top: -1,
+		right,
+		width: label.length,
+		height: 1,
+		mouse: true,
+		autoFocus: false,
+		style: { inverse: true, bold: true },
+	}) as BoxInterface;
+	button.on("click", open);
+	return button;
+}
 
 interface TaskListFilterDraft {
 	statusFilter: string[];
@@ -1060,6 +1078,7 @@ export async function viewTaskEnhanced(
 
 	// Detail pane widgets, replaced together by refreshDetailPane()
 	let headerDetailBox: BoxInterface | undefined;
+	let architectureButton: BoxInterface | undefined;
 	let detailActionStrip: InlineActionStrip | undefined;
 	let divider: LineInterface | undefined;
 	let descriptionBox: ScrollableTextInterface | undefined;
@@ -1069,7 +1088,7 @@ export async function viewTaskEnhanced(
 	 * replaceTaskList() does: the new widgets take focus before the old ones are destroyed.
 	 */
 	function refreshDetailPane() {
-		const previousWidgets = [headerDetailBox, detailActionStrip, divider, descriptionBox];
+		const previousWidgets = [headerDetailBox, architectureButton, detailActionStrip, divider, descriptionBox];
 		const detailHadFocus = descriptionBox !== undefined && screen.focused === descriptionBox;
 		buildDetailPane();
 		if (detailHadFocus) {
@@ -1174,6 +1193,7 @@ export async function viewTaskEnhanced(
 			});
 
 			descriptionBox = undefined;
+			architectureButton = undefined;
 			detailActionStrip = undefined;
 			divider = undefined;
 			const messageBox = scrollabletext({
@@ -1229,6 +1249,9 @@ export async function viewTaskEnhanced(
 			content: detailContent.headerContent.join("\n"),
 		}) as BoxInterface;
 
+		architectureButton = canReadTaskArchitecture(core.filesystem, currentSelectedTask)
+			? addArchitectureButton(detailPane, handleArchitecture)
+			: undefined;
 		detailActionStrip = createInlineActionStrip({
 			parent: detailPane,
 			top: headerLineCount,
@@ -1417,6 +1440,13 @@ export async function viewTaskEnhanced(
 		}
 		const notice = formatArchiveNotice(task, result);
 		if (notice) showTransientHelp(notice);
+	};
+
+	const handleArchitecture = async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
+		const target = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
+		if (!target || !canReadTaskArchitecture(core.filesystem, target)) return;
+		await runWithModalGuard(() => openTaskArchitecture(screen, core.filesystem, target));
 	};
 
 	const handleQuestions = async () => {
@@ -1616,6 +1646,7 @@ export async function viewTaskEnhanced(
 		notifyFilterChange();
 	});
 
+	keys.bind(["C-g"], () => void handleArchitecture());
 	keys.bind(["w", "W"], () => void handleQuestions());
 	keys.bind(["y", "Y"], () => void handleYank());
 	keys.bind(["D", "S-d"], () => void handleDemoteTask());
@@ -2032,7 +2063,7 @@ export function generateDetailContent(
 export async function createTaskPopup(
 	screen: ScreenInterface,
 	task: Task,
-	options: TaskDetailContentOptions = {},
+	options: TaskDetailContentOptions & { onArchitecture?: () => Promise<void> } = {},
 ): Promise<{
 	background: BoxInterface;
 	popup: BoxInterface;
@@ -2135,6 +2166,11 @@ export async function createTaskPopup(
 	}) as ScrollableTextInterface;
 
 	addScrollKeys(contentArea, screen);
+
+	if (options.onArchitecture) {
+		contentArea.key(["C-g"], options.onArchitecture);
+		addArchitectureButton(popup, options.onArchitecture, closeBadgeContent.length + 2);
+	}
 
 	let closed = false;
 	const closePopup = () => {

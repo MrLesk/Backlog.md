@@ -9,6 +9,8 @@ type Shortcut = {
 	desc: string;
 };
 
+const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
+
 const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
 	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
@@ -24,6 +26,7 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Navigate columns" },
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "Enter", desc: "View task details" },
+	TASK_ARCHITECTURE,
 	{ key: "E", desc: "Edit task" },
 	{ key: "M", desc: "Move tasks (Shift+M selects more in move mode)" },
 	{ key: "A", desc: "Archive task" },
@@ -49,6 +52,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "←→", desc: "Switch between list and details" },
 	{ key: "Enter", desc: "Focus task details" },
+	TASK_ARCHITECTURE,
 	{ key: "W", desc: "Ask or answer a task question" },
 	{ key: "E", desc: "Edit task" },
 	{ key: "A", desc: "Archive task" },
@@ -67,6 +71,7 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "/", desc: "Search or filter current tab" },
 	{ key: "↑↓/jk", desc: "Navigate rows or scroll details" },
 	{ key: "Enter", desc: "Open, toggle, or edit selected item" },
+	TASK_ARCHITECTURE,
 	{ key: "N", desc: "Create record on active tab" },
 	{ key: "E", desc: "Edit selected record" },
 	{ key: "Y", desc: "Yank selected record ID" },

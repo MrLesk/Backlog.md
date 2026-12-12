@@ -23,6 +23,7 @@ import {
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
 import { resolveTaskQuestions } from "../../core/task-lifecycle.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
+import type { GromaReference } from "../../types/groma.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -54,7 +55,6 @@ import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
-import type { GromaReference } from "./groma-links.ts";
 import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";

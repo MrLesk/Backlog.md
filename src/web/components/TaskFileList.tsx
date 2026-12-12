@@ -4,7 +4,8 @@ import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject, useWorkspace } from "../contexts/WorkspaceContext";
-import { architectureLink, type GromaReference } from "../lib/groma-links.ts";
+import type { GromaReference } from "../../types/groma.ts";
+import { architectureLink } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { TaskPanel } from "./TaskPageLayout";
