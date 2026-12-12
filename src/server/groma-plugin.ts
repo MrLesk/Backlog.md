@@ -10,6 +10,7 @@ import type { FileSystem } from "../file-system/operations.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
+import { getVersion } from "../utils/version.ts";
 import { GROMA_ELEMENT_TYPES, type GromaReference } from "../web/lib/groma-links.ts";
 import { type EphemeralGromaThemes, writeEphemeralGromaThemes } from "./groma-themes.ts";
 import type { BrowserProject } from "./project.ts";
@@ -412,6 +413,7 @@ export class GromaPluginHost {
 					? {
 							GROMA_WORK_URL: `http://127.0.0.1:${backlogPort}${GROMA_WORK_ROUTE_PREFIX}`,
 							GROMA_WORK_TOKEN: this.workToken,
+							GROMA_WORK_VERSION: await getVersion(),
 						}
 					: {}),
 			};
