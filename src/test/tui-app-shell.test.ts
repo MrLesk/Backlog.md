@@ -524,6 +524,29 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("opens the filter named by the clicked key and keeps the last shortcuts visible after resize", async () => {
+		await core.createTaskFromInput({ title: "Check footer", status: "To Do", labels: ["design"] });
+		const harness = createHeadlessHarness(110, 30);
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Check footer"));
+			const row = harness.getLines().findIndex((line) => line.includes("/F/"));
+			expect(row).toBeGreaterThan(0);
+			harness.click(harness.getLine(row).indexOf("/F/") + 1, row);
+			await harness.waitFor(() => harness.getText().includes("Filter ") && harness.getText().includes("[Esc]Close"));
+			expect(harness.getText()).toContain("Label Filter");
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("Open Picker"));
+			harness.press("escape");
+			harness.resizeWidth(64);
+			expect(harness.getLine(29)).toContain("[q]Quit");
+			harness.click(harness.getLine(29).indexOf("[q]") + 1, 29);
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("scrolls the Kanban column under the wheel without opening a task until Enter or a click", async () => {
 		await core.createTaskFromInput({ title: "Initially selected", status: "To Do" });
 		const first = await core.createTaskFromInput({

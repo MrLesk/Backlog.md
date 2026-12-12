@@ -10,6 +10,8 @@ export interface NormalizedShortcutKey {
 	shift: boolean;
 }
 
+const ARROW_NAMES: Record<string, string> = { "←": "left", "→": "right", "↑": "up", "↓": "down" };
+
 const SPECIAL_KEY_TOKENS: Record<string, NormalizedShortcutKey> = {
 	tab: { name: "tab", full: "tab", ch: "\t", shift: false },
 	"s-tab": { name: "tab", full: "S-tab", ch: "", shift: true },
@@ -28,6 +30,11 @@ const SPECIAL_KEY_TOKENS: Record<string, NormalizedShortcutKey> = {
 export function normalizeFooterKeyToken(rawToken: string): NormalizedShortcutKey | null {
 	const token = rawToken.trim();
 	if (!token) return null;
+	const arrow = ARROW_NAMES[token.replace(/^Shift\+/, "")];
+	if (arrow) {
+		const shift = token.startsWith("Shift+");
+		return { name: arrow, full: shift ? `S-${arrow}` : arrow, ch: "", shift };
+	}
 	if (token === "/" || token === "?") return { name: token, full: token, ch: token, shift: false };
 	if (token === "S-m") return SPECIAL_KEY_TOKENS["shift+m"] ?? null;
 	if (token === "H") return { name: "h", full: "S-h", ch: "H", shift: true };
@@ -50,17 +57,8 @@ export function dispatchShortcutToScreen(screen: ScreenInterface, token: string)
 		ctrl: false,
 		meta: false,
 	};
-	const target = screen.focused ?? (screen as unknown as ElementInterface);
-	if (target && typeof target.emit === "function") {
-		(target as unknown as { emit(ev: string, ...args: unknown[]): void }).emit("keypress", parsed.ch, keyPayload);
-		(target as unknown as { emit(ev: string, ...args: unknown[]): void }).emit(
-			`key ${parsed.full}`,
-			parsed.ch,
-			keyPayload,
-		);
-	}
-	screen.emit("keypress", parsed.ch, keyPayload);
-	screen.emit(`key ${parsed.full}`, parsed.ch, keyPayload);
+	// Use the same focus and key handling as a physical keypress.
+	screen.program.emit("keypress", parsed.ch, keyPayload);
 	return true;
 }
 
@@ -93,19 +91,19 @@ export interface ActionBarOptions {
 	parent: ScreenInterface | ElementInterface;
 	screen: ScreenInterface;
 	bottom?: number;
-	onLayoutChange?: (height: 1 | 2) => void;
+	onLayoutChange?: (height: number) => void;
 	onTriggerToken?: (token: string) => boolean | undefined;
 }
 
 export class ActionBar {
 	private readonly box: BoxInterface;
 	private readonly screen: ScreenInterface;
-	private readonly onLayoutChange?: (height: 1 | 2) => void;
+	private readonly onLayoutChange?: (height: number) => void;
 	private baseContent = "";
 	private transientContent: string | null = null;
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private hitZones: FooterHitZone[] = [];
-	private currentHeight: 1 | 2 = 1;
+	private currentHeight = 1;
 
 	constructor(options: ActionBarOptions) {
 		this.screen = options.screen;
@@ -131,7 +129,7 @@ export class ActionBar {
 		return this.box;
 	}
 
-	getHeight(): 1 | 2 {
+	getHeight(): number {
 		return this.currentHeight;
 	}
 

@@ -20,6 +20,11 @@ export interface MouseEventData {
 }
 
 export interface ProgramInterface {
+	emit(
+		event: "keypress",
+		ch: string,
+		key: { name: string; full: string; shift: boolean; ctrl: boolean; meta: boolean },
+	): void;
 	destroy(): void;
 	mouseEnabled?: boolean;
 	disableMouse(): void;
