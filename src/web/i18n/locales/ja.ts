@@ -111,7 +111,7 @@ export const ja = {
 	"nav.openTasksCount": "未完了タスク {count} 件",
 	"nav.projectPages": "{name} のページ",
 	"nav.indexingBranches": "ブランチをインデックス中",
-	"nav.repositories": "リポジトリ",
+	"nav.projects": "プロジェクト",
 
 	"search.title": "検索",
 	"search.results": "検索結果",

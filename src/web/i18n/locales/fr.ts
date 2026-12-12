@@ -110,7 +110,7 @@ export const fr = {
 	"nav.openTasksCount": "{count} tâches ouvertes",
 	"nav.projectPages": "Pages de {name}",
 	"nav.indexingBranches": "Indexation des branches",
-	"nav.repositories": "Dépôts",
+	"nav.projects": "Projets",
 
 	"search.title": "Rechercher",
 	"search.results": "Résultats de recherche",

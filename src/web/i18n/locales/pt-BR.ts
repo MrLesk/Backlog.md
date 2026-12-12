@@ -111,7 +111,7 @@ export const ptBR = {
 	"nav.openTasksCount": "{count} tarefas abertas",
 	"nav.projectPages": "Páginas de {name}",
 	"nav.indexingBranches": "Indexando branches",
-	"nav.repositories": "Repositórios",
+	"nav.projects": "Projetos",
 
 	"search.title": "Pesquisar",
 	"search.results": "Resultados da pesquisa",

@@ -111,7 +111,7 @@ export const ko = {
 	"nav.openTasksCount": "열린 작업 {count}개",
 	"nav.projectPages": "{name} 페이지",
 	"nav.indexingBranches": "브랜치 인덱싱 중",
-	"nav.repositories": "저장소",
+	"nav.projects": "프로젝트",
 
 	"search.title": "검색",
 	"search.results": "검색 결과",

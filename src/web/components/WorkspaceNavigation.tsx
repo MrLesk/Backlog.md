@@ -402,7 +402,7 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 				);
 			})}
 
-			<h2 className={collapsed ? "sr-only" : "section-caption mb-1 mt-4 px-2"}>{t("nav.repositories")}</h2>
+			<h2 className={collapsed ? "sr-only" : "section-caption mb-1 mt-4 px-2"}>{t("nav.projects")}</h2>
 			{topLevelProjects.map((project) => renderProjectNode(project))}
 		</nav>
 	);

@@ -110,7 +110,7 @@ export const zhCN = {
 	"nav.openTasksCount": "{count} 项未完成任务",
 	"nav.projectPages": "{name} 页面",
 	"nav.indexingBranches": "正在索引分支",
-	"nav.repositories": "代码仓库",
+	"nav.projects": "项目",
 
 	"search.title": "搜索",
 	"search.results": "搜索结果",
