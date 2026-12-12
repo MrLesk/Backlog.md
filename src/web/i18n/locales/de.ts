@@ -367,7 +367,7 @@ export const de = {
 	"taskDetails.dueDate": "Fälligkeitsdatum",
 	"taskDetails.references": "Referenzen",
 	"taskDetails.noReferences": "Keine Referenzen",
-	"taskDetails.referencePlaceholder": "URL oder Dateipfad",
+	"taskDetails.referencePlaceholder": "Groma-ID, URL oder Dateipfad",
 	"taskDetails.modifiedFiles": "Geänderte Dateien",
 	"taskDetails.noModifiedFiles": "Keine geänderten Dateien",
 	"taskDetails.modifiedFilePlaceholder": "Pfad ab Projektwurzel",

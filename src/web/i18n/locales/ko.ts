@@ -365,7 +365,7 @@ export const ko = {
 	"taskDetails.dueDate": "마감일",
 	"taskDetails.references": "참조",
 	"taskDetails.noReferences": "참조 없음",
-	"taskDetails.referencePlaceholder": "URL 또는 파일 경로",
+	"taskDetails.referencePlaceholder": "Groma ID, URL 또는 파일 경로",
 	"taskDetails.modifiedFiles": "수정된 파일",
 	"taskDetails.noModifiedFiles": "수정된 파일 없음",
 	"taskDetails.modifiedFilePlaceholder": "프로젝트 루트 기준 경로",

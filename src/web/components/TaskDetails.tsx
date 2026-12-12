@@ -1811,12 +1811,12 @@ export default function TaskDetails({
     return evaluateTaskGoverningDecisions(syntheticTask, [...recordLinkIndices.decisions.values()], []);
   }, [decisions, recordLinkIndices.decisions, task]);
 
-  // Removing an entry saves at once whenever the task can be changed; the field that adds one is offered in preview mode.
+  // References use the same property controls when creating, editing or reading a writable task.
   // Only references can name architecture elements. Modified files always use the file viewer.
   const fileViewer = canOpenFiles ? { viewedFile } : undefined;
   const fileLists = (
     <>
-      {(!isCompactPanelPreview || references.length > 0) && (canWrite || references.length > 0) && (
+      {(canChangeProperties || references.length > 0) && (
         <TaskFileList
           title={t("taskDetails.references")}
           items={references}
@@ -1824,7 +1824,7 @@ export default function TaskDetails({
           emptyText={t("taskDetails.noReferences")}
           entryName={t("taskDetails.entryReference")}
           onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}
-          onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
+          onAdd={canChangeProperties ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
           addPlaceholder={t("taskDetails.referencePlaceholder")}
           fileViewer={fileViewer}
         />

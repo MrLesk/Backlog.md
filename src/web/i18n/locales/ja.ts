@@ -366,7 +366,7 @@ export const ja = {
 	"taskDetails.dueDate": "期限日",
 	"taskDetails.references": "参照",
 	"taskDetails.noReferences": "参照なし",
-	"taskDetails.referencePlaceholder": "URL またはファイルパス",
+	"taskDetails.referencePlaceholder": "Groma ID、URL またはファイルパス",
 	"taskDetails.modifiedFiles": "変更ファイル",
 	"taskDetails.noModifiedFiles": "変更ファイルなし",
 	"taskDetails.modifiedFilePlaceholder": "プロジェクトルートからの相対パス",

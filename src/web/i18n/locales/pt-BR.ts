@@ -366,7 +366,7 @@ export const ptBR = {
 	"taskDetails.dueDate": "Data de entrega",
 	"taskDetails.references": "Referências",
 	"taskDetails.noReferences": "Sem referências",
-	"taskDetails.referencePlaceholder": "URL ou caminho do arquivo",
+	"taskDetails.referencePlaceholder": "ID do Groma, URL ou caminho do arquivo",
 	"taskDetails.modifiedFiles": "Arquivos modificados",
 	"taskDetails.noModifiedFiles": "Sem arquivos modificados",
 	"taskDetails.modifiedFilePlaceholder": "Caminho a partir da raiz do projeto",

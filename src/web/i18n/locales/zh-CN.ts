@@ -363,7 +363,7 @@ export const zhCN = {
 	"taskDetails.dueDate": "截止日期",
 	"taskDetails.references": "参考引用",
 	"taskDetails.noReferences": "无参考引用",
-	"taskDetails.referencePlaceholder": "URL 或文件路径",
+	"taskDetails.referencePlaceholder": "Groma ID、URL 或文件路径",
 	"taskDetails.modifiedFiles": "修改的文件",
 	"taskDetails.noModifiedFiles": "无修改文件",
 	"taskDetails.modifiedFilePlaceholder": "相对于项目根目录的路径",

@@ -368,7 +368,7 @@ export const en = {
 	"taskDetails.dueDate": "Due date",
 	"taskDetails.references": "References",
 	"taskDetails.noReferences": "No references",
-	"taskDetails.referencePlaceholder": "URL or file path",
+	"taskDetails.referencePlaceholder": "Groma ID, URL or file path",
 	"taskDetails.modifiedFiles": "Modified files",
 	"taskDetails.noModifiedFiles": "No modified files",
 	"taskDetails.modifiedFilePlaceholder": "Path from the project root",

@@ -366,7 +366,7 @@ export const it = {
 	"taskDetails.dueDate": "Data di scadenza",
 	"taskDetails.references": "Riferimenti",
 	"taskDetails.noReferences": "Nessun riferimento",
-	"taskDetails.referencePlaceholder": "URL o percorso file",
+	"taskDetails.referencePlaceholder": "ID Groma, URL o percorso file",
 	"taskDetails.modifiedFiles": "File modificati",
 	"taskDetails.noModifiedFiles": "Nessun file modificato",
 	"taskDetails.modifiedFilePlaceholder": "Percorso dalla radice del progetto",

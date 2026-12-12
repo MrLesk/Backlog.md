@@ -110,6 +110,59 @@ function findButton(label: string): HTMLButtonElement | undefined {
 	) as HTMLButtonElement | undefined;
 }
 
+describe("Task architecture references", () => {
+	async function addReference(value: string) {
+		const label = Array.from(container.querySelectorAll("label")).find((item) => item.textContent === "Add reference");
+		const field = label?.control as HTMLInputElement;
+		expect(field).toBeTruthy();
+		await act(async () => {
+			setNativeInputValue(field, value);
+			field.form!.requestSubmit();
+		});
+	}
+
+	it("includes a new reference only when the user creates the task", async () => {
+		const created: Partial<Task>[] = [];
+		await mount(
+			<TaskDetails
+				onClose={() => {}}
+				onSubmit={async (data) => {
+					created.push(data);
+				}}
+			/>,
+		);
+		const title = container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
+		await act(async () => setNativeInputValue(title, "Build cart"));
+		await addReference("cart");
+		expect(created).toHaveLength(0);
+		await act(async () => findButton("Create")?.click());
+		expect(created).toMatchObject([{ title: "Build cart", references: ["cart"] }]);
+	});
+
+	it("saves the first reference from the compact task panel and still allows adding one after removal", async () => {
+		const task: Task = {
+			id: "TASK-12",
+			title: "Build cart",
+			status: "To Do",
+			assignee: [],
+			createdDate: "2026-01-10",
+			labels: [],
+			dependencies: [],
+		};
+		const writes: string[][] = [];
+		globalThis.fetch = (async (_input, init) => {
+			const { references } = JSON.parse(String(init?.body));
+			writes.push(references);
+			return Response.json({ ...task, references });
+		}) as typeof fetch;
+		await mount(<TaskDetails presentation="panel" task={task} onClose={() => {}} />);
+		await addReference("cart");
+		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove reference cart"]')?.click());
+		await addReference("catalog");
+		expect(writes).toEqual([["cart"], [], ["catalog"]]);
+	});
+});
+
 describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 	it("auto-links doc-N and decision-N references outside code/paths and rewrites workspace/standalone asset URLs", () => {
 		const docs: Document[] = [
