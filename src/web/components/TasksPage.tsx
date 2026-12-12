@@ -298,7 +298,7 @@ export default function TasksPage({
 						onToggleReady={() => changeFilters({ ready: !filters.ready })}
 						search={filters.search}
 						onSearchChange={(search) => changeFilters({ search })}
-						activeFilterCount={countActiveFilters(filters)}
+						activeFilterCount={countActiveFilters(filters) + Number(layout === "flow" && filters.ready)}
 						filterPanelId={FILTER_PANEL_ID}
 						isFilterPanelOpen={isFilterPanelOpen}
 						onToggleFilterPanel={() => setIsFilterPanelOpen((open) => !open)}
@@ -410,6 +410,7 @@ export default function TasksPage({
 							id={FILTER_PANEL_ID}
 							filters={filters}
 							onChange={changeFilters}
+							showReady={layout === "flow"}
 							statuses={statuses}
 							assignees={assignees}
 							labels={labels}

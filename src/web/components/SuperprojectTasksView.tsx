@@ -12,7 +12,7 @@ import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import StatusMark from "./StatusMark";
 import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
-import { TaskLayoutIcon } from "./TaskToolbar";
+import { FilterButton, TaskLayoutIcon } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 
 interface AggregatedTaskRow {
@@ -22,6 +22,7 @@ interface AggregatedTaskRow {
 }
 
 function SuperprojectFilterToolbar({
+	flow,
 	search,
 	onSearchChange,
 	onlyReady,
@@ -33,6 +34,7 @@ function SuperprojectFilterToolbar({
 	filterOptions,
 	leafCount,
 }: {
+	flow: boolean;
 	search: string;
 	onSearchChange: (value: string) => void;
 	onlyReady: boolean;
@@ -45,20 +47,13 @@ function SuperprojectFilterToolbar({
 	leafCount: number;
 }) {
 	const { t } = useI18n();
-
-	return (
-		<div className="flex flex-wrap items-center gap-2">
-			<input
-				type="search"
-				value={search}
-				onChange={(event) => onSearchChange(event.target.value)}
-				placeholder={t("superproject.filterPlaceholder")}
-				aria-label={t("superproject.filterLabel")}
-				className="h-8 w-64 rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 focus-ring"
-			/>
+	const [open, setOpen] = useState(false);
+	const toggles = (
+		<>
 			<Button
 				variant={onlyReady ? "primary" : "secondary"}
 				aria-pressed={onlyReady}
+				title={t("tasks.readyTooltip")}
 				onClick={onToggleReady}
 			>
 				{t("tasks.ready")}
@@ -73,6 +68,20 @@ function SuperprojectFilterToolbar({
 			>
 				{t("nav.waitingForYou")}
 			</Button>
+		</>
+	);
+
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<input
+				type="search"
+				value={search}
+				onChange={(event) => onSearchChange(event.target.value)}
+				placeholder={t("superproject.filterPlaceholder")}
+				aria-label={t("superproject.filterLabel")}
+				className="h-8 w-64 rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 focus-ring"
+			/>
+			{!flow && toggles}
 			<SelectPopover
 				label={t("superproject.filterBySubproject")}
 				value={projectFilter}
@@ -85,6 +94,13 @@ function SuperprojectFilterToolbar({
 				triggerClassName={buttonClass({ variant: "secondary", className: "text-ink-2" })}
 				menuClassName="min-w-52 max-w-80 max-h-64"
 			/>
+			{flow && (
+				<FilterButton panelId="workspace-task-filters" open={open}
+					count={Number(onlyReady) + Number(onlyWaiting)} onToggle={() => setOpen((value) => !value)} />
+			)}
+			{flow && open && (
+				<div id="workspace-task-filters" className="flex basis-full flex-wrap gap-2">{toggles}</div>
+			)}
 		</div>
 	);
 }
@@ -237,6 +253,7 @@ export default function SuperprojectTasksView({
 					]}
 				/>
 				<SuperprojectFilterToolbar
+					flow={layout === "flow"}
 					search={search}
 					onSearchChange={setSearch}
 					onlyReady={onlyReady}

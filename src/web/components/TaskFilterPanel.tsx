@@ -4,10 +4,12 @@ import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { NO_MILESTONE, type TaskPageFilters, UNASSIGNED } from "../lib/task-filters.ts";
 import { getMilestoneLabel } from "../utils/milestones";
 import LabelFilterDropdown from "./LabelFilterDropdown";
+import { ReadyFilter } from "./TaskToolbar";
 import SelectPopover from "./ui/SelectPopover";
 
 interface TaskFilterPanelProps {
 	id: string;
+	showReady: boolean;
 	filters: TaskPageFilters;
 	/** Receives only the filters a control changed. */
 	onChange: (changes: Partial<TaskPageFilters>) => void;
@@ -80,9 +82,10 @@ export function MilestoneFilter({ filters, milestones, milestoneEntities, onChan
 	);
 }
 
-/** The filters of the Tasks page. Every change goes to the URL through `onChange`, so both layouts follow it. */
+/** The filters of the Tasks page. Every change goes to the URL through `onChange`, so every layout follows it. */
 export default function TaskFilterPanel({
 	id,
+	showReady,
 	filters,
 	onChange,
 	statuses,
@@ -101,6 +104,7 @@ export default function TaskFilterPanel({
 
 	return (
 		<div id={id} className="grid grid-cols-1 gap-2 pt-3 sm:grid-cols-2 md:flex md:flex-wrap md:items-center">
+			{showReady && <ReadyFilter ready={filters.ready} onToggle={() => onChange({ ready: !filters.ready })} />}
 			<LabelFilterDropdown
 				availableLabels={statuses}
 				selectedLabels={filters.statuses}

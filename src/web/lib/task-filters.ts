@@ -146,7 +146,7 @@ export function writeTaskFilters(params: URLSearchParams, changes: Partial<TaskP
 	return next;
 }
 
-/** How many of the Filter panel's filters are set. Search and Ready have their own controls. */
+/** Count the fields common to every Filter panel. Flow also puts the Ready toggle in its panel. */
 export function countActiveFilters(filters: TaskPageFilters): number {
 	return FILTER_FIELDS.filter(
 		(field) =>

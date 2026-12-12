@@ -16,7 +16,7 @@ export function flowTaskSummary(node: FlowNode): string {
 	if (node.step === null && !node.missing.length && !node.archived.length)
 		parts.push("Cycle or unresolved prerequisite");
 	if (node.immediateReadyIds.length) parts.push(`Unlocks ${node.immediateReadyIds.join(", ")}`);
-	if (node.downstreamCount) parts.push(`${node.downstreamCount} downstream`);
+	if (node.downstreamCount > node.immediateReadyIds.length) parts.push(`${node.downstreamCount} downstream`);
 	return parts.join(" · ");
 }
 

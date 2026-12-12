@@ -2574,7 +2574,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 addHelpSchema(taskCmd.command("flow"), {
 	notes: [
 		"Each step waits for every prerequisite. Outside blockers stay visible when filtering.",
-		"Recommendations prefer priority, immediate unlocks, downstream work, then list order.",
+		"Flow compares priority, immediate unlocks, then total dependent tasks. Tied leaders get no recommendation.",
 	],
 	examples: ["backlog task flow", "backlog task flow -m m-1 --json"],
 })

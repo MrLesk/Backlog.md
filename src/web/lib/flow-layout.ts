@@ -49,12 +49,12 @@ export function layoutFlow(nodes: FlowNode[], recommendedId: string | null) {
 		}
 	}
 
-	const independent: FlowNode[] = [];
+	const independent: Extract<FlowNode, { ambiguous: false }>[] = [];
 	const stalled: FlowNode[] = [];
 	const connected = new Map<string, FlowNode>();
 	const recommendedFirst = [...nodes].sort((a, b) => Number(b.id === recommendedId) - Number(a.id === recommendedId));
 	for (const node of recommendedFirst) {
-		if (node.step === null) stalled.push(node);
+		if (node.ambiguous || node.step === null) stalled.push(node);
 		else if (node.blockers.length || children.has(node.id)) connected.set(node.id, node);
 		else independent.push(node);
 	}

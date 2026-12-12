@@ -103,13 +103,12 @@ export function buildTaskFlow(
 		}
 	}
 	const rank = (node: FlowNode) => getPriorityRank(node.priority, priorities);
-	const ready = ordered.filter((node) => node.step === 0 && !node.started);
-	ready.sort(
-		(a, b) =>
-			rank(b) - rank(a) ||
-			b.immediateReadyIds.length - a.immediateReadyIds.length ||
-			b.downstreamCount - a.downstreamCount,
-	);
+	const compareReady = (a: FlowNode, b: FlowNode) =>
+		rank(b) - rank(a) ||
+		b.immediateReadyIds.length - a.immediateReadyIds.length ||
+		b.downstreamCount - a.downstreamCount;
+	const [first, second] = ordered.filter((node) => node.step === 0 && !node.started).sort(compareReady);
+	const recommendedId = first && (!second || compareReady(first, second) !== 0) ? first.id : null;
 	ordered.sort((a, b) => (a.step ?? Number.POSITIVE_INFINITY) - (b.step ?? Number.POSITIVE_INFINITY));
-	return { nodes: ordered, recommendedId: ready[0]?.id ?? null };
+	return { nodes: ordered, recommendedId };
 }

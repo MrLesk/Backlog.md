@@ -69,6 +69,23 @@ ${fields}
 		expect((await read(...filter)).recommendedId).toBe("TASK-4");
 	});
 
+	it("keeps equally useful tasks in list order and recommends a unique leader when a chain grows", async () => {
+		await record(1, [], "ordinal: 20");
+		await record(2, [], "ordinal: 10");
+		await record(3, [1]);
+		await record(4, [2]);
+		const tied = await read();
+		expect(tied.recommendedId).toBeNull();
+		expect(tied.nodes.filter((node) => node.step === 0).map((node) => node.id)).toEqual(["TASK-2", "TASK-1"]);
+
+		await record(5, [3]);
+		expect((await read()).recommendedId).toBe("TASK-1");
+		const output = await $`bun ${getTestCliPath()} task flow --plain`.cwd(dir).quiet();
+		expect(output.text()).toContain("Unlocks TASK-3 · 2 downstream");
+		expect(output.text()).toContain("Unlocks TASK-4");
+		expect(output.text()).not.toContain("1 downstream");
+	});
+
 	it("does not borrow a title or a prerequisite from either claimant of a contested ID", async () => {
 		await record(7, [], "milestone: m-1", "tasks", "Design");
 		await record(7, [9], "milestone: m-2", "tasks", "Release");

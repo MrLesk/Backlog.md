@@ -267,6 +267,32 @@ describe("Tasks page layouts", () => {
 		expect(selectedId()).toBe(finish.id);
 	});
 
+	it("keeps Ready in the Flow filter panel and carries it between layouts with the milestone", async () => {
+		const tasks = [
+			createTask({ title: "Build", milestone: "m-1" }),
+			createTask({ id: "task-2", title: "Ship", milestone: "m-1", dependencies: ["task-1"] }),
+		];
+		const page = renderPage("/tasks?milestone=m-1&ready=true", {
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }),
+		});
+		await click(layoutLink(page, "Flow"));
+		const filter = page.querySelector<HTMLButtonElement>("button[aria-controls='task-filters']")!;
+		expect(filter.textContent).toContain("2 active");
+		expect(page.textContent).not.toContain("Ship");
+		await click(filter);
+		const ready = button(page, "Ready");
+		expect(ready.closest("#task-filters")).toBeTruthy();
+		expect(ready.getAttribute("aria-pressed")).toBe("true");
+		await click(ready);
+		expect(page.textContent).toContain("Ship");
+		expect(search().has("ready")).toBe(false);
+		expect(search().get("milestone")).toBe("m-1");
+		await click(ready);
+		await click(layoutLink(page, "Board"));
+		expect(button(page, "Ready").getAttribute("aria-pressed")).toBe("true");
+		expect(boardTaskIds(page)).toEqual(["task-1"]);
+	});
+
 	it("filters both layouts by readiness and keeps the other filters when Ready is toggled", async () => {
 		const tasks = [
 			...TASKS,

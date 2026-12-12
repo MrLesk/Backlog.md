@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { type Ref, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
@@ -54,8 +54,54 @@ export function TaskLayoutIcon({ layout }: { layout: TaskLayout }) {
 	return <ToolbarIcon path={LAYOUT_ICON_PATHS[layout]} />;
 }
 
+export function ReadyFilter({ ready, onToggle }: { ready: boolean; onToggle: () => void }) {
+	const { t } = useI18n();
+	return (
+		<Button
+			variant="quiet"
+			active={ready}
+			aria-pressed={ready}
+			title={t("tasks.readyTooltip")}
+			leadingIcon={<ToolbarIcon path="m3.5 8.5 3 3 6-7" />}
+			onClick={onToggle}
+			className={ready ? "text-accent-text" : undefined}
+		>
+			{t("tasks.ready")}
+		</Button>
+	);
+}
+
+export function FilterButton({ ref, panelId, open, count, onToggle }: {
+	ref?: Ref<HTMLButtonElement>;
+	panelId: string;
+	open: boolean;
+	count: number;
+	onToggle: () => void;
+}) {
+	const { t } = useI18n();
+	return (
+		<Button
+			ref={ref}
+			variant="quiet"
+			active={open}
+			aria-expanded={open}
+			aria-controls={panelId}
+			leadingIcon={<ToolbarIcon path="M2.5 3.5h11L9.5 8.4V12l-3 1.5V8.4z" />}
+			onClick={onToggle}
+		>
+			{t("tasks.filter")}
+			{count > 0 && (
+				<span className="font-mono text-xs text-ink">
+					{count}
+					<span className="sr-only">{t("tasks.activeFiltersSr")}</span>
+				</span>
+			)}
+		</Button>
+	);
+}
+
 /**
- * The controls of the Tasks page in two groups. On the left, the layout switch, Ready and the board's Milestone lanes
+ * The controls of the Tasks page in two groups. On the left, the layout switch, Ready outside Flow and the board's Milestone lanes
  * toggle; on the right, Clear filters, the search, Filter and New task. The right group keeps to the right edge and
  * Clear filters is its first control, so nothing right of the search appears or disappears. In a toolbar narrower
  * than 60rem, where both groups with every control do not fit on one row, the right group always takes a row of
@@ -100,17 +146,7 @@ export default function TaskToolbar({
 						current: link.layout === layout,
 					}))}
 				/>
-				<Button
-					variant="quiet"
-					active={ready}
-					aria-pressed={ready}
-					title={t("tasks.readyTooltip")}
-					leadingIcon={<ToolbarIcon path="m3.5 8.5 3 3 6-7" />}
-					onClick={onToggleReady}
-					className={ready ? "text-accent-text" : undefined}
-				>
-					{t("tasks.ready")}
-				</Button>
+				{layout !== "flow" && <ReadyFilter ready={ready} onToggle={onToggleReady} />}
 				{layout === "board" && (
 					<Button
 						variant="quiet"
@@ -151,23 +187,8 @@ export default function TaskToolbar({
 						className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
 					/>
 				</label>
-				<Button
-					ref={filterButtonRef}
-					variant="quiet"
-					active={isFilterPanelOpen}
-					aria-expanded={isFilterPanelOpen}
-					aria-controls={filterPanelId}
-					leadingIcon={<ToolbarIcon path="M2.5 3.5h11L9.5 8.4V12l-3 1.5V8.4z" />}
-					onClick={onToggleFilterPanel}
-				>
-					{t("tasks.filter")}
-					{activeFilterCount > 0 && (
-						<span className="font-mono text-xs text-ink">
-							{activeFilterCount}
-							<span className="sr-only">{t("tasks.activeFiltersSr")}</span>
-						</span>
-					)}
-				</Button>
+				<FilterButton ref={filterButtonRef} panelId={filterPanelId} open={isFilterPanelOpen}
+					count={activeFilterCount} onToggle={onToggleFilterPanel} />
 				{onNewTask && <NewButton label={t("tasks.newTask")} onClick={onNewTask} />}
 			</div>
 		</div>

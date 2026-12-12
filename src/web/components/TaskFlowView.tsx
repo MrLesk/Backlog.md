@@ -23,11 +23,34 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 	const { nodes, recommendedId } = useMemo(() => buildTaskFlow(items, visible, priorities), [items, visible, priorities]);
 	const [selectedId, setSelectedId] = useState<string>();
 	const cards = useRef(new Map<string, HTMLButtonElement>());
-	const selected = nodes.find((node) => node.id === selectedId) ?? nodes.find((node) => node.id === recommendedId) ?? nodes[0];
 	const graph = useMemo(() => layoutFlow(nodes, recommendedId), [nodes, recommendedId]);
+	// In All tasks, independent rows open their task directly. Only cards drive the path and detail panel.
+	const compact = project !== undefined && graph.independent.length > 0;
+	const cardNodes = compact ? nodes.filter((node) => node.step === null || graph.positions.has(node.id)) : nodes;
+	const selected = cardNodes.find((node) => node.id === selectedId)
+		?? cardNodes.find((node) => node.id === recommendedId)
+		?? cardNodes[0];
 	const path = useMemo(() => selected ? graph.selectedPath(selected.id) : new Set<string>(), [graph, selected]);
 	const ready = nodes.filter((node) => node.step === 0 && !node.started).length;
 	const active = nodes.filter((node) => node.step === 0 && node.started).length;
+
+	const rows = compact && (
+		<ul className="divide-y divide-line-soft bg-surface">
+			{graph.independent.map((node) => (
+				<li key={node.id}>
+					<TaskLink task={node} overviewProject={project}
+						className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2 text-[13px] hover:bg-hover focus-ring">
+						<span className="flow-dot" data-status={node.started ? "active" : "ready"} />
+						<span className="max-w-1/3 truncate font-mono text-xs text-ink-2">{node.id}</span>
+						<span className="order-last min-w-0 basis-full font-medium text-ink [overflow-wrap:anywhere] @lg:order-none @lg:basis-0 @lg:grow">{node.title}</span>
+						{ready > 1 && node.id === recommendedId && <span className="text-xs text-accent-text">{t("flow.suggested")}</span>}
+						<span className="ml-auto max-w-1/3 truncate text-xs text-ink-2">{node.started ? node.status : t("tasks.ready")}</span>
+					</TaskLink>
+				</li>
+			))}
+		</ul>
+	);
+	if (compact && !cardNodes.length) return rows;
 
 	function show(id: string) {
 		setSelectedId(id);
@@ -128,7 +151,7 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 						</div>
 					</div>
 				)}
-				{graph.independent.length > 0 && group(t(graph.columns.size ? "flow.independent" : "flow.now"), graph.independent)}
+				{!compact && graph.independent.length > 0 && group(t(graph.columns.size ? "flow.independent" : "flow.now"), graph.independent)}
 				{graph.stalled.length > 0 && group(t("flow.unresolved"), graph.stalled)}
 				{!nodes.length && <p className="py-6 text-sm text-ink-2">{t("flow.empty")}</p>}
 			</div>
@@ -145,6 +168,12 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 					</div>
 					{blocker && <Button onClick={() => show(blocker)}>{t("flow.showBlocker")}</Button>}
 				</div>
+			)}
+			{compact && (
+				<section className="border-t border-line">
+					<h3 className="px-3.5 py-2 text-xs font-medium text-ink-2">{t("flow.independent")}</h3>
+					{rows}
+				</section>
 			)}
 		</div>
 	);
