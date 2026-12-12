@@ -29,6 +29,7 @@ interface HeadlessHarness {
 	click(x: number, y: number): void;
 	wheel(x: number, y: number, direction: "up" | "down"): void;
 	moveMouse(x: number, y: number): void;
+	resizeWidth(width: number): void;
 	waitFor(predicate: () => boolean, timeoutMs?: number): Promise<void>;
 	destroy(): void;
 }
@@ -165,6 +166,10 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		click,
 		wheel,
 		moveMouse,
+		resizeWidth(width) {
+			output.columns = width;
+			output.emit("resize");
+		},
 		waitFor,
 		destroy,
 	};
@@ -425,6 +430,45 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.destroy();
 		}
 	});
+
+	it.each(["tasks", "kanban"] as const)(
+		"keeps %s search editable when the filters wrap on resize",
+		async (initialTab) => {
+			await core.createTaskFromInput({ title: "Cart", status: "To Do" });
+			const harness = createHeadlessHarness(110, 30);
+			const shell = runBacklogTuiShell({ core, initialTab, screen: harness.screen, exitOnQuit: false });
+			try {
+				await harness.waitFor(() => harness.getText().includes("Cart"));
+				harness.typeText("/");
+				await harness.waitFor(() => harness.getText().includes("(Live search)"));
+				harness.typeText("cat");
+				await harness.waitFor(() => harness.getText().includes("Search: cat"));
+				harness.resizeWidth(80);
+				expect(harness.getText()).toContain("Priority:");
+				harness.typeText("\x1b[D");
+				harness.typeText("r");
+				await harness.waitFor(() => harness.getText().includes("Search: cart"));
+				harness.typeText("\x7f");
+				await harness.waitFor(() => harness.getText().includes("Search: cat"));
+				harness.typeText("r");
+				harness.resizeWidth(64);
+				harness.typeText("\x1b[C");
+				harness.typeText("s");
+				await harness.waitFor(() => harness.getText().includes("Search: carts"));
+				harness.typeText("\x1b[C");
+				await harness.waitFor(() => harness.getText().includes("Open Picker"));
+				harness.press("escape");
+				harness.typeText("/");
+				await harness.waitFor(() => harness.getText().includes("(Live search)"));
+				harness.press("enter");
+				await harness.waitFor(() => !harness.getText().includes("(Live search)"));
+				harness.typeText("q");
+				await shell;
+			} finally {
+				harness.destroy();
+			}
+		},
+	);
 
 	it("reads the selected task's saved architecture from Tasks and Kanban and returns to the same details", async () => {
 		const directory = join(testDir, ".groma");

@@ -356,7 +356,7 @@ export async function renderBoardTui(
 		const isEmbedded = Boolean(options?.embedded);
 		const isExternalOverlayOpen = () => Boolean(options?.isOverlayOpen?.());
 		const screen = options?.screen ?? createScreen({ title: formatTuiTitle("Board", options?.projectName) });
-		const keys = createScopedKeyBinder(screen, isExternalOverlayOpen);
+		const keys = createScopedKeyBinder(screen, () => isExternalOverlayOpen() || Boolean(filterHeader?.isSearching()));
 		const container = box({
 			parent: options?.parent ?? screen,
 			width: "100%",
@@ -908,27 +908,6 @@ export async function renderBoardTui(
 			return columns;
 		};
 
-		const focusFilterControl = (filterId: "search" | "type" | "priority" | "milestone" | "labels") => {
-			if (!filterHeader) return;
-			switch (filterId) {
-				case "search":
-					filterHeader.focusSearch();
-					break;
-				case "type":
-					filterHeader.focusType();
-					break;
-				case "priority":
-					filterHeader.focusPriority();
-					break;
-				case "milestone":
-					filterHeader.focusMilestone();
-					break;
-				case "labels":
-					filterHeader.focusLabels();
-					break;
-			}
-		};
-
 		const openFilterPicker = async (filterId: "type" | "priority" | "milestone" | "labels") => {
 			if (filterPopupOpen || modalOpen || isExternalOverlayOpen() || moveOp || !filterHeader) {
 				return;
@@ -952,7 +931,7 @@ export async function renderBoardTui(
 				renderView();
 			} finally {
 				filterPopupOpen = false;
-				focusFilterControl(filterId);
+				filterHeader.focus(filterId);
 				screen.render();
 			}
 		};
@@ -1218,7 +1197,7 @@ export async function renderBoardTui(
 		keys.bind(["/", "C-f"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			pendingSearchWrap = null;
-			focusFilterControl("search");
+			filterHeader?.focus("search");
 			updateFooter();
 		});
 
@@ -1376,7 +1355,7 @@ export async function renderBoardTui(
 				} else {
 					pendingSearchWrap = direction === "up" ? "to-last" : "to-first";
 				}
-				focusFilterControl("search");
+				filterHeader?.focus("search");
 				updateFooter();
 				screen.render();
 				return;

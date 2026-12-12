@@ -3,11 +3,11 @@
  * Filter items flow left-to-right and wrap to new rows when they don't fit.
  */
 
-import { box, textbox } from "neo-neo-bblessed";
+import blessed, { box, textinput } from "neo-neo-bblessed";
 import { formatLabelSummary } from "../../utils/label-filter.ts";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
-import type { BoxInterface, ListSelectedStyle, ScreenInterface, TextboxInterface } from "../tui.ts";
+import type { BoxInterface, ListSelectedStyle, ScreenInterface, TextInputInterface } from "../tui.ts";
 
 export type FilterControlId = "search" | "status" | "type" | "priority" | "labels" | "milestone";
 
@@ -43,6 +43,7 @@ interface FilterItem {
 interface LayoutRow {
 	items: FilterItem[];
 	y: number;
+	extraSpace: number;
 }
 
 interface LayoutResult {
@@ -54,30 +55,13 @@ const ALL_FILTER_ITEMS: FilterItem[] = [
 	{ id: "search", labelText: "Search:", labelWidth: 8, minWidth: 28, flexGrow: true },
 	{ id: "status", labelText: "Status:", labelWidth: 8, minWidth: 22, flexGrow: false },
 	{ id: "type", labelText: "Type:", labelWidth: 6, minWidth: 18, flexGrow: false },
-	{ id: "priority", labelText: "Priority:", labelWidth: 9, minWidth: 20, flexGrow: false },
-	{ id: "milestone", labelText: "Milestone:", labelWidth: 10, minWidth: 22, flexGrow: false },
+	{ id: "priority", labelText: "Priority:", labelWidth: 10, minWidth: 20, flexGrow: false },
+	{ id: "milestone", labelText: "Milestone:", labelWidth: 11, minWidth: 22, flexGrow: false },
 	{ id: "labels", labelText: "Labels:", labelWidth: 8, minWidth: 18, flexGrow: false },
 ];
 
 const PADDING = 1; // Left padding inside header box
 const GAP = 2; // Gap between filter items
-
-export function resolveSearchHorizontalNavigation(
-	textWidth: number,
-	cursorX: number,
-	direction: "left" | "right",
-): "stay" | "cycle-prev" | "cycle-next" {
-	if (textWidth <= 0) {
-		return direction === "left" ? "cycle-prev" : "cycle-next";
-	}
-	if (direction === "left" && cursorX <= -textWidth) {
-		return "cycle-prev";
-	}
-	if (direction === "right" && cursorX >= 0) {
-		return "cycle-next";
-	}
-	return "stay";
-}
 
 function normalizeVisibleFilters(visible: FilterControlId[] | undefined): FilterControlId[] {
 	if (!visible || visible.length === 0) {
@@ -106,7 +90,7 @@ function computeLayout(items: FilterItem[], availableWidth: number): LayoutResul
 		const widthWithGap = currentRow.length > 0 ? itemWidth + GAP : itemWidth;
 
 		if (currentRowWidth + widthWithGap > availableWidth && currentRow.length > 0) {
-			rows.push({ items: currentRow, y: rows.length });
+			rows.push({ items: currentRow, y: rows.length, extraSpace: Math.max(0, availableWidth - currentRowWidth) });
 			currentRow = [item];
 			currentRowWidth = itemWidth;
 		} else {
@@ -116,7 +100,7 @@ function computeLayout(items: FilterItem[], availableWidth: number): LayoutResul
 	}
 
 	if (currentRow.length > 0) {
-		rows.push({ items: currentRow, y: rows.length });
+		rows.push({ items: currentRow, y: rows.length, extraSpace: Math.max(0, availableWidth - currentRowWidth) });
 	}
 
 	const height = 2 + rows.length; // top border + content rows + bottom border
@@ -128,23 +112,20 @@ export class FilterHeader {
 	private parent: BoxInterface | ScreenInterface;
 	private options: FilterHeaderOptions;
 	private state: FilterState;
-	private currentLayout: LayoutResult;
 	private visibleFilterIds: FilterControlId[];
 
 	// Element references for focus management and updates
-	private searchInput: TextboxInterface | null = null;
-	private statusButton: BoxInterface | null = null;
-	private typeButton: BoxInterface | null = null;
-	private priorityButton: BoxInterface | null = null;
-	private milestoneButton: BoxInterface | null = null;
-	private labelsButton: BoxInterface | null = null;
-	private elements: (BoxInterface | TextboxInterface)[] = [];
+	private searchInput: TextInputInterface | null = null;
+	private readonly widgets = new Map<
+		FilterControlId,
+		{ label: BoxInterface; control: BoxInterface | TextInputInterface }
+	>();
 
 	// Focus tracking
 	private currentFocus: FilterControlId | null = null;
 	private onFocusChange?: (focus: FilterControlId | null) => void;
 	private onExitRequest?: (direction: "up" | "down" | "escape") => void;
-	private suppressHorizontalCycle = false;
+	private searchTimeout?: ReturnType<typeof setTimeout>;
 
 	constructor(options: FilterHeaderOptions) {
 		this.options = options;
@@ -159,30 +140,27 @@ export class FilterHeader {
 			milestone: options.initialFilters?.milestone ?? "",
 		};
 
-		const parentWidth = typeof this.parent.width === "number" ? this.parent.width : 80;
-		const availableWidth = parentWidth - 2 - PADDING * 2;
-		this.currentLayout = computeLayout(visibleFilterItems(this.visibleFilterIds), availableWidth);
-
+		const layout = this.measureLayout();
 		const theme = getTuiTheme();
 		this.container = box({
 			parent: this.parent,
 			top: 0,
 			left: 0,
 			width: "100%",
-			height: this.currentLayout.height,
+			height: layout.height,
 			border: ROUNDED_BORDER,
 			style: { bg: "default", border: { fg: theme.borderMuted } },
 			label: options.projectBadge ? `\u00A0${options.projectBadge} · Filters\u00A0` : "\u00A0Filters\u00A0",
 		}) as BoxInterface;
 
-		this.buildElements();
+		for (const row of layout.rows) this.layoutRow(row);
 	}
 
 	/**
 	 * Get current header height (for positioning elements below)
 	 */
 	getHeight(): number {
-		return this.currentLayout.height;
+		return Number(this.container.height);
 	}
 
 	/**
@@ -202,66 +180,43 @@ export class FilterHeader {
 		}
 		if (filters.status !== undefined) {
 			this.state.status = [...filters.status];
-			this.updateStatusButton();
+			this.updateButton("status");
 		}
 		if (filters.taskTypes !== undefined) {
 			this.state.taskTypes = filters.taskTypes;
-			this.updateTypeButton();
+			this.updateButton("type");
 		}
 		if (filters.priority !== undefined) {
 			this.state.priority = filters.priority;
-			this.updatePriorityButton();
+			this.updateButton("priority");
 		}
 		if (filters.labels !== undefined) {
 			this.state.labels = filters.labels;
-			this.updateLabelsButton();
+			this.updateButton("labels");
 		}
 		if (filters.milestone !== undefined) {
 			this.state.milestone = filters.milestone;
-			this.updateMilestoneButton();
+			this.updateButton("milestone");
 		}
 	}
 
-	/**
-	 * Rebuild layout on resize
-	 */
+	private measureLayout(): LayoutResult {
+		const width = typeof this.parent.width === "number" ? this.parent.width : 80;
+		return computeLayout(visibleFilterItems(this.visibleFilterIds), width - 2 - PADDING * 2);
+	}
+
 	rebuild(): void {
-		const parentWidth = typeof this.parent.width === "number" ? this.parent.width : 80;
-		const availableWidth = parentWidth - 2 - PADDING * 2;
-		const newLayout = computeLayout(visibleFilterItems(this.visibleFilterIds), availableWidth);
-
-		if (newLayout.height !== this.currentLayout.height || newLayout.rows.length !== this.currentLayout.rows.length) {
-			this.currentLayout = newLayout;
-			this.container.height = newLayout.height;
-			this.destroyElements();
-			this.buildElements();
-		} else {
-			this.repositionElements();
-		}
+		const layout = this.measureLayout();
+		this.container.height = layout.height;
+		for (const row of layout.rows) this.layoutRow(row);
 	}
 
-	focusSearch(): void {
-		this.searchInput?.focus();
+	focus(id: FilterControlId): void {
+		this.widgets.get(id)?.control.focus();
 	}
 
-	focusStatus(): void {
-		this.statusButton?.focus();
-	}
-
-	focusType(): void {
-		this.typeButton?.focus();
-	}
-
-	focusPriority(): void {
-		this.priorityButton?.focus();
-	}
-
-	focusMilestone(): void {
-		this.milestoneButton?.focus();
-	}
-
-	focusLabels(): void {
-		this.labelsButton?.focus();
+	isSearching(): boolean {
+		return this.searchInput !== null && this.searchInput.screen?.focused === this.searchInput;
 	}
 
 	setFocusChangeHandler(handler: (focus: FilterControlId | null) => void): void {
@@ -291,7 +246,7 @@ export class FilterHeader {
 		const nextIndex = (currentIndex + 1) % order.length;
 		const nextFocus = order[nextIndex];
 		if (nextFocus) {
-			this.focusByName(nextFocus);
+			this.focus(nextFocus);
 		}
 	}
 
@@ -301,18 +256,20 @@ export class FilterHeader {
 		const prevIndex = (currentIndex - 1 + order.length) % order.length;
 		const prevFocus = order[prevIndex];
 		if (prevFocus) {
-			this.focusByName(prevFocus);
+			this.focus(prevFocus);
 		}
 	}
 
 	destroy(): void {
-		this.destroyElements();
+		clearTimeout(this.searchTimeout);
+		this.widgets.clear();
+		this.searchInput = null;
 		this.container.destroy();
 	}
 
 	setLabels(labels: string[]): void {
 		this.state.labels = labels;
-		this.updateLabelsButton();
+		this.updateButton("labels");
 		this.emitFilterChange();
 	}
 
@@ -322,98 +279,37 @@ export class FilterHeader {
 	}
 
 	private commitSearchValue(): void {
-		const value = this.searchInput?.getValue?.();
+		clearTimeout(this.searchTimeout);
+		const value = this.searchInput?.getValue();
 		if (value !== undefined && value !== this.state.search) {
-			this.state.search = String(value);
+			this.state.search = value;
 			this.emitFilterChange();
 		}
 	}
 
-	private getSearchCursorX(): number {
-		const searchInput = this.searchInput as unknown as { getCursor?: () => { x: number; y: number } };
-		return searchInput.getCursor?.().x ?? 0;
-	}
-
-	private getSearchTextWidth(value: string): number {
-		const searchInput = this.searchInput as unknown as { strWidth?: (input: string) => number };
-		return searchInput.strWidth?.(value) ?? value.length;
-	}
-
-	private suppressNextHorizontalCycle(): void {
-		this.suppressHorizontalCycle = true;
-		setImmediate(() => {
-			this.suppressHorizontalCycle = false;
-		});
-	}
-
-	private focusByName(name: FilterControlId): void {
-		switch (name) {
-			case "search":
-				this.focusSearch();
-				break;
-			case "status":
-				this.focusStatus();
-				break;
-			case "type":
-				this.focusType();
-				break;
-			case "priority":
-				this.focusPriority();
-				break;
-			case "milestone":
-				this.focusMilestone();
-				break;
-			case "labels":
-				this.focusLabels();
-				break;
-		}
-	}
-
-	private destroyElements(): void {
-		for (const element of this.elements) {
-			element.destroy();
-		}
-		this.elements = [];
-		this.searchInput = null;
-		this.statusButton = null;
-		this.typeButton = null;
-		this.priorityButton = null;
-		this.milestoneButton = null;
-		this.labelsButton = null;
-	}
-
-	private buildElements(): void {
-		const parentWidth = typeof this.parent.width === "number" ? this.parent.width : 80;
-		const availableWidth = parentWidth - 2 - PADDING * 2;
-
-		for (const row of this.currentLayout.rows) {
-			this.buildRow(row, availableWidth);
-		}
-	}
-
-	private buildRow(row: LayoutRow, availableWidth: number): void {
+	private layoutRow(row: LayoutRow): void {
 		let x = PADDING;
-
-		let totalFixedWidth = 0;
 		for (const item of row.items) {
-			totalFixedWidth += item.minWidth;
-		}
-		totalFixedWidth += GAP * (row.items.length - 1);
-
-		const extraSpace = Math.max(0, availableWidth - totalFixedWidth);
-
-		for (const item of row.items) {
-			let itemWidth = item.minWidth;
-			if (item.flexGrow) {
-				itemWidth += extraSpace;
-			}
-
-			this.buildFilterItem(item, x, row.y, itemWidth);
+			const itemWidth = item.minWidth + (item.flexGrow ? row.extraSpace : 0);
+			this.layoutFilterItem(item, x, row.y, itemWidth);
 			x += itemWidth + GAP;
 		}
 	}
 
-	private buildFilterItem(item: FilterItem, x: number, y: number, width: number): void {
+	private layoutFilterItem(item: FilterItem, x: number, y: number, width: number): void {
+		const controlX = x + item.labelWidth;
+		const controlWidth = width - item.labelWidth;
+		// Moving a live input keeps its focus, cursor and pending search intact.
+		const existing = this.widgets.get(item.id);
+		if (existing) {
+			existing.label.left = x;
+			existing.label.top = y;
+			existing.control.left = controlX;
+			existing.control.top = y;
+			existing.control.width = controlWidth;
+			return;
+		}
+
 		const label = box({
 			parent: this.container,
 			content: item.labelText,
@@ -425,133 +321,69 @@ export class FilterHeader {
 			mouse: true,
 		}) as BoxInterface;
 		label.on("click", () => {
-			if (item.id === "search") this.focusSearch();
+			if (item.id === "search") this.focus("search");
 			else this.options.onFilterPickerOpen(item.id);
 		});
-		this.elements.push(label);
-
-		const controlX = x + item.labelWidth;
-		const controlWidth = width - item.labelWidth;
-
-		switch (item.id) {
-			case "search":
-				this.buildSearchInput(controlX, y, controlWidth);
-				break;
-			case "status":
-				this.buildPopupButton("status", controlX, y, controlWidth);
-				break;
-			case "type":
-				this.buildPopupButton("type", controlX, y, controlWidth);
-				break;
-			case "priority":
-				this.buildPopupButton("priority", controlX, y, controlWidth);
-				break;
-			case "milestone":
-				this.buildPopupButton("milestone", controlX, y, controlWidth);
-				break;
-			case "labels":
-				this.buildPopupButton("labels", controlX, y, controlWidth);
-				break;
-		}
+		const control =
+			item.id === "search"
+				? this.buildSearchInput(controlX, y, controlWidth)
+				: this.buildPopupButton(item.id, controlX, y, controlWidth);
+		this.widgets.set(item.id, { label, control });
 	}
 
-	private buildSearchInput(x: number, y: number, width: number): void {
-		const searchInput = textbox({
+	private buildSearchInput(x: number, y: number, width: number): TextInputInterface {
+		const input = textinput({
 			parent: this.container,
 			value: this.state.search,
 			top: y,
 			left: x,
 			width,
 			height: 1,
-			inputOnFocus: false,
-			mouse: true,
-			keys: true,
-			style: {
-				focus: { inverse: true, bold: true },
-			},
-		}) as TextboxInterface;
-		this.searchInput = searchInput;
-		this.elements.push(searchInput);
+			border: false,
+			style: { bg: "default", fg: "default" },
+		}) as TextInputInterface & { cursor: number };
+		this.searchInput = input;
 
-		searchInput.on("submit", (value: unknown) => {
-			this.state.search = String(value || "");
-			this.emitFilterChange();
-		});
-
-		searchInput.on("focus", () => {
+		// Check the edge before TextInput moves its cursor, using the same grapheme count.
+		const previousAtStart = () => {
+			if (input.cursor === 0) this.cyclePrev();
+		};
+		const nextAtEnd = () => {
+			if (input.cursor === blessed.unicode.segmentGraphemes(input.getValue()).length) this.cycleNext();
+		};
+		input.on("focus", () => {
 			this.currentFocus = "search";
 			this.setBorderColor(getTuiTheme().borderFocus);
-			this.searchInput?.readInput?.();
+			input.screen?.key("left", previousAtStart);
+			input.screen?.key("right", nextAtEnd);
 			this.onFocusChange?.("search");
 		});
-
-		searchInput.on("blur", () => {
-			if (this.currentFocus === "search") {
-				this.commitSearchValue();
-			}
-		});
-
-		searchInput.key(["left"], () => {
+		input.on("blur", () => {
+			input.screen?.unkey("left", previousAtStart);
+			input.screen?.unkey("right", nextAtEnd);
 			this.commitSearchValue();
-			this.searchInput?.cancel();
-			this.suppressNextHorizontalCycle();
-			this.cyclePrev();
-			return false;
 		});
-
-		searchInput.key(["right"], () => {
-			const value = String(this.searchInput?.getValue?.() ?? this.state.search);
-			const behavior = resolveSearchHorizontalNavigation(
-				this.getSearchTextWidth(value),
-				this.getSearchCursorX(),
-				"right",
-			);
-			if (behavior === "cycle-next") {
-				this.commitSearchValue();
-				this.searchInput?.cancel();
-				this.suppressNextHorizontalCycle();
-				this.cycleNext();
-				return false;
-			}
-			return true;
+		input.on("change", () => {
+			clearTimeout(this.searchTimeout);
+			this.searchTimeout = setTimeout(() => this.commitSearchValue(), 150);
 		});
-
-		searchInput.key(["down"], () => {
+		const exit = (direction: "up" | "down" | "escape") => {
 			this.commitSearchValue();
-			this.searchInput?.cancel();
-			this.requestExit("down");
-			return false;
-		});
-
-		searchInput.key(["up"], () => {
-			this.commitSearchValue();
-			this.searchInput?.cancel();
-			this.requestExit("up");
-			return false;
-		});
-
-		searchInput.key(["escape"], () => {
-			this.searchInput?.cancel();
-			this.requestExit("escape");
-			return false;
-		});
-
-		let searchTimeout: ReturnType<typeof setTimeout> | null = null;
-		searchInput.on("keypress", () => {
-			if (searchTimeout) {
-				clearTimeout(searchTimeout);
-			}
-			searchTimeout = setTimeout(() => {
-				const value = this.searchInput?.getValue?.();
-				if (value !== undefined && value !== this.state.search) {
-					this.state.search = String(value);
-					this.emitFilterChange();
-				}
-			}, 150);
-		});
+			this.requestExit(direction);
+		};
+		input.on("submit", () => exit("down"));
+		input.on("cancel", () => exit("escape"));
+		input.key("down", () => exit("down"));
+		input.key("up", () => exit("up"));
+		return input;
 	}
 
-	private buildPopupButton(field: Exclude<FilterControlId, "search">, x: number, y: number, width: number): void {
+	private buildPopupButton(
+		field: Exclude<FilterControlId, "search">,
+		x: number,
+		y: number,
+		width: number,
+	): BoxInterface {
 		const button = box({
 			parent: this.container,
 			content: this.getPopupButtonContent(field),
@@ -565,13 +397,6 @@ export class FilterHeader {
 				focus: { inverse: true, bold: true },
 			},
 		});
-		this.elements.push(button);
-
-		if (field === "status") this.statusButton = button;
-		if (field === "type") this.typeButton = button;
-		if (field === "priority") this.priorityButton = button;
-		if (field === "milestone") this.milestoneButton = button;
-		if (field === "labels") this.labelsButton = button;
 
 		button.on("click", () => {
 			this.options.onFilterPickerOpen(field);
@@ -598,17 +423,11 @@ export class FilterHeader {
 		});
 
 		button.key(["right"], () => {
-			if (this.suppressHorizontalCycle) {
-				return false;
-			}
 			this.cycleNext();
 			return false;
 		});
 
 		button.key(["left"], () => {
-			if (this.suppressHorizontalCycle) {
-				return false;
-			}
 			this.cyclePrev();
 			return false;
 		});
@@ -622,6 +441,7 @@ export class FilterHeader {
 			this.requestExit("down");
 			return false;
 		});
+		return button as BoxInterface;
 	}
 
 	private getPopupButtonContent(field: Exclude<FilterControlId, "search">): string {
@@ -648,34 +468,8 @@ export class FilterHeader {
 		}
 	}
 
-	private updateStatusButton(): void {
-		if (!this.statusButton) return;
-		this.statusButton.setContent(this.getPopupButtonContent("status"));
-	}
-
-	private updateTypeButton(): void {
-		if (!this.typeButton) return;
-		this.typeButton.setContent(this.getPopupButtonContent("type"));
-	}
-
-	private updatePriorityButton(): void {
-		if (!this.priorityButton) return;
-		this.priorityButton.setContent(this.getPopupButtonContent("priority"));
-	}
-
-	private updateMilestoneButton(): void {
-		if (!this.milestoneButton) return;
-		this.milestoneButton.setContent(this.getPopupButtonContent("milestone"));
-	}
-
-	private updateLabelsButton(): void {
-		if (!this.labelsButton) return;
-		this.labelsButton.setContent(this.getPopupButtonContent("labels"));
-	}
-
-	private repositionElements(): void {
-		this.destroyElements();
-		this.buildElements();
+	private updateButton(id: Exclude<FilterControlId, "search">): void {
+		this.widgets.get(id)?.control.setContent(this.getPopupButtonContent(id));
 	}
 
 	private emitFilterChange(): void {

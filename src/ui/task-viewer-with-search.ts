@@ -506,7 +506,7 @@ export async function viewTaskEnhanced(
 	const theme = getTuiTheme();
 	const screenTitle = formatTuiTitle(options.title || "Tasks", projectName);
 	const screen = options.screen ?? createScreen({ title: screenTitle });
-	const keys = createScopedKeyBinder(screen, isExternalOverlayOpen);
+	const keys = createScopedKeyBinder(screen, () => isExternalOverlayOpen() || Boolean(filterHeader?.isSearching()));
 
 	const container = box({
 		parent: options.parent ?? screen,
@@ -524,29 +524,6 @@ export async function viewTaskEnhanced(
 
 	// Create filter header component
 	let filterHeader: FilterHeader;
-
-	const focusFilterControl = (filterId: FilterControlId) => {
-		switch (filterId) {
-			case "search":
-				filterHeader.focusSearch();
-				break;
-			case "status":
-				filterHeader.focusStatus();
-				break;
-			case "type":
-				filterHeader.focusType();
-				break;
-			case "priority":
-				filterHeader.focusPriority();
-				break;
-			case "milestone":
-				filterHeader.focusMilestone();
-				break;
-			case "labels":
-				filterHeader.focusLabels();
-				break;
-		}
-	};
 
 	const openFilterPicker = async (filterId: Exclude<FilterControlId, "search">) => {
 		if (filterPopupOpen || modalOpen || isExternalOverlayOpen()) {
@@ -588,7 +565,7 @@ export async function viewTaskEnhanced(
 			notifyFilterChange();
 		} finally {
 			filterPopupOpen = false;
-			focusFilterControl(filterId);
+			filterHeader.focus(filterId);
 			screen.render();
 		}
 	};
@@ -1010,7 +987,7 @@ export async function viewTaskEnhanced(
 				}
 				if (navigation === "search") {
 					pendingSearchWrap = direction === "up" ? "to-last" : "to-first";
-					filterHeader.focusSearch();
+					filterHeader.focus("search");
 				}
 				// "stay" consumes the key so vim navigation neither wraps nor leaves the list.
 				return true;
@@ -1104,7 +1081,7 @@ export async function viewTaskEnhanced(
 					return true;
 				}
 				pendingSearchWrap = null;
-				filterHeader.focusSearch();
+				filterHeader.focus("search");
 				return false;
 			};
 
@@ -1585,7 +1562,7 @@ export async function viewTaskEnhanced(
 	keys.bind(["/", "C-f"], () => {
 		if (modalOpen) return;
 		pendingSearchWrap = null;
-		filterHeader.focusSearch();
+		filterHeader.focus("search");
 	});
 
 	keys.bind(["n", "N"], () => {
@@ -1758,7 +1735,7 @@ export async function viewTaskEnhanced(
 	refreshDetailPane();
 
 	if (options.startWithSearchFocus) {
-		filterHeader.focusSearch();
+		filterHeader.focus("search");
 	} else if (options.startWithDetailFocus) {
 		if (descriptionBox) {
 			focusDetailPane();
