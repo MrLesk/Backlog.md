@@ -20,23 +20,24 @@ type BrowserProcess = ChildProcessByStdio<null, Readable, Readable>;
 
 let TEST_DIR: string;
 
-async function waitForOutput(child: BrowserProcess, expected: string): Promise<string> {
+async function waitForBrowser(child: BrowserProcess, requestedPort: number) {
 	let output = "";
-	return new Promise((resolve, reject) => {
+	const port = await new Promise<number>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			cleanup();
-			reject(new Error(`Timed out waiting for "${expected}". Output:\n${output}`));
+			reject(new Error(`Timed out waiting for the browser URL. Output:\n${output}`));
 		}, 10000);
 		const onData = (chunk: Buffer) => {
 			output += chunk.toString();
-			if (output.includes(expected)) {
+			const ready = output.match(/browser interface running at http:\/\/\S+:(\d+)\r?\n/);
+			if (ready) {
 				cleanup();
-				resolve(output);
+				resolve(Number(ready[1]));
 			}
 		};
 		const onExit = (code: number | null) => {
 			cleanup();
-			reject(new Error(`Process exited with code ${code} before "${expected}". Output:\n${output}`));
+			reject(new Error(`Process exited with code ${code} before printing the browser URL. Output:\n${output}`));
 		};
 		const cleanup = () => {
 			clearTimeout(timer);
@@ -49,6 +50,13 @@ async function waitForOutput(child: BrowserProcess, expected: string): Promise<s
 		child.stderr.on("data", onData);
 		child.once("exit", onExit);
 	});
+
+	// Another worker can claim the probe port before the CLI binds it.
+	if (port !== requestedPort) {
+		expect(port).toBeGreaterThan(requestedPort);
+		expect(output).toContain(`Port ${requestedPort} is already in use. Using port ${port} instead.`);
+	}
+	return { output, port };
 }
 
 async function stopChild(child: BrowserProcess): Promise<void> {
@@ -89,11 +97,12 @@ describe("browser command port selection", () => {
 		});
 
 		try {
-			const output = await waitForOutput(child, "browser interface running");
-			expect(output).toContain(`Port ${port} is already in use. Using port`);
+			const { output, port: selectedPort } = await waitForBrowser(child, port);
+			expect(selectedPort).toBeGreaterThan(port);
 			expect(output).not.toContain("Start on port");
 			expect(output).toContain("http://127.0.0.1:");
 			expect(output).not.toContain("Opening browser");
+			expect((await fetch(`http://127.0.0.1:${selectedPort}/api/tasks`)).status).toBe(200);
 		} finally {
 			await stopChild(child);
 			await closeServer(server);
@@ -136,9 +145,9 @@ describe("browser command port selection", () => {
 			stderr += chunk.toString();
 		});
 		try {
-			const output = await waitForOutput(child, "browser interface running");
+			const { output, port } = await waitForBrowser(child, probe.port);
 			expect(output).not.toContain("Opening browser");
-			const url = browserUrl(override ?? saved, probe.port);
+			const url = browserUrl(override ?? saved, port);
 			expect((await fetch(`${url}/api/tasks`)).status).toBe(200);
 			if (remote) {
 				expect(stderr).toContain("INSECURE REMOTE ACCESS");
@@ -187,8 +196,8 @@ describe("browser command port selection", () => {
 		});
 
 		try {
-			await waitForOutput(child, "browser interface running");
-			const result = await fetch(`http://127.0.0.1:${probe.port}/api/workspace`);
+			const { port } = await waitForBrowser(child, probe.port);
+			const result = await fetch(`http://127.0.0.1:${port}/api/workspace`);
 			expect(await result.json()).toMatchObject({
 				mode: "workspace",
 				projects: [{ id: "product", projectName: "Product" }],
@@ -223,8 +232,8 @@ describe("browser command port selection", () => {
 		});
 
 		try {
-			await waitForOutput(child, "browser interface running");
-			const response = await fetch(`http://127.0.0.1:${probe.port}/api/status`);
+			const { port } = await waitForBrowser(child, probe.port);
+			const response = await fetch(`http://127.0.0.1:${port}/api/status`);
 			expect(response.status).toBe(200);
 			const status = (await response.json()) as { initialized: boolean; projectPath: string };
 			expect(status.initialized).toBe(false);
