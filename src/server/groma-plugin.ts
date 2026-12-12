@@ -9,6 +9,13 @@ import { directoryHasGroma } from "../core/groma-references.ts";
 import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
+import type {
+	BacklogInstallSource,
+	GromaInstallerInfo,
+	GromaInstallResponse,
+	GromaPackageManager,
+	GromaStatusResponse,
+} from "../types/groma.ts";
 import { getVersion } from "../utils/version.ts";
 import { type EphemeralGromaThemes, writeEphemeralGromaThemes } from "./groma-themes.ts";
 import type { BrowserProject } from "./project.ts";
@@ -16,31 +23,6 @@ import type { BrowserProject } from "./project.ts";
 export const GROMA_PLUGIN_PREFIX = "/plugins/groma";
 export const GROMA_WORK_ROUTE_PREFIX = "/api/internal/groma-work";
 export const GROMA_RELEASES_URL = "https://github.com/MrLesk/groma.md/releases/latest";
-
-export type BacklogInstallSource = "bun" | "npm" | "brew" | "binary";
-export type GromaPackageManager = "bun" | "npm";
-
-export interface GromaInstallerInfo {
-	detectedSource: BacklogInstallSource;
-	manager: GromaPackageManager | null;
-	command: string | null;
-}
-
-export interface GromaPluginStatus {
-	cliInstalled: boolean;
-	architectureInitialized: boolean;
-	running: boolean;
-	canInstall: boolean;
-	installer: GromaInstallerInfo;
-	releasesUrl: string;
-}
-
-export interface GromaInstallResult {
-	success: boolean;
-	command: string;
-	output: string;
-	status: GromaPluginStatus;
-}
 
 export function hasGromaArchitecture(rootDir: string, subprojects?: readonly WorkspaceProject[]): boolean {
 	if (directoryHasGroma(rootDir)) return true;
@@ -75,10 +57,6 @@ export function gromaInstallCommandArgs(manager: GromaPackageManager): string[] 
 	return manager === "bun" ? ["bun", "add", "-g", "groma.md@latest"] : ["npm", "install", "-g", "groma.md@latest"];
 }
 
-export function gromaInstallDisplayCommand(manager: GromaPackageManager): string {
-	return manager === "bun" ? "bun add -g groma.md" : "npm install -g groma.md";
-}
-
 async function currentBacklogExecutablePaths(): Promise<string[]> {
 	const rawCandidates = [process.argv[1], process.execPath, Bun.which("backlog")].filter((value): value is string =>
 		Boolean(value && !value.startsWith("/$bunfs/")),
@@ -94,7 +72,7 @@ export async function detectGromaInstaller(
 	return {
 		detectedSource,
 		manager,
-		command: manager ? gromaInstallDisplayCommand(manager) : null,
+		command: manager ? gromaInstallCommandArgs(manager).join(" ") : null,
 	};
 }
 
@@ -118,7 +96,9 @@ export function resolveGromaCommand(): string[] | null {
 	return null;
 }
 
-async function supportsThemeFileFlag(command: readonly string[]): Promise<boolean> {
+async function inspectGromaCli() {
+	const command = resolveGromaCommand();
+	if (!command) return null;
 	try {
 		const proc = Bun.spawn([...command, "web", "--help"], {
 			stdin: "ignore",
@@ -126,9 +106,14 @@ async function supportsThemeFileFlag(command: readonly string[]): Promise<boolea
 			stderr: "ignore",
 		});
 		const [exitCode, helpText] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-		return exitCode === 0 && helpText.includes("--theme-file");
+		const options = exitCode === 0 ? helpText.split(/\s+/) : [];
+		return {
+			command,
+			needsUpgrade: !options.includes("--no-scan"),
+			supportsThemeFile: options.includes("--theme-file"),
+		};
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -150,7 +135,7 @@ export class GromaPluginHost {
 	private child: Subprocess<"ignore", "pipe", "pipe"> | null = null;
 	private gromaOrigin: string | null = null;
 	private starting: Promise<string> | null = null;
-	private installing: Promise<GromaInstallResult> | null = null;
+	private installing: Promise<GromaInstallResponse> | null = null;
 	private ephemeralThemes: EphemeralGromaThemes | null = null;
 
 	constructor(
@@ -178,20 +163,22 @@ export class GromaPluginHost {
 		return false;
 	}
 
-	async getStatus(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaPluginStatus> {
-		const cliInstalled = resolveGromaCommand() !== null;
+	async getStatus(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaStatusResponse> {
+		const running = this.isRunning();
+		const cli = running ? null : await inspectGromaCli();
 		const installer = await detectGromaInstaller();
 		return {
-			cliInstalled,
+			cliInstalled: running || cli !== null,
+			needsUpgrade: cli?.needsUpgrade ?? false,
 			architectureInitialized: this.isProjectInitialized(options.projectId),
-			running: this.isRunning(),
+			running,
 			canInstall: Boolean(options.canInstall && installer.manager !== null),
 			installer,
 			releasesUrl: GROMA_RELEASES_URL,
 		};
 	}
 
-	async installGromaCli(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaInstallResult> {
+	async installGromaCli(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaInstallResponse> {
 		if (this.installing) return await this.installing;
 		this.installing = (async () => {
 			const installer = await detectGromaInstaller();
@@ -222,7 +209,7 @@ export class GromaPluginHost {
 			const output = [stdoutText.trim(), stderrText.trim()].filter(Boolean).join("\n");
 			const status = await this.getStatus(options);
 			return {
-				success: exitCode === 0 && status.cliInstalled,
+				success: exitCode === 0 && status.cliInstalled && !status.needsUpgrade,
 				command: installer.command,
 				output,
 				status,
@@ -345,8 +332,7 @@ export class GromaPluginHost {
 		return Response.json({ statuses, defaultStatus, items });
 	}
 
-	private async ensureThemeArgs(command: readonly string[]): Promise<string[]> {
-		if (!(await supportsThemeFileFlag(command))) return [];
+	private async ensureThemeArgs(): Promise<string[]> {
 		if (!this.ephemeralThemes) {
 			this.ephemeralThemes = await writeEphemeralGromaThemes();
 		}
@@ -360,11 +346,14 @@ export class GromaPluginHost {
 		if (this.starting) return await this.starting;
 
 		this.starting = (async () => {
-			const command = resolveGromaCommand();
-			if (!command) {
+			const cli = await inspectGromaCli();
+			if (!cli) {
 				throw new Error("Groma CLI was not found on PATH (set GROMA_BIN or install groma.md).");
 			}
-			const themeArgs = await this.ensureThemeArgs(command);
+			if (cli.needsUpgrade) {
+				throw new Error("Upgrade Groma to open the map. Backlog requires groma web --no-scan.");
+			}
+			const themeArgs = cli.supportsThemeFile ? await this.ensureThemeArgs() : [];
 			const backlogPort = this.getBacklogPort();
 			const env: Record<string, string | undefined> = {
 				...process.env,
@@ -377,7 +366,7 @@ export class GromaPluginHost {
 						}
 					: {}),
 			};
-			const proc = Bun.spawn([...command, "web", "--port", "0", "--no-scan", ...themeArgs], {
+			const proc = Bun.spawn([...cli.command, "web", "--port", "0", "--no-scan", ...themeArgs], {
 				cwd: this.rootDir,
 				stdout: "pipe",
 				stderr: "pipe",

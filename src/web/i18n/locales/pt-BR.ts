@@ -704,6 +704,12 @@ export const ptBR = {
 	"onboarding.copiedPrompt": "Prompt copiado",
 
 	"architecture.loadingStatus": "Verificando status do Groma...",
+	"architecture.upgradeTitle": "Atualize o Groma para abrir o mapa",
+	"architecture.upgradeBody": "A instalação atual do Groma não consegue abrir o mapa sem analisar o projeto.",
+	"architecture.upgradeAction": "Atualizar Groma",
+	"architecture.upgrading": "Atualizando o Groma...",
+	"architecture.upgradeFailed":
+		"O Backlog ainda não consegue usar o Groma. Confira se groma web --help mostra --no-scan na instalação selecionada por GROMA_BIN ou PATH e escolha “Verificar novamente”.",
 	"architecture.installTitle": "Instale o Groma para explorar a arquitetura",
 	"architecture.installBody":
 		"O Groma exibe um mapa C4 interativo da arquitetura do seu código vinculado às tarefas do Backlog.md.",

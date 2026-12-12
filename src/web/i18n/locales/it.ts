@@ -704,6 +704,12 @@ export const it = {
 	"onboarding.copiedPrompt": "Prompt copiato",
 
 	"architecture.loadingStatus": "Verifica dello stato di Groma...",
+	"architecture.upgradeTitle": "Aggiorna Groma per aprire la mappa",
+	"architecture.upgradeBody": "La versione installata di Groma non può aprire la mappa senza analizzare il progetto.",
+	"architecture.upgradeAction": "Aggiorna Groma",
+	"architecture.upgrading": "Aggiornamento di Groma...",
+	"architecture.upgradeFailed":
+		"Backlog non può ancora usare Groma. Verifica che groma web --help includa --no-scan per l’installazione selezionata tramite GROMA_BIN o PATH, poi scegli «Controlla di nuovo».",
 	"architecture.installTitle": "Installa Groma per esplorare l'architettura",
 	"architecture.installBody":
 		"Groma mostra una mappa architetturale C4 interattiva del tuo codice collegata alle attività di Backlog.md.",

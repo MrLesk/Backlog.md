@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import type { GromaStatusResponse } from "../types/groma.ts";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
 import TaskFileList from "../web/components/TaskFileList.tsx";
@@ -12,7 +13,6 @@ import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx"
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 import { WorkspaceProvider } from "../web/contexts/WorkspaceContext.tsx";
-import type { GromaStatusResponse } from "../web/lib/api.ts";
 import { overviewTaskProject } from "../web/lib/task-links.ts";
 
 const originalFetch = globalThis.fetch;
@@ -297,6 +297,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 	it("shows the global install card when groma CLI is missing and runs global install on click", async () => {
 		let currentStatus: GromaStatusResponse = {
 			cliInstalled: false,
+			needsUpgrade: false,
 			architectureInitialized: false,
 			running: false,
 			canInstall: true,
@@ -357,9 +358,68 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(iframe?.getAttribute("src")).toBe("/plugins/groma/?embed=backlog&theme=backlog-dark");
 	});
 
+	it("offers only manual recovery when the server does not allow global upgrades", async () => {
+		globalThis.fetch = (async () =>
+			Response.json({
+				cliInstalled: true,
+				needsUpgrade: true,
+				architectureInitialized: false,
+				canInstall: false,
+				installer: { manager: "npm", command: "npm install -g groma.md@latest" },
+			})) as unknown as typeof fetch;
+		await renderWithProviders(<ArchitecturePage />);
+
+		const buttons = [...document.querySelectorAll("button")].map((button) => button.textContent);
+		expect(buttons).not.toContain("Upgrade Groma");
+		expect(buttons).toContain("Check again");
+		expect(document.querySelector("code")?.textContent).toBe("npm install -g groma.md@latest");
+		expect(document.querySelector("iframe")).toBeNull();
+	});
+
+	it("keeps the requested project and element when an upgrade leaves the old command active", async () => {
+		let needsUpgrade = true;
+		let installUrl = "";
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const status = {
+				cliInstalled: true,
+				needsUpgrade,
+				architectureInitialized: true,
+				canInstall: true,
+				installer: { manager: "bun", command: "bun add -g groma.md@latest" },
+			};
+			if (init?.method === "POST") {
+				installUrl = String(input);
+				return Response.json({ success: false, output: "Package installed", status }, { status: 500 });
+			}
+			return Response.json(status);
+		}) as typeof fetch;
+		await renderWithProviders(
+			<WorkspaceProvider scopeId="storefront" projects={[]}>
+				<ArchitecturePage projectId="storefront" />
+			</WorkspaceProvider>,
+			"dark",
+			"/projects/storefront/architecture?component=wishlist",
+		);
+		expect(document.querySelector("iframe")).toBeNull();
+		const upgrade = [...document.querySelectorAll("button")].find((button) => button.textContent === "Upgrade Groma");
+		expect(upgrade).toBeDefined();
+		await act(async () => upgrade?.click());
+		expect(installUrl).toBe("/api/groma/install?project=storefront");
+		expect(document.querySelector('[role="alert"]')?.textContent).toContain("Package installed");
+		expect(document.querySelector("iframe")).toBeNull();
+
+		needsUpgrade = false;
+		const checkAgain = [...document.querySelectorAll("button")].find((button) => button.textContent === "Check again");
+		await act(async () => checkAgain?.click());
+		const map = new URL(document.querySelector("iframe")?.src ?? "");
+		expect(map.pathname).toBe("/plugins/groma/projects/storefront/");
+		expect(map.searchParams.get("component")).toBe("wishlist");
+	});
+
 	it("opens initialized repositories directly with backlog-light when Backlog is in light mode", async () => {
 		const readyStatus: GromaStatusResponse = {
 			cliInstalled: true,
+			needsUpgrade: false,
 			architectureInitialized: true,
 			running: true,
 			canInstall: true,

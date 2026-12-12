@@ -24,7 +24,9 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
 
 ## Architecture with Groma
 
-Open **Architecture** in `backlog browser` to see the map. If Groma is missing, choose **Install Groma** when available or install it manually and choose **Check again**. If the project has no map, choose **Set up architecture map**.
+Open **Architecture** in `backlog browser` to see the map. Choose **Install Groma** if Groma is missing or **Upgrade Groma** if it lacks `--no-scan`. This option lets Backlog open a saved map without scanning the project.
+
+After a manual install or upgrade, confirm that `groma web --help` lists `--no-scan`, then choose **Check again**. If the project has no map, choose **Set up architecture map**.
 
 Select an element and open **Tasks** to see related work. From a task, follow a linked element back to the map. In terminal task details, press **Ctrl+G** or click **Architecture** to read saved links even without the Groma executable. **Esc** returns to the task.
 

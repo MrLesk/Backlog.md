@@ -706,6 +706,13 @@ export const ja = {
 	"onboarding.copiedPrompt": "コピーしました",
 
 	"architecture.loadingStatus": "Groma の状態を確認中...",
+	"architecture.upgradeTitle": "マップを開くには Groma を更新してください",
+	"architecture.upgradeBody":
+		"インストール済みの Groma では、プロジェクトをスキャンせずにマップを開くことができません。",
+	"architecture.upgradeAction": "Groma を更新",
+	"architecture.upgrading": "Groma を更新中...",
+	"architecture.upgradeFailed":
+		"Backlog でまだ Groma を使用できません。GROMA_BIN または PATH で指定された Groma の groma web --help に --no-scan が表示されることを確認し、「再確認」を選択してください。",
 	"architecture.installTitle": "Groma をインストールしてアーキテクチャを表示",
 	"architecture.installBody":
 		"Groma は Backlog.md のタスクと連携したコードベースのライブ C4 アーキテクチャマップを表示します。",

@@ -701,6 +701,12 @@ export const en = {
 	"onboarding.copiedPrompt": "Prompt copied",
 
 	"architecture.loadingStatus": "Checking Groma status...",
+	"architecture.upgradeTitle": "Upgrade Groma to open the map",
+	"architecture.upgradeBody": "The installed Groma can’t open the map without scanning your project.",
+	"architecture.upgradeAction": "Upgrade Groma",
+	"architecture.upgrading": "Upgrading Groma...",
+	"architecture.upgradeFailed":
+		"Backlog still can’t use Groma. Check that groma web --help lists --no-scan for the copy selected by GROMA_BIN or PATH, then choose Check again.",
 	"architecture.installTitle": "Install Groma to explore architecture",
 	"architecture.installBody": "Groma renders a live C4 architecture map of your codebase linked to Backlog.md tasks.",
 	"architecture.detectedCommand": "Global install command ({manager})",

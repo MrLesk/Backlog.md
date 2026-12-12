@@ -703,6 +703,12 @@ export const ko = {
 	"onboarding.copiedPrompt": "프롬프트 복사됨",
 
 	"architecture.loadingStatus": "Groma 상태 확인 중...",
+	"architecture.upgradeTitle": "지도를 열려면 Groma를 업데이트하세요",
+	"architecture.upgradeBody": "현재 설치된 Groma에서는 프로젝트를 스캔하지 않고 지도를 열 수 없습니다.",
+	"architecture.upgradeAction": "Groma 업데이트",
+	"architecture.upgrading": "Groma 업데이트 중...",
+	"architecture.upgradeFailed":
+		"Backlog에서 아직 Groma를 사용할 수 없습니다. GROMA_BIN 또는 PATH로 선택한 Groma에서 groma web --help를 실행해 --no-scan이 표시되는지 확인한 후 ‘다시 확인’을 선택하세요.",
 	"architecture.installTitle": "아키텍처 탐색을 위해 Groma 설치",
 	"architecture.installBody": "Groma는 Backlog.md 작업과 연결된 코드베이스의 실시간 C4 아키텍처 맵을 렌더링합니다.",
 	"architecture.detectedCommand": "전역 설치 명령어 ({manager})",

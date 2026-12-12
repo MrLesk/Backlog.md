@@ -692,6 +692,12 @@ export const zhCN = {
 	"onboarding.copiedPrompt": "提示词已复制",
 
 	"architecture.loadingStatus": "正在检查 Groma 状态...",
+	"architecture.upgradeTitle": "升级 Groma 以打开架构图",
+	"architecture.upgradeBody": "当前安装的 Groma 无法在不扫描项目的情况下打开架构图。",
+	"architecture.upgradeAction": "升级 Groma",
+	"architecture.upgrading": "正在升级 Groma...",
+	"architecture.upgradeFailed":
+		"Backlog 仍无法使用 Groma。请确认通过 GROMA_BIN 或 PATH 选定的 Groma 在运行 groma web --help 时会列出 --no-scan，然后选择“重新检查”。",
 	"architecture.installTitle": "安装 Groma 以浏览架构图",
 	"architecture.installBody": "Groma 可渲染与 Backlog.md 任务联动的实时 C4 代码架构图。",
 	"architecture.detectedCommand": "全局安装命令 ({manager})",

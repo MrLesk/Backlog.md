@@ -3,6 +3,33 @@ export interface GromaReference {
 	kind: "actor" | "system" | "container" | "component";
 }
 
+export type BacklogInstallSource = "bun" | "npm" | "brew" | "binary";
+export type GromaPackageManager = "bun" | "npm";
+
+export interface GromaInstallerInfo {
+	detectedSource: BacklogInstallSource;
+	manager: GromaPackageManager | null;
+	command: string | null;
+}
+
+export interface GromaStatusResponse {
+	cliInstalled: boolean;
+	needsUpgrade: boolean;
+	architectureInitialized: boolean;
+	running: boolean;
+	canInstall: boolean;
+	installer: GromaInstallerInfo;
+	releasesUrl: string;
+}
+
+export interface GromaInstallResponse {
+	success: boolean;
+	command: string;
+	output: string;
+	status: GromaStatusResponse;
+	error?: string;
+}
+
 /** Groma stores C4 types in Markdown and uses the corresponding kind as the map query parameter. */
 export const GROMA_ELEMENT_TYPES = new Map<string, GromaReference["kind"]>([
 	["C4 Actor", "actor"],

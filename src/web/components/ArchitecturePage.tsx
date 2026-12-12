@@ -1,12 +1,13 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { GromaStatusResponse } from "../../types/groma";
 import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { fetchGromaStatus, type GromaStatusResponse, installGromaGlobal } from "../lib/api";
+import { fetchGromaStatus, installGromaGlobal } from "../lib/api";
 import { gromaElementSearch } from "../lib/groma-links";
 import { overviewTaskProject, pageBeneath, readTaskRouteState, taskRouteOf } from "../lib/task-links";
 import { useCloseTaskRoute } from "./TaskLink";
@@ -63,7 +64,7 @@ function ArchitectureBadgeIcon() {
 	);
 }
 
-function MissingGromaCard({
+function GromaInstallCard({
 	status,
 	canWrite,
 	installing,
@@ -92,14 +93,20 @@ function MissingGromaCard({
 	};
 
 	const showInstallButton = canWrite && status.canInstall && Boolean(command);
-	const installLabel = installing ? t("architecture.installing") : t("architecture.installAction");
+	const { needsUpgrade } = status;
+	const action = needsUpgrade ? t("architecture.upgradeAction") : t("architecture.installAction");
+	const progress = needsUpgrade ? t("architecture.upgrading") : t("architecture.installing");
 
 	return (
 		<div className="flex h-full min-h-[calc(100dvh-3rem)] w-full flex-1 items-center justify-center bg-surface p-6">
 			<div className="w-full max-w-lg rounded-panel border border-line bg-surface p-6">
 				<ArchitectureBadgeIcon />
-				<h1 className="text-base font-semibold text-ink">{t("architecture.installTitle")}</h1>
-				<p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{t("architecture.installBody")}</p>
+				<h1 className="text-base font-semibold text-ink">
+					{needsUpgrade ? t("architecture.upgradeTitle") : t("architecture.installTitle")}
+				</h1>
+				<p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">
+					{needsUpgrade ? t("architecture.upgradeBody") : t("architecture.installBody")}
+				</p>
 
 				{command && (
 					<div className="mt-4">
@@ -117,7 +124,9 @@ function MissingGromaCard({
 
 				{installFailed && (
 					<div role="alert" className="mt-4 rounded-control border border-blocked/40 bg-blocked-bg p-3 text-xs text-blocked">
-						<p className="font-medium">{t("architecture.installFailed")}</p>
+						<p className="font-medium">
+							{needsUpgrade ? t("architecture.upgradeFailed") : t("architecture.installFailed")}
+						</p>
 						{installOutput && (
 							<pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-ink">
 								{installOutput}
@@ -129,7 +138,7 @@ function MissingGromaCard({
 				<div className="mt-5 flex flex-wrap items-center gap-2">
 					{showInstallButton && (
 						<button type="button" onClick={onInstall} disabled={installing} className={PRIMARY_BUTTON}>
-							{installLabel}
+							{installing ? progress : action}
 						</button>
 					)}
 					{!command && (
@@ -271,8 +280,9 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		[projectId, workspace],
 	);
 
+	const needsInstall = status && (!status.cliInstalled || status.needsUpgrade);
 	const shouldShowIframe =
-		status === null ? !loadingStatus : status.cliInstalled && (status.architectureInitialized || setupStarted);
+		status === null ? !loadingStatus : !needsInstall && (status.architectureInitialized || setupStarted);
 
 	const iframeSrc = useMemo(() => {
 		// Groma mounts every repository by key, including grandchildren.
@@ -353,9 +363,9 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 		);
 	}
 
-	if (status && !status.cliInstalled) {
+	if (status && needsInstall) {
 		return (
-			<MissingGromaCard
+			<GromaInstallCard
 				status={status}
 				canWrite={canWrite}
 				installing={installing}

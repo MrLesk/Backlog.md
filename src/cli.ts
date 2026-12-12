@@ -5818,7 +5818,7 @@ const browserCmd = program
 	.option("--non-interactive", "automatically use next free port without asking")
 	.addHelpText(
 		"after",
-		"\nOpen Architecture to install Groma or set up a map. After a manual install, choose Check again.\n",
+		"\nOpen Architecture to set up a map. You can install or upgrade Groma there.\nAfter a manual install or upgrade, choose Check again.\n",
 	)
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {

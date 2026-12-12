@@ -704,6 +704,12 @@ export const fr = {
 	"onboarding.copiedPrompt": "Prompt copié",
 
 	"architecture.loadingStatus": "Vérification de Groma...",
+	"architecture.upgradeTitle": "Mettre à jour Groma pour ouvrir la carte",
+	"architecture.upgradeBody": "La version installée de Groma ne peut pas ouvrir la carte sans analyser votre projet.",
+	"architecture.upgradeAction": "Mettre à jour Groma",
+	"architecture.upgrading": "Mise à jour de Groma...",
+	"architecture.upgradeFailed":
+		"Backlog ne peut toujours pas utiliser Groma. Vérifiez que groma web --help affiche --no-scan pour l’installation choisie via GROMA_BIN ou PATH, puis sélectionnez « Vérifier à nouveau ».",
 	"architecture.installTitle": "Installer Groma pour explorer l'architecture",
 	"architecture.installBody":
 		"Groma affiche une carte d'architecture C4 interactive de votre code reliée aux tâches Backlog.md.",

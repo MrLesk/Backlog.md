@@ -707,6 +707,12 @@ export const de = {
 	"onboarding.copiedPrompt": "Prompt kopiert",
 
 	"architecture.loadingStatus": "Groma-Status wird geprüft...",
+	"architecture.upgradeTitle": "Groma aktualisieren, um die Karte zu öffnen",
+	"architecture.upgradeBody": "Das installierte Groma kann die Karte nur öffnen, wenn es das Projekt erneut scannt.",
+	"architecture.upgradeAction": "Groma aktualisieren",
+	"architecture.upgrading": "Groma wird aktualisiert...",
+	"architecture.upgradeFailed":
+		"Backlog kann Groma noch nicht verwenden. Prüfe, ob groma web --help für die über GROMA_BIN oder PATH gewählte Installation --no-scan auflistet. Wähle dann „Erneut prüfen“.",
 	"architecture.installTitle": "Groma installieren, um die Architektur zu erkunden",
 	"architecture.installBody":
 		"Groma zeigt eine interaktive C4-Architekturkarte deiner Codebasis, verknüpft mit Backlog.md-Aufgaben.",

@@ -23,7 +23,7 @@ import {
 import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
 import { resolveTaskQuestions } from "../../core/task-lifecycle.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
-import type { GromaReference } from "../../types/groma.ts";
+import type { GromaInstallResponse, GromaReference, GromaStatusResponse } from "../../types/groma.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -1124,27 +1124,6 @@ export class ApiClient {
 }
 
 export const apiClient = new ApiClient({}, browserSnapshot);
-
-export interface GromaStatusResponse {
-	cliInstalled: boolean;
-	architectureInitialized: boolean;
-	running: boolean;
-	canInstall: boolean;
-	installer: {
-		detectedSource: "bun" | "npm" | "brew" | "binary";
-		manager: "bun" | "npm" | null;
-		command: string | null;
-	};
-	releasesUrl: string;
-}
-
-export interface GromaInstallResponse {
-	success: boolean;
-	command: string;
-	output: string;
-	status: GromaStatusResponse;
-	error?: string;
-}
 
 export async function fetchGromaStatus(projectId?: string): Promise<GromaStatusResponse> {
 	const query = projectId ? `?${new URLSearchParams({ project: projectId }).toString()}` : "";
