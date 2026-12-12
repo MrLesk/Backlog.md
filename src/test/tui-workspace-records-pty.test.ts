@@ -86,11 +86,13 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				["board"],
 				root,
 				{ question: "repos", keys: "\t" },
-				{ question: "(shop-fe)", keys: "q" },
+				// The project ID is also in the overview. Wait for the board shortcut before quitting.
+				{ question: "[R]", keys: "q" },
 			);
 			expect(tabSession.timedOut, tabSession.output).toBe(false);
 			expect(tabSession.exitCode, tabSession.output).toBe(0);
 			expect(tabSession.output).toContain("(shop-fe)");
+			expect(tabSession.output).toContain("Shop Storefront (shop-fe) - Kanban");
 
 			const drillSession = await runCliInPseudoTerminal(
 				getTestCliPath(),

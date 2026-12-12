@@ -204,10 +204,15 @@ async function mountWorkspaceAwareOverviewTab(
 		}
 
 		const subCtx: ShellTabContext = { ...ctx, viewport: innerBox };
-		inner =
+		const mounted =
 			mode === "workspace" || !ctx.activeProjectId
 				? await mountWorkspaceOverviewTab(subCtx, workspaceRoot)
 				: await mountSingleProjectOverviewTab(subCtx);
+		if (subCtx.viewport.detached) {
+			mounted.destroy();
+			return;
+		}
+		inner = mounted;
 		ctx.screen.render();
 	};
 
@@ -368,6 +373,8 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 
 	const reload = async () => {
 		const data = await readWorkspaceProjectData(ctx.core);
+		// Switching tabs removes the widgets while the project read can still be in flight.
+		if (navList.detached) return;
 		statuses = data.config.statuses;
 		types = data.config.types;
 		priorities = data.config.priorities;
@@ -420,7 +427,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	};
 
 	navList.on("select item", syncPreview);
-	navList.key(["enter", "linefeed"], () => activateRow());
+	navList.key(["linefeed"], () => activateRow());
 	navList.on("select", (_item: unknown, idx: unknown) => {
 		if (typeof idx === "number") activateRow(idx);
 	});
@@ -431,7 +438,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	});
 
 	await reload();
-	navList.focus();
+	if (!navList.detached) navList.focus();
 
 	return {
 		isModalActive: () => modalOpen,
@@ -453,6 +460,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: string): Promise<MountedTabController> {
 	const theme = getTuiTheme();
 	const version = await getVersion();
+	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
 	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
@@ -527,8 +535,6 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	actionBar.setContent(
 		` ${tuiFg("[Tab]", theme.accentText)}Kanban | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[A]", theme.accentText)}Add | ${tuiFg("[X]", theme.accentText)}Remove | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats${backHint} | ${tuiFg("[q]", theme.accentText)}Quit`,
 	);
-
-	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
 
 	const formatWorkspaceWelcomeText = () =>
 		[
@@ -614,7 +620,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	};
 
 	navList.on("select item", syncPreview);
-	navList.key(["enter", "linefeed"], () => activateRow());
+	navList.key(["linefeed"], () => activateRow());
 	navList.on("select", (_item: unknown, idx: unknown) => {
 		if (typeof idx === "number") activateRow(idx);
 	});
@@ -663,8 +669,10 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		}
 	});
 
-	renderRows();
-	navList.focus();
+	if (!navList.detached) {
+		renderRows();
+		navList.focus();
+	}
 
 	return {
 		isModalActive: () => modalOpen,

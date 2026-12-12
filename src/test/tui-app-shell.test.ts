@@ -475,6 +475,15 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			status: "In Progress",
 		});
 
+		// Hold the initial Overview read open until the user has left the tab.
+		const overviewStarted = Promise.withResolvers<void>();
+		const finishOverview = Promise.withResolvers<void>();
+		const listDecisions = core.filesystem.listDecisions.bind(core.filesystem);
+		core.filesystem.listDecisions = async (...args) => {
+			overviewStarted.resolve();
+			await finishOverview.promise;
+			return listDecisions(...args);
+		};
 		const realLoader = core.loadAllTasksForStatistics.bind(core);
 		let emitBranchProgress = () => {};
 		let releaseStatsLoad = () => {};
@@ -500,6 +509,8 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		});
 
 		try {
+			await overviewStarted.promise;
+			harness.screen.render();
 			await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Project Pulse"));
 
 			// Press 8 -> TopNav highlights [8]Statistics immediately and shows initial loading spinner
@@ -508,6 +519,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				() => harness.isTopTabActive("[8]Statistics") && harness.getText().includes("Loading project statistics..."),
 			);
 
+			finishOverview.resolve();
 			// Emit progress update -> loading card updates live
 			emitBranchProgress();
 			await harness.waitFor(() => harness.getText().includes("Scanning branch origin/feature-stats..."));
@@ -528,6 +540,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.typeText("q");
 			await shellPromise;
 		} finally {
+			finishOverview.resolve();
 			emitBranchProgress();
 			releaseStatsLoad();
 			harness.destroy();
