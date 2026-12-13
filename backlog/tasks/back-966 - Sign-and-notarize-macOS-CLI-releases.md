@@ -5,10 +5,10 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-13T18:08:30Z'
-updated_date: '2026-12-13T18:17:52Z'
+updated_date: '2026-12-13T18:34:20Z'
 field_updated_at:
   status: '2026-12-13T18:08:48.604Z'
-  content: '2026-12-13T18:17:52.969Z'
+  content: '2026-12-13T18:34:20.421Z'
 labels: []
 dependencies: []
 references:
@@ -49,7 +49,7 @@ A macOS user reported the Apple Silicon CLI failing on launch after npm installa
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Sign the Apple Silicon and Intel CLIs after the prepared tag is verified before the existing artifact upload. Only publishing Mac builds use the tag-restricted macos-signing environment.
+1. Sign the Apple Silicon and Intel CLIs on matching native GitHub runners after tag verification and before artifact upload. Only publishing Mac builds use the tag-restricted macos-signing environment.
 2. Use a disposable keychain, hardened runtime and secure timestamp. Enable Bun JIT. Verify the signature and require an Accepted result for a ZIP of the exact executable. Remove temporary credentials on exit.
 3. Run the existing compiled smoke test on both signed binaries. Current CI skips the native ARM64 launch, so an intact package that fails to start (issue #1323) could be published. Document Apple setup and verify with local release builds and repository checks.
 <!-- SECTION:PLAN:END -->
@@ -60,4 +60,6 @@ A macOS user reported the Apple Silicon CLI failing on launch after npm installa
 Both Bun 1.4.4 release builds launch locally. The initial ARM64 signature was ad hoc, and strict verification of the Intel signature failed after compilation. Replacing both with local hardened signatures permitting JIT made the compiled smoke checks pass.
 
 Tested the signing flow on macOS with Bun 1.4.4. A temporary local identity exercised keychain import, signature replacement, strict verification and cleanup. The ZIP contained just the signed executable. Simulated Apple responses verified the acceptance gate. Each missing secret blocked signing. The test binary stayed byte-identical after npm packing and unpacking. ShellCheck and plutil passed. The release workflow parsed with no new actionlint diagnostics. Existing parallel steps are unsupported by actionlint. The compiled smoke checks passed on Apple Silicon and on Intel under Rosetta after unpacking. A simulated notary service error blocked upload. Biome, 18 launcher and resolution tests, and the codehygiene review passed. No TypeScript changed. The macos-signing environment allows only v*.*.* tags. Live Developer ID verification requires Apple credentials.
+
+Developer ID signing and strict verification succeeded for both targets. The native ARM64 smoke check passed. A first Intel launch under Rosetta failed the existing 8 second limit. A fresh signature took 14.44 seconds to translate, then 0.08 seconds to start. The full Intel smoke test passed after translation. Use macos-26-intel for the Intel release job to test natively and preserve the time limit.
 <!-- SECTION:NOTES:END -->

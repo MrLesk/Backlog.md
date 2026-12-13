@@ -172,7 +172,7 @@ jobs:
             target: bun-linux-x64
           - os: ubuntu-latest
             target: bun-linux-arm64
-          - os: macos-latest
+          - os: macos-26-intel
             target: bun-darwin-x64
           - os: macos-latest
             target: bun-darwin-arm64
