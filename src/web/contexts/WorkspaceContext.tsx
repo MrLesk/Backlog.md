@@ -1,5 +1,16 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+} from "react";
 import type { WorkspaceProject } from "../../file-system/workspace";
+import { fetchBrowserWorkspace } from "../lib/workspace";
 import { useBrowserAccess } from "./BrowserAccessContext";
 import { useBrowserConnection } from "../hooks/useBrowserConnection";
 import {
@@ -34,11 +45,13 @@ function ProjectSubscription({
 	project,
 	mode,
 	externalRevision,
+	updateMembership,
 	publish,
 }: {
 	project: WorkspaceProject;
 	mode: WorkspaceViewMode;
 	externalRevision: number;
+	updateMembership: () => void;
 	publish: (view: WorkspaceProjectView) => void;
 }) {
 	const [revision, refresh] = useReducer((value) => value + 1, 0);
@@ -47,10 +60,14 @@ function ProjectSubscription({
 		projectId: project.id,
 		overview: true,
 		onMessage: (event) => {
+			if (event === "config-updated") updateMembership();
 			if (typeof event === "string" && event.endsWith("-updated")) refresh();
 		},
 		onDisconnect: () => {},
-		onReconnect: refresh,
+		onReconnect: () => {
+			updateMembership();
+			refresh();
+		},
 	});
 	useEffect(() => {
 		let current = true;
@@ -70,11 +87,11 @@ function ProjectSubscription({
 }
 
 export function WorkspaceProvider({
-	projects,
+	projects: initialProjects,
 	selectedId,
 	scopeId,
-	hasArchitecture,
-	rootName,
+	hasArchitecture: initialArchitecture,
+	rootName: initialRootName,
 	showOverview = selectedId === undefined,
 	children,
 }: {
@@ -86,7 +103,49 @@ export function WorkspaceProvider({
 	showOverview?: boolean;
 	children: ReactNode;
 }) {
+	const [{ projects, rootName, hasArchitecture }, setWorkspace] = useState({
+		projects: initialProjects,
+		rootName: initialRootName,
+		hasArchitecture: initialArchitecture,
+	});
 	const [views, setViews] = useState(new Map<string, WorkspaceProjectView>());
+	const checking = useRef(false);
+	const updateMembership = useCallback(async () => {
+		if (checking.current) return;
+		checking.current = true;
+		try {
+			const next = await fetchBrowserWorkspace();
+			if (next.mode !== "workspace") return;
+			setWorkspace((previous) => {
+				// Reuse unchanged entries so their subscriptions stay connected.
+				const previousById = new Map(previous.projects.map((entry) => [entry.id, entry]));
+				const entries = next.projects.map((entry) => {
+					const old = previousById.get(entry.id);
+					return old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry;
+				});
+				const unchanged =
+					entries.length === previous.projects.length &&
+					entries.every((entry, index) => entry === previous.projects[index]) &&
+					previous.rootName === next.rootName &&
+					previous.hasArchitecture === next.hasArchitecture;
+				if (unchanged) return previous;
+				return { projects: entries, rootName: next.rootName, hasArchitecture: next.hasArchitecture };
+			});
+		} catch {
+			// Keep the last complete workspace until it reconnects.
+		} finally {
+			checking.current = false;
+		}
+	}, []);
+	useEffect(() => {
+		window.addEventListener("focus", updateMembership);
+		// A newly available checkout has no socket yet.
+		const timer = setInterval(updateMembership, 5000);
+		return () => {
+			window.removeEventListener("focus", updateMembership);
+			clearInterval(timer);
+		};
+	}, [updateMembership]);
 	const [externalRevision, refreshAll] = useReducer((value) => value + 1, 0);
 	const publish = useCallback((view: WorkspaceProjectView) => {
 		setViews((current) => new Map(current).set(view.id, view));
@@ -96,7 +155,12 @@ export function WorkspaceProvider({
 		if (!rootName) return projects;
 		return [{ id: ".", path: ".", name: rootName, isSuperproject: true, hasOwnRecords: true }, ...projects];
 	}, [projects, rootName]);
-	const projectsWithRoot = labelWorkspaceProjects(subscriptions.map((project) => views.get(project.id) ?? project));
+	const projectsWithRoot = labelWorkspaceProjects(
+		subscriptions.map((project) => {
+			const view = views.get(project.id);
+			return !project.error && view?.path === project.path ? { ...view, ...project } : project;
+		}),
+	);
 	return (
 		<WorkspaceContext.Provider
 			value={{
@@ -113,10 +177,11 @@ export function WorkspaceProvider({
 				.filter((project) => !project.error)
 				.map((project) => (
 					<ProjectSubscription
-						key={project.id}
+						key={`${project.id}/${project.path}`}
 						project={project}
 						mode={showOverview ? "overview" : project.id === selectedId ? "selected" : "sidebar"}
 						externalRevision={externalRevision}
+						updateMembership={updateMembership}
 						publish={publish}
 					/>
 				))}

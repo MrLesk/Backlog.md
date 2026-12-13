@@ -62,13 +62,6 @@ run_cli() {
 	"${BUN_BIN}" "${CLI_PATH}" "$@"
 }
 
-set_check_active_branches_false() {
-	local config_path=$1
-	if [[ -f "${config_path}" ]]; then
-		perl -0pi -e 's/checkActiveBranches:\s*true/checkActiveBranches: false/g' "${config_path}"
-	fi
-}
-
 init_repo() {
 	local repo_dir=$1
 	mkdir -p "${repo_dir}"
@@ -76,8 +69,7 @@ init_repo() {
 	git init -q
 	git config user.name "Backlog Smoke Test"
 	git config user.email "smoke@example.com"
-	run_cli init "Parallel Lock Smoke" --defaults --integration-mode none --check-branches false --include-remote false >/dev/null
-	set_check_active_branches_false "${repo_dir}/backlog/backlog.config.yml"
+	run_cli init "Parallel Lock Smoke" --defaults --check-branches false --include-remote false >/dev/null
 	popd >/dev/null
 }
 
@@ -109,10 +101,11 @@ wait_for_jobs() {
 	local status=0
 
 	for ((i = 0; i < ${#PIDS[@]}; i += 1)); do
-		if ! wait "${PIDS[$i]}"; then
-			status=$?
+		status=0
+		wait "${PIDS[$i]}" || status=$?
+		if [[ ${status} -ne 0 ]]; then
 			printf '[smoke] Job failed: %s (exit %s)\n' "${LABELS[$i]}" "${status}" >&2
-			printf '----- %s -----\n' "${OUTFILES[$i]}" >&2
+			printf -- '----- %s -----\n' "${OUTFILES[$i]}" >&2
 			cat "${OUTFILES[$i]}" >&2 || true
 			failed=1
 		fi
@@ -266,7 +259,7 @@ scenario_parallel_edit() {
 			winners+="${LABELS[$i]#edit-}"$'\n'
 		elif ! grep -q "is being modified by another process" "${OUTFILES[$i]}"; then
 			printf '[smoke] Job %s failed without the contention message (exit %s)\n' "${LABELS[$i]}" "${status}" >&2
-			printf '----- %s -----\n' "${OUTFILES[$i]}" >&2
+			printf -- '----- %s -----\n' "${OUTFILES[$i]}" >&2
 			cat "${OUTFILES[$i]}" >&2 || true
 			fail "A losing parallel edit must fail with a clear contention message"
 		fi

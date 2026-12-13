@@ -419,7 +419,19 @@ export default function TaskDetails({
       if (recordIdentityRef.current !== identity || editSessionRef.current !== session) {
         throw new Error("The task editing session ended before this change could be saved.");
       }
-      const updated = await apiClient.updateTask(task.id, { ...updates, expectedRevision: formRevisionRef.current });
+      const request = { ...updates, expectedRevision: formRevisionRef.current };
+      let updated: Task;
+      try {
+        updated = await apiClient.updateTask(task.id, request);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        const { data } = error;
+        if (!data || typeof data !== "object" || !("code" in data) || data.code !== "TASK_ASSIGNED") throw error;
+        if (!("revision" in data) || typeof data.revision !== "string") throw error;
+        if (recordIdentityRef.current !== identity || editSessionRef.current !== session) throw error;
+        if (!window.confirm(error.message)) throw new DOMException("", "AbortError");
+        updated = await apiClient.updateTask(task.id, { ...request, takeOver: data.revision });
+      }
       if (recordIdentityRef.current === identity && editSessionRef.current === session) {
         formRevisionRef.current = updated.revision;
         formBaselineRef.current = buildTaskDetailsFormState({
@@ -897,7 +909,14 @@ export default function TaskDetails({
         if (isCurrent()) onClose();
       } else if (task) {
         Object.assign(taskData, buildDefinitionOfDoneEditPayload());
-        // Update existing task
+        // The sidebar saves its own changes. Sending these displayed fields again
+        // could replace an assignment or reopen a task while editing the body.
+        delete taskData.status;
+        delete taskData.labels;
+        delete taskData.assignee;
+        delete taskData.dependencies;
+        delete taskData.priority;
+        delete taskData.milestone;
         const updated = await persistTaskUpdates(taskData);
         if (!isCurrent()) return;
         resetForm(buildTaskDetailsFormState({
@@ -995,6 +1014,8 @@ export default function TaskDetails({
         await persistTaskUpdates(updates);
         if (onSaved) await onSaved();
       } catch (err) {
+        if (updates.assignee !== undefined) setAssignee(formBaselineRef.current?.assignee ?? task.assignee);
+        if (err instanceof DOMException && err.name === "AbortError") return;
         console.error("Failed to update task metadata", err);
         setError(err instanceof Error ? err.message : String(err));
       }

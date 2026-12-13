@@ -33,9 +33,9 @@ import {
 } from "./commands/subproject-read.ts";
 import { runTaskFlow } from "./commands/task-flow.ts";
 import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from "./commands/task-wizard.ts";
-import { watchJson } from "./commands/watch-json.ts";
+import { watchTaskLists } from "./commands/watch-json.ts";
 import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
-import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "./constants/index.ts";
+import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES } from "./constants/index.ts";
 import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
 import {
 	applyCliConfigSet,
@@ -58,6 +58,7 @@ import {
 	milestoneKey,
 } from "./core/milestones.ts";
 import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
+import { TaskAssignmentConflict } from "./core/task-fields.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import {
 	demoteWorkspaceDecision,
@@ -93,22 +94,21 @@ import {
 	updateReadmeWithBoard,
 } from "./index.ts";
 import type { BrowserExportSections } from "./server/browser-export.ts";
-import {
-	type BacklogConfig,
-	type ContentRecordKind,
-	type DecisionSearchResult,
-	type DecisionUpdateInput,
-	type Document as DocType,
-	type DocumentSearchResult,
-	isWorkingCopyTask,
-	type Milestone,
-	type SearchPriorityFilter,
-	type SearchResult,
-	type SearchResultType,
-	type Task,
-	type TaskListFilter,
-	type TaskSearchResult,
-	type TaskUpdateInput,
+import type {
+	BacklogConfig,
+	ContentRecordKind,
+	DecisionSearchResult,
+	DecisionUpdateInput,
+	Document as DocType,
+	DocumentSearchResult,
+	Milestone,
+	SearchPriorityFilter,
+	SearchResult,
+	SearchResultType,
+	Task,
+	TaskListFilter,
+	TaskSearchResult,
+	TaskUpdateInput,
 } from "./types/index.ts";
 import type { TaskEditArgs } from "./types/task-edit-args.ts";
 import { formatAcceptanceCriteriaSummarySuffix } from "./ui/acceptance-criteria-progress.ts";
@@ -278,7 +278,7 @@ async function normalizeCliTaskTypes(core: Core, values: string[], optionName: s
 }
 
 async function printDuplicateIntegrityWarning(core: Core): Promise<boolean> {
-	const groups = await findLocalDuplicateTaskIds(core);
+	const groups = await findLocalDuplicateTaskIds(core, await core.readTaskSnapshot({ refreshCrossBranch: false }));
 	if (groups.length === 0) return false;
 	console.error(formatDuplicateTaskIdWarning(groups));
 	process.exitCode = 1;
@@ -623,16 +623,13 @@ function validateClearableListInput(input: {
 /**
  * Resolve a --parent argument to the single task it names, before any child task is read.
  *
- * This is the same working-copy lookup that `task view` and `task create --parent` use, so one ID
- * cannot name a filterable parent for one command and a missing task for another. Identity fails
- * closed exactly as it does for a targeted task ID: a value matching several files must not silently
- * filter on whichever one came first. Returns the resolved canonical ID so filtering never runs on
- * the raw input.
+ * Use the same visibility and ambiguity checks as task view. Resolve the
+ * canonical ID before filtering so aliases cannot select different parents.
  */
 async function resolveParentFilterId(core: Core, parentId: string, parentDisplayId: string): Promise<string> {
 	let parent: Task | null;
 	try {
-		parent = await core.loadWorkingCopyTaskById(parentId);
+		parent = await core.getTask(parentId);
 	} catch (error) {
 		// Report the collision under the configured prefix, which a bare numeric argument lacks.
 		if (isAmbiguousTaskIdError(error)) throw new AmbiguousTaskIdError(parentDisplayId, error.candidates);
@@ -760,7 +757,7 @@ function getDefaultAdvancedConfig(existingConfig?: BacklogConfig | null): Partia
 	return {
 		checkActiveBranches: existingConfig?.checkActiveBranches ?? true,
 		remoteOperations: existingConfig?.remoteOperations ?? true,
-		activeBranchDays: existingConfig?.activeBranchDays ?? 30,
+		activeBranchDays: existingConfig?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays,
 		bypassGitHooks: existingConfig?.bypassGitHooks ?? false,
 		autoCommit: existingConfig?.autoCommit ?? false,
 		zeroPaddedIds: existingConfig?.zeroPaddedIds,
@@ -1045,9 +1042,12 @@ addHelpSchema(program.command("init [projectName]"), {
 	.option("--no-git", "initialize without Git integration")
 	.option("--defaults", "use default values for all prompts")
 	.optionsGroup("Advanced settings:")
-	.option("--check-branches <boolean>", "check task states across active branches (default: true)")
-	.option("--include-remote <boolean>", "include remote branches when checking (default: true)")
-	.option("--branch-days <number>", "days to consider a branch active (default: 30)")
+	.option(
+		"--check-branches <boolean>",
+		"show tasks, documents and decisions across branches and worktrees (default: true)",
+	)
+	.option("--include-remote <boolean>", "refresh and include branches from origin (default: true)")
+	.option("--branch-days <number>", "maximum branch age in days (default: 0, include all)")
 	.option("--bypass-git-hooks <boolean>", "bypass git hooks when committing (default: false)")
 	.option("--zero-padded-ids <number>", "zero-pad numeric IDs to N digits (0 to disable)")
 	.option("--default-editor <editor>", "default editor command")
@@ -1362,7 +1362,10 @@ addHelpSchema(program.command("init [projectName]"), {
 					result.checkActiveBranches = parseBoolean(options.checkBranches, result.checkActiveBranches ?? true);
 					if (result.checkActiveBranches) {
 						result.remoteOperations = parseBoolean(options.includeRemote, result.remoteOperations ?? true);
-						result.activeBranchDays = parseNumber(options.branchDays, result.activeBranchDays ?? 30);
+						result.activeBranchDays = parseNumber(
+							options.branchDays,
+							result.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays,
+						);
 					} else {
 						result.remoteOperations = false;
 					}
@@ -1503,6 +1506,9 @@ addHelpSchema(program.command("init [projectName]"), {
 				summaryLines.push(`${label("Shell completions:")} ${completionSummary}`);
 				if (advancedConfigured || gitIntegrationDisabled) {
 					summaryLines.push(label("Advanced settings:"));
+					summaryLines.push(
+						`  ${label("Automatic document IDs in writable sessions:")} ${boolValue(Boolean(config.autoAssignDocumentIds))}`,
+					);
 					summaryLines.push(`  ${label("Check active branches:")} ${boolValue(Boolean(config.checkActiveBranches))}`);
 					summaryLines.push(`  ${label("Remote operations:")} ${boolValue(Boolean(config.remoteOperations))}`);
 					summaryLines.push(`  ${label("Active branch days:")} ${String(config.activeBranchDays)}`);
@@ -1866,11 +1872,6 @@ addListWindowOptions(searchCommand)
 		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const hasDuplicateIds = await printDuplicateIntegrityWarning(core);
-		if (hasDuplicateIds && outputMode === "json") {
-			return;
-		}
-
 		const modifiedFileFilters = parseDelimitedStringList(options.modifiedFile);
 		const rawTaskTypes = parseDelimitedStringList(options.taskType) ?? [];
 		const assigneeFilters = parseDelimitedStringList(options.assignee) ?? [];
@@ -1956,15 +1957,14 @@ addListWindowOptions(searchCommand)
 			limit = parsed;
 		}
 
-		if (outputMode !== "interactive") {
-			const searchResults = await core.searchWorkingCopyRecords({
-				query: query ?? "",
-				limit,
-				types,
-				filters,
-			});
-			const printed = searchResultsInPrintedOrder(searchResults, outputMode);
-			if (outputMode === "plain") {
+		if (types.includes("task") && (await printDuplicateIntegrityWarning(core)) && outputMode === "json") return;
+		const searchResults = await core.searchRecords(
+			{ query: query ?? "", limit, types, filters },
+			{ refreshCrossBranch: false },
+		);
+		if (outputMode !== "interactive" || !types.includes("task")) {
+			const printed = searchResultsInPrintedOrder(searchResults, outputMode === "json" ? "json" : "plain");
+			if (outputMode !== "json") {
 				printListWindow(printed, listWindow, printSearchResults);
 				return;
 			}
@@ -1973,23 +1973,12 @@ addListWindowOptions(searchCommand)
 			return;
 		}
 
-		const searchService = await core.getSearchService();
-		const contentStore = await core.getContentStore();
-		const cleanup = () => {
-			searchService.dispose();
-			contentStore.dispose();
-		};
-		const searchResults = searchService.search({
-			query: query ?? "",
-			limit,
-			types,
-			filters,
-		});
+		const cleanup = () => core.disposeContentStore();
 
 		const taskResults = searchResults.filter(isTaskSearchResult);
 		const searchResultTasks = taskResults.map((result) => result.task);
 
-		const allTasks = (await core.queryTasks()).filter(
+		const allTasks = (await core.queryTasks({ refreshCrossBranch: false })).filter(
 			(task) => task.id && task.id.trim() !== "" && hasAnyPrefix(task.id),
 		);
 
@@ -2023,6 +2012,20 @@ addListWindowOptions(searchCommand)
 			initialView: "task-list",
 			selectedTask: firstTask,
 			tasks: interactiveTasks,
+			tasksLoader: requiresPrefilteredTaskSet
+				? async () => {
+						const snapshot = await core.readTaskSnapshot({ refreshCrossBranch: false });
+						const matches = await core.searchRecords(
+							{ query, types: ["task"], filters },
+							{ refreshCrossBranch: false },
+						);
+						return {
+							tasks: matches.filter((hit) => hit.type === "task").map((hit) => hit.task),
+							statuses: snapshot.config?.statuses ?? [],
+							readinessTasks: snapshot.tasks,
+						};
+					}
+				: undefined,
 			filter: {
 				title: query ? `Search: ${query}` : "Search",
 				filterDescription: buildSearchFilterDescription({
@@ -2052,7 +2055,7 @@ addListWindowOptions(searchCommand)
  * over the corpus for the results being printed. The projected rows are consumed in result order
  * rather than looked up by ID, so two files claiming one ID keep the verdict derived for their own
  * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
- * there is nothing for a verdict to describe. Callers pass local results only.
+ * there is nothing for a verdict to describe.
  */
 async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promise<SearchResultInput[]> {
 	const searchedTasks = results.flatMap((result) => (isTaskSearchResult(result) ? [result.task] : []));
@@ -2120,14 +2123,10 @@ const SEARCH_RESULT_HEADINGS: Record<SearchResultType, string> = {
 	decision: "Decisions:",
 };
 
-/**
- * Search results as the output lists them: tasks from other branches are left out, plain text groups
- * the results by type, and JSON keeps relevance order.
- */
+/** Plain text groups results by type. JSON keeps relevance order. */
 function searchResultsInPrintedOrder(results: SearchResult[], outputMode: "plain" | "json"): SearchResult[] {
-	const printable = results.filter((result) => !isTaskSearchResult(result) || isWorkingCopyTask(result.task));
-	if (outputMode === "json") return printable;
-	return SEARCH_RESULT_TYPES.flatMap((type) => printable.filter((result) => result.type === type));
+	if (outputMode === "json") return results;
+	return SEARCH_RESULT_TYPES.flatMap((type) => results.filter((result) => result.type === type));
 }
 
 function formatSearchResultRow(result: SearchResult): string {
@@ -2393,7 +2392,8 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			baseFilters.parentTaskId = resolvedParentId;
 		}
 
-		const tasks = await core.queryWorkingCopyTasks({
+		const tasks = await core.queryTasks({
+			refreshCrossBranch: false,
 			query: searchQuery || undefined,
 			filters: Object.keys(baseFilters).length > 0 ? baseFilters : undefined,
 			state: listState,
@@ -2544,11 +2544,11 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 			updateProgress("Loading configuration...");
 			const config = await core.filesystem.loadConfig();
 
-			updateProgress("Loading local tasks...");
+			updateProgress("Loading tasks...");
 			const tasks = await core.queryTasks({
+				refreshCrossBranch: false,
 				filters: Object.keys(interactiveLoaderFilters).length > 0 ? interactiveLoaderFilters : undefined,
 				state: listState,
-				includeCrossBranch: false,
 			});
 
 			// Throws before anything is displayed when the parent is missing or ambiguous.
@@ -2564,7 +2564,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 				statuses: config?.statuses || [],
 				// The filters above narrow what is displayed. Dependency readiness must still see
 				// every task, or a dependency assigned to someone else reads as unknown.
-				readinessTasks: prefiltersDisplayList ? await core.queryTasks({ includeCrossBranch: false }) : undefined,
+				readinessTasks: prefiltersDisplayList ? await core.queryTasks({ refreshCrossBranch: false }) : undefined,
 			};
 		},
 		filter: initialUnifiedFilter,
@@ -2601,6 +2601,10 @@ addHelpSchema(taskCmd.command("flow"), {
 	});
 
 const taskListCommand = addHelpSchema(taskCmd.command("list"), {
+	notes: [
+		"Includes eligible Git branches and uncommitted changes in linked worktrees. Set checkActiveBranches to false for this checkout only.",
+		"Status, labels and assignment follow their latest individual changes. A local task can stay blocked until a finished dependency reaches this checkout.",
+	],
 	options: [
 		{ flag: "--status", description: () => `filter by status: ${statusType({ multiple: true })}` },
 		{ flag: "--exclude-status", description: () => `exclude status: ${statusType({ multiple: true })}` },
@@ -2666,24 +2670,16 @@ addListWindowOptions(taskListCommand)
 			return;
 		}
 		const cwd = await requireProjectRoot();
-		const filesystem = new Core(cwd).filesystem;
-		// Notifications cover the whole backlog, including directories created later. The periodic stat
-		// pass covers only what the list reads: tasks, archived tasks for readiness, milestones for
-		// --milestone, and the config.
-		const inputs = [
-			filesystem.tasksDir,
-			...(await filesystem.getArchivedTaskDirs()),
-			filesystem.milestonesDir,
-			filesystem.archiveMilestonesDir,
-			filesystem.configFilePath,
-		];
-		await watchJson([filesystem.backlogDir, dirname(filesystem.configFilePath)], inputs, async () => {
-			let result: string | undefined;
-			await runTaskList(options, (text) => {
-				result = text;
-			});
-			return result;
-		});
+		await watchTaskLists(
+			async () => [cwd],
+			async () => {
+				let result: string | undefined;
+				await runTaskList(options, (text) => {
+					result = text;
+				});
+				return result;
+			},
+		);
 		// Bun can retain a native stdout write after stream destruction when the reader
 		// stops draining a pipe. Watch cleanup has finished; do not wait for that reader
 		// after an explicit termination request.
@@ -2705,10 +2701,10 @@ const taskEditTarget: EditCommandTarget = {
 	label: "Task",
 	pluralLabel: "tasks",
 	statuses: (core) => getValidStatuses(core),
-	resolve: (core, id) => core.loadWorkingCopyTaskById(id),
-	listCandidates: (core) => core.queryWorkingCopyTasks(),
+	resolve: (core, id) => core.getTask(id),
+	listCandidates: (core) => core.queryTasks(),
 	selectionValue: (candidate) => candidate.id,
-	update: (core, existing, input) => core.editTask(existing.id, input, undefined, { includeCrossBranch: false }),
+	update: (core, existing, input) => core.editTask(existing.id, input),
 	notFoundMessage: (id) => `Task ${id} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
 };
 
@@ -2807,6 +2803,11 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		taskIds.push(trimmed);
 	}
 	const taskId = taskIds[0];
+	if (options.takeOver !== undefined && (taskIds.length !== 1 || options.assignee === undefined)) {
+		console.error("--take-over requires one task and --assignee.");
+		process.exitCode = 1;
+		return;
+	}
 	const shouldUseWizard = hasInteractiveTTY && !hasEditFieldFlags(options);
 	if (!shouldUseWizard && !taskId) {
 		printMissingRequiredArgument("taskId");
@@ -2877,7 +2878,18 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		}
 
 		try {
-			const updatedTask = await target.update(core, existingTaskForWizard, wizardInput);
+			let updatedTask: Task;
+			try {
+				updatedTask = await target.update(core, existingTaskForWizard, wizardInput);
+			} catch (error) {
+				if (!(error instanceof TaskAssignmentConflict)) throw error;
+				const answer = await clack.confirm({ message: error.prompt, initialValue: false });
+				if (answer !== true) {
+					clack.cancel(NO_CHANGES_APPLIED);
+					return;
+				}
+				updatedTask = await target.update(core, existingTaskForWizard, { ...wizardInput, takeOver: error.revision });
+			}
 			console.log(`Updated ${target.label.toLowerCase()} ${updatedTask.id}`);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTaskForWizard.id, target.label.toLowerCase()));
@@ -3251,7 +3263,9 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	if (taskIds.length === 1) {
 		let updatedTask: Task;
 		try {
-			updatedTask = await target.update(core, existingTask, buildTaskUpdateInput(editArgs));
+			const input = buildTaskUpdateInput(editArgs);
+			if (options.takeOver !== undefined) input.takeOver = options.takeOver;
+			updatedTask = await target.update(core, existingTask, input);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTask.id, target.label.toLowerCase()));
 			process.exitCode = 1;
@@ -3406,7 +3420,10 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		{ flag: "--type", description: () => `set task type: ${taskType()} (pass "" to clear)` },
 	],
 	markdownFlag: "description",
-	notes: [EDIT_LIST_MUTATION_NOTE],
+	notes: [
+		EDIT_LIST_MUTATION_NOTE,
+		"Edits change files in this checkout. If the task is already assigned, review the holder and repeat the edit for that task with the printed --take-over revision to confirm.",
+	],
 	examples: [
 		'backlog task edit {{TASK_ID:1}} -s "{{STATUS_ACTIVE}}" -a @sara',
 		"backlog task edit {{TASK_ID:1}} --type {{TASK_TYPE:1}}",
@@ -3416,6 +3433,10 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} -s "{{STATUS_ACTIVE}}"',
 	],
 }).description("edit an existing task");
+taskEditCommand.option(
+	"--take-over <revision>",
+	"confirm replacing or clearing the assignment shown by the previous edit",
+);
 configureEditCommand(taskEditCommand).action(async (taskIds: string[] | undefined, options) => {
 	await runEditCommand(taskEditTarget, taskIds, options);
 });
@@ -3437,9 +3458,7 @@ addHelpSchema(taskCmd.command("ask <taskId> <question>"), {
 	.option("--author <name>", "name to record with the question")
 	.action(async (id: string, body: string, options: { author?: string }) => {
 		const core = new Core(await requireProjectRoot());
-		const task = await core.updateTaskFromInput(id, { askQuestion: { body, author: options.author } }, undefined, {
-			includeCrossBranch: false,
-		});
+		const task = await core.updateTaskFromInput(id, { askQuestion: { body, author: options.author } });
 		console.log(`Asked Q${task.questions?.at(-1)?.index} on ${task.id}.`);
 	});
 
@@ -3460,14 +3479,7 @@ addHelpSchema(taskCmd.command("answer <taskId> <number> <answer>"), {
 		const index = parsePositiveIntegerOption(number, "Question number", "backlog task answer --help");
 		if (index === null) return;
 		const core = new Core(await requireProjectRoot());
-		const task = await core.updateTaskFromInput(
-			id,
-			{ answerQuestion: { index, body, author: options.author } },
-			undefined,
-			{
-				includeCrossBranch: false,
-			},
-		);
+		const task = await core.updateTaskFromInput(id, { answerQuestion: { index, body, author: options.author } });
 		console.log(`Answered Q${index} on ${task.id}.`);
 	});
 
@@ -3523,8 +3535,8 @@ addHelpSchema(taskCmd.command("view <taskId>"), {
 		}
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const localTasks = await core.fs.listTasks();
-		const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
+		const localTasks = await core.queryTasks();
+		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
 		if (!task) {
 			console.error(`Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
@@ -3569,7 +3581,7 @@ addHelpSchema(taskCmd.command("promote-answer <taskId> <number>"), {
 		const index = parsePositiveIntegerOption(number, "Question number", "backlog task promote-answer --help");
 		if (index === null) return;
 		const core = new Core(await requireProjectRoot());
-		const record = await core.promoteTaskAnswer(id, index, edits, undefined, { includeCrossBranch: false });
+		const record = await core.promoteTaskAnswer(id, index, edits);
 		console.log(`${record.id} - ${record.title}`);
 	});
 
@@ -3584,13 +3596,13 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadWorkingCopyTaskById(taskId);
-		if (!task || !(await core.archiveTask(task.id, undefined, { includeCrossBranch: false }))) {
+		const task = await core.getTask(taskId);
+		if (!task || !(await core.archiveTask(task.id))) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
 			return;
 		}
-		const moved = await core.loadWorkingCopyTaskById(task.id);
+		const moved = await core.loadTaskById(task.id, { includeCrossBranch: false });
 		const folder =
 			moved && core.filesystem.isTaskInCompletedDir(moved)
 				? `${core.filesystem.backlogDirName}/completed/`
@@ -3617,10 +3629,8 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	.action(async (taskId: string, options: { force?: boolean }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadWorkingCopyTaskById(taskId);
-		const deletion = task
-			? await core.deleteTask(task.id, undefined, { includeCrossBranch: false, force: Boolean(options.force) })
-			: null;
+		const task = await core.getTask(taskId);
+		const deletion = task ? await core.deleteTask(task.id, undefined, { force: Boolean(options.force) }) : null;
 		if (!task || !deletion?.success) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
@@ -3642,8 +3652,8 @@ addHelpSchema(taskCmd.command("restore <taskId>"), {
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.loadWorkingCopyTaskById(taskId);
-		if (!task || !(await core.restoreTask(task.id, undefined, { includeCrossBranch: false }))) {
+		const task = await core.getTask(taskId);
+		if (!task || !(await core.restoreTask(task.id))) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
 			return;
@@ -3673,8 +3683,8 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			const task = await core.loadWorkingCopyTaskById(taskId);
-			const demotion = task ? await core.demoteTask(task.id, undefined, { includeCrossBranch: false }) : null;
+			const task = await core.getTask(taskId);
+			const demotion = task ? await core.demoteTask(task.id) : null;
 			if (task && demotion?.success) {
 				console.log(`Demoted task ${task.id}`);
 				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion.cleanedTaskIds);
@@ -3712,8 +3722,8 @@ taskCmd
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 
-		const localTasks = await core.fs.listTasks();
-		const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
+		const localTasks = await core.queryTasks();
+		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
 		if (!task) {
 			console.error(`Task ${taskId} not found. ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
@@ -4048,7 +4058,7 @@ addListWindowOptions(milestoneListCommand)
 		}
 
 		const [tasks, milestones, archivedMilestones, config] = await Promise.all([
-			core.queryWorkingCopyTasks(),
+			core.queryTasks(),
 			core.filesystem.listMilestones(),
 			core.filesystem.listArchivedMilestones(),
 			core.filesystem.loadConfig(),
@@ -4250,9 +4260,7 @@ async function handleBoardView(options: { layout?: string; vertical?: boolean; m
 		milestoneMode: options.milestones,
 		tasksLoader: async (updateProgress) => {
 			const [tasks, milestoneEntities, archivedMilestones] = await Promise.all([
-				core.loadTasks((msg) => {
-					updateProgress(msg);
-				}),
+				core.getContentStore(updateProgress).then((store) => store.getTasks()),
 				core.filesystem.listMilestones(),
 				core.filesystem.listArchivedMilestones(),
 			]);
@@ -4398,8 +4406,7 @@ boardCmd
 
 		let finalTasks: Task[];
 		try {
-			// Non-interactive CLI commands share the canonical working-copy task loader
-			finalTasks = await core.queryWorkingCopyTasks();
+			finalTasks = await core.queryTasks({ refreshCrossBranch: false });
 
 			loadingScreen?.update(`Total tasks: ${finalTasks.length}`);
 
@@ -4641,7 +4648,7 @@ function registerRecordCommands(parent: Command) {
 			}
 		});
 
-	addHelpSchema(docCmd.command("adopt <filePath>"), {
+	addHelpSchema(docCmd.command("adopt [filePath]"), {
 		arguments: [
 			{
 				name: "filePath",
@@ -4649,11 +4656,18 @@ function registerRecordCommands(parent: Command) {
 			},
 		],
 		notes: [
-			"Assigns a managed doc-N ID, writes standard frontmatter while preserving unknown keys, and renames the file to 'doc-N - Title.md'.",
+			"Adds a doc-N ID in frontmatter and keeps the filename, existing metadata and Markdown.",
+			"Use --all to review pending documents. Confirm the preview to assign IDs and enable automatic IDs in writable sessions.",
 		],
-		examples: ["backlog doc adopt ./guides/README.md", 'backlog doc adopt ./notes.md --title "Architecture" -l guide'],
+		examples: [
+			"backlog doc adopt --all",
+			"backlog doc adopt ./guides/README.md",
+			'backlog doc adopt ./notes.md --title "Architecture" -l guide',
+		],
 	})
 		.description("adopt an ordinary Markdown file in docs as an ID-managed document")
+		.option("--all", "preview documents without IDs in the current checkout")
+		.option("--confirm <revision>", "apply the reviewed --all selection and enable automatic IDs")
 		.option("--title <title>", "set adopted document title")
 		.option(
 			"-l, --labels <labels>",
@@ -4661,8 +4675,27 @@ function registerRecordCommands(parent: Command) {
 			createMultiValueAccumulator(),
 		)
 		.option("--plain", "use plain text output")
-		.action(async (filePath: string, options) => {
+		.action(async (filePath: string | undefined, options) => {
 			const core = await getCore();
+			if (options.all) {
+				if (filePath || options.title !== undefined || options.labels !== undefined)
+					throw new Error("Use --all on its own or with --confirm.");
+				if (options.confirm) {
+					const documents = await core.adoptPendingDocuments(options.confirm);
+					for (const doc of documents) console.log(`${doc.path} → ${doc.id}`);
+					console.log(`Assigned ${documents.length} IDs. Automatic document IDs are enabled.`);
+					return;
+				}
+				const plan = await core.previewDocumentAdoption();
+				for (const { document } of plan.files) console.log(document.path);
+				console.log(
+					`${plan.files.length} files will receive IDs in place. Future files will receive IDs in writable sessions.`,
+				);
+				console.log(`To confirm, repeat the command with --confirm ${plan.revision}`);
+				return;
+			}
+			if (!filePath || options.confirm !== undefined)
+				throw new Error("Provide a file path or use --all to preview documents.");
 			const document = await core.adoptDocument(filePath, {
 				title: options.title,
 				...(options.labels !== undefined && { labels: parseDelimitedStringList(options.labels) ?? [] }),
@@ -4729,7 +4762,7 @@ function registerRecordCommands(parent: Command) {
 	async function showDocument(core: Core, selector: string, plain: boolean): Promise<boolean> {
 		const document = await core.getDocument(selector);
 		if (!document) return false;
-		if (document.kind === "file" && !plain) {
+		if (document.kind === "file" && !document.recordSource && !plain) {
 			await viewMarkdownDocument(document, (changes) =>
 				core.updateDocumentFromInput({ id: document.path, selectorKind: "file", ...changes }),
 			);
@@ -4854,32 +4887,23 @@ function registerRecordCommands(parent: Command) {
 			const { outputMode, listWindow } = listOutput;
 
 			const core = await getCore();
-			const searchService = await core.getSearchService();
-			const contentStore = await core.getContentStore();
-			const cleanup = () => {
-				searchService.dispose();
-				contentStore.dispose();
-			};
-
-			const results = searchService
-				.search({
+			const results = (
+				await core.searchRecords({
 					query: normalizedQuery,
 					limit,
 					types: ["document"],
 				})
-				.filter(isDocumentSearchResult);
+			).filter(isDocumentSearchResult);
 
 			if (outputMode === "json") {
 				const page = selectListWindow(results, listWindow);
 				printJson(documentSearchJson(page.items, core.filesystem.rootDir, core.filesystem.docsDir, page));
-				cleanup();
 				return;
 			}
 
 			printListWindow(results, listWindow, (windowResults) =>
 				printDocumentSearchResults(windowResults, normalizedQuery),
 			);
-			cleanup();
 		});
 
 	// Document view command
@@ -5352,20 +5376,13 @@ function registerRecordCommands(parent: Command) {
 			}
 			const { outputMode, listWindow } = listOutput;
 			const core = await getCore();
-			const searchService = await core.getSearchService();
-			const contentStore = await core.getContentStore();
-			const cleanup = () => {
-				searchService.dispose();
-				contentStore.dispose();
-			};
-
 			const wantedStatuses = (parseDelimitedStringList(options.status) ?? []).map((s) => s.toLowerCase());
-			let results = searchService
-				.search({
+			let results = (
+				await core.searchRecords({
 					query: normalizedQuery,
 					types: ["decision"],
 				})
-				.filter(isDecisionSearchResult);
+			).filter(isDecisionSearchResult);
 			if (wantedStatuses.length > 0) {
 				results = results.filter((hit) => wantedStatuses.includes(hit.decision.status.trim().toLowerCase()));
 			}
@@ -5376,14 +5393,12 @@ function registerRecordCommands(parent: Command) {
 			if (outputMode === "json") {
 				const page = selectListWindow(results, listWindow);
 				printJson(decisionSearchJson(page.items, page));
-				cleanup();
 				return;
 			}
 
 			printListWindow(results, listWindow, (windowResults) =>
 				printDecisionSearchResults(windowResults, normalizedQuery),
 			);
-			cleanup();
 		});
 }
 
@@ -5544,6 +5559,13 @@ addHelpSchema(configCmd.command("set <key> <value>"), {
 				}
 			}
 
+			if (
+				key === "autoAssignDocumentIds" &&
+				applied.next.autoAssignDocumentIds &&
+				(await core.previewDocumentAdoption()).files.length
+			) {
+				throw new Error("Review existing Markdown files first with backlog doc adopt --all.");
+			}
 			await core.filesystem.saveConfig(applied.next);
 			console.log(`Set ${key} = ${value}`);
 		} catch (err) {
@@ -5957,6 +5979,7 @@ addHelpSchema(browserCmd.command("export <directory>"), {
 	arguments: [{ name: "directory", description: "Output directory (relative to the project root or absolute)" }],
 	notes: [
 		"With no section flags, exports tasks, documents, decisions, and milestones (drafts and archived records are excluded). Anyone with access to the exported static site can read the included records.",
+		"Review the output before publishing. The configured branches can include uncommitted work from linked checkouts.",
 	],
 	examples: ["backlog browser export public/backlog", "backlog browser export public/backlog --tasks --milestones"],
 })

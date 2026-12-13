@@ -1,7 +1,7 @@
 import type { AcceptanceCriterion, Decision, Document, Task } from "../types/index.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { formatSourceQuestion } from "../utils/decision-source-question.ts";
-import { stringifyFrontmatter, updateDecisionFrontmatter } from "./frontmatter.ts";
+import { patchFrontmatter, stringifyFrontmatter } from "./frontmatter.ts";
 import { parseDecision } from "./parser.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -63,6 +63,7 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		reporter: task.reporter || undefined,
 		created_date: task.createdDate,
 		updated_date: task.updatedDate || undefined,
+		field_updated_at: task.fieldUpdatedAt,
 		due_date: task.dueDate || undefined,
 		labels: task.labels,
 		milestone: task.milestone || undefined,
@@ -169,7 +170,7 @@ export function serializeDecision(decision: Decision, originalContent = ""): str
 	for (const [key, field] of Object.entries(metadataFields)) {
 		if (decision[field] !== previous[field]) metadataUpdates[key] = decision[field];
 	}
-	const updatedHeader = updateDecisionFrontmatter(header, metadataUpdates);
+	const updatedHeader = patchFrontmatter(header, metadataUpdates);
 	return updatedHeader + body;
 }
 

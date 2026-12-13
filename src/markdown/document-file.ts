@@ -7,6 +7,7 @@ import {
 	FrontmatterReferenceError,
 	normalizeYamlOpeningLine,
 	parseFrontmatter,
+	patchFrontmatter,
 	preprocessFrontmatter,
 	stringifyFrontmatter,
 } from "./frontmatter.ts";
@@ -31,6 +32,44 @@ export function readMarkdownFile(body: string, path: string, frontmatterTitle: s
 	const filename = path.slice(path.lastIndexOf("/") + 1);
 	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "") || filename;
 	return { kind: "file", id: "", path, title, rawContent: body, createdDate: "" };
+}
+
+/** Add only the ID by default. Keep the existing Markdown byte for byte,
+ * including its BOM, comments, line endings and any relative links. */
+export function addDocumentIdentity(
+	source: string,
+	id: string,
+	edits: { title?: string; labels?: string[] } = {},
+): string {
+	const header = markdownHeader(source);
+	const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
+	const newline = source.includes("\r\n") ? "\r\n" : "\n";
+	const body = source.slice((header || bom).length);
+	if (!header && /^---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[ \t]*#.*\r?\n)*[ \t]*[\w-]+\s*:/i.test(body)) {
+		throw new Error("Check the unfinished YAML header before adding a document ID.");
+	}
+	const original = header ? parseFrontmatter(preprocessFrontmatter(header)).data : {};
+	if (Object.hasOwn(original, "id"))
+		throw new Error("An ID entry already exists. Review the document before assigning an ID.");
+	const start = header.indexOf("\n") + 1;
+	const end = header.lastIndexOf("\n---") + 1;
+	const fields = header.slice(start, end);
+	const root = parseYaml(fields, { keepSourceTokens: true }).contents;
+	let updated: string;
+	if (!header) updated = `${bom}---${newline}id: ${id}${newline}---${newline}`;
+	else if (isMap(root) && root.flow && root.range) {
+		const at = start + root.range[0] + 1;
+		updated = `${header.slice(0, at)}id: ${id}${root.items.length ? ", " : ""}${header.slice(at)}`;
+	} else {
+		const indent = " ".repeat(root?.srcToken?.indent ?? 0);
+		updated = `${header.slice(0, start)}${indent}id: ${id}${newline}${header.slice(start)}`;
+	}
+	if (!isDeepStrictEqual(parseFrontmatter(preprocessFrontmatter(updated)).data, { ...original, id })) {
+		throw new FrontmatterReferenceError(id, "adding an ID would change other metadata");
+	}
+	if (edits.title !== undefined) updated = updateTitleHeader(updated, edits.title);
+	if (edits.labels !== undefined) updated = patchFrontmatter(updated, { labels: edits.labels });
+	return updated + body;
 }
 
 /** Edit the original YAML at its parsed offsets so adjacent fields keep their exact source. */

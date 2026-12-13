@@ -779,6 +779,7 @@ function finalizeChecklist(progress: ChecklistProgress): void {
 }
 
 function classifyBlockerDetails(
+	task: Task,
 	readiness: TaskReadiness,
 	graph: ReadinessGraph,
 ): {
@@ -792,7 +793,7 @@ function classifyBlockerDetails(
 	const openWorkBlockers: string[] = [];
 	const abandonedDependencies: string[] = [];
 	for (const depId of readiness.blockingDependencies) {
-		if (graph.isArchivedRecord(depId)) abandonedDependencies.push(depId);
+		if (graph.isArchivedRecord(depId, task)) abandonedDependencies.push(depId);
 		else openWorkBlockers.push(depId);
 	}
 	const baseSummary = formatReadinessBlockers({
@@ -1629,7 +1630,7 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 			task.source === "archived" || completed
 				? { isReady: false, isBlocked: false, blockingDependencies: [], missingDependencies: [] }
 				: getTaskReadiness(task, graph);
-		const blockerDetails = classifyBlockerDetails(readiness, graph);
+		const blockerDetails = classifyBlockerDetails(task, readiness, graph);
 		const isBlocked = readiness.isBlocked;
 		const isReady = !completed && !isContested && readiness.isReady && task.source !== "archived";
 

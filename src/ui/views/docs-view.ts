@@ -205,8 +205,11 @@ export async function mountDocsTab(
 		ctx.screen.render();
 	};
 
+	let generation = 0;
 	const reload = async () => {
+		const version = ++generation;
 		const rawDocs = showArchived ? await ctx.core.listArchivedDocuments() : await ctx.core.listDocuments();
+		if (version !== generation) return;
 		const labelSet = new Set<string>();
 		for (const d of rawDocs) {
 			for (const l of d.labels ?? []) labelSet.add(l);
@@ -316,7 +319,7 @@ export async function mountDocsTab(
 	const handleEdit = () =>
 		runModal(async () => {
 			const selected = currentDoc();
-			if (!selected || selected.archived) return;
+			if (!selected || selected.recordSource || selected.archived) return;
 			const filePath =
 				selected.kind === "file"
 					? join(ctx.core.filesystem.docsDir, selected.path)
@@ -334,7 +337,7 @@ export async function mountDocsTab(
 	const handleAdopt = () =>
 		runModal(async () => {
 			const selected = currentDoc();
-			if (selected?.kind !== "file") return;
+			if (selected?.kind !== "file" || selected.recordSource) return;
 			const adopted = await ctx.core.adoptDocument(selected.path);
 			preferredSelector = adopted.id;
 			ctx.onDataChanged?.();
@@ -345,7 +348,7 @@ export async function mountDocsTab(
 	const handleArchive = () =>
 		runModal(async () => {
 			const selected = currentDoc();
-			if (!selected || selected.kind === "file" || selected.archived) return;
+			if (!selected || selected.recordSource || selected.kind === "file" || selected.archived) return;
 			const ok = await openConfirmPopup({
 				screen: ctx.screen,
 				title: "Archive Document",
@@ -361,7 +364,7 @@ export async function mountDocsTab(
 	const handleRestore = () =>
 		runModal(async () => {
 			const selected = currentDoc();
-			if (!selected || selected.kind === "file" || !selected.archived) return;
+			if (!selected || selected.recordSource || selected.kind === "file" || !selected.archived) return;
 			await ctx.core.restoreContentRecord("document", selected.id);
 			ctx.onDataChanged?.();
 			await reload();
@@ -371,7 +374,7 @@ export async function mountDocsTab(
 	const handleDelete = () =>
 		runModal(async () => {
 			const selected = currentDoc();
-			if (!selected || selected.kind === "file" || !selected.archived) return;
+			if (!selected || selected.recordSource || selected.kind === "file" || !selected.archived) return;
 			const ok = await openConfirmPopup({
 				screen: ctx.screen,
 				title: "Delete Archived Document",
@@ -415,6 +418,16 @@ export async function mountDocsTab(
 	keys.bind(["x", "X"], () => void handleDelete());
 	keys.bind(["y", "Y"], () => void handleYank());
 
+	const store = await ctx.core.getContentStore();
+	const unsubscribe = store.subscribe(
+		(event) => {
+			if (event.type === "decisions") return;
+			const selected = currentDoc();
+			if (selected) preferredSelector ??= docSelector(selected);
+			void reload().catch((error) => actionBar.showNotice(error instanceof Error ? error.message : String(error)));
+		},
+		{ emitCurrent: false },
+	);
 	await reload();
 	docList.focus();
 
@@ -423,6 +436,8 @@ export async function mountDocsTab(
 		focus: () => docList.focus(),
 		onResize: () => actionBar.refresh(),
 		destroy: () => {
+			unsubscribe();
+			generation++;
 			keys.unbindAll();
 			actionBar.destroy();
 			filterStrip.destroy();

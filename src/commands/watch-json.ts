@@ -2,6 +2,10 @@ import { type FSWatcher, readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
+import { Core } from "../core/backlog.ts";
+import { mapWorkspaceProjects } from "../core/workspace.ts";
+import { BranchWatch } from "../git/branch-watch.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
 
 // The process that started this one: the parent, and also the launcher's parent when the npm launcher is the parent.
 // Captured when the CLI loads, before parsing and project lookup, so a starter that exits during setup still counts.
@@ -57,16 +61,49 @@ export function filesSignature(inputs: string[]): string {
 		.join("\n");
 }
 
-/** Stream the canonical read's bytes. Notifications are hints; a periodic stat pass repairs missed events. */
+interface WatchInputs {
+	directories: string[];
+	inputs: string[];
+	fingerprint?: string;
+}
+
+export async function watchTaskLists(
+	roots: () => Promise<string[]>,
+	read: () => Promise<string | undefined>,
+): Promise<void> {
+	const projects = new Map<string, { core: Core; observer: BranchWatch }>();
+	try {
+		await backgroundRefresh.run(true, () =>
+			watchJson(async () => {
+				const paths = new Set(await roots());
+				for (const [path, project] of projects)
+					if (!paths.has(path)) {
+						project.observer.close();
+						projects.delete(path);
+					}
+				return mapWorkspaceProjects([...paths], async (root) => {
+					const project = projects.get(root) ?? { core: new Core(root), observer: new BranchWatch() };
+					projects.set(root, project);
+					project.core.fs.invalidateConfigCache();
+					return project.core.getTaskWatchInputs(project.observer);
+				});
+			}, read),
+		);
+	} finally {
+		for (const project of projects.values()) project.observer.close();
+	}
+}
+
+/** Stream the canonical read's bytes. Re-discover projects and branches on each
+ * poll. Notifications wake the loop early, and never queue additional reads. */
 export async function watchJson(
-	directories: string[],
-	inputs: string[],
+	discover: () => Promise<WatchInputs[]>,
 	read: () => Promise<string | undefined>,
 	output: Writable = process.stdout,
 ): Promise<void> {
 	const controller = new AbortController();
 	const { signal } = controller;
-	const watchers: FSWatcher[] = [];
+	const watchers = new Map<string, FSWatcher>();
 	let seen: string | undefined;
 	let failure: Error | undefined;
 	let pending = true;
@@ -122,22 +159,46 @@ export async function watchJson(
 	output.on("error", onOutputError);
 	output.on("close", stop);
 	try {
-		// Register before reading so changes during startup always schedule another pass.
-		for (const directory of new Set(directories)) {
-			const watcher = watch(directory, { recursive: directory === directories[0] }, refresh);
-			watcher.on("error", fail);
-			watchers.push(watcher);
-		}
-		// A killed starter cannot stop the watch, so end with it like a termination request. A full read
-		// can be expensive in large projects, so an idle watch otherwise only compares stats.
+		// Check the starter even when a write blocks on an unread pipe.
 		timer = setInterval(() => {
 			if (starterExited()) onTerminate();
-			else if (filesSignature(inputs) !== seen) refresh();
+			else wake?.();
 		}, 1000);
 		while (!signal.aborted) {
+			if (!pending) {
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+				});
+				wake = undefined;
+				if (signal.aborted) break;
+				if (pending) await delay(50, undefined, { signal });
+			}
+			const notified = pending;
 			pending = false;
-			// Taken before reading: a change during the read differs from it and schedules another pass.
-			seen = filesSignature(inputs);
+			const sources = await discover();
+			if (signal.aborted) break;
+			// Bind before reading. A new task during a slow initial scan schedules another pass.
+			const directories = new Set(sources.flatMap((source) => source.directories));
+			for (const [directory, watcher] of watchers) {
+				if (!directories.has(directory)) {
+					watcher.close();
+					watchers.delete(directory);
+				}
+			}
+			for (const directory of directories) {
+				if (watchers.has(directory)) continue;
+				try {
+					const watcher = watch(directory, refresh);
+					watcher.on("error", fail);
+					watchers.set(directory, watcher);
+				} catch (error) {
+					// A project need not have tasks, archives or milestones yet.
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				}
+			}
+			const signature = JSON.stringify(sources.map(({ inputs, fingerprint }) => [filesSignature(inputs), fingerprint]));
+			if (!notified && seen === signature) continue;
+			seen = signature;
 			const value = await read();
 			// The CLI already explained validation failures on stderr. Never emit an empty
 			// replacement when no successful JSON response was produced.
@@ -146,21 +207,13 @@ export async function watchJson(
 				await write(value);
 				previous = value;
 			}
-			if (signal.aborted) break;
-			if (!pending) {
-				await new Promise<void>((resolve) => {
-					wake = resolve;
-				});
-				wake = undefined;
-			}
-			// Coalesce editor save bursts without postponing refresh indefinitely.
-			await delay(50, undefined, { signal });
+			if (pending) await delay(50, undefined, { signal });
 		}
 	} catch (error) {
 		if (!signal.aborted) throw error;
 	} finally {
 		if (timer) clearInterval(timer);
-		for (const watcher of watchers) watcher.close();
+		for (const watcher of watchers.values()) watcher.close();
 		process.off("SIGINT", onInterrupt);
 		process.off("SIGTERM", onTerminate);
 		output.off("close", stop);

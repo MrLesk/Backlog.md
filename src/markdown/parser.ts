@@ -1,4 +1,13 @@
-import type { AcceptanceCriterion, Decision, Document, Milestone, ParsedMarkdown, Task } from "../types/index.ts";
+import {
+	type AcceptanceCriterion,
+	type Decision,
+	type Document,
+	type Milestone,
+	type ParsedMarkdown,
+	TASK_FIELDS,
+	type Task,
+	type TaskFieldTimes,
+} from "../types/index.ts";
 import { parseSourceQuestion } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
@@ -58,6 +67,16 @@ function isStructuredDependency(value: unknown): boolean {
 	return Array.isArray(value) || Object.prototype.toString.call(value) === "[object Object]";
 }
 
+function readFieldTimes(value: unknown): TaskFieldTimes | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return;
+	const times: TaskFieldTimes = {};
+	for (const field of TASK_FIELDS) {
+		const time = normalizeDate((value as Record<string, unknown>)[field]);
+		if (time && Number.isFinite(Date.parse(time))) times[field] = new Date(time).toISOString();
+	}
+	return Object.keys(times).length ? times : undefined;
+}
+
 export function parseTask(content: string): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
@@ -81,6 +100,7 @@ export function parseTask(content: string): Task {
 
 	return {
 		revision: getTaskRevision(content),
+		fieldUpdatedAt: readFieldTimes(frontmatter.field_updated_at),
 		id,
 		title: String(frontmatter.title || ""),
 		status: String(frontmatter.status || ""),
@@ -174,7 +194,7 @@ export function parseDocument(content: string, path?: string): Document {
 	return {
 		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),
-		title: String(frontmatter.title || ""),
+		title: String(frontmatter.title || (path ? readMarkdownFile(rawContent, path, "").title : "")),
 		createdDate: normalizeDate(frontmatter.created_date),
 		updatedDate: frontmatter.updated_date ? normalizeDate(frontmatter.updated_date) : undefined,
 		...(typeof frontmatter.source_project === "string" && { sourceProject: frontmatter.source_project }),

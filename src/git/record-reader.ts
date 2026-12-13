@@ -1,0 +1,653 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import type { FileSystem } from "../file-system/operations.ts";
+import { type GitCheckout, readStableDirectories, stableCheckoutVersion } from "../file-system/stable-read.ts";
+import type { GitBranchTip, GitDiskChange, GitOperations } from "./operations.ts";
+
+/** Project-relative paths. Only a worktree can supply a file outside an immutable tree. */
+export interface RecordFile {
+	path: string;
+	key: string;
+	mtime?: number;
+	content?: string;
+}
+
+export interface RecordDelta {
+	tip: GitBranchTip;
+	base?: string;
+	before: Map<string, RecordFile>;
+	files: Map<string, RecordFile>;
+	/** Includes intermediate and uncommitted deletions, even after an add and remove. */
+	touched: Set<string>;
+}
+
+export interface RecordCommit {
+	id: string;
+	time: number;
+	parents: Array<{ id: string; before: RecordFile[]; after: RecordFile[] }>;
+}
+
+/** Candidate paths come from one inventory and the changed files in history.
+ * A path only counts after checking that it still exists in the selected source. */
+export class RecordLocations {
+	private readonly paths = new Map<string, Set<string>>();
+
+	add(id: string, path: string): void {
+		const paths = this.paths.get(id) ?? new Set<string>();
+		paths.add(path);
+		this.paths.set(id, paths);
+	}
+
+	pathsFor(id: string): Iterable<string> {
+		return this.paths.get(id) ?? [];
+	}
+}
+
+interface Commit {
+	id: string;
+	tree: string;
+	time: number;
+	parents: string[];
+	boundary: boolean;
+}
+
+interface TreeChange {
+	path: string;
+	before?: string;
+	after?: string;
+}
+
+function sourceKey(mode: string, oid: string, tree: string, path: string): string | undefined {
+	if (mode === "120000") return `${tree}:./${path}`;
+	if (mode.startsWith("100")) return oid;
+	return undefined;
+}
+
+function readTreePairs(raw: string): Map<string, TreeChange[]> {
+	// Each pair starts with "old-tree new-tree\n". Only change headers and
+	// paths are NUL-delimited, so several empty pairs can precede one change.
+	const pairs = new Map<string, TreeChange[]>();
+	let pair = "";
+	let changes: TreeChange[] = [];
+	const records = raw.split("\0");
+	for (let i = 0; i < records.length; i += 2) {
+		const lines = (records[i] ?? "").split("\n");
+		const header = lines.pop();
+		for (const line of lines) {
+			pair = line;
+			changes = [];
+			pairs.set(pair, changes);
+		}
+		const path = records[i + 1];
+		if (!header || !path?.toLowerCase().endsWith(".md")) continue;
+		const [from, to, oldId, newId] = header.slice(1).split(" ");
+		const [oldTree, newTree] = pair.split(" ");
+		if (!from || !to || !oldId || !newId || !oldTree || !newTree) throw new Error("Invalid Git tree difference.");
+		changes.push({ path, before: sourceKey(from, oldId, oldTree, path), after: sourceKey(to, newId, newTree, path) });
+	}
+	return pairs;
+}
+
+/** The directory changed after discovery. A new read must start from new paths. */
+export class WorktreeChangedError extends Error {
+	constructor(path: string) {
+		super(`${path} moved in another checkout. Read the updated records and try again.`);
+	}
+}
+
+async function liveChanges(
+	git: GitOperations,
+	worktree: string,
+	commit: string,
+	folders: string[],
+): Promise<GitDiskChange[]> {
+	const [tracked, untracked] = await Promise.all([
+		commit
+			? git.readGit(
+					["diff", "--name-only", "--no-renames", "--no-ext-diff", "--relative", "-z", commit, "--", ...folders],
+					undefined,
+					worktree,
+				)
+			: "",
+		git.readGit(
+			["ls-files", "-z", "--others", ...(!commit ? ["--cached"] : []), "--", ...folders],
+			undefined,
+			worktree,
+		),
+	]);
+	const markdown = (tracked + untracked).split("\0").filter((path) => /\.md$/i.test(path));
+	const paths = [...new Set(markdown)].sort();
+	const changes: GitDiskChange[] = [];
+	for (let i = 0; i < paths.length; i += 32) {
+		const batch = await Promise.all(
+			paths.slice(i, i + 32).map(async (path) => {
+				try {
+					const info = await stat(join(worktree, path), { bigint: true });
+					return {
+						path,
+						mtime: Number(info.mtimeNs) / 1e6,
+						version: `${info.ino}/${info.size}/${info.mtimeNs}/${info.ctimeNs}`,
+					};
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					return { path, mtime: 0, version: "deleted" };
+				}
+			}),
+		);
+		changes.push(...batch);
+	}
+	return changes;
+}
+
+/** These commits already reserve every tracked ID. Only the files whose
+ * contents can differ from the commit need to be opened for allocation. */
+export async function changedWorktreeFiles(git: GitOperations, fs: FileSystem, commit: string, folders: string[]) {
+	const checkout = await fs.getGitCheckout();
+	if (!checkout) return null;
+	return readStableDirectories(
+		fs.backlogDir,
+		folders.map((folder) => join(fs.rootDir, folder)),
+		async () => {
+			const files: RecordFile[] = [];
+			const removed: string[] = [];
+			for (const { path, version } of await liveChanges(git, fs.rootDir, commit, folders)) {
+				if (version === "deleted") removed.push(path);
+				else files.push({ path, key: path, content: await readFile(join(fs.rootDir, path), "utf8") });
+			}
+			return { files, removed };
+		},
+		checkout,
+	);
+}
+
+type Inventory = {
+	checkoutVersion: string;
+	tips: GitBranchTip[];
+	worktrees: Awaited<ReturnType<GitOperations["listWorktrees"]>>;
+};
+
+interface RepositoryReads {
+	inventories: Map<string, { value: Promise<Inventory>; read: () => Promise<Inventory> }>;
+	roots: Map<GitOperations, Promise<string | null>>;
+	history: Map<string, Promise<string>>;
+}
+
+const request = new AsyncLocalStorage<RepositoryReads>();
+
+/** One read-only query may span many projects in the same repository.
+ * Pin refs until every project finishes, then check them together. Sibling
+ * disk files still get checked at each project, and no cache outlives the read. */
+export async function withRepositoryReads<T>(read: () => Promise<T>): Promise<T> {
+	if (request.getStore()) return read();
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const batch: RepositoryReads = { inventories: new Map(), roots: new Map(), history: new Map() };
+		const result = await request.run(batch, read);
+		let stable = true;
+		for (const entry of batch.inventories.values()) {
+			const initial = await entry.value.catch(() => null);
+			if (initial && JSON.stringify(initial) !== JSON.stringify(await entry.read())) {
+				stable = false;
+				break;
+			}
+		}
+		if (stable) return result;
+	}
+	throw new Error("Branch refs changed repeatedly while reading the workspace. Try again.");
+}
+
+async function repositoryRoot(git: GitOperations) {
+	const roots = request.getStore()?.roots;
+	const pending = roots?.get(git) ?? git.getRepositoryRoot();
+	roots?.set(git, pending);
+	return pending;
+}
+
+async function inventory(
+	git: GitOperations,
+	root: string | null,
+	days: number,
+	checkout: GitCheckout | null,
+): Promise<Inventory> {
+	const batch = request.getStore();
+	const read = async () => {
+		const checkoutVersion = await stableCheckoutVersion(checkout);
+		const [tips, worktrees] = await Promise.all([git.listRecentBranchTips(days), git.listWorktrees()]);
+		return { tips, worktrees, checkoutVersion };
+	};
+	if (!batch || !root) return read();
+	const key = JSON.stringify([root, days, git.includeRemoteBranches]);
+	let entry = batch.inventories.get(key);
+	if (!entry) {
+		entry = { read, value: read() };
+		batch.inventories.set(key, entry);
+	}
+	const snapshot = await entry.value;
+	return { ...snapshot, tips: [...snapshot.tips] };
+}
+
+/** Enumerate refs once. A linked checkout contributes just its own dirty files. */
+export async function captureRecordTips(
+	git: GitOperations,
+	filesystem: Pick<FileSystem, "rootDir" | "backlogDirName" | "getGitCheckout">,
+	days: number,
+	folders: string[],
+): Promise<GitBranchTip[]> {
+	const root = await repositoryRoot(git);
+	const { tips, worktrees, checkoutVersion } = await inventory(
+		git,
+		root,
+		days,
+		root ? await filesystem.getGitCheckout() : null,
+	);
+	if (!root) return tips;
+	const prefix = relative(root, await realpath(filesystem.rootDir));
+	for (const worktree of worktrees) {
+		const current = resolve(root) === resolve(worktree.path);
+		const ref = worktree.branch ? `refs/heads/${worktree.branch}` : undefined;
+		const index = tips.findIndex((tip) => ref !== undefined && tip.ref === ref);
+		const branch = tips[index];
+		if (current && branch) {
+			tips[index] = { ...branch, checkoutVersion };
+			continue;
+		}
+		const project = join(worktree.path, prefix);
+		const tip: GitBranchTip = {
+			...branch,
+			commit: worktree.commit,
+			current,
+			checkoutVersion: current ? checkoutVersion : undefined,
+			ref,
+			name: worktree.branch ?? `worktree:${worktree.path}`,
+		};
+		if (!current) {
+			if (
+				!(await stat(project).then(
+					(info) => info.isDirectory(),
+					(error) => {
+						if (error.code === "ENOENT") return false;
+						throw error;
+					},
+				))
+			) {
+				if (index >= 0) tips.splice(index, 1);
+				continue;
+			}
+			tip.worktree = project;
+			tip.changes = await readStableDirectories(
+				join(project, filesystem.backlogDirName),
+				folders.map((folder) => join(project, folder)),
+				() => liveChanges(git, project, tip.commit, folders),
+				await filesystem.getGitCheckout(project),
+			);
+		}
+		if (index >= 0) tips[index] = tip;
+		else tips.push(tip);
+	}
+	return tips;
+}
+
+async function walk(git: GitOperations, positive: string[], exclude?: string): Promise<Map<string, Commit>> {
+	const graph = new Map<string, Commit>();
+	if (!positive.length) return graph;
+	const refs = [...positive, ...(exclude ? [`^${exclude}`] : [])];
+	const shared = request.getStore()?.history;
+	const key = shared ? JSON.stringify([await repositoryRoot(git), refs]) : "";
+	const read =
+		shared?.get(key) ??
+		git.readGit(["log", "--topo-order", "--boundary", "--format=%m%H %T %ct %P", "--stdin"], `${refs.join("\n")}\n`);
+	shared?.set(key, read);
+	const output = await read;
+	for (const line of output.trim().split("\n")) {
+		const [mark, tree, seconds, ...parents] = line.trimEnd().split(" ");
+		if (!mark || !tree || !seconds) continue;
+		const id = mark.slice(1);
+		graph.set(id, { id, tree, time: Number(seconds) * 1000, parents, boundary: mark.startsWith("-") });
+	}
+	return graph;
+}
+
+/** Boundaries belong to individual tips. Only a merge with multiple boundaries needs a separate merge-base query. */
+async function comparisonBases(git: GitOperations, graph: Map<string, Commit>, head: string, commits: string[]) {
+	const roots = new Map<string, Set<string>>();
+	for (const commit of [...graph.values()].reverse()) {
+		const bases = new Set<string>();
+		if (commit.boundary) {
+			bases.add(commit.id);
+		} else {
+			for (const parent of commit.parents) {
+				for (const base of roots.get(parent) ?? []) bases.add(base);
+			}
+		}
+		roots.set(commit.id, bases);
+	}
+	const bases = new Map<string, string>();
+	const boundaries = new Set<string>();
+	for (const id of commits) {
+		let candidates = [...(roots.get(id) ?? [])];
+		if (candidates.length > 1) {
+			const common = await git.readGit(["merge-base", "--all", head, id]);
+			candidates = common.trim().split("\n").sort();
+		}
+		// Opposite merges can have several best common ancestors. Use one
+		// consistently for tree differences and date edits through all of them.
+		if (candidates[0]) bases.set(id, candidates[0]);
+		for (const candidate of candidates) boundaries.add(candidate);
+	}
+	return { bases, boundaries };
+}
+
+interface Comparison {
+	commit: string;
+	base?: string;
+	pair: string;
+}
+interface History {
+	graph: Map<string, Commit>;
+	steps: RecordCommit[];
+	headPaths: string[];
+	links: string[];
+	comparisons: Map<string, Comparison>;
+	differences: Map<string, TreeChange[]>;
+	head: string;
+}
+
+/** Immutable data is cached only for the current set of commits. Disk bytes are never reused for a save. */
+export class GitRecordReader {
+	private reportedIncomplete = false;
+	private snapshot?: { key: string; history: History };
+	private blobs = new Map<string, string>();
+
+	constructor(private readonly git: GitOperations) {}
+
+	clear(): void {
+		this.snapshot = undefined;
+		this.blobs.clear();
+	}
+
+	private async readPairs(pairs: Set<string>, folders: string[]): Promise<Map<string, TreeChange[]>> {
+		if (!pairs.size) return new Map();
+		return readTreePairs(
+			await this.git.readGit(
+				["diff-tree", "--stdin", "-r", "--raw", "--no-abbrev", "--no-renames", "--relative", "-z", "--", ...folders],
+				`${[...pairs].join("\n")}\n`,
+			),
+		);
+	}
+
+	private async history(tips: readonly GitBranchTip[], folders: string[]): Promise<History> {
+		const head = tips.find((tip) => tip.current)?.commit ?? "";
+		const commits = [...new Set(tips.map((tip) => tip.commit).filter((id) => id && id !== head))].sort();
+		// Even an already merged branch can supply a new, uncommitted edit.
+		// Its checkout is the base against which to date changes on HEAD.
+		const dirty = tips
+			.filter((tip) => tip.commit && tip.changes?.length)
+			.map((tip) => tip.commit)
+			.sort();
+		const key = JSON.stringify([folders, head, commits, dirty]);
+		if (this.snapshot?.key === key) return this.snapshot.history;
+		const graph = await walk(this.git, commits, head);
+		const { bases, boundaries } = await comparisonBases(this.git, graph, head, commits);
+		const comparisons = new Map<string, Comparison>();
+		const pairs = new Set<string>();
+		let emptyTree: string | undefined;
+		for (const id of commits) {
+			const commit = graph.get(id);
+			if (!commit || commit.boundary) continue; // An ancestor has no independent changes.
+			const base = bases.get(id);
+			const baseTree = base && graph.get(base)?.tree;
+			if (!baseTree) emptyTree ??= (await this.git.readGit(["hash-object", "-t", "tree", "--stdin"], "")).trim();
+			const pair = `${baseTree || emptyTree} ${commit.tree}`;
+			comparisons.set(id, { commit: id, base, pair });
+			pairs.add(pair);
+		}
+		// Record real edits on both sides. A commit which reverted the last change
+		// can have the same final tree as its base. Its parent difference still matters.
+		const ancestors = dirty.filter((id) => !graph.has(id) || graph.get(id)?.boundary);
+		const roots = [...new Set([...boundaries, ...ancestors])];
+		if (head && roots.length && !roots.every((base) => base === head)) {
+			const root = await this.git.commonAncestor(roots);
+			for (const [id, commit] of await walk(this.git, [head], root)) graph.set(id, commit);
+		}
+		const edges = new Map<string, Array<{ id: string; pair: string }>>();
+		for (const commit of graph.values()) {
+			if (commit.boundary) continue;
+			const parents = [];
+			for (const id of commit.parents) {
+				const parent = graph.get(id);
+				if (!parent) continue;
+				const pair = `${parent.tree} ${commit.tree}`;
+				parents.push({ id, pair });
+				if (parent.tree !== commit.tree) pairs.add(pair);
+			}
+			if (parents.length) edges.set(commit.id, parents);
+		}
+		const differences = await this.readPairs(pairs, folders);
+		const steps: RecordCommit[] = [];
+		for (const [id, parents] of edges) {
+			steps.push({
+				id,
+				time: graph.get(id)?.time ?? 0,
+				parents: parents.map(({ id, pair }) => {
+					const before: RecordFile[] = [];
+					const after: RecordFile[] = [];
+					for (const change of differences.get(pair) ?? []) {
+						if (change.before) before.push({ path: change.path, key: change.before });
+						if (change.after) after.push({ path: change.path, key: change.after });
+					}
+					return { id, before, after };
+				}),
+			});
+		}
+		// A symlink's own blob can stay unchanged when its target changes
+		// outside the requested directories. Resolve it in each captured tree.
+		const headPaths: string[] = [];
+		const links: string[] = [];
+		if (head && (commits.length || dirty.length)) {
+			for (const [path, blob] of await this.git.listTreeBlobs(head, folders)) {
+				headPaths.push(path);
+				if (blob.isSymlink) links.push(path);
+			}
+		}
+		const history = { graph, comparisons, differences, head, steps, links, headPaths };
+		this.snapshot = { key, history };
+		return history;
+	}
+
+	private async hydrate(files: RecordFile[]): Promise<void> {
+		const keys = [...new Set(files.map((file) => file.key).filter((key) => !this.blobs.has(key)))];
+		for (let i = 0; i < keys.length; i += 1024) {
+			for (const [key, content] of await this.git.readBlobs(keys.slice(i, i + 1024))) this.blobs.set(key, content);
+		}
+		for (const file of files) file.content = this.blobs.get(file.key);
+	}
+
+	/** A difference alone cannot tell a rename from a second copy, or tell
+	 * whether a dependency was finished on that branch. Look up just those
+	 * other paths in one batch, never once per branch or task. */
+	async includeInherited(
+		deltas: RecordDelta[],
+		locations: RecordLocations,
+		identity: (file: RecordFile) => string | undefined,
+		references?: (file: RecordFile) => string[],
+	): Promise<Map<RecordDelta, RecordFile[]>> {
+		const lookups: { delta: RecordDelta; file: RecordFile; id: string; sameId: boolean }[] = [];
+		for (const delta of deltas) {
+			if (!delta.tip.commit) continue;
+			const claims = new Set<string>();
+			const required = new Set<string>();
+			for (const file of delta.files.values()) {
+				const id = identity(file);
+				if (!id) continue;
+				claims.add(id);
+				required.add(id);
+				for (const ref of references?.(file) ?? []) required.add(ref);
+			}
+			for (const id of required) {
+				for (const path of locations.pathsFor(id)) {
+					// The delta already accounts for replacements, deletions and disk edits.
+					if (delta.files.has(path) || delta.touched.has(path)) continue;
+					const file = { path, key: `${delta.tip.commit}:./${path}` };
+					lookups.push({ delta, file, id, sameId: claims.has(id) });
+				}
+			}
+		}
+		await this.hydrate(lookups.map(({ file }) => file));
+		const related = new Map<RecordDelta, RecordFile[]>();
+		for (const { delta, file, id, sameId } of lookups) {
+			if (file.content === undefined || identity(file) !== id) continue;
+			if (sameId) {
+				// Both filenames exist in this source. Preserve both claims for the identity check.
+				delta.before.set(file.path, file);
+				delta.files.set(file.path, file);
+			} else {
+				const list = related.get(delta) ?? [];
+				list.push(file);
+				related.set(delta, list);
+			}
+		}
+		return related;
+	}
+
+	/** A link belongs to the revision containing it. Load just that tree. */
+	async atCommit(commit: string, folders: string[]): Promise<RecordFile[]> {
+		const files: RecordFile[] = [];
+		for (const [path, blob] of await this.git.listTreeBlobs(commit, folders)) {
+			if (!/\.md$/i.test(path)) continue;
+			files.push({ path, key: blob.isSymlink ? `${commit}:./${path}` : blob.id });
+		}
+		await this.hydrate(files);
+		return files;
+	}
+
+	/**
+	 * Allocation needs the union of files at retained tips, including inherited
+	 * files which intentionally contribute nothing to a display comparison.
+	 * Start with one tree and add every distinct version introduced by the others.
+	 */
+	async occupiedFiles(tips: readonly GitBranchTip[], folders: string[]) {
+		const trees = new Set(tips.map((tip) => tip.tree).filter((value): value is string => Boolean(value)));
+		const [first] = trees;
+		if (!first) return { base: [], others: [], hasLinks: false };
+		const objects: RecordFile[] = [];
+		const baseLinks: string[] = [];
+		for (const [path, blob] of await this.git.listTreeBlobs(first, folders)) {
+			if (!/\.md$/i.test(path)) continue;
+			if (blob.isSymlink) baseLinks.push(path);
+			objects.push({ path, key: blob.isSymlink ? `${first}:./${path}` : blob.id });
+		}
+		const baseCount = objects.length;
+		trees.delete(first);
+		const pairs = new Set([...trees].map((tree) => `${first} ${tree}`));
+		for (const [pair, changes] of await this.readPairs(pairs, folders)) {
+			const seen = new Set<string>();
+			for (const { path, after } of changes) {
+				if (after) objects.push({ path, key: after });
+				seen.add(path);
+			}
+			// Only links in the common tree can be inherited. Their targets
+			// can change even when the link itself has identical bytes.
+			for (const path of baseLinks) {
+				if (!seen.has(path)) objects.push({ path, key: `${pair.split(" ")[1]}:./${path}` });
+			}
+		}
+		await this.hydrate(objects);
+		return {
+			base: objects.slice(0, baseCount),
+			others: objects.slice(baseCount),
+			hasLinks: objects.some((file) => file.key.includes(":")),
+		};
+	}
+
+	async read(
+		tips: readonly GitBranchTip[],
+		folders: string[],
+	): Promise<{ deltas: RecordDelta[]; steps: RecordCommit[]; head: string; headPaths: string[]; complete: boolean }> {
+		const { graph, comparisons, differences, steps, head, links, headPaths } = await this.history(tips, folders);
+		const results: RecordDelta[] = [];
+		const objects: RecordFile[] = [];
+		const byCommit = new Map(steps.map((step) => [step.id, step]));
+		for (const step of steps)
+			for (const parent of step.parents) {
+				for (const file of parent.before) objects.push(file);
+				for (const file of parent.after) objects.push(file);
+			}
+		for (const tip of tips) {
+			if (tip.current) continue;
+			const comparison = comparisons.get(tip.commit);
+			if (!comparison && !tip.changes?.length) continue;
+			const before = new Map<string, RecordFile>();
+			const files = new Map<string, RecordFile>();
+			const changes = comparison ? differences.get(comparison.pair) : [];
+			for (const { path, before: old, after } of changes ?? []) {
+				if (old) before.set(path, { path, key: old });
+				if (after) files.set(path, { path, key: after });
+			}
+			for (const path of links) {
+				if (before.has(path) || files.has(path)) continue;
+				before.set(path, { path, key: `${head}:./${path}` });
+				files.set(path, { path, key: `${tip.commit}:./${path}` });
+			}
+			// A net-zero edit is visible only in the first-parent changes. Include
+			// the last version of those paths, never a path that was later deleted.
+			const touched = new Set((changes ?? []).map((change) => change.path));
+			if (comparison?.base) {
+				let cursor: string | undefined = tip.commit;
+				while (cursor && cursor !== comparison.base) {
+					const parent: RecordCommit["parents"][number] | undefined = byCommit.get(cursor)?.parents[0];
+					if (!parent) break;
+					for (const file of parent.after) {
+						if (touched.has(file.path)) continue;
+						files.set(file.path, file);
+						before.set(file.path, file);
+						touched.add(file.path);
+					}
+					for (const file of parent.before) touched.add(file.path);
+					cursor = parent.id;
+				}
+			}
+			for (const { path, mtime, version } of tip.changes ?? []) {
+				if (!folders.some((folder) => path.startsWith(`${folder}/`))) continue;
+				touched.add(path);
+				if (!files.has(path) && tip.commit && !before.has(path)) {
+					before.set(path, { path, key: `${tip.commit}:./${path}` });
+				}
+				if (version === "deleted") {
+					files.delete(path);
+					continue;
+				}
+				if (!tip.worktree) throw new Error("Missing checkout for a local file.");
+				files.set(path, {
+					path,
+					key: `${tip.worktree}/${path}/${version}`,
+					mtime,
+					content: await readFile(join(tip.worktree, path), "utf8").catch((error) => {
+						if (error.code === "ENOENT") throw new WorktreeChangedError(path);
+						throw error;
+					}),
+				});
+			}
+			for (const file of before.values()) objects.push(file);
+			for (const file of files.values()) if (file.mtime === undefined) objects.push(file);
+			results.push({
+				tip: { ...tip, timestamp: graph.get(tip.commit)?.time ?? tip.timestamp },
+				base: comparison?.base,
+				touched,
+				before,
+				files,
+			});
+		}
+		await this.hydrate(objects);
+		const keep = new Set(objects.map((object) => object.key));
+		for (const key of this.blobs.keys()) if (!keep.has(key)) this.blobs.delete(key);
+		// An object name identifies required bytes. A tree:path lookup, in
+		// contrast, can legitimately miss an untracked addition or dangling link.
+		const complete = !objects.some((file) => file.content === undefined && !file.key.includes(":"));
+		if (!complete && !this.reportedIncomplete)
+			console.error(
+				"Branch results are incomplete. Some Git objects are missing. Fetch the missing history to check all records.",
+			);
+		this.reportedIncomplete = !complete;
+		return { deltas: results, steps, head, headPaths, complete };
+	}
+}

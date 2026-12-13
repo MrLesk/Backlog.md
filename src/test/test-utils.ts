@@ -15,7 +15,6 @@ import { $ } from "bun";
 import type { Core } from "../core/backlog.ts";
 import { initializeProject as initializeProjectShared } from "../core/init.ts";
 import type { FileSystem } from "../file-system/operations.ts";
-import type { GitTreeBlob } from "../git/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
@@ -66,13 +65,6 @@ export async function commitSamePathBranchTaskVariant(
 	await $`git add -- ${branchTaskPath}`.cwd(core.filesystem.rootDir).quiet();
 	await $`git commit -m "Progress padded task variant"`.cwd(core.filesystem.rootDir).quiet();
 	await $`git switch main`.cwd(core.filesystem.rootDir).quiet();
-}
-
-/**
- * Give each mocked commit/path a distinct blob ID unless a test explicitly shares content.
- */
-export function treeBlobs(commit: string, ...paths: string[]): Map<string, GitTreeBlob> {
-	return new Map(paths.map((path) => [path, { id: `${commit}:${path}`, isSymlink: false }]));
 }
 
 /**

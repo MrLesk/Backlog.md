@@ -1,12 +1,17 @@
-import type { LinkedDecisionSummary, Task, TaskDecisionNotice } from "../types/index.ts";
+import type {
+	Decision,
+	LinkedDecisionSummary,
+	LinkedDocumentSummary,
+	Task,
+	TaskDecisionNotice,
+} from "../types/index.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
-import { canonicalTaskId } from "../utils/task-id.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
-import { evaluateTaskGoverningDecisions } from "./record-links.ts";
+import { evaluateTaskGoverningDecisions, resolveTaskDocuments } from "./record-links.ts";
 import {
 	type ResolvedTaskQuestion,
 	resolveTaskCapabilities,
@@ -30,67 +35,24 @@ export interface TaskCorpus {
 	ambiguousIds?: ReadonlySet<string>;
 }
 
-/**
- * Load the corpus a read may see.
- *
- * Without cross-branch records this is the working copy including its archived tasks, which is what
- * every local task lookup already resolves against. With them, the working copy is still read as
- * written and the cross-branch store only contributes identities the working copy does not have:
- * the store resolves each identity to a single record, so merging the other way round would hide a
- * local ID that two files claim and quietly turn an ambiguous dependency into a resolved one.
- */
+/** Keep the same generation when a caller has already selected a row. */
 export async function loadTaskCorpus(
 	core: Core,
-	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
+	options: { includeCrossBranch?: boolean; refreshCrossBranch?: boolean } = {},
 ): Promise<TaskCorpus> {
-	const [workingCopyTasks, archivedTasks, config] = await Promise.all([
-		core.queryTasks({ includeCrossBranch: false }),
-		core.filesystem.listArchivedTasks(),
-		core.filesystem.loadConfig(),
-	]);
-	const statuses = config?.statuses;
-
-	if (!options.includeCrossBranch) {
-		return { tasks: workingCopyTasks, archivedTasks, statuses };
-	}
-
-	const storeTasks = await core.queryTasks({ includeCrossBranch: true });
-	const { identityIndex } = (await core.getContentStore()).getTaskCorpusSnapshot();
-	return taskCorpusFromSnapshot({
-		tasks: storeTasks,
-		activeTasks: workingCopyTasks,
-		archivedTasks,
-		config,
-		identityIndex,
-	});
+	return taskCorpusFromSnapshot(await core.readTaskSnapshot(options));
 }
 
-/** Use the working copy first, then the other branches of this same project, as the task detail read does. */
 export function taskCorpusFromSnapshot({
-	tasks: storeTasks,
-	activeTasks: workingCopyTasks,
+	tasks,
 	archivedTasks,
 	config,
 	identityIndex,
 }: TaskCorpusSnapshot): TaskCorpus {
-	const workingCopyIds = new Set(workingCopyTasks.map((task) => canonicalTaskId(task.id)));
-
-	// The cross-branch store's task list excludes archived records, so an identity that only exists
-	// as an archived record on some branch would otherwise read as missing here. Its identity index
-	// still knows those records; add the ones the local archived corpus does not already cover.
-	const localArchivedIds = new Set(archivedTasks.map((task) => canonicalTaskId(task.id)));
-	const crossBranchArchived = (identityIndex?.getTasks(true) ?? []).filter(
-		(task) => task.source === "archived" && !localArchivedIds.has(canonicalTaskId(task.id)),
-	);
-
 	return {
-		tasks: [...workingCopyTasks, ...storeTasks.filter((task) => !workingCopyIds.has(canonicalTaskId(task.id)))],
-		archivedTasks: [...archivedTasks, ...crossBranchArchived],
+		tasks,
+		archivedTasks: identityIndex?.getTasks(true).filter((task) => task.source === "archived") ?? archivedTasks,
 		statuses: config?.statuses,
-		// Both merges above resolve an ID the working copy also holds to the local record, which is
-		// the right answer for an identity only one file claims and a guess for one several do. The
-		// index knows which is which, so the collisions travel with the corpus rather than being
-		// re-derived from the records that survived the merge.
 		ambiguousIds: identityIndex?.getContestedIds(),
 	};
 }
@@ -124,6 +86,7 @@ export type TaskDetail = Task & {
 	capabilities: TaskCapabilities;
 	questionDecisionLinks?: Record<number, string>;
 	resolvedQuestions?: ResolvedTaskQuestion[];
+	resolvedDocuments?: LinkedDocumentSummary[];
 	resolvedDecisions?: LinkedDecisionSummary[];
 	decisionNotices?: TaskDecisionNotice[];
 };
@@ -142,7 +105,7 @@ export function toTaskDetail(
 	const capabilities = resolveTaskCapabilities(task, options);
 	return {
 		...task,
-		dependencyGraph: buildDependencyGraph(task, corpus),
+		dependencyGraph: buildDependencyGraph(task, { ...corpus, checkoutOnly: !task.fieldSources?.content }),
 		readiness: getTaskReadiness(task, createReadinessGraph(corpus)),
 		capabilities,
 		...(task.questions?.length ? { resolvedQuestions: resolveTaskQuestions(task, [], [], capabilities) } : {}),
@@ -169,7 +132,7 @@ export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem 
 	const blockers: string[] = [];
 	const archived: string[] = [];
 	for (const id of new Set(blockingDependencies)) {
-		(graph.isArchivedRecord(id) ? archived : blockers).push(id);
+		(graph.isArchivedRecord(id, task) ? archived : blockers).push(id);
 	}
 	return {
 		...task,
@@ -191,40 +154,60 @@ export async function loadTaskDetail(
 	task: Task,
 	options: { includeCrossBranch?: boolean; isDraft?: boolean } = {},
 ): Promise<TaskDetail> {
-	const detail = toTaskDetail(
-		task,
-		await loadTaskCorpus(core, { includeCrossBranch: Boolean(options.includeCrossBranch) }),
-		{
-			isDraft: options.isDraft,
-		},
-	);
+	const source = task.fieldSources?.content;
+	const related = source ? await core.readRelatedRecords(source) : undefined;
+	const corpus = related
+		? { tasks: related.tasks, archivedTasks: related.archivedTasks, statuses: (await core.fs.loadConfig())?.statuses }
+		: await loadTaskCorpus(core, { includeCrossBranch: options.includeCrossBranch, refreshCrossBranch: false });
+	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft });
+	if (task.documentation?.length) {
+		const documents = related?.documents ?? [
+			...(await core.fs.listDocuments()),
+			...(await core.fs.listArchivedDocuments()),
+		];
+		detail.resolvedDocuments = resolveTaskDocuments(core, task, documents);
+	}
 	const hasLinkedQuestions = task.questions?.some((q) => q.decisionId) ?? false;
 	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
 	if (!hasLinkedQuestions && !hasGoverningDecisions) return detail;
 
-	const [active, archived] = await Promise.all([
-		core.filesystem.listDecisions(),
-		core.filesystem.listArchivedDecisions(),
-	]);
+	const [active, archived] = related
+		? [related.decisions.filter((item) => !item.archived), related.decisions.filter((item) => item.archived)]
+		: await Promise.all([core.filesystem.listDecisions(), core.filesystem.listArchivedDecisions()]);
+	return { ...detail, ...resolveTaskDecisionLinks(task, detail.capabilities, active, archived) };
+}
+
+type TaskDecisionLinks = Pick<
+	TaskDetail,
+	"questionDecisionLinks" | "resolvedQuestions" | "resolvedDecisions" | "decisionNotices"
+>;
+
+export function resolveTaskDecisionLinks(
+	task: Task,
+	capabilities: TaskCapabilities,
+	active: Decision[],
+	archived: Decision[],
+): TaskDecisionLinks {
+	const links: TaskDecisionLinks = {};
 	if (task.questions?.length) {
-		const resolvedQuestions = resolveTaskQuestions(task, active, archived, detail.capabilities);
-		detail.resolvedQuestions = resolvedQuestions;
-		const links: Record<number, string> = {};
+		const resolvedQuestions = resolveTaskQuestions(task, active, archived, capabilities);
+		links.resolvedQuestions = resolvedQuestions;
+		const byQuestion: Record<number, string> = {};
 		for (const resolved of resolvedQuestions) {
 			if (resolved.status === "promoted" && resolved.linkedDecision) {
-				links[resolved.index] = resolved.linkedDecision.id;
+				byQuestion[resolved.index] = resolved.linkedDecision.id;
 			}
 		}
-		detail.questionDecisionLinks = links;
+		links.questionDecisionLinks = byQuestion;
 	}
-	if (hasGoverningDecisions) {
+	if (task.decisions?.length) {
 		const evaluated = evaluateTaskGoverningDecisions(task, active, archived);
-		detail.resolvedDecisions = evaluated.resolvedDecisions;
+		links.resolvedDecisions = evaluated.resolvedDecisions;
 		if (evaluated.decisionNotices.length > 0) {
-			detail.decisionNotices = evaluated.decisionNotices;
+			links.decisionNotices = evaluated.decisionNotices;
 		}
 	}
-	return detail;
+	return links;
 }
 
 /**
@@ -237,9 +220,9 @@ export async function loadTaskDetail(
 export async function loadTaskListItems(
 	core: Core,
 	tasks: readonly Task[],
-	options: { includeCrossBranch: boolean } = { includeCrossBranch: false },
+	options: { includeCrossBranch?: boolean } = {},
 ): Promise<TaskListItem[]> {
-	return withReadiness(tasks, await loadTaskCorpus(core, options));
+	return withReadiness(tasks, await loadTaskCorpus(core, { ...options, refreshCrossBranch: false }));
 }
 
 /**

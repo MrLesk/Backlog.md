@@ -1,14 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import lockfile from "proper-lockfile";
 import { isMap, isScalar, parseDocument as parseYamlDocument } from "yaml";
-import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
+import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "../constants/index.ts";
+import { moveWithoutReplacing } from "../core/archived-task-move.ts";
 import { findMilestoneRestoreConflict } from "../core/milestone-lifecycle.ts";
 import { attachMutationState } from "../core/mutation-state.ts";
-import { markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
-import { updateDecisionFrontmatter } from "../markdown/frontmatter.ts";
+import { addDocumentIdentity, markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
+import { patchFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
 	parseDocument,
@@ -44,7 +45,11 @@ import {
 	isDocumentFileSelector,
 	normalizeDocumentId,
 } from "../utils/document-id.ts";
-import { normalizeDocumentRelativePath, normalizeDocumentSubPath } from "../utils/document-path.ts";
+import {
+	getDocumentSubPathFromRelativePath,
+	normalizeDocumentRelativePath,
+	normalizeDocumentSubPath,
+} from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "../utils/entity-id.ts";
@@ -52,13 +57,11 @@ import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
 	extractAnyPrefix,
-	extractIdBody,
 	filenameMatchesId,
-	generateNextId,
 	idForFilename,
 	normalizeId,
 } from "../utils/prefix-config.ts";
-import { withoutVacatedTaskLinks } from "../utils/task-links.ts";
+import { canonicalTaskId } from "../utils/task-id.ts";
 import {
 	AmbiguousTaskIdError,
 	draftIdsMatchLoosely,
@@ -70,10 +73,17 @@ import {
 	normalizeTaskIdentity,
 	taskIdsEqual,
 } from "../utils/task-path.ts";
-import { getTaskRevision } from "../utils/task-revision.ts";
+import { assertTaskRevision, getTaskRevision, TaskChangedError } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { normalizeStoredTimestamp } from "../utils/utc-timestamp.ts";
 import { serializeConfig } from "./config-serialization.ts";
+import {
+	type GitCheckout,
+	MOVE_LOCK_STALE_MS,
+	moveLockPath,
+	readStableDirectories,
+	stableCheckoutVersion,
+} from "./stable-read.ts";
 
 export interface WorkingCopyTaskLists {
 	activeTasks: Task[];
@@ -95,8 +105,8 @@ interface CreateLockOptions {
 }
 
 interface CreateLockTarget {
-	targetPath: string;
 	locksDir: string;
+	project: string;
 }
 
 interface LockAttemptSettings {
@@ -305,7 +315,7 @@ function pathTakenError(path: string): Error {
  * file, for example when they differ only in letter case on a case-insensitive file system, so
  * the files are compared by identity and not by name. Links are compared as links, not followed.
  */
-async function isTakenByAnotherFile(path: string, ownPath: string): Promise<boolean> {
+async function targetStatus(path: string, ownPath: string): Promise<"free" | "own" | "taken"> {
 	const identify = async (filePath: string) => {
 		try {
 			return await lstat(filePath, { bigint: true });
@@ -315,8 +325,8 @@ async function isTakenByAnotherFile(path: string, ownPath: string): Promise<bool
 		}
 	};
 	const [taken, own] = await Promise.all([identify(path), identify(ownPath)]);
-	if (!taken) return false;
-	return !own || taken.dev !== own.dev || taken.ino !== own.ino;
+	if (!taken) return "free";
+	return own && taken.dev === own.dev && taken.ino === own.ino ? "own" : "taken";
 }
 
 export function isCreateLockError(error: unknown): error is Error {
@@ -392,6 +402,7 @@ export class FileSystem {
 	private resolvedConfigPath: string;
 	private configSource: BacklogConfigSource;
 	private readonly projectRoot: string;
+	private readonly gitCheckouts = new Map<string, GitCheckout>();
 	private cachedConfig: BacklogConfig | null = null;
 	private cachedConfigSnapshot: { path: string; content: string } | null = null;
 	private readonly parsedTaskFiles = new Map<string, ParsedTaskFile>();
@@ -724,58 +735,131 @@ export class FileSystem {
 		return error instanceof Error ? error : new Error(String(error));
 	}
 
-	private async getGitCommonDir(): Promise<string | null> {
-		try {
-			const config = await this.loadConfig();
-			if (config?.filesystemOnly) {
-				return null;
-			}
-		} catch {
-			// If config cannot be read, still try git and fall back to the backlog directory on failure.
-		}
-
-		try {
-			const subprocess = Bun.spawn(["git", "rev-parse", "--git-common-dir"], {
-				cwd: this.projectRoot,
-				stdin: "ignore",
-				stdout: "pipe",
-				stderr: "ignore",
-				env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } as Record<string, string>,
+	async getGitCheckout(projectRoot = this.projectRoot): Promise<GitCheckout | null> {
+		if ((await this.loadConfig())?.filesystemOnly) return null;
+		const known = this.gitCheckouts.get(projectRoot);
+		if (known) return known;
+		// Avoid invoking Git for ordinary filesystem projects. A checkout with
+		// broken metadata must still fail closed before using a private lock.
+		let current = await realpath(projectRoot).catch((error) => {
+			if (error.code === "ENOENT") return null;
+			throw error;
+		});
+		if (!current) return null;
+		while (!process.env.GIT_DIR) {
+			const marker = await lstat(join(current, ".git")).catch((error) => {
+				if (error.code === "ENOENT") return null;
+				throw error;
 			});
-			const stdoutPromise = subprocess.stdout ? new Response(subprocess.stdout).text() : Promise.resolve("");
-			const [exitCode, stdout] = await Promise.all([subprocess.exited, stdoutPromise]);
-			if (exitCode !== 0) return null;
-			const commonDir = stdout.trim();
-			if (!commonDir) return null;
-			return isAbsolute(commonDir) ? commonDir : resolve(this.projectRoot, commonDir);
-		} catch {
-			return null;
+			if (marker) break;
+			const parent = dirname(current);
+			if (parent === current) return null;
+			current = parent;
+		}
+		try {
+			const subprocess = Bun.spawn(
+				["git", "rev-parse", "--git-common-dir", "--git-path", "index", "--git-path", "HEAD", "--show-prefix"],
+				{
+					cwd: projectRoot,
+					stdin: "ignore",
+					stdout: "pipe",
+					stderr: "ignore",
+					env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } as Record<string, string>,
+				},
+			);
+			const [exitCode, stdout] = await Promise.all([subprocess.exited, new Response(subprocess.stdout).text()]);
+			const [commonDir, index, head, prefix = ""] = stdout.split(/\r?\n/);
+			if (exitCode !== 0 || !commonDir || !index || !head) throw new Error("Cannot locate the Git checkout.");
+			const checkout = {
+				directory: await realpath(resolve(projectRoot, commonDir)),
+				indexLock: `${resolve(projectRoot, index)}.lock`,
+				head: resolve(projectRoot, head),
+				prefix,
+			};
+			this.gitCheckouts.set(projectRoot, checkout);
+			return checkout;
+		} catch (cause) {
+			throw new Error(`Cannot locate the shared Git lock for ${projectRoot}. Check the checkout before writing.`, {
+				cause,
+			});
 		}
 	}
 
+	/** Bind an edit to the checkout that supplied its input, even if a different
+	 * branch has a task with the same ID and identical file bytes. */
+	async checkoutGuard(): Promise<() => Promise<void>> {
+		const checkout = await this.getGitCheckout();
+		const expected = await stableCheckoutVersion(checkout);
+		const directory = this.backlogDir;
+		return async () => {
+			if (directory !== this.backlogDir || expected !== (await stableCheckoutVersion(checkout)))
+				throw new Error("The checkout changed during this edit. Open the task again.");
+		};
+	}
+
 	private async getCreateLockTarget(backlogDir: string): Promise<CreateLockTarget> {
-		const commonGitDir = await this.getGitCommonDir();
+		const commonGitDir = await this.getGitCheckout();
 		if (commonGitDir) {
+			const project = `${commonGitDir.prefix}${this.backlogDirName}`;
+			const key = createHash("sha256").update(project).digest("hex");
 			return {
-				targetPath: commonGitDir,
-				locksDir: join(commonGitDir, "backlog.md", "locks"),
+				project: join(commonGitDir.directory, key),
+				locksDir: join(commonGitDir.directory, "backlog.md", "locks", key),
 			};
 		}
 
 		return {
-			targetPath: backlogDir,
+			project: backlogDir,
 			locksDir: join(backlogDir, ".locks"),
 		};
+	}
+
+	/** Coordinate the shared fields of one identity across linked checkouts. */
+	async withSharedTaskLocks<T>(ids: string[], apply: (project: string) => Promise<T>): Promise<T> {
+		const { locksDir, project } = await this.getCreateLockTarget(this.backlogDir);
+		const keys = [...new Set(ids.map((id) => canonicalTaskId(id)))].sort();
+		const acquire = async (index: number): Promise<T> => {
+			const id = keys[index];
+			if (!id) return apply(project);
+			const key = createHash("sha256").update(id).digest("hex");
+			return this.withLockTarget(
+				undefined,
+				join(locksDir, `fields-${key}`),
+				{ staleMs: DEFAULT_CREATE_LOCK_STALE_MS, retries: 0, retryDelayMs: 0 },
+				(error) => this.toTaskLockError(error, id),
+				() => acquire(index + 1),
+			);
+		};
+		return acquire(0);
 	}
 
 	// Uses a maintained lockfile with stale-lock recovery.
 	async withCreateLock<T>(fn: () => Promise<T>, options: CreateLockOptions = {}): Promise<T> {
 		const backlogDir = await this.getBacklogDir();
-		const lockTarget = await this.getCreateLockTarget(backlogDir);
+		return this.lockAllocation(await this.getCreateLockTarget(backlogDir), fn, options);
+	}
+
+	/** Order both allocation locks by the actual shared targets. The two sides
+	 * may be opened through different checkout paths in the other process. */
+	async withProjectMoveLocks<T>(other: FileSystem, fn: () => Promise<T>): Promise<T> {
+		const [a, b] = await Promise.all([
+			this.getCreateLockTarget(await this.getBacklogDir()),
+			other.getCreateLockTarget(await other.getBacklogDir()),
+		]);
+		if (a.project === b.project) throw new Error("The source and destination point to the same Backlog project.");
+		const [first, second] = a.project < b.project ? ([a, b] as const) : ([b, a] as const);
+		return this.lockAllocation(first, () => this.lockAllocation(second, fn));
+	}
+
+	private async lockAllocation<T>(
+		lockTarget: CreateLockTarget,
+		fn: () => Promise<T>,
+		options: CreateLockOptions = {},
+	): Promise<T> {
 		const timeoutMs = options.timeoutMs ?? DEFAULT_CREATE_LOCK_TIMEOUT_MS;
 		const retryDelayMs = options.retryDelayMs ?? DEFAULT_CREATE_LOCK_RETRY_DELAY_MS;
 		return await this.withLockTarget(
-			lockTarget.targetPath,
+			undefined,
 			join(lockTarget.locksDir, "create"),
 			{
 				staleMs: options.staleMs ?? DEFAULT_CREATE_LOCK_STALE_MS,
@@ -804,7 +888,7 @@ export class FileSystem {
 		if (!filePath) {
 			throw new Error(`Cannot lock task ${task.id} for editing without its file path.`);
 		}
-		return await this.withEntityLock("task", task.id, fn, filePath);
+		return await this.withEntityLock("task", canonicalTaskId(task.id), fn, filePath);
 	}
 
 	/**
@@ -865,7 +949,7 @@ export class FileSystem {
 	 * orders and deadlocking each other.
 	 */
 	async withTaskLocks<T>(tasks: Array<Pick<Task, "id" | "filePath">>, fn: () => Promise<T>): Promise<T> {
-		const uniqueTasks = Array.from(new Map(tasks.map((task) => [task.id.trim().toLowerCase(), task])).values()).sort(
+		const uniqueTasks = Array.from(new Map(tasks.map((task) => [canonicalTaskId(task.id), task])).values()).sort(
 			(left, right) => left.id.localeCompare(right.id),
 		);
 
@@ -988,6 +1072,10 @@ export class FileSystem {
 			}
 		}
 
+		if (loadedFromPath && task.revision) {
+			if (!existingTask) throw new TaskChangedError(task.id);
+			assertTaskRevision(existingTask, task.revision);
+		}
 		const persistedTaskId = existingTask?.id && taskIdsEqual(existingTask.id, task.id) ? existingTask.id : taskId;
 		const normalizedParentTaskId = task.parentTaskId
 			? normalizeId(task.parentTaskId, extractAnyPrefix(task.parentTaskId) ?? prefix)
@@ -1007,75 +1095,110 @@ export class FileSystem {
 		const content = serializeTask(normalizedTask, originalContent);
 		const titleChanged = existingTask && existingTask.title !== task.title;
 		const filepath = loadedFromPath && !titleChanged ? loadedFromPath : namedPath;
-		await this.writeRecordFile(filepath, content, loadedFromPath);
+		// An explicit path on a new task still needs an exclusive create.
+		await this.writeRecordFile(filepath, content, originalContent === undefined ? undefined : loadedFromPath);
 		if (loadedFromPath) task.filePath = filepath;
 		task.revision = getTaskRevision(content);
 		return filepath;
 	}
 
-	/**
-	 * Writes the file for `saveTask`, `saveDraft`, `saveDocument` and `saveDecision`: every save of
-	 * a record ends here. The only existing file it may replace is the one the record was loaded
-	 * from. No other file is removed, renamed or overwritten, whatever its name or its frontmatter
-	 * says.
-	 *
-	 * - Loaded from `targetPath`: the file is rewritten in place.
-	 * - Loaded from another path: the file moves to `targetPath`, as after a title change. The
-	 *   previous path is returned.
-	 * - Not loaded from a file (`loadedFromPath` undefined): the record is new and gets a new file.
-	 *
-	 * In the last two cases the target must be free. If another file is there the save fails and
-	 * changes nothing.
-	 */
+	/** Called under the record lock after an external editor has returned. */
+	async publishEditorSave(path: string, before: string, after: string, id: string): Promise<void> {
+		if ((await Bun.file(path).text()) !== before) throw new TaskChangedError(id);
+		await this.writeRecordFile(path, after, path);
+	}
+
+	// The temporary name is never Markdown. A reader with an open descriptor can finish
+	// reading the previous version even after the new directory entry is installed.
 	private async writeRecordFile(
 		targetPath: string,
 		content: string,
 		loadedFromPath: string | undefined,
 	): Promise<string | undefined> {
+		const verifyCheckout = await this.checkoutGuard();
 		await this.ensureDirectoryExists(dirname(targetPath));
-
-		if (!loadedFromPath) {
-			try {
-				// "wx" fails when anything exists at the path, so checking and writing are one step.
-				await writeFile(targetPath, content, { flag: "wx" });
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
-				throw error;
-			}
-			return undefined;
-		}
-
-		let movedFrom: string | undefined;
-		if (loadedFromPath !== targetPath) {
-			if (await isTakenByAnotherFile(targetPath, loadedFromPath)) throw pathTakenError(targetPath);
-			try {
-				await rename(loadedFromPath, targetPath);
-				movedFrom = loadedFromPath;
-			} catch (error) {
-				// The record's file is already gone, so there is nothing to move and the target is free.
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			}
-		}
+		const source = loadedFromPath && (await realpath(loadedFromPath));
+		const temp = join(dirname(source || targetPath), `.backlog-${randomUUID()}.tmp`);
+		const file = await open(temp, "wx");
 		try {
-			await Bun.write(targetPath, content);
-		} catch (error) {
-			if (movedFrom) {
-				if (await isTakenByAnotherFile(movedFrom, targetPath)) {
-					throw new Error(
-						`Could not write ${targetPath} or restore its original name because ${movedFrom} is now in use.`,
-						{ cause: error },
-					);
-				}
-				await rename(targetPath, movedFrom);
+			try {
+				if (source) await file.chmod((await stat(source)).mode & 0o777);
+				await file.writeFile(content);
+			} finally {
+				await file.close();
 			}
+			await verifyCheckout();
+			if (!loadedFromPath || !source) {
+				// Claim a new name only after writing every byte. Never overwrite an existing file.
+				await link(temp, targetPath);
+				return;
+			}
+			if (loadedFromPath === targetPath) {
+				await rename(temp, source);
+				return;
+			}
+			await this.withRecordMove(async () => {
+				const status = await targetStatus(targetPath, loadedFromPath);
+				if (status === "taken") throw pathTakenError(targetPath);
+				// A case-only rename can already point at the source on this filesystem.
+				if (status === "own") {
+					await rename(loadedFromPath, targetPath);
+				} else {
+					await moveWithoutReplacing(loadedFromPath, targetPath);
+				}
+				try {
+					await rename(temp, await realpath(targetPath));
+				} catch (error) {
+					if (status === "own") await rename(targetPath, loadedFromPath);
+					else await moveWithoutReplacing(targetPath, loadedFromPath);
+					throw error;
+				}
+			});
+			return loadedFromPath;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
 			throw error;
+		} finally {
+			await unlink(temp).catch((error) => {
+				if (error.code !== "ENOENT") throw error;
+			});
 		}
-		return movedFrom;
 	}
 
-	async readWorkingCopyTaskLists(): Promise<WorkingCopyTaskLists> {
-		const [activeTasks, archivedTasks] = await Promise.all([this.listTasks(), this.listArchivedTasks()]);
-		return { activeTasks, archivedTasks };
+	// Directory moves are short. Only movers wait for each other. Ordinary edits on
+	// independent files and all stable reads can proceed in parallel.
+	async withRecordMove<T>(move: () => Promise<T>): Promise<T> {
+		return this.withLockTarget(
+			undefined,
+			moveLockPath(this.backlogDir),
+			{ staleMs: MOVE_LOCK_STALE_MS, retries: 200, retryDelayMs: 10 },
+			(error) => this.toTaskLockError(error, "record move"),
+			move,
+		);
+	}
+
+	async withDependencyLock<T>(apply: () => Promise<T>): Promise<T> {
+		// Creates, promotions and deletion cleanup also validate the dependency graph.
+		const { locksDir } = await this.getCreateLockTarget(this.backlogDir);
+		return this.withLockTarget(
+			undefined,
+			join(locksDir, "create"),
+			{ staleMs: DEFAULT_CREATE_LOCK_STALE_MS, retries: 0, retryDelayMs: 0 },
+			(error) => this.toTaskLockError(error, "task dependencies"),
+			apply,
+		);
+	}
+
+	async readWorkingCopyTaskLists(readActive = () => this.listTasks()): Promise<WorkingCopyTaskLists> {
+		return readStableDirectories(
+			this.backlogDir,
+			[this.tasksDir, this.completedTasksDir, this.archiveTasksDir],
+			async () => {
+				const [activeTasks, archivedTasks] = await Promise.all([readActive(), this.listArchivedTasks()]);
+				return { activeTasks, archivedTasks };
+			},
+			await this.getGitCheckout(),
+		);
 	}
 
 	async loadTask(taskId: string, readTasks = () => this.readWorkingCopyTaskLists()): Promise<Task | null> {
@@ -1148,6 +1271,11 @@ export class FileSystem {
 		return structuredClone(parsed);
 	}
 
+	async readActiveTaskFile(filepath: string, cacheEpoch = this.taskParseCacheEpoch): Promise<Task> {
+		const [task, info] = await Promise.all([this.readParsedTaskFile(filepath, cacheEpoch), stat(filepath)]);
+		return { ...normalizeTaskIdentity(task), filePath: filepath, lastModified: info.mtime };
+	}
+
 	private async readTaskFiles(
 		directory: string,
 		files: string[],
@@ -1175,9 +1303,11 @@ export class FileSystem {
 				if (!file) continue;
 				const filepath = join(directory, file);
 				try {
-					const parsed = await this.readParsedTaskFile(filepath, cacheEpoch);
-					const task = options.normalizeIdentity ? normalizeTaskIdentity(parsed) : parsed;
-					tasks[index] = { ...task, filePath: filepath };
+					if (options.normalizeIdentity) tasks[index] = await this.readActiveTaskFile(filepath, cacheEpoch);
+					else {
+						const [parsed, info] = await Promise.all([this.readParsedTaskFile(filepath, cacheEpoch), stat(filepath)]);
+						tasks[index] = { ...parsed, filePath: filepath, lastModified: info.mtime };
+					}
 				} catch (error) {
 					if (process.env.DEBUG) {
 						console.error(`Failed to parse ${options.debugLabel} ${filepath}`, error);
@@ -1279,15 +1409,10 @@ export class FileSystem {
 			const targetPath = join(archiveDraftsDir, filename);
 
 			const content = await Bun.file(sourcePath).text();
-			await this.ensureDirectoryExists(dirname(targetPath));
-			try {
-				await writeFile(targetPath, content, { flag: "wx" });
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
-				throw error;
-			}
-
-			await unlink(sourcePath);
+			await this.withRecordMove(async () => {
+				await this.writeRecordFile(targetPath, content, undefined);
+				await unlink(sourcePath);
+			});
 
 			return { sourcePath, targetPath };
 		});
@@ -1303,15 +1428,10 @@ export class FileSystem {
 		return await this.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
 			const targetPath = join(draftsDir, basename(sourcePath));
 			const content = await Bun.file(sourcePath).text();
-			await this.ensureDirectoryExists(dirname(targetPath));
-			try {
-				await writeFile(targetPath, content, { flag: "wx" });
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pathTakenError(targetPath);
-				throw error;
-			}
-
-			await unlink(sourcePath);
+			await this.withRecordMove(async () => {
+				await this.writeRecordFile(targetPath, content, undefined);
+				await unlink(sourcePath);
+			});
 			return { sourcePath, targetPath };
 		});
 	}
@@ -1341,102 +1461,38 @@ export class FileSystem {
 		}
 	}
 
-	async promoteDraft(draftId: string): Promise<boolean> {
-		// Whole-file operation: filename binding decides which file is promoted; frontmatter
-		// equivalence is not required. Duplicate numeric identities still fail closed.
-		const sourcePath = await this.resolveDraftFilePath(draftId);
-		if (!sourcePath) return false;
-
-		try {
-			return await this.withCreateLock(async () => {
-				const draft = await this.loadDraftFromFile(sourcePath);
-				if (!draft) return false;
-
-				// Get task prefix from config (default: "task")
-				const config = await this.loadConfig();
-				const taskPrefix = config?.prefixes?.task ?? "task";
-
-				// Get existing task IDs to generate next ID
-				// Include both active and archived tasks to prevent ID collisions
-				const existingTasks = await this.listTasks();
-				const archivedTasks = await this.listArchivedTasks();
-				const existingIds = [...existingTasks, ...archivedTasks].map((t) => t.id);
-
-				// Generate new task ID
-				const newTaskId = generateNextId(existingIds, taskPrefix, config?.zeroPaddedIds);
-
-				const promotedStatus =
-					!draft.status || draft.status.trim().toLowerCase() === "draft"
-						? config?.defaultStatus || FALLBACK_STATUS
-						: draft.status;
-
-				// Draft-only statuses should enter the normal task workflow.
-				const promotedTask: Task = {
-					...draft,
-					id: newTaskId,
-					status: promotedStatus,
-					// The path must be cleared so the save writes a new file. Left set, the save would take
-					// over the source file, and removing the source afterwards would delete the only copy.
-					filePath: undefined,
-				};
-
-				await this.saveTask(promotedTask, await Bun.file(sourcePath).text());
-
-				// Delete old draft file
-				await unlink(sourcePath);
-
-				return true;
-			});
-		} catch (error) {
-			if (isCreateLockError(error) || isAmbiguousTaskIdError(error)) {
+	/** Publish the new identity before removing the exact file we read. Both
+	 * directions use the same move lock so readers never accept both copies. */
+	async moveTaskBetweenStates(source: Task, next: Task, destination: "task" | "draft"): Promise<string> {
+		const path = source.filePath;
+		if (!path) throw new TaskChangedError(source.id);
+		return this.withRecordMove(async () => {
+			const content = await Bun.file(path).text();
+			const revision = getTaskRevision(content);
+			if (source.revision && source.revision !== revision) throw new TaskChangedError(source.id);
+			next.filePath = undefined;
+			const saved = destination === "draft" ? await this.saveDraft(next, content) : await this.saveTask(next, content);
+			try {
+				if (getTaskRevision(await Bun.file(path).text()) !== revision) throw new TaskChangedError(source.id);
+				await unlink(path);
+			} catch (error) {
+				try {
+					if (getTaskRevision(await Bun.file(saved).text()) !== next.revision) throw new TaskChangedError(next.id);
+					await unlink(saved);
+				} catch (cleanupError) {
+					const failure =
+						destination === "draft"
+							? attachMutationState(error, "demotionState", "partial")
+							: new Error(
+									`Could not finish promotion. Check the original draft at ${path} and the new task at ${saved}.`,
+								);
+					failure.cause = cleanupError;
+					throw failure;
+				}
 				throw error;
 			}
-			return false;
-		}
-	}
-
-	// Core's vacated-ID cleanup owns the task, draft and allocator locks for this move and its cleanup.
-	async demoteTask(taskId: string, onMoved?: (fromPath: string, toPath: string) => void): Promise<boolean> {
-		// Load the task. A missing task is the only false result; filesystem failures must reach
-		// callers so the Web API can distinguish an operational failure from a 404.
-		const task = await this.loadTask(taskId);
-		if (!task?.filePath) return false;
-
-		// Generate new draft ID
-		// Draft prefix is always "draft" (not configurable like task prefix)
-		const config = await this.loadConfig();
-		const newDraftId = generateNextId(await this.listOccupiedDraftIds(), "draft", config?.zeroPaddedIds);
-
-		// Update task with new draft ID and save as draft. The record's own links are cleaned of
-		// the task ID it vacates here: carried into the draft, such a link would rebind to
-		// whatever task is allocated that ID next.
-		const demotedDraft: Task = {
-			...(withoutVacatedTaskLinks(task, task.id) ?? task),
-			id: newDraftId,
-			// The path must be cleared so the save writes a new file. Left set, the save would take
-			// over the source file, and removing the source afterwards would delete the only copy.
-			filePath: undefined,
-		};
-
-		const savedPath = await this.saveDraft(demotedDraft, await Bun.file(task.filePath).text());
-
-		// Delete old task file. If that fails, remove the newly written draft so a retry cannot
-		// encounter two copies of the task.
-		try {
-			await unlink(task.filePath);
-		} catch (error) {
-			try {
-				await unlink(savedPath);
-			} catch (cleanupError) {
-				const failure = attachMutationState(error, "demotionState", "partial");
-				failure.cause = cleanupError;
-				throw failure;
-			}
-			throw error;
-		}
-		onMoved?.(task.filePath, savedPath);
-
-		return true;
+			return saved;
+		});
 	}
 
 	// Draft operations
@@ -1444,6 +1500,9 @@ export class FileSystem {
 		const { id: draftId, filePath: filepath, loadedFromPath } = await this.resolveTaskWriteTarget(task, true);
 		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
 		const originalContent = sourceContent ?? ((await originalFile?.exists()) ? await originalFile?.text() : undefined);
+		if (loadedFromPath && task.revision && (!originalContent || getTaskRevision(originalContent) !== task.revision)) {
+			throw new TaskChangedError(task.id);
+		}
 		normalizeRecordTimestamps(task);
 		// Normalize the draft ID to uppercase before serialization
 		const content = serializeTask({ ...task, id: draftId }, originalContent);
@@ -1697,27 +1756,41 @@ export class FileSystem {
 		return { duplicates, unreadable, drifted };
 	}
 
-	// Decision log operations
+	/** A generated name has no identity role. Claim it with an exclusive write,
+	 * even after checking for an available suffix under the allocation lock. */
+	private async availableName(directory: string, preferred: string): Promise<string> {
+		const name = requireRecordFilename(preferred, "Record");
+		const stem = name.slice(0, -3);
+		for (let number = 1; ; number++) {
+			const candidate = number === 1 ? name : `${stem}-${number}${name.slice(-3)}`;
+			try {
+				await lstat(join(directory, candidate));
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return candidate;
+				throw error;
+			}
+		}
+	}
+
 	/**
-	 * Saves a decision in the decisions folder. `movedFrom` is the previous path of its file when the
-	 * save renamed it.
+	 * Save a decision at its original path, including after a title edit.
 	 *
 	 * An archived decision is refused here as well as by core, which answers the user. This save
 	 * writes in the decisions folder only, so it would leave the archived file where it is and write a
 	 * second file for the same ID.
 	 */
 	async saveDecision(decision: Decision): Promise<{ filepath: string; movedFrom: string | undefined }> {
+		if (decision.recordSource)
+			throw new Error(`Decision ${decision.id} belongs to ${decision.recordSource.branch} and is read-only here.`);
 		if (decision.archived) {
 			throw new Error(`Cannot save decision ${decision.id}: it is archived, and archived decisions are read-only.`);
 		}
-		// The file name always starts with a lower-case "decision-", whatever letter case the stored ID uses.
-		const filename = requireRecordFilename(
-			`decision-${extractIdBody(decision.id, "decision")} - ${this.sanitizeFilename(decision.title)}.md`,
-			"Decision",
-		);
+		if (/[\\/]/.test(decision.id)) throw new Error("Decision ID must not contain a folder separator.");
 		const decisionsDir = await this.getDecisionsDir();
-		const filepath = join(decisionsDir, filename);
 		const loadedFromPath = decision.path ? this.contentRecordFilePath("decision", decision) : undefined;
+		const filepath =
+			loadedFromPath ??
+			join(decisionsDir, await this.availableName(decisionsDir, `${this.sanitizeFilename(decision.title)}.md`));
 		// Keep a BOM and refuse invalid UTF-8 rather than silently replacing bytes during a save.
 		const bytes = loadedFromPath ? await readFile(loadedFromPath) : undefined;
 		const originalContent = bytes?.toString("utf8");
@@ -1725,6 +1798,9 @@ export class FileSystem {
 			throw new Error(`Cannot save ${decision.id}: its file is not valid UTF-8 text.`);
 		}
 
+		if (originalContent !== undefined && !decisionIdsEqual(parseDecision(originalContent).id, decision.id)) {
+			throw new Error(`Cannot save ${decision.id}. The file at ${decision.path} has a different ID.`);
+		}
 		const movedFrom = await this.writeRecordFile(
 			filepath,
 			serializeDecision(decision, originalContent),
@@ -1758,20 +1834,31 @@ export class FileSystem {
 		document: Document,
 		subPath = "",
 	): Promise<{ relativePath: string; movedFrom: string | undefined }> {
+		if (document.recordSource)
+			throw new Error(`Document ${document.id} belongs to ${document.recordSource.branch} and is read-only here.`);
 		if (document.kind === "file") throw new Error("A Markdown file must be edited at its existing path.");
 		if (document.archived) {
 			throw new Error(`Cannot save document ${document.id}: it is archived, and archived documents are read-only.`);
 		}
 		const docsDir = await this.getDocsDir();
-		const canonicalId = normalizeDocumentId(document.id);
-		const filename = requireRecordFilename(`${canonicalId} - ${this.sanitizeFilename(document.title)}.md`, "Document");
-		document.id = canonicalId;
-		const normalizedSubPath = normalizeDocumentSubPath(subPath);
-		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
-		const filepath = join(docsDir, ...relativePath.split("/"));
+		if (/[\\/]/.test(document.id)) throw new Error("Document ID must not contain a folder separator.");
+		document.id = normalizeDocumentId(document.id);
+		const normalizedSubPath =
+			subPath === getDocumentSubPathFromRelativePath(document.path) ? subPath : normalizeDocumentSubPath(subPath);
 		const loadedFromPath = document.path ? this.contentRecordFilePath("document", document) : undefined;
-		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
-		const originalContent = (await originalFile?.exists()) ? await originalFile?.text() : undefined;
+		const directory = join(docsDir, normalizedSubPath);
+		const filename = loadedFromPath
+			? basename(loadedFromPath)
+			: await this.availableName(directory, `${this.sanitizeFilename(document.title)}.md`);
+		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
+		const filepath = join(directory, filename);
+		const originalContent = loadedFromPath ? await this.readDocumentSource(document) : undefined;
+		if (
+			originalContent !== undefined &&
+			!documentIdsEqual(parseDocument(originalContent, document.path).id, document.id)
+		) {
+			throw new Error(`Cannot save ${document.id}. The file at ${document.path} has a different ID.`);
+		}
 
 		normalizeRecordTimestamps(document);
 		const movedFrom = await this.writeRecordFile(
@@ -1785,29 +1872,22 @@ export class FileSystem {
 	}
 
 	async adoptDocumentFile(
-		sourceFile: MarkdownDocumentFile,
-		adopted: ManagedDocument,
-		subPath = "",
-	): Promise<{ relativePath: string; movedFrom: string | undefined; absolutePath: string }> {
-		const docsDir = await this.getDocsDir();
-		const canonicalId = normalizeDocumentId(adopted.id);
-		const filename = requireRecordFilename(`${canonicalId} - ${this.sanitizeFilename(adopted.title)}.md`, "Document");
-		adopted.id = canonicalId;
-		const normalizedSubPath = normalizeDocumentSubPath(subPath);
-		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
-		const filepath = join(docsDir, ...relativePath.split("/"));
-		const loadedFromPath = this.contentRecordFilePath("document", sourceFile);
-		const rawOriginal = await this.readDocumentSource(sourceFile);
-		const originalWithHeader = markdownHeader(rawOriginal) ? rawOriginal : undefined;
-
-		normalizeRecordTimestamps(adopted);
-		const movedFrom = await this.writeRecordFile(
-			filepath,
-			serializeDocument(adopted, originalWithHeader),
-			loadedFromPath,
-		);
-		adopted.path = relativePath;
-		return { relativePath, movedFrom, absolutePath: filepath };
+		source: MarkdownDocumentFile,
+		id: string,
+		edits: { title?: string; labels?: string[] },
+		expectedRevision?: string,
+	): Promise<ManagedDocument> {
+		const path = this.contentRecordFilePath("document", source);
+		const before = await this.readDocumentSource(source);
+		if (expectedRevision && createHash("sha256").update(before).digest("hex") !== expectedRevision)
+			throw new Error(`${source.path} changed after review.`);
+		const after = addDocumentIdentity(before, id, edits);
+		const result = parseDocument(after, source.path);
+		if (result.kind === "file" || result.id !== id) throw new Error(`Cannot assign ${id} to ${source.path}.`);
+		if ((await this.readDocumentSource(source)) !== before)
+			throw new Error(`${source.path} changed during adoption. Review it and retry.`);
+		await this.writeRecordFile(path, after, path);
+		return result;
 	}
 
 	/** Publish at the destination before consuming the exact source. The temporary receipt makes an interrupted move retryable across volumes. */
@@ -1836,16 +1916,13 @@ export class FileSystem {
 			const header = markdownHeader(original);
 			if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
 			published =
-				updateDecisionFrontmatter(header, {
+				patchFrontmatter(header, {
 					id: workspaceId,
 					source_project: projectId,
 					source_decision: record.id,
 					promotion_pending: { sourceHash, sourceFile: basename(from) },
 				}) + original.slice(header.length);
-			const name = requireRecordFilename(
-				`${workspaceId} - ${destination.sanitizeFilename(record.title)}.md`,
-				"Decision",
-			);
+			const name = await destination.availableName(destination.decisionsDir, basename(from));
 			target = join(destination.decisionsDir, name);
 			await destination.writeRecordFile(target, published, undefined);
 		}
@@ -1867,7 +1944,7 @@ export class FileSystem {
 		const target = this.contentRecordFilePath("decision", decision);
 		const published = await readFile(target, "utf8");
 		const header = markdownHeader(published);
-		const final = updateDecisionFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
+		const final = patchFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
 		await this.writeRecordFile(target, final, target);
 		return { ...parseDecision(final), path: decision.path };
 	}
@@ -1886,17 +1963,14 @@ export class FileSystem {
 		if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
 		const keepQuestionLink = !record.sourceProject || record.sourceProject === targetProjectId;
 		const published =
-			updateDecisionFrontmatter(header, {
+			patchFrontmatter(header, {
 				id: projectDecisionId,
 				source_project: undefined,
 				source_decision: undefined,
 				promotion_pending: undefined,
 				...(!keepQuestionLink ? { source_question: undefined, answer_promotion: undefined } : {}),
 			}) + original.slice(header.length);
-		const name = requireRecordFilename(
-			`${projectDecisionId} - ${destination.sanitizeFilename(record.title)}.md`,
-			"Decision",
-		);
+		const name = await destination.availableName(destination.decisionsDir, basename(from));
 		const target = join(destination.decisionsDir, name);
 		await destination.writeRecordFile(target, published, undefined);
 		try {
@@ -1941,11 +2015,11 @@ export class FileSystem {
 			const header = markdownHeader(original);
 			const sourceRelative = normalizeDocumentRelativePath(record.path ?? basename(from));
 			const slashIndex = sourceRelative.lastIndexOf("/");
-			const subPath = slashIndex > 0 ? normalizeDocumentSubPath(sourceRelative.slice(0, slashIndex)) : "";
+			const subPath = slashIndex > 0 ? sourceRelative.slice(0, slashIndex) : "";
 			if (header) {
 				const rawSuffix = original.slice(header.length);
 				published =
-					updateDecisionFrontmatter(header, {
+					patchFrontmatter(header, {
 						id: workspaceId,
 						source_project: projectId,
 						source_document: record.id,
@@ -1961,10 +2035,7 @@ export class FileSystem {
 					pendingPromotion: { sourceHash: sourceHash ?? "", sourceFile: sourceRelative },
 				});
 			}
-			const name = requireRecordFilename(
-				`${workspaceId} - ${destination.sanitizeFilename(record.title)}.md`,
-				"Document",
-			);
+			const name = await destination.availableName(join(destination.docsDir, subPath), basename(from));
 			targetRelativePath = subPath ? `${subPath}/${name}` : name;
 			target = join(destination.docsDir, ...targetRelativePath.split("/"));
 			await destination.writeRecordFile(target, published, undefined);
@@ -1990,7 +2061,7 @@ export class FileSystem {
 		const target = this.contentRecordFilePath("document", document);
 		const published = await readFile(target, "utf8");
 		const header = markdownHeader(published);
-		const final = updateDecisionFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
+		const final = patchFrontmatter(header, { promotion_pending: undefined }) + published.slice(header.length);
 		await this.writeRecordFile(target, final, target);
 		const parsed = parseDocument(final, document.path);
 		if (parsed.kind === "file") throw new Error(`Document ${document.id} lost its managed identity.`);
@@ -2010,12 +2081,12 @@ export class FileSystem {
 		const header = markdownHeader(original);
 		const sourceRelative = normalizeDocumentRelativePath(record.path ?? basename(from));
 		const slashIndex = sourceRelative.lastIndexOf("/");
-		const subPath = slashIndex > 0 ? normalizeDocumentSubPath(sourceRelative.slice(0, slashIndex)) : "";
+		const subPath = slashIndex > 0 ? sourceRelative.slice(0, slashIndex) : "";
 		let published: string;
 		if (header) {
 			const rawSuffix = original.slice(header.length);
 			published =
-				updateDecisionFrontmatter(header, {
+				patchFrontmatter(header, {
 					id: projectDocId,
 					source_project: undefined,
 					source_document: undefined,
@@ -2031,10 +2102,7 @@ export class FileSystem {
 				pendingPromotion: undefined,
 			});
 		}
-		const name = requireRecordFilename(
-			`${projectDocId} - ${destination.sanitizeFilename(record.title)}.md`,
-			"Document",
-		);
+		const name = await destination.availableName(join(destination.docsDir, subPath), basename(from));
 		const targetRelativePath = subPath ? `${subPath}/${name}` : name;
 		const target = join(destination.docsDir, ...targetRelativePath.split("/"));
 		await destination.writeRecordFile(target, published, undefined);
@@ -2092,13 +2160,17 @@ export class FileSystem {
 	private async readDecisionsIn(directory: string, unreadable?: string[]): Promise<Decision[]> {
 		try {
 			const decisionFiles = await Array.fromAsync(
-				new Bun.Glob("decision-*.md").scan({ cwd: directory, followSymlinks: true }),
+				new Bun.Glob("*.[mM][dD]").scan({ cwd: directory, followSymlinks: true, dot: true }),
 			);
 			const decisions: Decision[] = [];
 			for (const file of decisionFiles) {
 				try {
 					const content = await Bun.file(join(directory, file)).text();
-					decisions.push({ ...parseDecision(content), path: file });
+					const decision = parseDecision(content);
+					// Keep malformed decision records visible to doctor. An ordinary
+					// note without decision metadata is not a decision.
+					if (decisionIdKey(decision.id) || decision.title || /^decision-/i.test(file))
+						decisions.push({ ...decision, path: file });
 				} catch {
 					// One malformed file must not hide every other decision from lookups.
 					unreadable?.push(file);
@@ -2140,13 +2212,11 @@ export class FileSystem {
 	): Promise<Document[]> {
 		const docs: Document[] = [];
 		for (const relativePath of await this.findDocumentFiles(directory, otherDocumentsDir, unreadable)) {
-			if (directory === this.archiveDocsDir && basename(relativePath).toLowerCase() === "readme.md") continue;
 			try {
-				const content = await readFile(join(directory, ...relativePath.split("/")), "utf8");
-				const document =
-					directory === this.docsDir
-						? parseDocument(content, relativePath)
-						: { ...parseDocument(content), path: relativePath };
+				const bytes = await readFile(join(directory, ...relativePath.split("/")));
+				const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+				const document = parseDocument(content, relativePath);
+				if (directory === this.archiveDocsDir && document.kind === "file") continue;
 				docs.push(document);
 			} catch {
 				// One malformed file must not hide every other document from lookups.
@@ -2978,6 +3048,7 @@ ${description || `Milestone: ${title}`}`,
 		config.filesystemOnly = readBoolean("filesystem_only");
 		config.zeroPaddedIds = readNumber("zero_padded_ids");
 		config.bypassGitHooks = readBoolean("bypass_git_hooks");
+		config.autoAssignDocumentIds = readBoolean("auto_assign_document_ids");
 		config.checkActiveBranches = readBoolean("check_active_branches");
 		config.activeBranchDays = readNumber("active_branch_days");
 		config.onStatusChange = readString("onStatusChange");
@@ -3011,6 +3082,7 @@ ${description || `Milestone: ${title}`}`,
 			filesystemOnly: config.filesystemOnly,
 			zeroPaddedIds: config.zeroPaddedIds,
 			bypassGitHooks: config.bypassGitHooks,
+			autoAssignDocumentIds: config.autoAssignDocumentIds,
 			checkActiveBranches: config.checkActiveBranches,
 			activeBranchDays: config.activeBranchDays,
 			onStatusChange: config.onStatusChange,

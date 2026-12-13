@@ -8,14 +8,15 @@ import { initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
 import { normalizeSearchRequest } from "../core/search-filters.ts";
-import type { SearchService } from "../core/search-service.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
+import { TaskAssignmentConflict } from "../core/task-fields.ts";
 import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
 import { readWorkspaceProjectCounts, readWorkspaceProjectData } from "../core/workspace.ts";
+import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-system/operations.ts";
-import { watchProjectRecords } from "../file-system/watch-project-records.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
 import type { Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
@@ -97,7 +98,6 @@ export class BrowserProject {
 	private readonly overviewSockets = new Set<ServerWebSocket<ProjectSocketData>>();
 	private stopOverviewWatcher?: () => void;
 	private contentStore: ContentStore | null = null;
-	private searchService: SearchService | null = null;
 	private servicesReadyPromise: Promise<void> | null = null;
 	private servicesInitialized = false;
 	private browserLoadingState: BrowserLoadingState = { type: "loading", message: null };
@@ -109,8 +109,9 @@ export class BrowserProject {
 	constructor(
 		projectPath: string,
 		readonly id?: string,
+		private readonly overviewWatch = new WorkspaceWatch(),
 	) {
-		this.core = new Core(projectPath, { enableWatchers: true });
+		this.core = new Core(projectPath, { enableWatchers: !id });
 		if (id) this.core.filesystem.pinBacklogDirectory();
 		this.basePath = id ? projectPageBase(id) : "";
 	}
@@ -142,7 +143,7 @@ export class BrowserProject {
 	}
 
 	private async initializeServices(): Promise<void> {
-		const store = await this.core.getContentStore((message) => {
+		const store = await this.core.openLiveSession((message) => {
 			this.publishBrowserLoadingState({ type: "loading", message });
 		});
 		this.contentStore = store;
@@ -170,8 +171,6 @@ export class BrowserProject {
 			});
 		}
 
-		const search = await this.core.getSearchService();
-		this.searchService = search;
 		this.servicesInitialized = true;
 	}
 
@@ -181,14 +180,6 @@ export class BrowserProject {
 			throw new Error("Content store not initialized");
 		}
 		return this.contentStore;
-	}
-
-	private async getSearchServiceInstance(): Promise<SearchService> {
-		await this.ensureServicesReady();
-		if (!this.searchService) {
-			throw new Error("Search service not initialized");
-		}
-		return this.searchService;
 	}
 
 	private broadcastDataUpdated(scope: "tasks" | "milestones" = "tasks") {
@@ -231,8 +222,8 @@ export class BrowserProject {
 		if (ws.data.overview) {
 			this.overviewSockets.add(ws);
 			try {
-				this.stopOverviewWatcher ??= watchProjectRecords(
-					this.core.filesystem,
+				this.stopOverviewWatcher ??= this.overviewWatch.watch(
+					this.core,
 					(change) => this.broadcast(change === "config" ? "config-updated" : "tasks-updated", this.overviewSockets),
 					(error) => this.overviewWatchFailed(error),
 				);
@@ -277,9 +268,11 @@ export class BrowserProject {
 			const query = new URL(req.url).searchParams;
 			const withRecords = query.get("records") === "true";
 			return Response.json(
-				withRecords
-					? await readWorkspaceProjectData(this.core)
-					: await readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true"),
+				await backgroundRefresh.run(true, async () =>
+					withRecords
+						? await readWorkspaceProjectData(this.core)
+						: await readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true"),
+				),
 			);
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
@@ -421,7 +414,6 @@ export class BrowserProject {
 
 		this.core.disposeSearchService();
 		this.core.disposeContentStore();
-		this.searchService = null;
 		this.contentStore = null;
 		this.servicesReadyPromise = null;
 		this.servicesInitialized = false;
@@ -602,13 +594,7 @@ export class BrowserProject {
 				return Response.json({ error: normalized.error }, { status: 400 });
 			}
 
-			const servicesWereReady = this.servicesInitialized;
-			const searchService = await this.getSearchServiceInstance();
-			if (servicesWereReady && (!normalized.request.types || normalized.request.types.includes("task"))) {
-				await this.core.refreshTasksForTaskRead();
-			}
-
-			const results = searchService.search(normalized.request);
+			const results = await this.core.searchRecords(normalized.request);
 			return Response.json(results);
 		} catch (error) {
 			console.error("Error performing search:", error);
@@ -712,6 +698,9 @@ export class BrowserProject {
 				: await this.core.updateTaskFromInput(taskId, updateInput);
 			return Response.json(updatedTask);
 		} catch (error) {
+			if (error instanceof TaskAssignmentConflict) {
+				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
+			}
 			if (error instanceof TaskChangedError) {
 				return Response.json({ error: error.message, code: "TASK_CHANGED" }, { status: 409 });
 			}

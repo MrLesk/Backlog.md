@@ -17,7 +17,7 @@ import {
 	TASK_SEARCH_FUSE_OPTIONS,
 	type TaskSearchFields,
 } from "../utils/task-search.ts";
-import type { ContentStore, ContentStoreEvent } from "./content-store.ts";
+import type { ContentStore, ContentStoreEvent, TaskCorpusSnapshot } from "./content-store.ts";
 import { taskCorpusFromSnapshot, toTaskListItem } from "./task-detail.ts";
 
 /**
@@ -182,6 +182,13 @@ export class SearchIndex {
 	}
 }
 
+export function withSearchReadiness(results: SearchResult[], snapshot: TaskCorpusSnapshot): SearchResult[] {
+	const graph = createReadinessGraph(taskCorpusFromSnapshot(snapshot));
+	return results.map((result) =>
+		result.type === "task" ? { ...result, task: toTaskListItem(result.task, graph) } : result,
+	);
+}
+
 export class SearchService {
 	private index: SearchIndex | null = null;
 	private initializing: Promise<void> | null = null;
@@ -215,10 +222,7 @@ export class SearchService {
 
 		// The Tasks page needs the verdict for each row. Its search and the dependency graph read
 		// the same store snapshot, including archived dependencies and ambiguous IDs.
-		const graph = createReadinessGraph(taskCorpusFromSnapshot(this.store.getTaskCorpusSnapshot()));
-		return results.map((result) =>
-			result.type === "task" ? { ...result, task: toTaskListItem(result.task, graph) } : result,
-		);
+		return withSearchReadiness(results, this.store.getTaskCorpusSnapshot());
 	}
 
 	private async initialize(): Promise<void> {

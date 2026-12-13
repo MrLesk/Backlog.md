@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { CREATE_LOCK_ERROR_MESSAGE } from "../file-system/operations.ts";
 import type { Task } from "../types";
@@ -44,6 +44,145 @@ describe("atomic task creation", () => {
 
 	afterEach(async () => {
 		await rm(testDir, { recursive: true, force: true });
+	});
+
+	it("refuses allocation in a broken linked checkout instead of silently taking a private lock", async () => {
+		await Bun.write(join(testDir, ".git"), "gitdir: ../missing-checkout-metadata\n");
+		const core = new Core(testDir);
+		await expect(core.createTaskFromInput({ title: "No shared lock" }, false)).rejects.toThrow("Git");
+		expect(await core.fs.listTasks()).toEqual([]);
+	});
+
+	it("publishes a complete replacement while readers still hold the previous task open", async () => {
+		const writer = new Core(testDir);
+		await writer.createTaskFromInput({ title: "Keep both reads" }, false);
+		const path = (await writer.fs.listTasks())[0]?.filePath;
+		if (!path) throw new Error("Missing task file");
+		const before = await Bun.file(path).text();
+		const reader = await open(path, "r");
+		try {
+			await writer.updateTaskFromInput("TASK-1", { addLabels: ["urgent"] }, false);
+			expect(await reader.readFile("utf8")).toBe(before);
+			expect((await new Core(testDir).fs.loadTask("TASK-1"))?.labels).toEqual(["urgent"]);
+		} finally {
+			await reader.close();
+		}
+	});
+
+	it("reconciles an archive between the active and archived directory reads", async () => {
+		const writer = new Core(testDir);
+		await writer.createTaskFromInput({ title: "Only once" }, false);
+		const reader = new Core(testDir).fs;
+		const active = reader.listTasks.bind(reader);
+		const archived = reader.listArchivedTasks.bind(reader);
+		const scanned = createDeferred<void>();
+		reader.listTasks = async () => {
+			const rows = await active();
+			scanned.resolve();
+			return rows;
+		};
+		let moved = false;
+		reader.listArchivedTasks = async () => {
+			await scanned.promise;
+			if (!moved) {
+				moved = true;
+				await writer.archiveTask("TASK-1", false);
+			}
+			return archived();
+		};
+		const { activeTasks, archivedTasks } = await reader.readWorkingCopyTaskLists();
+		expect([...activeTasks, ...archivedTasks].map((row) => row.id)).toEqual(["TASK-1"]);
+	});
+
+	it("reapplies a board move to the record another process saved before the lock", async () => {
+		const board = new Core(testDir);
+		await board.createTaskFromInput({ title: "Parallel" }, false);
+		const lock = board.fs.withSharedTaskLocks.bind(board.fs);
+		board.fs.withSharedTaskLocks = async (rows, apply) => {
+			await new Core(testDir).updateTaskFromInput("TASK-1", { addLabels: ["keep"] }, false);
+			return lock(rows, apply);
+		};
+		await board.reorderTask({
+			taskId: "TASK-1",
+			targetStatus: "In Progress",
+			orderedTaskIds: ["TASK-1"],
+			autoCommit: false,
+		});
+		const saved = await new Core(testDir).fs.loadTask("TASK-1");
+		expect(saved?.status).toBe("In Progress");
+		expect(saved?.labels).toEqual(["keep"]);
+	});
+
+	it("allows an edit while an archive is waiting for the allocation lock, then moves the fresh file", async () => {
+		const core = new Core(testDir);
+		await core.createTaskFromInput({ title: "Moving" }, false);
+		const lock = core.withCreateLock.bind(core);
+		core.withCreateLock = async (archive) => {
+			await new Core(testDir).updateTaskFromInput("1", { addLabels: ["saved"] }, false);
+			return lock(archive);
+		};
+		expect(await core.archiveTask("1", false)).toBe(true);
+		expect(await core.fs.listArchivedTasks()).toMatchObject([{ id: "TASK-1", labels: ["saved"] }]);
+	});
+
+	it("keeps a concurrent CLI save when a terminal editor closes a stale revision", async () => {
+		const core = new Core(testDir);
+		await core.createTaskFromInput({ title: "Original" }, false);
+		core.openEditor = async (path) => {
+			const content = await Bun.file(path).text();
+			await new Core(testDir).updateTaskFromInput("1", { addLabels: ["winner"] }, false);
+			await Bun.write(path, `${content}\nMy draft\n`);
+			return true;
+		};
+		const result = await core.editTaskInTui("1", undefined);
+		expect(result.changed).toBe(false);
+		expect((await core.fs.loadTask("1"))?.labels).toEqual(["winner"]);
+		if (!result.recoveryPath) throw new Error("Missing recovery copy");
+		expect(await Bun.file(result.recoveryPath).text()).toContain("My draft");
+		await rm(dirname(result.recoveryPath), { recursive: true });
+	});
+
+	it("checks the assignment outside the editor, stamps a confirmed save and preserves raw YAML", async () => {
+		const core = new Core(testDir);
+		await core.createTaskFromInput({ title: "Editor", assignee: ["@original"] }, false);
+		core.openEditor = async (path) => {
+			const raw = await Bun.file(path).text();
+			await Bun.write(
+				path,
+				raw.replace("@original", "@new").replace("status: To Do", "status: Done\nextra: 'keep' # keep"),
+			);
+			return true;
+		};
+		let confirmed = false;
+		const result = await core.editTaskInTui("1", undefined, undefined, async (message) => {
+			expect(message).toContain("@original");
+			confirmed = true;
+			return true;
+		});
+		expect(confirmed).toBe(true);
+		expect(result.changed).toBe(true);
+		const saved = await core.fs.loadTask("TASK-1");
+		expect(saved?.assignee).toEqual(["@new"]);
+		expect(saved?.fieldUpdatedAt?.assignee).toBeDefined();
+		expect(saved?.fieldUpdatedAt?.status).toBeDefined();
+		expect(await Bun.file(saved?.filePath ?? "").text()).toContain("extra: 'keep' # keep");
+	});
+
+	it("rejects a competing dependency edit that would close a cycle", async () => {
+		const first = new Core(testDir);
+		await first.createTaskFromInput({ title: "First" }, false);
+		await first.createTaskFromInput({ title: "Second" }, false);
+		const save = first.fs.saveTask.bind(first.fs);
+		first.fs.saveTask = async (task) => {
+			await expect(
+				new Core(testDir).updateTaskFromInput("TASK-2", { addDependencies: ["TASK-1"] }, false),
+			).rejects.toThrow();
+			return save(task);
+		};
+		await first.updateTaskFromInput("TASK-1", { addDependencies: ["TASK-2"] }, false);
+		const reader = new Core(testDir).fs;
+		expect((await reader.loadTask("TASK-1"))?.dependencies).toEqual(["TASK-2"]);
+		expect((await reader.loadTask("TASK-2"))?.dependencies).toEqual([]);
 	});
 
 	it("serializes create-time writes and assigns unique ids by default", async () => {

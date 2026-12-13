@@ -1,7 +1,7 @@
 import blessed, { box } from "neo-neo-bblessed";
 import type { Core } from "../../core/backlog.ts";
 import { buildTaskFlow, type FlowNode } from "../../core/task-flow.ts";
-import { readCheckoutTaskList } from "../../core/workspace.ts";
+import { readProjectTaskList } from "../../core/workspace.ts";
 import { flowStepLabel, flowTaskSummary } from "../../formatters/task-flow.ts";
 import type { Task } from "../../types/index.ts";
 import { getTuiTheme, tuiFg } from "../theme.ts";
@@ -14,7 +14,7 @@ export async function openTaskFlow(
 	core: Core,
 	visibleTasks: Task[],
 ): Promise<Task | undefined> {
-	const { tasks: items, config } = await readCheckoutTaskList(core);
+	const { tasks: items, config } = await readProjectTaskList(core);
 	const visible = new Set(visibleTasks.map((task) => task.id));
 	const flow = buildTaskFlow(items, visible, config.priorities);
 

@@ -309,7 +309,8 @@ backlog browser export public/backlog --decisions
 ```
 
 Publish the generated directory with a static host such as GitHub Pages or GitLab Pages. With no flags, the export includes
-tasks, documents, decisions, and milestones from the current checkout. Pass any combination of `--tasks`, `--docs`,
+tasks, documents and decisions from the configured branches and worktrees, plus milestones from the current checkout.
+Pass any combination of `--tasks`, `--docs`,
 `--decisions`, and `--milestones` to publish only those sections. The board, task list, and statistics are part of
 `--tasks`. Sections you leave out are absent from the saved data, sidebar, and search.
 
@@ -317,7 +318,8 @@ The export includes project assets linked from the published records. It skips d
 published task depends on an archived task, the export keeps that dependency’s ID and status.
 
 Anyone with access to the site can read the published records, including task plans, notes, and comments.
-Check the output before sharing it. To update the snapshot, run the command again and publish the new files.
+Review the output before sharing it. It can include unpublished work from a linked checkout.
+To update the snapshot, run the command again and publish the new files.
 
 ---
 
@@ -338,6 +340,29 @@ Backlog.md works with zero configuration. Settings merge from CLI flags, then th
 Run `backlog config` with no arguments to launch the interactive wizard (the same experience triggered from `backlog init` advanced setup). It walks through cross-branch accuracy (`checkActiveBranches`, `remoteOperations`, `activeBranchDays`), Git workflow (`autoCommit`, `bypassGitHooks`), ID formatting (`zeroPaddedIds`), editor integration (`defaultEditor`), Definition of Done defaults, and Web UI defaults (`defaultPort`, `autoOpenBrowser`). Skipping the wizard applies the safe built-in defaults, and rerunning `backlog init` or `backlog config` pre-populates prompts with your current values.
 
 For filesystem-only projects (`backlog init --no-git`), the saved config forces `checkActiveBranches=false`, `remoteOperations=false`, and `autoCommit=false` so CLI, TUI, and Web local-file workflows do not depend on a Git repository.
+
+### Working across branches
+
+The CLI, terminal and browser show the same project records. In a workspace, use `--project` to select the owner when two projects use the same ID. Each project keeps its own settings.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `checkActiveBranches` | `true` | Show local branches and uncommitted changes from each linked Git worktree. A worktree is another checkout of this repository. Set this to `false` for a view of the current checkout. |
+| `activeBranchDays` | `0` | Include all branches. A positive value limits the age of branch tips. Open worktrees stay visible. |
+| `remoteOperations` | `true` | Include branches fetched from `origin` when branch checks are on. Set this to `false` to keep local branches and skip remote reads and fetches. |
+
+For example, `backlog config set activeBranchDays 30` limits the view to recent branches. Older configured limits still apply.
+Use `backlog config set activeBranchDays 0` to see all branches again.
+
+Backlog tracks changes to status, labels and assignment separately. If a feature branch starts work and someone later adds a label on main, you see both the active status and the new label. You can reopen a finished task. Only the checkout where you run the edit changes.
+
+A task can be visible before its file is available here. Open the branch containing the task to edit its text. If someone already has the assignment, review the name before confirming a takeover. See [branch visibility and concurrent edits](CLI-INSTRUCTIONS.md#branch-visibility-and-concurrent-edits) for the exact commands and limits.
+
+### Document and decision IDs
+
+Keep any Markdown filename you like. Backlog reads the ID from the YAML header, also called frontmatter. New records use a title-based filename, and editing a title leaves the filename unchanged.
+
+In new projects the terminal and browser assign IDs to eligible Markdown files in the docs folder when the project is open for editing. For an existing collection run `backlog doc adopt --all` to preview the files. Confirm the preview to assign IDs in place and enable future automatic IDs. To stop automatic changes, run `backlog config set autoAssignDocumentIds false`.
 
 ### Definition of Done defaults
 

@@ -49,6 +49,35 @@ function post(path: string, value?: unknown) {
 	});
 }
 
+it("updates project routes and removes stale write targets when workspace membership changes", async () => {
+	const path = join(root, "peer");
+	await mkdir(path);
+	const peer = new Core(path);
+	await initializeFilesystemTestProject(peer, "Peer");
+	await peer.createTaskFromInput({ title: "Peer task" });
+	const membership = async () =>
+		(await (await fetch(`${origin}/api/workspace`)).json()).projects.map((entry: { id: string }) => entry.id);
+	try {
+		await writeFile(file, "backlog_directory: records\nprojects:\n  - ../api\n  - ../peer\n");
+		expect(await membership()).toEqual(["api", "peer"]);
+		const response = await fetch(`${origin}/projects/peer/api/task/TASK-1`);
+		expect(response.status).toBe(200);
+		expect((await response.json()).title).toBe("Peer task");
+		await writeFile(file, "backlog_directory: records\nprojects:\n  - ../api\n");
+		const stale = await fetch(`${origin}/projects/peer/api/tasks/TASK-1`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ status: "Done" }),
+		});
+		expect(stale.ok).toBe(false);
+		expect(await membership()).toEqual(["api"]);
+		expect((await fetch(`${origin}/projects/peer/api/tasks`)).status).toBe(404);
+		expect((await peer.fs.loadTask("TASK-1"))?.status).toBe("To Do");
+	} finally {
+		peer.disposeContentStore();
+	}
+});
+
 it("opens a root task without confusing it with the same task ID in a child", async () => {
 	const workspace = new Core(workspaceDir);
 	const { task } = await workspace.createTaskFromInput({ title: "Coordinate launch" });
@@ -157,7 +186,9 @@ it("validates a moved decision's question in its original project and original d
 	await project.filesystem.saveTask({ ...task, questions: [{ ...task.questions[0], decisionId: moved.id }] });
 	expect((await read()).sourceQuestion).toBeUndefined();
 
-	await project.filesystem.saveTask(task);
+	const current = await project.filesystem.loadTask(task.id);
+	if (!current) throw new Error("Missing source task");
+	await project.filesystem.saveTask({ ...current, questions: task.questions });
 	expect((await read()).sourceQuestion).toEqual(source.sourceQuestion);
 	await writeFile(file, "backlog_directory: records\nprojects:\n  - ../peer\n");
 	expect((await read()).sourceQuestion).toBeUndefined();

@@ -89,5 +89,5 @@ export async function openQuestionDecision(
 		throw new Error("The project decision for this answer is no longer available.");
 	}
 	await readQuestionDecision(screen, record, task, question);
-	return edits ? core.getTask(task.id, { includeCrossBranch: false }) : null;
+	return edits ? core.getTask(task.id) : null;
 }

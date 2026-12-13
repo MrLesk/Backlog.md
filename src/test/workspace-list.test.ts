@@ -55,6 +55,65 @@ afterEach(async () => {
 });
 
 describe("workspace list and recursive discovery", () => {
+	it("keeps root, parent and child branch records in one workspace query and refuses an ambiguous lookup", async () => {
+		await $`git init -b main`.cwd(root).quiet();
+		await $`git config user.name "Workspace tester"`.cwd(root).quiet();
+		await $`git config user.email "workspace@example.com"`.cwd(root).quiet();
+		const scopes = [".", "domain", "domain/api", "web"];
+		const projects = ["  - ./domain\n  - ./web", "  - ./api", "", ""];
+		for (const [i, path] of scopes.entries()) {
+			await mkdir(join(root, path, "backlog", "tasks"), { recursive: true });
+			await writeFile(
+				join(root, path, "backlog/config.yml"),
+				`project_name: "Scope ${i}"\ncheck_active_branches: true\nremote_operations: false\nstatuses: [To Do, Done]\n${projects[i] ? `projects:\n${projects[i]}` : ""}\n`,
+			);
+		}
+		await $`git add .`.cwd(root).quiet();
+		await $`git commit -m "Empty workspace"`.cwd(root).quiet();
+		await $`git checkout -b changes`.cwd(root).quiet();
+		for (const [i, path] of scopes.entries())
+			await new Core(join(root, path)).createTaskFromInput({ title: `Work in project ${i}` }, false);
+		await $`git add .`.cwd(root).quiet();
+		await $`git commit -m "Branch tasks for four projects"`.cwd(root).quiet();
+		await $`git checkout main`.cwd(root).quiet();
+		const result = await cli(root, "task", "list", "--json");
+		expect(result.exitCode).toBe(0);
+		expect(result.json().tasks.map((t: { project: string }) => t.project)).toEqual([".", "domain", "api", "web"]);
+		const page = await cli(root, "task", "list", "--json", "--skip", "1", "--max-count", "2");
+		expect(page.json().tasks.map((t: { project: string }) => t.project)).toEqual(["domain", "api"]);
+		const lookup = await cli(root, "task", "view", "1", "--plain");
+		expect(lookup.exitCode).toBe(1);
+		expect(lookup.stderr.toString()).toContain("multiple projects");
+		const selected = await cli(root, "--project", "api", "task", "view", "1", "--plain");
+		expect(selected.stdout.toString()).toContain("Work in project 2");
+		const summary = (await list(root, "--json")).json();
+		expect(summary.projects.map((p: { openTasks: number }) => p.openTasks)).toEqual([1, 1, 1]);
+	});
+
+	it("never resolves an unqualified ID through a duplicate or unavailable project", async () => {
+		const api = await createProject("api", ["To Do", "Done"]);
+		const web = await createProject("web", ["To Do", "Done"]);
+		await mkdir(join(root, "backlog"), { recursive: true });
+		const config = join(root, "backlog", "config.yml");
+		await writeFile(config, "project_name: Platform\nprojects:\n  - ./api\n  - ./web\n");
+		await api.createTaskFromInput({ title: "First copy" });
+		await web.createTaskFromInput({ title: "Unrelated copy" });
+		const task = await api.fs.loadTask("WK-1");
+		if (!task?.filePath) throw new Error("Missing task");
+		await writeFile(join(api.fs.tasksDir, "wk-1 - Second-claim.md"), await Bun.file(task.filePath).text());
+		const duplicate = await cli(root, "task", "view", "WK-1", "--json");
+		expect(duplicate.exitCode).toBe(1);
+		expect(duplicate.stdout.toString()).not.toContain("Unrelated copy");
+		expect(duplicate.stderr.toString()).toContain("WK-1");
+		await writeFile(config, "project_name: Platform\nprojects:\n  - ./missing\n  - ./web\n");
+		const unavailable = await cli(root, "task", "view", "WK-1", "--json");
+		expect(unavailable.exitCode).toBe(1);
+		expect(unavailable.stderr.toString()).toContain("missing");
+		expect(unavailable.stderr.toString()).toContain("--project");
+		const qualified = await cli(root, "--project", "web", "task", "view", "WK-1", "--plain");
+		expect(qualified.stdout.toString()).toContain("Unrelated copy");
+	});
+
 	it("counts active tasks separately across nested workspaces while leaving checkouts untouched", async () => {
 		const web = await createProject("commerce/shop-fe", ["Queued", "Review", "Shipped"], "tracker");
 		const api = await createProject("commerce/shop-be", ["2", "1"]);

@@ -91,7 +91,6 @@ describe("Core", () => {
 				...config,
 				checkActiveBranches: true,
 				remoteOperations: false,
-				taskResolutionStrategy: "most_progressed",
 				prefixes: { ...config.prefixes, task: "back" },
 			});
 
@@ -377,7 +376,7 @@ describe("Core", () => {
 			expect(mixedCase?.id).toBe("TASK-007");
 		});
 
-		it("returns the progressed branch copy when merge policy selects a same-path padded ID variant", async () => {
+		it("returns the changed branch content for a same-path padded ID variant", async () => {
 			const config = await core.filesystem.loadConfig();
 			if (!config) {
 				throw new Error("Expected config to be loaded");
@@ -386,7 +385,6 @@ describe("Core", () => {
 				...config,
 				checkActiveBranches: true,
 				remoteOperations: false,
-				taskResolutionStrategy: "most_progressed",
 				prefixes: { ...config.prefixes, task: "back" },
 			});
 
@@ -418,7 +416,6 @@ describe("Core", () => {
 				...config,
 				checkActiveBranches: true,
 				remoteOperations: false,
-				taskResolutionStrategy: "most_progressed",
 				prefixes: { ...config.prefixes, task: "back" },
 			});
 
@@ -452,7 +449,6 @@ describe("Core", () => {
 				...config,
 				checkActiveBranches: true,
 				remoteOperations: false,
-				taskResolutionStrategy: "most_progressed",
 				prefixes: { ...config.prefixes, task: "back" },
 			});
 			await $`git add .`.cwd(TEST_DIR).quiet();
@@ -547,9 +543,6 @@ describe("Core", () => {
 				"Active branch identity",
 				"Completed branch identity",
 			]);
-			core.git.listRecentBranches = async () => {
-				throw new Error("Statistics must not use the legacy local-branch loader");
-			};
 			const statistics = (await core.loadAllTasksForStatistics()).tasks;
 			expect(statistics.map((task) => task.title).sort()).toEqual([
 				"Active branch identity",
@@ -1026,7 +1019,12 @@ describe("Core", () => {
 			let loaded = await core.filesystem.loadTask("task-1");
 			expect(loaded?.assignee).toEqual(["@carol"]);
 
-			await core.updateTaskFromInput("task-1", { assignee: ["@dave"] }, false);
+			const input = { assignee: ["@dave"] };
+			const refused = await core.updateTaskFromInput("task-1", input, false).catch((error: Error) => error);
+			if (!(refused instanceof Error)) throw new Error("Missing assignment confirmation");
+			expect(refused.message).toContain("@carol");
+			const takeOver = refused.message.match(/--take-over ([a-f0-9]+)/)?.[1];
+			await core.updateTaskFromInput("task-1", { ...input, takeOver }, false);
 			loaded = await core.filesystem.loadTask("task-1");
 			expect(loaded?.assignee).toEqual(["@dave"]);
 		});
@@ -1078,6 +1076,7 @@ describe("Core", () => {
 		};
 
 		beforeEach(async () => {
+			delete baseDocument.path;
 			await initializeTestProject(core, "Test Project", false);
 		});
 
@@ -1085,9 +1084,9 @@ describe("Core", () => {
 			await core.createDocument(baseDocument, false);
 
 			const [initialFile] = await Array.fromAsync(
-				new Bun.Glob("doc-*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
 			);
-			expect(initialFile).toBe("doc-1 - Operations-Guide.md");
+			expect(initialFile).toBe("Operations-Guide.md");
 
 			const documents = await core.filesystem.listDocuments();
 			const existingDoc = documents[0];
@@ -1099,10 +1098,10 @@ describe("Core", () => {
 			await core.updateDocument({ ...existingDoc, title: "Operations Guide Updated" }, "# Updated content", false);
 
 			const docFiles = await Array.fromAsync(
-				new Bun.Glob("doc-*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
 			);
 			expect(docFiles).toHaveLength(1);
-			expect(docFiles[0]).toBe("doc-1 - Operations-Guide-Updated.md");
+			expect(docFiles[0]).toBe("Operations-Guide.md");
 
 			const updatedDocs = await core.filesystem.listDocuments();
 			expect(updatedDocs[0]?.title).toBe("Operations Guide Updated");
@@ -1117,7 +1116,7 @@ describe("Core", () => {
 			});
 
 			expect(created.id).toBe("doc-1");
-			expect(created.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+			expect(created.path).toBe("guides/setup/Setup-Guide.md");
 			expect(created.labels).toEqual(["setup", "guide"]);
 
 			const updated = await core.updateDocumentFromInput({
@@ -1128,13 +1127,13 @@ describe("Core", () => {
 			});
 
 			expect(updated.title).toBe("Install Guide");
-			expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
+			expect(updated.path).toBe("runbooks/Setup-Guide.md");
 			expect(updated.rawContent).toBe("# Install");
 
 			const docFiles = await Array.fromAsync(
-				new Bun.Glob("**/doc-*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("**/*.md").scan({ cwd: core.filesystem.docsDir, followSymlinks: true }),
 			);
-			expect(docFiles.map(toPosixPath)).toEqual(["runbooks/doc-1 - Install-Guide.md"]);
+			expect(docFiles.map(toPosixPath)).toEqual(["runbooks/Setup-Guide.md"]);
 		});
 
 		it("preserves document path when updating without an explicit path", async () => {
@@ -1150,7 +1149,7 @@ describe("Core", () => {
 				title: "Nested Updated",
 			});
 
-			expect(updated.path).toBe("guides/doc-1 - Nested-Updated.md");
+			expect(updated.path).toBe("guides/Nested.md");
 		});
 
 		it("rejects invalid document labels in core input methods", async () => {
@@ -1177,7 +1176,7 @@ describe("Core", () => {
 			).rejects.toThrow("Document labels must be an array of strings.");
 		});
 
-		it("shows a git rename when the document title changes", async () => {
+		it("keeps Git history at the same path when the document title changes", async () => {
 			await core.createDocument(baseDocument, true);
 
 			const renamedDoc: Document = {
@@ -1190,12 +1189,12 @@ describe("Core", () => {
 			await $`git add -A`.cwd(TEST_DIR).quiet();
 			const diffResult = await $`git diff --name-status -M HEAD`.cwd(TEST_DIR).quiet();
 			const diff = diffResult.stdout.toString();
-			const previousPath = "backlog/docs/doc-1 - Operations-Guide.md";
-			const renamedPath = "backlog/docs/doc-1 - Operations-Guide-Renamed.md";
-			const escapeForRegex = (value: string) => value.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
-			expect(diff).toMatch(
-				new RegExp(`^R\\d*\\t${escapeForRegex(previousPath)}\\t${escapeForRegex(renamedPath)}`, "m"),
-			);
+			expect(
+				diff
+					.trim()
+					.split("\n")
+					.filter((line) => line.includes("backlog/docs/")),
+			).toEqual(["M\tbacklog/docs/Operations-Guide.md"]);
 		});
 	});
 

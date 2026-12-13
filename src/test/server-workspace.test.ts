@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { BacklogServer } from "../server/index.ts";
 import {
@@ -243,6 +244,42 @@ describe("workspace browser server", () => {
 		expect(responses.map((response) => response.status)).toEqual([204, 204]);
 		expect(await Bun.file(app.core.filesystem.configFilePath).text()).toBe(untouchedApp);
 		expect(await Bun.file(lib.core.filesystem.configFilePath).text()).toBe(untouchedLib);
+	});
+
+	it("notifies an overview when another checkout creates an untracked task", async () => {
+		const path = app.entry.path;
+		const sibling = join(root, "checkout");
+		await $`git init -b main`.cwd(path).quiet();
+		const config = await app.core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await app.core.fs.saveConfig({
+			...config,
+			filesystemOnly: false,
+			checkActiveBranches: true,
+			remoteOperations: false,
+		});
+		await $`git add .`.cwd(path).quiet();
+		await $`git commit -m initial`.cwd(path).quiet();
+		await $`git worktree add -b working ${sibling}`.cwd(path).quiet();
+		try {
+			const socket = openSocket("/projects/app/ws?view=overview");
+			const ready = Promise.withResolvers<void>();
+			const update = Promise.withResolvers<void>();
+			socket.onmessage = (message) => {
+				const { event }: Message = JSON.parse(String(message.data));
+				if (typeof event === "object" && event.type === "loaded") ready.resolve();
+				if (event === "tasks-updated") update.resolve();
+			};
+			await withTimeout(ready.promise, "workspace socket", 3000);
+			const count = async () =>
+				(await (await fetch(`${origin}/projects/app/api/overview?records=false`)).json()).openTasks;
+			expect(await count()).toBe(1);
+			await new Core(sibling).createTaskFromInput({ title: "A linked task" }, false);
+			await withTimeout(update.promise, "linked task notification", 4000);
+			expect(await count()).toBe(2);
+		} finally {
+			await $`git worktree remove --force ${sibling}`.cwd(path).quiet();
+		}
 	});
 
 	it("delivers an external task edit only to the project whose file changed", async () => {

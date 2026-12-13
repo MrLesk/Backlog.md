@@ -1,4 +1,5 @@
 import * as clack from "@clack/prompts";
+import { DEFAULT_INIT_CONFIG } from "../constants/index.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { isEditorAvailable as checkEditorAvailability, resolveEditor } from "../utils/editor.ts";
 
@@ -205,7 +206,7 @@ export async function runAdvancedConfigWizard({
 
 	let checkActiveBranches = config?.checkActiveBranches ?? true;
 	let remoteOperations = config?.remoteOperations ?? true;
-	let activeBranchDays = config?.activeBranchDays ?? 30;
+	let activeBranchDays = config?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays;
 	let bypassGitHooks = config?.bypassGitHooks ?? false;
 	let autoCommit = config?.autoCommit ?? false;
 	let zeroPaddedIds = config?.zeroPaddedIds;
@@ -261,9 +262,9 @@ export async function runAdvancedConfigWizard({
 				type: "number",
 				name: "activeBranchDays",
 				message: "How many days should a branch be considered active?",
-				hint: "Lower values improve performance (default: 30 days)",
+				hint: "Use 0 for all branches (default) or set an age limit in days.",
 				initial: activeBranchDays,
-				min: 1,
+				min: 0,
 				max: 365,
 			},
 			{ onCancel },

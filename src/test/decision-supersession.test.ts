@@ -20,7 +20,7 @@ describe("decision supersession", () => {
 		await initializeTestProject(core, "Supersession");
 		await core.createDecisionFromInput({ title: "Original", status: "accepted" });
 		await core.createDecisionFromInput({ title: "Replacement" });
-		file = join(core.fs.decisionsDir, "decision-1 - Original.md");
+		file = join(core.fs.decisionsDir, "Original.md");
 		const original = await readFile(file, "utf8");
 		await Bun.write(
 			file,

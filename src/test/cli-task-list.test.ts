@@ -703,7 +703,7 @@ describe("CLI Integration", () => {
 			expect(out).not.toContain("TASK-3 - Depends On Nothing Known");
 		});
 
-		it("reads no task corpus when the filters matched no task", async () => {
+		it("uses the same single archive scan for identity and readiness with or without matches", async () => {
 			const core = new Core(TEST_DIR);
 			const createdDate = new Date().toISOString().slice(0, 10);
 			await core.createTask(
@@ -725,10 +725,10 @@ describe("CLI Integration", () => {
 			const baseline = await listCountingArchiveReads(["--plain", "--assignee", "@nobody"]);
 			const withVerdicts = await listCountingArchiveReads(["--json"]);
 			expect(JSON.parse(empty.stdout).tasks).toEqual([]);
-			// Nothing will carry a verdict, so the corpus gets no read beyond the identity index's own.
-			expect(empty.archiveReads).toBe(baseline.archiveReads);
-			// The counter does count: rows that carry a verdict cost a read the empty result did not.
-			expect(withVerdicts.archiveReads).toBeGreaterThan(empty.archiveReads);
+			expect(baseline.archiveReads).toBe(1);
+			expect(empty.archiveReads).toBe(1);
+			expect(JSON.parse(withVerdicts.stdout).tasks[0].isReady).toBe(true);
+			expect(withVerdicts.archiveReads).toBe(1);
 		});
 
 		it("serializes --ready --json from the readiness pass the filter used", async () => {

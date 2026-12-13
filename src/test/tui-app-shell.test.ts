@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
@@ -212,6 +213,67 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		expect(mono.mode).toBe("none");
 		expect(mono.accent).toBe("default");
 		expect(tuiFg("Backlog", mono.accent)).toBe("Backlog");
+	});
+
+	it("shows the dependency title and readiness from the selected branch task's commit", async () => {
+		await $`git init -b main`.cwd(testDir).quiet();
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, filesystemOnly: false, checkActiveBranches: true, remoteOperations: false });
+		await core.createTaskFromInput({ title: "Original prerequisite" }, false);
+		await $`git add .`.cwd(testDir).quiet();
+		await $`git commit -m initial`.cwd(testDir).quiet();
+		await $`git switch -c feature`.cwd(testDir).quiet();
+		await core.createTaskFromInput({ title: "Only on feature", dependencies: ["TASK-1"] }, false);
+		await $`git add backlog`.cwd(testDir).quiet();
+		await $`git commit -m child`.cwd(testDir).quiet();
+		await $`git switch main`.cwd(testDir).quiet();
+		await core.updateTaskFromInput("1", { title: "Changed on main", status: "Done" }, false);
+		const harness = createHeadlessHarness(140, 40);
+		const shell = runBacklogTuiShell({
+			core,
+			initialTab: "tasks",
+			filter: { searchQuery: "Only on feature" },
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("Blocked by TASK-1"));
+			expect(harness.getText()).toContain("Original prerequisite");
+			expect(harness.getText()).not.toContain("Changed on main");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("shows a new task from another worktree while the task list stays open", async () => {
+		await $`git init -b main`.cwd(testDir).quiet();
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, filesystemOnly: false, checkActiveBranches: true, remoteOperations: false });
+		await core.createTaskFromInput({ title: "First item" }, false);
+		await $`git add .`.cwd(testDir).quiet();
+		await $`git commit -m initial`.cwd(testDir).quiet();
+		const sibling = `${testDir}-linked`;
+		await $`git worktree add -b working ${sibling}`.cwd(testDir).quiet();
+		const harness = createHeadlessHarness(110, 30);
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("First item"));
+			const other = new Core(sibling);
+			await other.createTaskFromInput({ title: "Linked work" }, false);
+			await harness.waitFor(() => harness.getText().includes("Linked work"));
+			await other.archiveTask("TASK-2", false);
+			await harness.waitFor(() => !harness.getText().includes("Linked work"));
+			expect(harness.getText()).toContain("First item");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+			await $`git worktree remove --force ${sibling}`.cwd(testDir).quiet();
+		}
 	});
 
 	it("navigates all 9 numbered tabs via 1-9, Tab, Shift+Tab, CommandPalette, and mouse clicks", async () => {

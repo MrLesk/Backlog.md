@@ -9,9 +9,11 @@ import {
 	type SuperprojectFilterOptions,
 } from "../core/superproject-queries.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
+import { watchTerminalWorkspace } from "../core/workspace-watch.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import { formatTaskPlainText } from "../formatters/task-plain-text.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
 import { relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
@@ -138,7 +140,7 @@ export async function runSuperprojectTasksTui(
 ): Promise<void> {
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
-	const filterChoices = await buildSubtreeFilterChoices(superprojectRoot);
+	let filterChoices = await buildSubtreeFilterChoices(superprojectRoot);
 
 	let subprojectFilter = "";
 	let searchText = typeof initialOptions.search === "string" ? initialOptions.search : "";
@@ -157,7 +159,7 @@ export async function runSuperprojectTasksTui(
 			subprojectFilter || undefined,
 		);
 
-	let rows = await loadRows();
+	let rows = await backgroundRefresh.run(true, loadRows);
 
 	type NextRoute = { type: "quit" } | { type: "overview" } | { type: "open"; entry: ScopedTask };
 
@@ -214,12 +216,24 @@ export async function runSuperprojectTasksTui(
 			});
 		};
 
-		const reloadAll = async () => {
-			rows = await loadRows();
+		let generation = 0;
+		const reloadAll = async (keepSelection = false) => {
+			const version = ++generation;
+			const next = await backgroundRefresh.run(true, loadRows);
+			if (settled || generation !== version) return;
+			const current = rows[taskList.selected ?? 0];
+			rows = next;
 			renderHeader();
 			renderListItems();
+			if (keepSelection && current)
+				taskList.select(
+					Math.max(
+						0,
+						rows.findIndex((row) => row.root === current.root && row.task.id === current.task.id),
+					),
+				);
 			syncDetail();
-			taskList.focus();
+			if (!modalOpen) taskList.focus();
 			screen.render();
 		};
 
@@ -230,9 +244,16 @@ export async function runSuperprojectTasksTui(
 		taskList.focus();
 
 		let settled = false;
+		const stopWatching = watchTerminalWorkspace(superprojectRoot, async () => {
+			filterChoices = await buildSubtreeFilterChoices(superprojectRoot);
+			if (!filterChoices.some((item) => item.value === subprojectFilter)) subprojectFilter = "";
+			await reloadAll(true);
+		});
 		const finish = (route: NextRoute) => {
 			if (settled) return;
 			settled = true;
+			stopWatching();
+			previewToken++;
 			screen.destroy();
 			resolve(route);
 		};
@@ -329,8 +350,8 @@ async function formatSearchHitPreview(hit: ScopedSearchHit): Promise<string> {
 	const header = `Project: ${hit.projectName} (${hit.subproject}) · ${hit.type.toUpperCase()}\n${"-".repeat(52)}\n`;
 	try {
 		if (hit.type === "task") {
-			const tasks = await core.filesystem.listTasks();
-			const task = await core.getTaskWithSubtasks(hit.id, tasks, { includeCrossBranch: false });
+			const tasks = await core.queryTasks();
+			const task = await core.getTaskWithSubtasks(hit.id, tasks, { refreshCrossBranch: false });
 			if (task) return header + formatTaskPlainText(await loadTaskDetail(core, task));
 		} else if (hit.type === "document") {
 			const doc = await core.getDocument(hit.id);
@@ -353,7 +374,9 @@ export async function runSuperprojectSearchTui(
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
 	let queryText = (initialQuery ?? "").trim();
-	let hits = await collectSuperprojectSearchHits(superprojectRoot, queryText, options);
+	let hits = await backgroundRefresh.run(true, () =>
+		collectSuperprojectSearchHits(superprojectRoot, queryText, options),
+	);
 
 	type SearchRoute = { type: "quit" } | { type: "overview" } | { type: "open-task"; hit: ScopedSearchHit };
 
@@ -407,9 +430,27 @@ export async function runSuperprojectSearchTui(
 		hitList.focus();
 
 		let settled = false;
+		const stopWatching = watchTerminalWorkspace(superprojectRoot, async () => {
+			const text = queryText;
+			const next = await collectSuperprojectSearchHits(superprojectRoot, text, options);
+			if (settled || text !== queryText) return;
+			const selected = hits[hitList.selected ?? 0];
+			hits = next;
+			renderAll();
+			if (selected)
+				hitList.select(
+					Math.max(
+						0,
+						hits.findIndex((hit) => hit.root === selected.root && hit.type === selected.type && hit.id === selected.id),
+					),
+				);
+			syncPreview();
+		});
 		const finish = (next: SearchRoute) => {
 			if (settled) return;
 			settled = true;
+			stopWatching();
+			previewToken++;
 			screen.destroy();
 			resolve(next);
 		};
@@ -463,8 +504,8 @@ export async function runSuperprojectSearchTui(
 		}
 		if (route.type === "open-task") {
 			const core = new Core(route.hit.root);
-			const tasks = await core.filesystem.listTasks();
-			const task = await core.getTaskWithSubtasks(route.hit.id, tasks, { includeCrossBranch: false });
+			const tasks = await core.queryTasks();
+			const task = await core.getTaskWithSubtasks(route.hit.id, tasks, { refreshCrossBranch: false });
 			await openSubprojectUnifiedSession(superprojectRoot, route.hit.subproject, "task-detail", task ?? undefined);
 		}
 	} finally {

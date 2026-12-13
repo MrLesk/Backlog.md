@@ -25,22 +25,18 @@ export function normalizeDocumentSubPath(path?: string | null): string {
 	return segments.join("/");
 }
 
+/** Path discovered on disk. Whitespace is part of a filename. */
 export function normalizeDocumentRelativePath(path: string): string {
-	const normalized = normalizeDocumentSubPath(path);
-	if (!normalized) {
-		throw new Error("Document path cannot be empty.");
-	}
-	return normalized;
+	if (!path || hasAbsolutePrefix(path) || path.includes("\0"))
+		throw new Error("Document path must be relative to the docs directory.");
+	const segments = path.split(/[\\/]/);
+	if (segments.some((segment) => !segment || segment === "." || segment === ".."))
+		throw new Error("Document path cannot include traversal segments.");
+	return segments.join("/");
 }
 
 export function getDocumentSubPathFromRelativePath(path?: string): string {
-	if (!path) {
-		return "";
-	}
-	return normalizeDocumentSubPath(
-		path
-			.split(/[\\/]+/)
-			.slice(0, -1)
-			.join("/"),
-	);
+	if (!path) return "";
+	const normalized = normalizeDocumentRelativePath(path);
+	return normalized.split("/").slice(0, -1).join("/");
 }

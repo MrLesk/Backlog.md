@@ -1,3 +1,4 @@
+import { DEFAULT_INIT_CONFIG } from "../constants/index.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
@@ -27,6 +28,7 @@ export const CONFIG_GET_KEYS = [
 	"filesystemOnly",
 	"bypassGitHooks",
 	"zeroPaddedIds",
+	"autoAssignDocumentIds",
 	"checkActiveBranches",
 	"activeBranchDays",
 ] as const;
@@ -46,6 +48,7 @@ export const CONFIG_SET_KEYS = [
 	"filesystemOnly",
 	"bypassGitHooks",
 	"zeroPaddedIds",
+	"autoAssignDocumentIds",
 	"checkActiveBranches",
 	"activeBranchDays",
 ] as const;
@@ -93,6 +96,7 @@ export const CONFIG_SCHEMA: Record<string, ConfigKeyDescriptor> = {
 	defaultAssignee: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	filesystemOnly: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	bypassGitHooks: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
+	autoAssignDocumentIds: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	checkActiveBranches: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	activeBranchDays: { tier: "cli-only", cliReadable: true, cliMutable: true, browserMutable: false },
 	onStatusChange: { tier: "cli-only", cliReadable: false, cliMutable: false, browserMutable: false },
@@ -206,10 +210,12 @@ export function formatConfigGetValue(
 			return { ok: true, output: config.bypassGitHooks?.toString() || "" };
 		case "zeroPaddedIds":
 			return { ok: true, output: config.zeroPaddedIds?.toString() || "(disabled)" };
+		case "autoAssignDocumentIds":
+			return { ok: true, output: String(config.autoAssignDocumentIds ?? false) };
 		case "checkActiveBranches":
 			return { ok: true, output: config.checkActiveBranches?.toString() || "true" };
 		case "activeBranchDays":
-			return { ok: true, output: config.activeBranchDays?.toString() || "30" };
+			return { ok: true, output: String(config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays) };
 		default:
 			return {
 				ok: false,
@@ -249,8 +255,9 @@ export function formatConfigListLines(config: BacklogConfig, options: { mileston
 		`  bypassGitHooks: ${config.bypassGitHooks ?? "(not set)"}`,
 		`  zeroPaddedIds: ${config.zeroPaddedIds ?? "(disabled)"}`,
 		`  taskPrefix: ${config.prefixes?.task || "task"} (read-only)`,
+		`  autoAssignDocumentIds: ${config.autoAssignDocumentIds ?? false}`,
 		`  checkActiveBranches: ${config.checkActiveBranches ?? "true"}`,
-		`  activeBranchDays: ${config.activeBranchDays ?? "30"}`,
+		`  activeBranchDays: ${config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays}`,
 	];
 }
 
@@ -315,6 +322,7 @@ const CLI_BOOLEAN_FIELDS = [
 	"remoteOperations",
 	"autoCommit",
 	"bypassGitHooks",
+	"autoAssignDocumentIds",
 	"checkActiveBranches",
 ] as const;
 

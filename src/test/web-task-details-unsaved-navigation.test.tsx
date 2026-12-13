@@ -195,6 +195,37 @@ afterEach(() => {
 	activeDom = null;
 });
 
+it("restores the current assignee when cancelled and confirms only the reviewed assignment", async () => {
+	const container = await renderTask({ ...task, assignee: ["@alex"], revision: "initial" });
+	const remove = () => container.querySelector("button[aria-label='Remove @alex']");
+	const originalFetch = globalThis.fetch;
+	const requests: { assignee?: string[]; takeOver?: string; expectedRevision?: string }[] = [];
+	globalThis.fetch = (async (_input, options) => {
+		const request = JSON.parse(String(options?.body));
+		requests.push(request);
+		if (request.takeOver === "holder") return Response.json({ ...task, revision: "saved" });
+		return Response.json(
+			{ code: "TASK_ASSIGNED", revision: "holder", error: "Remove @alex?" },
+			{ status: 409 },
+		);
+	}) as typeof fetch;
+	try {
+		const prompts = declineOnConfirm();
+		await click(remove() as Element);
+		expect(prompts).toEqual(["Remove @alex?"]);
+		expect(requests).toEqual([{ assignee: [], expectedRevision: "initial" }]);
+		expect(remove()).toBeTruthy();
+
+		window.confirm = () => true;
+		await click(remove() as Element);
+		expect(requests).toHaveLength(3);
+		expect(requests.at(-1)).toEqual({ assignee: [], expectedRevision: "initial", takeOver: "holder" });
+		expect(remove()).toBeNull();
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
 describe("Task details navigation with unsaved edits", () => {
 	it("keeps the editor open when a dependency chip is clicked and the discard prompt is declined", async () => {
 		const container = await mountPage();

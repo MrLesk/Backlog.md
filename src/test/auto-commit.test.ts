@@ -161,6 +161,50 @@ describe("Auto-commit configuration", () => {
 			await git.commitChanges("Update autoCommit config for test");
 		});
 
+		it("commits independent simultaneous renames separately and leaves unrelated staged changes intact", async () => {
+			const ids = ["TASK-1", "TASK-2", "TASK-3", "TASK-4", "TASK-5"];
+			for (const id of ids) {
+				await core.createTask(
+					{
+						id,
+						title: "Initial",
+						status: "To Do",
+						assignee: [],
+						createdDate: "2026-01-01",
+						labels: [],
+						dependencies: [],
+					},
+					false,
+				);
+			}
+			await $`git add backlog/tasks`.cwd(TEST_DIR).quiet();
+			await $`git commit -m "Seed tasks"`.cwd(TEST_DIR).quiet();
+			const head = (await $`git rev-parse HEAD`.cwd(TEST_DIR).text()).trim();
+			await Bun.write(join(TEST_DIR, "other.txt"), "separately staged");
+			await $`git add other.txt`.cwd(TEST_DIR).quiet();
+			const writes = await Promise.allSettled(
+				ids.map((id) => new Core(TEST_DIR).updateTaskFromInput(id, { title: "Changed" }, true)),
+			);
+			expect(writes.filter((write) => write.status === "rejected")).toEqual([]);
+			expect((await $`git diff --name-only --cached`.cwd(TEST_DIR).text()).trim()).toBe("other.txt");
+			const history = await $`git rev-list ${head}..HEAD`.cwd(TEST_DIR).text();
+			const commits = history.trim().split(/\r?\n/);
+			expect(commits).toHaveLength(ids.length);
+			const committed = new Set<string>();
+			for (const commit of commits) {
+				const files = (await $`git diff-tree --no-commit-id --no-renames --name-only -r ${commit}`.cwd(TEST_DIR).text())
+					.trim()
+					.split(/\r?\n/);
+				expect(files).toHaveLength(2);
+				const [created, removed] = files;
+				const prefix = created?.split(" - ")[0];
+				expect(removed).toBe(`${prefix} - Initial.md`);
+				expect(created).toBe(`${prefix} - Changed.md`);
+				if (prefix) committed.add(prefix);
+			}
+			expect(committed).toEqual(new Set(ids.map((id) => `backlog/tasks/${id.toLowerCase()}`)));
+		});
+
 		it("should auto-commit when creating task with autoCommit enabled in config", async () => {
 			const task: Task = {
 				id: "task-5",

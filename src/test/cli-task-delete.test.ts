@@ -557,14 +557,15 @@ describe("backlog task delete with auto-commit", () => {
 		expect(await core.archiveTask("task-3", false)).toBe(true);
 		await $`git add -A`.cwd(TEST_DIR).quiet();
 		await $`git commit -m "Archive an unreferenced task"`.cwd(TEST_DIR).quiet();
-		// Another Git process holds the index, so nothing can be staged.
-		await Bun.write(join(TEST_DIR, ".git", "index.lock"), "");
+		// A locked index now defers the initial read. Refuse staging after the removal instead.
+		const name = "backlog/archive/tasks/task-3 - Unreferenced.md";
+		await $`git update-index --skip-worktree -- ${name}`.cwd(TEST_DIR).quiet();
 
 		const deleted = await task("delete", "3");
 
 		expect(deleted.exitCode).toBe(1);
 		expect(deleted.stderr).toContain("Task TASK-3 was deleted, but committing the change failed");
-		expect(deleted.stderr).toContain("index.lock");
+		expect(deleted.stderr).toContain(name);
 		expect(deleted.stdout).not.toContain("Deleted task");
 		expect(await taskFiles("archive/tasks")).toEqual(["task-1 - Target.md"]);
 		expect(await lastCommit()).toBe("Archive an unreferenced task");

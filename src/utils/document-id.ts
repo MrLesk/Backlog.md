@@ -1,5 +1,5 @@
 import type { Document, DocumentSelectorKind } from "../types/index.ts";
-import { entityIdKey, entityIdsEqual, findUniqueEntityById, normalizeEntityId } from "./entity-id.ts";
+import { AmbiguousIdError, entityIdKey, entityIdsEqual, findUniqueEntityById, normalizeEntityId } from "./entity-id.ts";
 
 const DOCUMENT_PREFIX = "doc";
 
@@ -47,7 +47,19 @@ export function findDocumentBySelector(
 	}
 	const path = qualifiedFile ? selector.slice(2) : selector;
 	if (!isDocumentFileSelector(path)) return null;
-	return docs.find((doc) => doc.kind === "file" && !doc.archived && doc.path === path) ?? null;
+	const matches = docs.filter((doc) => !doc.archived && doc.path === path);
+	if (matches.length > 1)
+		throw new AmbiguousIdError(
+			"Document",
+			selector,
+			matches.map(describe),
+			"Use the document ID or select the owning checkout.",
+		);
+	const found = matches[0];
+	if (!found) return null;
+	// A path remains a valid link after adoption, with the same ambiguity
+	// checks as a lookup by ID.
+	return found.kind === "file" ? found : findDocumentById(docs, found.id, describe);
 }
 
 export function normalizeDocumentId(id: string): string {

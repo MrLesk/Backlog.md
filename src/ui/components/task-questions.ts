@@ -82,5 +82,5 @@ export async function editTaskQuestions(screen: ScreenInterface, core: Core, tas
 	);
 	if (body === null) return null;
 	const update = choice === "ask" ? { askQuestion: { body } } : { answerQuestion: { index: Number(choice), body } };
-	return core.updateTaskFromInput(task.id, update, undefined, { includeCrossBranch: false });
+	return core.updateTaskFromInput(task.id, update);
 }

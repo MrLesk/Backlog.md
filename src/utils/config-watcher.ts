@@ -24,6 +24,7 @@ const BOOLEAN_CONFIG_KEYS = new Set([
 	"filesystem_only",
 	"filesystemOnly",
 	"bypass_git_hooks",
+	"auto_assign_document_ids",
 	"check_active_branches",
 ]);
 const ARRAY_CONFIG_KEYS = new Set(["statuses", "labels", "types", "priorities"]);

@@ -67,7 +67,7 @@ describe("duplicate task diagnosis", () => {
 			await $`git init -b main`.cwd(testDir).quiet();
 			const config = await core.filesystem.loadConfig();
 			if (!config) throw new Error("Missing test config");
-			await core.filesystem.saveConfig({ ...config, checkActiveBranches: true, taskResolutionStrategy: "most_recent" });
+			await core.filesystem.saveConfig({ ...config, checkActiveBranches: true });
 			const oldPath = await writeTask(core.filesystem.tasksDir, "task-1 - Original.md", {
 				...makeTask("TASK-1", "Original"),
 				createdDate: "2026-07-01T12:30:51Z",
@@ -89,9 +89,7 @@ describe("duplicate task diagnosis", () => {
 			await $`git switch main`.cwd(testDir).quiet();
 			expect((await core.getTask("1"))?.title).toBe("Original");
 			const store = await core.getContentStore();
-			expect(
-				store.getTaskCorpusSnapshot().branchStateEntries?.map((entry) => [entry.id, entry.branch, Boolean(entry.task)]),
-			).toEqual([["TASK-1", "original", false]]);
+			expect(store.resolveTaskForRead("1")).toMatchObject({ status: "found", task: { title: "Original" } });
 			// A filesystem rename can notify the board before the CLI writes the new title.
 			// Record what changes on screen, including any return to the old title.
 			const titleChanges = ["Original"];
@@ -187,7 +185,7 @@ describe("duplicate task diagnosis", () => {
 		await $`git init -b main`.cwd(testDir).quiet();
 		const config = await core.filesystem.loadConfig();
 		if (!config) throw new Error("Missing test config");
-		await core.filesystem.saveConfig({ ...config, checkActiveBranches: true, taskResolutionStrategy: "most_recent" });
+		await core.filesystem.saveConfig({ ...config, checkActiveBranches: true });
 		const task = { ...makeTask("TASK-1", "Shared"), updatedDate: "2099-01-01T00:00:00Z" };
 		const plainPath = await writeTask(core.filesystem.tasksDir, "task-1 - Shared.md", task);
 		const paddedPath = join(core.filesystem.tasksDir, "task-01 - Shared.md");
@@ -198,15 +196,8 @@ describe("duplicate task diagnosis", () => {
 		await $`git commit -m "Pad filename ID"`.cwd(testDir).quiet();
 		await $`git switch main`.cwd(testDir).quiet();
 
-		const read = core.gitOps.showFile.bind(core.gitOps);
-		const readPaths: string[] = [];
-		core.gitOps.showFile = async (ref, path, followSymlink) => {
-			readPaths.push(path);
-			return await read(ref, path, followSymlink);
-		};
 		expect((await core.previewDuplicateTaskIdRepair({ includeBranches: true })).crossBranchFindings).toEqual([]);
 		expect((await core.getTask("1"))?.title).toBe("Shared");
-		expect(readPaths).toEqual([]);
 
 		await $`git switch padded`.cwd(testDir).quiet();
 		await writeTask(core.filesystem.tasksDir, "task-1 - Shared.md", task);
@@ -280,7 +271,8 @@ describe("duplicate task diagnosis", () => {
 					AmbiguousTaskIdError,
 				);
 			} else {
-				expect((await core.getTask("1"))?.title).toBe("Alpha");
+				expect((await core.getTask("1"))?.title).toBe("Beta");
+				expect((await core.fs.loadTask("1"))?.title).toBe("Alpha");
 			}
 			expect(plan.repairable).toBe(false);
 		},

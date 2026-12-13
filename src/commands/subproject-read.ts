@@ -1,6 +1,4 @@
-import { dirname } from "node:path";
 import type { OptionValues } from "commander";
-import { Core } from "../core/backlog.ts";
 import {
 	collectSuperprojectDecisionSearch,
 	collectSuperprojectDecisions,
@@ -22,7 +20,7 @@ import { documentSelector } from "../utils/document-id.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
 import { TASK_SORT_FIELDS } from "../utils/task-sorting.ts";
-import { watchJson } from "./watch-json.ts";
+import { watchTaskLists } from "./watch-json.ts";
 
 export { resolveSuperprojectDecisionForView, resolveSuperprojectDocumentForView, resolveSuperprojectTaskForView };
 
@@ -72,28 +70,16 @@ async function watchWorkspaceTasks(
 	outputMode: "json" | "plain",
 	listWindow: ListWindow,
 ): Promise<void> {
-	const scopes = await loadReadableScopes(workspaceRoot);
-	const directories: string[] = [];
-	const inputs: string[] = [];
-	for (const scope of scopes) {
-		const fs = new Core(scope.root).filesystem;
-		directories.push(fs.backlogDir, dirname(fs.configFilePath));
-		inputs.push(
-			fs.tasksDir,
-			...(await fs.getArchivedTaskDirs()),
-			fs.milestonesDir,
-			fs.archiveMilestonesDir,
-			fs.configFilePath,
-		);
-	}
-
-	await watchJson(directories, inputs, async () => {
-		const collected = await collectSuperprojectTasks(workspaceRoot, options);
-		if (outputMode === "json") {
-			return formatJson(buildWorkspaceTaskJsonPayload(collected, listWindow));
-		}
-		return formatWorkspaceTasksPlain(collected, listWindow);
-	});
+	await watchTaskLists(
+		async () => (await loadReadableScopes(workspaceRoot)).map((scope) => scope.root),
+		async () => {
+			const collected = await collectSuperprojectTasks(workspaceRoot, options);
+			if (outputMode === "json") {
+				return formatJson(buildWorkspaceTaskJsonPayload(collected, listWindow));
+			}
+			return formatWorkspaceTasksPlain(collected, listWindow);
+		},
+	);
 	if (process.exitCode === 130 || process.exitCode === 143) process.exit(process.exitCode);
 }
 

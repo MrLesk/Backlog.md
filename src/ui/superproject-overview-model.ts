@@ -1,5 +1,5 @@
 import { Core } from "../core/backlog.ts";
-import { readWorkspaceProjectData, type WorkspaceOverviewTask } from "../core/workspace.ts";
+import { mapWorkspaceProjects, readWorkspaceProjectData, type WorkspaceOverviewTask } from "../core/workspace.ts";
 import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import type { Decision, Task } from "../types/index.ts";
@@ -135,12 +135,12 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 	const rootConfig = await rootCore.filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
 	const entries = await readWorkspaceProjects(workspaceRoot);
-	const rootSnap = await loadNodeSnapshot({ id: ".", path: workspaceRoot, name: rootTitle });
+	const [rootSnap, ...children] = await mapWorkspaceProjects(
+		[{ id: ".", path: workspaceRoot, name: rootTitle }, ...entries],
+		loadNodeSnapshot,
+	);
 	const snapshots = new Map<string, OverviewNodeSnapshot>();
-	for (const entry of entries) {
-		const snap = await loadNodeSnapshot(entry);
-		if (snap) snapshots.set(entry.id, snap);
-	}
+	for (const snap of children) if (snap) snapshots.set(snap.entry.id, snap);
 
 	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const sources: Array<{ snap: OverviewNodeSnapshot; lineage: string; projectId: string }> = [];

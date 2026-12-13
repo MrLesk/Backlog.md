@@ -1,23 +1,19 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
-import { parseDecision, parseDocument, parseTask } from "../markdown/parser.ts";
+import { checkoutVersion } from "../file-system/stable-read.ts";
+import { parseDecision, parseDocument } from "../markdown/parser.ts";
 import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "../types/index.ts";
 import { watchConfigFile } from "../utils/config-watcher.ts";
-import { documentIdKey, documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
-import { normalizeDocumentRelativePath } from "../utils/document-path.ts";
-import { canonicalTaskId, normalizeTaskId, normalizeTaskIdentity, taskIdsEqual } from "../utils/task-path.ts";
+import { decisionIdKey } from "../utils/decision-id.ts";
+import { documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
+import { normalizeTaskId, taskIdsEqual } from "../utils/task-path.ts";
+import { getTaskRevision } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
-import {
-	idsWithDifferentFilenameTitles,
-	normalizeTaskIdentityPath,
-	type TaskIdentityIndex,
-	type TaskIdentityResolution,
-	type TaskMutationResolution,
-} from "./task-identity-index.ts";
+import type { TaskIdentityIndex, TaskIdentityResolution, TaskMutationResolution } from "./task-identity-index.ts";
 import type { BranchTaskStateEntry } from "./task-loader.ts";
 
 export interface TaskCorpusSnapshot {
@@ -69,36 +65,16 @@ interface DeferredRecheck {
 	reconcile: () => Promise<boolean>;
 }
 
-interface RenameReconciliation<T> {
-	key: string;
-	epoch: number;
-	readEventPath: () => Promise<T | null>;
-	findIdentity: () => Promise<IdentityLookup<T>>;
-	current: () => T | undefined;
-	hasChanged: (previous: T, next: T) => boolean;
-	publish: (item: T) => void | Promise<void>;
-	remove: () => void;
-}
-
-type IdentityLookup<T> = { state: "found"; item: T } | { state: "absent" } | { state: "incomplete" };
+type TaskLookup = { state: "found"; item: Task } | { state: "absent" } | { state: "incomplete" };
 
 const CONTENT_RETRY_ATTEMPTS = 12;
 const CONTENT_RETRY_DELAY_MS = 75;
 
-/**
- * Document ID carried by a watched filename, for both `doc-1.md` and `doc-1 - Title.md`,
- * or null when the name carries no addressable document identity.
- */
-function documentFilenameId(filename: string): string | null {
-	const [candidate] = basename(filename).replace(/\.md$/i, "").split(" - ");
-	if (!candidate?.startsWith("doc-") || !documentIdKey(candidate)) return null;
-	return candidate;
-}
-
 /** Docs-relative path a watcher event refers to, or null when it cannot be expressed as one. */
 function watchedDocumentPath(docsDir: string, absolutePath: string, relativePath: string | null): string | null {
 	try {
-		return normalizeDocumentRelativePath(relativePath ?? relative(docsDir, absolutePath));
+		const path = (relativePath ?? relative(docsDir, absolutePath)).split(sep).join("/");
+		return isDocumentFileSelector(path) ? path : null;
 	} catch {
 		return null;
 	}
@@ -158,6 +134,7 @@ export class ContentStore {
 	private readonly deferredRechecks = new Map<string, DeferredRecheck>();
 	private taskBatchDepth = 0;
 	private pendingTaskNotification = false;
+	private readonly startupEvents: Array<() => Promise<void>> = [];
 	private localTaskRefreshPromise: Promise<void> | null = null;
 
 	private attachWatcherErrorHandler(watcher: FSWatcher, context: string): void {
@@ -180,12 +157,12 @@ export class ContentStore {
 		this.patchFilesystem();
 	}
 
-	subscribe(listener: ContentStoreListener): () => void {
+	subscribe(listener: ContentStoreListener, { emitCurrent = true } = {}): () => void {
 		this.assertOpen();
 		this.listeners.add(listener);
 
 		if (this.initialized) {
-			listener({ type: "ready", snapshot: this.getSnapshot(), version: this.version });
+			if (emitCurrent) listener({ type: "ready", snapshot: this.getSnapshot(), version: this.version });
 		} else {
 			void this.ensureInitialized();
 		}
@@ -228,6 +205,14 @@ export class ContentStore {
 		});
 	}
 
+	/** A branch may have changed only its linked documents or decisions. Listeners
+	 * still need to invalidate that view when the task rows stayed the same. */
+	async refreshBranchSources(): Promise<void> {
+		const before = this.version;
+		await this.refreshTasks();
+		if (!this.closed && this.version === before) this.notify("ready");
+	}
+
 	async refreshContentRecords(): Promise<void> {
 		this.assertOpen();
 		if (!this.initialized) {
@@ -252,10 +237,7 @@ export class ContentStore {
 				const targetRoot = this.currentRoot();
 				const generation = this.nextContentRefreshGeneration("tasks");
 				const versionsBeforeLoad = new Map(this.contentItemVersions.tasks);
-				const [activeTasks, archivedTasks] = await Promise.all([
-					this.filesystem.listTasks(),
-					this.filesystem.listArchivedTasks(),
-				]);
+				const { activeTasks, archivedTasks } = await this.filesystem.readWorkingCopyTaskLists();
 				if (
 					!this.isRootWatcherCurrent(epoch) ||
 					targetRoot !== this.currentRoot() ||
@@ -275,10 +257,6 @@ export class ContentStore {
 					versionsBeforeLoad,
 					targetRoot,
 				);
-				if (this.needsBranchFallbackHydration(mergedActiveTasks, mergedArchivedTasks)) {
-					await this.refreshTasksFromDisk(undefined, epoch);
-					return;
-				}
 				const previousFingerprint = this.taskIdentityIndex?.getFingerprint();
 				this.activeTasks = mergedActiveTasks;
 				this.archivedTasks = mergedArchivedTasks;
@@ -593,13 +571,15 @@ export class ContentStore {
 				throw new Error("ContentStore has been disposed.");
 			}
 			const owner: PublicationOwner = { root: this.currentRoot() };
-			await this.filesystem.ensureBacklogStructure();
+			if (this.enableWatchers) await this.filesystem.ensureBacklogStructure();
 			if (!this.isPublicationOwnerCurrent(owner)) {
 				continue;
 			}
 
-			// Use custom task loader if provided (e.g., loadTasks for cross-branch support)
-			// Otherwise fall back to filesystem-only loading
+			// Bind before the initial scan. Events during the scan are replayed
+			// against the complete index before publishing the first view.
+			if (this.enableWatchers) await this.setupWatchers();
+			this.startupEvents.length = 0;
 			const epoch = this.rootWatcherEpoch;
 			const attemptLoaded = await this.loadCurrentContent(
 				epoch,
@@ -610,12 +590,14 @@ export class ContentStore {
 				},
 				progressCallback,
 			);
-			if (!attemptLoaded || !this.isPublicationOwnerCurrent(owner)) {
+			if (!this.isPublicationOwnerCurrent(owner)) {
+				this.invalidateRootWatchers();
 				continue;
 			}
+			if (!attemptLoaded) continue;
 
 			if (this.enableWatchers) {
-				await this.setupWatchers();
+				await this.ensureConfigWatcher();
 				if (
 					this.publishedRoot !== this.currentRoot() ||
 					(this.rootWatchersInitialized && !this.hasCurrentRootWatchers())
@@ -624,7 +606,14 @@ export class ContentStore {
 					continue;
 				}
 			}
-			ready = true;
+			// A checkout can replace thousands of files. Rescan once for a burst.
+			if (this.startupEvents.length > 64) continue;
+			while (this.startupEvents.length && this.startupEvents.length <= 64 && this.isRootWatcherCurrent(epoch)) {
+				const batch = this.startupEvents.splice(0);
+				for (const update of batch) await update();
+			}
+			ready =
+				this.startupEvents.length === 0 && this.isRootWatcherCurrent(epoch) && this.isPublicationOwnerCurrent(owner);
 		}
 		if (!ready) {
 			if (this.closed) {
@@ -651,7 +640,6 @@ export class ContentStore {
 				}
 			}
 		}
-		await this.ensureConfigWatcher();
 	}
 
 	/**
@@ -724,7 +712,7 @@ export class ContentStore {
 			)
 				return;
 
-			await this.filesystem.ensureBacklogStructure();
+			if (this.enableWatchers) await this.filesystem.ensureBacklogStructure();
 			if (
 				this.closed ||
 				(rootChanged && transitionEpoch !== this.rootWatcherEpoch) ||
@@ -765,6 +753,7 @@ export class ContentStore {
 			created.push(await this.createTaskWatcher(epoch));
 			created.push(this.createDecisionWatcher(epoch));
 			created.push(await this.createDocumentWatcher(epoch));
+			created.push(await this.checkWatchedDirectories(epoch));
 			if (!this.isRootWatcherCurrent(epoch)) {
 				for (const watcher of created) watcher.stop();
 				return;
@@ -779,6 +768,43 @@ export class ContentStore {
 			}
 			throw error;
 		}
+	}
+
+	/** Some systems omit rename or unlink events, especially for files created
+	 * with a hard link. Check directory membership without reopening every task. */
+	private async checkWatchedDirectories(epoch: number): Promise<WatchHandle> {
+		const fs = this.filesystem;
+		const taskDirs = [fs.tasksDir, fs.completedTasksDir, fs.archiveTasksDir];
+		const versions = new Map<string, bigint>();
+		const changed = async (directory: string) => {
+			const time = await stat(directory, { bigint: true }).then(
+				(info) => info.mtimeNs,
+				() => -1n,
+			);
+			const previous = versions.get(directory);
+			versions.set(directory, time);
+			return previous !== undefined && previous !== time;
+		};
+		await Promise.all([...taskDirs, fs.docsDir, fs.decisionsDir].map(changed));
+		let busy = false;
+		const timer = setInterval(() => {
+			if (busy || !this.initialized || !this.isRootWatcherCurrent(epoch)) return;
+			busy = true;
+			void this.enqueueRoot(epoch, async () => {
+				if ((await Promise.all(taskDirs.map(changed))).some(Boolean)) await this.refreshTasksFromDisk(undefined, epoch);
+				if (await changed(fs.decisionsDir)) await this.refreshDecisionsFromDisk(undefined, epoch);
+				const docs = new Set([
+					fs.docsDir,
+					...this.cachedDocuments.map((doc) => dirname(join(fs.docsDir, doc.path ?? ""))),
+				]);
+				if ((await Promise.all([...docs].map(changed))).some(Boolean))
+					await this.refreshDocumentsFromDisk(undefined, epoch);
+			}).finally(() => {
+				busy = false;
+			});
+		}, 1000);
+		timer.unref();
+		return { stop: () => clearInterval(timer) };
 	}
 
 	private stopRootWatchers(): void {
@@ -948,7 +974,7 @@ export class ContentStore {
 		}
 		const remaining = this.activeTasks.filter((item) => item.filePath !== replacedPath);
 		const otherLocalFile = remaining.some((item) => taskIdsEqual(item.id, task.id));
-		if (!otherLocalFile && !this.needsBranchFallbackHydration([...remaining, task], this.archivedTasks)) return false;
+		if (!otherLocalFile) return false;
 		await this.refreshTasksFromDisk(undefined, epoch);
 		return true;
 	}
@@ -1082,66 +1108,85 @@ export class ContentStore {
 		this.notify("decisions");
 	}
 
+	private async readWatchedTask(path: string): Promise<Task> {
+		const task = await this.filesystem.readActiveTaskFile(path);
+		if (!task.id || !task.title.trim() || !task.status.trim()) throw new Error("Incomplete task");
+		return task;
+	}
+
+	/** A rename event can name the old path, the new path, or a file replaced in place.
+	 * An incomplete read is retried by reconcileOrSchedule. */
+	private async taskAfterRename(path: string, id: string): Promise<TaskLookup> {
+		if (await Bun.file(path).exists()) return { state: "found", item: await this.readWatchedTask(path) };
+
+		const directory = dirname(path);
+		if (!(await stat(directory)).isDirectory()) return { state: "incomplete" };
+		const files = await Array.fromAsync(new Bun.Glob("*.md").scan({ cwd: directory, followSymlinks: true }));
+		await stat(directory);
+		const candidates = files.filter((file) => {
+			const [candidate] = file.split(" ");
+			return candidate && taskIdsEqual(candidate, id);
+		});
+		if (candidates.length > 1) return { state: "incomplete" };
+		if (candidates[0]) {
+			const task = await this.readWatchedTask(join(directory, candidates[0]));
+			return taskIdsEqual(task.id, id) ? { state: "found", item: task } : { state: "incomplete" };
+		}
+
+		// The initial scan may already have placed the task in the archive.
+		if (!this.taskLoader || !this.activeTasks.some((task) => task.filePath === path)) return { state: "absent" };
+		// A lookup for one ID must not publish the freshness of an otherwise discarded scan.
+		const { activeTasks } = await this.loadTasksWithLoader(undefined, { publish: false });
+		const matches = activeTasks.filter((task) => taskIdsEqual(task.id, id));
+		if (matches.length > 1) return { state: "incomplete" };
+		return matches[0] ? { state: "found", item: matches[0] } : { state: "absent" };
+	}
+
 	private async createTaskWatcher(epoch: number): Promise<WatchHandle> {
 		const tasksDir = this.filesystem.tasksDir;
 		// Listed before the first watcher opens, so a failure here leaves nothing to close.
 		const archivedTaskDirs = await this.filesystem.getArchivedTaskDirs();
+		const checkout = await this.filesystem.getGitCheckout();
+		let head = await checkoutVersion(checkout);
+		const versions = new Map<string, number>();
 		const watcher: FSWatcher = watch(tasksDir, { recursive: false }, (eventType, filename) => {
 			const file = this.normalizeFilename(filename);
+			if (file?.startsWith(".backlog-") && file.endsWith(".tmp")) return;
 			if (!file || !/^[a-zA-Z]+-/.test(file) || !file.endsWith(".md")) {
 				void this.enqueueRoot(epoch, async () => this.refreshTasksFromDisk(undefined, epoch));
 				return;
 			}
 
+			const version = (versions.get(file) ?? 0) + 1;
+			versions.set(file, version);
 			void this.enqueueRoot(epoch, async () => {
+				if (versions.get(file) !== version) return;
+				// A checkout replaces many files. Publish one stable scan instead of
+				// mixing the previous branch with individual file events from the next.
+				const currentHead = await checkoutVersion(checkout);
+				if (currentHead === null || currentHead !== head) {
+					await this.refreshTasksFromDisk(undefined, epoch);
+					head = await checkoutVersion(checkout);
+					return;
+				}
 				const [taskId] = file.split(" ");
 				if (!taskId) return;
 				const normalizedTaskId = normalizeTaskId(taskId);
 				const fullPath = join(tasksDir, file);
 				if (eventType === "rename") {
-					await this.reconcileRenamedItem({
-						key: `task:${normalizedTaskId}`,
-						epoch,
-						readEventPath: async () => {
-							if (!(await Bun.file(fullPath).exists())) return null;
-							const task = { ...normalizeTaskIdentity(parseTask(await Bun.file(fullPath).text())), filePath: fullPath };
-							return task;
-						},
-						findIdentity: async () => {
-							const local = await this.findIdentityCandidate(
-								tasksDir,
-								"*.md",
-								(path) => {
-									const [candidateId] = basename(path).split(" ");
-									return candidateId ? taskIdsEqual(candidateId, normalizedTaskId) : false;
-								},
-								async (candidatePath) => {
-									const task = {
-										...normalizeTaskIdentity(parseTask(await Bun.file(candidatePath).text())),
-										filePath: candidatePath,
-									};
-									if (!taskIdsEqual(task.id, normalizedTaskId)) throw new Error("Task identity mismatch");
-									return task;
-								},
-							);
-							if (local.state !== "absent" || !this.taskLoader) return local;
-							try {
-								// This load exists only to resolve one task's identity and is discarded
-								// afterward, so it must not publish shared cross-branch freshness state.
-								const matches = (await this.loadTasksWithLoader(undefined, { publish: false })).activeTasks.filter(
-									(task) => taskIdsEqual(task.id, normalizedTaskId),
-								);
-								if (matches.length === 0) return { state: "absent" };
-								if (matches.length !== 1) return { state: "incomplete" };
-								return { state: "found", item: matches[0] as Task };
-							} catch {
-								return { state: "incomplete" };
-							}
-						},
-						current: () => this.activeTasks.find((task) => task.filePath === fullPath),
-						hasChanged: (previous, next) => this.hasTaskChanged(previous, next),
-						publish: (task) => this.publishWatchedTask(task, epoch, fullPath),
-						remove: () => this.removeWatchedTask(normalizedTaskId, fullPath),
+					await this.reconcileOrSchedule(`task:${normalizedTaskId}`, epoch, async () => {
+						const lookup = await this.taskAfterRename(fullPath, normalizedTaskId);
+						if (!this.isRootWatcherCurrent(epoch) || versions.get(file) !== version) return false;
+						if (lookup.state === "incomplete") return true;
+						if (lookup.state === "absent") {
+							this.removeWatchedTask(normalizedTaskId, fullPath);
+							return false;
+						}
+						const previous = this.activeTasks.find((task) => task.filePath === fullPath);
+						if (!previous || this.hasTaskChanged(previous, lookup.item)) {
+							await this.publishWatchedTask(lookup.item, epoch, fullPath);
+						}
+						return false;
 					});
 					return;
 				}
@@ -1152,12 +1197,13 @@ export class ContentStore {
 						return false;
 					}
 					try {
-						const task = { ...normalizeTaskIdentity(parseTask(await Bun.file(fullPath).text())), filePath: fullPath };
+						const task = await this.readWatchedTask(fullPath);
+						if (versions.get(file) !== version) return false;
 						if (!taskIdsEqual(task.id, normalizedTaskId)) {
 							await this.publishWatchedTask(task, epoch);
 							return false;
 						}
-						const previous = this.tasks.get(normalizedTaskId);
+						const previous = this.activeTasks.find((active) => active.filePath === fullPath);
 						if (previous && !this.hasTaskChanged(previous, task)) return true;
 						await this.publishWatchedTask(task, epoch);
 						return false;
@@ -1168,11 +1214,25 @@ export class ContentStore {
 			});
 		});
 		this.attachWatcherErrorHandler(watcher, "tasks");
-		// Any change in a directory archived tasks are read from reloads the task corpus.
+		// An archive notification can arrive after the initial scan or the
+		// corresponding active event already published the same move.
 		const watchers = [watcher];
 		for (const directory of archivedTaskDirs) {
-			const archivedWatcher = watch(directory, { recursive: false }, () => {
-				void this.enqueueRoot(epoch, async () => this.refreshTasksFromDisk(undefined, epoch));
+			const archivedWatcher = watch(directory, { recursive: false }, (_event, filename) => {
+				const file = this.normalizeFilename(filename);
+				void this.enqueueRoot(epoch, async () => {
+					if (file) {
+						const path = join(directory, file);
+						const previous = this.archivedTasks.find((row) => row.filePath === path);
+						if (previous?.revision) {
+							const revision = await Bun.file(path)
+								.text()
+								.then(getTaskRevision, () => null);
+							if (previous.revision === revision) return;
+						}
+					}
+					await this.refreshTasksFromDisk(undefined, epoch);
+				});
 			});
 			this.attachWatcherErrorHandler(archivedWatcher, "archived tasks");
 			watchers.push(archivedWatcher);
@@ -1184,66 +1244,35 @@ export class ContentStore {
 		};
 	}
 
+	/** A path event identifies a file. Only its parsed frontmatter identifies
+	 * the record. A missing path may be the source half of a rename. */
 	private createDecisionWatcher(epoch: number): WatchHandle {
-		const decisionsDir = this.filesystem.decisionsDir;
-		const watcher: FSWatcher = watch(decisionsDir, { recursive: false }, (eventType, filename) => {
-			const file = this.normalizeFilename(filename);
-			if (!file?.startsWith("decision-") || !file.endsWith(".md")) {
-				void this.enqueueRoot(epoch, async () => this.refreshDecisionsFromDisk(undefined, epoch));
-				return;
-			}
-
+		const directory = this.filesystem.decisionsDir;
+		const watcher = watch(directory, { recursive: false }, (event, filename) => {
+			const path = this.normalizeFilename(filename);
 			void this.enqueueRoot(epoch, async () => {
-				const [id] = file.split(" - ");
-				if (!id) return;
-				const fullPath = join(decisionsDir, file);
-				if (eventType === "rename") {
-					await this.reconcileRenamedItem({
-						key: `decision:${id}`,
-						epoch,
-						readEventPath: async () => {
-							if (!(await Bun.file(fullPath).exists())) return null;
-							const decision = { ...parseDecision(await Bun.file(fullPath).text()), path: file };
-							if (decision.id !== id) throw new Error("Decision identity mismatch");
-							return decision;
-						},
-						findIdentity: () =>
-							this.findIdentityCandidate(
-								decisionsDir,
-								"decision-*.md",
-								(path) => basename(path).split(" - ")[0] === id,
-								async (candidatePath, candidateRelativePath) => {
-									const decision = {
-										...parseDecision(await Bun.file(candidatePath).text()),
-										path: candidateRelativePath,
-									};
-									if (decision.id !== id) throw new Error("Decision identity mismatch");
-									return decision;
-								},
-							),
-						current: () => this.decisions.get(id),
-						hasChanged: (previous, next) => this.hasDecisionChanged(previous, next),
-						publish: (decision) => this.publishWatchedDecision(decision),
-						remove: () => this.removeDecision(id),
-					});
-					return;
-				}
-
-				await this.reconcileOrSchedule(`decision:${id}`, epoch, async () => {
-					if (!(await Bun.file(fullPath).exists())) {
-						this.removeDecision(id);
+				if (!path) return this.refreshDecisionsFromDisk(undefined, epoch);
+				if (!isDocumentFileSelector(path)) return;
+				await this.reconcileOrSchedule(`decision:${path}`, epoch, async () => {
+					const current = this.cachedDecisions.find((item) => item.path === path);
+					const file = Bun.file(join(directory, path));
+					if (!(await file.exists())) {
+						if (!current) return false;
+						const unreadable: string[] = [];
+						const decisions = await this.filesystem.listDecisions(unreadable);
+						const moved = decisions.find((row) => row.id === current.id);
+						if (!moved && unreadable.some((name) => !this.cachedDecisions.some((item) => item.path === name)))
+							return true;
+						if (moved) this.publishWatchedDecision(moved);
+						else this.removeDecision(current.id);
 						return false;
 					}
-					try {
-						const decision = { ...parseDecision(await Bun.file(fullPath).text()), path: file };
-						if (decision.id !== id) return true;
-						const previous = this.decisions.get(id);
-						if (previous && !this.hasDecisionChanged(previous, decision)) return true;
-						this.publishWatchedDecision(decision);
-						return false;
-					} catch {
-						return true;
-					}
+					const next = { ...parseDecision(await file.text()), path };
+					if (!decisionIdKey(next.id)) return true;
+					if (current && !this.hasDecisionChanged(current, next)) return event === "change";
+					if (current && current.id !== next.id) this.removeDecision(current.id);
+					this.publishWatchedDecision(next);
+					return false;
 				});
 			});
 		});
@@ -1252,84 +1281,31 @@ export class ContentStore {
 	}
 
 	private async createDocumentWatcher(epoch: number): Promise<WatchHandle> {
-		const docsDir = this.filesystem.docsDir;
-		return this.createDirectoryWatcher(docsDir, epoch, async (eventType, absolutePath, relativePath) => {
+		const directory = this.filesystem.docsDir;
+		return this.createDirectoryWatcher(directory, epoch, async (event, absolutePath, relativePath) => {
 			if (!this.isRootWatcherCurrent(epoch)) return;
-			const base = basename(absolutePath);
-			if (!isDocumentFileSelector(base)) {
-				if (relativePath === null) await this.refreshDocumentsFromDisk(undefined, epoch);
-				return;
-			}
-			const id = documentFilenameId(base);
-			const eventPath = watchedDocumentPath(docsDir, absolutePath, relativePath);
-			if (!id || !eventPath || this.findWatchedDocumentByPath(eventPath)?.kind === "file") {
-				await this.refreshDocumentsFromDisk(undefined, epoch);
-				return;
-			}
-
-			let strandedEquivalent = false;
-			if (eventType === "rename") {
-				await this.reconcileRenamedItem({
-					key: `document:${id}`,
-					epoch,
-					readEventPath: async () => {
-						if (!(await Bun.file(absolutePath).exists())) return null;
-						const document = parseDocument(await Bun.file(absolutePath).text(), eventPath);
-						if (document.kind !== "file" && !documentIdsEqual(document.id, id))
-							throw new Error("Document identity mismatch");
-						return document;
-					},
-					findIdentity: () =>
-						this.findIdentityCandidate(
-							docsDir,
-							"**/*.[mM][dD]",
-							(path) => {
-								const candidateId = documentFilenameId(path);
-								return candidateId ? documentIdsEqual(candidateId, id) : false;
-							},
-							async (candidatePath, candidateRelativePath) => {
-								const document = {
-									...parseDocument(await Bun.file(candidatePath).text()),
-									path: normalizeDocumentRelativePath(candidateRelativePath),
-								};
-								if (!documentIdsEqual(document.id, id)) throw new Error("Document identity mismatch");
-								return document;
-							},
-							{ dot: true },
-						),
-					current: () => this.findWatchedDocumentByPath(eventPath),
-					hasChanged: (previous, next) => this.hasDocumentChanged(previous, next),
-					publish: async (document) => {
-						if (document.kind === "file") await this.refreshDocumentsFromDisk(undefined, epoch);
-						else strandedEquivalent = this.publishWatchedDocument(document, eventPath);
-					},
-					remove: () => this.removeDocument(eventPath),
-				});
-				if (strandedEquivalent) await this.refreshDocumentsFromDisk(undefined, epoch);
-				return;
-			}
-
-			await this.reconcileOrSchedule(`document:${id}`, epoch, async () => {
-				if (!(await Bun.file(absolutePath).exists())) {
-					this.removeDocument(eventPath);
+			const path = watchedDocumentPath(directory, absolutePath, relativePath);
+			if (!path) return this.refreshDocumentsFromDisk(undefined, epoch);
+			if (!isDocumentFileSelector(path)) return;
+			await this.reconcileOrSchedule(`document:${path}`, epoch, async () => {
+				const current = this.findWatchedDocumentByPath(path);
+				const file = Bun.file(absolutePath);
+				if (!(await file.exists())) {
+					if (!current) return false;
+					const unreadable: string[] = [];
+					const docs = await this.filesystem.listDocuments(unreadable);
+					const moved = docs.filter((doc) => documentIdsEqual(doc.id, current.id));
+					if (!moved.length && unreadable.some((name) => !this.findWatchedDocumentByPath(name))) return true;
+					if (moved.length === 1 && moved[0]) this.publishWatchedDocument(moved[0], path);
+					else if (moved.length) await this.refreshDocumentsFromDisk(undefined, epoch);
+					else this.removeDocument(path);
 					return false;
 				}
-				try {
-					const document = parseDocument(await Bun.file(absolutePath).text(), eventPath);
-					if (document.kind === "file") {
-						await this.refreshDocumentsFromDisk(undefined, epoch);
-						return false;
-					}
-					if (!documentIdsEqual(document.id, id)) return true;
-					const previous = this.findWatchedDocumentByPath(eventPath);
-					if (previous && !this.hasDocumentChanged(previous, document)) return true;
-					strandedEquivalent = this.publishWatchedDocument(document, eventPath);
-					return false;
-				} catch {
-					return true;
-				}
+				const next = parseDocument(await file.text(), path);
+				if (current && !this.hasDocumentChanged(current, next)) return event === "change";
+				if (this.publishWatchedDocument(next, path)) await this.refreshDocumentsFromDisk(undefined, epoch);
+				return false;
 			});
-			if (strandedEquivalent) await this.refreshDocumentsFromDisk(undefined, epoch);
 		});
 	}
 
@@ -1438,7 +1414,7 @@ export class ContentStore {
 			const owner: PublicationOwner = { root: this.currentRoot() };
 			const previousPath = task.filePath;
 			const result = await originalSaveTask.call(this.filesystem, task, originalContent);
-			const savedTask = { ...normalizeTaskIdentity(parseTask(await Bun.file(result).text())), filePath: result };
+			const savedTask = await this.filesystem.readActiveTaskFile(result);
 			await this.updateTaskFromDisk(task.id, owner, savedTask, previousPath);
 			return result;
 		}) as FileSystem["saveTask"];
@@ -1511,60 +1487,6 @@ export class ContentStore {
 			return;
 		}
 		this.scheduleDeferredRecheck(key, epoch, reconcile);
-	}
-
-	private async reconcileRenamedItem<T>(options: RenameReconciliation<T>): Promise<void> {
-		await this.reconcileOrSchedule(options.key, options.epoch, async () => {
-			let lookup: IdentityLookup<T>;
-			try {
-				const eventItem = await options.readEventPath();
-				lookup = eventItem ? { state: "found", item: eventItem } : await options.findIdentity();
-			} catch {
-				return true;
-			}
-			if (!this.isRootWatcherCurrent(options.epoch)) return false;
-			if (lookup.state === "incomplete") return true;
-			if (lookup.state === "found") {
-				const previous = options.current();
-				if (!previous || options.hasChanged(previous, lookup.item)) await options.publish(lookup.item);
-				return false;
-			}
-			options.remove();
-			return false;
-		});
-	}
-
-	private async findIdentityCandidate<T>(
-		rootDir: string,
-		pattern: string,
-		matchesIdentity: (relativePath: string) => boolean,
-		readCandidate: (absolutePath: string, relativePath: string) => Promise<T>,
-		options: { dot?: boolean } = {},
-	): Promise<IdentityLookup<T>> {
-		let relativePaths: string[];
-		try {
-			const root = await stat(rootDir);
-			if (!root.isDirectory()) return { state: "incomplete" };
-			relativePaths = await Array.fromAsync(
-				new Bun.Glob(pattern).scan({ cwd: rootDir, followSymlinks: true, ...options }),
-			);
-			await stat(rootDir);
-		} catch {
-			return { state: "incomplete" };
-		}
-		const candidates = relativePaths.filter(matchesIdentity);
-		if (candidates.length === 0) return { state: "absent" };
-		if (candidates.length !== 1) return { state: "incomplete" };
-		const relativePath = candidates[0];
-		if (!relativePath) return { state: "incomplete" };
-		try {
-			return {
-				state: "found",
-				item: await readCandidate(join(rootDir, ...relativePath.split("/")), relativePath),
-			};
-		} catch {
-			return { state: "incomplete" };
-		}
 	}
 
 	private scheduleDeferredRecheck(key: string, epoch: number, reconcile: () => Promise<boolean>): void {
@@ -1661,6 +1583,24 @@ export class ContentStore {
 				return true;
 			}
 			if (expectedId && !corpus.activeTasks.some((task) => taskIdsEqual(task.id, expectedId))) return true;
+			// A partial save should delay only the unreadable file. Preserve its
+			// last good version until the path disappears or the next read succeeds.
+			let pending = false;
+			if (this.enableWatchers) {
+				const activeTasks = corpus.activeTasks.filter(
+					(task) => !task.filePath || (task.id && task.status.trim() && task.title.trim()),
+				);
+				pending = activeTasks.length !== corpus.activeTasks.length;
+				const listed = new Set(activeTasks.map((task) => task.filePath));
+				for (const task of this.activeTasks) {
+					if (!task.filePath || listed.has(task.filePath)) continue;
+					if (await Bun.file(task.filePath).exists()) {
+						activeTasks.push(task);
+						pending = true;
+					}
+				}
+				if (pending) corpus = { ...corpus, activeTasks: sortByTaskId(activeTasks) };
+			}
 			if (
 				!this.isRootWatcherCurrent(epoch) ||
 				targetRoot !== this.currentRoot() ||
@@ -1686,10 +1626,11 @@ export class ContentStore {
 				this.hasTaskListChanged(this.archivedTasks, reconciledCorpus.archivedTasks) ||
 				this.hasBranchTaskStateChanged(reconciledCorpus.branchStateEntries ?? []) ||
 				JSON.stringify(this.taskCorpusConfig) !== JSON.stringify(reconciledCorpus.config);
-			if (!visibleChanged && !identityChanged && !corpusChanged) return false;
-			this.installTaskCorpus(reconciledCorpus, merged);
-			this.notify("tasks");
-			return false;
+			if (visibleChanged || identityChanged || corpusChanged) {
+				this.installTaskCorpus(reconciledCorpus, merged);
+				this.notify("tasks");
+			}
+			return pending;
 		});
 	}
 
@@ -1876,45 +1817,6 @@ export class ContentStore {
 		return next.some((task, index) => {
 			const previous = current[index];
 			return !previous || this.hasTaskChanged(previous, task);
-		});
-	}
-
-	private needsBranchFallbackHydration(activeTasks: Task[], archivedTasks: Task[]): boolean {
-		if (!this.taskLoader || this.branchTaskStateEntries.length === 0) return false;
-		const liveBranches = this.branchTaskStateEntries.filter(
-			(entry) => entry.type === "task" || entry.type === "archived",
-		);
-		const unread = liveBranches.filter((entry) => !entry.task && !entry.unreadable);
-		if (unread.length > 0) {
-			const differentTitles = idsWithDifferentFilenameTitles(liveBranches, [...activeTasks, ...archivedTasks]);
-			if (unread.some((entry) => differentTitles.has(canonicalTaskId(entry.id)))) return true;
-		}
-		const identity = (id: string, path: string | undefined): string | null => {
-			if (!path) return null;
-			const projectPath = isAbsolute(path) ? relative(this.filesystem.rootDir, path) : path;
-			return `${canonicalTaskId(id)}\0${normalizeTaskIdentityPath(
-				projectPath.replaceAll("\\", "/"),
-				this.filesystem.backlogDirName,
-				id,
-			)}`;
-		};
-		const nextIdentities = new Set(
-			[...activeTasks, ...archivedTasks].flatMap((task) => {
-				const value = identity(task.id, task.filePath);
-				return value ? [value] : [];
-			}),
-		);
-		const removedIdentities = new Set(
-			[...this.activeTasks, ...this.archivedTasks].flatMap((task) => {
-				const value = identity(task.id, task.filePath);
-				return value && !nextIdentities.has(value) ? [value] : [];
-			}),
-		);
-		if (removedIdentities.size === 0) return false;
-		return this.branchTaskStateEntries.some((entry) => {
-			if (entry.task || (entry.type !== "task" && entry.type !== "archived")) return false;
-			const value = identity(entry.id, entry.path);
-			return value !== null && removedIdentities.has(value);
 		});
 	}
 
@@ -2133,6 +2035,13 @@ export class ContentStore {
 	}
 
 	private enqueueRoot(epoch: number, fn: () => Promise<void>): Promise<void> {
+		if (!this.initialized && this.isRootWatcherCurrent(epoch)) {
+			if (this.startupEvents.length <= 64)
+				this.startupEvents.push(async () => {
+					if (this.isRootWatcherCurrent(epoch)) await fn();
+				});
+			return Promise.resolve();
+		}
 		return this.enqueue(async () => {
 			if (!this.isRootWatcherCurrent(epoch)) return;
 			await fn();

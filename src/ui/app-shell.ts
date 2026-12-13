@@ -8,7 +8,6 @@ import {
 } from "../core/statistics-loader.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Milestone, Task } from "../types/index.ts";
-import { watchConfig } from "../utils/config-watcher.ts";
 import { collectAvailableLabels } from "../utils/label-filter.ts";
 import { hasAnyPrefix } from "../utils/prefix-config.ts";
 import { watchTasks } from "../utils/task-watcher.ts";
@@ -126,7 +125,13 @@ interface ProjectTaskSession {
 	filters: UnifiedViewFilters;
 	boardUpdater: ((nextTasks: Task[], nextStatuses: string[]) => void) | null;
 	taskListUpdater:
-		| ((nextTasks: Task[], nextStatuses: string[], nextLabels: string[], nextSelectedTask?: Task) => void)
+		| ((
+				nextTasks: Task[],
+				nextStatuses: string[],
+				nextLabels: string[],
+				nextSelectedTask?: Task,
+				readinessTasks?: Task[],
+		  ) => void)
 		| null;
 	dispose(): void;
 }
@@ -275,7 +280,7 @@ async function computeShellBadges(
 			return waiting > 0 ? { overview: waiting } : {};
 		}
 		const [tasks, drafts, decisions] = await Promise.all([
-			core.filesystem.listTasks(),
+			core.queryTasks(),
 			core.filesystem.listDrafts(),
 			core.listDecisions(),
 		]);
@@ -458,6 +463,16 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 	let initialStatsConsumed = false;
 	let screenCreated = false;
 	let taskSession: ProjectTaskSession | null = null;
+	const closeProject = () => {
+		taskSession?.dispose();
+		taskSession = null;
+		activeCore.disposeSearchService();
+		activeCore.disposeContentStore();
+	};
+	const selectProject = (root: string) => {
+		closeProject();
+		activeCore = new Core(root);
+	};
 
 	const resolveProjectLabel = async (): Promise<string> => {
 		if (currentScopeRoot && !activeProjectId) {
@@ -475,7 +490,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		const firstHealthy = entries.find((entry) => !entry.error && !entry.isSuperproject);
 		if (!firstHealthy) return false;
 		activeProjectId = firstHealthy.id;
-		activeCore = new Core(firstHealthy.path);
+		selectProject(firstHealthy.path);
 		const cfg = await activeCore.filesystem.loadConfig();
 		const name = firstHealthy.name ?? cfg?.projectName ?? firstHealthy.id;
 		projectBadge = firstHealthy.id === "." ? `${name} (root)` : `${name} (${firstHealthy.id})`;
@@ -487,7 +502,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		if (chosenId === "__projects__" || chosenId === "__overview__") {
 			activeProjectId = undefined;
 			projectBadge = undefined;
-			activeCore = new Core(currentScopeRoot);
+			selectProject(currentScopeRoot);
 			return "overview";
 		}
 		const entries = await readWorkspaceProjects(currentScopeRoot);
@@ -495,7 +510,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		const targetPath = chosenId === "." ? currentScopeRoot : entry?.path;
 		if (!targetPath) return "overview";
 		activeProjectId = chosenId;
-		activeCore = new Core(targetPath);
+		selectProject(targetPath);
 		const cfg = await activeCore.filesystem.loadConfig();
 		const name = entry?.name ?? cfg?.projectName ?? chosenId;
 		projectBadge = chosenId === "." ? `${name} (root)` : `${name} (${chosenId})`;
@@ -515,9 +530,11 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		const useInitial = !initialTasksConsumed && root === options.core.filesystem.rootDir;
 		initialTasksConsumed = true;
 
+		const store = await activeCore.openLiveSession();
+		const loader = useInitial ? options.tasksLoader : undefined;
 		const loaded = await loadTasksForUnifiedView(activeCore, {
-			tasks: useInitial ? options.tasks : undefined,
-			tasksLoader: useInitial ? options.tasksLoader : undefined,
+			tasks: useInitial && !loader ? options.tasks : undefined,
+			tasksLoader: loader,
 			loadingScreenFactory: resolveLoadingFactory(useInitial),
 		});
 		const [startupWarning, cfg, milestoneEntities, archivedMilestones] = await Promise.all([
@@ -547,28 +564,38 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		};
 
 		const renderable = () => session.tasks.filter((t) => t.id && t.id.trim() !== "" && hasAnyPrefix(t.id));
-		const taskCallbacks = createUnifiedTaskUpdateCallbacks(
+		const redraw = () => {
+			const tasks = renderable();
+			session.boardUpdater?.(tasks, session.statuses);
+			session.taskListUpdater?.(
+				tasks,
+				session.statuses,
+				session.configuredLabels,
+				session.selectedTask,
+				session.readinessTasks,
+			);
+		};
+		const callbacks = createUnifiedTaskUpdateCallbacks(
 			() => ({ tasks: session.tasks, selectedTask: session.selectedTask }),
 			(next) => {
 				session.tasks = next.tasks;
 				session.selectedTask = next.selectedTask;
-				session.boardUpdater?.(renderable(), session.statuses);
-				session.taskListUpdater?.(renderable(), session.statuses, session.configuredLabels, session.selectedTask);
+				redraw();
 			},
 		);
-		const taskWatcher = watchTasks(activeCore, taskCallbacks, baseTasks);
-		const cfgWatcher = watchConfig(activeCore, {
-			onConfigChanged: (nextCfg) => {
-				session.statuses = nextCfg?.statuses ?? session.statuses;
-				session.configuredLabels = nextCfg?.labels ?? [];
-				session.boardUpdater?.(renderable(), session.statuses);
-				session.taskListUpdater?.(renderable(), session.statuses, session.configuredLabels, session.selectedTask);
-			},
-		});
-		session.dispose = () => {
-			taskWatcher.stop();
-			cfgWatcher.stop();
+		callbacks.onConfigChanged = (config) => {
+			session.statuses = config.statuses;
+			session.configuredLabels = config.labels ?? [];
+			redraw();
 		};
+		const reload = loader
+			? async () => {
+					const result = await loader(() => {});
+					session.readinessTasks = result.readinessTasks;
+					return result.tasks;
+				}
+			: undefined;
+		session.dispose = watchTasks(store, callbacks, baseTasks, reload).stop;
 		taskSession = session;
 		return session;
 	};
@@ -865,7 +892,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				currentScopeRoot = req.root;
 				activeProjectId = undefined;
 				projectBadge = undefined;
-				activeCore = new Core(req.root);
+				selectProject(req.root);
 				void switchToTab("overview", {}, true);
 				return;
 			}
@@ -875,7 +902,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				currentScopeRoot = parent;
 				activeProjectId = undefined;
 				projectBadge = undefined;
-				activeCore = new Core(parent);
+				selectProject(parent);
 				void switchToTab("overview", {}, true);
 				return;
 			}
@@ -972,6 +999,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		});
 
 		const mountTab = async (tab: TuiTabId, params: TabMountParams): Promise<MountedTabController> => {
+			if ((tab === "docs" || tab === "decisions") && (!currentScopeRoot || activeProjectId))
+				await activeCore.openLiveSession();
 			const ctx = buildTabContext();
 			const switcher = hasWorkspaceSwitcher()
 				? { currentId: activeProjectId ?? "__projects__", loadChoices: loadSwitcherChoices }
@@ -1122,7 +1151,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		);
 		await shellDone;
 	} finally {
-		(taskSession as ProjectTaskSession | null)?.dispose();
+		closeProject();
 		releaseInput();
 	}
 }

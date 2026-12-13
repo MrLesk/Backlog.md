@@ -56,6 +56,8 @@ export interface TuiEditTaskResult {
 	changed?: boolean;
 	task?: Task;
 	reason?: string;
+	error?: string;
+	recoveryPath?: string;
 }
 
 /** Shared footer notice for `core.editTaskInTui` outcomes across Board, Tasks, and Drafts views. */
@@ -63,6 +65,8 @@ export function formatEditTaskOutcomeNotice(fallbackTask: Task, result: TuiEditT
 	switch (result.reason) {
 		case "read_only":
 			return formatReadOnlyNotice(result.task ?? fallbackTask);
+		case "unsaved":
+			return ` {red-fg}${result.recoveryPath ? `Edit kept in ${result.recoveryPath}. ` : ""}${result.error}{/}`;
 		case "editor_failed":
 			return " {red-fg}Editor exited with an error; task was not modified.{/}";
 		case "not_found":

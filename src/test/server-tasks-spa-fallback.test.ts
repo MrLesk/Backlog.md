@@ -4,7 +4,6 @@ import { join, relative } from "node:path";
 import { $ } from "bun";
 import type { ContentStore } from "../core/content-store.ts";
 import { FileSystem } from "../file-system/operations.ts";
-import type { GitOperations } from "../git/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
@@ -303,6 +302,24 @@ describe("BacklogServer task SPA fallback", () => {
 		});
 		expect(createResponse.status).toBe(400);
 		expect(createResponse.headers.get("content-type")).toContain("application/json");
+	});
+
+	it("requires the holder's revision before a combined reassignment and rejects its reuse", async () => {
+		const edit = (assignee: string, takeOver?: string) =>
+			request(`/api/tasks/${routedTask.id}`, {
+				method: "PUT",
+				body: JSON.stringify({ assignee: [assignee], status: "Done", takeOver }),
+				headers: { "Content-Type": "application/json" },
+			});
+		const first = await edit("@sam");
+		expect(first.status).toBe(409);
+		const response = (await first.json()) as { code: string; error: string; revision: string };
+		expect(response.code).toBe("TASK_ASSIGNED");
+		expect(response.error).toContain("@alex");
+		expect((await filesystem.loadTask(routedTask.id))?.status).toBe(routedTask.status);
+		expect((await edit("@sam", response.revision)).status).toBe(200);
+		expect((await edit("@eve", response.revision)).status).toBe(409);
+		expect((await filesystem.loadTask(routedTask.id))?.assignee).toEqual(["@sam"]);
 	});
 
 	it("routes browser task reads and mutations through Core without direct task-corpus filesystem calls", async () => {
@@ -707,20 +724,20 @@ describe("BacklogServer task SPA fallback", () => {
 		}
 	});
 
-	it("returns the local task when an active branch changes the same task path", async () => {
+	it("shows the latest content when a branch changes the same task path", async () => {
 		await restartWithActiveBranchCollision("BACK-1");
 
 		const response = await request("/api/task/BACK-1");
 		expect(response.status).toBe(200);
-		expect(((await response.json()) as Task).title).toBe("Main collision task");
+		expect(((await response.json()) as Task).title).toBe("Exact branch collision");
 	});
 
-	it("returns the local task when an active branch uses a padded ID at the same task path", async () => {
+	it("matches a newer branch revision with a padded ID at the same task path", async () => {
 		await restartWithActiveBranchCollision("BACK-001", false, true);
 
 		const response = await request("/api/task/BACK-1");
 		expect(response.status).toBe(200);
-		expect(((await response.json()) as Task).title).toBe("Main collision task");
+		expect(((await response.json()) as Task).title).toBe("Padded same-path version");
 	});
 
 	it("fails closed when an active branch uses the same normalized ID at a different task path", async () => {
@@ -757,12 +774,12 @@ describe("BacklogServer task SPA fallback", () => {
 		expect(task.branch).toBe("main");
 	});
 
-	it("returns the local legacy task when an active branch changes the same task path", async () => {
+	it("shows the latest legacy task content at the same task path", async () => {
 		await restartWithActiveLegacyCollision();
 
 		const response = await request("/api/task/BACK-PREFIXED");
 		expect(response.status).toBe(200);
-		expect(((await response.json()) as Task).title).toBe("Local legacy task");
+		expect(((await response.json()) as Task).title).toBe("Changed legacy branch task");
 	});
 
 	it("serves the default task list from the content store instead of re-reading the working copy", async () => {
@@ -1070,21 +1087,12 @@ describe("BacklogServer task SPA fallback", () => {
 		// Advance the branch to an uncached generation first. Unchanged commit trees are
 		// intentionally reused, so the movement trigger must run while a new SHA is indexed.
 		await replaceCollisionBranchTask("BACK-001", "Uncached collision generation");
-		const collisionCommit = (await $`git rev-parse collision-shadow`.cwd(TEST_DIR).quiet()).text().trim();
-		const coreGit = (
-			standaloneProjectOf(server) as unknown as {
-				core: {
-					git: {
-						listTreeBlobs: GitOperations["listTreeBlobs"];
-					};
-				};
-			}
-		).core.git;
-		const originalListTreeBlobs = coreGit.listTreeBlobs.bind(coreGit);
+		const coreGit = standaloneProjectOf(server).core.git;
+		const readBlobs = coreGit.readBlobs.bind(coreGit);
 		let movedDuringScan = false;
-		coreGit.listTreeBlobs = async (ref, path) => {
-			const files = await originalListTreeBlobs(ref, path);
-			if (!movedDuringScan && ref === collisionCommit) {
+		coreGit.readBlobs = async (keys) => {
+			const files = await readBlobs(keys);
+			if (!movedDuringScan) {
 				movedDuringScan = true;
 				await replaceCollisionBranchTask("BACK-100", "Moved during scan");
 			}
@@ -1101,7 +1109,7 @@ describe("BacklogServer task SPA fallback", () => {
 			expect(replacement.status).toBe(200);
 			expect(((await replacement.json()) as Task).title).toBe("Moved during scan");
 		} finally {
-			coreGit.listTreeBlobs = originalListTreeBlobs;
+			coreGit.readBlobs = readBlobs;
 		}
 	});
 });

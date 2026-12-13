@@ -40,6 +40,7 @@ export function serializeConfig(config: BacklogConfig, original: string | undefi
 		filesystem_only: config.filesystemOnly,
 		zero_padded_ids: config.zeroPaddedIds,
 		bypass_git_hooks: config.bypassGitHooks,
+		auto_assign_document_ids: config.autoAssignDocumentIds,
 		check_active_branches: config.checkActiveBranches,
 		active_branch_days: config.activeBranchDays,
 		onStatusChange: config.onStatusChange || undefined,

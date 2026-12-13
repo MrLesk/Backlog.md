@@ -50,7 +50,7 @@ describe("task watcher reconciliation", () => {
 		) => {
 			const callback = args.findLast((argument) => typeof argument === "function");
 			if (typeof callback !== "function") throw new Error("Expected task watcher callback");
-			watcherCallback = callback as WatchCallback;
+			if (String(_path) === core.fs.tasksDir) watcherCallback = callback as WatchCallback;
 			const watcher = new EventEmitter() as EventEmitter & { close(): void };
 			watcher.close = () => {};
 			return watcher as unknown as nodeFs.FSWatcher;
@@ -59,6 +59,7 @@ describe("task watcher reconciliation", () => {
 
 	afterEach(async () => {
 		stopWatcher?.();
+		core.disposeContentStore();
 		watchSpy.mockRestore();
 		await safeCleanup(testDir);
 	});
@@ -71,7 +72,7 @@ describe("task watcher reconciliation", () => {
 		const published = new Promise<void>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded(task) {
 				added.push(task);
 				resolveAdded?.();
@@ -98,7 +99,7 @@ describe("task watcher reconciliation", () => {
 		const added = new Promise<Task>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded(task) {
 				resolveAdded?.(task);
 			},
@@ -126,7 +127,7 @@ describe("task watcher reconciliation", () => {
 			resolveChanged = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					resolveChanged?.(task);
@@ -161,7 +162,7 @@ describe("task watcher reconciliation", () => {
 		const allChanged = Promise.withResolvers<void>();
 		const listTasksSpy = spyOn(core.filesystem, "listTasks");
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					changedStatuses.set(task.id, task.status);
@@ -183,7 +184,7 @@ describe("task watcher reconciliation", () => {
 
 		await withTimeout(allChanged.promise, "burst task edit publication", getPlatformTimeout(5000));
 		expect(changedStatuses).toEqual(new Map(initialTasks.map((task) => [task.id, "Done"])));
-		// Each task needs two stable reads, so one read per task per event would make 2 x taskCount.
+		// A burst must not require a separate directory scan for each changed file.
 		expect(listTasksSpy.mock.calls.length).toBeLessThan(taskCount);
 	});
 
@@ -194,22 +195,20 @@ describe("task watcher reconciliation", () => {
 		await Bun.write(path, serializeTask(task));
 		const initial = await core.filesystem.listTasks();
 
-		const secondRead = Promise.withResolvers<void>();
+		const firstRead = Promise.withResolvers<void>();
 		const releaseRead = Promise.withResolvers<void>();
-		const listTasks = core.filesystem.listTasks.bind(core.filesystem);
-		let reads = 0;
-		const spy = spyOn(core.filesystem, "listTasks").mockImplementation(async () => {
-			const tasks = await listTasks();
-			if (++reads === 2) {
-				secondRead.resolve();
-				await releaseRead.promise;
-			}
-			return tasks;
+		await core.openLiveSession();
+		const read = core.filesystem.readActiveTaskFile.bind(core.filesystem);
+		const spy = spyOn(core.filesystem, "readActiveTaskFile").mockImplementationOnce(async (path) => {
+			const loaded = await read(path);
+			firstRead.resolve();
+			await releaseRead.promise;
+			return loaded;
 		});
 		const statuses: string[] = [];
 		const finished = Promise.withResolvers<void>();
 		stopWatcher = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					statuses.push(task.status);
@@ -222,7 +221,7 @@ describe("task watcher reconciliation", () => {
 		try {
 			await Bun.write(path, serializeTask({ ...task, status: "In Progress" }));
 			watcherCallback("change", fileName);
-			await withTimeout(secondRead.promise, "second read of the first edit", getPlatformTimeout(1200));
+			await withTimeout(firstRead.promise, "a read of the first edit", getPlatformTimeout(1200));
 			await Bun.write(path, serializeTask({ ...task, status: "Done" }));
 			watcherCallback("change", fileName);
 			releaseRead.resolve();
@@ -247,7 +246,7 @@ describe("task watcher reconciliation", () => {
 			resolveRemoved = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -275,7 +274,7 @@ describe("task watcher reconciliation", () => {
 		const filePath = join(core.filesystem.tasksDir, fileName);
 		await Bun.write(filePath, "---\nid: task-5\n");
 		const publications: string[] = [];
-		const handle = watchTasks(core, {
+		const handle = watchTasks(await core.openLiveSession(), {
 			onTaskAdded: (task) => {
 				publications.push(task.id);
 			},
@@ -309,7 +308,7 @@ describe("task watcher reconciliation", () => {
 
 		const removed: string[] = [];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -332,10 +331,11 @@ describe("task watcher reconciliation", () => {
 		await Bun.write(join(core.filesystem.tasksDir, fileName), serializeTask(task));
 		const initial = await core.filesystem.loadTask(task.id);
 		if (!initial) throw new Error("Expected initial task");
-		const loadTaskSpy = spyOn(core.filesystem, "loadTask").mockResolvedValue(null);
+		await core.openLiveSession();
+		const loadTaskSpy = spyOn(core.filesystem, "readActiveTaskFile").mockRejectedValue(new Error("Cannot read file"));
 		const removed: string[] = [];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -365,7 +365,7 @@ describe("task watcher reconciliation", () => {
 			resolveRemoved = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -377,9 +377,13 @@ describe("task watcher reconciliation", () => {
 		stopWatcher = handle.stop;
 
 		await Bun.write(filePath, "---\nid: task-11\ntitle: [unterminated\n---\n");
+		await Bun.write(join(core.filesystem.tasksDir, "task-12 - New.md"), serializeTask(sampleTask("task-12", "New")));
 		watcherCallback("rename", ".atomic-write");
 		await sleep(500);
 		expect(removed).toEqual([]);
+		const store = await core.getContentStore();
+		expect(store.resolveTaskForRead("11")).toMatchObject({ status: "found", task: { title: task.title } });
+		expect(store.resolveTaskForRead("12")).toMatchObject({ status: "found", task: { title: "New" } });
 
 		await unlink(filePath);
 		watcherCallback("rename", ".atomic-write");
@@ -389,9 +393,10 @@ describe("task watcher reconciliation", () => {
 
 	it("does not reconcile branch-only tasks from the current checkout watcher", async () => {
 		const removed: string[] = [];
-		const branchTask = { ...sampleTask("task-8", "Other branch"), branch: "feature/other-worktree" };
+		const branchTask = { ...sampleTask("TASK-8", "Other branch"), branch: "feature/other-worktree" };
+		core.loadTasks = async () => [branchTask];
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskRemoved(taskId) {
 					removed.push(taskId);
@@ -420,7 +425,7 @@ describe("task watcher reconciliation", () => {
 			resolveChanged = resolve;
 		});
 		const handle = watchTasks(
-			core,
+			await core.openLiveSession(),
 			{
 				onTaskChanged(task) {
 					resolveChanged?.(task);

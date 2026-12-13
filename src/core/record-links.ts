@@ -14,6 +14,7 @@ import { documentIdKey, documentSelector } from "../utils/document-id.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import { documentationEntryNamesFile } from "../utils/task-links.ts";
 import type { Core } from "./backlog.ts";
+import type { RelatedRecords } from "./content-reader.ts";
 import { buildDecisionLineage } from "./record-lifecycle.ts";
 
 interface MdastNode {
@@ -84,6 +85,24 @@ function toLinkedDocSummary(doc: Document): LinkedDocumentSummary {
 	};
 }
 
+/** Resolve an explicit link by its ID or exact project/docs-relative path.
+ * Ambiguous links do not get a guessed target. */
+export function resolveTaskDocuments(core: Core, task: Task, documents: Document[]): LinkedDocumentSummary[] {
+	const resolved: LinkedDocumentSummary[] = [];
+	for (const reference of task.documentation ?? []) {
+		const id = documentIdKey(reference.replace(/^#/, ""));
+		const matches = documents.filter(
+			(doc) =>
+				(id && documentIdKey(doc.id) === id) ||
+				(doc.path && documentationEntryNamesFile(reference, doc.path)) ||
+				documentationEntryNamesFile(reference, core.fs.contentRecordProjectPath("document", doc)),
+		);
+		const doc = matches[0];
+		if (doc && matches.length === 1) resolved.push(toLinkedDocSummary(doc));
+	}
+	return resolved;
+}
+
 function toLinkedDecisionSummary(decision: Decision): LinkedDecisionSummary {
 	return {
 		id: decision.id,
@@ -142,11 +161,9 @@ function taskDecisionRelation(
 }
 
 export async function computeDocumentBacklinks(core: Core, target: Document): Promise<RecordBacklinks> {
-	const [tasks, docs, decisions] = await Promise.all([
-		core.filesystem.listTasks(),
-		core.filesystem.listDocuments(),
-		core.filesystem.listDecisions(),
-	]);
+	const { tasks, documents, decisions: all } = await core.readRelatedRecords(target.recordSource);
+	const docs = documents.filter((item) => !item.archived);
+	const decisions = all.filter((item) => !item.archived);
 	const docKey = target.kind === "file" ? null : documentIdKey(target.id);
 	const projectPath = core.filesystem.contentRecordProjectPath("document", target);
 
@@ -182,15 +199,17 @@ export async function computeDocumentBacklinks(core: Core, target: Document): Pr
 	return { tasks: linkedTasks, documents: linkedDocs, decisions: linkedDecisions };
 }
 
-export async function computeDecisionBacklinks(core: Core, target: Decision): Promise<RecordBacklinks> {
+export async function computeDecisionBacklinks(
+	core: Core,
+	target: Decision,
+	records?: RelatedRecords,
+): Promise<RecordBacklinks> {
 	const decKey = decisionIdKey(target.id);
 	if (!decKey) return { tasks: [], documents: [], decisions: [] };
 
-	const [tasks, docs, decisions] = await Promise.all([
-		core.filesystem.listTasks(),
-		core.filesystem.listDocuments(),
-		core.filesystem.listDecisions(),
-	]);
+	const { tasks, documents, decisions: all } = records ?? (await core.readRelatedRecords(target.recordSource));
+	const docs = documents.filter((item) => !item.archived);
+	const decisions = all.filter((item) => !item.archived);
 	const projectPath = core.filesystem.contentRecordProjectPath("decision", target);
 
 	const linkedTasks: LinkedTaskSummary[] = [];

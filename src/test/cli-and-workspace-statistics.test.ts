@@ -271,7 +271,7 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(domainSpaRes.headers.get("content-type")).toContain("text/html");
 	});
 
-	it("keeps CLI statistics, search, board export, and task list on working copy while interactive/Web statistics include cross-branch tasks and contestedIds", async () => {
+	it("shares branch tasks and contested IDs across CLI statistics, search, board export, list and detail", async () => {
 		const { $ } = await import("bun");
 		const { getTestCliPath } = await import("./test-cli.ts");
 		const { loadSingleProjectStatistics, readProjectStatisticsInput } = await import("../core/statistics-loader.ts");
@@ -298,17 +298,30 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 			runStatisticsCommand({ kind: "project", root: repoDir, outputMode: "json", windowDays: null }),
 		);
 		const cliStats = JSON.parse(cliStatsRaw) as StatisticsSnapshot;
-		expect(cliStats.summary.totalTasks).toBe(1);
+		expect(cliStats.summary.totalTasks).toBe(2);
+
+		const list = await $`bun ${cliPath} task list --json`.cwd(repoDir).quiet();
+		expect(JSON.parse(list.stdout.toString()).tasks.map((task: { id: string }) => task.id)).toEqual([
+			"TASK-1",
+			"TASK-2",
+		]);
+		const detail = await $`bun ${cliPath} task view 2 --plain`.cwd(repoDir).quiet();
+		expect(detail.stdout.toString()).toContain("Feature branch exclusive");
+		const edit = await $`bun ${cliPath} task edit 2 -s Done`.cwd(repoDir).quiet().nothrow();
+		expect(edit.exitCode).toBe(1);
+		expect(edit.stderr.toString()).toContain("feature/other");
+		expect(await core.fs.loadTask("TASK-2")).toBeNull();
 
 		const cliSearch = await $`bun ${cliPath} search "token-xyz" --plain`.cwd(repoDir).quiet().nothrow();
-		expect(cliSearch.stdout.toString()).not.toContain("Feature branch exclusive");
+		expect(cliSearch.exitCode).toBe(0);
+		expect(cliSearch.stdout.toString()).toContain("Feature branch exclusive");
 
 		const exportPath = join(repoDir, "Exported-Board.md");
 		const cliExport = await $`bun ${cliPath} board export ${exportPath} --force`.cwd(repoDir).quiet().nothrow();
 		expect(cliExport.exitCode).toBe(0);
 		const exportedMd = await Bun.file(exportPath).text();
 		expect(exportedMd).toContain("Main branch baseline");
-		expect(exportedMd).not.toContain("Feature branch exclusive");
+		expect(exportedMd).toContain("Feature branch exclusive");
 
 		// Interactive TUI statistics (includeCrossBranch: true) sees both branches and preserves ambiguousIds
 		const tuiStats = await loadSingleProjectStatistics(new Core(repoDir), { includeCrossBranch: true });

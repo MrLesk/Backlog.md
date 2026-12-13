@@ -9,6 +9,7 @@ import type {
 	DocumentDetail,
 	DocumentSearchResult,
 	LinkedDecisionSummary,
+	LinkedDocumentSummary,
 	Task,
 	TaskDecisionNotice,
 	TaskSearchResult,
@@ -85,6 +86,7 @@ type TaskDetailsJson = TaskSummaryJson & {
 	readiness: TaskReadiness;
 	documentation: string[];
 	decisions: string[];
+	resolvedDocuments?: LinkedDocumentSummary[];
 	resolvedDecisions: LinkedDecisionSummary[];
 	decisionNotices: TaskDecisionNotice[];
 	subtasks: Array<{ id: string; title: string }>;
@@ -214,6 +216,7 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 		dependencyGraph: toDependencyGraphJson(task.dependencyGraph),
 		readiness: task.readiness,
 		documentation: task.documentation ?? [],
+		...(task.resolvedDocuments?.length && { resolvedDocuments: task.resolvedDocuments }),
 		decisions: task.decisions ?? [],
 		resolvedDecisions: task.resolvedDecisions ?? [],
 		decisionNotices: task.decisionNotices ?? [],

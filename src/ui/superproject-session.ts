@@ -1,5 +1,5 @@
 import { Core } from "../core/backlog.ts";
-import { readWorkspaceProjectSummary } from "../core/workspace.ts";
+import { mapWorkspaceProjects, readWorkspaceProjectSummary } from "../core/workspace.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Task } from "../types/index.ts";
 import { isLeafOrRecordProject, relativeLineageLabel } from "../utils/subproject-tree.ts";
@@ -16,7 +16,7 @@ export async function buildSubprojectSwitcherChoices(
 ): Promise<FilterPopupChoice[]> {
 	const entries = await readWorkspaceProjects(workspaceRoot);
 	const projects = [{ id: ".", path: workspaceRoot }, ...entries.filter(isLeafOrRecordProject)];
-	const summaries = await Promise.all(projects.map(readWorkspaceProjectSummary));
+	const summaries = await mapWorkspaceProjects(projects, readWorkspaceProjectSummary);
 	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const choices: FilterPopupChoice[] = [];
 	if (includeProjectsHome) {

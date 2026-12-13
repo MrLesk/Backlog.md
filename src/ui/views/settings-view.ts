@@ -1,4 +1,5 @@
 import blessed, { box, list, markdownview } from "neo-neo-bblessed";
+import { DEFAULT_INIT_CONFIG } from "../../constants/index.ts";
 import { applyCliConfigSet } from "../../core/config-schema.ts";
 import type { BacklogConfig } from "../../types/index.ts";
 import { getDecisionStatusValues } from "../../utils/decision-status.ts";
@@ -78,7 +79,7 @@ function readTextValue(config: BacklogConfig, key: TextConfigKey): string {
 		case "zeroPaddedIds":
 			return config.zeroPaddedIds !== undefined ? String(config.zeroPaddedIds) : "0";
 		case "activeBranchDays":
-			return String(config.activeBranchDays ?? 30);
+			return String(config.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays);
 		case "defaultPort":
 			return String(config.defaultPort ?? 6420);
 	}
@@ -111,7 +112,12 @@ function buildSettingRows(config: BacklogConfig): SettingRow[] {
 		{ kind: "boolean", key: "remoteOperations", label: "Remote Operations" },
 		{ kind: "boolean", key: "bypassGitHooks", label: "Bypass Git Hooks" },
 		{ kind: "boolean", key: "checkActiveBranches", label: "Check Active Branches" },
-		{ kind: "text", key: "activeBranchDays", label: "Active Branch Days", placeholder: "30" },
+		{
+			kind: "text",
+			key: "activeBranchDays",
+			label: "Active Branch Days (0 = all)",
+			placeholder: String(DEFAULT_INIT_CONFIG.activeBranchDays),
+		},
 		{ kind: "section", label: "Browser Server" },
 		{ kind: "text", key: "defaultPort", label: "Default Port", placeholder: "6420" },
 		{ kind: "boolean", key: "autoOpenBrowser", label: "Auto-Open Browser" },

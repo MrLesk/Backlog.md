@@ -33,23 +33,12 @@ export function normalizeTaskIdentity(task: Task): Task {
 	};
 }
 
-/**
- * The sentence every interface uses when no record claims a task ID. The CLI, which reads the
- * working copy only, appends {@link LOCAL_TASK_LOOKUP_HINT}.
- */
 export function taskNotFoundMessage(taskId: string): string {
 	return `Task ${taskId} not found.`;
 }
 
-/**
- * Appended to a task not-found message produced by a working-copy lookup.
- *
- * Task lookups deliberately stay local, so a miss is not proof the ID is unused. The hint is a
- * fixed sentence rather than a branch scan, because scanning branches is the cost local lookups
- * exist to avoid.
- */
 export const LOCAL_TASK_LOOKUP_HINT =
-	"Run 'backlog task list' or 'backlog search <query>' to check local task IDs (CLI lookups read the current checkout only).";
+	"Run 'backlog task list' or 'backlog search <query>' to check task IDs and their branches.";
 
 export class AmbiguousTaskIdError extends AmbiguousIdError {
 	readonly taskId: string;

@@ -1,0 +1,272 @@
+import { createHash } from "node:crypto";
+import type { RecordCommit, RecordFile } from "../git/record-reader.ts";
+import { TASK_FIELDS, type Task, type TaskField, type TaskFieldTimes, type TaskUpdateInput } from "../types/index.ts";
+import { RecordRefusedError } from "../utils/entity-id.ts";
+import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
+import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { recordHistory } from "./record-history.ts";
+import type { TaskIdentityRecord } from "./task-identity-index.ts";
+
+export class TaskAssignmentConflict extends RecordRefusedError {
+	constructor(
+		readonly prompt: string,
+		readonly revision: string,
+	) {
+		super(`${prompt} Repeat this command with --take-over ${revision} to confirm.`);
+	}
+}
+
+/** Confirmation is tied to the observed holder and their last assignment change.
+ * A second session using the same display name must confirm too. */
+export function checkAssignment(project: string, visible: Task, input: TaskUpdateInput): void {
+	if (input.assignee === undefined) {
+		if (input.takeOver !== undefined) throw new RecordRefusedError("--take-over requires --assignee.");
+		return;
+	}
+	if (!visible.assignee.length) {
+		if (input.takeOver !== undefined)
+			throw new RecordRefusedError(`${visible.id} is now unassigned. Review it and try again without --take-over.`);
+		return;
+	}
+	const revision = createHash("sha256")
+		.update(
+			JSON.stringify([
+				project,
+				canonicalTaskId(visible.id),
+				visible.createdDate,
+				visible.assignee,
+				visible.fieldUpdatedAt?.assignee,
+			]),
+		)
+		.digest("hex")
+		.slice(0, 24);
+	if (input.takeOver === revision) return;
+	const action = input.assignee.length
+		? `Replace the assignment with ${input.assignee.join(", ")}?`
+		: "Remove the assignment?";
+	throw new TaskAssignmentConflict(`${visible.id} is assigned to ${visible.assignee.join(", ")}. ${action}`, revision);
+}
+
+function comparableContent(task: Task): Record<string, unknown> {
+	return {
+		id: task.id,
+		title: task.title,
+		reporter: task.reporter,
+		createdDate: task.createdDate,
+		dueDate: task.dueDate,
+		milestone: task.milestone,
+		dependencies: task.dependencies ?? [],
+		references: task.references ?? [],
+		documentation: task.documentation ?? [],
+		decisions: task.decisions ?? [],
+		modifiedFiles: task.modifiedFiles ?? [],
+		rawContent: task.rawContent ?? "",
+		description: task.description,
+		implementationPlan: task.implementationPlan,
+		implementationNotes: task.implementationNotes,
+		comments: task.comments ?? [],
+		questions: task.questions ?? [],
+		finalSummary: task.finalSummary,
+		acceptanceCriteriaItems: task.acceptanceCriteriaItems ?? [],
+		definitionOfDoneItems: task.definitionOfDoneItems ?? [],
+		parentTaskId: task.parentTaskId,
+		subtasks: task.subtasks ?? [],
+		priority: task.priority,
+		type: task.type,
+		onStatusChange: task.onStatusChange,
+	};
+}
+
+export function sameField(a: Task, b: Task, field: TaskField): boolean {
+	if (field === "content") return JSON.stringify(comparableContent(a)) === JSON.stringify(comparableContent(b));
+	if (field === "status") return a.status === b.status;
+	return JSON.stringify(a[field] ?? []) === JSON.stringify(b[field] ?? []);
+}
+
+function storedTime(task: Task, field: TaskField): number {
+	return Date.parse(task.fieldUpdatedAt?.[field] ?? "") || 0;
+}
+
+/** A local value can already say To Do even when the displayed task is Done. */
+export function changesVisibleField(task: Task, visible: Task, input: TaskUpdateInput): boolean {
+	return (
+		(input.status !== undefined && task.status !== visible.status) ||
+		(input.assignee !== undefined && !sameField(task, visible, "assignee")) ||
+		(input.labels !== undefined && !sameField(task, visible, "labels"))
+	);
+}
+
+/** Advance just the field being written, even if a visible edit used a faster clock. */
+export function advanceFieldTime(task: Task, field: TaskField, visible?: Task): void {
+	const lastSeen = Math.max(storedTime(task, field), visible ? storedTime(visible, field) : 0);
+	const stamp = new Date(Math.max(Date.now(), lastSeen + 1)).toISOString();
+	task.fieldUpdatedAt = { ...task.fieldUpdatedAt, [field]: stamp };
+}
+
+/** A hand edit may have changed a field without advancing its timestamp.
+ * Keep its file time before a later save changes the file time again. */
+export function preserveManualChanges(local: Task, committed: Task): Task {
+	if (!local.lastModified || local.revision === committed.revision || !taskIdsEqual(local.id, committed.id))
+		return local;
+	let times = local.fieldUpdatedAt;
+	for (const field of TASK_FIELDS) {
+		if (sameField(local, committed, field) || storedTime(local, field) > storedTime(committed, field)) continue;
+		times = { ...times, [field]: local.lastModified.toISOString() };
+	}
+	return times === local.fieldUpdatedAt ? local : { ...local, fieldUpdatedAt: times };
+}
+
+export function recordFieldChanges(
+	previous: Task | null,
+	task: Task,
+	visible?: Task,
+	input?: TaskUpdateInput,
+): boolean {
+	if (!previous) return true;
+	task.fieldUpdatedAt = previous.fieldUpdatedAt;
+	let changed = false;
+	for (const field of TASK_FIELDS) {
+		const explicit = field !== "content" && input?.[field] !== undefined && visible && !sameField(task, visible, field);
+		if (!explicit && !(field === "assignee" && input?.takeOver) && sameField(task, previous, field)) continue;
+		advanceFieldTime(task, field, visible);
+		changed = true;
+	}
+	return changed;
+}
+
+type Candidate = TaskIdentityRecord & { task: Task };
+
+interface FieldChange {
+	time: number;
+	/** Git only stores seconds. Count edits to this field within the same tick along an ancestry path. */
+	sequence: number;
+	/** The version that changed this field, independent of later edits to other fields. */
+	revision: string;
+}
+
+export interface TaskVersion {
+	/** A common revision for related creations since the shared base. */
+	introduced?: string;
+	task: Task;
+	fields: Record<TaskField, FieldChange>;
+}
+
+function compareChanges(a: FieldChange, b: FieldChange): number {
+	if (a.time !== b.time) return a.time - b.time;
+	if (a.sequence !== b.sequence) return a.sequence - b.sequence;
+	return a.revision === b.revision ? 0 : a.revision < b.revision ? 1 : -1;
+}
+
+/** Attribute each value to the parent which supplied it, or to this edit. */
+function version(task: Task, parents: TaskVersion[], at: number, revision = task.revision ?? ""): TaskVersion {
+	const fields = {} as TaskVersion["fields"];
+	for (const field of TASK_FIELDS) {
+		const stamp = storedTime(task, field);
+		let inherited: FieldChange | undefined;
+		for (const parent of parents) {
+			if (storedTime(parent.task, field) !== stamp || !sameField(task, parent.task, field)) continue;
+			const change = parent.fields[field];
+			if (!inherited || compareChanges(change, inherited) > 0) inherited = change;
+		}
+		if (inherited) {
+			fields[field] = inherited;
+			continue;
+		}
+		// A Git revert can bring back the old value and its old timestamp together.
+		const explicit = stamp && parents.every((parent) => stamp > storedTime(parent.task, field));
+		const time = explicit ? stamp : at;
+		let sequence = 0;
+		for (const parent of parents) {
+			const prior = parent.fields[field];
+			if (time && prior.time === time) sequence = Math.max(sequence, prior.sequence + 1);
+		}
+		fields[field] = { time, sequence, revision };
+	}
+	return { task, fields };
+}
+
+export function taskHistory(steps: RecordCommit[], parse: (file: RecordFile) => Task | undefined) {
+	return recordHistory(
+		steps,
+		parse,
+		(task) => canonicalTaskId(task.id),
+		(task, parents: TaskVersion[], time, origin) => {
+			const result = version(task, parents, time);
+			if (time) result.introduced = parents.length ? parents[0]?.introduced : origin;
+			return result;
+		},
+	);
+}
+
+function evidence(record: Candidate, committed: TaskVersion | undefined, baseline: Task | undefined): TaskVersion {
+	const { task } = record;
+	if (committed && task.revision === committed.task.revision) return committed;
+	const parent = committed ?? (baseline ? version(baseline, [], 0) : undefined);
+	const fallback =
+		!parent && record.workingCopy && task.updatedDate ? parseStoredUtcDate(task.updatedDate)?.getTime() : undefined;
+	return version(
+		task,
+		parent ? [parent] : [],
+		fallback ?? (record.lastModified.getTime() || 0),
+		task.revision ?? record.branch,
+	);
+}
+
+/** Resolve independently edited fields without ever making the combined row a mutation target. */
+export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefined {
+	const candidates = records.filter((row): row is Candidate => row.task !== undefined);
+	if (candidates.length <= 1) {
+		const only = candidates[0];
+		return only?.source ? { ...only.task, checkoutDependency: null } : only?.task;
+	}
+	const local = candidates.find((row) => row.workingCopy);
+	const common = candidates.find((row) => row.baseline)?.baseline;
+	const head = candidates.find((row) => row.head)?.head;
+	const versions = candidates.map((row) => {
+		const version = row.workingCopy ? evidence(row, head, common) : evidence(row, row.committed, row.baseline);
+		return { row, version };
+	});
+	const times: TaskFieldTimes = {};
+	const sources: Task["fieldSources"] = {};
+	const winners = new Map<TaskField, Candidate>();
+	let latest = 0;
+	for (const field of TASK_FIELDS) {
+		let winner: Candidate | undefined;
+		let best: FieldChange | undefined;
+		for (const { row, version } of versions) {
+			const change = version.fields[field];
+			const order = best ? compareChanges(change, best) : 1;
+			if (order < 0 || (order === 0 && !row.workingCopy)) continue;
+			winner = row;
+			best = change;
+		}
+		if (!winner || !best) continue;
+		winners.set(field, winner);
+		if (winner.source) sources[field] = winner.source;
+		if (best.time > 0) {
+			times[field] = new Date(best.time).toISOString();
+			latest = Math.max(latest, best.time);
+		}
+	}
+	const content = winners.get("content")?.task;
+	if (!content) return;
+	const task: Task = {
+		...content,
+		status: winners.get("status")?.task.status ?? content.status,
+		assignee: [...(winners.get("assignee")?.task.assignee ?? content.assignee)],
+		labels: [...(winners.get("labels")?.task.labels ?? content.labels)],
+		fieldUpdatedAt: times,
+		fieldSources: sources,
+	};
+	if (local) {
+		task.ordinal = local.task.ordinal;
+		if (sources.content || sources.status) {
+			const { id, title, status, dependencies } = local.task;
+			task.checkoutDependency = { id, title, status, dependencies };
+		}
+	} else {
+		task.checkoutDependency = null;
+	}
+	if (latest) task.lastModified = new Date(latest);
+	return task;
+}

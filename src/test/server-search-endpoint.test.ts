@@ -90,11 +90,11 @@ describe("BacklogServer search endpoint", () => {
 			remoteOperations: false,
 		});
 
-		await filesystem.saveTask(baseTask);
-		await filesystem.saveTask(dependentTask);
-		await filesystem.saveTask(customPriorityTask);
-		await filesystem.saveDocument(baseDoc);
-		await filesystem.saveDecision(baseDecision);
+		await filesystem.saveTask({ ...baseTask });
+		await filesystem.saveTask({ ...dependentTask });
+		await filesystem.saveTask({ ...customPriorityTask });
+		await filesystem.saveDocument({ ...baseDoc });
+		await filesystem.saveDecision({ ...baseDecision });
 
 		server = new BacklogServer(TEST_DIR);
 		await server.start(0, false);
@@ -147,6 +147,12 @@ describe("BacklogServer search endpoint", () => {
 		const originalRefreshTasksForTaskRead = core.refreshTasksForTaskRead.bind(core);
 		const originalListRecentBranchTips = core.git.listRecentBranchTips.bind(core.git);
 		let taskRefreshes = 0;
+		const list = core.fs.listTasks.bind(core.fs);
+		let taskReads = 0;
+		core.fs.listTasks = async () => {
+			taskReads++;
+			return list();
+		};
 		let branchSnapshots = 0;
 		core.refreshTasksForTaskRead = async () => {
 			taskRefreshes += 1;
@@ -164,10 +170,12 @@ describe("BacklogServer search endpoint", () => {
 			expect(new Set(nonTaskResults.map((item) => item.type))).toEqual(new Set(["document", "decision"]));
 			expect(taskRefreshes).toBe(0);
 
+			expect(taskReads).toBe(0);
+			const afterContentSearch = branchSnapshots;
 			const invalidResponse = await fetch(`http://127.0.0.1:${serverPort}/api/search?type=milestone&query=alpha`);
 			expect(invalidResponse.status).toBe(400);
 			expect(taskRefreshes).toBe(0);
-			expect(branchSnapshots).toBe(0);
+			expect(branchSnapshots).toBe(afterContentSearch);
 
 			const invalidStatusResponse = await fetch(
 				`http://127.0.0.1:${serverPort}/api/search?type=task&excludeStatus=Blocked&query=alpha`,
@@ -178,12 +186,14 @@ describe("BacklogServer search endpoint", () => {
 			);
 			expect(invalidPriorityResponse.status).toBe(400);
 			expect(taskRefreshes).toBe(0);
-			expect(branchSnapshots).toBe(0);
+			expect(branchSnapshots).toBe(afterContentSearch);
 
 			await fetchJson<Array<{ type?: string }>>("/api/search?type=task&query=alpha");
 			expect(taskRefreshes).toBe(1);
-			expect(branchSnapshots).toBeGreaterThan(0);
+			expect(branchSnapshots).toBeGreaterThan(afterContentSearch);
+			expect(taskReads).toBeGreaterThan(0);
 		} finally {
+			core.fs.listTasks = list;
 			core.refreshTasksForTaskRead = originalRefreshTasksForTaskRead;
 			core.git.listRecentBranchTips = originalListRecentBranchTips;
 		}
@@ -810,10 +820,9 @@ Milestone: m-0
 	});
 
 	it("rebuilds the Fuse index when markdown content changes", async () => {
-		await filesystem.saveDocument({
-			...baseDoc,
-			rawContent: "# Guide\nReindexed beta token",
-		});
+		const doc = (await filesystem.listDocuments()).find((record) => record.id === baseDoc.id);
+		if (!doc || doc.kind === "file") throw new Error("Missing handbook");
+		await filesystem.saveDocument({ ...doc, rawContent: "# Guide\nReindexed beta token" });
 
 		await retry(
 			async () => {

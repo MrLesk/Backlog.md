@@ -47,8 +47,12 @@ async function createDocument(title: string, subPath?: string, content = `Body o
 
 /** Create a document and archive it through the CLI; returns its file name. */
 async function createArchivedDocument(title: string, subPath?: string): Promise<string> {
-	const name = await createDocument(title, subPath);
-	const id = name.split(" - ")[0] ?? "";
+	const { id, path } = await new Core(TEST_DIR).createDocumentFromInput({
+		title,
+		path: subPath,
+		content: `Body of ${title}`,
+	});
+	const name = path?.split("/").pop() ?? "";
 	expect((await backlog("doc", "archive", id)).exitCode).toBe(0);
 	return name;
 }
@@ -242,7 +246,7 @@ describe("backlog doc delete", () => {
 		expect(created.stdout).toContain("Created document doc-5\n");
 	});
 
-	it("keeps the number reserved while another file of this checkout still claims it", async () => {
+	it("refuses to allocate after deletion while another document is unreadable", async () => {
 		await createDocument("One");
 		await createArchivedDocument("Two");
 		// A file that cannot be read as a document, whose name claims the number 2.
@@ -251,8 +255,8 @@ describe("backlog doc delete", () => {
 
 		const created = await backlog("doc", "create", "Created after the delete");
 
-		// Without the other file the number 2 would be free again, as the test above shows.
-		expect(created.stdout).toContain("Created document doc-3\n");
+		expect(created.exitCode).toBe(1);
+		expect(created.stderr).toContain("doc-2 - Broken.md");
 	});
 
 	it("names the tasks, archived tasks and drafts that list either path of the removed file, past a damaged draft", async () => {
@@ -396,7 +400,7 @@ describe.skipIf(isWindows())("backlog doc restore and delete with symbolic links
 });
 
 describe("backlog doc restore and delete in a Git repository", () => {
-	const NAME = "doc-1 - API-Guidelines.md";
+	const NAME = "API-Guidelines.md";
 
 	async function setUpRepository(autoCommit: boolean, subPath = "guides"): Promise<void> {
 		await $`git init -b main`.cwd(TEST_DIR).quiet();
@@ -528,7 +532,7 @@ describe("backlog doc restore and delete in a Git repository", () => {
 
 		// The last commit still holds the archived file, so the number stays taken.
 		expect((await backlog("doc", "create", "Created before the commit")).stdout).toContain("Created document doc-2\n");
-		await rm(docsPath("doc-2 - Created-before-the-commit.md"));
+		await rm(docsPath("Created-before-the-commit.md"));
 		await git("add", "-A");
 		await git("commit", "-m", "Commit the deletion");
 
@@ -545,8 +549,11 @@ describe("backlog doc restore and delete in a Git repository", () => {
 		await git("remote", "add", "origin", join(OUTSIDE_DIR, "missing-remote"));
 		expect((await backlog("doc", "delete", "doc-1")).exitCode).toBe(0);
 
-		// The last commit still holds the archived file, so the number stays taken.
-		expect((await backlog("doc", "create", "Created after the delete")).stdout).toContain("Created document doc-2\n");
+		const offline = await backlog("doc", "create", "Created after the delete");
+		expect(offline.exitCode).toBe(1);
+		expect(offline.stderr).toContain("Cannot check origin");
+		await core.filesystem.saveConfig({ ...config, remoteOperations: false });
+		expect((await backlog("doc", "create", "Offline")).stdout).toContain("Created document doc-2\n");
 	});
 
 	it("keeps the number reserved while a committed file on another branch still claims it", async () => {

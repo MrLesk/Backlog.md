@@ -76,10 +76,8 @@ export function nodesInDirection(graph: DependencyGraph, direction: DependencyDi
 /**
  * Resolve the complete dependency context around one task, on demand.
  *
- * The caller supplies the corpus, which is what keeps graph resolution inside the same visibility
- * the surface already uses for task detail: the CLI and TUI pass the current checkout including
- * its archived records, the browser passes its configured cross-branch corpus. An archived record
- * keeps its ID, so a dependency on one keeps resolving to it.
+ * Local detail uses checkout versions. Branch detail supplies records from its
+ * own captured source. Validation can also use the full, resolved project graph.
  *
  * Both traversals are breadth-first over canonical identities, so every reached identity becomes
  * exactly one node carrying its shortest distance from the root, and chains, branches, diamonds,
@@ -95,6 +93,7 @@ export function buildDependencyGraph(
 		archivedTasks?: TaskDependencyRecord[];
 		statuses?: readonly string[];
 		ambiguousIds?: ReadonlySet<string>;
+		checkoutOnly?: boolean;
 	},
 ): DependencyGraph {
 	const index = createTaskRecordIndex(options);

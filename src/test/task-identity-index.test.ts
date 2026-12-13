@@ -21,7 +21,7 @@ function task(title: string, id = "BACK-1"): Task {
 }
 
 function index(records: TaskIdentityRecord[]): TaskIdentityIndex {
-	return new TaskIdentityIndex(records, context, ["To Do", "In Progress", "Done"], "most_progressed");
+	return new TaskIdentityIndex(records, context);
 }
 
 describe("TaskIdentityIndex", () => {
@@ -33,7 +33,11 @@ describe("TaskIdentityIndex", () => {
 			path: "/repo/backlog/tasks/back-001 - New.md",
 			lastModified: new Date(0),
 			workingCopy: true,
-			task: { ...task("New", "BACK-001"), createdDate: "2026-08-01T01:30:00.820Z" },
+			task: {
+				...task("New", "BACK-001"),
+				createdDate: "2026-08-01T01:30:00.820Z",
+				fieldUpdatedAt: { content: "2026-08-02T10:00:00Z" },
+			},
 		};
 		const old: TaskIdentityRecord = {
 			...working,
@@ -219,7 +223,7 @@ describe("TaskIdentityIndex", () => {
 		expect(identityIndex.getTasks(true).map((entry) => entry.id)).toEqual(["BACK-7"]);
 	});
 
-	describe("selectTaskRecord resolves a task's copies by the configured strategy", () => {
+	describe("resolves each task field by change time", () => {
 		const path = "backlog/tasks/back-1 - Shared.md";
 		const working = (status: string, lastModified: string): TaskIdentityRecord => ({
 			id: "BACK-1",
@@ -239,14 +243,17 @@ describe("TaskIdentityIndex", () => {
 			task: { ...task("Branch copy"), status, source: "remote" },
 		});
 
-		it("shows a branch's In Progress over the working copy's To Do under most_progressed", () => {
+		it("shows a later In Progress from the branch", () => {
 			const records = [working("To Do", "2026-09-22T10:00:00Z"), branch("In Progress", "2026-10-20T10:00:00Z")];
 			expect(index(records).getTasks()[0]?.status).toBe("In Progress");
 			expect(index(records.reverse()).getTasks()[0]?.title).toBe("Branch copy");
 		});
 
 		it("shows the branch's In Progress even when the working copy was edited after the branch's commit", () => {
-			const records = [working("To Do", "2026-10-20T12:00:00Z"), branch("In Progress", "2026-10-20T10:00:00Z")];
+			const local = working("To Do", "2026-10-20T12:00:00Z");
+			const feature = branch("In Progress", "2026-10-20T10:00:00Z");
+			feature.baseline = task("Working copy");
+			const records = [local, feature];
 			expect(index(records).getTasks()[0]?.status).toBe("In Progress");
 		});
 
@@ -256,12 +263,10 @@ describe("TaskIdentityIndex", () => {
 			expect(index(records.reverse()).getTasks()[0]?.title).toBe("Working copy");
 		});
 
-		it("lets the working copy win a tie of status even against a later branch commit", () => {
-			// The working copy's time is its updated_date; the branch copy's is a commit date, which is
-			// later whenever a branch committed the same status. The editable copy must still win.
+		it("keeps the whole most recent content together when status is unchanged", () => {
 			const records = [branch("To Do", "2026-10-20T10:00:00Z"), working("To Do", "2026-10-19T10:00:00Z")];
-			expect(index(records).getTasks()[0]?.title).toBe("Working copy");
-			expect(index(records.reverse()).getTasks()[0]?.source).toBe("local");
+			expect(index(records).getTasks()[0]?.title).toBe("Branch copy");
+			expect(index(records.reverse()).getTasks()[0]?.source).toBe("remote");
 		});
 
 		it("shows the most recently modified copy when only branch copies hold the same status", () => {
@@ -271,10 +276,14 @@ describe("TaskIdentityIndex", () => {
 			expect(index([older, newer]).getTasks()[0]?.title).toBe("Newer branch copy");
 		});
 
-		it("leaves most_recent as it was: the working copy ahead of a later branch commit", () => {
-			const records = [working("In Progress", "2026-10-19T10:00:00Z"), branch("To Do", "2026-10-20T10:00:00Z")];
-			const mostRecent = new TaskIdentityIndex(records, context, ["To Do", "In Progress", "Done"], "most_recent");
-			expect(mostRecent.getTasks()[0]?.title).toBe("Working copy");
+		it("shows a later reopen and keeps an independent label change", () => {
+			const active = working("In Progress", "2026-10-19T10:00:00Z");
+			const reopened = branch("To Do", "2026-10-20T10:00:00Z");
+			if (!active.task || !reopened.task) throw new Error("Missing test task");
+			active.task.labels = ["urgent"];
+			active.task.fieldUpdatedAt = { labels: "2026-10-20T10:05:00Z" };
+			reopened.task.fieldUpdatedAt = { status: "2026-10-20T10:00:00Z" };
+			expect(index([active, reopened]).getTasks()[0]).toMatchObject({ status: "To Do", labels: ["urgent"] });
 		});
 	});
 });

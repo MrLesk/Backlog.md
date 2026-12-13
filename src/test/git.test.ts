@@ -465,7 +465,7 @@ wait "$child_pid"
 			expect(fetchCalls).toBe(1);
 		});
 
-		it("treats a bounded fetch timeout as a transient network failure", async () => {
+		it("reports a bounded fetch timeout to the caller for offline handling", async () => {
 			const git = new GitOperations(process.cwd(), {
 				...TEST_CONFIG,
 				remoteOperations: true,
@@ -480,31 +480,7 @@ wait "$child_pid"
 				throw new Error("Git command timeout after 10000ms");
 			};
 
-			await expect(git.fetch()).resolves.toBeUndefined();
-		});
-	});
-
-	describe("resolveCommit", () => {
-		it("should terminate rev-parse options before the ref", async () => {
-			const git = new GitOperations(process.cwd());
-			let capturedArgs: string[] = [];
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: (args: string[], options?: unknown) => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async (args: string[]) => {
-				capturedArgs = args;
-				return {
-					stdout: "abc123\n",
-					stderr: "",
-				};
-			};
-
-			const sha = await git.resolveCommit("-raw-ref");
-
-			expect(sha).toBe("abc123");
-			expect(capturedArgs).toEqual(["rev-parse", "--verify", "--quiet", "--end-of-options", "-raw-ref^{commit}"]);
+			await expect(git.fetch()).rejects.toThrow("Git command timeout");
 		});
 	});
 
@@ -524,7 +500,7 @@ wait "$child_pid"
 				callCount += 1;
 				capturedArgs = args;
 				return {
-					stdout: `*\0main\0aaa111\0${now}\n \0origin/feature\0bbb222\0${now}\n`,
+					stdout: `*\0refs/heads/main\0aaa111\0${now}\0\0tree1\n \0refs/remotes/origin/feature\0bbb222\0${now}\0\0tree2\n \0refs/remotes/origin/HEAD\0aaa111\0${now}\0refs/remotes/origin/main\0tree1\n`,
 					stderr: "",
 				};
 			};
@@ -534,13 +510,20 @@ wait "$child_pid"
 			expect(callCount).toBe(1);
 			expect(capturedArgs).toEqual([
 				"for-each-ref",
-				"--format=%(HEAD)%00%(refname:short)%00%(objectname)%00%(committerdate:unix)",
+				"--format=%(HEAD)%00%(refname)%00%(objectname)%00%(committerdate:unix)%00%(symref)%00%(tree)",
 				"refs/heads",
 				"refs/remotes/origin",
 			]);
 			expect(tips).toEqual([
-				{ name: "main", commit: "aaa111", current: true },
-				{ name: "origin/feature", commit: "bbb222", current: false },
+				{ name: "main", ref: "refs/heads/main", tree: "tree1", timestamp: now * 1000, commit: "aaa111", current: true },
+				{
+					name: "origin/feature",
+					ref: "refs/remotes/origin/feature",
+					tree: "tree2",
+					timestamp: now * 1000,
+					commit: "bbb222",
+					current: false,
+				},
 			]);
 		});
 
@@ -554,47 +537,22 @@ wait "$child_pid"
 				execGit: (args: string[]) => Promise<{ stdout: string; stderr: string }>;
 			};
 			internals.execGit = async () => ({
-				stdout: `*\0main\0aaa111\0${oldTimestamp}\n \0old-feature\0bbb222\0${oldTimestamp}\n`,
+				stdout: `*\0refs/heads/main\0aaa111\0${oldTimestamp}\0\0tree1\n \0refs/heads/old-feature\0bbb222\0${oldTimestamp}\0\0tree2\n`,
 				stderr: "",
 			});
 
 			const tips = await git.listRecentBranchTips(30);
 
-			expect(tips).toEqual([{ name: "main", commit: "aaa111", current: true }]);
-		});
-	});
-
-	describe("getBranchLastModifiedMap", () => {
-		it("passes an absolute cache cutoff to Git", async () => {
-			const git = new GitOperations(process.cwd());
-			let capturedArgs: string[] = [];
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: (args: string[]) => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async (args) => {
-				capturedArgs = args;
-				return { stdout: "", stderr: "" };
-			};
-			const cutoff = new Date("2026-07-11T00:00:00Z");
-
-			expect(await git.getBranchLastModifiedMap("abc123", "backlog", cutoff)).toEqual(new Map());
-			expect(capturedArgs).toContain(`--since=@${Math.floor(cutoff.getTime() / 1000)}`);
-		});
-
-		it("propagates Git history failures", async () => {
-			const git = new GitOperations(process.cwd());
-			const internals = git as unknown as {
-				isRepository: () => Promise<boolean>;
-				execGit: () => Promise<{ stdout: string; stderr: string }>;
-			};
-			internals.isRepository = async () => true;
-			internals.execGit = async () => {
-				throw new Error("history unavailable");
-			};
-
-			await expect(git.getBranchLastModifiedMap("abc123", "backlog")).rejects.toThrow("history unavailable");
+			expect(tips).toEqual([
+				{
+					name: "main",
+					ref: "refs/heads/main",
+					tree: "tree1",
+					timestamp: oldTimestamp * 1000,
+					commit: "aaa111",
+					current: true,
+				},
+			]);
 		});
 	});
 

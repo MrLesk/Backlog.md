@@ -33,14 +33,14 @@ const archivePath = (...segments: string[]) => join(TEST_DIR, "backlog", "archiv
 /** Create a decision through core, as `backlog decision create` does, and return its file name. */
 async function createDecision(title: string): Promise<string> {
 	const decision = await new Core(TEST_DIR).createDecisionFromInput({ title });
-	return `${decision.id} - ${title.replaceAll(" ", "-")}.md`;
+	return decision.path ?? "";
 }
 
 /** Create a decision and archive it through the CLI; returns its file name. */
 async function createArchivedDecision(title: string): Promise<string> {
-	const name = await createDecision(title);
-	expect((await backlog("decision", "archive", name.split(" - ")[0] ?? "")).exitCode).toBe(0);
-	return name;
+	const { id, path } = await new Core(TEST_DIR).createDecisionFromInput({ title });
+	expect((await backlog("decision", "archive", id)).exitCode).toBe(0);
+	return path ?? "";
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -198,7 +198,7 @@ describe("backlog decision archive, restore and delete", () => {
 
 		// And the other way: a second decision is archived while another file took its name in the folder.
 		const second = await createArchivedDecision("Returns later");
-		const secondId = second.split(" - ")[0] ?? "";
+		const secondId = (await new Core(TEST_DIR).listArchivedDecisions()).find((row) => row.path === second)?.id ?? "";
 		await writeFile(
 			decisionsPath(second),
 			(await readFile(archivePath(second), "utf8")).replace(`id: ${secondId}`, "id: decision-8"),
@@ -279,7 +279,7 @@ describe("backlog decision archive, restore and delete", () => {
 		expect(created.stdout).toBe("Created decision decision-3\n");
 	});
 
-	it("counts an archived decision by the ID in its frontmatter and by the number in its name", async () => {
+	it("counts an archived decision by frontmatter and refuses to guess from a filename", async () => {
 		const name = await createArchivedDecision("Renamed by hand");
 		// The ID is only in the frontmatter: the file name carries no number.
 		const content = (await readFile(archivePath(name), "utf8")).replace("id: decision-1", "id: decision-7");
@@ -289,9 +289,9 @@ describe("backlog decision archive, restore and delete", () => {
 
 		// The number is only in the file name: the file cannot be read as a decision.
 		await writeFile(archivePath("decision-12 - Broken.md"), "---\nid: [unclosed\n---\n");
-		expect((await backlog("decision", "create", "After the broken file")).stdout).toBe(
-			"Created decision decision-13\n",
-		);
+		const result = await backlog("decision", "create", "After the broken file");
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain("decision-12 - Broken.md");
 	});
 
 	it("releases the ID, so the next created decision receives it", async () => {
@@ -304,17 +304,16 @@ describe("backlog decision archive, restore and delete", () => {
 		expect(created.stdout).toBe("Created decision decision-3\n");
 	});
 
-	it("keeps the number reserved while another file of this checkout still claims it", async () => {
+	it("refuses to allocate after deletion while another decision is unreadable", async () => {
 		await createDecision("One");
 		await createArchivedDecision("Two");
 		// A file that cannot be read as a decision, whose name claims the number 2.
 		await writeFile(decisionsPath("decision-2 - Broken.md"), "---\nid: [unclosed\n---\n");
 		expect((await backlog("decision", "delete", "decision-2")).exitCode).toBe(0);
 
-		// Without the other file the number 2 would be free again, as the test above shows.
-		expect((await backlog("decision", "create", "Created after the delete")).stdout).toBe(
-			"Created decision decision-3\n",
-		);
+		const result = await backlog("decision", "create", "Created after the delete");
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain("decision-2 - Broken.md");
 	});
 
 	it("leaves an archived decision out of decision list, plain and --json, and out of search", async () => {
@@ -418,7 +417,7 @@ describe.skipIf(isWindows())("backlog decision archive, restore and delete with 
 });
 
 describe("backlog decision archive, restore and delete in a Git repository", () => {
-	const NAME = "decision-1 - Use-Bun.md";
+	const NAME = "Use-Bun.md";
 
 	async function setUpRepository(autoCommit: boolean): Promise<void> {
 		await $`git init -b main`.cwd(TEST_DIR).quiet();
@@ -538,7 +537,7 @@ describe("backlog decision archive, restore and delete in a Git repository", () 
 		expect((await backlog("decision", "create", "Created before the commit")).stdout).toBe(
 			"Created decision decision-2\n",
 		);
-		await rm(decisionsPath("decision-2 - Created-before-the-commit.md"));
+		await rm(decisionsPath("Created-before-the-commit.md"));
 		await git("add", "-A");
 		await git("commit", "-m", "Commit the deletion");
 

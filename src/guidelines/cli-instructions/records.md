@@ -1,5 +1,9 @@
 ## Records and Lifecycle Guide
 
+Tasks, documents and decisions can come from other branches and open worktrees. A worktree is another checkout of this repository. Open the source branch to edit a read-only record. Drafts are local.
+
+Document and decision IDs live in the YAML header. Filenames can be arbitrary. In a writable terminal or browser session, `autoAssignDocumentIds` assigns IDs to new Markdown files under docs. To enable it for an existing collection, review `backlog doc adopt --all` with the project owner before confirming the selection with `--confirm` and its printed revision. A list or search never assigns IDs.
+
 ### Choose the right record
 
 - **Task Questions and Answers** — Which columns belong in this export? Keep the question and its answer on that task with `backlog task ask` and `backlog task answer`.

@@ -614,6 +614,7 @@ describe("Self-referential and cyclic dependencies", () => {
 		});
 
 		await expect(core.editTaskOrDraft("draft-1", { status: "To Do" })).rejects.toThrow("cannot depend on itself");
+		await expect(core.promoteDraft("draft-1", false)).rejects.toThrow("cannot depend on itself");
 		expect(await core.filesystem.loadDraft("draft-1")).not.toBeNull();
 		expect(await core.filesystem.loadTask("task-1")).toBeNull();
 	});
@@ -635,6 +636,7 @@ describe("Self-referential and cyclic dependencies", () => {
 		await expect(core.updateTaskFromInput("task-1", { status: "Draft" }, false)).rejects.toThrow(
 			"cannot depend on itself",
 		);
+		await expect(core.demoteTask("task-1", false)).rejects.toThrow("cannot depend on itself");
 		expect(await core.filesystem.loadTask("task-1")).not.toBeNull();
 		expect(await core.filesystem.loadDraft("draft-1")).toBeNull();
 	});

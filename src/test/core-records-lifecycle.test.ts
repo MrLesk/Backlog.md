@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core, RecordRefusedError } from "../core/backlog.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
-import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup, waitUntil } from "./test-utils.ts";
 
 let testDir: string;
 let core: Core;
@@ -96,6 +96,116 @@ describe("Core decision state machine and lineage", () => {
 });
 
 describe("Core document lifecycle, adoption, and unified validation", () => {
+	it("assigns IDs to stable Markdown at startup and after creation without changing invalid IDs", async () => {
+		const notes = join(core.fs.docsDir, ".notes");
+		await mkdir(notes, { recursive: true });
+		const existing = join(notes, "hello.md");
+		await writeFile(existing, "# Hello");
+		const invalid = join(notes, "invalid.md");
+		await writeFile(invalid, "---\nid: ''\n---\nFix me");
+		const session = new Core(testDir, { enableWatchers: true });
+		try {
+			const store = await session.getContentStore();
+			const read = () => core.getDocument("./.notes/hello.md");
+			await waitUntil(
+				() => store.getDocuments().some((doc) => doc.path === ".notes/hello.md" && !!doc.id),
+				"adopt existing Markdown",
+			);
+			expect((await read())?.id).toBe("doc-1");
+			const created = join(notes, "README.MD");
+			await writeFile(created, "# New");
+			await waitUntil(
+				() => store.getDocuments().some((doc) => doc.path === ".notes/README.MD" && !!doc.id),
+				"adopt new Markdown",
+			);
+			expect((await core.getDocument("doc-2"))?.path).toBe(".notes/README.MD");
+			expect(await readFile(invalid, "utf8")).toBe("---\nid: ''\n---\nFix me");
+		} finally {
+			session.disposeContentStore();
+		}
+	});
+
+	it("rechecks a changed document after a second notification during ID allocation", async () => {
+		const path = join(core.fs.docsDir, "new.md");
+		await writeFile(path, "# First draft");
+		const session = new Core(testDir, { enableWatchers: true });
+		const prepare = session.prepareAllocation.bind(session);
+		let changed = false;
+		session.prepareAllocation = async (type) => {
+			if (!changed) {
+				changed = true;
+				await writeFile(path, "# Complete draft");
+				await (await session.getContentStore()).refreshContentRecords();
+				// A slow fetch can outlast the second notification's debounce.
+				await Bun.sleep(550);
+			}
+			return prepare(type);
+		};
+		try {
+			const store = await session.getContentStore();
+			await waitUntil(
+				() => store.getDocuments().some((doc) => doc.path === "new.md" && !!doc.id),
+				"adopt the latest draft",
+				4000,
+			);
+			expect(changed).toBe(true);
+			expect(await readFile(path, "utf8")).toContain("# Complete draft");
+		} finally {
+			session.disposeContentStore();
+		}
+	});
+
+	it("retains a BOM, custom fields, line endings and links when giving a hidden README an ID", async () => {
+		const folder = join(core.fs.docsDir, ".notes");
+		await mkdir(folder, { recursive: true });
+		const path = join(folder, "README.MD");
+		const raw =
+			"\uFEFF---\r\n# My notes\r\nowner: 'Alex'  # preserve\r\nlabels: [team]\r\n---\r\n# Hello\r\n\r\n[Link](../a.md)";
+		await writeFile(path, raw);
+		const doc = await core.adoptDocument("./.notes/README.MD");
+		expect(doc).toMatchObject({ title: "Hello", id: "doc-1", labels: ["team"], path: ".notes/README.MD" });
+		expect((await readFile(path, "utf8")).replace("id: doc-1\r\n", "")).toBe(raw);
+		await core.archiveContentRecord("document", doc.id, false);
+		expect((await core.getDocument("doc-1"))?.archived).toBe(true);
+		await core.restoreContentRecord("document", doc.id, false);
+		expect((await core.getDocument("./.notes/README.MD"))?.id).toBe(doc.id);
+	});
+
+	it("preserves spaces in the stored path when editing a document after adoption", async () => {
+		await mkdir(join(core.fs.docsDir, " A "));
+		const name = " A / Guide.md";
+		const original = join(core.fs.docsDir, name);
+		await writeFile(original, "# Original\n");
+		const doc = await core.adoptDocument(`./${name}`);
+		const updated = await core.updateDocumentFromInput({ id: doc.id, title: "Edited" });
+		expect(updated.path).toBe(name);
+		expect(await readFile(original, "utf8")).toContain("title: Edited");
+		await core.archiveContentRecord("document", doc.id, false);
+		await core.restoreContentRecord("document", doc.id, false);
+		expect((await core.getDocument(`./${name}`))?.id).toBe(doc.id);
+	});
+
+	it("reads arbitrary decision names and keeps the filename independent of title and ID", async () => {
+		const path = join(core.fs.decisionsDir, ".Choice.MD");
+		await writeFile(path, "---\nid: decision-54\ntitle: Before\nstatus: proposed\n---\n## Decision\nChoose one.\n");
+		expect((await core.getDecision("54"))?.title).toBe("Before");
+		const edited = await core.updateDecisionFromInput("decision-54", { title: "After" }, false);
+		expect(edited.path).toBe(".Choice.MD");
+		const created = await core.createDecisionFromInput({ title: "After", context: "Work", decision: "New" });
+		expect(created).toMatchObject({ id: "decision-55", path: "After.md" });
+		expect(await Bun.file(path).text()).toContain("title: After");
+	});
+
+	it("avoids a filename collision without renaming either file on a title edit", async () => {
+		const first = await core.createDocumentFromInput({ title: "How to" });
+		const second = await core.createDocumentFromInput({ title: "How to" });
+		expect(first.path).toBe("How-to.md");
+		expect(second.path).toBe("How-to-2.md");
+		await core.updateDocumentFromInput({ id: "./How-to.md", title: "New title" });
+		expect(await core.getDocument("doc-1")).toMatchObject({ path: "How-to.md", title: "New title" });
+		expect((await core.getDocument("./How-to-2.md"))?.id).toBe(second.id);
+	});
+
 	it("adopts an ordinary Markdown file into a managed document preserving folder and custom frontmatter", async () => {
 		const guidesDir = join(core.filesystem.docsDir, "guides");
 		await mkdir(guidesDir, { recursive: true });
@@ -119,8 +229,10 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		});
 		expect(adopted.id).toBe("doc-1");
 		expect(adopted.labels).toEqual(["guide", "onboarding", "team"]);
-		expect(adopted.path).toBe("guides/doc-1 - Team-Onboarding.md");
-		expect(await Bun.file(rawPath).exists()).toBe(false);
+		expect(adopted.path).toBe("guides/onboarding.md");
+		expect((await core.getDocument("./guides/onboarding.md"))?.id).toBe(adopted.id);
+		expect((await core.adoptDocument("./guides/onboarding.md")).id).toBe(adopted.id);
+		expect(await Bun.file(rawPath).exists()).toBe(true);
 
 		const savedSource = await readFile(join(core.filesystem.docsDir, ...(adopted.path ?? "").split("/")), "utf8");
 		expect(savedSource).toContain("owner: platform");

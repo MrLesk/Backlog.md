@@ -1,5 +1,6 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot } from "../file-system/workspace.ts";
+import { withRepositoryReads } from "../git/record-reader.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
@@ -65,15 +66,11 @@ export async function readProjectStatisticsInput(
 		priorities = currentConfig?.priorities ?? [];
 	}
 
-	const [milestones, archivedMilestones, activeDocs, archivedDocs, activeDecisions, archivedDecisions] =
-		await Promise.all([
-			fs.listMilestones(),
-			fs.listArchivedMilestones(),
-			fs.listDocuments(),
-			fs.listArchivedDocuments(),
-			fs.listDecisions(),
-			fs.listArchivedDecisions(),
-		]);
+	const [milestones, archivedMilestones, library] = await Promise.all([
+		fs.listMilestones(),
+		fs.listArchivedMilestones(),
+		core.readLibrary(),
+	]);
 
 	return {
 		projectId: options.projectId,
@@ -89,8 +86,8 @@ export async function readProjectStatisticsInput(
 		ambiguousIds,
 		milestones,
 		archivedMilestones,
-		documents: [...activeDocs, ...archivedDocs],
-		decisions: [...activeDecisions, ...archivedDecisions],
+		documents: library.documents,
+		decisions: library.decisions,
 		windowDays: options.windowDays,
 		referenceDate: options.referenceDate,
 	};
@@ -119,6 +116,13 @@ export async function readWorkspaceStatisticsInput(
 	rootOrConfigPath: string,
 	options: LoadWorkspaceStatisticsOptions = {},
 ): Promise<LoadedStatisticsInput> {
+	return withRepositoryReads(() => readStatisticsTree(rootOrConfigPath, options));
+}
+
+async function readStatisticsTree(
+	rootOrConfigPath: string,
+	options: LoadWorkspaceStatisticsOptions,
+): Promise<LoadedStatisticsInput> {
 	const workspaceRoot = resolveSuperprojectRoot(rootOrConfigPath);
 	const rootCore = new Core(workspaceRoot);
 	const rootConfig = await rootCore.filesystem.loadConfig({ useCache: false });
@@ -132,7 +136,6 @@ export async function readWorkspaceStatisticsInput(
 				projectName: rootName,
 				treePath: ".",
 				windowDays: options.windowDays,
-				includeCrossBranch: false,
 				referenceDate: options.referenceDate,
 				progressCallback: options.progressCallback,
 			}),
@@ -156,7 +159,6 @@ export async function readWorkspaceStatisticsInput(
 					projectName: target.name ?? leafConfig?.projectName ?? target.id,
 					treePath: target.treePath ?? target.id,
 					windowDays: options.windowDays,
-					includeCrossBranch: false,
 					referenceDate: options.referenceDate,
 					progressCallback: options.progressCallback,
 				}),
@@ -182,7 +184,6 @@ export async function readWorkspaceStatisticsInput(
 				projectName: entry.name,
 				treePath: entry.treePath ?? entry.id,
 				windowDays: options.windowDays,
-				includeCrossBranch: false,
 				referenceDate: options.referenceDate,
 			});
 			nodes.push({
@@ -206,7 +207,6 @@ export async function readWorkspaceStatisticsInput(
 				projectName: rootName,
 				treePath: ".",
 				windowDays: options.windowDays,
-				includeCrossBranch: false,
 				referenceDate: options.referenceDate,
 			});
 		} catch {

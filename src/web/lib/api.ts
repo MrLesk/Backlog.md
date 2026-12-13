@@ -12,7 +12,6 @@ import {
 	resolveDecisionCapabilities,
 	resolveDocumentCapabilities,
 } from "../../core/record-lifecycle.ts";
-import { evaluateTaskGoverningDecisions } from "../../core/record-links.ts";
 import { configuredWorkflowStatuses, normalizeSearchFilters } from "../../core/search-filters.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import {
@@ -20,8 +19,13 @@ import {
 	type StatisticsSnapshot,
 	type TaskStatistics,
 } from "../../core/statistics.ts";
-import { type TaskCorpus, type TaskDetail, toTaskDetail, withReadiness } from "../../core/task-detail.ts";
-import { resolveTaskQuestions } from "../../core/task-lifecycle.ts";
+import {
+	resolveTaskDecisionLinks,
+	type TaskCorpus,
+	type TaskDetail,
+	toTaskDetail,
+	withReadiness,
+} from "../../core/task-detail.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
 import type { GromaInstallResponse, GromaReference, GromaStatusResponse } from "../../types/groma.ts";
 import type {
@@ -113,7 +117,7 @@ export interface TaskVacancyResponse {
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
-	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion"> & {
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;
@@ -295,17 +299,9 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 
 function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): TaskDetail {
 	const detail = toTaskDetail(task, corpus, { readOnly: true });
-	const decisions = snapshot.decisions ?? [];
-	if (task.questions?.length) {
-		detail.resolvedQuestions = resolveTaskQuestions(task, decisions, [], detail.capabilities);
-	}
-	if (!task.decisions?.length) return detail;
-	const evaluated = evaluateTaskGoverningDecisions(task, decisions, []);
-	detail.resolvedDecisions = evaluated.resolvedDecisions;
-	if (evaluated.decisionNotices.length > 0) {
-		detail.decisionNotices = evaluated.decisionNotices;
-	}
-	return detail;
+	const links =
+		snapshot.taskLinks?.[task.id] ?? resolveTaskDecisionLinks(task, detail.capabilities, snapshot.decisions ?? [], []);
+	return { ...detail, ...links };
 }
 
 function resolveRouteBase(config: RequestConfig): string {
@@ -504,7 +500,8 @@ export class ApiClient {
 		const url = `${API_BASE}/tasks/${encodeURIComponent(id)}`;
 		const request = { method: "PUT", body: JSON.stringify(updates) };
 		// A lost response can follow a successful write. Repeating an ask would create a second question.
-		if (updates.askQuestion || updates.answerQuestion) return (await this.fetchWithoutRetry(url, request)).json();
+		if (updates.askQuestion || updates.answerQuestion || updates.assignee)
+			return (await this.fetchWithoutRetry(url, request)).json();
 		return this.fetchJson<Task>(url, request);
 	}
 

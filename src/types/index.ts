@@ -60,7 +60,33 @@ export interface TaskCommentInput {
 	createdDate?: string;
 }
 
+export const TASK_FIELDS = ["status", "assignee", "labels", "content"] as const;
+export type TaskField = (typeof TASK_FIELDS)[number];
+export type TaskFieldTimes = Partial<Record<TaskField, string>>;
+
+export interface RecordSource {
+	revision?: string;
+	branch: string;
+	commit?: string;
+	worktree?: string;
+	path: string;
+}
+
+export interface SourceDependency {
+	id: string;
+	status: TaskStatus;
+	archived: boolean;
+}
+
 export interface Task {
+	/** Status in the source that declares the dependency. A null value means missing or ambiguous. */
+	sourceDependencies?: Record<string, SourceDependency | null>;
+	/** Only explicit changes are written to Markdown. Resolved views may also carry inferred times. */
+	fieldUpdatedAt?: TaskFieldTimes;
+	/** Present only on a view, never copied to a Markdown file. */
+	fieldSources?: Partial<Record<TaskField, RecordSource>>;
+	/** Local dependency facts when the displayed version differs. Null means no local file. */
+	checkoutDependency?: Pick<Task, "id" | "title" | "status" | "dependencies"> | null;
 	id: string;
 	title: string;
 	status: TaskStatus;
@@ -168,6 +194,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	takeOver?: string;
 	expectedRevision?: string;
 	title?: string;
 	dueDate?: string | null;
@@ -260,6 +287,7 @@ export interface DecisionSourceQuestion {
 }
 
 export interface Decision {
+	recordSource?: RecordSource;
 	/** Shared with the answered question when its project decision is published. */
 	promotionId?: string;
 	/** The task answer that originated this decision, if it was promoted. */
@@ -328,6 +356,7 @@ export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path
 export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
+	recordSource?: RecordSource;
 	title: string;
 	createdDate: string;
 	updatedDate?: string;
@@ -551,7 +580,6 @@ export interface BacklogConfig {
 	defaultStatus?: string;
 	dateFormat: string;
 	maxColumnWidth?: number;
-	taskResolutionStrategy?: "most_recent" | "most_progressed";
 	defaultEditor?: string;
 	autoOpenBrowser?: boolean;
 	defaultPort?: number;
@@ -566,8 +594,9 @@ export interface BacklogConfig {
 	zeroPaddedIds?: number;
 	includeDateTimeInDates?: boolean; // Whether to include time in new dates
 	bypassGitHooks?: boolean;
+	autoAssignDocumentIds?: boolean;
 	checkActiveBranches?: boolean; // Check task states across active branches (default: true)
-	activeBranchDays?: number; // How many days a branch is considered active (default: 30)
+	activeBranchDays?: number; // Maximum branch age in days. Zero includes all branches.
 	/** Project-relative backlog folder when config is stored at project root in backlog.config.yml. */
 	backlogDirectory?: string;
 	/** Global callback command to run on any task status change. Supports $TASK_ID, $OLD_STATUS, $NEW_STATUS, $TASK_TITLE variables. */

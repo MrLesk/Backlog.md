@@ -369,21 +369,21 @@ describe("TUI task composer canonical persistence", () => {
 		setup: (id: string) => Promise<void>,
 		operation: () => Promise<T>,
 	): Promise<T> {
-		const generateNextId = core.generateNextId.bind(core);
+		const getPath = core.fs.getTaskWritePath.bind(core.fs);
 		let didSetup = false;
-		core.generateNextId = async (type, parent) => {
-			const id = await generateNextId(type, parent);
+		core.fs.getTaskWritePath = async (task, isDraft) => {
+			const path = await getPath(task, isDraft);
 			if (!didSetup) {
 				didSetup = true;
-				await setup(id);
+				await setup(task.id);
 			}
-			return id;
+			return path;
 		};
 
 		try {
 			return await operation();
 		} finally {
-			core.generateNextId = generateNextId;
+			core.fs.getTaskWritePath = getPath;
 		}
 	}
 
@@ -1034,7 +1034,7 @@ describe("TUI task composer canonical persistence", () => {
 		const added = new Promise<Task>((resolve) => {
 			resolveAdded = resolve;
 		});
-		const watcher = watchTasks(core, { onTaskAdded: resolveAdded }, []);
+		const watcher = watchTasks(await core.openLiveSession(), { onTaskAdded: resolveAdded }, []);
 		try {
 			const controller = new TaskComposerController(["To Do", "Done"]);
 			controller.values.title = "Watched task";
@@ -1047,6 +1047,7 @@ describe("TUI task composer canonical persistence", () => {
 			expect(reconciled.map((candidate) => candidate.id)).toEqual(["TASK-1"]);
 		} finally {
 			watcher.stop();
+			core.disposeContentStore();
 		}
 	});
 });

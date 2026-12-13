@@ -9,6 +9,11 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task edit {{TASK_ID:123}} -s "{{STATUS_ACTIVE}}" -a @alex`
   - `backlog task edit {{TASK_ID:123}} --check-ac 1 --check-dod 1`
   - `backlog task edit {{TASK_ID:123}} --comment "Reviewed edge cases" --comment-author @alex`
+- **Work across branches**
+  - Lists include changes from linked Git worktrees, which are other checkouts of this repository. Work in a separate clone appears after a push and a fetch. Run `backlog config set checkActiveBranches false` for a view of this checkout alone.
+  - Edits save here. Follow the branch named by Backlog to edit a read-only record. A label change preserves the latest status, including a deliberate reopen.
+  - If a task is assigned, check the holder. To take it over, repeat the single-task assignment with `--take-over` and the printed revision. If the holder changes, check again.
+  - Keep your document and decision filenames. IDs live in the YAML header. Use `backlog doc adopt --all` to review existing Markdown files. Confirm the preview to assign IDs and enable automatic IDs for future files in writable sessions.
 - **Link work to architecture with Groma**
   - Look up the component that owns a file with `groma view src/components/CartDrawer.tsx --plain`. Use the local ID it returns or the exact project-relative file path.
   - For a component called `cartdrawer`, use `backlog task create "Show the cart total" --ref cartdrawer` or `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` on an existing task.

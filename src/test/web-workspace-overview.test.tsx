@@ -165,8 +165,10 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 
 	const mount = document.getElementById("app")!;
 	const root = createRoot(mount);
+	let projects = [{ id: "root", path: "./root" }];
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input), "http://localhost");
+		if (url.pathname === "/api/workspace") return Response.json({ mode: "workspace", rootName: "Platform", projects });
 		if (!url.pathname.endsWith("/api/overview")) return Response.json({});
 		const name = projectIdFromPath(url.pathname) === "root" ? "Child" : "Platform";
 		const statuses = ["To Do", "Done"];
@@ -222,6 +224,17 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 		expect(mount.querySelector("main")?.textContent).not.toContain("Ship");
 		await click("List");
 		expect(buttons().find((button) => button.textContent === "Ready")?.getAttribute("aria-pressed")).toBe("true");
+		projects = [];
+		await act(async () => {
+			window.dispatchEvent(new Event("focus"));
+		});
+		expect(mount.querySelector('nav a[href="/tasks"]')?.textContent).toContain("1");
+		expect(mount.querySelector("main")?.textContent).not.toContain("Child launch");
+		projects = [{ id: "root", path: "./root" }];
+		await act(async () => {
+			window.dispatchEvent(new Event("focus"));
+		});
+		checkOwners();
 	} finally {
 		act(() => root.unmount());
 		Object.assign(globalThis, previous);

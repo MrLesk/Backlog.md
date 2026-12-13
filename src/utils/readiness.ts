@@ -1,5 +1,6 @@
 import type { Task } from "../types/index.ts";
-import { createTaskRecordIndex, type TaskDependencyRecord } from "./task-record-index.ts";
+import { canonicalTaskId } from "./task-id.ts";
+import { checkoutDependency, createTaskRecordIndex, type TaskDependencyRecord } from "./task-record-index.ts";
 import { isInitialStatus, isTerminalStatus } from "./terminal-status.ts";
 
 export interface TaskReadiness {
@@ -25,9 +26,9 @@ type DependencyResolution =
  * Built once per evaluation so filtering a large list stays linear.
  */
 export interface ReadinessGraph {
-	resolveDependency(dependencyId: string): DependencyResolution;
+	resolveDependency(dependencyId: string, from?: Task): DependencyResolution;
 	/** True when this task's own record lives in the archive. */
-	isArchivedRecord(taskId: string): boolean;
+	isArchivedRecord(taskId: string, from?: Task): boolean;
 	/** Configured statuses with the project default applied, so an empty config still resolves. */
 	readonly statuses: readonly string[];
 }
@@ -50,15 +51,25 @@ export function createReadinessGraph(options: {
 
 	return {
 		statuses: index.statuses,
-		isArchivedRecord(taskId) {
+		isArchivedRecord(taskId, from) {
+			if (from?.sourceDependencies) return from.sourceDependencies[canonicalTaskId(taskId)]?.archived ?? false;
 			const record = index.lookup(taskId);
 			return record !== undefined && record !== "ambiguous" && record.archived;
 		},
-		resolveDependency(dependencyId) {
+		resolveDependency(dependencyId, from) {
+			if (from?.sourceDependencies) {
+				const dependency = from.sourceDependencies[canonicalTaskId(dependencyId)];
+				if (!dependency) return { state: "unresolved" };
+				return isTerminalStatus(dependency.status, index.statuses)
+					? { state: "completed" }
+					: { state: "unfinished", id: dependency.id };
+			}
 			const record = index.lookup(dependencyId);
 			if (record === undefined || record === "ambiguous") return { state: "unresolved" };
-			if (index.isFinished(record)) return { state: "completed" };
-			return { state: "unfinished", id: record.task.id };
+			const dependency = from && !from.fieldSources?.content ? checkoutDependency(record.task) : record.task;
+			if (!dependency) return { state: "unresolved" };
+			if (isTerminalStatus(dependency.status, index.statuses)) return { state: "completed" };
+			return { state: "unfinished", id: dependency.id };
 		},
 	};
 }
@@ -87,7 +98,7 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 	const blockingDependencies: string[] = [];
 	const missingDependencies: string[] = [];
 	for (const dependencyId of task.dependencies ?? []) {
-		const resolution = graph.resolveDependency(dependencyId);
+		const resolution = graph.resolveDependency(dependencyId, task);
 		if (resolution.state === "unresolved") {
 			missingDependencies.push(dependencyId);
 		} else if (resolution.state === "unfinished") {

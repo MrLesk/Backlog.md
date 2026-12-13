@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fsPromises from "node:fs/promises";
 import { mkdir, readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { Core } from "../core/backlog.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { serializeTask } from "../markdown/serializer.ts";
 import type { BacklogConfig, Decision, Document, Task } from "../types/index.ts";
@@ -231,7 +232,7 @@ Invalid content`,
 		it("should demote a task to drafts with new draft- ID", async () => {
 			await filesystem.saveTask(sampleTask);
 
-			const demoted = await filesystem.demoteTask("task-1");
+			const { success: demoted } = await new Core(TEST_DIR).demoteTask("task-1", false);
 			expect(demoted).toBe(true);
 
 			// Task should be removed from tasks directory
@@ -305,7 +306,7 @@ Invalid content`,
 		it("should promote a draft to tasks with new task- ID", async () => {
 			await filesystem.saveDraft(sampleDraft);
 
-			const promoted = await filesystem.promoteDraft("draft-1");
+			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
 			expect(promoted).toBe(true);
 
 			// Draft should be removed from drafts directory
@@ -334,7 +335,7 @@ Invalid content`,
 			await filesystem.saveConfig(customConfig);
 			await filesystem.saveDraft(sampleDraft);
 
-			const promoted = await filesystem.promoteDraft("draft-1");
+			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
 			expect(promoted).toBe(true);
 
 			const promotedTask = await filesystem.loadTask("task-1");
@@ -350,13 +351,13 @@ Invalid content`,
 				status: "In Progress",
 			});
 
-			const demoted = await filesystem.demoteTask("task-1");
+			const { success: demoted } = await new Core(TEST_DIR).demoteTask("task-1", false);
 			expect(demoted).toBe(true);
 
 			const draft = await filesystem.loadDraft("draft-1");
 			expect(draft?.status).toBe("In Progress");
 
-			const promoted = await filesystem.promoteDraft("draft-1");
+			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
 			expect(promoted).toBe(true);
 
 			const promotedTask = await filesystem.loadTask("task-1");
@@ -378,7 +379,7 @@ Invalid content`,
 			await filesystem.saveConfig(customConfig);
 			await filesystem.saveDraft(sampleDraft);
 
-			const promoted = await filesystem.promoteDraft("draft-1");
+			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
 			expect(promoted).toBe(true);
 
 			// Draft should be removed
@@ -413,7 +414,7 @@ Invalid content`,
 
 			// Create and promote a draft
 			await filesystem.saveDraft(sampleDraft);
-			const promoted = await filesystem.promoteDraft("draft-1");
+			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
 			expect(promoted).toBe(true);
 
 			// The archived task still owns TASK-1, so the promoted draft takes the next ID.
@@ -514,7 +515,7 @@ Invalid content`,
 			});
 
 			const decisionFiles = await readdir(filesystem.decisionsDir);
-			expect(decisionFiles).toContain("decision-3 - Use-OAuth-v2.md");
+			expect(decisionFiles).toContain("Use-OAuth-v2.md");
 		});
 
 		it.each(["/", "\\"])("rejects a folder separator in a decision ID (%s)", async (separator) => {
@@ -525,11 +526,20 @@ Invalid content`,
 				filesystem.saveDecision({
 					...sampleDecision,
 					id: ["decision-team", "entry"].join(separator),
-					path: "decision-1 - Use-TypeScript.md",
+					path: "Use-TypeScript.md",
 				}),
-			).rejects.toThrow("Decision path must be one file name");
+			).rejects.toThrow("Decision ID must not contain a folder separator");
 			expect(await Bun.file(filepath).text()).toBe(original);
-			expect(await readdir(filesystem.decisionsDir)).toEqual(["decision-1 - Use-TypeScript.md"]);
+			expect(await readdir(filesystem.decisionsDir)).toEqual(["Use-TypeScript.md"]);
+		});
+
+		it("does not overwrite a different decision at a remembered path", async () => {
+			const { filepath } = await filesystem.saveDecision(sampleDecision);
+			const original = await Bun.file(filepath).text();
+			await expect(
+				filesystem.saveDecision({ ...sampleDecision, id: "decision-7", path: "Use-TypeScript.md" }),
+			).rejects.toThrow("different ID");
+			expect(await Bun.file(filepath).text()).toBe(original);
 		});
 
 		it("should save decision log with alternatives", async () => {
@@ -545,7 +555,7 @@ Invalid content`,
 			expect(loaded?.alternatives).toBe("Considered JavaScript");
 		});
 
-		it("should rename a legacy decision filename when the loaded decision is resaved", async () => {
+		it("keeps a legacy decision filename when the loaded decision is resaved", async () => {
 			const legacyDecision: Decision = {
 				...sampleDecision,
 				id: "decision-legacy",
@@ -556,8 +566,8 @@ Invalid content`,
 			await filesystem.saveDecision(legacyDecision);
 
 			const files = await readdir(filesystem.decisionsDir);
-			const sanitized = files.find((f) => f.startsWith("decision-legacy -"));
-			expect(sanitized).toBe("decision-legacy - Legacy-Decision-OAuth.md");
+			const [sanitized] = files;
+			expect(sanitized).toBe("Legacy-Decision-OAuth.md");
 
 			const legacyFilename = "decision-legacy - Legacy-Decision-(OAuth)!.md";
 			await rename(join(filesystem.decisionsDir, sanitized as string), join(filesystem.decisionsDir, legacyFilename));
@@ -567,7 +577,7 @@ Invalid content`,
 			await filesystem.saveDecision({ ...(stored as Decision), decision: "Updated decision" });
 
 			const finalFiles = await readdir(filesystem.decisionsDir);
-			expect(finalFiles).toEqual(["decision-legacy - Legacy-Decision-OAuth.md"]);
+			expect(finalFiles).toEqual([legacyFilename]);
 
 			const loaded = await filesystem.loadDecision("decision-legacy");
 			expect(loaded?.decision).toBe("Updated decision");
@@ -590,6 +600,11 @@ Invalid content`,
 			rawContent: "This is the API guide content.",
 			labels: ["api", "guide"],
 		};
+
+		beforeEach(() => {
+			// A save records its source path. Each test owns a different directory.
+			delete sampleDocument.path;
+		});
 
 		it("should save a document", async () => {
 			await filesystem.saveDocument(sampleDocument);
@@ -621,7 +636,7 @@ Invalid content`,
 			});
 
 			const docsFiles = await readdir(filesystem.docsDir);
-			expect(docsFiles).toContain("doc-9 - Docs-Guide-1.md");
+			expect(docsFiles).toContain("Docs-Guide-1.md");
 		});
 
 		it.each(["/", "\\"])("rejects a folder separator in a document ID (%s)", async (separator) => {
@@ -634,12 +649,19 @@ Invalid content`,
 					{ ...sampleDocument, id: ["doc-team", "entry"].join(separator), path: relativePath },
 					"guides",
 				),
-			).rejects.toThrow("Document path must be one file name");
+			).rejects.toThrow("Document ID must not contain a folder separator");
 			expect(await Bun.file(originalPath).text()).toBe(original);
-			expect(await readdir(join(filesystem.docsDir, "guides"))).toEqual(["doc-1 - API-Guide.md"]);
+			expect(await readdir(join(filesystem.docsDir, "guides"))).toEqual(["API-Guide.md"]);
 		});
 
-		it("removes the previous document file when the title changes", async () => {
+		it("does not overwrite a different document at a remembered path", async () => {
+			const { relativePath } = await filesystem.saveDocument(sampleDocument);
+			const original = await Bun.file(join(filesystem.docsDir, relativePath)).text();
+			await expect(filesystem.saveDocument({ ...sampleDocument, id: "doc-7" })).rejects.toThrow("different ID");
+			expect(await Bun.file(join(filesystem.docsDir, relativePath)).text()).toBe(original);
+		});
+
+		it("keeps the document path when the title changes", async () => {
 			await filesystem.saveDocument(sampleDocument);
 
 			await filesystem.saveDocument({
@@ -649,10 +671,10 @@ Invalid content`,
 			});
 
 			const docFiles = await Array.fromAsync(
-				new Bun.Glob("doc-*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
 			);
 			expect(docFiles).toHaveLength(1);
-			expect(docFiles[0]).toBe("doc-1 - API-Guide-Updated.md");
+			expect(docFiles[0]).toBe("API-Guide.md");
 		});
 
 		it("should list documents", async () => {
@@ -673,7 +695,7 @@ Invalid content`,
 
 			const docs = await filesystem.listDocuments();
 			const nested = docs.find((doc) => doc.id === "doc-3");
-			expect(nested?.path).toBe("guides/doc-3 - Nested-Guide.md");
+			expect(nested?.path).toBe("guides/Nested-Guide.md");
 		});
 
 		it("rejects unsafe document paths", async () => {
@@ -720,9 +742,10 @@ Invalid content`,
 			});
 
 			const canonicalFiles = await Array.fromAsync(
-				new Bun.Glob("doc-*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
 			);
-			expect(canonicalFiles.some((file) => file.startsWith("doc-0009"))).toBe(true);
+			expect(canonicalFiles).toContain("Padded-Uppercase.md");
+			expect((await filesystem.loadDocument("9")).id).toBe("doc-0009");
 		});
 	});
 
@@ -1013,7 +1036,7 @@ Invalid content`,
 			});
 
 			const decisionFiles = await readdir(filesystem.decisionsDir);
-			expect(decisionFiles).toContain("decision-punct - untitled.md");
+			expect(decisionFiles).toContain("untitled.md");
 		});
 
 		it("names a document file with a placeholder title and still dedupes it on resave", async () => {
@@ -1027,15 +1050,14 @@ Invalid content`,
 			};
 
 			await filesystem.saveDocument(document);
-			expect(await readdir(filesystem.docsDir)).toContain("doc-punct - untitled.md");
+			expect(await readdir(filesystem.docsDir)).toContain("untitled.md");
 
-			// Document save dedup matches an existing file by splitting the basename on " - "
 			await filesystem.saveDocument({ ...document, rawContent: "Updated content" });
 
 			const docFiles = await Array.fromAsync(
-				new Bun.Glob("doc-*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
+				new Bun.Glob("*.md").scan({ cwd: filesystem.docsDir, followSymlinks: true }),
 			);
-			expect(docFiles).toEqual(["doc-punct - untitled.md"]);
+			expect(docFiles).toEqual(["untitled.md"]);
 		});
 	});
 });

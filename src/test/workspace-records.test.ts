@@ -4,7 +4,13 @@ import { mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { openWorkspaceRecords, promoteWorkspaceDecision } from "../core/workspace-records.ts";
+import {
+	demoteWorkspaceDecision,
+	demoteWorkspaceDocument,
+	openWorkspaceRecords,
+	promoteWorkspaceDecision,
+	promoteWorkspaceDocument,
+} from "../core/workspace-records.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
@@ -38,6 +44,39 @@ async function run(cwd: string, ...args: string[]) {
 }
 
 describe("workspace-owned records", () => {
+	it("does not return an ID already reused on another branch when demoting a record", async () => {
+		const cwd = project.fs.rootDir;
+		await $`git init -b main`.cwd(cwd).quiet();
+		await $`git config user.name Tester`.cwd(cwd).quiet();
+		await $`git config user.email test@example.com`.cwd(cwd).quiet();
+		const config = await project.fs.loadConfig();
+		if (!config) throw new Error("Missing config");
+		await project.fs.saveConfig({
+			...config,
+			filesystemOnly: false,
+			checkActiveBranches: true,
+			remoteOperations: false,
+		});
+		await $`git add .`.cwd(cwd).quiet();
+		await $`git commit -m initial`.cwd(cwd).quiet();
+		const doc = await project.createDocumentFromInput({ title: "Source note", content: "Keep this." });
+		const decision = await project.createDecisionFromInput({ title: "Source decision" });
+		const note = await promoteWorkspaceDocument(folder, "api", doc.id);
+		const choice = await promoteWorkspaceDecision(folder, "api", decision.id);
+		await $`git switch -c other`.cwd(cwd).quiet();
+		expect((await project.createDocumentFromInput({ title: "Different note", content: "New" })).id).toBe(doc.id);
+		expect((await project.createDecisionFromInput({ title: "Different choice" })).id).toBe(decision.id);
+		await $`git add .`.cwd(cwd).quiet();
+		await $`git commit -m replacements`.cwd(cwd).quiet();
+		await $`git switch main`.cwd(cwd).quiet();
+		const returned = await demoteWorkspaceDocument(folder, note.id);
+		const restored = await demoteWorkspaceDecision(folder, choice.id);
+		expect(returned.document.id).toBe("doc-2");
+		expect(restored.decision.id).toBe("decision-2");
+		expect((await project.getDocument(doc.id))?.title).toBe("Different note");
+		expect((await project.getDecision(decision.id))?.title).toBe("Different choice");
+	});
+
 	it("reads before initialization and keeps workspace docs separate from projects", async () => {
 		expect(await run(folder, "doc", "list", "--plain")).toContain("No docs");
 		expect(await run(folder, "doc", "create", "Shared notes", "-c", "Applies across projects")).toContain("doc-1");
@@ -51,9 +90,7 @@ describe("workspace-owned records", () => {
 		await writeFile(join(folder, "backlog.config.yml"), `backlog_directory: ${path}\nprojects:\n  - ../api\n`);
 		await run(folder, "decision", "create", "Use UTC");
 		await run(folder, "decision", "edit", "decision-1", "--decision", "Use UTC everywhere");
-		expect(await readFile(join(folder, path, "decisions", "decision-1 - Use-UTC.md"), "utf8")).toContain(
-			"Use UTC everywhere",
-		);
+		expect(await readFile(join(folder, path, "decisions", "Use-UTC.md"), "utf8")).toContain("Use UTC everywhere");
 	});
 
 	it("promotes and demotes a project decision atomically, retaining its Markdown and preventing ID collisions", async () => {

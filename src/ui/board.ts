@@ -1,4 +1,4 @@
-import { box, list } from "neo-neo-bblessed";
+import blessed, { box, list } from "neo-neo-bblessed";
 import {
 	type BoardLayout,
 	buildKanbanStatusGroups,
@@ -1421,7 +1421,11 @@ export async function renderBoardTui(
 		const openTaskEditor = async (task: Task) => {
 			try {
 				const core = await getCore();
-				const result = await core.editTaskInTui(task.id, screen, task);
+				const result = await runWithModalGuard(() =>
+					core.editTaskInTui(task.id, screen, task, (message) =>
+						openConfirmPopup({ screen, title: "Confirm assignment", message: blessed.helpers.escape(message) }),
+					),
+				);
 				const notice = formatEditTaskOutcomeNotice(task, result);
 				if (result.reason) {
 					showTransientFooter(notice);

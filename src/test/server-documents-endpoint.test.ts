@@ -135,16 +135,16 @@ describe("BacklogServer document endpoints", () => {
 
 		expect(created.success).toBe(true);
 		expect(created.id).toBe("doc-1");
-		expect(created.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+		expect(created.path).toBe("guides/setup/Setup-Guide.md");
 		expect(created.labels).toEqual(["setup"]);
 
 		const list = await fetchJson<Document[]>("/api/docs");
-		expect(list[0]?.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+		expect(list[0]?.path).toBe("guides/setup/Setup-Guide.md");
 		expect(list[0]?.labels).toEqual(["setup"]);
 
 		const viewed = await fetchJson<Document>("/api/docs/doc-1");
 		expect(viewed.rawContent).toBe("# Setup");
-		expect(viewed.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+		expect(viewed.path).toBe("guides/setup/Setup-Guide.md");
 
 		const updated = await fetchJson<Document & { success: boolean }>("/api/docs/doc-1", {
 			method: "PUT",
@@ -158,7 +158,7 @@ describe("BacklogServer document endpoints", () => {
 
 		expect(updated.success).toBe(true);
 		expect(updated.title).toBe("Install Guide");
-		expect(updated.path).toBe("runbooks/doc-1 - Install-Guide.md");
+		expect(updated.path).toBe("runbooks/Setup-Guide.md");
 	});
 
 	it("changes document properties without replacing the current text", async () => {

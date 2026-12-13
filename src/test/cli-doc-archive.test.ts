@@ -79,7 +79,7 @@ describe("backlog doc archive", () => {
 
 	it("moves the file, byte for byte, to the same relative path under archive/docs", async () => {
 		const name = await createDocument("API Guidelines", "guides");
-		expect(name).toBe("doc-1 - API-Guidelines.md");
+		expect(name).toBe("API-Guidelines.md");
 		const before = await readFile(docsPath("guides", name));
 		// The archive folder for documents does not exist until the first document is archived.
 		expect(await exists(archivePath())).toBe(false);
@@ -105,7 +105,7 @@ describe("backlog doc archive", () => {
 		expect(archived.exitCode).toBe(0);
 		expect(archived.stdout).toBe("Archived document doc-3\n");
 		expect(await exists(archivePath(name))).toBe(true);
-		expect((await readdir(docsPath())).sort()).toEqual(["doc-1 - First.md", "doc-2 - Second.md"]);
+		expect((await readdir(docsPath())).sort()).toEqual(["First.md", "Second.md"]);
 	});
 
 	it("never replaces a file that is already at the destination path", async () => {
@@ -222,7 +222,7 @@ describe("backlog doc archive", () => {
 
 		expect(created.exitCode).toBe(0);
 		expect(created.stdout).toContain("Created document doc-3\n");
-		expect(await exists(docsPath("doc-3 - Created-afterwards.md"))).toBe(true);
+		expect(await exists(docsPath("Created-afterwards.md"))).toBe(true);
 	});
 
 	it("counts the ID in an archived file's frontmatter when its name carries no number", async () => {
@@ -237,13 +237,14 @@ describe("backlog doc archive", () => {
 		expect(created.stdout).toContain("Created document doc-8\n");
 	});
 
-	it("counts the number in an archived file's name when the file cannot be read as a document", async () => {
+	it("refuses to infer a document ID from an unreadable archive filename", async () => {
 		await mkdir(archivePath(), { recursive: true });
 		await writeFile(archivePath("doc-9 - Broken.md"), "---\nid: [unclosed\n---\n");
 
 		const created = await backlog("doc", "create", "Next");
 
-		expect(created.stdout).toContain("Created document doc-10\n");
+		expect(created.exitCode).toBe(1);
+		expect(created.stderr).toContain("doc-9 - Broken.md");
 	});
 
 	it("keeps an archived document read-only for doc edit", async () => {
@@ -588,13 +589,13 @@ describe.skipIf(isWindows())("backlog doc archive with symbolic links", () => {
 		expect(again.stderr).toBe(`${READ_ONLY_MESSAGE("doc-2")}\n`);
 		expect(other.exitCode).toBe(0);
 		expect(await exists(archivePath("guides", goes))).toBe(true);
-		expect(await exists(archivePath("doc-1 - Stays.md"))).toBe(true);
+		expect(await exists(archivePath("Stays.md"))).toBe(true);
 	});
 });
 
 describe("backlog doc archive in a Git repository", () => {
 	const git = async (...args: string[]) => (await $`git ${args}`.cwd(TEST_DIR).quiet().text()).trim();
-	const NAME = "doc-1 - API-Guidelines.md";
+	const NAME = "API-Guidelines.md";
 
 	async function setUpRepository(autoCommit: boolean): Promise<void> {
 		await $`git init -b main`.cwd(TEST_DIR).quiet();
@@ -644,14 +645,14 @@ describe("backlog doc archive in a Git repository", () => {
 	it("says that the document was archived when only the commit fails", async () => {
 		await setUpRepository(true);
 		const head = await git("rev-parse", "HEAD");
-		// Another Git process holds the index, so the move cannot be staged.
-		await writeFile(join(TEST_DIR, ".git", "index.lock"), "");
+		// Keep the checkout readable, but make Git refuse to stage the source removal.
+		await git("update-index", "--skip-worktree", "--", `backlog/docs/guides/${NAME}`);
 
 		const archived = await backlog("doc", "archive", "1");
 
 		expect(archived.exitCode).toBe(1);
 		expect(archived.stderr).toContain("Document doc-1 was archived, but committing the change failed:");
-		expect(archived.stderr).toContain("index.lock");
+		expect(archived.stderr).toContain(NAME);
 		expect(archived.stdout).toBe("");
 		expect(await exists(archivePath("guides", NAME))).toBe(true);
 		expect(await exists(docsPath("guides", NAME))).toBe(false);

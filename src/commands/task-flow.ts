@@ -1,7 +1,7 @@
 import { Core } from "../core/backlog.ts";
 import { loadReadableScopes } from "../core/superproject-queries.ts";
 import { buildTaskFlow } from "../core/task-flow.ts";
-import { readCheckoutTaskList } from "../core/workspace.ts";
+import { readProjectTaskList } from "../core/workspace.ts";
 import { formatFlow } from "../formatters/task-flow.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
@@ -13,7 +13,7 @@ export async function runTaskFlow(root: string, workspace: boolean, json: boolea
 	const projects = [];
 	for (const scope of scopes) {
 		const core = new Core(scope.root);
-		const { config, tasks } = await readCheckoutTaskList(core);
+		const { config, tasks } = await readProjectTaskList(core);
 		const matching = milestone
 			? applyTaskFilters(tasks, {
 					milestone,

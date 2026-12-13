@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../index.ts";
 import type { Task } from "../types/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
@@ -131,6 +132,60 @@ describe("CLI JSON watch", () => {
 		core.disposeContentStore();
 		core.disposeSearchService();
 		await safeCleanup(directory);
+	});
+
+	it("discovers an untracked sibling task and its removal without activity in this checkout", async () => {
+		await $`git init -b main`.cwd(directory).quiet();
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test configuration");
+		await core.fs.saveConfig({ ...config, filesystemOnly: false, checkActiveBranches: true, remoteOperations: false });
+		await $`git add .`.cwd(directory).quiet();
+		await $`git commit -m initial`.cwd(directory).quiet();
+		const watch = startWatch();
+		await expectCurrent(watch);
+		const path = `${directory}-sibling`;
+		await $`git worktree add -b working ${path}`.cwd(directory).quiet();
+		try {
+			const other = new Core(path);
+			await other.createTaskFromInput({ title: "Waiting for a commit" }, false);
+			await expectCurrent(watch);
+			const snapshot = JSON.parse(watch.snapshots.at(-1) ?? "");
+			expect(snapshot.tasks[0].title).toBe("Waiting for a commit");
+			await other.archiveTask("TASK-1", false);
+			await expectCurrent(watch);
+			expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks).toEqual([]);
+		} finally {
+			await $`git worktree remove --force ${path}`.cwd(directory).quiet();
+		}
+	});
+
+	it("follows workspace membership changes and watches newly added folders", async () => {
+		for (const id of ["one", "two"]) {
+			const path = join(directory, id);
+			await mkdir(path);
+			await initializeFilesystemTestProject(new Core(path), id);
+		}
+		const writeConfig = (children: string[]) =>
+			writeFile(
+				core.fs.configFilePath,
+				`project_name: Root\nfilesystem_only: true\nprojects:\n${children.map((id) => `  - ./${id}`).join("\n")}\n`,
+			);
+		await writeConfig(["one"]);
+		const watch = startWatch();
+		await expectCurrent(watch);
+		await writeConfig(["one", "two"]);
+		const second = new Core(join(directory, "two"));
+		await second.createTaskFromInput({ title: "New project" });
+		await expectCurrent(watch);
+		await second.createTaskFromInput({ title: "Second task" });
+		await expectCurrent(watch);
+		expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks.map((row: { project: string }) => row.project)).toEqual([
+			"two",
+			"two",
+		]);
+		await writeConfig(["one"]);
+		await expectCurrent(watch);
+		expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks).toEqual([]);
 	});
 
 	it("preserves exact initial bytes, follows create/atomic edit/removal, and suppresses unchanged results", async () => {

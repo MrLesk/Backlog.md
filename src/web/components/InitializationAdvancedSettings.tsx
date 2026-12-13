@@ -215,10 +215,10 @@ function WorkflowAndIdSections({
 								<input
 									id="activeBranchDays"
 									type="number"
-									min={1}
+									min={0}
 									max={365}
 									value={advancedConfig.activeBranchDays}
-									onChange={(e) => update({ activeBranchDays: Number.parseInt(e.target.value, 10) || 30 })}
+									onChange={(e) => update({ activeBranchDays: Number.parseInt(e.target.value, 10) || 0 })}
 									className={`${INPUT_FIELD} w-20 font-mono text-xs`}
 								/>
 							</div>

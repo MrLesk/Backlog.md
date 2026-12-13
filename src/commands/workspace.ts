@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { readWorkspaceProjectSummary } from "../core/workspace.ts";
+import { mapWorkspaceProjects, readWorkspaceProjectSummary } from "../core/workspace.ts";
 import {
 	addConfiguredSubprojects,
 	readWorkspaceProjects,
@@ -75,10 +75,7 @@ export function registerWorkspaceCommands(program: Command): Command {
 			const mode = resolveReadOutputMode(options, false);
 			const root = await resolveWorkspaceTarget();
 			const entries = await readWorkspaceProjects(root);
-			const rawProjects: ProjectSummaryItem[] = [];
-			for (const entry of entries) {
-				rawProjects.push(await readWorkspaceProjectSummary(entry));
-			}
+			const rawProjects = await mapWorkspaceProjects(entries, readWorkspaceProjectSummary);
 			const projects = withSubtreeRollups(rawProjects);
 
 			if (mode === "json") {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../index.ts";
 import { initializeTestProject, isWindows } from "./test-utils.ts";
 
@@ -241,13 +242,16 @@ Legacy title-only body
 		);
 
 		const docs = await core.filesystem.listDocuments();
-		expect(docs.map((doc) => doc.path).sort()).toEqual(["API-Guidelines.md", "guides/api/doc-2 - Nested.md"]);
+		expect(docs.map((doc) => doc.path).sort()).toEqual(["API-Guidelines.md", "guides/api/Nested.md"]);
 
 		expect(await core.getDocumentViewText("doc-1")).toContain("Legacy title-only body");
 		expect(await core.getDocumentViewText("doc-2")).toContain("Nested body");
 	});
 
-	itIfSymlinks("includes documents from symlinked subdirectories", async () => {
+	itIfSymlinks("reads and reserves IDs from symlinked subdirectories with a committed base", async () => {
+		await $`git init -b main`.cwd(TEST_DIR).quiet();
+		await $`git add -f backlog/config.yml`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Initial project"`.cwd(TEST_DIR).quiet();
 		const core = new Core(TEST_DIR);
 		const docsDir = core.filesystem.docsDir;
 		const externalDocsDir = join(TEST_DIR, "external-docs");
@@ -271,5 +275,6 @@ External content
 
 		const docs = await core.filesystem.listDocuments();
 		expect(docs.some((doc) => doc.id === "doc-99")).toBe(true);
+		expect((await core.createDocumentFromInput({ title: "Next document" })).id).toBe("doc-100");
 	});
 });

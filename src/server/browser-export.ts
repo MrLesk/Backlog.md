@@ -3,11 +3,17 @@ import { basename, resolve } from "node:path";
 import lockfile from "proper-lockfile";
 import type { Core } from "../core/backlog.ts";
 import { collectArchivedMilestoneKeys, milestoneKey } from "../core/milestones.ts";
-import type { BacklogConfig, Milestone } from "../types/index.ts";
+import { resolveTaskDocuments } from "../core/record-links.ts";
+import { resolveTaskDecisionLinks, taskCorpusFromSnapshot } from "../core/task-detail.ts";
+import { resolveTaskCapabilities } from "../core/task-lifecycle.ts";
+import type { BacklogConfig, Decision, Document, Milestone, Task } from "../types/index.ts";
+import { decisionIdKey } from "../utils/decision-id.ts";
+import { buildDependencyGraph } from "../utils/dependency-graph.ts";
+import { documentStoreKey } from "../utils/document-id.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import browserBundle from "../web/index.html";
-import { BROWSER_SNAPSHOT_ID, type BrowserSnapshot } from "../web/lib/browser-snapshot.ts";
+import { BROWSER_SNAPSHOT_ID, type BrowserSnapshot, type PublishedTaskLinks } from "../web/lib/browser-snapshot.ts";
 import { copyBrowserAttachments } from "./browser-export-assets.ts";
 
 export type BrowserExportSections = Partial<Record<"tasks" | "docs" | "decisions" | "milestones", boolean>>;
@@ -31,29 +37,87 @@ function publishedConfig(config: BacklogConfig, sections: BrowserExportSections)
 	};
 }
 
+/** Read each linked checkout or commit once. Keep only links to records the publisher selected. */
+async function publishedTaskLinks(
+	core: Core,
+	tasks: Task[],
+	statuses: string[],
+	docs?: Document[],
+	decisions?: Decision[],
+): Promise<Record<string, PublishedTaskLinks> | undefined> {
+	const active = new Set(tasks.map((task) => canonicalTaskId(task.id)));
+	const dependedOn = new Set(tasks.flatMap((task) => task.dependencies.map((id) => canonicalTaskId(id))));
+	const publishedDocs = new Set(docs?.map(documentStoreKey));
+	const publishedDecisions = new Set(decisions?.map((decision) => decisionIdKey(decision.id)));
+	const needsGraph = (task: Task) =>
+		task.fieldSources?.content && (task.dependencies.length > 0 || dependedOn.has(canonicalTaskId(task.id)));
+	const linked = tasks.filter(
+		(task) =>
+			needsGraph(task) ||
+			(docs && task.documentation?.length) ||
+			(decisions && (task.decisions?.length || task.questions?.some((q) => q.decisionId))),
+	);
+	if (!linked.length) return undefined;
+	const links: Record<string, PublishedTaskLinks> = {};
+	const groups = Map.groupBy(
+		linked,
+		(task) => task.fieldSources?.content?.worktree ?? task.fieldSources?.content?.commit,
+	);
+	for (const group of groups.values()) {
+		const source = await core.readRelatedRecords(group[0]?.fieldSources?.content);
+		const documents = source.documents.filter((doc) => !doc.archived && publishedDocs.has(documentStoreKey(doc)));
+		const rules = source.decisions.filter(
+			(decision) => !decision.archived && publishedDecisions.has(decisionIdKey(decision.id)),
+		);
+		const corpus = {
+			tasks: source.tasks.filter(
+				(task) => active.has(canonicalTaskId(task.id)) && task.status.toLowerCase() !== "draft",
+			),
+			archivedTasks: source.archivedTasks.map(({ id, status }) => ({ id, status })),
+			statuses,
+		};
+		for (const task of group) {
+			const capabilities = resolveTaskCapabilities(task, { readOnly: true });
+			links[task.id] = {
+				...resolveTaskDecisionLinks(task, capabilities, rules, []),
+				...(docs && task.documentation?.length && { resolvedDocuments: resolveTaskDocuments(core, task, documents) }),
+				...(needsGraph(task) && { dependencyGraph: buildDependencyGraph(task, corpus) }),
+			};
+		}
+	}
+	return links;
+}
+
 async function loadPublishedTasks(core: Core, activeMilestones: Promise<Milestone[]>) {
 	const fs = core.filesystem;
-	const [records, archivedTasks, milestones, archivedMilestones] = await Promise.all([
-		core.queryTasks({ includeCrossBranch: false }),
-		fs.listArchivedTasks(),
+	const [snapshot, milestones, archivedMilestones] = await Promise.all([
+		core.readTaskSnapshot(),
 		activeMilestones,
 		fs.listArchivedMilestones(),
 	]);
+	const { tasks: records, archivedTasks } = taskCorpusFromSnapshot(snapshot);
 	const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestones, milestones));
 	const resolveMilestone = createMilestoneFilterValueResolver([...milestones, ...archivedMilestones]);
-	const tasks = records
-		.filter((task) => task.status.trim().toLowerCase() !== "draft")
-		.map(({ filePath: _filePath, revision: _revision, onStatusChange: _onStatusChange, ...task }) => {
+	const activeTasks = records.filter((task) => task.status.trim().toLowerCase() !== "draft");
+	const tasks = activeTasks.map(
+		({
+			filePath: _filePath,
+			revision: _revision,
+			fieldSources: _fieldSources,
+			onStatusChange: _onStatusChange,
+			...task
+		}) => {
 			const milestone = task.milestone ?? "";
 			const resolvedMilestone = resolveMilestone.resolveId(milestone) ?? milestone;
 			return archivedKeys.has(milestoneKey(resolvedMilestone)) ? { ...task, milestone: undefined } : task;
-		});
+		},
+	);
 	// Keep statuses for referenced archives so final-status tasks still satisfy dependencies.
 	const dependencyIds = new Set(tasks.flatMap((task) => task.dependencies.map((id) => canonicalTaskId(id))));
 	const archivedDependencyStatuses = archivedTasks
 		.filter(({ id }) => dependencyIds.has(canonicalTaskId(id)))
 		.map(({ id, status }) => ({ id, status }));
-	return { tasks, archivedDependencyStatuses };
+	return { activeTasks, tasks, archivedDependencyStatuses };
 }
 
 async function loadBrowserSnapshot(
@@ -70,10 +134,19 @@ async function loadBrowserSnapshot(
 	const [taskData, docs, decisions, milestones] = await Promise.all([
 		sections.tasks ? loadPublishedTasks(core, activeMilestones) : undefined,
 		sections.docs ? core.listDocuments() : undefined,
-		sections.decisions ? fs.listDecisions() : undefined,
+		sections.decisions ? core.listDecisions() : undefined,
 		sections.milestones ? activeMilestones : undefined,
 	]);
-	return { version, config: publishedConfig(config, sections), ...taskData, docs, decisions, milestones };
+	return {
+		version,
+		config: publishedConfig(config, sections),
+		tasks: taskData?.tasks,
+		archivedDependencyStatuses: taskData?.archivedDependencyStatuses,
+		taskLinks: taskData && (await publishedTaskLinks(core, taskData.activeTasks, config.statuses, docs, decisions)),
+		docs: docs?.map(({ recordSource: _, ...doc }) => doc),
+		decisions: decisions?.map(({ recordSource: _, ...decision }) => decision),
+		milestones,
+	};
 }
 
 type BrowserAsset = { name: string; contents: Blob };

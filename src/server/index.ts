@@ -15,8 +15,9 @@ import {
 	promoteWorkspaceDecision,
 	promoteWorkspaceDocument,
 } from "../core/workspace-records.ts";
+import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
-import { resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
+import { readWorkspaceProjects, resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import {
 	browserUrl,
@@ -191,11 +192,14 @@ export class BacklogServer {
 	readonly standaloneProject?: BrowserProject;
 	private readonly workspace?: { root: string; file: string; projects: WorkspaceProject[] };
 	private readonly gromaPlugin: GromaPluginHost;
-	private readonly projects = new Map<string, BrowserProject>();
+	private readonly overviewWatch = new WorkspaceWatch();
+	private projects = new Map<string, BrowserProject>();
 	private server: Server<ProjectSocketData> | null = null;
 	private loopbackOnly = true;
 	private runtimeWorkingDirectory: string | null = null;
 	private stopping?: Promise<void>;
+	private workspaceRefresh?: Promise<void>;
+	private rebuildRoutes?: () => void;
 	private recordConnections = new AbortController();
 
 	constructor(project: string | { root?: string; file: string; projects: WorkspaceProject[] }) {
@@ -226,16 +230,48 @@ export class BacklogServer {
 		return this.server?.port ?? null;
 	}
 
-	private async loadWorkspaceProjects(entries: WorkspaceProject[]): Promise<void> {
+	private async loadWorkspaceProjects(entries: WorkspaceProject[]): Promise<Map<string, BrowserProject>> {
+		const next = new Map<string, BrowserProject>();
+		const root = this.projects.get(".");
+		if (root) next.set(".", root);
 		for (const entry of entries) {
 			if (entry.error) continue;
 			try {
-				const project = new BrowserProject(entry.path, entry.id);
+				let project = this.projects.get(entry.id);
+				if (project?.core.fs.rootDir !== entry.path) {
+					project = new BrowserProject(entry.path, entry.id, this.overviewWatch);
+				}
 				await readProjectName(project);
-				this.projects.set(entry.id, project);
+				next.set(entry.id, project);
 			} catch (error) {
 				entry.error = error instanceof Error ? error.message : String(error);
 			}
+		}
+		return next;
+	}
+
+	private async reconcileWorkspace(): Promise<void> {
+		if (!this.workspace || !this.projects.has(".") || this.stopping) return;
+		if (this.workspaceRefresh) return this.workspaceRefresh;
+		const workspace = this.workspace;
+		this.workspaceRefresh = (async () => {
+			const entries = await readWorkspaceProjects(workspace.root);
+			if (JSON.stringify(entries) === JSON.stringify(workspace.projects)) return;
+			const next = await this.loadWorkspaceProjects(entries);
+			if (this.stopping) return;
+			const retired = [...this.projects].filter(([id, project]) => next.get(id) !== project);
+			this.projects = next;
+			workspace.projects = entries;
+			this.rebuildRoutes?.();
+			for (const [, project] of retired) {
+				project.closeSockets();
+				await project.stop();
+			}
+		})();
+		try {
+			await this.workspaceRefresh;
+		} finally {
+			this.workspaceRefresh = undefined;
 		}
 	}
 
@@ -245,6 +281,7 @@ export class BacklogServer {
 			const hasArchitecture = rootDir ? hasGromaArchitecture(rootDir) : false;
 			return hasArchitecture ? { mode: "single", hasArchitecture: true } : { mode: "single" };
 		}
+		await this.reconcileWorkspace();
 		const projects = await Promise.all(
 			this.workspace.projects.map(async (entry) => {
 				const project = this.projects.get(entry.id);
@@ -270,16 +307,31 @@ export class BacklogServer {
 		};
 	}
 
+	/** A tab can outlive its membership. Never send its edit to a replacement checkout. */
+	private async projectWriteConflict(project: BrowserProject): Promise<Response | undefined> {
+		if (!project.id) return;
+		await this.reconcileWorkspace();
+		if (this.projects.get(project.id) === project) return;
+		return Response.json({ error: "Workspace project changed. Reload the workspace." }, { status: 409 });
+	}
+
 	private routes(rejectUntrustedBrowserRequest: (req: Request) => Response | undefined): Routes {
 		const routes: Routes = { "/": spaIndexHtml };
 		// Bun serves these handlers without going through fetch. Only the static shell contains no project data.
-		function addHandlers(path: string, methods: Record<string, RouteHandler>, project?: BrowserProject) {
+		const addHandlers = (path: string, methods: Record<string, RouteHandler>, project?: BrowserProject) => {
 			for (const [method, handler] of Object.entries(methods)) {
-				methods[method] = (req) =>
-					rejectUntrustedBrowserRequest(req) ?? (project && directoryConflict(project)) ?? handler(req);
+				methods[method] = async (req) => {
+					const rejected = rejectUntrustedBrowserRequest(req) ?? (project && directoryConflict(project));
+					if (rejected) return rejected;
+					if (project && method !== "GET") {
+						const conflict = await this.projectWriteConflict(project);
+						if (conflict) return conflict;
+					}
+					return handler(req);
+				};
 			}
 			routes[path] = methods;
-		}
+		};
 
 		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
@@ -498,8 +550,9 @@ export class BacklogServer {
 		const config = await this.standaloneProject?.core.filesystem.loadConfig();
 		if (this.workspace) {
 			const { root, projects } = this.workspace;
-			if (resolveBacklogDirectory(root).configPath) this.projects.set(".", new BrowserProject(root, "."));
-			await this.loadWorkspaceProjects(projects);
+			if (resolveBacklogDirectory(root).configPath)
+				this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch));
+			this.projects = await this.loadWorkspaceProjects(projects);
 		}
 
 		// Use config default port if no port specified
@@ -599,6 +652,7 @@ export class BacklogServer {
 				this.server = Bun.serve(
 					serveOptions as unknown as Parameters<typeof Bun.serve>[0],
 				) as Server<ProjectSocketData>;
+				this.rebuildRoutes = () => this.server?.reload({ routes: this.routes(rejectUntrustedBrowserRequest) });
 			} catch (error) {
 				this.restoreRuntimeWorkingDirectory();
 				throw error;
@@ -649,6 +703,7 @@ export class BacklogServer {
 
 	private async stopServer(): Promise<void> {
 		// Stop accepting new requests, then let the accepted handlers finish with their Core.
+		this.rebuildRoutes = undefined;
 		this.recordConnections.abort();
 		this.recordConnections = new AbortController();
 		const drained = this.server?.stop();

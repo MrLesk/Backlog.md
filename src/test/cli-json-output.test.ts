@@ -62,7 +62,6 @@ describe("CLI JSON output", () => {
 			updatedDate: "2026-07-14 08:00",
 			rawContent: "JSON task documentation",
 			labels: ["cli"],
-			path: "guides/json.md",
 		});
 
 		await core.filesystem.saveDecision({
@@ -337,7 +336,7 @@ describe("CLI JSON output", () => {
 		expect(output.results[1].data).toEqual({
 			id: "doc-1",
 			title: "JSON guide",
-			path: "backlog/docs/doc-1 - JSON-guide.md",
+			path: "backlog/docs/JSON-guide.md",
 			labels: ["cli"],
 			createdAt: "2026-07-13",
 			updatedAt: "2026-07-14T08:00:00Z",
@@ -471,7 +470,7 @@ describe("CLI JSON output", () => {
 			expect(result.stderr.toString()).toBe("");
 			const output = JSON.parse(result.stdout.toString());
 			expect(output.results).toHaveLength(1);
-			expect(output.results[0].data.path).toBe("planning/backlog-data/docs/doc-1 - Custom-guide.md");
+			expect(output.results[0].data.path).toBe("planning/backlog-data/docs/Custom-guide.md");
 		} finally {
 			await safeCleanup(customTestDir);
 		}

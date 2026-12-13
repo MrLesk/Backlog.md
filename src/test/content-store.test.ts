@@ -8,7 +8,7 @@ import { ContentStore, type ContentStoreEvent, type TaskCorpusSnapshot } from ".
 import { SearchService } from "../core/search-service.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "../core/task-identity-index.ts";
 import { FileSystem } from "../file-system/operations.ts";
-import { parseTask } from "../markdown/parser.ts";
+import { parseDecision, parseTask } from "../markdown/parser.ts";
 import { serializeDocument, serializeTask } from "../markdown/serializer.ts";
 import type { BacklogConfig, Decision, Document, Task } from "../types/index.ts";
 import { normalizeTaskIdentity } from "../utils/task-path.ts";
@@ -98,12 +98,11 @@ describe("ContentStore", () => {
 					workingCopy: true,
 				})),
 			];
-			const identityIndex = new TaskIdentityIndex(
-				records,
-				{ repositoryRoot: null, projectRoot: TEST_DIR, backlogDirectory: "backlog" },
-				["To Do", "In Progress", "Done"],
-				"most_progressed",
-			);
+			const identityIndex = new TaskIdentityIndex(records, {
+				repositoryRoot: null,
+				projectRoot: TEST_DIR,
+				backlogDirectory: "backlog",
+			});
 			return {
 				tasks: identityIndex.getTasks(false),
 				activeTasks,
@@ -114,6 +113,10 @@ describe("ContentStore", () => {
 	};
 
 	beforeEach(async () => {
+		// Saves attach a revision or path to their input. A new fixture has neither.
+		delete sampleTask.revision;
+		delete sampleDocument.path;
+		delete sampleDecision.path;
 		TEST_DIR = createUniqueTestDir("test-content-store");
 		filesystem = new FileSystem(TEST_DIR);
 		await filesystem.ensureBacklogStructure();
@@ -136,6 +139,31 @@ describe("ContentStore", () => {
 		expect(snapshot.documents).toHaveLength(1);
 		expect(snapshot.decisions).toHaveLength(1);
 		expect(snapshot.tasks.map((task) => task.id)).toContain("TASK-1");
+	});
+
+	it("includes a new untracked task saved by another process during the initial scan", async () => {
+		store.dispose();
+		const gate = createDeferredGate();
+		store = new ContentStore(
+			filesystem,
+			async () => {
+				const tasks = await filesystem.listTasks();
+				gate.markStarted();
+				await gate.waitForRelease;
+				return tasks;
+			},
+			true,
+		);
+		const first = store.ensureInitialized();
+		await withTimeout(gate.started, "initial scan");
+		try {
+			await new FileSystem(TEST_DIR).saveTask(sampleTask);
+			// Give the OS time to deliver notifications while the scan is still held.
+			await sleep(150);
+		} finally {
+			gate.release();
+		}
+		expect((await first).tasks.map((task) => task.id)).toEqual(["TASK-1"]);
 	});
 
 	it("propagates content load failures during initialization", async () => {
@@ -442,7 +470,9 @@ describe("ContentStore", () => {
 
 		const storePromise = core.getContentStore();
 		await withTimeout(heldInitialLoad.started, "held Core initialization");
-		await core.updateTask({ ...sampleTask, filePath, type: "feature", rawContent: "## Description\nNew content" });
+		const original = await core.fs.loadTask(sampleTask.id);
+		if (!original) throw new Error("Missing original task");
+		await core.updateTask({ ...original, filePath, type: "feature", rawContent: "## Description\nNew content" });
 		heldInitialLoad.release();
 		store = await storePromise;
 
@@ -916,8 +946,6 @@ describe("ContentStore", () => {
 					},
 				],
 				{ repositoryRoot: null, projectRoot: TEST_DIR, backlogDirectory: "backlog" },
-				["To Do", "In Progress", "Done"],
-				"most_progressed",
 			);
 			return {
 				tasks: identityIndex.getTasks(false),
@@ -1601,7 +1629,7 @@ describe("ContentStore", () => {
 		}
 	});
 
-	it("preserves unreadable siblings while reconciling filename-derived deletions", async () => {
+	it("preserves unreadable siblings while reconciling deletions by path", async () => {
 		store.dispose();
 		const targetDocumentFixture = { ...sampleDocument, path: undefined };
 		const siblingDocument = {
@@ -2054,12 +2082,12 @@ describe("ContentStore", () => {
 				return timer;
 			};
 
-			// A transient malformed write schedules a recheck keyed by the padded filename id.
+			// A transient malformed write schedules a recheck keyed by the actual path.
 			const validContent = await Bun.file(join(filesystem.docsDir, stalePath)).text();
 			await Bun.write(join(filesystem.docsDir, stalePath), "---\nid: {\n---\n");
 			getCapturedWatcher(callbacks, filesystem.docsDir)("change", stalePath);
 			await internals.enqueue(async () => {});
-			expect([...internals.deferredRechecks.keys()]).toEqual(["document:doc-0001"]);
+			expect([...internals.deferredRechecks.keys()]).toEqual([`document:${stalePath}`]);
 
 			// The file is repaired under an unpadded name and only the new-path event is delivered.
 			await Bun.write(join(filesystem.docsDir, livePath), validContent);
@@ -2550,11 +2578,7 @@ describe("ContentStore", () => {
 		}
 
 		const decisionsDir = filesystem.decisionsDir;
-		const decisionFiles: string[] = [];
-		for await (const file of new Bun.Glob("decision-*.md").scan({ cwd: decisionsDir, followSymlinks: true })) {
-			decisionFiles.push(file);
-		}
-		const decisionFile = decisionFiles.find((file) => file.startsWith("decision-1"));
+		const decisionFile = store.getDecisions()[0]?.path;
 		if (!decisionFile) {
 			throw new Error("Expected decision file was not created");
 		}
@@ -2904,7 +2928,7 @@ describe("ContentStore", () => {
 		};
 		expect(watcherState.rootWatchersInitialized).toBe(true);
 		expect(watcherState.boundBacklogDir && resolve(watcherState.boundBacklogDir)).toBe(resolve(rootA.backlogDir));
-		expect(watcherState.rootWatchers).toHaveLength(3);
+		expect(watcherState.rootWatchers).toHaveLength(4);
 	});
 
 	it("keeps watcher binding best-effort and retries after initialization", async () => {
@@ -3224,7 +3248,7 @@ describe("ContentStore", () => {
 			expect(restartedWatcherState.boundBacklogDir && resolve(restartedWatcherState.boundBacklogDir)).toBe(
 				resolve(fixtureA.backlogDir),
 			);
-			expect(restartedWatcherState.rootWatchers).toHaveLength(3);
+			expect(restartedWatcherState.rootWatchers).toHaveLength(4);
 		} finally {
 			for (const gate of gates) gate.release();
 			unsubscribe();
@@ -3462,8 +3486,8 @@ function getCapturedWatcher(callbacks: Map<string, CapturedWatchCallback>, path:
 }
 
 async function findDecisionFile(decisionsDir: string, decisionId: string): Promise<string> {
-	for await (const file of new Bun.Glob(`${decisionId}*.md`).scan({ cwd: decisionsDir, followSymlinks: true })) {
-		return file;
+	for await (const file of new Bun.Glob("*.[mM][dD]").scan({ cwd: decisionsDir, followSymlinks: true, dot: true })) {
+		if (parseDecision(await Bun.file(join(decisionsDir, file)).text()).id === decisionId) return file;
 	}
 	throw new Error(`Expected decision file for ${decisionId}`);
 }

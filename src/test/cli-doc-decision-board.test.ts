@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
 import type { Decision, Document } from "../types/index.ts";
+import { ApiClient } from "../web/lib/api.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -18,6 +19,57 @@ describe("CLI Integration", () => {
 
 	afterEach(async () => {
 		await safeCleanup(TEST_DIR);
+	});
+
+	it("keeps exported links at the task's branch and excludes unselected sections", async () => {
+		await $`git init -b main`.cwd(TEST_DIR).quiet();
+		const core = new Core(TEST_DIR);
+		await initializeTestProject(core, "Published Backlog", true);
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await core.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		const doc = join(core.fs.docsDir, "guide.md");
+		const decision = join(core.fs.decisionsDir, "choice.md");
+		await Bun.write(doc, "---\nid: doc-1\ntitle: Original guide\n---\n");
+		await Bun.write(decision, "---\nid: decision-1\ntitle: Original rule\nstatus: accepted\n---\n");
+		await core.createTaskFromInput({ title: "Original prerequisite" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m base`.cwd(TEST_DIR).quiet();
+		await $`git switch -c feature`.cwd(TEST_DIR).quiet();
+		await core.createTaskFromInput(
+			{ title: "Feature only", dependencies: ["TASK-1"], decisions: ["decision-1"], documentation: ["doc-1"] },
+			false,
+		);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m feature`.cwd(TEST_DIR).quiet();
+		await $`git switch main`.cwd(TEST_DIR).quiet();
+		await core.updateTaskFromInput("1", { title: "Changed on main", status: "Done" }, false);
+		await Bun.write(doc, "---\nid: doc-1\ntitle: Main guide\n---\n");
+		await Bun.write(decision, "---\nid: decision-1\ntitle: Main rule\nstatus: rejected\n---\n");
+		const output = join(TEST_DIR, "public");
+		const snapshot = async () => {
+			const html = await Bun.file(join(output, "index.html")).text();
+			const data = html.match(/id="backlog-snapshot">(\{[\s\S]+?\})<\/script>/)?.[1];
+			if (!data) throw new Error("Missing published snapshot");
+			expect(data).not.toContain(TEST_DIR);
+			return JSON.parse(data);
+		};
+		await $`bun ${CLI_PATH} browser export ${output} --tasks --docs --decisions`.cwd(TEST_DIR).quiet();
+		const published = await snapshot();
+		expect(published.decisions[0].title).toBe("Main rule");
+		const detail = await new ApiClient({}, published).fetchTask("TASK-2");
+		expect(detail.readiness.isBlocked).toBe(true);
+		expect(detail.dependencyGraph.nodes.find((node) => node.id === "TASK-1")).toMatchObject({
+			title: "Original prerequisite",
+			completed: false,
+		});
+		expect(detail.resolvedDecisions).toEqual([{ id: "decision-1", title: "Original rule", status: "accepted" }]);
+		expect(detail.decisionNotices).toBeUndefined();
+		expect(detail.resolvedDocuments?.[0]?.title).toBe("Original guide");
+		await $`bun ${CLI_PATH} browser export ${output} --tasks`.cwd(TEST_DIR).quiet();
+		const tasksOnly = JSON.stringify(await snapshot());
+		expect(tasksOnly).not.toMatch(/(Original|Main) (guide|rule)/);
+		core.disposeContentStore();
 	});
 
 	it("removes document data and attachments when re-exporting with only --tasks", async () => {
@@ -87,11 +139,11 @@ describe("CLI Integration", () => {
 			expect(result.exitCode).toBe(0);
 			const stdout = result.stdout.toString();
 			expect(stdout).toContain("Created document doc-1");
-			expect(stdout).toContain("Path: backlog/docs/guides/setup/doc-1 - Setup-Guide.md");
+			expect(stdout).toContain("Path: backlog/docs/guides/setup/Setup-Guide.md");
 
 			const core = new Core(TEST_DIR);
 			const docs = await core.filesystem.listDocuments();
-			expect(docs[0]?.path).toBe("guides/setup/doc-1 - Setup-Guide.md");
+			expect(docs[0]?.path).toBe("guides/setup/Setup-Guide.md");
 		});
 
 		it("should accept --plain on doc create and print the plain result", async () => {
@@ -100,7 +152,7 @@ describe("CLI Integration", () => {
 			expect(result.stderr.toString()).not.toContain("unknown option");
 			const stdout = result.stdout.toString();
 			expect(stdout).toContain("Created document doc-1");
-			expect(stdout).toContain("Path: backlog/docs/doc-1 - Setup-Guide.md");
+			expect(stdout).toContain("Path: backlog/docs/Setup-Guide.md");
 		});
 
 		it("should reject unsafe document paths", async () => {
@@ -130,7 +182,7 @@ describe("CLI Integration", () => {
 					.quiet();
 			expect(result.exitCode).toBe(0);
 			expect(result.stdout.toString()).toContain("Updated document doc-1");
-			expect(result.stdout.toString()).toContain("Path: backlog/docs/runbooks/doc-1 - Install-Runbook.md");
+			expect(result.stdout.toString()).toContain("Path: backlog/docs/runbooks/Setup-Guide.md");
 
 			await $`bun ${CLI_PATH} doc edit doc-1 --add-label guide --remove-label ops`.cwd(TEST_DIR).quiet();
 
@@ -138,7 +190,7 @@ describe("CLI Integration", () => {
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Install Runbook");
 			expect(updated?.labels).toEqual(["runbook", "guide"]);
-			expect(updated?.path).toBe("runbooks/doc-1 - Install-Runbook.md");
+			expect(updated?.path).toBe("runbooks/Setup-Guide.md");
 			expect(updated?.rawContent).toBe(updatedContent);
 
 			await $`bun ${CLI_PATH} doc create "Architecture Notes" -l architecture`.cwd(TEST_DIR).quiet();
@@ -170,7 +222,7 @@ describe("CLI Integration", () => {
 			const updated = docs.find((doc) => doc.id === "doc-1");
 			expect(updated?.title).toBe("Setup Handbook");
 			expect(updated?.labels).toEqual(["setup", "guide"]);
-			expect(updated?.path).toBe("guides/doc-1 - Setup-Handbook.md");
+			expect(updated?.path).toBe("guides/Setup-Guide.md");
 			expect(updated?.rawContent).toBe("Keep this content");
 		});
 

@@ -250,7 +250,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 
 	const reload = async () => {
 		const [tasks, fileMilestones, archivedMilestones, config] = await Promise.all([
-			ctx.core.queryTasks({ includeCrossBranch: false }),
+			ctx.core.queryTasks(),
 			ctx.core.filesystem.listMilestones(),
 			ctx.core.filesystem.listArchivedMilestones(),
 			ctx.core.filesystem.loadConfig(),

@@ -1,7 +1,9 @@
 import { box, list, markdownview, renderHorizontalSmoothBar } from "neo-neo-bblessed";
 import { computeProjectOverview, firstSummaryLine, type ProjectOverview } from "../../core/overview.ts";
 import { readWorkspaceProjectData } from "../../core/workspace.ts";
+import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
 import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
+import { backgroundRefresh } from "../../git/refresh.ts";
 import type { Decision, Task } from "../../types/index.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { getVersion } from "../../utils/version.ts";
@@ -371,10 +373,12 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		ctx.screen.render();
 	};
 
+	let generation = 0;
 	const reload = async () => {
+		const current = ++generation;
 		const data = await readWorkspaceProjectData(ctx.core);
 		// Switching tabs removes the widgets while the project read can still be in flight.
-		if (navList.detached) return;
+		if (navList.detached || current !== generation) return;
 		statuses = data.config.statuses;
 		types = data.config.types;
 		priorities = data.config.priorities;
@@ -393,10 +397,14 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 				`${tuiFg("Drafts:", theme.muted)} {bold}${data.drafts.length}{/bold}`,
 		);
 
+		const selected = rows[navList.selected ?? 0];
 		rows = buildSingleProjectRows(overview);
 		navList.setItems(rows.map((r) => r.label));
 		const firstSelectable = rows.findIndex((r) => r.kind !== "heading");
-		navList.select(Math.max(0, firstSelectable));
+		const previous = selected
+			? rows.findIndex((row) => row.kind === selected.kind && row.label === selected.label)
+			: -1;
+		navList.select(previous < 0 ? Math.max(0, firstSelectable) : previous);
 		syncPreview();
 	};
 
@@ -437,6 +445,14 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		if (!modalOpen) ctx.navigate({ tab: "statistics" });
 	});
 
+	const store = await ctx.core.openLiveSession();
+	const unsubscribe = store.subscribe(
+		(event) => {
+			if (event.type === "documents") return;
+			void reload().catch((error) => actionBar.showNotice(error instanceof Error ? error.message : String(error)));
+		},
+		{ emitCurrent: false },
+	);
 	await reload();
 	if (!navList.detached) navList.focus();
 
@@ -445,6 +461,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		focus: () => navList.focus(),
 		onResize: () => actionBar.refresh(),
 		destroy: () => {
+			unsubscribe();
 			keys.unbindAll();
 			actionBar.destroy();
 			actionStrip.destroy();
@@ -460,7 +477,9 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: string): Promise<MountedTabController> {
 	const theme = getTuiTheme();
 	const version = await getVersion();
-	let viewModel = await loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId);
+	const load = () =>
+		backgroundRefresh.run(true, () => loadWorkspaceOverviewViewModel(workspaceRoot, ctx.activeProjectId));
+	let viewModel = await load();
 	const keys = createScopedKeyBinder(ctx.screen, ctx.isOverlayOpen);
 	let modalOpen = false;
 
@@ -589,14 +608,14 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		ctx.screen.render();
 	};
 
-	const renderRows = () => {
+	const renderRows = (index = -1) => {
 		const count = viewModel.entries.length;
 		leftBox.setLabel?.(
 			` Waiting for You · ${count} ${count === 1 ? "project" : "projects"} · ${viewModel.totalOpen} open `,
 		);
 		navList.setItems(viewModel.rows.map((r) => r.label));
 		const first = viewModel.rows.findIndex((r) => r.kind !== "heading");
-		navList.select(Math.max(0, first));
+		navList.select(index < 0 ? Math.max(0, first) : index);
 		syncPreview();
 	};
 
@@ -672,6 +691,22 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		}
 	});
 
+	const stopWatching = watchTerminalWorkspace(workspaceRoot, async () => {
+		const next = await load();
+		if (navList.detached) return;
+		const selected = viewModel.rows[navList.selected ?? 0];
+		viewModel = next;
+		const index = selected
+			? next.rows.findIndex((row) => {
+					if (row.kind !== selected.kind) return false;
+					if (row.kind === "question" && selected.kind === "question")
+						return row.root === selected.root && row.task.id === selected.task.id;
+					if ("root" in row && "root" in selected) return row.root === selected.root;
+					return row.label === selected.label;
+				})
+			: -1;
+		renderRows(index);
+	});
 	if (!navList.detached) {
 		renderRows();
 		navList.focus();
@@ -682,6 +717,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		focus: () => navList.focus(),
 		onResize: () => actionBar.refresh(),
 		destroy: () => {
+			stopWatching();
 			keys.unbindAll();
 			actionBar.destroy();
 			actionStrip.destroy();

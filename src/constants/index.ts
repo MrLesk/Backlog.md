@@ -74,7 +74,7 @@ export const WRAP_LIMIT = 72;
 export const DEFAULT_INIT_CONFIG = {
 	checkActiveBranches: true,
 	remoteOperations: true,
-	activeBranchDays: 30,
+	activeBranchDays: 0,
 	bypassGitHooks: false,
 	autoCommit: false,
 	filesystemOnly: false,

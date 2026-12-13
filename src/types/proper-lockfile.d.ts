@@ -18,6 +18,7 @@ declare module "proper-lockfile" {
 	type ReleaseFn = () => Promise<void>;
 
 	interface LockfileModule {
+		check(file: string, options?: LockOptions): Promise<boolean>;
 		(file: string, options?: LockOptions): Promise<ReleaseFn>;
 		lock(file: string, options?: LockOptions): Promise<ReleaseFn>;
 	}

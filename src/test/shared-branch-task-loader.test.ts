@@ -1,12 +1,17 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { BranchTaskLoader } from "../core/task-loader.ts";
 import type { GitBranchTip, GitOperations } from "../git/operations.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
-import { AmbiguousTaskIdError } from "../utils/task-path.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
-import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup, treeBlobs } from "./test-utils.ts";
+import {
+	createUniqueTestDir,
+	initializeFilesystemTestProject,
+	initializeTestProject,
+	safeCleanup,
+} from "./test-utils.ts";
 
 pinTimeZone("Asia/Taipei");
 
@@ -46,152 +51,213 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("shared immutable branch task loading", () => {
-	it("reads a newer local copy's branch twin only under most_progressed, in either storage format", async () => {
-		const path = "backlog/tasks/task-1 - Local.md";
-		// most_recent: the local copy is newer than the branch's last commit, so the branch copy cannot
-		// win and is not read. most_progressed: the branch copy may carry a status further along
-		// whatever the dates say, so it is read once and the identity index compares the two.
-		for (const [strategy, expectedReads] of [
-			["most_recent", 0],
-			["most_progressed", 1],
-		] as const) {
-			for (const updatedDate of ["2026-10-19 11:00", "2026-10-19T11:00:00Z"]) {
-				let reads = 0;
-				const git = {
-					listTreeBlobs: async (commit: string) => treeBlobs(commit, path),
-					getBranchLastModifiedMap: async () => new Map([[path, new Date("2026-10-19T10:30:00Z")]]),
-					showFile: async () => {
-						reads++;
-						return taskMarkdown("TASK-1", "Older branch");
-					},
-				} as unknown as GitOperations;
-				const local: Task = {
-					id: "TASK-1",
-					title: "Newer local",
-					status: "To Do",
-					assignee: [],
-					labels: [],
-					dependencies: [],
-					createdDate: "2026-10-19",
-					updatedDate,
-					filePath: `/tmp/mixed-utc/${path}`,
-				};
-				const result = await new BranchTaskLoader(git).load(
-					[
-						{ name: "main", commit: "0".repeat(40), current: true },
-						{ name: "feature/older", commit: "1".repeat(40), current: false },
-					],
-					{ ...config, taskResolutionStrategy: strategy },
-					[local],
-					false,
-				);
-				expect(reads).toBe(expectedReads);
-				expect(result.entries.filter((entry) => entry.task?.title === "Older branch")).toHaveLength(expectedReads);
-			}
-		}
-	});
-
-	it("reuses immutable blobs across commits and lifecycle paths after the snapshot changes", async () => {
-		const activePath = "backlog/tasks/task-1 - Shared.md";
-		const archivedPath = "backlog/archive/tasks/task-1 - Shared.md";
-		const sharedBlob = { id: "f".repeat(40), isSymlink: false };
-		let reads = 0;
-		const git = {
-			listTreeBlobs: async (commit: string) =>
-				new Map([[commit.startsWith("b") ? archivedPath : activePath, sharedBlob]]),
-			getBranchLastModifiedMap: async () => new Map(),
-			showFile: async () => {
-				reads += 1;
-				return taskMarkdown("TASK-1", "Shared");
-			},
-		} as unknown as GitOperations;
-		const loader = new BranchTaskLoader(git);
-		const current = { name: "main", commit: "0".repeat(40), current: true };
-		const first = await loader.load(
-			[
-				current,
-				{ name: "feature", commit: "a".repeat(40), current: false },
-				{ name: "origin/archived", commit: "b".repeat(40), current: false },
-			],
-			config,
-			[],
-			true,
-		);
-		expect(reads).toBe(1);
-		expect(
-			first.entries
-				.map((entry) => ({ type: entry.type, title: entry.task?.title }))
-				.sort((a, b) => a.type.localeCompare(b.type)),
-		).toEqual([
-			{ type: "archived", title: "Shared" },
-			{ type: "task", title: "Shared" },
-		]);
-
-		const next = [current, { name: "feature", commit: "c".repeat(40), current: false }];
-		await loader.load(next, config, [], true);
-		loader.retainSnapshot(next, { backlogDir: "backlog", prefix: "task", activeBranchDays: 30 });
-		const retained = await loader.load(next, config, [], true);
-		expect(reads).toBe(1);
-		expect(retained.entries[0]?.task).toMatchObject({ title: "Shared", source: "local-branch", branch: "feature" });
-	});
-
-	it("reads only the disputed ID's blobs when a filename changes in a warm working copy", async () => {
-		const projectRoot = createUniqueTestDir("retitled-branch-task");
-		const core = new Core(projectRoot);
-		const oldPath = "backlog/tasks/task-1 - Old.md";
-		const unrelatedPath = "backlog/tasks/task-2 - Unrelated.md";
-		const date = "2026-08-10T00:00:41Z";
-		const local: Task = {
-			id: "TASK-1",
-			title: "Old",
-			status: "To Do",
-			assignee: [],
-			labels: [],
-			dependencies: [],
-			createdDate: date,
-			updatedDate: "2026-08-11",
-			filePath: join(projectRoot, oldPath),
-		};
-		let active = [local, { ...local, id: "TASK-2", title: "Unrelated", filePath: join(projectRoot, unrelatedPath) }];
-		const reads: string[] = [];
+	async function withRepository(run: (core: Core, root: string) => Promise<void>): Promise<void> {
+		const root = createUniqueTestDir("branch-deltas");
+		const core = new Core(root);
 		try {
-			await initializeFilesystemTestProject(core, "Retitled branch task");
-			core.fs.loadConfig = async () => ({ ...config, remoteOperations: false, taskResolutionStrategy: "most_recent" });
-			core.fs.listTasks = async () => active;
-			core.fs.listArchivedTasks = async () => [];
-			core.listTasksWithMetadata = async () => active;
-			core.git.listRecentBranchTips = async () => [
-				{ name: "main", commit: "0", current: true },
-				{ name: "feature-a", commit: "a", current: false },
-				{ name: "feature-a-copy", commit: "a", current: false },
-				{ name: "feature-b", commit: "b", current: false },
-			];
-			core.git.listTreeBlobs = async (commit) => treeBlobs(commit, oldPath, unrelatedPath);
-			core.git.getBranchLastModifiedMap = async () => new Map();
-			core.git.getRepositoryRoot = async () => null;
-			core.git.showFile = async (commit, path) => {
-				reads.push(`${commit}:${path}`);
-				// Both refs used the old filename; only one of the two copies belongs to the renamed task.
-				return taskMarkdown("TASK-1", "Old").replace(
-					"created_date: 2026-08-10",
-					`created_date: '${commit === "a" ? date : "2026-08-10T00:00:42Z"}'`,
-				);
-			};
-			expect((await core.getTask("1"))?.title).toBe("Old");
-			expect(reads).toEqual([]);
-			active = [
-				{ ...local, title: "New", filePath: join(projectRoot, "backlog/tasks/task-1 - New.md") },
-				...active.slice(1),
-			];
-			await expect(core.getTask("1")).rejects.toBeInstanceOf(AmbiguousTaskIdError);
-			await expect(core.getTask("1")).rejects.toBeInstanceOf(AmbiguousTaskIdError);
-			expect(reads.sort()).toEqual([`a:${oldPath}`, `b:${oldPath}`]);
+			await mkdir(root, { recursive: true });
+			await $`git init -b main`.cwd(root).quiet();
+			await initializeTestProject(core, "Branch deltas", true);
+			await core.fs.saveConfig({ ...config, remoteOperations: false });
+			await $`git add backlog`.cwd(root).quiet();
+			await $`git commit -m initial`.cwd(root).quiet();
+			await run(core, root);
 		} finally {
 			core.disposeContentStore();
-			await safeCleanup(projectRoot);
+			await safeCleanup(root);
 		}
+	}
+
+	async function branch(root: string, name: string, id: number, title: string): Promise<void> {
+		await $`git switch -c ${name} main`.cwd(root).quiet();
+		await Bun.write(join(root, "backlog", "tasks", `task-${id} - Shared.md`), taskMarkdown(`TASK-${id}`, title));
+		await $`git add backlog`.cwd(root).quiet();
+		await $`git commit -m ${name}`.cwd(root).quiet();
+		await $`git switch main`.cwd(root).quiet();
+	}
+
+	it("refuses independent creations at the identical ID and path, including a write", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "first", 1, "Independent one");
+			await branch(root, "second", 1, "Independent two");
+			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+			await $`git switch first`.cwd(root).quiet();
+			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+			await expect(core.updateTaskFromInput("1", { status: "Done" }, false)).rejects.toThrow(/ambiguous/i);
+			expect((await core.fs.loadTask("1"))?.status).toBe("To Do");
+		});
 	});
 
+	it("refuses restore and delete when an independent branch task claims the archived ID", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "independent", 1, "Other task");
+			const path = join(root, "backlog", "archive", "tasks", "task-1 - Archived.md");
+			await Bun.write(path, taskMarkdown("TASK-1", "Archived task").replace("2026-08-10", "2026-07-01"));
+			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+			await expect(core.restoreTask("1", false)).rejects.toThrow(/ambiguous/i);
+			await expect(core.deleteTask("1", false)).rejects.toThrow(/ambiguous/i);
+			expect(await Bun.file(path).text()).toContain("Archived task");
+		});
+	});
+
+	it("shows old independent work by default, honors an explicit age limit and still reserves its ID", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "old", 27, "Still needed");
+			await $`git switch old`.cwd(root).quiet();
+			const past = "2010-01-01T10:00:00Z";
+			await $`git commit --amend --no-edit`
+				.cwd(root)
+				.env({ ...process.env, GIT_COMMITTER_DATE: past })
+				.quiet();
+			await $`git switch main`.cwd(root).quiet();
+			await core.fs.saveConfig({ ...config, remoteOperations: false, activeBranchDays: undefined });
+			expect((await core.queryTasks()).map((task) => task.id)).toEqual(["TASK-27"]);
+			await core.fs.saveConfig({ ...config, remoteOperations: false, activeBranchDays: 30 });
+			expect(await core.queryTasks()).toEqual([]);
+			expect((await core.createTaskFromInput({ title: "Next" }, false)).task.id).toBe("TASK-28");
+		});
+	});
+
+	it("propagates Git history failures without caching an empty branch result", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "first", 1, "Independent");
+			const read = core.git.readGit.bind(core.git);
+			core.git.readGit = async (args, input, cwd) => {
+				if (args[0] === "log") throw new Error("history unavailable");
+				return read(args, input, cwd);
+			};
+			await expect(core.loadTasks()).rejects.toThrow("history unavailable");
+			core.git.readGit = read;
+			expect((await core.loadTasks()).map((row) => row.id)).toEqual(["TASK-1"]);
+		});
+	});
+
+	it("shares a tree and blob batch across equal tips and reuses bytes after an unrelated commit", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "topic", 1, "A multilingual title • こんにちは");
+			await $`git branch alias topic`.cwd(root).quiet();
+			await branch(root, "feature/HEADERS", 2, "Second");
+			const batches: string[][] = [];
+			const commands: string[] = [];
+			const read = core.git.readBlobs.bind(core.git);
+			const git = core.git.readGit.bind(core.git);
+			core.git.readBlobs = async (keys) => {
+				batches.push([...keys]);
+				return read(keys);
+			};
+			core.git.readGit = async (args, input, cwd) => {
+				commands.push(args[0] ?? "");
+				return git(args, input, cwd);
+			};
+			const expected = ["A multilingual title • こんにちは", "Second"];
+			expect((await core.loadTasks()).map((row) => row.title)).toEqual(expected);
+			expect(batches.map((keys) => keys.length)).toEqual([2]);
+			expect(commands.filter((name) => name === "diff-tree")).toHaveLength(1);
+			expect((await core.loadTasks()).map((row) => row.title)).toEqual(expected);
+			expect(commands.filter((name) => name === "diff-tree")).toHaveLength(1);
+			await $`git switch topic`.cwd(root).quiet();
+			await $`git commit --allow-empty -m unrelated`.cwd(root).quiet();
+			await $`git switch main`.cwd(root).quiet();
+			expect((await core.loadTasks()).map((row) => row.title)).toEqual(expected);
+			expect(batches).toHaveLength(1);
+		});
+	});
+
+	it("reuses unchanged blobs when a task moves from active to archived", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "topic", 1, "First");
+			const read = core.git.readBlobs.bind(core.git);
+			const keys: string[] = [];
+			core.git.readBlobs = async (batch) => {
+				keys.push(...batch);
+				return read(batch);
+			};
+			expect((await core.queryTasks()).map((row) => row.id)).toEqual(["TASK-1"]);
+			await $`git switch topic`.cwd(root).quiet();
+			await mkdir(join(root, "backlog", "archive", "tasks"), { recursive: true });
+			await $`git mv "backlog/tasks/task-1 - Shared.md" backlog/archive/tasks/`.cwd(root).quiet();
+			await $`git commit -m move`.cwd(root).quiet();
+			await $`git switch main`.cwd(root).quiet();
+			expect(await core.queryTasks()).toEqual([]);
+			expect((await core.loadTasks(undefined, undefined, { includeArchived: true }))[0]?.source).toBe("archived");
+			expect(keys).toHaveLength(1);
+		});
+	});
+
+	it("resolves new local copies and their removal against the cached branch bytes", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "topic", 1, "From branch");
+			await branch(root, "unrelated", 2, "Other");
+			expect((await core.getTask("1"))?.title).toBe("From branch");
+			const read = core.git.readBlobs.bind(core.git);
+			const keys: string[] = [];
+			core.git.readBlobs = async (batch) => {
+				keys.push(...batch);
+				return read(batch);
+			};
+			const path = join(root, "backlog", "tasks", "task-1 - Different.md");
+			await Bun.write(path, taskMarkdown("TASK-1", "Conflicting ID"));
+			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+			await Bun.file(path).delete();
+			expect((await core.getTask("1"))?.title).toBe("From branch");
+			expect(keys).toHaveLength(0);
+		});
+	});
+
+	it("keeps a failed fetch visible to a new reader during the shared cooldown", async () => {
+		await withRepository(async (core, root) => {
+			await core.fs.saveConfig({ ...config, remoteOperations: true });
+			await $`git remote add origin ${join(root, "unreachable.git")}`.cwd(root).quiet();
+			const next = new Core(root);
+			const warning = spyOn(console, "error").mockImplementation(() => {});
+			try {
+				await core.queryTasks();
+				await next.queryTasks();
+				expect(warning.mock.calls.filter(([text]) => String(text).includes("last fetched"))).toHaveLength(2);
+				await expect(next.createTaskFromInput({ title: "Missing remote" }, false)).rejects.toThrow("origin");
+			} finally {
+				warning.mockRestore();
+				next.disposeContentStore();
+			}
+		});
+	});
+	it("does not allocate from a filename alone when the corresponding branch bytes are missing", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "partial", 9, "Unavailable");
+			core.git.readBlobs = async () => new Map();
+			await expect(core.createTaskFromInput({ title: "Unsafe" }, false)).rejects.toThrow(/branch|object/i);
+			expect(await core.fs.listTasks()).toEqual([]);
+		});
+	});
+
+	it("retries missing objects without rereading healthy blobs or publishing a false complete snapshot", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "healthy", 1, "Healthy");
+			await branch(root, "other", 2, "Other");
+			const read = core.git.readBlobs.bind(core.git);
+			const batches: number[] = [];
+			core.git.readBlobs = async (keys) => {
+				batches.push(keys.length);
+				const bytes = await read(keys);
+				if (batches.length === 1) {
+					for (const [key, text] of bytes) {
+						if (text.includes("Other")) bytes.delete(key);
+					}
+				}
+				return bytes;
+			};
+			const warning = spyOn(console, "error").mockImplementation(() => {});
+			try {
+				expect((await core.queryTasks()).map((row) => row.title)).toEqual(["Healthy"]);
+				expect(warning).toHaveBeenCalledWith(expect.stringContaining("incomplete"));
+			} finally {
+				warning.mockRestore();
+			}
+			expect((await core.queryTasks()).map((row) => row.title)).toEqual(["Healthy", "Other"]);
+			expect((await core.queryTasks()).map((row) => row.title)).toEqual(["Healthy", "Other"]);
+			expect(batches).toEqual([2, 1]);
+		});
+	});
 	it("builds the Git-free working-copy corpus through lifecycle identity resolution", async () => {
 		const core = new Core("/tmp/working-copy-task-corpus-test");
 		const active: Task = {
@@ -216,226 +282,6 @@ describe("shared immutable branch task loading", () => {
 		core.fs.loadConfig = async () => config;
 
 		expect((await core.loadWorkingCopyTasks(true)).map((task) => task.title)).toEqual(["Active lifecycle"]);
-	});
-
-	it("deduplicates same-SHA refs and reuses unchanged tree, history, and task reads", async () => {
-		const sharedCommit = "1".repeat(40);
-		const changedCommit = "2".repeat(40);
-		const sharedPath = "backlog/tasks/task-1 - Shared.md";
-		const changedPath = "backlog/tasks/task-2 - Changed.md";
-		const treeCalls = new Map<string, number>();
-		const historyCalls = new Map<string, number>();
-		const showCalls = new Map<string, number>();
-		const git = {
-			listTreeBlobs: async (commit: string) => {
-				treeCalls.set(commit, (treeCalls.get(commit) ?? 0) + 1);
-				return treeBlobs(commit, commit === sharedCommit ? sharedPath : changedPath);
-			},
-			getBranchLastModifiedMap: async (commit: string) => {
-				historyCalls.set(commit, (historyCalls.get(commit) ?? 0) + 1);
-				const path = commit === sharedCommit ? sharedPath : changedPath;
-				return new Map([[path, new Date("2026-08-10T00:00:00Z")]]);
-			},
-			showFile: async (commit: string) => {
-				showCalls.set(commit, (showCalls.get(commit) ?? 0) + 1);
-				return commit === sharedCommit ? taskMarkdown("TASK-1", "Shared task") : taskMarkdown("TASK-2", "Changed task");
-			},
-		} as unknown as GitOperations;
-		const loader = new BranchTaskLoader(git);
-		const currentTip: GitBranchTip = { name: "main", commit: "0".repeat(40), current: true };
-		const localTip: GitBranchTip = { name: "feature/shared", commit: sharedCommit, current: false };
-		const firstTips: GitBranchTip[] = [
-			currentTip,
-			localTip,
-			{ name: "origin/feature/shared", commit: sharedCommit, current: false },
-		];
-
-		const { entries: first } = await loader.load(firstTips, config, [], false);
-		const firstTasks = first.flatMap((entry) => (entry.task ? [entry.task] : []));
-		expect(treeCalls).toEqual(new Map([[sharedCommit, 1]]));
-		expect(historyCalls).toEqual(new Map([[sharedCommit, 1]]));
-		expect(showCalls).toEqual(new Map([[sharedCommit, 1]]));
-		expect(first.map((entry) => entry.branch).sort()).toEqual(["feature/shared", "origin/feature/shared"]);
-		expect(firstTasks.map((task) => task.source).sort()).toEqual(["local-branch", "remote"]);
-
-		const mutableResult = firstTasks[0];
-		if (!mutableResult) throw new Error("Expected the shared task to be hydrated");
-		mutableResult.title = "Mutated result";
-		const { entries: second } = await loader.load(firstTips, config, [], false);
-		expect(second.flatMap((entry) => (entry.task ? [entry.task.title] : []))).toEqual(["Shared task", "Shared task"]);
-		expect(treeCalls).toEqual(new Map([[sharedCommit, 1]]));
-		expect(historyCalls).toEqual(new Map([[sharedCommit, 1]]));
-		expect(showCalls).toEqual(new Map([[sharedCommit, 1]]));
-
-		const changedTips: GitBranchTip[] = [
-			currentTip,
-			localTip,
-			{ name: "origin/feature/shared", commit: changedCommit, current: false },
-		];
-		const { entries: changed } = await loader.load(changedTips, config, [], false);
-		expect(changed.flatMap((entry) => (entry.task ? [entry.task.title] : [])).sort()).toEqual([
-			"Changed task",
-			"Shared task",
-		]);
-		expect(treeCalls).toEqual(
-			new Map([
-				[sharedCommit, 1],
-				[changedCommit, 1],
-			]),
-		);
-		expect(historyCalls).toEqual(treeCalls);
-		expect(showCalls).toEqual(treeCalls);
-	});
-
-	it("hydrates a cached branch fallback when a warm public read sees its local identity removed", async () => {
-		const projectRoot = createUniqueTestDir("working-copy-branch-fallback");
-		const core = new Core(projectRoot, { enableWatchers: true });
-		const branchCommit = "9".repeat(40);
-		const branchPath = "backlog/tasks/task-1 - Shared.md";
-		const localTask: Task = {
-			id: "TASK-1",
-			title: "Working copy",
-			status: "To Do",
-			assignee: [],
-			createdDate: "2026-08-10",
-			updatedDate: "2026-08-11",
-			labels: [],
-			dependencies: [],
-			filePath: join(projectRoot, branchPath),
-		};
-		let workingCopyTasks = [localTask];
-		let treeCalls = 0;
-		let historyCalls = 0;
-		let hydrationCalls = 0;
-
-		try {
-			await initializeFilesystemTestProject(core, "Working-copy branch fallback");
-			core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
-			core.fs.listTasks = async () => workingCopyTasks;
-			core.fs.listArchivedTasks = async () => [];
-			core.listTasksWithMetadata = async () => workingCopyTasks;
-			core.git.listRecentBranchTips = async () => [
-				{ name: "main", commit: "0".repeat(40), current: true },
-				{ name: "feature/fallback", commit: branchCommit, current: false },
-			];
-			core.git.listTreeBlobs = async (commit) => {
-				treeCalls += 1;
-				return treeBlobs(commit, branchPath);
-			};
-			core.git.getBranchLastModifiedMap = async () => {
-				historyCalls += 1;
-				return new Map([[branchPath, new Date("2026-08-10T00:00:00Z")]]);
-			};
-			core.git.showFile = async () => {
-				hydrationCalls += 1;
-				return taskMarkdown("TASK-1", "Branch fallback");
-			};
-			core.git.getRepositoryRoot = async () => null;
-
-			// most_progressed reads the branch copy once so its status can be compared; the working
-			// copy still wins the tie of status.
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Working copy"]);
-			expect({ treeCalls, historyCalls, hydrationCalls }).toEqual({
-				treeCalls: 1,
-				historyCalls: 1,
-				hydrationCalls: 1,
-			});
-
-			// The working copy is gone; the cached branch copy stands in without a second read.
-			workingCopyTasks = [];
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Branch fallback"]);
-			expect({ treeCalls, historyCalls, hydrationCalls }).toEqual({
-				treeCalls: 1,
-				historyCalls: 1,
-				hydrationCalls: 1,
-			});
-		} finally {
-			core.disposeContentStore();
-			await safeCleanup(projectRoot);
-		}
-	});
-
-	it("retries an incomplete stable branch generation on the next warm public read", async () => {
-		const projectRoot = createUniqueTestDir("incomplete-branch-generation-retry");
-		const core = new Core(projectRoot, { enableWatchers: true });
-		const goodCommit = "a".repeat(40);
-		const flakyCommit = "b".repeat(40);
-		const goodPath = "backlog/tasks/task-1 - Healthy.md";
-		const flakyPath = "backlog/tasks/task-2 - Recovered.md";
-		const treeCalls = new Map<string, number>();
-		const historyCalls = new Map<string, number>();
-		const hydrationCalls = new Map<string, number>();
-		let flakyFailures = 1;
-
-		try {
-			await initializeFilesystemTestProject(core, "Incomplete branch generation retry");
-			core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
-			core.fs.listTasks = async () => [];
-			core.fs.listArchivedTasks = async () => [];
-			core.listTasksWithMetadata = async () => [];
-			core.git.listRecentBranchTips = async () => [
-				{ name: "main", commit: "0".repeat(40), current: true },
-				{ name: "feature/good", commit: goodCommit, current: false },
-				{ name: "feature/flaky", commit: flakyCommit, current: false },
-			];
-			core.git.listTreeBlobs = async (commit) => {
-				treeCalls.set(commit, (treeCalls.get(commit) ?? 0) + 1);
-				if (commit === flakyCommit && flakyFailures-- > 0) throw new Error("tree temporarily unavailable");
-				return treeBlobs(commit, commit === goodCommit ? goodPath : flakyPath);
-			};
-			core.git.getBranchLastModifiedMap = async (commit) => {
-				historyCalls.set(commit, (historyCalls.get(commit) ?? 0) + 1);
-				const path = commit === goodCommit ? goodPath : flakyPath;
-				return new Map([[path, new Date("2026-08-10T00:00:00Z")]]);
-			};
-			core.git.showFile = async (commit) => {
-				hydrationCalls.set(commit, (hydrationCalls.get(commit) ?? 0) + 1);
-				return commit === goodCommit
-					? taskMarkdown("TASK-1", "Healthy task")
-					: taskMarkdown("TASK-2", "Recovered task");
-			};
-			core.git.getRepositoryRoot = async () => null;
-
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Healthy task"]);
-			expect({
-				goodTrees: treeCalls.get(goodCommit),
-				flakyTrees: treeCalls.get(flakyCommit),
-				goodHistory: historyCalls.get(goodCommit),
-				flakyHistory: historyCalls.get(flakyCommit),
-				goodHydrations: hydrationCalls.get(goodCommit),
-				flakyHydrations: hydrationCalls.get(flakyCommit),
-			}).toEqual({
-				goodTrees: 1,
-				flakyTrees: 1,
-				goodHistory: 1,
-				flakyHistory: undefined,
-				goodHydrations: 1,
-				flakyHydrations: undefined,
-			});
-
-			const recoveredTitles = (await core.queryTasks()).map((task) => task.title);
-			expect(recoveredTitles).toEqual(["Healthy task", "Recovered task"]);
-			expect({
-				goodTrees: treeCalls.get(goodCommit),
-				flakyTrees: treeCalls.get(flakyCommit),
-				goodHistory: historyCalls.get(goodCommit),
-				flakyHistory: historyCalls.get(flakyCommit),
-				goodHydrations: hydrationCalls.get(goodCommit),
-				flakyHydrations: hydrationCalls.get(flakyCommit),
-			}).toEqual({
-				goodTrees: 1,
-				flakyTrees: 2,
-				goodHistory: 1,
-				flakyHistory: 1,
-				goodHydrations: 1,
-				flakyHydrations: 1,
-			});
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(recoveredTitles);
-			expect(treeCalls.get(flakyCommit)).toBe(2);
-		} finally {
-			core.disposeContentStore();
-			await safeCleanup(projectRoot);
-		}
 	});
 
 	it("does not repeat the stable ref snapshot after a cold list or task read", async () => {
@@ -484,165 +330,36 @@ describe("shared immutable branch task loading", () => {
 		}
 	});
 
-	it("keeps immutable history cache results independent of the moving active-window cutoff", async () => {
-		const branchCommit = "6".repeat(40);
-		const path = "backlog/tasks/task-1 - Cached.md";
-		const fileModified = new Date("2026-07-12T00:00:00Z");
-		const originalNow = Date.now;
-		let logicalNow = new Date("2026-08-10T12:00:00Z").getTime();
-		Date.now = () => logicalNow;
-		let warmHistoryCalls = 0;
-		const createGit = (onHistory?: () => void) =>
-			({
-				getCurrentBranch: async () => "main",
-				listTreeBlobs: async (commit: string) => treeBlobs(commit, path),
-				getBranchLastModifiedMap: async (_commit: string, _dir: string, since?: number | Date) => {
-					onHistory?.();
-					return since instanceof Date && fileModified < since ? new Map() : new Map([[path, fileModified]]);
-				},
-				showFile: async () => taskMarkdown("TASK-1", "Cached task"),
-			}) as unknown as GitOperations;
-		const tips: GitBranchTip[] = [
-			{ name: "main", commit: "0".repeat(40), current: true },
-			{ name: "feature/cached", commit: branchCommit, current: false },
-		];
-		const warmLoader = new BranchTaskLoader(
-			createGit(() => {
-				warmHistoryCalls += 1;
-			}),
-		);
-
-		try {
-			await warmLoader.load(tips, config, [], false);
-			logicalNow = new Date("2026-08-12T12:00:00Z").getTime();
-			const { entries: warm } = await warmLoader.load(tips, config, [], false);
-			const { entries: cold } = await new BranchTaskLoader(createGit()).load(tips, config, [], false);
-
-			expect(warmHistoryCalls).toBe(2);
-			expect(warm.map((entry) => entry.lastModified.toISOString())).toEqual(
-				cold.map((entry) => entry.lastModified.toISOString()),
-			);
-		} finally {
-			Date.now = originalNow;
-		}
+	it("changes live visibility as the branch window moves, keeping old checked-out work and all IDs", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "old", 10, "An old task");
+			const now = Date.now;
+			try {
+				expect((await core.queryTasks()).map((row) => row.id)).toEqual(["TASK-10"]);
+				Date.now = () => now() + 32 * 86_400_000;
+				expect(await core.queryTasks()).toEqual([]);
+				expect(await core.generateNextId()).toBe("TASK-11");
+				await $`git switch old`.cwd(root).quiet();
+				expect((await core.queryTasks()).map((row) => row.id)).toEqual(["TASK-10"]);
+			} finally {
+				Date.now = now;
+			}
+		});
 	});
 
-	it("uses the unborn branch name when no ref is marked current", async () => {
-		const featureCommit = "7".repeat(40);
-		const path = "backlog/tasks/task-1 - Feature.md";
-		const git = {
-			getCurrentBranch: async () => "blank",
-			listTreeBlobs: async (commit: string) => treeBlobs(commit, path),
-			getBranchLastModifiedMap: async () => new Map([[path, new Date("2026-08-10T00:00:00Z")]]),
-			showFile: async () => taskMarkdown("TASK-1", "Feature task"),
-		} as unknown as GitOperations;
-		const loader = new BranchTaskLoader(git);
-
-		const { entries: loaded } = await loader.load(
-			[{ name: "feature/task", commit: featureCommit, current: false }],
-			{ ...config, remoteOperations: false },
-			[],
-			false,
-		);
-
-		expect(loaded.map((entry) => entry.branch)).toEqual(["feature/task"]);
-		expect(loaded.flatMap((entry) => (entry.task ? [entry.task.title] : []))).toEqual(["Feature task"]);
+	it("handles a detached head, an unborn branch and a switch back to main", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "feature", 1, "Feature task");
+			await $`git switch --detach main`.cwd(root).quiet();
+			expect((await core.getTask("1"))?.branch).toBe("feature");
+			await $`git switch --orphan empty`.cwd(root).quiet();
+			await core.fs.saveConfig({ ...config, remoteOperations: false });
+			expect((await core.getTask("1"))?.branch).toBe("feature");
+			await Bun.file(join(root, "backlog", "config.yml")).delete();
+			await $`git switch feature`.cwd(root).quiet();
+			expect((await core.getTask("1"))?.source).toBe("local");
+		});
 	});
-
-	it("does not treat local refs as other branches while HEAD is detached", async () => {
-		const git = {
-			getCurrentBranch: async () => "",
-		} as unknown as GitOperations;
-		const loader = new BranchTaskLoader(git);
-
-		expect(
-			(
-				await loader.load(
-					[{ name: "feature/task", commit: "8".repeat(40), current: false }],
-					{ ...config, remoteOperations: false },
-					[],
-					false,
-				)
-			).entries,
-		).toEqual([]);
-	});
-
-	it("refreshes a warm corpus when an unborn branch becomes detached", async () => {
-		const projectRoot = createUniqueTestDir("orphan-detached-task-corpus");
-		const core = new Core(projectRoot, { enableWatchers: true });
-		try {
-			await initializeFilesystemTestProject(core, "Orphan detached task corpus");
-			const savedConfig = await core.fs.loadConfig();
-			if (!savedConfig) throw new Error("Expected test config");
-			await core.fs.saveConfig({
-				...savedConfig,
-				filesystemOnly: false,
-				checkActiveBranches: true,
-				remoteOperations: false,
-			});
-			const featureCommit = "9".repeat(40);
-			const path = "backlog/tasks/task-1 - Feature.md";
-			let currentBranch = "blank";
-			core.git.listRecentBranchTips = async () => [{ name: "feature/task", commit: featureCommit, current: false }];
-			core.git.getCurrentBranch = async () => currentBranch;
-			core.git.listTreeBlobs = async (commit) => treeBlobs(commit, path);
-			core.git.getBranchLastModifiedMap = async () => new Map([[path, new Date("2026-08-10T00:00:00Z")]]);
-			core.git.showFile = async () => taskMarkdown("TASK-1", "Feature task");
-			core.git.getRepositoryRoot = async () => null;
-
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Feature task"]);
-			currentBranch = "";
-			expect(await core.queryTasks()).toEqual([]);
-		} finally {
-			core.disposeContentStore();
-			await safeCleanup(projectRoot);
-		}
-	});
-
-	it("refreshes a warm corpus when its absolute history cutoff rolls forward", async () => {
-		const projectRoot = createUniqueTestDir("history-cutoff-task-corpus");
-		const core = new Core(projectRoot, { enableWatchers: true });
-		const originalNow = Date.now;
-		let logicalNow = new Date("2026-08-10T12:00:00Z").getTime();
-		Date.now = () => logicalNow;
-		try {
-			await initializeFilesystemTestProject(core, "History cutoff task corpus");
-			const savedConfig = await core.fs.loadConfig();
-			if (!savedConfig) throw new Error("Expected test config");
-			await core.fs.saveConfig({
-				...savedConfig,
-				filesystemOnly: false,
-				checkActiveBranches: true,
-				activeBranchDays: 30,
-				remoteOperations: false,
-			});
-			const featureCommit = "a".repeat(40);
-			const path = "backlog/tasks/task-1 - Feature.md";
-			const fileModified = new Date("2026-07-11T12:00:00Z");
-			let historyCalls = 0;
-			core.git.listRecentBranchTips = async () => [
-				{ name: "main", commit: "0".repeat(40), current: true },
-				{ name: "feature/task", commit: featureCommit, current: false },
-			];
-			core.git.listTreeBlobs = async (commit) => treeBlobs(commit, path);
-			core.git.getBranchLastModifiedMap = async (_commit, _dir, since) => {
-				historyCalls += 1;
-				return since instanceof Date && fileModified < since ? new Map() : new Map([[path, fileModified]]);
-			};
-			core.git.showFile = async () => taskMarkdown("TASK-1", "Feature task");
-			core.git.getRepositoryRoot = async () => null;
-
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Feature task"]);
-			logicalNow = new Date("2026-08-11T12:00:00Z").getTime();
-			expect((await core.queryTasks()).map((task) => task.title)).toEqual(["Feature task"]);
-			expect(historyCalls).toBe(2);
-		} finally {
-			Date.now = originalNow;
-			core.disposeContentStore();
-			await safeCleanup(projectRoot);
-		}
-	});
-
 	it("retries a cold load when the current branch advances after local tasks are read", async () => {
 		const core = new Core("/tmp/current-tip-stability-test");
 		const oldTask: Task = {
@@ -659,7 +376,7 @@ describe("shared immutable branch task loading", () => {
 		let tipCalls = 0;
 		core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
 		core.fs.listArchivedTasks = async () => [];
-		core.listTasksWithMetadata = async () => (localLoads++ === 0 ? [oldTask] : [newTask]);
+		core.fs.listTasks = async () => (localLoads++ === 0 ? [oldTask] : [newTask]);
 		core.git.listRecentBranchTips = async () => {
 			tipCalls += 1;
 			return [
@@ -694,7 +411,7 @@ describe("shared immutable branch task loading", () => {
 		core.fs.loadConfig = async () => (configLoads++ === 0 ? oldConfig : newConfig);
 		core.fs.listArchivedTasks = async () => [];
 		core.fs.listDrafts = async () => [];
-		core.listTasksWithMetadata = async () => [];
+		core.fs.listTasks = async () => [];
 		core.git.getRepositoryRoot = async () => null;
 
 		const statistics = await core.loadAllTasksForStatistics();
@@ -956,39 +673,17 @@ describe("shared immutable branch task loading", () => {
 		expect(newInitializations).toBe(1);
 	});
 
-	it("uses hidden local completed tasks to suppress older active branch state", async () => {
-		const core = new Core("/tmp/hidden-local-completed");
-		const branchCommit = "d".repeat(40);
-		const branchPath = "backlog/tasks/task-1 - Shared.md";
-		const completedTask: Task = {
-			id: "TASK-1",
-			title: "Completed locally",
-			status: "Done",
-			assignee: [],
-			createdDate: "2026-08-10",
-			labels: [],
-			dependencies: [],
-			filePath: "/tmp/hidden-local-completed/backlog/archive/tasks/task-1 - Shared.md",
-		};
-		core.fs.loadConfig = async () => ({ ...config, remoteOperations: false });
-		core.fs.listArchivedTasks = async () => [completedTask];
-		core.listTasksWithMetadata = async () => [];
-		core.git.listRecentBranchTips = async () => [
-			{ name: "main", commit: "0".repeat(40), current: true },
-			{ name: "feature/active", commit: branchCommit, current: false },
-		];
-		core.git.listTreeBlobs = async (commit) => treeBlobs(commit, branchPath);
-		core.git.getBranchLastModifiedMap = async () => new Map([[branchPath, new Date("2026-08-09T00:00:00Z")]]);
-		core.git.showFile = async () => taskMarkdown("TASK-1", "Older branch state");
-		core.git.getRepositoryRoot = async () => null;
-
-		expect(await core.loadTasks()).toEqual([]);
-		const included = await core.loadTasks(undefined, undefined, { includeArchived: true });
-		expect(included.map((task) => ({ source: task.source, status: task.status, title: task.title }))).toEqual([
-			{ source: "archived", status: "Done", title: "Completed locally" },
-		]);
+	it("uses hidden local completed files to suppress older active branch state", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "topic", 1, "Earlier");
+			const file = join(root, "backlog", "completed", "task-1 - Shared.md");
+			await Bun.write(file, taskMarkdown("TASK-1", "Completed").replace("status: To Do", "status: Done"));
+			expect(await core.loadTasks()).toEqual([]);
+			expect(await core.loadTasks(undefined, undefined, { includeArchived: true })).toMatchObject([
+				{ title: "Completed", status: "Done", source: "archived" },
+			]);
+		});
 	});
-
 	it("does not publish a stable branch snapshot from an old project generation", async () => {
 		const core = new Core("/tmp/task-corpus-root-a");
 		let releaseOldTasks = () => {};
@@ -1000,7 +695,7 @@ describe("shared immutable branch task loading", () => {
 			releaseOldTasks = resolve;
 		});
 		core.fs.loadConfig = async () => ({ ...config, checkActiveBranches: false });
-		core.listTasksWithMetadata = async () => {
+		core.fs.listTasks = async () => {
 			markOldTasksStarted();
 			await oldTasksGate;
 			return [
@@ -1021,7 +716,7 @@ describe("shared immutable branch task loading", () => {
 		core.reinitializeProjectRoot("/tmp/task-corpus-root-b");
 		core.fs.loadConfig = async () => ({ ...config, checkActiveBranches: false });
 		core.git.getRepositoryRoot = async () => null;
-		core.listTasksWithMetadata = async () => [
+		core.fs.listTasks = async () => [
 			{
 				id: "TASK-2",
 				title: "New root task",
@@ -1133,14 +828,14 @@ describe("shared immutable branch task loading", () => {
 			const core = new Core(rootA, { enableWatchers: true });
 			try {
 				await core.queryTasks();
-				const oldFilesystem = core.fs;
-				const listOldTasks = oldFilesystem.listTasks.bind(oldFilesystem);
+				const readSnapshot = core.readTaskSnapshot.bind(core);
 				const listGate = deferred();
 				const listStarted = deferred();
-				oldFilesystem.listTasks = async () => {
+				core.readTaskSnapshot = async (options) => {
+					const snapshot = await readSnapshot(options);
 					listStarted.resolve();
 					await listGate.promise;
-					return await listOldTasks();
+					return snapshot;
 				};
 
 				const reading = core.getTaskWithSubtasks("TASK-1", undefined, { refreshCrossBranch: false });
@@ -1160,140 +855,60 @@ describe("shared immutable branch task loading", () => {
 		}
 	});
 
-	it("keeps equal-time winner selection stable when cold scans finish out of ref order and later come from cache", async () => {
-		const alphaCommit = "3".repeat(40);
-		const betaCommit = "4".repeat(40);
-		const gammaCommit = "5".repeat(40);
-		const path = "backlog/archive/tasks/task-1 - Shared.md";
-		const showCalls = new Map<string, number>();
-		const started = new Map([
-			[alphaCommit, deferred()],
-			[betaCommit, deferred()],
-			[gammaCommit, deferred()],
-		]);
-		const releases = new Map([
-			[alphaCommit, deferred()],
-			[betaCommit, deferred()],
-			[gammaCommit, deferred()],
-		]);
-		const completed = new Map([
-			[alphaCommit, deferred()],
-			[betaCommit, deferred()],
-			[gammaCommit, deferred()],
-		]);
-		const scanCompletionOrder: string[] = [];
-		const git = {
-			listTreeBlobs: async (commit: string) => {
-				started.get(commit)?.resolve();
-				await releases.get(commit)?.promise;
-				scanCompletionOrder.push(commit);
-				completed.get(commit)?.resolve();
-				return new Map([[path, { id: "6".repeat(40), isSymlink: false }]]);
-			},
-			getBranchLastModifiedMap: async () => new Map([[path, new Date("2026-08-10T00:00:00Z")]]),
-			showFile: async (commit: string) => {
-				showCalls.set(commit, (showCalls.get(commit) ?? 0) + 1);
-				return taskMarkdown("TASK-1", "Stable tie winner");
-			},
-		} as unknown as GitOperations;
-		const loader = new BranchTaskLoader(git);
-		const tips: GitBranchTip[] = [
-			{ name: "main", commit: "0".repeat(40), current: true },
-			{ name: "feature/alpha", commit: alphaCommit, current: false },
-			{ name: "feature/beta", commit: betaCommit, current: false },
-			{ name: "feature/gamma", commit: gammaCommit, current: false },
-		];
-
-		const coldLoad = loader.load(tips, config, [], true);
-		await Promise.all([...started.values()].map((barrier) => barrier.promise));
-		for (const commit of [alphaCommit, betaCommit, gammaCommit]) {
-			releases.get(commit)?.resolve();
-			await completed.get(commit)?.promise;
-		}
-		const cold = await coldLoad;
-		expect(cold.entries.filter((entry) => entry.task).map((entry) => entry.branch)).toEqual(["feature/alpha"]);
-		expect(scanCompletionOrder).toEqual([alphaCommit, betaCommit, gammaCommit]);
-		expect(showCalls).toEqual(new Map([[alphaCommit, 1]]));
-		await loader.load(tips, config, [], true);
-		expect(showCalls).toEqual(new Map([[alphaCommit, 1]]));
+	it("uses a stable tie across ref order, cached reads and a new process", async () => {
+		await withRepository(async (core, root) => {
+			const time = new Date().toISOString();
+			await Bun.write(join(root, "backlog", "tasks", "task-1 - Shared.md"), taskMarkdown("TASK-1", "Base"));
+			await $`git add backlog`.cwd(root).quiet();
+			await $`git commit -m initial-task`.cwd(root).quiet();
+			await branch(root, "alpha", 1, "Alpha");
+			await branch(root, "beta", 1, "Beta");
+			for (const name of ["alpha", "beta"]) {
+				await $`git switch ${name}`.cwd(root).quiet();
+				await $`git commit --amend --no-edit --date=${time}`
+					.cwd(root)
+					.env({ ...process.env, GIT_COMMITTER_DATE: time })
+					.quiet();
+			}
+			await $`git switch main`.cwd(root).quiet();
+			const winner = (await core.getTask("1"))?.title;
+			expect(["Alpha", "Beta"]).toContain(winner ?? "");
+			const tips = core.git.listRecentBranchTips.bind(core.git);
+			core.git.listRecentBranchTips = async (days) => (await tips(days)).reverse();
+			expect((await core.getTask("1"))?.title).toBe(winner);
+			expect((await new Core(root).getTask("1"))?.title).toBe(winner);
+		});
 	});
 
-	it("fetches before tips, retries a moved ref through the caches, and publishes only the stable generation", async () => {
-		const oldCommit = "a".repeat(40);
-		const newCommit = "b".repeat(40);
-		const currentCommit = "c".repeat(40);
-		const oldPath = "backlog/tasks/task-1 - Old.md";
-		const newPath = "backlog/tasks/task-2 - New.md";
-		const currentTip: GitBranchTip = { name: "main", commit: currentCommit, current: true };
-		const oldTips: GitBranchTip[] = [currentTip, { name: "origin/feature", commit: oldCommit, current: false }];
-		const newTips: GitBranchTip[] = [currentTip, { name: "origin/feature", commit: newCommit, current: false }];
-		const core = new Core("/tmp/shared-branch-task-loader-test");
-		let fetchCalls = 0;
-		let tipCalls = 0;
-		let resolveCalls = 0;
-		let branchEnumerationCalls = 0;
-		const events: string[] = [];
-		const treeCalls = new Map<string, number>();
-		const historyCalls = new Map<string, number>();
-		const showCalls = new Map<string, number>();
-
-		core.fs.loadConfig = async () => config;
-		core.fs.listArchivedTasks = async () => [];
-		core.listTasksWithMetadata = async () => [];
-		core.git.fetch = async () => {
-			fetchCalls += 1;
-			events.push("fetch");
-		};
-		core.git.listRecentBranchTips = async () => {
-			tipCalls += 1;
-			events.push("tips");
-			return tipCalls === 1 ? oldTips : newTips;
-		};
-		core.git.resolveCommit = async () => {
-			resolveCalls += 1;
-			return null;
-		};
-		core.git.listRecentBranches = async () => {
-			branchEnumerationCalls += 1;
-			return [];
-		};
-		core.git.listTreeBlobs = async (commit) => {
-			treeCalls.set(commit, (treeCalls.get(commit) ?? 0) + 1);
-			return treeBlobs(commit, commit === oldCommit ? oldPath : newPath);
-		};
-		core.git.getBranchLastModifiedMap = async (commit) => {
-			historyCalls.set(commit, (historyCalls.get(commit) ?? 0) + 1);
-			const path = commit === oldCommit ? oldPath : newPath;
-			return new Map([[path, new Date("2026-08-10T00:00:00Z")]]);
-		};
-		core.git.showFile = async (commit) => {
-			showCalls.set(commit, (showCalls.get(commit) ?? 0) + 1);
-			return commit === oldCommit ? taskMarkdown("TASK-1", "Stale task") : taskMarkdown("TASK-2", "Stable task");
-		};
-		core.git.getRepositoryRoot = async () => null;
-
-		const first = await core.loadTasks();
-		expect(first.map((task) => task.title)).toEqual(["Stable task"]);
-		expect(fetchCalls).toBe(1);
-		expect(events.slice(0, 2)).toEqual(["fetch", "tips"]);
-		expect(tipCalls).toBe(3);
-		expect(resolveCalls).toBe(0);
-		expect(branchEnumerationCalls).toBe(0);
-		expect(treeCalls).toEqual(
-			new Map([
-				[oldCommit, 1],
-				[newCommit, 1],
-			]),
-		);
-		expect(historyCalls).toEqual(treeCalls);
-		expect(showCalls).toEqual(treeCalls);
-
-		const second = await core.loadTasks();
-		expect(second.map((task) => task.title)).toEqual(["Stable task"]);
-		expect(fetchCalls).toBe(1);
-		expect(tipCalls).toBe(5);
-		expect(treeCalls.get(newCommit)).toBe(1);
-		expect(historyCalls.get(newCommit)).toBe(1);
-		expect(showCalls.get(newCommit)).toBe(1);
+	it("fetches before capturing refs and retries a changed tip before publishing", async () => {
+		await withRepository(async (core, root) => {
+			await branch(root, "feature", 1, "Old");
+			await branch(root, "replacement", 2, "New");
+			const replacement = (await $`git rev-parse replacement`.cwd(root).text()).trim();
+			await $`git branch -D replacement`.cwd(root).quiet();
+			await core.fs.saveConfig(config);
+			const events: string[] = [];
+			core.git.fetch = async () => {
+				events.push("fetch");
+			};
+			const tips = core.git.listRecentBranchTips.bind(core.git);
+			core.git.listRecentBranchTips = async (days) => {
+				events.push("tips");
+				return tips(days);
+			};
+			const read = core.git.readBlobs.bind(core.git);
+			core.git.readBlobs = async (keys) => {
+				const data = await read(keys);
+				if (!events.includes("move")) {
+					await $`git branch -f feature ${replacement}`.cwd(root).quiet();
+					events.push("move");
+				}
+				return data;
+			};
+			expect((await core.loadTasks()).map((row) => row.title)).toEqual(["New"]);
+			expect(events).toEqual(["fetch", "tips", "move", "tips", "tips"]);
+			expect((await core.loadTasks()).map((row) => row.title)).toEqual(["New"]);
+			expect(events.filter((event) => event === "fetch")).toHaveLength(1);
+		});
 	});
 });

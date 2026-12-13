@@ -417,7 +417,19 @@ describe("CLI Integration", () => {
 				false,
 			);
 
-			await $`bun ${CLI_PATH} task edit task-11 -a @alice -a @bob,@carol --plain`.cwd(TEST_DIR).quiet();
+			const attempt = await $`bun ${CLI_PATH} task edit task-11 -a @alice -a @bob,@carol -s Done --plain`
+				.cwd(TEST_DIR)
+				.quiet()
+				.nothrow();
+			expect(attempt.exitCode).not.toBe(0);
+			expect(attempt.stderr.toString()).toContain("@old");
+			expect((await core.filesystem.loadTask("task-11"))?.status).toBe("To Do");
+			const token = attempt.stderr.toString().match(/--take-over ([a-f0-9]+)/)?.[1];
+			expect(token).toBeDefined();
+			await $`bun ${CLI_PATH} task edit task-11 -a @alice -a @bob,@carol -s Done --take-over ${token} --plain`
+				.cwd(TEST_DIR)
+				.quiet();
+			expect((await core.filesystem.loadTask("task-11"))?.status).toBe("Done");
 
 			const updatedTask = await core.filesystem.loadTask("task-11");
 			expect(updatedTask?.assignee).toEqual(["@alice", "@bob", "@carol"]);
@@ -463,7 +475,11 @@ describe("CLI Integration", () => {
 				false,
 			);
 
-			await $`bun ${CLI_PATH} task edit task-13 -a ${""} --plain`.cwd(TEST_DIR).quiet();
+			const attempt = await $`bun ${CLI_PATH} task edit task-13 -a ${""} --plain`.cwd(TEST_DIR).quiet().nothrow();
+			expect(attempt.exitCode).not.toBe(0);
+			const token = attempt.stderr.toString().match(/--take-over ([a-f0-9]+)/)?.[1];
+			expect(token).toBeDefined();
+			await $`bun ${CLI_PATH} task edit task-13 -a ${""} --take-over ${token} --plain`.cwd(TEST_DIR).quiet();
 			expect((await core.filesystem.loadTask("task-13"))?.assignee).toEqual([]);
 		});
 

@@ -336,7 +336,13 @@ export async function viewTaskEnhanced(
 		onQuit?: () => void;
 		onMounted?: (controller: TasksMountedController) => void;
 		subscribeUpdates?: (
-			update: (nextTasks: Task[], nextStatuses: string[], nextLabels: string[], nextSelectedTask?: Task) => void,
+			update: (
+				nextTasks: Task[],
+				nextStatuses: string[],
+				nextLabels: string[],
+				nextSelectedTask?: Task,
+				readinessTasks?: Task[],
+			) => void,
 		) => void;
 		onTaskChange?: (task: Task) => void;
 		onTabPress?: () => Promise<void>;
@@ -499,7 +505,6 @@ export async function viewTaskEnhanced(
 
 	// Find the initial selected task
 	let currentSelectedTask = enrichTask(task) ?? task;
-	let selectionRequestId = 0;
 	let noResultsMessage: string | null = null;
 
 	const isEmbedded = Boolean(options.embedded);
@@ -834,7 +839,6 @@ export async function viewTaskEnhanced(
 		}
 
 		if (filteredTasks.length === 0) {
-			selectionRequestId++;
 			replaceTaskList();
 			const activeFilters: string[] = needsFeedbackFilter ? ["Needs feedback"] : [];
 			const trimmedQuery = searchQuery.trim();
@@ -931,26 +935,12 @@ export async function viewTaskEnhanced(
 		}
 	}
 
-	async function applySelection(selectedTask: Task | null) {
-		if (!selectedTask) return;
-		if (currentSelectedTask && selectedTask.id === currentSelectedTask.id) {
-			return;
-		}
-		const selected = enrichTask(selectedTask) ?? selectedTask;
-		currentSelectedTask = selected;
+	// The live list already holds complete rows. Keep this selection on its
+	// captured revision until the watcher publishes the next list.
+	function applySelection(selectedTask: Task | null) {
+		if (!selectedTask || selectedTask.id === currentSelectedTask.id) return;
+		currentSelectedTask = enrichTask(selectedTask) ?? selectedTask;
 		options.onTaskChange?.(currentSelectedTask);
-		const requestId = ++selectionRequestId;
-		refreshDetailPane();
-		screen.render();
-		const refreshed = await core.getTaskWithSubtasks(selectedTask.id, allTasks);
-		// A filter or watcher may have replaced this row while its detail was loading.
-		if (requestId !== selectionRequestId || currentSelectedTask !== selected) {
-			return;
-		}
-		if (refreshed) {
-			currentSelectedTask = refreshed;
-			options.onTaskChange?.(refreshed);
-		}
 		refreshDetailPane();
 		screen.render();
 	}
@@ -976,11 +966,9 @@ export async function viewTaskEnhanced(
 			itemRenderer: (task: Task) => formatRow(task),
 			onSelect: (selected: Task | Task[]) => {
 				const selectedTask = Array.isArray(selected) ? selected[0] : selected;
-				void applySelection(selectedTask || null);
+				applySelection(selectedTask || null);
 			},
-			onHighlight: (selected: Task | null) => {
-				void applySelection(selected);
-			},
+			onHighlight: applySelection,
 			onBoundaryNavigation: (direction, selectedIndex, total, key) => {
 				const navigation = resolveListBoundaryNavigation(direction, selectedIndex, total, key);
 				if (navigation === "move") {
@@ -1058,6 +1046,33 @@ export async function viewTaskEnhanced(
 		for (const widget of previousWidgets) {
 			widget?.destroy();
 		}
+	}
+
+	// A branch row may depend on a different revision of a task with the
+	// same ID. Don't display the merged graph while loading the selected tree.
+	let branchDetails: { task: Task; detail?: TaskDetail } | undefined;
+	function selectedTaskDetail(): Task | TaskDetail {
+		const selected = currentSelectedTask;
+		if (!selected.fieldSources?.content) {
+			branchDetails = undefined;
+			return toTaskDetail(selected, resolveDependencyCorpus());
+		}
+		if (branchDetails?.task === selected) return branchDetails.detail ?? selected;
+		branchDetails = { task: selected };
+		void loadTaskDetail(core, selected).then(
+			(detail) => {
+				if (viewerClosed || currentSelectedTask !== selected || branchDetails?.task !== selected) return;
+				branchDetails.detail = detail;
+				refreshDetailPane();
+				screen.render();
+			},
+			(error) => {
+				if (viewerClosed || currentSelectedTask !== selected) return;
+				const message = error instanceof Error ? error.message : String(error);
+				showTransientHelp(` {red-fg}${blessed.helpers.escape(message)}{/}`);
+			},
+		);
+		return selected;
 	}
 
 	// Call refreshDetailPane() instead: it also removes the widgets these replace.
@@ -1179,7 +1194,7 @@ export async function viewTaskEnhanced(
 
 		screen.title = formatTuiTitle(`Task ${currentSelectedTask.id} - ${currentSelectedTask.title}`, projectName);
 
-		const detailContent = generateDetailContent(toTaskDetail(currentSelectedTask, resolveDependencyCorpus()), {
+		const detailContent = generateDetailContent(selectedTaskDetail(), {
 			resolveMilestoneLabel,
 			dateFormat,
 			configuredPriorities: priorityOrder,
@@ -1326,7 +1341,11 @@ export async function viewTaskEnhanced(
 		const selectedTask = currentSelectedTask;
 
 		try {
-			const result = await core.editTaskInTui(selectedTask.id, screen, selectedTask);
+			const result = await runWithModalGuard(() =>
+				core.editTaskInTui(selectedTask.id, screen, selectedTask, (message) =>
+					openConfirmPopup({ screen, title: "Confirm assignment", message: blessed.helpers.escape(message) }),
+				),
+			);
 			const notice = formatEditTaskOutcomeNotice(selectedTask, result);
 			if (result.reason) {
 				showTransientHelp(notice);
@@ -1344,9 +1363,10 @@ export async function viewTaskEnhanced(
 				if (index >= 0) {
 					allTasks[index] = result.task;
 				}
-				const enhancedTask = enrichTask(result.task) ?? result.task;
-				currentSelectedTask = enhancedTask;
-				options.onTaskChange?.(enhancedTask);
+				if (currentSelectedTask.id === selectedTask.id) {
+					currentSelectedTask = enrichTask(result.task) ?? result.task;
+					options.onTaskChange?.(currentSelectedTask);
+				}
 				taskSearchIndex = createTaskSearchIndex(allTasks);
 			}
 
@@ -1743,7 +1763,8 @@ export async function viewTaskEnhanced(
 	} else {
 		taskList = createTaskList();
 	}
-	options.subscribeUpdates?.((nextTasks, nextStatuses, nextLabels, nextSelectedTask) => {
+	options.subscribeUpdates?.((nextTasks, nextStatuses, nextLabels, nextSelectedTask, readinessTasks) => {
+		if (readinessTasks) readinessSnapshot = readinessTasks;
 		allTasks = nextTasks;
 		statuses = nextStatuses;
 		labels = nextLabels;

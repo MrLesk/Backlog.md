@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
+import { readProjectTaskList } from "../core/workspace.ts";
 import type { Task } from "../types/index.ts";
-import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
+import { createUniqueTestDir, initializeTestProject, safeCleanup, waitUntil } from "./test-utils.ts";
 
 let TEST_DIR: string;
 let WORKTREE_DIR: string;
@@ -48,6 +51,428 @@ describe("worktree task refresh", () => {
 		if (cleanupErrors.length > 1) {
 			throw new AggregateError(cleanupErrors, "Worktree teardown failed");
 		}
+	});
+
+	it("publishes an untracked task in a newly opened worktree without another UI read", async () => {
+		mainCore = new Core(TEST_DIR, { enableWatchers: true });
+		await initializeTestProject(mainCore, "Live", true);
+		const config = await mainCore.fs.loadConfig();
+		if (!config) throw new Error("Missing config");
+		await mainCore.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m base`.cwd(TEST_DIR).quiet();
+		const store = await mainCore.getContentStore();
+		await $`git worktree add ${WORKTREE_DIR} -b feature`.cwd(TEST_DIR).quiet();
+		worktreeAdded = true;
+		featureCore = new Core(WORKTREE_DIR);
+		await featureCore.createTaskFromInput({ title: "Unpublished work" }, false);
+		await waitUntil(
+			() => store.getTasks().some((task) => task.title === "Unpublished work"),
+			"sibling discovery",
+			4000,
+		);
+		await featureCore.archiveTask("TASK-1", false);
+		await waitUntil(() => store.getTasks().length === 0, "sibling removal", 4000);
+	});
+
+	it("shares an adoption only for the same tracked Markdown and keeps both checkouts' files in place", async () => {
+		mainCore = new Core(TEST_DIR);
+		await initializeTestProject(mainCore, "Document identities", true);
+		await writeFile(`${mainCore.fs.docsDir}/README.md`, "# Our common guide\n");
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Track a shared guide"`.cwd(TEST_DIR).quiet();
+		await $`git worktree add ${WORKTREE_DIR} -b feature`.cwd(TEST_DIR).quiet();
+		worktreeAdded = true;
+		featureCore = new Core(WORKTREE_DIR);
+		for (const core of [mainCore, featureCore])
+			await writeFile(`${core.fs.docsDir}/local.md`, `# Local draft in ${core.fs.rootDir}\n`);
+		const [mainPlan, featurePlan] = await Promise.all([
+			mainCore.previewDocumentAdoption(),
+			featureCore.previewDocumentAdoption(),
+		]);
+		await Promise.all([
+			mainCore.adoptPendingDocuments(mainPlan.revision),
+			featureCore.adoptPendingDocuments(featurePlan.revision),
+		]);
+		const main = await mainCore.fs.listDocuments();
+		const feature = await featureCore.fs.listDocuments();
+		expect(main).toHaveLength(2);
+		expect(feature).toHaveLength(2);
+		const shared = main.find((doc) => doc.path === "README.md")?.id;
+		expect(shared).toBeTruthy();
+		expect(feature.find((doc) => doc.path === "README.md")?.id).toBe(shared);
+		const ids = [...main, ...feature].map((doc) => doc.id);
+		expect(new Set(ids).size).toBe(3);
+		for (const core of [mainCore, featureCore])
+			expect(await readFile(`${core.fs.docsDir}/local.md`, "utf8")).toContain(core.fs.rootDir);
+	});
+
+	async function setupPair() {
+		const main = new Core(TEST_DIR);
+		mainCore = main;
+		await initializeTestProject(main, "Concurrent checkouts", true);
+		const config = await main.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await main.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		await main.createTaskFromInput({ title: "A" }, false);
+		await main.createTaskFromInput({ title: "B" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m initial`.cwd(TEST_DIR).quiet();
+		await $`git worktree add ${WORKTREE_DIR} -b secondary`.cwd(TEST_DIR).quiet();
+		worktreeAdded = true;
+		featureCore = new Core(WORKTREE_DIR);
+		return { main, sibling: featureCore };
+	}
+
+	it.skipIf(process.platform === "win32")(
+		"keeps Unicode and newline document paths separate in a sibling Git batch",
+		async () => {
+			const { main, sibling } = await setupPair();
+			await mkdir(sibling.fs.docsDir, { recursive: true });
+			const name = "Über\nmehrere Zeilen.md";
+			await writeFile(`${sibling.fs.docsDir}/${name}`, "---\nid: doc-8\n---\n# Niederschrift\n");
+			await writeFile(`${sibling.fs.docsDir}/Other.md`, "---\nid: doc-9\n---\n# Other\n");
+			const library = await main.readLibrary();
+			expect(library.documents.find((doc) => doc.id === "doc-8")?.path).toBe(name);
+			expect(library.documents.find((doc) => doc.id === "doc-9")?.title).toBe("Other");
+		},
+	);
+
+	it("preserves the time of a hand-edited status when a later CLI edit only adds a label", async () => {
+		const { main, sibling } = await setupPair();
+		const manualStatus = async (core: Core, id: string, value: string, when: Date) => {
+			const path = (await core.fs.loadTask(id))?.filePath;
+			if (!path) throw new Error("Missing file");
+			await writeFile(path, (await readFile(path, "utf8")).replace("status: To Do", `status: ${value}`));
+			await utimes(path, when, when);
+		};
+		const first = new Date(Date.now() - 120_000);
+		const second = new Date(Date.now() - 60_000);
+		for (const id of ["TASK-1", "TASK-2"]) await manualStatus(main, id, "In Progress", first);
+		await manualStatus(sibling, "TASK-1", "Done", second);
+		const visible = { status: "Done", labels: ["review"] };
+		expect((await main.getTask("1"))?.status).toBe("Done");
+		const result = await main.updateTaskFromInput("1", { addLabels: ["review"] }, false);
+		await main.updateTaskFromInput("2", { addLabels: ["review"] }, false);
+		// The second worktree change is only discovered after the label edit.
+		await manualStatus(sibling, "TASK-2", "Done", second);
+
+		expect(result).toMatchObject(visible);
+		for (const id of ["TASK-1", "TASK-2"]) {
+			expect(await main.getTask(id)).toMatchObject(visible);
+			expect(await sibling.getTask(id)).toMatchObject(visible);
+			expect((await main.fs.loadTask(id))?.status).toBe("In Progress");
+		}
+	});
+
+	it("returns the displayed assignment and labels after board moves and an editor save without copying them here", async () => {
+		const { main, sibling } = await setupPair();
+		const elsewhere = { assignee: ["@owner"], labels: ["review"] };
+		await sibling.updateTaskFromInput("1", elsewhere, false);
+		const move = (targetStatus: string) =>
+			main.moveTasksToStatus({ taskIds: ["TASK-1"], targetStatus, autoCommit: false });
+		const unchanged = await move("To Do");
+		expect(unchanged.changedTasks).toEqual([]);
+
+		const reorder = await main.reorderTask({
+			taskId: "TASK-1",
+			targetStatus: "In Progress",
+			orderedTaskIds: ["TASK-1"],
+			autoCommit: false,
+		});
+		const batch = await move("Done");
+		main.openEditor = async (path) => {
+			await writeFile(path, `${await readFile(path, "utf8")}\nEdited locally\n`);
+			return true;
+		};
+		const edit = await main.editTaskInTui("1", undefined);
+		expect(edit.changed).toBe(true);
+		expect(unchanged.movedTasks[0]).toMatchObject({ ...elsewhere, status: "To Do" });
+		expect(reorder.updatedTask).toMatchObject({ ...elsewhere, status: "In Progress" });
+		expect(reorder.changedTasks).toMatchObject([{ ...elsewhere, status: "In Progress" }]);
+		expect(batch.movedTasks).toMatchObject([{ ...elsewhere, status: "Done" }]);
+		expect(batch.changedTasks).toMatchObject([{ ...elsewhere, status: "Done" }]);
+		expect(edit.task).toMatchObject({ ...elsewhere, status: "Done" });
+		expect(edit.task?.rawContent).toContain("Edited locally");
+		expect(await main.fs.loadTask("TASK-1")).toMatchObject({ labels: [], assignee: [], status: "Done" });
+		expect(await sibling.fs.loadTask("TASK-1")).toMatchObject({ ...elsewhere, status: "To Do" });
+	});
+
+	it("keeps an editor copy when the branch changes even though the next branch has identical bytes", async () => {
+		const { main } = await setupPair();
+		main.openEditor = async (path) => {
+			await writeFile(path, `${await readFile(path, "utf8")}\nKeep this draft\n`);
+			await $`git switch -c different`.cwd(TEST_DIR).quiet();
+			return true;
+		};
+		const result = await main.editTaskInTui("1", undefined);
+		try {
+			expect(result.changed).toBe(false);
+			expect(result.error).toContain("checkout");
+			expect(result.recoveryPath && (await readFile(result.recoveryPath, "utf8"))).toContain("Keep this draft");
+			expect((await $`git diff --name-only`.cwd(TEST_DIR).text()).trim()).toBe("");
+		} finally {
+			if (result.recoveryPath) await rm(dirname(result.recoveryPath), { recursive: true, force: true });
+		}
+	});
+
+	it("keeps numbers from staged, unstaged and ignored files when allocating across checkouts", async () => {
+		const { main, sibling } = await setupPair();
+		await Bun.write(join(sibling.fs.docsDir, ".hidden", "rules.MD"), "---\nid: doc-12\ntitle: Policy\n---\n");
+		await $`git add backlog/docs`.cwd(WORKTREE_DIR).quiet();
+		await Bun.write(join(sibling.fs.decisionsDir, "data store.md"), "---\nid: decision-18\ntitle: Storage\n---\n");
+		await Bun.write(join(WORKTREE_DIR, ".gitignore"), "backlog/tasks/*.md\n");
+		await Bun.write(
+			join(sibling.fs.tasksDir, "task-27 - Local.md"),
+			"---\nid: TASK-27\ntitle: Local\nstatus: To Do\n---\n",
+		);
+		expect((await main.createDocumentFromInput({ title: "Next guide" })).id).toBe("doc-13");
+		expect((await main.createDecisionFromInput({ title: "Next decision" })).id).toBe("decision-19");
+		await main.archiveTask("2", false);
+		await sibling.updateTaskFromInput("1", { ordinal: 90000 }, false);
+		expect((await main.createTaskFromInput({ title: "Next task" }, false)).task).toMatchObject({
+			id: "TASK-28",
+			ordinal: 2000,
+		});
+		await main.updateTaskFromInput("1", { ordinal: 3000 }, false);
+		expect((await main.createTaskFromInput({ title: "Last task" }, false)).task.ordinal).toBe(4000);
+	});
+
+	it("keeps live sessions on one complete checkout while Git replaces several tasks", async () => {
+		const { main } = await setupPair();
+		const store = await main.openLiveSession();
+		const counts: number[] = [];
+		const changed = () => store.getTasks().filter((task) => task.status === "In Progress").length;
+		const stop = store.subscribe((event) => {
+			if (event.type === "tasks") counts.push(changed());
+		});
+		const paths = store.getTasks().map((task) => task.filePath);
+		const lock = join(TEST_DIR, ".git", "index.lock");
+		await writeFile(lock, "");
+		try {
+			for (const path of paths) {
+				if (!path) throw new Error("Missing task path");
+				await writeFile(path, (await readFile(path, "utf8")).replace("status: To Do", "status: In Progress"));
+				await Bun.sleep(200);
+			}
+		} finally {
+			await rm(lock);
+		}
+		await waitUntil(() => changed() === 2, "complete checkout published", 4000);
+		stop();
+		expect(counts).not.toContain(1);
+	});
+
+	it("never lists a partially populated task directory while Git is switching the checkout", async () => {
+		const { main } = await setupPair();
+		const path = (await main.fs.loadTask("1"))?.filePath;
+		if (!path) throw new Error("Missing working copy");
+		const original = await readFile(path);
+		const lock = join(TEST_DIR, ".git", "index.lock");
+		await writeFile(lock, "");
+		await rm(path);
+		const switching = main.queryTasks();
+		try {
+			await Bun.sleep(200);
+			await writeFile(path, original);
+		} finally {
+			await rm(lock);
+		}
+		const tasks = await switching;
+		expect(tasks.map((task) => task.id).sort()).toEqual(["TASK-1", "TASK-2"]);
+	});
+
+	it("keeps a deleted worktree dependency out of its branch task's readiness", async () => {
+		const { main, sibling } = await setupPair();
+		const { task: target } = await sibling.createTaskFromInput({ title: "Prerequisite", status: "Done" }, false);
+		const { task: child } = await sibling.createTaskFromInput({ title: "Child", dependencies: [target.id] }, false);
+		await $`git add backlog`.cwd(WORKTREE_DIR).quiet();
+		await $`git commit -m "Both tasks"`.cwd(WORKTREE_DIR).quiet();
+		const path = (await sibling.fs.loadTask(target.id))?.filePath;
+		if (!path) throw new Error("Missing prerequisite");
+		await rm(path);
+		const rows = await readProjectTaskList(main);
+		expect(rows.tasks.some((task) => task.id === target.id)).toBe(false);
+		expect(rows.tasks.find((task) => task.id === child.id)).toMatchObject({
+			isReady: false,
+			flow: { missing: [target.id] },
+		});
+	});
+
+	it("dates a clean status by its commit when an older linked checkout has a newer manual edit", async () => {
+		const { main, sibling } = await setupPair();
+		const here = (await main.fs.loadTask("1"))?.filePath;
+		const there = (await sibling.fs.loadTask("1"))?.filePath;
+		if (!here || !there) throw new Error("Missing working copies");
+		const initial = await readFile(here, "utf8");
+		await writeFile(here, initial.replace("status: To Do", "status: Done"));
+		await $`git commit -am "Finished"`.cwd(TEST_DIR).quiet();
+		await writeFile(there, initial.replace("status: To Do", "status: In Progress"));
+		// A checkout changes file times even if nothing has changed in the task.
+		const editTime = new Date(Date.now() + 10_000);
+		const checkoutTime = new Date(Date.now() + 20_000);
+		await utimes(there, editTime, editTime);
+		await utimes(here, checkoutTime, checkoutTime);
+		for (const project of [main, sibling]) expect((await project.getTask("1"))?.status).toBe("In Progress");
+	});
+
+	it("removes the last label in a sibling where the stored label list is already empty", async () => {
+		const { main, sibling } = await setupPair();
+		await main.updateTaskFromInput("1", { addLabels: ["urgent"] }, false);
+		const cleared = await sibling.updateTaskFromInput("1", { removeLabels: ["urgent"] }, false);
+		expect(cleared.labels).toEqual([]);
+		expect((await main.getTask("1"))?.labels).toEqual([]);
+		expect((await sibling.fs.loadTask("1"))?.fieldUpdatedAt?.labels).toBeDefined();
+		expect((await main.fs.loadTask("1"))?.labels).toEqual(["urgent"]);
+	});
+
+	it("does not copy an unchanged sibling label into a local status edit", async () => {
+		const { main, sibling } = await setupPair();
+		await main.updateTaskFromInput("1", { addLabels: ["urgent"] }, false);
+		await sibling.updateTaskFromInput("1", { addLabels: ["urgent"], status: "In Progress" }, false);
+		const local = await sibling.fs.loadTask("1");
+		expect(local?.labels).toEqual([]);
+		expect(local?.fieldUpdatedAt?.labels).toBeUndefined();
+		expect(await main.getTask("1")).toMatchObject({ status: "In Progress", labels: ["urgent"] });
+	});
+
+	it("refuses to replace a different local body using a sibling's latest description", async () => {
+		const { main, sibling } = await setupPair();
+		await sibling.updateTaskFromInput("1", { description: "Owned by secondary" }, false);
+		expect((await main.getTask("1"))?.description).toBe("Owned by secondary");
+		await expect(
+			main.updateTaskFromInput("1", { description: "Overwritten", addLabels: ["unsafe"] }, false),
+		).rejects.toThrow("secondary");
+		const applied = await main.updateTaskFromInput("1", { addLabels: ["safe"] }, false);
+		expect(applied).toMatchObject({ labels: ["safe"], description: "Owned by secondary" });
+		expect((await main.fs.loadTask("1"))?.description).toBeFalsy();
+		expect((await sibling.fs.loadTask("1"))?.labels).toEqual([]);
+	});
+
+	it("shows Done from a sibling without declaring a local dependent ready before its prerequisite arrives", async () => {
+		const { main, sibling } = await setupPair();
+		await main.updateTaskFromInput("2", { dependencies: ["TASK-1"] }, false);
+		await sibling.updateTaskFromInput("1", { status: "Done" }, false);
+		const rows = await main.queryTasks();
+		expect(rows.find((task) => task.id === "TASK-1")?.status).toBe("Done");
+		const dependent = rows.find((task) => task.id === "TASK-2");
+		if (!dependent) throw new Error("Missing dependent");
+		const detail = await loadTaskDetail(main, dependent);
+		expect(detail.readiness).toMatchObject({ isReady: false, blockingDependencies: ["TASK-1"] });
+		expect(detail.dependencyGraph.nodes.find((node) => node.id === "TASK-1")).toMatchObject({
+			status: "To Do",
+			completed: false,
+		});
+		expect((await loadTaskListItems(main, [dependent]))[0]?.isBlocked).toBe(true);
+		expect((await readProjectTaskList(main)).tasks.find((task) => task.id === "TASK-2")?.isReady).toBe(false);
+		await main.updateTaskFromInput("1", { status: "Done" }, false);
+		expect((await readProjectTaskList(main)).tasks.find((task) => task.id === "TASK-2")?.isReady).toBe(true);
+	});
+
+	it("catches a dependency cycle split across linked checkouts after the first writer releases the lock", async () => {
+		const { main, sibling } = await setupPair();
+		await main.updateTaskFromInput("1", { addDependencies: ["TASK-2"] }, false);
+		await expect(sibling.updateTaskFromInput("2", { dependencies: ["TASK-1"] }, false)).rejects.toThrow("cycle");
+		expect((await sibling.fs.loadTask("2"))?.dependencies).toEqual([]);
+	});
+
+	it("does not allow two local checkouts to make a cycle of replacement decisions", async () => {
+		const { main, sibling } = await setupPair();
+		await main.createDecisionFromInput({ title: "First" }, false);
+		await main.createDecisionFromInput({ title: "Second" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m decisions`.cwd(TEST_DIR).quiet();
+		await $`git merge --ff-only main`.cwd(WORKTREE_DIR).quiet();
+		await main.updateDecisionFromInput("1", { supersededBy: "decision-2" }, false);
+		await expect(sibling.updateDecisionFromInput("2", { supersededBy: "decision-1" }, false)).rejects.toThrow("cycle");
+		expect((await sibling.getStoredDecision("2"))?.supersededBy).toBeUndefined();
+	});
+
+	it("reconciles an untracked sibling rename between discovery and the contents read", async () => {
+		const { main, sibling } = await setupPair();
+		const { task } = await sibling.createTaskFromInput({ title: "Before" }, false);
+		const original = main.fs.listTasks.bind(main.fs);
+		let moved = false;
+		main.fs.listTasks = async () => {
+			if (!moved) {
+				moved = true;
+				await sibling.updateTaskFromInput(task.id, { title: "After", labels: ["saved"] }, false);
+			}
+			return original();
+		};
+		const read = await main.queryTasks();
+		expect(moved).toBe(true);
+		expect(read.filter((row) => row.id === task.id)).toMatchObject([{ title: "After", labels: ["saved"] }]);
+	});
+
+	it("combines actual field changes, including a reopen to the stored value, before either worktree commits", async () => {
+		mainCore = new Core(TEST_DIR);
+		await initializeTestProject(mainCore, "Two live checkouts", true);
+		const config = await mainCore.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await mainCore.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		await mainCore.createTaskFromInput({ title: "Shared" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Initial task"`.cwd(TEST_DIR).quiet();
+		await $`git worktree add ${WORKTREE_DIR} -b feature/HEADERS`.cwd(TEST_DIR).quiet();
+		worktreeAdded = true;
+		featureCore = new Core(WORKTREE_DIR);
+		const read = async (core: Core) => (await core.queryTasks()).find((row) => row.id === "TASK-1");
+		expect((await read(mainCore))?.status).toBe("To Do");
+		await featureCore.updateTaskFromInput("TASK-1", { status: "In Progress" }, false);
+		await mainCore.updateTaskFromInput("TASK-1", { addLabels: ["urgent"] }, false);
+		for (const core of [mainCore, featureCore]) {
+			expect(await read(core)).toMatchObject({ status: "In Progress", labels: ["urgent"] });
+		}
+		expect((await mainCore.fs.loadTask("TASK-1"))?.status).toBe("To Do");
+		expect((await featureCore.fs.loadTask("TASK-1"))?.labels).toEqual([]);
+		await featureCore.updateTaskFromInput("TASK-1", { status: "Done" }, false);
+		expect((await read(mainCore))?.status).toBe("Done");
+		await mainCore.updateTaskFromInput("TASK-1", { status: "To Do" }, false);
+		for (const core of [mainCore, featureCore, new Core(TEST_DIR)]) {
+			expect(await read(core)).toMatchObject({ status: "To Do", labels: ["urgent"] });
+		}
+		await featureCore.updateTaskFromInput("TASK-1", { status: "Done", addLabels: ["feature"] }, false);
+		await mainCore.moveTasksToStatus({ taskIds: ["TASK-1"], targetStatus: "To Do", autoCommit: false });
+		expect(await read(featureCore)).toMatchObject({ status: "To Do", labels: ["urgent", "feature"] });
+		expect((await mainCore.fs.loadTask("TASK-1"))?.labels).toEqual(["urgent"]);
+		await featureCore.createTaskFromInput({ title: "Untracked on feature" }, false);
+		expect((await mainCore.queryTasks()).map((row) => row.title)).toContain("Untracked on feature");
+		await $`git add backlog`.cwd(WORKTREE_DIR).quiet();
+		await $`git commit -m "Commit feature tasks"`.cwd(WORKTREE_DIR).quiet();
+		expect(await read(mainCore)).toMatchObject({ status: "To Do", labels: ["urgent", "feature"] });
+		await featureCore.archiveTask("TASK-2", false);
+		expect((await mainCore.queryTasks()).map((row) => row.title)).not.toContain("Untracked on feature");
+	});
+
+	it("allows one assignee, confirms the exact holder and rejects stale takeovers across worktrees", async () => {
+		mainCore = new Core(TEST_DIR);
+		await initializeTestProject(mainCore, "Claims", true);
+		const config = await mainCore.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await mainCore.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		await mainCore.createTaskFromInput({ title: "One owner" }, false);
+		await $`git add backlog`.cwd(TEST_DIR).quiet();
+		await $`git commit -m initial`.cwd(TEST_DIR).quiet();
+		await $`git worktree add ${WORKTREE_DIR} -b feature`.cwd(TEST_DIR).quiet();
+		worktreeAdded = true;
+		featureCore = new Core(WORKTREE_DIR);
+		const take = (core: Core, assignee: string, takeOver?: string) =>
+			core.updateTaskFromInput("1", { assignee: [assignee], takeOver }, false);
+		const requests = await Promise.allSettled([take(mainCore, "@same"), take(featureCore, "@same")]);
+		expect(requests.filter((request) => request.status === "fulfilled")).toHaveLength(1);
+		const loser = requests[0]?.status === "rejected" ? mainCore : featureCore;
+		const refused = await loser
+			.updateTaskFromInput("1", { assignee: ["@same"], labels: ["blocked"], status: "Done" }, false)
+			.catch((error: Error) => error);
+		if (!(refused instanceof Error)) throw new Error("Missing confirmation");
+		const revision = refused.message.match(/--take-over ([a-f0-9]+)/)?.[1];
+		expect(revision).toBeTruthy();
+		expect(await loser.fs.loadTask("1")).toMatchObject({ labels: [], assignee: [], status: "To Do" });
+		await take(loser, "@second", revision);
+		await expect(take(mainCore, "@third", revision)).rejects.toThrow("@second");
+		expect((await featureCore.getTask("1"))?.assignee).toEqual(["@second"]);
+		await expect(loser.updateTaskFromInput("1", { assignee: [] }, false)).rejects.toThrow("--take-over");
 	});
 
 	it("refreshes tasks committed in another worktree after startup when active branch checks are enabled", async () => {
@@ -242,6 +667,6 @@ describe("worktree task refresh", () => {
 		await expect(mainCore.queryTasks({ includeCrossBranch: true })).resolves.toBeArray();
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
-		expect(errorSpy).toHaveBeenCalledWith("Failed to refresh remote refs:", expect.any(Error));
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("showing the last fetched branches"));
 	});
 });

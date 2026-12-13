@@ -23,12 +23,11 @@ const SEMANTIC_OPERATIONS = [
 	"repositoryChecks",
 	"remoteFetches",
 	"branchTipSnapshots",
-	"remoteBranchEnumerations",
-	"localBranchEnumerations",
+	"worktreeLists",
 	"treeIndexes",
 	"historyScans",
-	"refResolutions",
-	"taskHydrations",
+	"treeDifferences",
+	"blobBatches",
 ] as const;
 
 type SemanticOperation = (typeof SEMANTIC_OPERATIONS)[number];
@@ -364,11 +363,9 @@ function instrumentCore(core: Core): Instrumentation {
 	wrap(core.filesystem, "listArchivedTasks", "archivedTaskScans");
 	wrap(core.gitOps, "fetch", "remoteFetches");
 	wrap(core.gitOps, "listRecentBranchTips", "branchTipSnapshots");
-	wrap(core.gitOps, "listRecentBranches", "localBranchEnumerations");
+	wrap(core.gitOps, "listWorktrees", "worktreeLists");
 	wrap(core.gitOps, "listTreeBlobs", "treeIndexes");
-	wrap(core.gitOps, "getBranchLastModifiedMap", "historyScans");
-	wrap(core.gitOps, "resolveCommit", "refResolutions");
-	wrap(core.gitOps, "showFile", "taskHydrations");
+	wrap(core.gitOps, "readBlobs", "blobBatches");
 
 	return {
 		reset() {
@@ -457,20 +454,15 @@ function coreSurface(projectRoot: string): BenchmarkSurface {
 	};
 }
 
-type WebServerInternals = {
-	core: Core;
-	handleListTasks(request: Request): Promise<Response>;
-};
-
 function webSurface(projectRoot: string): BenchmarkSurface {
 	const server = new BacklogServer(projectRoot);
-	const internals = server as unknown as WebServerInternals;
-	const instrumentation = instrumentCore(internals.core);
+	const project = server.standaloneProject;
+	if (!project) throw new Error("Benchmark requires a standalone project.");
+	const instrumentation = instrumentCore(project.core);
+	const listTasks = project.routes()["/api/tasks"].GET;
 	return {
 		async operation() {
-			const response = await internals.handleListTasks(
-				new Request("http://benchmark.local/api/tasks?crossBranch=true"),
-			);
+			const response = await listTasks(new Request("http://benchmark.local/api/tasks?crossBranch=true"));
 			if (!response.ok) throw new Error(`Web task list returned HTTP ${response.status}.`);
 			const payload: unknown = await response.json();
 			if (!Array.isArray(payload)) throw new Error("Web task list did not return an array.");
@@ -485,7 +477,7 @@ function webSurface(projectRoot: string): BenchmarkSurface {
 }
 
 function instrumentGitProcesses(): {
-	snapshot(): { gitProcesses: number; repositoryChecks: number };
+	snapshot(): { gitProcesses: number; repositoryChecks: number; historyScans: number; treeDifferences: number };
 	restore(): void;
 } {
 	const runtime = Bun as unknown as CallableRecord;
@@ -493,6 +485,8 @@ function instrumentGitProcesses(): {
 	if (typeof originalSpawn !== "function") throw new Error("Unable to instrument Bun.spawn.");
 	let gitProcesses = 0;
 	let repositoryChecks = 0;
+	let historyScans = 0;
+	let treeDifferences = 0;
 	runtime.spawn = function (this: unknown, ...args: unknown[]) {
 		const input = args[0];
 		const command = Array.isArray(input)
@@ -504,13 +498,15 @@ function instrumentGitProcesses(): {
 			const executable = basename(command[0]).replace(/\.exe$/i, "");
 			if (executable === "git") {
 				gitProcesses += 1;
+				if (command[1] === "log") historyScans += 1;
+				if (command[1] === "diff-tree") treeDifferences += 1;
 				if (command[1] === "rev-parse" && command.includes("--git-dir")) repositoryChecks += 1;
 			}
 		}
 		return originalSpawn.apply(this, args);
 	};
 	return {
-		snapshot: () => ({ gitProcesses, repositoryChecks }),
+		snapshot: () => ({ gitProcesses, repositoryChecks, historyScans, treeDifferences }),
 		restore() {
 			runtime.spawn = originalSpawn;
 		},
@@ -536,6 +532,8 @@ async function measureSample(
 	const operations = surface.instrumentation.snapshot();
 	const processes = processInstrumentation.snapshot();
 	operations.repositoryChecks = processes.repositoryChecks;
+	operations.historyScans = processes.historyScans;
+	operations.treeDifferences = processes.treeDifferences;
 	return {
 		elapsedMs,
 		gitProcesses: processes.gitProcesses,
@@ -639,7 +637,9 @@ function printTable(options: Options, results: BenchmarkResult[]): void {
 		Fetch: formatNumber(result.semanticOperations.remoteFetches.median, 0),
 		Tips: formatNumber(result.semanticOperations.branchTipSnapshots.median, 0),
 		Trees: formatNumber(result.semanticOperations.treeIndexes.median, 0),
-		Hydrate: formatNumber(result.semanticOperations.taskHydrations.median, 0),
+		History: formatNumber(result.semanticOperations.historyScans.median, 0),
+		Diffs: formatNumber(result.semanticOperations.treeDifferences.median, 0),
+		Batches: formatNumber(result.semanticOperations.blobBatches.median, 0),
 		Count: formatNumber(result.resultCount.median, 0),
 		Expected: String(result.expectedResultCount),
 		Digest: result.resultDigest,

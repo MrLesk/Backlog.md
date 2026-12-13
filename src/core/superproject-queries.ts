@@ -1,13 +1,12 @@
 import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Decision, DecisionSearchResult, Document, DocumentSearchResult, Task } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
-import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
 import { taskIdsEqual } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
-import { readWorkspaceProjectData } from "./workspace.ts";
+import { mapWorkspaceProjects, readProjectTaskList } from "./workspace.ts";
 import { openWorkspaceRecords } from "./workspace-records.ts";
 
 export interface ReadableSubprojectScope {
@@ -138,6 +137,7 @@ export function formatScopeTag(scope: { id: string; treePath?: string }): string
 export async function loadReadableScopes(
 	superprojectRoot: string,
 	subprojectFilter?: string,
+	requireComplete = false,
 ): Promise<ReadableSubprojectScope[]> {
 	const entries: WorkspaceProject[] = await resolveSubprojectTree(superprojectRoot);
 	let allowedIds: Set<string> | null = null;
@@ -157,8 +157,14 @@ export async function loadReadableScopes(
 	if (subprojectFilter === ".") return scopes;
 
 	for (const entry of entries) {
-		if (entry.error) continue;
 		if (allowedIds && !allowedIds.has(entry.id)) continue;
+		if (entry.error) {
+			const reason = `Cannot read project ${entry.treePath ?? entry.id}. ${entry.error}`;
+			if (requireComplete)
+				throw new RecordRefusedError(`${reason} Pass --project <project> to choose a readable project.`);
+			console.warn(reason);
+			continue;
+		}
 		scopes.push({
 			id: entry.id,
 			treePath: entry.treePath ?? entry.id,
@@ -169,6 +175,26 @@ export async function loadReadableScopes(
 		});
 	}
 	return scopes;
+}
+
+/** Overviews can show available projects with a warning. A single-record
+ * lookup needs to establish uniqueness in every selected project. */
+async function collectRows<T>(
+	scopes: ReadableSubprojectScope[],
+	read: (scope: ReadableSubprojectScope) => Promise<T[]>,
+): Promise<T[]> {
+	return (
+		await mapWorkspaceProjects(scopes, async (scope) => {
+			try {
+				return await read(scope);
+			} catch (error) {
+				console.warn(
+					`Cannot read project ${scope.treePath}. ${error instanceof Error ? error.message : String(error)}`,
+				);
+				return [];
+			}
+		})
+	).flat();
 }
 
 function cleanTextOption(raw: unknown, lowercase = true): string {
@@ -246,34 +272,24 @@ export async function collectSuperprojectTasks(
 ): Promise<ScopedTask[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const criteria = parseFilterCriteria(options);
-	const collected: ScopedTask[] = [];
-
-	for (const scope of scopes) {
-		try {
-			const scopeCore = new Core(scope.root);
-			const data = await readWorkspaceProjectData(scopeCore);
-			const candidateTasks =
-				criteria.state === "active"
-					? data.tasks
-					: (await scopeCore.filesystem.listArchivedTasks(criteria.state)).map((task) => ({
-							...task,
-							source: "archived" as const,
-						}));
-			for (const task of candidateTasks) {
-				if (!taskMatchesCriteria(task, criteria)) continue;
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName: scope.name ?? data.config.projectName ?? scope.id,
-					root: scope.root,
-					statuses: data.config.statuses,
-					task,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes during aggregated read.
-		}
-	}
+	const collected = await collectRows<ScopedTask>(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const data = await readProjectTaskList(core);
+		const tasks =
+			criteria.state === "active"
+				? data.tasks
+				: await core.queryTasks({ state: criteria.state, refreshCrossBranch: false });
+		return tasks
+			.filter((task) => taskMatchesCriteria(task, criteria))
+			.map((task) => ({
+				subproject: scope.id,
+				treePath: scope.treePath,
+				projectName: scope.name ?? data.config.projectName ?? scope.id,
+				root: scope.root,
+				statuses: data.config.statuses,
+				task,
+			}));
+	});
 
 	const rawSort = typeof options.sort === "string" ? options.sort.trim().toLowerCase() : "";
 	let ordered = collected;
@@ -293,92 +309,6 @@ export async function collectSuperprojectTasks(
 
 	const limit = options.limit ? Number.parseInt(String(options.limit), 10) : undefined;
 	return limit && Number.isFinite(limit) && limit > 0 ? ordered.slice(0, limit) : ordered;
-}
-
-interface ScopeSearchCriteria {
-	allowedTypes: ReadonlySet<string>;
-	statusFilter: string[];
-	excludeStatusFilter: string[];
-	assigneeFilter: string[];
-	labelFilter: string[];
-	needle: string;
-}
-
-async function collectScopeSearchHits(
-	scope: ReadableSubprojectScope,
-	criteria: ScopeSearchCriteria,
-): Promise<ScopedSearchHit[]> {
-	const hits: ScopedSearchHit[] = [];
-	const core = new Core(scope.root);
-	const config = await core.filesystem.loadConfig({ useCache: false });
-	const projectName = scope.name ?? config?.projectName ?? scope.id;
-
-	if (criteria.allowedTypes.has("task")) {
-		const data = await readWorkspaceProjectData(core);
-		for (const task of data.tasks) {
-			if (criteria.statusFilter.length && !matchesCaseInsensitiveList(task.status, criteria.statusFilter)) continue;
-			if (criteria.excludeStatusFilter.length && matchesCaseInsensitiveList(task.status, criteria.excludeStatusFilter))
-				continue;
-			if (
-				criteria.assigneeFilter.length &&
-				!(task.assignee ?? []).some((person) => matchesCaseInsensitiveList(person, criteria.assigneeFilter))
-			) {
-				continue;
-			}
-			if (criteria.labelFilter.length && !matchesLabelFilter(task.labels, criteria.labelFilter, "all")) continue;
-			const text = [task.id, task.title, task.description ?? "", ...(task.labels ?? [])].join(" ").toLowerCase();
-			if (!criteria.needle || text.includes(criteria.needle)) {
-				hits.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					type: "task",
-					id: task.id,
-					title: task.title,
-					status: task.status,
-				});
-			}
-		}
-	}
-	if (criteria.allowedTypes.has("document")) {
-		const docs: Document[] = await core.filesystem.listDocuments();
-		for (const doc of docs) {
-			if (criteria.labelFilter.length && !matchesLabelFilter(doc.labels, criteria.labelFilter, "all")) continue;
-			const id = documentSelector(doc);
-			const text = [id, doc.title, doc.rawContent ?? "", ...(doc.labels ?? [])].join(" ").toLowerCase();
-			if (!criteria.needle || text.includes(criteria.needle)) {
-				hits.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					type: "document",
-					id,
-					title: doc.title,
-				});
-			}
-		}
-	}
-	if (criteria.allowedTypes.has("decision")) {
-		const decisions: Decision[] = await core.filesystem.listDecisions();
-		for (const dec of decisions) {
-			const text = [dec.id, dec.title, dec.context, dec.decision, dec.consequences].join(" ").toLowerCase();
-			if (!criteria.needle || text.includes(criteria.needle)) {
-				hits.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					type: "decision",
-					id: dec.id,
-					title: dec.title,
-					status: dec.status,
-				});
-			}
-		}
-	}
-	return hits;
 }
 
 export async function collectSuperprojectSearchHits(
@@ -403,23 +333,42 @@ export async function collectSuperprojectSearchHits(
 		: labelFilter.length
 			? ["task", "document"]
 			: ["task", "document", "decision"];
-	const criteria: ScopeSearchCriteria = {
-		allowedTypes: new Set(rawTypes.length ? rawTypes : defaultTypes),
-		statusFilter: parseListOption(options.status),
-		excludeStatusFilter: parseListOption(options.excludeStatus),
-		assigneeFilter,
-		labelFilter,
-		needle: (query ?? "").trim().toLowerCase(),
+	const allowed = new Set(rawTypes.length ? rawTypes : defaultTypes);
+	const types = (["task", "document", "decision"] as const).filter((type) => allowed.has(type));
+	if (!types.length) return [];
+	const filters = {
+		status: parseListOption(options.status),
+		excludeStatus: parseListOption(options.excludeStatus),
+		assignee: assigneeFilter,
+		labels: labelFilter,
+		labelMatch: "all" as const,
 	};
-
-	const hits: ScopedSearchHit[] = [];
-	for (const scope of scopes) {
-		try {
-			hits.push(...(await collectScopeSearchHits(scope, criteria)));
-		} catch {
-			// Skip unreadable scopes during aggregated search.
-		}
-	}
+	const results = await collectRows(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const config = await core.fs.loadConfig();
+		const projectName = scope.name ?? config?.projectName ?? scope.id;
+		const hits = await core.searchRecords({ query, types, filters });
+		return hits.map((hit) => {
+			const record =
+				hit.type === "document"
+					? { id: documentSelector(hit.document), title: hit.document.title }
+					: hit.type === "task"
+						? hit.task
+						: hit.decision;
+			const row: ScopedSearchHit = {
+				subproject: scope.id,
+				treePath: scope.treePath,
+				projectName,
+				root: scope.root,
+				type: hit.type,
+				id: record.id,
+				title: record.title,
+				...("status" in record && { status: record.status }),
+			};
+			return { row, score: hit.score };
+		});
+	});
+	const hits = results.sort((a, b) => (a.score ?? 1) - (b.score ?? 1)).map((result) => result.row);
 
 	const limit = options.limit ? Number.parseInt(String(options.limit), 10) : undefined;
 	return limit && Number.isFinite(limit) && limit > 0 ? hits.slice(0, limit) : hits;
@@ -467,21 +416,14 @@ export async function resolveSuperprojectTaskForView(
 	superprojectRoot: string,
 	taskId: string,
 ): Promise<ResolvedSuperprojectTask> {
-	const scopes = await loadReadableScopes(superprojectRoot);
-	const matches: Array<{ scope: ReadableSubprojectScope; core: Core; task: Task; localTasks: Task[] }> = [];
-
-	for (const scope of scopes) {
-		try {
-			const core = new Core(scope.root);
-			const localTasks = await core.filesystem.listTasks();
-			const task = await core.getTaskWithSubtasks(taskId, localTasks, { includeCrossBranch: false });
-			if (task) {
-				matches.push({ scope, core, task, localTasks });
-			}
-		} catch {
-			// Skip unreadable scopes.
-		}
-	}
+	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const localTasks = await core.queryTasks();
+		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
+		return task ? { scope, core, task, localTasks } : null;
+	});
+	const matches = rows.filter((row) => row !== null);
 
 	if (matches.length === 0) return { kind: "not-found" };
 	if (matches.length > 1) {
@@ -532,31 +474,23 @@ export async function collectSuperprojectDocuments(
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const labels = parseListOption(options.labels);
 	const needle = cleanTextOption(options.search);
-	const collected: ScopedDocument[] = [];
-
-	for (const scope of scopes) {
-		try {
-			const core = await openScopeCore(scope);
-			const config = await core.filesystem.loadConfig({ useCache: false });
-			const projectName = scope.name ?? config?.projectName ?? scope.id;
-			const docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
-			const docsDir = options.archived ? core.filesystem.archiveDocsDir : core.filesystem.docsDir;
-			for (const doc of docs) {
-				if (!documentMatchesFilter(doc, labels, needle)) continue;
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					docsDir,
-					document: doc,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes during aggregated read.
-		}
-	}
-	return collected;
+	return collectRows<ScopedDocument>(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const config = await core.filesystem.loadConfig();
+		const projectName = scope.name ?? config?.projectName ?? scope.id;
+		const docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
+		const docsDir = options.archived ? core.fs.archiveDocsDir : core.fs.docsDir;
+		return docs
+			.filter((doc) => documentMatchesFilter(doc, labels, needle))
+			.map((document) => ({
+				subproject: scope.id,
+				treePath: scope.treePath,
+				projectName,
+				root: scope.root,
+				docsDir,
+				document,
+			}));
+	});
 }
 
 export async function collectSuperprojectDecisions(
@@ -567,29 +501,21 @@ export async function collectSuperprojectDecisions(
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const statuses = parseListOption(options.status);
 	const needle = cleanTextOption(options.search);
-	const collected: ScopedDecision[] = [];
-
-	for (const scope of scopes) {
-		try {
-			const core = await openScopeCore(scope);
-			const config = await core.filesystem.loadConfig({ useCache: false });
-			const projectName = scope.name ?? config?.projectName ?? scope.id;
-			const decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
-			for (const decision of decisions) {
-				if (!decisionMatchesFilter(decision, statuses, needle)) continue;
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					decision,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes during aggregated read.
-		}
-	}
-	return collected;
+	return collectRows<ScopedDecision>(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const config = await core.fs.loadConfig();
+		const projectName = scope.name ?? config?.projectName ?? scope.id;
+		const decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
+		return decisions
+			.filter((decision) => decisionMatchesFilter(decision, statuses, needle))
+			.map((decision) => ({
+				subproject: scope.id,
+				treePath: scope.treePath,
+				projectName,
+				root: scope.root,
+				decision,
+			}));
+	});
 }
 
 export async function collectSuperprojectDocumentSearch(
@@ -599,39 +525,22 @@ export async function collectSuperprojectDocumentSearch(
 	subprojectFilter?: string,
 ): Promise<ScopedDocumentSearchHit[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const collected: ScopedDocumentSearchHit[] = [];
-
-	for (const scope of scopes) {
-		let cleanup: (() => void) | undefined;
-		try {
-			const core = await openScopeCore(scope);
-			const config = await core.filesystem.loadConfig({ useCache: false });
-			const projectName = scope.name ?? config?.projectName ?? scope.id;
-			const searchService = await core.getSearchService();
-			const contentStore = await core.getContentStore();
-			cleanup = () => {
-				searchService.dispose();
-				contentStore.dispose();
-			};
-			const hits = searchService
-				.search({ query, limit: options.limit, types: ["document"] })
-				.filter((hit): hit is DocumentSearchResult => hit.type === "document");
-			for (const result of hits) {
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					docsDir: core.filesystem.docsDir,
-					result,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes during aggregated search.
-		} finally {
-			cleanup?.();
-		}
-	}
+	const collected = await collectRows<ScopedDocumentSearchHit>(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const config = await core.filesystem.loadConfig();
+		const projectName = scope.name ?? config?.projectName ?? scope.id;
+		const hits = await core.searchRecords({ query, types: ["document"] });
+		return hits
+			.filter((hit): hit is DocumentSearchResult => hit.type === "document")
+			.map((result) => ({
+				subproject: scope.id,
+				treePath: scope.treePath,
+				projectName,
+				root: scope.root,
+				docsDir: core.fs.docsDir,
+				result,
+			}));
+	});
 
 	collected.sort((a, b) => (a.result.score ?? 1) - (b.result.score ?? 1));
 	return options.limit ? collected.slice(0, options.limit) : collected;
@@ -645,39 +554,18 @@ export async function collectSuperprojectDecisionSearch(
 ): Promise<ScopedDecisionSearchHit[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const statuses = parseListOption(options.status);
-	const collected: ScopedDecisionSearchHit[] = [];
-
-	for (const scope of scopes) {
-		let cleanup: (() => void) | undefined;
-		try {
-			const core = await openScopeCore(scope);
-			const config = await core.filesystem.loadConfig({ useCache: false });
-			const projectName = scope.name ?? config?.projectName ?? scope.id;
-			const searchService = await core.getSearchService();
-			const contentStore = await core.getContentStore();
-			cleanup = () => {
-				searchService.dispose();
-				contentStore.dispose();
-			};
-			const hits = searchService
-				.search({ query, types: ["decision"] })
-				.filter((hit): hit is DecisionSearchResult => hit.type === "decision");
-			for (const result of hits) {
-				if (statuses.length && !matchesCaseInsensitiveList(result.decision.status, statuses)) continue;
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName,
-					root: scope.root,
-					result,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes during aggregated search.
-		} finally {
-			cleanup?.();
-		}
-	}
+	const collected = await collectRows<ScopedDecisionSearchHit>(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const config = await core.filesystem.loadConfig();
+		const projectName = scope.name ?? config?.projectName ?? scope.id;
+		const hits = await core.searchRecords({ query, types: ["decision"] });
+		return hits
+			.filter(
+				(hit): hit is DecisionSearchResult =>
+					hit.type === "decision" && matchesCaseInsensitiveList(hit.decision.status, statuses),
+			)
+			.map((result) => ({ subproject: scope.id, treePath: scope.treePath, projectName, root: scope.root, result }));
+	});
 
 	collected.sort((a, b) => (a.result.score ?? 1) - (b.result.score ?? 1));
 	return options.limit ? collected.slice(0, options.limit) : collected;
@@ -698,29 +586,15 @@ export async function resolveSuperprojectDocumentForView(
 	superprojectRoot: string,
 	docSelector: string,
 ): Promise<ResolvedSuperprojectDocument> {
-	const scopes = await loadReadableScopes(superprojectRoot);
-	const matches: Array<{
-		scope: ReadableSubprojectScope;
-		projectName: string;
-		core: Core;
-		document: Document;
-	}> = [];
-
-	for (const scope of scopes) {
-		try {
-			const core = await openScopeCore(scope);
-			const document = await core.getDocument(docSelector);
-			if (document) {
-				const config = await core.filesystem.loadConfig({ useCache: false });
-				const projectName = scope.name ?? config?.projectName ?? scope.id;
-				matches.push({ scope, projectName, core, document });
-			}
-		} catch (error) {
-			if (error instanceof RecordRefusedError || isAmbiguousIdError(error)) {
-				throw error;
-			}
-		}
-	}
+	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
+		const core = new Core(scope.root);
+		const document = await core.getDocument(docSelector);
+		if (!document) return null;
+		const config = await core.fs.loadConfig();
+		return { scope, projectName: scope.name ?? config?.projectName ?? scope.id, core, document };
+	});
+	const matches = rows.filter((row) => row !== null);
 
 	if (matches.length === 0) return { kind: "not-found" };
 	if (matches.length > 1) {
@@ -748,29 +622,15 @@ export async function resolveSuperprojectDecisionForView(
 	superprojectRoot: string,
 	decisionId: string,
 ): Promise<ResolvedSuperprojectDecision> {
-	const scopes = await loadReadableScopes(superprojectRoot);
-	const matches: Array<{
-		scope: ReadableSubprojectScope;
-		projectName: string;
-		core: Core;
-		decision: Decision;
-	}> = [];
-
-	for (const scope of scopes) {
-		try {
-			const core = await openScopeCore(scope);
-			const decision = await core.getDecisionForView(decisionId);
-			if (decision) {
-				const config = await core.filesystem.loadConfig({ useCache: false });
-				const projectName = scope.name ?? config?.projectName ?? scope.id;
-				matches.push({ scope, projectName, core, decision });
-			}
-		} catch (error) {
-			if (error instanceof RecordRefusedError || isAmbiguousIdError(error)) {
-				throw error;
-			}
-		}
-	}
+	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
+		const core = await openScopeCore(scope);
+		const decision = await core.getDecisionForView(decisionId);
+		if (!decision) return null;
+		const config = await core.fs.loadConfig();
+		return { scope, projectName: scope.name ?? config?.projectName ?? scope.id, core, decision };
+	});
+	const matches = rows.filter((row) => row !== null);
 
 	if (matches.length === 0) return { kind: "not-found" };
 	if (matches.length > 1) {

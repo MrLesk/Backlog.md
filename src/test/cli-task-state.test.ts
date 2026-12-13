@@ -356,7 +356,9 @@ describe("CLI Integration", () => {
 		it("should preserve task content through state transitions", async () => {
 			const core = new Core(TEST_DIR);
 
-			// Create a task with rich content
+			// Keep both referenced IDs occupied when the draft returns to the board.
+			await core.createTaskFromInput({ title: "First prerequisite" }, false);
+			await core.createTaskFromInput({ title: "Second prerequisite" }, false);
 			const originalTask = {
 				id: "task-6",
 				title: "Content Preservation Test",

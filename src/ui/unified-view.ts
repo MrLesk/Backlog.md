@@ -218,7 +218,7 @@ export async function loadTasksForUnifiedView(
 		(async (
 			updateProgress: (message: string) => void,
 		): Promise<{ tasks: Task[]; statuses: string[]; readinessTasks?: Task[] }> => {
-			const tasks = await core.loadTasks(updateProgress);
+			const tasks = (await core.getContentStore(updateProgress)).getTasks();
 			const config = await core.filesystem.loadConfig();
 			return {
 				tasks,
@@ -310,11 +310,7 @@ export async function runUnifiedView(options: UnifiedViewOptions): Promise<strin
 		startWithDetailFocus: options.initialView === "task-detail",
 		startWithSearchFocus: Boolean(!options.selectedTask && options.filter?.searchQuery !== undefined),
 		tasks: baseTasks,
-		tasksLoader: async () => ({
-			tasks: baseTasks,
-			statuses: loaded.statuses,
-			readinessTasks: loaded.readinessTasks,
-		}),
+		tasksLoader: options.tasksLoader,
 		loadingScreenFactory: async () => null,
 		filter: options.filter,
 		milestoneMode: options.milestoneMode,

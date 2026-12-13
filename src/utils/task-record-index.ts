@@ -4,7 +4,12 @@ import { canonicalTaskId } from "./task-id.ts";
 import { isTerminalStatus } from "./terminal-status.ts";
 
 export type TaskDependencyRecord = Pick<Task, "id" | "status"> &
-	Partial<Pick<Task, "title" | "dependencies" | "filePath">>;
+	Partial<Pick<Task, "title" | "dependencies" | "filePath" | "checkoutDependency">>;
+
+/** A checkout can depend only on work present there. */
+export function checkoutDependency(task: TaskDependencyRecord): TaskDependencyRecord | null {
+	return task.checkoutDependency === undefined ? task : task.checkoutDependency;
+}
 
 /** A record found in the corpus a read is allowed to see. */
 export interface TaskRecord {
@@ -45,6 +50,7 @@ export function createTaskRecordIndex(options: {
 	archivedTasks?: TaskDependencyRecord[];
 	statuses?: readonly string[];
 	ambiguousIds?: ReadonlySet<string>;
+	checkoutOnly?: boolean;
 }): TaskRecordIndex {
 	const statuses = options.statuses?.length ? options.statuses : DEFAULT_STATUSES;
 	const records: TaskRecord[] = [];
@@ -54,7 +60,9 @@ export function createTaskRecordIndex(options: {
 	// failing closed on the collision its source saw rather than on the records that reached us.
 	for (const id of options.ambiguousIds ?? []) byIdentity.set(canonicalTaskId(id), "ambiguous");
 
-	const add = (task: TaskDependencyRecord, archived: boolean) => {
+	const add = (row: TaskDependencyRecord, archived: boolean) => {
+		const task = options.checkoutOnly ? checkoutDependency(row) : row;
+		if (!task) return;
 		const key = canonicalTaskId(task.id);
 		const existing = byIdentity.get(key);
 

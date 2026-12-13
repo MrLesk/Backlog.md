@@ -33,6 +33,27 @@ export async function openWorkspaceRecords(rootOrConfigPath: string): Promise<Co
 	return new WorkspaceRecords(root, projects);
 }
 
+/** Fetch at the destination before taking either lock. Re-read both records
+ * under their project locks, in the same order for promotion and demotion. */
+async function moveBetweenProjects<T>(
+	from: Core,
+	to: Core,
+	kind: "document" | "decision",
+	id: string,
+	move: () => Promise<T>,
+): Promise<T> {
+	await to.prepareAllocation(kind === "document" ? EntityType.Document : EntityType.Decision);
+	return from.fs.withProjectMoveLocks(to.fs, () => from.fs.withContentRecordLock(kind, id, move));
+}
+
+async function returningId(project: Core, type: EntityType.Document | EntityType.Decision, preferred?: string) {
+	if (preferred) {
+		const sameId = type === EntityType.Document ? documentIdsEqual : decisionIdsEqual;
+		if (!(await project.getOccupiedIds(type)).some((id) => sameId(id, preferred))) return preferred;
+	}
+	return project.generateNextId(type);
+}
+
 /** Move a decision from a mounted project into the workspace's own decisions store. */
 export async function promoteWorkspaceDecision(
 	rootOrConfigPath: string,
@@ -48,74 +69,71 @@ export async function promoteWorkspaceDecision(
 		);
 	const project = new Core(entry.path);
 	const workspace = new WorkspaceRecords(root, projects);
-	return await project.withCreateLock(() =>
-		project.filesystem.withContentRecordLock("decision", decisionId, async () => {
-			const source = await project.getDecision(decisionId);
-			if (source?.archived) throw new RecordRefusedError(`No active decision ${decisionId} in ${projectId}.`);
-			if (source?.supersededBy)
+	return moveBetweenProjects(project, workspace, "decision", decisionId, async () => {
+		const source = await project.getDecision(decisionId, "edit");
+		if (source?.archived) throw new RecordRefusedError(`No active decision ${decisionId} in ${projectId}.`);
+		if (source?.supersededBy)
+			throw new RecordRefusedError(
+				`Project decision ${source.id} names ${source.supersededBy} as its replacement. In project ${projectId}, clear its link with backlog --project ${projectId} decision edit <id> --superseded-by "".`,
+			);
+		if (source?.sourceQuestion) {
+			const { taskId, index } = source.sourceQuestion;
+			const task = await project.loadTaskById(taskId, { includeCrossBranch: false });
+			const pendingId = task?.questions?.find((question) => question.index === index)?.pendingDecisionId;
+			if (pendingId && decisionIdsEqual(pendingId, source.id))
 				throw new RecordRefusedError(
-					`Project decision ${source.id} names ${source.supersededBy} as its replacement. In project ${projectId}, clear its link with backlog --project ${projectId} decision edit <id> --superseded-by "".`,
+					`Finish promoting ${taskId} Q${index} to its project decision before moving ${source.id} to the workspace.`,
 				);
-			if (source?.sourceQuestion) {
-				const { taskId, index } = source.sourceQuestion;
-				const task = await project.loadTaskById(taskId, { includeCrossBranch: false });
-				const pendingId = task?.questions?.find((question) => question.index === index)?.pendingDecisionId;
-				if (pendingId && decisionIdsEqual(pendingId, source.id))
-					throw new RecordRefusedError(
-						`Finish promoting ${taskId} Q${index} to its project decision before moving ${source.id} to the workspace.`,
-					);
-			}
-			const referring = [
-				...(await project.listDecisions()),
-				...(await project.filesystem.listArchivedDecisions()),
-			].find((decision) => decision.supersededBy && decisionIdsEqual(decision.supersededBy, decisionId));
-			if (referring)
-				throw new RecordRefusedError(
-					`Project decision ${referring.id} names ${decisionId} as its replacement. ${referring.archived ? "Restore the archived decision, then clear or change" : "Clear or change"} its superseded_by before moving ${decisionId}.`,
-				);
-			const commitRemoval = await project.shouldAutoCommit();
-			return await workspace.withCreateLock(async () => {
-				const receipts = (await workspace.listDecisions()).filter(
-					(decision) =>
-						decision.sourceProject === entry.id &&
-						decision.pendingPromotion &&
-						decisionIdsEqual(decision.sourceDecisionId ?? "", decisionId),
-				);
-				if (receipts.length > 1)
-					throw new RecordRefusedError(
-						`Multiple workspace files claim an unfinished promotion of ${entry.id}/${decisionId}. Review the files before continuing.`,
-					);
-				const pending = receipts[0];
-				if (!source && !pending) throw new RecordRefusedError(`No active decision ${decisionId} in ${projectId}.`);
-				const id = pending?.id ?? (await workspace.generateNextId(EntityType.Decision));
-				return await workspace.filesystem.withContentRecordLock("decision", id, async () => {
-					const moved = await project.filesystem.moveDecisionToWorkspace(
-						source,
-						workspace.filesystem,
-						id,
-						entry.id,
-						pending,
-					);
-					if (commitRemoval && moved.pendingPromotion) {
-						const oldPath = project.filesystem.contentRecordFilePath("decision", {
-							...moved,
-							path: moved.pendingPromotion.sourceFile,
-						});
-						try {
-							if ((await project.gitOps.getIndexEntries(oldPath)).length > 0) await project.gitOps.addFile(oldPath);
-							await project.gitOps.commitFiles(`backlog: Move ${decisionId} to workspace as ${moved.id}`, [oldPath]);
-						} catch (error) {
-							throw new Error(
-								`Moved ${decisionId} to workspace ${moved.id}, but its deletion could not be committed in ${entry.id}. Retry the promotion to finish.`,
-								{ cause: error },
-							);
-						}
-					}
-					return await workspace.filesystem.finishDecisionPromotion(moved);
+		}
+		const referring = [
+			...(await project.fs.listDecisions()),
+			...(await project.filesystem.listArchivedDecisions()),
+		].find((decision) => decision.supersededBy && decisionIdsEqual(decision.supersededBy, decisionId));
+		if (referring)
+			throw new RecordRefusedError(
+				`Project decision ${referring.id} names ${decisionId} as its replacement. ${referring.archived ? "Restore the archived decision, then clear or change" : "Clear or change"} its superseded_by before moving ${decisionId}.`,
+			);
+		const commitRemoval = await project.shouldAutoCommit();
+
+		const receipts = (await workspace.fs.listDecisions()).filter(
+			(decision) =>
+				decision.sourceProject === entry.id &&
+				decision.pendingPromotion &&
+				decisionIdsEqual(decision.sourceDecisionId ?? "", decisionId),
+		);
+		if (receipts.length > 1)
+			throw new RecordRefusedError(
+				`Multiple workspace files claim an unfinished promotion of ${entry.id}/${decisionId}. Review the files before continuing.`,
+			);
+		const pending = receipts[0];
+		if (!source && !pending) throw new RecordRefusedError(`No active decision ${decisionId} in ${projectId}.`);
+		const id = pending?.id ?? (await workspace.generateNextId(EntityType.Decision));
+		return await workspace.filesystem.withContentRecordLock("decision", id, async () => {
+			const moved = await project.filesystem.moveDecisionToWorkspace(
+				source,
+				workspace.filesystem,
+				id,
+				entry.id,
+				pending,
+			);
+			if (commitRemoval && moved.pendingPromotion) {
+				const oldPath = project.filesystem.contentRecordFilePath("decision", {
+					...moved,
+					path: moved.pendingPromotion.sourceFile,
 				});
-			});
-		}),
-	);
+				try {
+					if ((await project.gitOps.getIndexEntries(oldPath)).length > 0) await project.gitOps.addFile(oldPath);
+					await project.gitOps.commitFiles(`backlog: Move ${decisionId} to workspace as ${moved.id}`, [oldPath]);
+				} catch (error) {
+					throw new Error(
+						`Moved ${decisionId} to workspace ${moved.id}, but its deletion could not be committed in ${entry.id}. Retry the promotion to finish.`,
+						{ cause: error },
+					);
+				}
+			}
+			return await workspace.filesystem.finishDecisionPromotion(moved);
+		});
+	});
 }
 
 /** Move a decision from the workspace's own decisions store down into a mounted project. */
@@ -127,76 +145,68 @@ export async function demoteWorkspaceDecision(
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
 	const workspace = new WorkspaceRecords(root, projects);
 
-	return await workspace.withCreateLock(() =>
-		workspace.filesystem.withContentRecordLock("decision", decisionId, async () => {
-			const source = await workspace.getDecision(decisionId);
-			if (!source || source.archived) {
-				throw new RecordRefusedError(`No active decision ${decisionId} in this workspace.`);
-			}
-			if (source.supersededBy) {
-				throw new RecordRefusedError(
-					`Workspace decision ${source.id} names ${source.supersededBy} as its replacement. Clear its link with backlog decision edit ${source.id} --superseded-by "" before demoting.`,
-				);
-			}
-			const referring = [
-				...(await workspace.listDecisions()),
-				...(await workspace.filesystem.listArchivedDecisions()),
-			].find((decision) => decision.supersededBy && decisionIdsEqual(decision.supersededBy, decisionId));
-			if (referring) {
-				throw new RecordRefusedError(
-					`Workspace decision ${referring.id} names ${decisionId} as its replacement. Clear or change its superseded_by before demoting ${decisionId}.`,
-				);
-			}
+	const loadSource = async () => {
+		const source = await workspace.getDecision(decisionId, "edit");
+		if (!source || source.archived) {
+			throw new RecordRefusedError(`No active decision ${decisionId} in this workspace.`);
+		}
+		return source;
+	};
+	const current = await loadSource();
+	const destination = targetProjectId?.trim() || current.sourceProject;
+	if (!destination)
+		throw new RecordRefusedError(
+			`Workspace decision ${decisionId} has no recorded source project. Pass --project <project> to choose the destination project.`,
+		);
+	const entry = requireWorkspaceProject(projects, destination, root);
+	const project = new Core(entry.path);
+	return moveBetweenProjects(workspace, project, "decision", decisionId, async () => {
+		const source = await loadSource();
+		if (source.supersededBy) {
+			throw new RecordRefusedError(
+				`Workspace decision ${source.id} names ${source.supersededBy} as its replacement. Clear its link with backlog decision edit ${source.id} --superseded-by "" before demoting.`,
+			);
+		}
+		const referring = [
+			...(await workspace.fs.listDecisions()),
+			...(await workspace.filesystem.listArchivedDecisions()),
+		].find((decision) => decision.supersededBy && decisionIdsEqual(decision.supersededBy, decisionId));
+		if (referring) {
+			throw new RecordRefusedError(
+				`Workspace decision ${referring.id} names ${decisionId} as its replacement. Clear or change its superseded_by before demoting ${decisionId}.`,
+			);
+		}
 
-			const chosenProject = targetProjectId?.trim() || source.sourceProject;
-			if (!chosenProject) {
-				throw new RecordRefusedError(
-					`Workspace decision ${decisionId} has no recorded source project. Pass --project <project> to choose the destination project.`,
-				);
-			}
-			const entry = requireWorkspaceProject(projects, chosenProject, root);
-			const project = new Core(entry.path);
-			const commitWorkspaceRemoval = await workspace.shouldAutoCommit();
-			const commitProjectAddition = await project.shouldAutoCommit();
+		if ((targetProjectId?.trim() || source.sourceProject) !== destination)
+			throw new RecordRefusedError("The destination project changed. Review the decision and try again.");
+		const commitWorkspaceRemoval = await workspace.shouldAutoCommit();
+		const commitProjectAddition = await project.shouldAutoCommit();
 
-			return await project.withCreateLock(async () => {
-				let destId: string | undefined;
-				if (source.sourceProject === entry.id && source.sourceDecisionId) {
-					const existingActive = await project.getDecision(source.sourceDecisionId);
-					const archived = await project.filesystem.listArchivedDecisions();
-					const existingArchived = archived.some((item) => decisionIdsEqual(item.id, source.sourceDecisionId ?? ""));
-					if (!existingActive && !existingArchived) {
-						destId = source.sourceDecisionId;
-					}
+		const destId = await returningId(
+			project,
+			EntityType.Decision,
+			source.sourceProject === entry.id ? source.sourceDecisionId : undefined,
+		);
+
+		return await project.filesystem.withContentRecordLock("decision", destId, async () => {
+			const workspaceOldPath = workspace.filesystem.contentRecordFilePath("decision", source);
+			const moved = await workspace.filesystem.moveDecisionFromWorkspace(source, project.filesystem, destId, entry.id);
+			if (commitWorkspaceRemoval) {
+				if ((await workspace.gitOps.getIndexEntries(workspaceOldPath)).length > 0) {
+					await workspace.gitOps.addFile(workspaceOldPath);
 				}
-				destId ??= await project.generateNextId(EntityType.Decision);
-
-				return await project.filesystem.withContentRecordLock("decision", destId, async () => {
-					const workspaceOldPath = workspace.filesystem.contentRecordFilePath("decision", source);
-					const moved = await workspace.filesystem.moveDecisionFromWorkspace(
-						source,
-						project.filesystem,
-						destId,
-						entry.id,
-					);
-					if (commitWorkspaceRemoval) {
-						if ((await workspace.gitOps.getIndexEntries(workspaceOldPath)).length > 0) {
-							await workspace.gitOps.addFile(workspaceOldPath);
-						}
-						await workspace.gitOps.commitFiles(`backlog: Demote ${decisionId} to ${entry.id}/${moved.id}`, [
-							workspaceOldPath,
-						]);
-					}
-					if (commitProjectAddition) {
-						const projectNewPath = project.filesystem.contentRecordFilePath("decision", moved);
-						await project.gitOps.addFile(projectNewPath);
-						await project.gitOps.commitFiles(`backlog: Receive ${moved.id} from workspace`, [projectNewPath]);
-					}
-					return { decision: moved, projectId: entry.id };
-				});
-			});
-		}),
-	);
+				await workspace.gitOps.commitFiles(`backlog: Demote ${decisionId} to ${entry.id}/${moved.id}`, [
+					workspaceOldPath,
+				]);
+			}
+			if (commitProjectAddition) {
+				const projectNewPath = project.filesystem.contentRecordFilePath("decision", moved);
+				await project.gitOps.addFile(projectNewPath);
+				await project.gitOps.commitFiles(`backlog: Receive ${moved.id} from workspace`, [projectNewPath]);
+			}
+			return { decision: moved, projectId: entry.id };
+		});
+	});
 }
 
 interface PreparedAssetTransfer {
@@ -388,55 +398,51 @@ export async function promoteWorkspaceDocument(
 	const project = new Core(entry.path);
 	const workspace = new WorkspaceRecords(root, projects);
 
-	return await project.withCreateLock(() =>
-		project.filesystem.withContentRecordLock("document", docId, async () => {
-			const rawSource = await project.getDocument(docId);
-			if (rawSource?.kind === "file") {
-				throw new RecordRefusedError(
-					`Ordinary Markdown file ./${rawSource.path} has no managed ID. Run backlog --project ${projectId} doc adopt ./${rawSource.path} before promoting it.`,
-				);
-			}
-			const source = rawSource ?? null;
-			if (source?.archived) {
-				throw new RecordRefusedError(`No active document ${docId} in ${projectId}.`);
-			}
-			const commitProjectRemoval = await project.shouldAutoCommit();
-			const commitWorkspaceAddition = await workspace.shouldAutoCommit();
+	return moveBetweenProjects(project, workspace, "document", docId, async () => {
+		const rawSource = await project.getDocument(docId, undefined, "edit");
+		if (rawSource?.kind === "file") {
+			throw new RecordRefusedError(
+				`Ordinary Markdown file ./${rawSource.path} has no managed ID. Run backlog --project ${projectId} doc adopt ./${rawSource.path} before promoting it.`,
+			);
+		}
+		const source = rawSource ?? null;
+		if (source?.archived) {
+			throw new RecordRefusedError(`No active document ${docId} in ${projectId}.`);
+		}
+		const commitProjectRemoval = await project.shouldAutoCommit();
+		const commitWorkspaceAddition = await workspace.shouldAutoCommit();
 
-			return await workspace.withCreateLock(async () => {
-				const receipts = (await workspace.listDocuments()).filter(
-					(doc): doc is ManagedDocument =>
-						doc.kind !== "file" &&
-						doc.sourceProject === entry.id &&
-						Boolean(doc.pendingPromotion) &&
-						documentIdsEqual(doc.sourceDocumentId ?? "", docId),
-				);
-				if (receipts.length > 1) {
-					throw new RecordRefusedError(
-						`Multiple workspace files claim an unfinished promotion of ${entry.id}/${docId}. Review the files before continuing.`,
-					);
-				}
-				const pending = receipts[0];
-				if (!source && !pending) {
-					throw new RecordRefusedError(`No active document ${docId} in ${projectId}.`);
-				}
-				const id = pending?.id ?? (await workspace.generateNextId(EntityType.Document));
-				return await workspace.filesystem.withContentRecordLock("document", id, () =>
-					executeLockedDocumentPromotion({
-						project,
-						workspace,
-						source,
-						pending,
-						id,
-						projectId: entry.id,
-						docId,
-						commitProjectRemoval,
-						commitWorkspaceAddition,
-					}),
-				);
-			});
-		}),
-	);
+		const receipts = (await workspace.fs.listDocuments()).filter(
+			(doc): doc is ManagedDocument =>
+				doc.kind !== "file" &&
+				doc.sourceProject === entry.id &&
+				Boolean(doc.pendingPromotion) &&
+				documentIdsEqual(doc.sourceDocumentId ?? "", docId),
+		);
+		if (receipts.length > 1) {
+			throw new RecordRefusedError(
+				`Multiple workspace files claim an unfinished promotion of ${entry.id}/${docId}. Review the files before continuing.`,
+			);
+		}
+		const pending = receipts[0];
+		if (!source && !pending) {
+			throw new RecordRefusedError(`No active document ${docId} in ${projectId}.`);
+		}
+		const id = pending?.id ?? (await workspace.generateNextId(EntityType.Document));
+		return await workspace.filesystem.withContentRecordLock("document", id, () =>
+			executeLockedDocumentPromotion({
+				project,
+				workspace,
+				source,
+				pending,
+				id,
+				projectId: entry.id,
+				docId,
+				commitProjectRemoval,
+				commitWorkspaceAddition,
+			}),
+		);
+	});
 }
 
 /** Move a managed document from the workspace's own docs store down into a mounted project. */
@@ -448,74 +454,74 @@ export async function demoteWorkspaceDocument(
 	const { root, projects } = await workspaceRecordLocation(rootOrConfigPath);
 	const workspace = new WorkspaceRecords(root, projects);
 
-	return await workspace.withCreateLock(() =>
-		workspace.filesystem.withContentRecordLock("document", docId, async () => {
-			const rawSource = await workspace.getDocument(docId);
-			if (rawSource?.kind === "file") {
-				throw new RecordRefusedError(
-					`Ordinary Markdown file ./${rawSource.path} has no managed ID. Run backlog doc adopt ./${rawSource.path} before demoting it.`,
+	const loadSource = async () => {
+		const rawSource = await workspace.getDocument(docId, undefined, "edit");
+		if (rawSource?.kind === "file") {
+			throw new RecordRefusedError(
+				`Ordinary Markdown file ./${rawSource.path} has no managed ID. Run backlog doc adopt ./${rawSource.path} before demoting it.`,
+			);
+		}
+		const source = rawSource ?? null;
+		if (!source || source.archived) {
+			throw new RecordRefusedError(`No active document ${docId} in this workspace.`);
+		}
+
+		return source;
+	};
+	const current = await loadSource();
+	const chosenProject = targetProjectId?.trim() || current.sourceProject;
+	if (!chosenProject) {
+		throw new RecordRefusedError(
+			`Workspace document ${docId} has no recorded source project. Pass --project <project> to choose the destination project.`,
+		);
+	}
+	const entry = requireWorkspaceProject(projects, chosenProject, root);
+	const project = new Core(entry.path);
+	return moveBetweenProjects(workspace, project, "document", docId, async () => {
+		const source = await loadSource();
+		if ((targetProjectId?.trim() || source.sourceProject) !== chosenProject)
+			throw new RecordRefusedError("The destination project changed. Review the document and try again.");
+		const commitWorkspaceRemoval = await workspace.shouldAutoCommit();
+		const commitProjectAddition = await project.shouldAutoCommit();
+
+		const destId = await returningId(
+			project,
+			EntityType.Document,
+			source.sourceProject === entry.id ? source.sourceDocumentId : undefined,
+		);
+
+		return await project.filesystem.withContentRecordLock("document", destId, async () => {
+			const workspaceOldPath = workspace.filesystem.contentRecordFilePath("document", source);
+			const assetTransfer = await copyReferencedAssetsToDestination(workspace, project, source.rawContent);
+			const rewriteBody =
+				assetTransfer.renamedAssets.size > 0
+					? (body: string) => rewriteAssetFilenameReferences(body, assetTransfer.renamedAssets)
+					: undefined;
+
+			const moved = await workspace.filesystem.moveDocumentFromWorkspace(
+				source,
+				project.filesystem,
+				destId,
+				rewriteBody,
+			);
+			const removedAssets = await cleanupExclusivelyMovedAssets(workspace, assetTransfer.copiedSourceFiles);
+
+			if (commitWorkspaceRemoval) {
+				await commitRemovedRecordPaths(
+					workspace,
+					[workspaceOldPath, ...removedAssets],
+					`backlog: Demote ${docId} to ${entry.id}/${moved.id}`,
 				);
 			}
-			const source = rawSource ?? null;
-			if (!source || source.archived) {
-				throw new RecordRefusedError(`No active document ${docId} in this workspace.`);
-			}
-
-			const chosenProject = targetProjectId?.trim() || source.sourceProject;
-			if (!chosenProject) {
-				throw new RecordRefusedError(
-					`Workspace document ${docId} has no recorded source project. Pass --project <project> to choose the destination project.`,
+			if (commitProjectAddition) {
+				const projectNewPath = project.filesystem.contentRecordFilePath("document", moved);
+				await commitAddedRecordPaths(
+					project,
+					[projectNewPath, ...assetTransfer.destAssetPaths],
+					`backlog: Receive ${moved.id} from workspace`,
 				);
 			}
-			const entry = requireWorkspaceProject(projects, chosenProject, root);
-			const project = new Core(entry.path);
-			const commitWorkspaceRemoval = await workspace.shouldAutoCommit();
-			const commitProjectAddition = await project.shouldAutoCommit();
-
-			return await project.withCreateLock(async () => {
-				let destId: string | undefined;
-				if (source.sourceProject === entry.id && source.sourceDocumentId) {
-					const existing = await project.getDocument(source.sourceDocumentId);
-					if (!existing) {
-						destId = source.sourceDocumentId;
-					}
-				}
-				destId ??= await project.generateNextId(EntityType.Document);
-
-				return await project.filesystem.withContentRecordLock("document", destId, async () => {
-					const workspaceOldPath = workspace.filesystem.contentRecordFilePath("document", source);
-					const assetTransfer = await copyReferencedAssetsToDestination(workspace, project, source.rawContent);
-					const rewriteBody =
-						assetTransfer.renamedAssets.size > 0
-							? (body: string) => rewriteAssetFilenameReferences(body, assetTransfer.renamedAssets)
-							: undefined;
-
-					const moved = await workspace.filesystem.moveDocumentFromWorkspace(
-						source,
-						project.filesystem,
-						destId,
-						rewriteBody,
-					);
-					const removedAssets = await cleanupExclusivelyMovedAssets(workspace, assetTransfer.copiedSourceFiles);
-
-					if (commitWorkspaceRemoval) {
-						await commitRemovedRecordPaths(
-							workspace,
-							[workspaceOldPath, ...removedAssets],
-							`backlog: Demote ${docId} to ${entry.id}/${moved.id}`,
-						);
-					}
-					if (commitProjectAddition) {
-						const projectNewPath = project.filesystem.contentRecordFilePath("document", moved);
-						await commitAddedRecordPaths(
-							project,
-							[projectNewPath, ...assetTransfer.destAssetPaths],
-							`backlog: Receive ${moved.id} from workspace`,
-						);
-					}
-					return { document: moved, projectId: entry.id };
-				});
-			});
-		}),
-	);
+			return { document: moved, projectId: entry.id };
+		});
+	});
 }

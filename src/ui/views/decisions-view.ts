@@ -265,12 +265,15 @@ export async function mountDecisionsTab(
 		ctx.screen.render();
 	};
 
+	let generation = 0;
 	const reload = async () => {
+		const version = ++generation;
 		const [activeList, archivedList, config] = await Promise.all([
 			ctx.core.listDecisions(),
 			ctx.core.listArchivedDecisions(),
 			ctx.core.filesystem.loadConfig(),
 		]);
+		if (version !== generation) return;
 		allDecisions = [...activeList, ...archivedList];
 		configuredStatuses = getDecisionStatusValues(config ?? undefined);
 
@@ -371,7 +374,7 @@ export async function mountDecisionsTab(
 	const handleEdit = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected || selected.archived) return;
+			if (!selected || selected.recordSource || selected.archived) return;
 			const filePath = ctx.core.filesystem.contentRecordFilePath("decision", selected);
 			const ok = await ctx.core.openEditor(filePath, ctx.screen);
 			preferredId = selected.id;
@@ -387,7 +390,7 @@ export async function mountDecisionsTab(
 	const handleAccept = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected || selected.archived) return;
+			if (!selected || selected.recordSource || selected.archived) return;
 			const caps = resolveDecisionCapabilities(selected, configuredStatuses);
 			if (!caps.canAccept) return;
 			const updated = await ctx.core.acceptDecision(selected.id);
@@ -400,7 +403,7 @@ export async function mountDecisionsTab(
 	const handleReject = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected || selected.archived) return;
+			if (!selected || selected.recordSource || selected.archived) return;
 			const caps = resolveDecisionCapabilities(selected, configuredStatuses);
 			if (!caps.canReject) return;
 			const ok = await openConfirmPopup({
@@ -419,7 +422,7 @@ export async function mountDecisionsTab(
 	const handleArchive = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected || selected.archived) return;
+			if (!selected || selected.recordSource || selected.archived) return;
 			const ok = await openConfirmPopup({
 				screen: ctx.screen,
 				title: "Archive Decision",
@@ -435,7 +438,7 @@ export async function mountDecisionsTab(
 	const handleRestore = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected?.archived) return;
+			if (!selected?.archived || selected.recordSource) return;
 			await ctx.core.restoreContentRecord("decision", selected.id);
 			ctx.onDataChanged?.();
 			await reload();
@@ -445,7 +448,7 @@ export async function mountDecisionsTab(
 	const handleDelete = () =>
 		runModal(async () => {
 			const selected = currentDecision();
-			if (!selected?.archived) return;
+			if (!selected?.archived || selected.recordSource) return;
 			const ok = await openConfirmPopup({
 				screen: ctx.screen,
 				title: "Delete Archived Decision",
@@ -489,6 +492,15 @@ export async function mountDecisionsTab(
 	keys.bind(["x", "X"], () => void handleDelete());
 	keys.bind(["y", "Y"], () => void handleYank());
 
+	const store = await ctx.core.getContentStore();
+	const unsubscribe = store.subscribe(
+		(event) => {
+			if (event.type === "documents") return;
+			preferredId ??= currentDecision()?.id;
+			void reload().catch((error) => actionBar.showNotice(error instanceof Error ? error.message : String(error)));
+		},
+		{ emitCurrent: false },
+	);
 	await reload();
 	decisionList.focus();
 
@@ -497,6 +509,8 @@ export async function mountDecisionsTab(
 		focus: () => decisionList.focus(),
 		onResize: () => actionBar.refresh(),
 		destroy: () => {
+			unsubscribe();
+			generation++;
 			keys.unbindAll();
 			actionBar.destroy();
 			filterStrip.destroy();

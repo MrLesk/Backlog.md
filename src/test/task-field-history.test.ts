@@ -1,0 +1,440 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdir, rename, symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { $ } from "bun";
+import { Core } from "../core/backlog.ts";
+import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
+import { readProjectTaskList } from "../core/workspace.ts";
+import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
+
+describe("actual changes in task history", () => {
+	let dir: string;
+	let path: string;
+	let now: number;
+	let core: Core;
+	async function commit(minutes: number, status: string, labels: string[] = [], body = "Base", fieldTime?: string) {
+		const date = new Date(now + minutes * 60_000).toISOString();
+		const stamp = fieldTime ? `field_updated_at:\n  status: '${fieldTime}'\n` : "";
+		await Bun.write(
+			path,
+			`---
+id: TASK-1
+title: History
+status: ${status}
+labels: ${JSON.stringify(labels)}
+created_date: '2025-01-02T03:04:05Z'
+${stamp}---
+
+${body}
+`,
+		);
+		await $`git add backlog`.cwd(dir).quiet();
+		await $`git commit -m ${String(minutes)}`
+			.cwd(dir)
+			.env({ ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })
+			.quiet();
+	}
+
+	beforeEach(async () => {
+		dir = createUniqueTestDir("field-history");
+		await mkdir(dir, { recursive: true });
+		await $`git init -b main`.cwd(dir).quiet();
+		core = new Core(dir);
+		await initializeTestProject(core, "History", true);
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await core.fs.saveConfig({ ...config, checkActiveBranches: true, remoteOperations: false });
+		path = join(core.fs.tasksDir, "task-1 - History.md");
+		now = Date.now() - 3_600_000;
+		await commit(0, "To Do");
+		await $`git switch -c feature`.cwd(dir).quiet();
+	});
+
+	afterEach(async () => {
+		core.disposeContentStore();
+		await safeCleanup(dir);
+	});
+
+	it("keeps a task's decisions, document and dependency at its captured commit when main and the branch move", async () => {
+		await Bun.write(join(core.fs.docsDir, "Design.MD"), "---\nid: doc-4\ntitle: Branch guide\n---\n# Branch doc\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, "choice.md"),
+			"---\nid: decision-9\ntitle: Branch rule\nstatus: accepted\n---\n## Decision\nAllowed.\n",
+		);
+		await core.createTaskFromInput(
+			{ title: "Branch only", decisions: ["decision-9"], documentation: ["doc-4"], dependencies: ["TASK-1"] },
+			false,
+		);
+		await commit(2, "Done");
+		await $`git switch main`.cwd(dir).quiet();
+		const branchTask = await core.getTask("2");
+		if (!branchTask) throw new Error("Missing branch record");
+		await $`git switch feature`.cwd(dir).quiet();
+		await Bun.write(
+			join(core.fs.decisionsDir, "choice.md"),
+			"---\nid: decision-9\ntitle: Later rule\nstatus: rejected\n---\n",
+		);
+		await commit(3, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		const detail = await loadTaskDetail(core, branchTask);
+		expect(detail.resolvedDecisions).toEqual([{ id: "decision-9", title: "Branch rule", status: "accepted" }]);
+		expect(detail.decisionNotices).toBeUndefined();
+		expect(detail.resolvedDocuments).toEqual([
+			{ id: "doc-4", selector: "doc-4", title: "Branch guide", path: "Design.MD" },
+		]);
+		expect(detail.dependencyGraph.nodes.find((node) => node.id === "TASK-1")?.completed).toBe(true);
+		expect(detail.readiness.isReady).toBe(true);
+		expect(detail.capabilities.canEdit).toBe(false);
+		expect((await core.getDecision("9"))?.title).toBe("Later rule");
+		expect((await core.getDocument("4"))?.title).toBe("Branch guide");
+		expect(await core.getDocumentViewText("./Design.MD")).toContain("# Branch doc");
+	});
+
+	it("loads branch documents and decisions without opening tasks and keeps them read-only", async () => {
+		await Bun.write(join(core.fs.docsDir, "Design.MD"), "---\nid: doc-4\ntitle: Branch guide\n---\n# Branch doc\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, "choice.md"),
+			"---\nid: decision-9\ntitle: Branch rule\nstatus: accepted\n---\n## Decision\nAllowed.\n",
+		);
+		await Bun.write(join(core.fs.docsDir, "README.md"), "# Loose note\n");
+		await commit(3, "Done");
+		await $`git switch main`.cwd(dir).quiet();
+		const read = core.fs.listTasks;
+		core.fs.listTasks = async () => {
+			throw new Error("Should not load tasks");
+		};
+		try {
+			const result = await core.searchRecords({ query: "Branch", types: ["document", "decision"] });
+			expect(result.map((hit) => hit.type).sort()).toEqual(["decision", "document"]);
+			expect((await core.listDocuments()).map((doc) => doc.path)).toEqual(["Design.MD", "README.md"]);
+			expect((await core.listDecisions()).map((dec) => dec.path)).toEqual(["choice.md"]);
+		} finally {
+			core.fs.listTasks = read;
+		}
+		expect((await core.getDecisionDetail("9"))?.capabilities.canAccept).toBe(false);
+		expect((await core.getDocumentDetail("./Design.MD"))?.capabilities.canEdit).toBe(false);
+		await expect(core.updateDocumentFromInput({ id: "4", title: "Local edit" })).rejects.toThrow();
+		await expect(core.updateDecisionFromInput("9", { title: "Local decision" })).rejects.toThrow();
+		expect(await core.fs.listDocuments()).toEqual([]);
+		expect(await core.fs.listDecisions()).toEqual([]);
+		expect((await core.createDocumentFromInput({ title: "Local" })).id).toBe("doc-5");
+		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-10");
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"reserves a linked document only in the Git trees that contain the link",
+		async () => {
+			await mkdir(core.fs.docsDir, { recursive: true });
+			await Bun.write(join(dir, "shared.md"), "---\nid: doc-8\ntitle: Shared guide\n---\n");
+			await symlink("../../shared.md", join(core.fs.docsDir, "guide.md"));
+			await $`git add backlog shared.md`.cwd(dir).quiet();
+			await $`git commit -m link`.cwd(dir).quiet();
+			await $`git switch -c second main`.cwd(dir).quiet();
+			await Bun.write(join(core.fs.docsDir, "second.md"), "---\nid: doc-3\ntitle: Unrelated guide\n---\n");
+			await commit(3, "To Do");
+			await $`git switch main`.cwd(dir).quiet();
+			expect((await core.createDocumentFromInput({ title: "Next document" })).id).toBe("doc-9");
+		},
+	);
+
+	it("keeps the latest whole document and decision across two descendants of a branch-only creation", async () => {
+		const draft = join(core.fs.docsDir, "draft.md");
+		const choice = join(core.fs.decisionsDir, "policy.md");
+		await Bun.write(draft, "---\nid: doc-4\ntitle: First version\n---\n\nDraft\n");
+		await Bun.write(choice, "---\nid: decision-9\ntitle: Policy\nstatus: proposed\n---\n");
+		await commit(1, "To Do");
+		await $`git switch -c revision`.cwd(dir).quiet();
+		const final = join(core.fs.docsDir, "final guide.md");
+		await rename(draft, final);
+		await Bun.write(final, "---\nid: doc-4\ntitle: Published\n---\n\nEdited\n");
+		await Bun.write(choice, "---\nid: decision-9\ntitle: Policy\nstatus: accepted\n---\n");
+		await commit(2, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		expect(await core.listDocuments()).toMatchObject([{ id: "doc-4", title: "Published", path: "final guide.md" }]);
+		expect(await core.listDecisions()).toMatchObject([{ id: "decision-9", status: "accepted" }]);
+		expect(await core.getDocumentViewText("doc-4")).toContain("Edited");
+	});
+
+	it("keeps conflicting adoptions of different tracked paths separate", async () => {
+		const a = join(core.fs.docsDir, "a.md");
+		const b = join(core.fs.docsDir, "b.md");
+		const shared = join(core.fs.docsDir, "common.md");
+		for (const file of [a, b, shared]) await Bun.write(file, "# Pending\n");
+		await commit(1, "To Do");
+		await $`git branch -f main HEAD`.cwd(dir).quiet();
+		await Bun.write(a, "---\nid: doc-1\ntitle: Guide A\n---\n");
+		await Bun.write(shared, "---\nid: doc-2\ntitle: Common feature\n---\n");
+		await commit(2, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await Bun.write(b, "---\nid: doc-1\ntitle: Guide B\n---\n");
+		await Bun.write(shared, "---\nid: doc-2\ntitle: Common main\n---\n");
+		await commit(3, "To Do");
+		for (const branch of ["main", "feature"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			const docs = await core.listDocuments();
+			expect(docs.map((doc) => doc.title).sort()).toEqual(["Common main", "Guide A", "Guide B"]);
+			await expect(core.getDocument("1")).rejects.toThrow(/ambiguous/i);
+			await expect(core.updateDocumentFromInput({ id: "1", title: "Wrong" })).rejects.toThrow(/ambiguous/i);
+			expect((await core.getDocument("2"))?.title).toBe("Common main");
+			expect((await $`git status --porcelain`.cwd(dir).text()).trim()).toBe("");
+		}
+	});
+
+	it("keeps subsequent edits connected to a squashed task, document and decision", async () => {
+		const { task: second } = await core.createTaskFromInput({ title: "Squashed" }, false);
+		const doc = join(core.fs.docsDir, "notes.md");
+		const decision = join(core.fs.decisionsDir, "policy.md");
+		const writeLibrary = async (version: string) => {
+			await Bun.write(doc, `---\nid: doc-3\ntitle: Notes ${version}\n---\n`);
+			await Bun.write(decision, `---\nid: decision-4\ntitle: Policy ${version}\nstatus: proposed\n---\n`);
+		};
+		await writeLibrary("first");
+		await commit(1, "To Do");
+		await core.updateTaskFromInput(second.id, { status: "In Progress" }, false);
+		await writeLibrary("second");
+		await commit(2, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --squash feature`.cwd(dir).quiet();
+		await commit(3, "To Do");
+		await core.updateTaskFromInput(second.id, { addLabels: ["review"] }, false);
+		await writeLibrary("third");
+		const check = async () => {
+			expect(await core.getTask(second.id)).toMatchObject({ status: "In Progress", labels: ["review"] });
+			expect((await core.getDocument("3"))?.title).toBe("Notes third");
+			expect((await core.getDecision("4"))?.title).toBe("Policy third");
+		};
+		await check();
+		await commit(4, "To Do");
+		await check();
+		await $`git switch feature`.cwd(dir).quiet();
+		await check();
+	});
+
+	it("detects unrelated creations instead of editing the local claimant of a duplicate ID or path", async () => {
+		const doc = join(core.fs.docsDir, "design.md");
+		const choice = join(core.fs.decisionsDir, "policy.md");
+		const loose = join(core.fs.docsDir, "README.md");
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Notes on feature\n---\n");
+		await Bun.write(choice, "---\nid: decision-9\ntitle: Feature policy\nstatus: proposed\n---\n");
+		await Bun.write(loose, "# Feature\n");
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Other notes\n---\n");
+		await Bun.write(choice, "---\nid: decision-9\ntitle: Local policy\nstatus: proposed\n---\n");
+		await Bun.write(loose, "# Local\n");
+		await commit(2, "To Do");
+		await expect(core.getDecision("9")).rejects.toThrow(/ambiguous/i);
+		await expect(core.getDocument("4")).rejects.toThrow(/ambiguous/i);
+		await expect(core.getDocument("./README.md")).rejects.toThrow(/ambiguous/i);
+		await expect(core.updateDocumentFromInput({ id: "4", title: "Wrong" })).rejects.toThrow(/ambiguous/i);
+		await expect(core.updateDecisionFromInput("9", { title: "Wrong" })).rejects.toThrow(/ambiguous/i);
+		expect((await core.getStoredDocument("4"))?.title).toBe("Other notes");
+		expect((await core.getStoredDecision("9"))?.title).toBe("Local policy");
+	});
+
+	it("keeps a copied task ambiguous when the source path is inherited on the other branch", async () => {
+		await Bun.write(join(core.fs.tasksDir, "task-1 - Copy.md"), await Bun.file(path).text());
+		await $`git add backlog`.cwd(dir).quiet();
+		await $`git commit -m copy`.cwd(dir).quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+		await expect(core.updateTaskFromInput("1", { status: "Done" }, false)).rejects.toThrow(/ambiguous/i);
+		expect((await core.fs.loadTask("1"))?.status).toBe("To Do");
+	});
+
+	it("keeps copied documents and decisions ambiguous even when the originals did not change", async () => {
+		const doc = join(core.fs.docsDir, "Note.md");
+		const choice = join(core.fs.decisionsDir, "Original.md");
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Shared note\n---\n");
+		await Bun.write(choice, "---\nid: decision-9\ntitle: Shared choice\nstatus: accepted\n---\n");
+		await commit(1, "To Do");
+		await $`git branch -f main HEAD`.cwd(dir).quiet();
+		await Bun.write(join(core.fs.docsDir, "Copy.md"), await Bun.file(doc).text());
+		await Bun.write(join(core.fs.decisionsDir, "Copy.md"), await Bun.file(choice).text());
+		await commit(2, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await expect(core.getDocument("4")).rejects.toThrow(/ambiguous/i);
+		await expect(core.getDecision("9")).rejects.toThrow(/ambiguous/i);
+		await expect(core.updateDocumentFromInput({ id: "4", title: "Wrong" })).rejects.toThrow(/ambiguous/i);
+		await expect(core.updateDecisionFromInput("9", { title: "Wrong" })).rejects.toThrow(/ambiguous/i);
+	});
+
+	it("checks a branch task's inherited dependency in its own commit in every list and detail", async () => {
+		await core.createTaskFromInput({ title: "Only on feature", dependencies: ["TASK-1"] }, false);
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(2, "Done");
+		const branchTask = await core.getTask("2");
+		if (!branchTask) throw new Error("Missing branch task");
+		expect((await loadTaskDetail(core, branchTask)).readiness).toMatchObject({
+			isReady: false,
+			blockingDependencies: ["TASK-1"],
+		});
+		const rows = await loadTaskListItems(core, [branchTask]);
+		expect(rows[0]).toMatchObject({ isReady: false, isBlocked: true, flow: { blockers: ["TASK-1"] } });
+		const project = await readProjectTaskList(core);
+		expect(project.tasks.find((task) => task.id === "TASK-2")?.isReady).toBe(false);
+	});
+
+	it("dates a manual document edit by the changing commit when inherited frontmatter is stale", async () => {
+		const doc = join(core.fs.docsDir, "guide.md");
+		const write = (title: string) =>
+			Bun.write(doc, `---\nid: doc-1\ntitle: ${title}\nupdated_date: '2023-02-01T10:00:00Z'\n---\n`);
+		await write("Base");
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --ff-only feature`.cwd(dir).quiet();
+		await write("Main");
+		await commit(4, "To Do");
+		await $`git switch feature`.cwd(dir).quiet();
+		await write("Feature");
+		await commit(2, "To Do");
+		expect((await core.getDocument("1"))?.title).toBe("Main");
+		await $`git switch main`.cwd(dir).quiet();
+		expect((await core.getDocument("1"))?.title).toBe("Main");
+	});
+
+	it("uses actual legacy edits on both sides, independent of the current checkout", async () => {
+		await commit(5, "Done");
+		await commit(20, "Done", ["urgent"]);
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(10, "In Progress");
+		await commit(15, "In Progress", [], "Main body");
+		for (const branch of ["main", "feature", "main"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			expect(await core.getTask("1")).toMatchObject({
+				status: "In Progress",
+				labels: ["urgent"],
+				rawContent: "Main body",
+			});
+		}
+	});
+
+	it("recognizes an actual revert to the exact starting bytes", async () => {
+		await commit(5, "In Progress");
+		await commit(15, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(10, "Done");
+		expect((await core.getTask("1"))?.status).toBe("To Do");
+		await $`git switch feature`.cwd(dir).quiet();
+		expect((await core.getTask("1"))?.status).toBe("To Do");
+	});
+
+	it("dates a Git revert that restores older field and document timestamps by the revert itself", async () => {
+		const doc = join(core.fs.docsDir, "guide.md");
+		const at = (minute: number) => new Date(now + minute * 60_000).toISOString();
+		const save = async (minute: number, status: string, title: string) => {
+			await Bun.write(doc, `---\nid: doc-1\ntitle: ${title}\nupdated_date: '${at(minute)}'\n---\n`);
+			await commit(minute, status, [], "Base", at(minute));
+		};
+		await save(1, "To Do", "Base");
+		await $`git branch -f main HEAD`.cwd(dir).quiet();
+		await save(5, "In Progress", "Feature");
+		await $`git revert --no-edit HEAD`
+			.cwd(dir)
+			.env({ ...process.env, GIT_AUTHOR_DATE: at(15), GIT_COMMITTER_DATE: at(15) })
+			.quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		await save(10, "Done", "Main");
+		for (const branch of ["main", "feature"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			expect([(await core.getTask("1"))?.status, (await core.getDocument("1"))?.title]).toEqual(["To Do", "Base"]);
+		}
+	});
+
+	it("uses the original change time when a merge carries a value forward", async () => {
+		await commit(5, "Done");
+		await $`git switch -c release HEAD~1`.cwd(dir).quiet();
+		await Bun.write(join(dir, "untouched.txt"), "unrelated");
+		await $`git add untouched.txt`.cwd(dir).quiet();
+		await $`git commit -m "unrelated"`.cwd(dir).quiet();
+		await $`git merge --no-ff feature -m integrated`.cwd(dir).quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(10, "In Progress");
+		expect((await core.getTask("1"))?.status).toBe("In Progress");
+	});
+
+	it("keeps the original status change across two merges with opposite first parents", async () => {
+		await commit(5, "Done");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(10, "To Do", [], "Main body");
+		const initialMain = (await $`git rev-parse HEAD`.cwd(dir).text()).trim();
+		await $`git merge --no-ff feature -m integrated`.cwd(dir).quiet();
+		await $`git switch feature`.cwd(dir).quiet();
+		await $`git merge --no-ff ${initialMain} -m integrated`.cwd(dir).quiet();
+		await commit(20, "In Progress", [], "Main body");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(25, "Done", ["urgent"], "Main body");
+		for (const branch of ["main", "feature"]) {
+			await $`git switch ${branch}`.cwd(dir).quiet();
+			expect(await core.getTask("1")).toMatchObject({
+				status: "In Progress",
+				labels: ["urgent"],
+				rawContent: "Main body",
+			});
+		}
+	});
+
+	it("reads edits to both original histories after merging two previously unrelated repositories", async () => {
+		await commit(5, "Done");
+		await $`git switch --orphan imported`.cwd(dir).quiet();
+		const second = join(dir, "backlog", "tasks", "task-2 - Imported.md");
+		const imported = "---\nid: TASK-2\ntitle: Imported\nstatus: To Do\n---\n";
+		await Bun.write(second, imported);
+		await $`git add backlog`.cwd(dir).quiet();
+		await $`git commit -m imported`.cwd(dir).quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --allow-unrelated-histories imported -m combined`.cwd(dir).quiet();
+		await $`git switch imported`.cwd(dir).quiet();
+		await Bun.write(second, imported.replace("To Do", "In Progress"));
+		await $`git commit -am started`.cwd(dir).quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		expect(await core.getTask("1")).toMatchObject({ status: "Done" });
+		expect(await core.getTask("2")).toMatchObject({ status: "In Progress" });
+	});
+
+	it("discards files read during a switch away and back to the same commit", async () => {
+		await commit(5, "Done");
+		const lists = core.fs.readWorkingCopyTaskLists.bind(core.fs);
+		let switched = false;
+		core.fs.readWorkingCopyTaskLists = async (...args) => {
+			if (switched) return lists(...args);
+			switched = true;
+			await $`git switch main`.cwd(dir).quiet();
+			const earlier = await lists(...args);
+			await $`git switch feature`.cwd(dir).quiet();
+			return earlier;
+		};
+		expect((await core.loadTasks()).map((task) => task.status)).toEqual(["Done"]);
+	});
+
+	it("prefers an edit made on top of a change committed in the same second", async () => {
+		await commit(5, "Done");
+		await $`git switch -c revision`.cwd(dir).quiet();
+		await commit(5, "In Progress");
+		await $`git switch main`.cwd(dir).quiet();
+		expect((await core.getTask("1"))?.status).toBe("In Progress");
+	});
+
+	it("does not break an equal-time status tie again when a label changes", async () => {
+		await commit(5, "Done");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(5, "In Progress");
+		const selected = (await core.getTask("1"))?.status;
+		expect(["Done", "In Progress"]).toContain(selected ?? "");
+		await commit(6, "In Progress", ["urgent"]);
+		expect(await core.getTask("1")).toMatchObject({ status: selected, labels: ["urgent"] });
+		await $`git switch feature`.cwd(dir).quiet();
+		await commit(7, "Done", ["new"]);
+		expect(await core.getTask("1")).toMatchObject({ status: selected, labels: ["new"] });
+	});
+
+	it("never restores a locally deleted task from an unchanged or edited inherited copy", async () => {
+		await commit(10, "Done");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git rm ${path}`.cwd(dir).quiet();
+		expect(await core.queryTasks()).toEqual([]);
+		await $`git commit -m removed`.cwd(dir).quiet();
+		expect(await core.queryTasks()).toEqual([]);
+	});
+});

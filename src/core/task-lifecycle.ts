@@ -331,6 +331,12 @@ export function normalizeTaskUpdatePayload(
 	if (!dueDate.ok) return dueDate;
 
 	const updateInput: TaskUpdateInput = {};
+	if ("takeOver" in payload) {
+		if (typeof payload.takeOver !== "string" || !payload.takeOver || !Array.isArray(payload.assignee)) {
+			return { ok: false, error: "takeOver requires a revision and an assignee list." };
+		}
+		updateInput.takeOver = payload.takeOver;
+	}
 	if ("expectedRevision" in payload) {
 		if (typeof payload.expectedRevision !== "string" || !payload.expectedRevision) {
 			return { ok: false, error: "expectedRevision must be a non-empty string." };

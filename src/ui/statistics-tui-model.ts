@@ -656,7 +656,7 @@ export async function resolveTaskForStatisticsInspection(
 	root: string,
 	taskId: string,
 	projectId?: string,
-): Promise<{ core: Core; task: NonNullable<Awaited<ReturnType<Core["loadWorkingCopyTaskById"]>>> } | null> {
+): Promise<{ core: Core; task: NonNullable<Awaited<ReturnType<Core["getTask"]>>> } | null> {
 	let targetRoot = root;
 	if (projectId && projectId !== ".") {
 		const projects = await readWorkspaceProjects(root);
@@ -664,7 +664,7 @@ export async function resolveTaskForStatisticsInspection(
 		if (matched) targetRoot = matched.path;
 	}
 	const core = new Core(targetRoot);
-	const task = (await core.loadWorkingCopyTaskById(taskId)) ?? (await core.getTask(taskId));
+	const task = await core.getTask(taskId);
 	if (!task) return null;
 	return { core, task };
 }

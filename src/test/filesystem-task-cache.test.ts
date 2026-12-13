@@ -263,6 +263,13 @@ describe("FileSystem task parse cache", () => {
 
 	it("caps task file reads across concurrent scans", async () => {
 		const content = serializeTask(task("TASK-1", "Concurrent read"));
+		// Directory scans read modification times as well as the contents held below.
+		const activeNames = Array.from({ length: 32 }, (_, index) => `task-${index} - Active.md`);
+		const archivedNames = Array.from({ length: 32 }, (_, index) => `task-${index + 32} - Archived.md`);
+		await Promise.all([
+			...activeNames.map((name) => Bun.write(join(filesystem.tasksDir, name), content)),
+			...archivedNames.map((name) => Bun.write(join(filesystem.archiveTasksDir, name), content)),
+		]);
 		const harness = filesystem as unknown as TaskCacheHarness;
 		let nextReadStarted = deferred<void>();
 		const pendingReads: Array<{ resolved: boolean; resolve: () => void }> = [];
@@ -292,16 +299,11 @@ describe("FileSystem task parse cache", () => {
 
 		try {
 			const reads = Promise.all([
-				harness.readTaskFiles(
-					filesystem.tasksDir,
-					Array.from({ length: 32 }, (_, index) => `task-${index} - Active.md`),
-					{ normalizeIdentity: true, debugLabel: "task file" },
-				),
-				harness.readTaskFiles(
-					filesystem.archiveTasksDir,
-					Array.from({ length: 32 }, (_, index) => `task-${index + 32} - Archived.md`),
-					{ normalizeIdentity: false, debugLabel: "archived task file" },
-				),
+				harness.readTaskFiles(filesystem.tasksDir, activeNames, { normalizeIdentity: true, debugLabel: "task file" }),
+				harness.readTaskFiles(filesystem.archiveTasksDir, archivedNames, {
+					normalizeIdentity: false,
+					debugLabel: "archived task file",
+				}),
 			]);
 
 			expect(started).toBeGreaterThan(0);

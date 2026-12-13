@@ -1,0 +1,328 @@
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { DEFAULT_INIT_CONFIG } from "../constants/index.ts";
+import { FileSystem } from "../file-system/operations.ts";
+import { readStableDirectories } from "../file-system/stable-read.ts";
+import type { GitOperations } from "../git/operations.ts";
+import {
+	captureRecordTips,
+	GitRecordReader,
+	type RecordCommit,
+	type RecordFile,
+	RecordLocations,
+	WorktreeChangedError,
+} from "../git/record-reader.ts";
+import { parseDecision, parseDocument } from "../markdown/parser.ts";
+import {
+	type BacklogConfig,
+	type Decision,
+	type Document,
+	EntityType,
+	type RecordSource,
+	type Task,
+} from "../types/index.ts";
+import { decisionIdKey } from "../utils/decision-id.ts";
+import { documentIdKey } from "../utils/document-id.ts";
+import { RecordRefusedError } from "../utils/entity-id.ts";
+import { getTaskRevision } from "../utils/task-revision.ts";
+import { sortByTaskId } from "../utils/task-sorting.ts";
+import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { recordHistory } from "./record-history.ts";
+import { recordFolders } from "./record-ids.ts";
+import { parseTaskFile, taskFolders } from "./task-loader.ts";
+
+export interface Library {
+	documents: Document[];
+	decisions: Decision[];
+}
+
+export interface RelatedRecords extends Library {
+	tasks: Task[];
+	archivedTasks: Task[];
+}
+
+type RecordItem = Document | Decision;
+
+function keyOf(record: RecordItem): string {
+	if ("status" in record) return decisionIdKey(record.id) ?? `decision-path:${record.path}`;
+	return documentIdKey(record.id) ?? `document-path:${record.path}`;
+}
+
+export function libraryFolders(root: string) {
+	return [...recordFolders(EntityType.Document, root), ...recordFolders(EntityType.Decision, root)];
+}
+
+function parseFile(file: RecordFile, roots: string[]): RecordItem | undefined {
+	if (file.content === undefined) return;
+	const dir = roots.findIndex((folder) => file.path.startsWith(`${folder}/`));
+	const folder = roots[dir];
+	if (!folder) return;
+	const path = file.path.slice(folder.length + 1);
+	const archived = dir === 1 || dir === 3;
+	if (dir < 2) {
+		const doc = parseDocument(file.content, path);
+		if (archived && doc.kind === "file") return;
+		return archived ? { ...doc, archived: true } : doc;
+	}
+	if (path.includes("/")) return;
+	const decision = parseDecision(file.content);
+	if (!decisionIdKey(decision.id)) return;
+	return { ...decision, path, ...(archived && { archived: true }) };
+}
+
+async function localLibrary(fs: FileSystem): Promise<Library> {
+	return readStableDirectories(
+		fs.backlogDir,
+		libraryFolders(fs.backlogDirName).map((folder) => join(fs.rootDir, folder)),
+		async () => {
+			const [docs, archivedDocs, decisions, archivedDecisions] = await Promise.all([
+				fs.listDocuments(),
+				fs.listArchivedDocuments(),
+				fs.listDecisions(),
+				fs.listArchivedDecisions(),
+			]);
+			return { documents: [...docs, ...archivedDocs], decisions: [...decisions, ...archivedDecisions] };
+		},
+		await fs.getGitCheckout(),
+	);
+}
+
+function libraryHistory(steps: RecordCommit[], paths: string[], locations: RecordLocations) {
+	const parsed = new Map<string, Pick<Version, "record" | "revision"> | undefined>();
+	return recordHistory(
+		steps,
+		(file) => {
+			if (file.content === undefined) return;
+			const key = `${file.key}\0${file.path}`;
+			if (!parsed.has(key)) {
+				const record = parseFile(file, paths);
+				if (record) locations.add(keyOf(record), file.path);
+				parsed.set(key, record ? { record, revision: getTaskRevision(file.content) } : undefined);
+			}
+			return parsed.get(key);
+		},
+		(item) => keyOf(item.record),
+		(item, parents: Version[], time, origin): Version => {
+			const previous = parents[0];
+			const inherited = parents.find((parent) => parent.revision === item.revision);
+			return {
+				...item,
+				origin: origin ?? item.revision,
+				time: inherited?.time ?? editTime(item.record, previous?.record, time),
+			};
+		},
+	);
+}
+
+interface Version {
+	record: RecordItem;
+	time: number;
+	revision: string;
+	origin: string;
+}
+
+function selectVersions(candidates: Version[]): RecordItem[] {
+	const local = candidates.filter((item) => !item.record.recordSource);
+	if (local.length > 1) return local.map((item) => item.record);
+	const byOrigin = new Map<string, Version>();
+	for (const item of candidates) {
+		const here = local[0];
+		if (here && item.origin === here.origin && !!here.record.archived !== !!item.record.archived) continue;
+		const best = byOrigin.get(item.origin);
+		if (!best || item.time > best.time || (item.time === best.time && item.revision < best.revision)) {
+			byOrigin.set(item.origin, item);
+		}
+	}
+	return [...byOrigin.values()].map((item) => item.record);
+}
+
+/** Documents and decisions are whole Markdown records. The path names a
+ * pending file, and becomes location only as soon as the file has an ID. */
+export class ContentReader {
+	private readonly reader: GitRecordReader;
+	private readonly sources = new WeakMap<RecordItem, string>();
+
+	constructor(
+		private readonly fs: FileSystem,
+		private readonly git: GitOperations,
+	) {
+		this.reader = new GitRecordReader(git);
+	}
+
+	async sourceText(document: Document): Promise<string> {
+		if (!document.recordSource) return this.fs.readDocumentSource(document);
+		const text = this.sources.get(document);
+		if (text === undefined) throw new RecordRefusedError("This document changed. Open the document again.");
+		return text;
+	}
+
+	async read(config: BacklogConfig | null, { requireComplete = false } = {}): Promise<Library> {
+		const fs = this.fs;
+		if (config?.filesystemOnly || config?.checkActiveBranches === false) return localLibrary(fs);
+		this.git.setConfig(config);
+		const root = fs.backlogDirName;
+		const paths = libraryFolders(root);
+		const capture = () =>
+			captureRecordTips(this.git, fs, config?.activeBranchDays ?? DEFAULT_INIT_CONFIG.activeBranchDays, paths);
+		let tips = await capture();
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const local = await localLibrary(fs);
+			if (!tips.some((tip) => !tip.current)) return local;
+			const records = await this.reader.read(tips, paths).catch((error) => {
+				if (error instanceof WorktreeChangedError) return null;
+				throw error;
+			});
+			if (!records) {
+				tips = await capture();
+				continue;
+			}
+			if (requireComplete && !records.complete)
+				throw new RecordRefusedError("Cannot verify this record while Git objects are missing from a branch.");
+			const { head, deltas, steps } = records;
+			const locations = new RecordLocations();
+			const history = libraryHistory(steps, paths, locations);
+			const groups = new Map<string, Version[]>();
+			const disk = new Map<string, RecordItem[]>();
+			const pathOf = (record: RecordItem) =>
+				fs.contentRecordProjectPath("status" in record ? "decision" : "document", record);
+			for (const record of [...local.documents, ...local.decisions]) {
+				const id = keyOf(record);
+				locations.add(id, pathOf(record));
+				const entries = disk.get(id) ?? [];
+				entries.push(record);
+				disk.set(id, entries);
+			}
+			await this.reader.includeInherited(deltas, locations, (file) => {
+				const item = parseFile(file, paths);
+				return item && keyOf(item);
+			});
+			const adopted = new Set<string>();
+			for (const { tip, before, files } of deltas) {
+				const previous = new Map<string, RecordItem>();
+				for (const file of before.values()) {
+					const item = parseFile(file, paths);
+					if (item) previous.set(keyOf(item), item);
+				}
+				const claimed = new Set<string>();
+				for (const file of files.values()) {
+					if (file.content === undefined) continue;
+					const item = parseFile(file, paths);
+					if (!item) continue;
+					const id = keyOf(item);
+					const base = previous.get(id);
+					const pending = `document-path:${item.path}`;
+					const wasPending = !("status" in item) && !!item.id && previous.has(pending);
+					if (wasPending) adopted.add(pending);
+					// A changed copy cannot reinstate a deleted file here.
+					if (base && !disk.has(id)) continue;
+					const revision = getTaskRevision(file.content);
+					const record = {
+						...item,
+						recordSource: { branch: tip.name, path: file.path, commit: tip.commit, worktree: tip.worktree, revision },
+					};
+					this.sources.set(record, file.content);
+					const versions = groups.get(id) ?? [];
+					const initial = history(tip.commit, id);
+					const modified = file.mtime ?? tip.timestamp ?? 0;
+					const time =
+						initial?.revision === revision ? initial.time : editTime(item, initial?.record ?? base, modified);
+
+					// Copies of one record have a shared origin. A second claim in
+					// the same checkout stays separate so lookup reports ambiguity.
+					let origin = initial?.origin ?? revision;
+					if (base) origin = "shared";
+					else if (wasPending) origin = pending;
+					if (claimed.has(id)) origin = `${tip.name}:${file.path}`;
+					versions.push({ record, time, origin, revision });
+					groups.set(id, versions);
+					claimed.add(id);
+				}
+			}
+			const output: Library = { documents: [], decisions: [] };
+			const add = (item: RecordItem) => ("status" in item ? output.decisions.push(item) : output.documents.push(item));
+			const conflicts = [...disk].filter(([id]) => groups.has(id)).flatMap(([, items]) => items);
+			const committed =
+				head && conflicts.length
+					? await this.git.readBlobs(conflicts.map((record) => `${head}:./${pathOf(record)}`))
+					: new Map<string, string>();
+			for (const [id, records] of disk) {
+				const versions = groups.get(id);
+				if (!versions) {
+					if (!adopted.has(id)) for (const record of records) add(record);
+					continue;
+				}
+				for (const record of records) {
+					const path = pathOf(record);
+					const file = join(fs.rootDir, path);
+					const raw = await readFile(file, "utf8");
+					const stored = committed.get(`${head}:./${path}`);
+					const revision = getTaskRevision(raw);
+					const initial = history(head, id);
+					const prior = initial?.record ?? (stored ? parseFile({ path, key: "", content: stored }, paths) : undefined);
+					const time = stored === raw ? (initial?.time ?? 0) : editTime(record, prior, (await stat(file)).mtimeMs);
+					// Before adoption the original tracked path was the document's
+					// only identity. Distinct paths can claim the same number offline.
+					const matching = versions.find(
+						(version) =>
+							version.record.path === record.path &&
+							(version.revision === revision || version.origin === `document-path:${record.path}`),
+					);
+					let origin = initial?.origin ?? revision;
+					if (versions.some((version) => version.origin === "shared")) origin = "shared";
+					if (matching) origin = matching.origin;
+					versions.unshift({ record, revision, time, origin });
+				}
+			}
+			for (const group of groups.values()) for (const item of selectVersions(group)) add(item);
+			const verified = await capture();
+			if (JSON.stringify(tips) === JSON.stringify(verified)) {
+				output.documents.sort((a, b) => a.title.localeCompare(b.title) || (a.path ?? "").localeCompare(b.path ?? ""));
+				output.decisions = sortByTaskId(output.decisions);
+				return output;
+			}
+			tips = verified;
+		}
+		throw new Error("The project changed repeatedly while reading documents and decisions. Try again.");
+	}
+
+	async related(source?: RecordSource): Promise<RelatedRecords> {
+		const config = await this.fs.loadConfig();
+		const root = this.fs.backlogDirName;
+		if (!source || source.worktree) {
+			if (source?.worktree && !config) throw new Error("Cannot resolve records without a project configuration.");
+			const fs = source?.worktree && config ? new FileSystem(source.worktree, { directory: root, config }) : this.fs;
+			const [library, { activeTasks, archivedTasks }] = await Promise.all([
+				localLibrary(fs),
+				fs.readWorkingCopyTaskLists(),
+			]);
+			if (
+				source?.revision &&
+				source.revision !== getTaskRevision(await readFile(join(fs.rootDir, source.path), "utf8"))
+			) {
+				throw new RecordRefusedError("The linked checkout changed. Reload this record to see its current links.");
+			}
+			return { ...library, tasks: activeTasks, archivedTasks };
+		}
+		if (!source.commit) throw new Error("Missing Git revision for a linked record.");
+		const library: RelatedRecords = { documents: [], decisions: [], tasks: [], archivedTasks: [] };
+		const contentPaths = libraryFolders(root);
+		const files = await new GitRecordReader(this.git).atCommit(source.commit, [...contentPaths, ...taskFolders(root)]);
+		for (const file of files) {
+			const item = parseFile(file, contentPaths);
+			if (item) {
+				if ("status" in item) library.decisions.push(item);
+				else library.documents.push(item);
+				continue;
+			}
+			const task = parseTaskFile(file, root, config?.prefixes?.task ?? "task");
+			if (task) (task.source === "archived" ? library.archivedTasks : library.tasks).push(task);
+		}
+		return library;
+	}
+}
+
+function editTime(item: RecordItem, base: RecordItem | undefined, fallback: number): number {
+	const updated = item.updatedDate && parseStoredUtcDate(item.updatedDate)?.getTime();
+	const previous = base?.updatedDate && parseStoredUtcDate(base.updatedDate)?.getTime();
+	return updated && updated > (previous || 0) ? updated : fallback;
+}

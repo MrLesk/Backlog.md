@@ -6,12 +6,13 @@ import {
 	resolveSuperprojectRoot,
 	type WorkspaceProject,
 } from "../file-system/workspace.ts";
+import { withRepositoryReads } from "../git/record-reader.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
 import { countTasksByStatus, getTerminalStatus } from "../utils/terminal-status.ts";
 import { Core } from "./backlog.ts";
-import { type TaskListItem, withReadiness } from "./task-detail.ts";
+import { type TaskListItem, taskCorpusFromSnapshot, withReadiness } from "./task-detail.ts";
 
 export interface WorkspaceProjectCounts {
 	projectName: string;
@@ -32,46 +33,49 @@ export interface WorkspaceProjectData {
 	drafts: Task[];
 }
 
-/** Workspace reads must work on a config-only checkout without creating any directories or starting the editor's services. */
-async function readCheckoutTasks(core: Core) {
-	const config = await core.filesystem.loadConfig({ useCache: false });
-	if (!config) throw new Error("No readable Backlog project configuration found.");
-	const index = await core.loadWorkingCopyTaskIndex();
-	const tasks = index.getTasks();
+/** Keep configuration order and limit simultaneous project reads. */
+export function mapWorkspaceProjects<T, R>(projects: readonly T[], read: (project: T) => Promise<R>): Promise<R[]> {
+	return withRepositoryReads(async () => {
+		const results: R[] = [];
+		for (let first = 0; first < projects.length; first += 4) {
+			results.push(...(await Promise.all(projects.slice(first, first + 4).map((project) => read(project)))));
+		}
+		return results;
+	});
+}
+
+async function readProjectTasks(core: Core) {
+	const snapshot = await core.readTaskSnapshot();
+	const { config, identityIndex: index, tasks } = snapshot;
+	if (!config || !index) throw new Error("No readable Backlog project configuration found.");
 	const statuses = config.statuses ?? DEFAULT_STATUSES;
 	const statusCounts = countTasksByStatus(tasks, statuses);
 	const terminal = getTerminalStatus(statuses);
 	const openTasks = tasks.length - (terminal ? (statusCounts.get(terminal) ?? 0) : 0);
-	return { config, index, tasks, statusCounts, openTasks };
+	return { config, snapshot, tasks, statusCounts, openTasks };
 }
 
 export async function readWorkspaceProjectCounts(
 	core: Core,
 	includeDraftCount: boolean,
 ): Promise<WorkspaceProjectCounts> {
-	const { config, openTasks } = await readCheckoutTasks(core);
+	const { config, openTasks } = await readProjectTasks(core);
 	const counts = { projectName: config.projectName, openTasks };
 	if (!includeDraftCount) return counts;
 	return { ...counts, draftCount: (await core.filesystem.listDrafts()).length };
 }
 
-export async function readCheckoutTaskList(core: Core) {
-	const { config, index, tasks, statusCounts, openTasks } = await readCheckoutTasks(core);
-	const archivedTasks = index.getTasks(true).filter((task) => task.source === "archived");
-	const items = withReadiness(tasks, {
-		tasks,
-		archivedTasks,
-		statuses: config.statuses,
-		ambiguousIds: index.getContestedIds(),
-	});
+export async function readProjectTaskList(core: Core) {
+	const { config, snapshot, tasks, statusCounts, openTasks } = await readProjectTasks(core);
+	const items = withReadiness(tasks, taskCorpusFromSnapshot(snapshot));
 	return { config, tasks: items, statusCounts, openTasks };
 }
 
 export async function readWorkspaceProjectData(core: Core): Promise<WorkspaceProjectData> {
-	const { config, tasks, statusCounts, openTasks } = await readCheckoutTaskList(core);
+	const { config, tasks, statusCounts, openTasks } = await readProjectTaskList(core);
 	const [branch, decisions, drafts] = await Promise.all([
 		config.filesystemOnly ? null : core.git.getCurrentBranch(),
-		core.filesystem.listDecisions(),
+		core.listDecisions(),
 		core.filesystem.listDrafts(),
 	]);
 	return {
@@ -85,7 +89,7 @@ export async function readWorkspaceProjectData(core: Core): Promise<WorkspacePro
 	};
 }
 
-/** Count the active tasks in the named checkout without fetching remote refs. */
+/** Count the same active tasks the project list displays. */
 export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	const { id, path, relativePath, treePath, parentId, domainName, ancestors, children, isSuperproject, hasOwnRecords } =
 		project;
@@ -103,7 +107,7 @@ export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	if (project.error) return { id, name, path, ...metadata, error: project.error };
 
 	try {
-		const { config, statusCounts, openTasks } = await readCheckoutTasks(new Core(path));
+		const { config, statusCounts, openTasks } = await readProjectTasks(new Core(path));
 		name = project.name ?? config.projectName ?? id;
 
 		return {
