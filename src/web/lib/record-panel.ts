@@ -27,7 +27,7 @@ export interface PanelStackItem {
 export interface ActivePanelRecord {
 	kind: PanelRecordKind;
 	id: string;
-	/** True when rendered by RecordPanelOverlay rather than Layout's primary taskPage route. */
+	/** True for a secondary panel, including a task opened over another task page. */
 	overlay: boolean;
 }
 
@@ -191,8 +191,7 @@ export function buildOpenPanelNavigation(
 ): { to: string; state: Record<string, unknown>; replace: boolean } {
 	const active = readActivePanelRecord(location);
 	const existingTaskState = readTaskRouteState(location.state);
-	const existingPanelState = readPanelNavigationState(location.state);
-	const priorStack = existingPanelState.panelStack ?? [];
+	const priorStack = active ? (readPanelNavigationState(location.state).panelStack ?? []) : [];
 
 	const sameAsActive = active && active.kind === target.kind && active.id.toUpperCase() === target.id.toUpperCase();
 	const nextStack =
@@ -200,9 +199,10 @@ export function buildOpenPanelNavigation(
 			? [...priorStack, { kind: active.kind, id: active.id, scrollTop: currentScrollTop }]
 			: priorStack;
 
+	const overTask = taskRouteOf(location)?.presentation === "page";
 	const background =
 		existingTaskState.background ??
-		(active
+		(active || overTask
 			? undefined
 			: {
 					pathname: location.pathname,
@@ -216,6 +216,7 @@ export function buildOpenPanelNavigation(
 		state: {
 			...(location.state && typeof location.state === "object" ? (location.state as Record<string, unknown>) : {}),
 			...(background ? { background } : {}),
+			...(overTask && !active ? { returnToTask: true, panelAddress: undefined } : {}),
 			panelStack: nextStack,
 			restorePanelScrollTop: 0,
 		},
@@ -262,6 +263,7 @@ export function buildCloseOverlayPanelNavigation(location: PageAddress & { state
 		...(location.state && typeof location.state === "object" ? (location.state as Record<string, unknown>) : {}),
 	};
 	delete nextState.panelStack;
+	delete nextState.returnToTask;
 	delete nextState.restorePanelScrollTop;
 	return {
 		to: `${location.pathname}${query ? `?${query}` : ""}${location.hash ?? ""}`,

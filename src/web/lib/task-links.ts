@@ -19,6 +19,10 @@ export interface TaskRouteState {
 	replaceOnClose?: boolean;
 	/** Keep the Overview underneath a dedicated task when this history entry reloads. */
 	fromOverview?: boolean;
+	/** Exact panel address to restore when collapsing, including the source task when following a link. */
+	panelAddress?: PageAddress;
+	/** A link opened a panel over a full task, with that task one history entry back. */
+	returnToTask?: boolean;
 	taskRouteError?: string;
 }
 
@@ -68,7 +72,13 @@ export function pageBeneath(location: BrowserAddress, overviewProject?: string):
 	if (background) return background;
 	if (taskRouteOf(location)?.presentation === "panel") return panelOrigin(location, overviewProject);
 	const layout = taskLayoutOfPath(location.pathname.toLowerCase()) ?? readRememberedTaskLayout();
-	return { pathname: TASK_LAYOUT_PATHS[layout], search: location.search };
+	const params = new URLSearchParams(location.search);
+	const overlayKeys = ["panelTask", "doc", "decision"];
+	if (!overlayKeys.some((key) => params.has(key)))
+		return { pathname: TASK_LAYOUT_PATHS[layout], search: location.search };
+	for (const key of overlayKeys) params.delete(key);
+	const query = params.toString();
+	return { pathname: TASK_LAYOUT_PATHS[layout], search: query ? `?${query}` : "" };
 }
 
 /** Within the global Overview router, a panel names its checkout in the query; an expanded task names it in the path. */
@@ -78,6 +88,13 @@ export function overviewTaskProject({ pathname, search }: PageAddress): string |
 	}
 	const projects = new URLSearchParams(search).getAll("project");
 	return projects.length === 1 ? projects[0] : undefined;
+}
+
+export function taskPanelAddress(origin: PageAddress, taskId: string, overviewProject?: string): PageAddress {
+	const query = new URLSearchParams(origin.search);
+	if (overviewProject) query.set("project", overviewProject);
+	query.set("task", taskId);
+	return { pathname: origin.pathname, search: `?${query}`, hash: origin.hash };
 }
 
 interface TaskLinkTarget {
@@ -111,17 +128,16 @@ export function taskLinkTarget(
 			: location.pathname;
 	const layout = taskLayoutOfPath(path.toLowerCase());
 	const tasksPath = TASK_LAYOUT_PATHS[layout ?? readRememberedTaskLayout()];
-	const query = open?.presentation === "page" ? location.search : origin.search;
+	const query = origin.search;
 	const questionHash = questionIndex === undefined ? "" : `#q${questionIndex}`;
 	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${layout ? query : ""}${questionHash}`;
-	const state = open ? readTaskRouteState(location.state) : { background: origin };
-	const panelQuery = new URLSearchParams(origin.search);
-	if (overviewProject) panelQuery.set("project", overviewProject);
-	panelQuery.set("task", task.id);
+	const { background, replaceOnClose } = open ? readTaskRouteState(location.state) : { background: origin };
+	const panel = taskPanelAddress(origin, task.id, overviewProject);
+	// A new selection (for example via Search) gets its own history. Only the underlying view travels with it.
 	return {
-		to: open?.presentation === "page" ? href : `${origin.pathname}?${panelQuery}${questionHash || origin.hash || ""}`,
+		to: open?.presentation === "page" ? href : `${panel.pathname}${panel.search}${questionHash || panel.hash || ""}`,
 		href,
-		state: state.background ? { ...state, ...(overviewProject ? { fromOverview: true } : {}) } : undefined,
+		state: background ? { background, replaceOnClose, ...(overviewProject ? { fromOverview: true } : {}) } : undefined,
 		replace: Boolean(open),
 	};
 }

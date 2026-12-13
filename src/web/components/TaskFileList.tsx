@@ -31,7 +31,7 @@ interface TaskFileListProps {
 	/**
 	 * Present while the task is being read on a live server. Each path is then a link that shows the file in the
 	 * viewer in place of the task text, the row of `viewedFile` (the file the viewer shows) is marked, and each path
-	 * has an Open in editor button. Without it, paths are plain text: in edit mode, in the dialog that creates a task
+	 * has an Open in editor button. Without it, paths are plain text: while editing or creating a task
 	 * and in a static export, which has no server to read files from.
 	 */
 	fileViewer?: { viewedFile: string | null };

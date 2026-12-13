@@ -288,6 +288,7 @@ export const de = {
 
 	"taskDetails.closeTask": "Aufgabe schließen",
 	"taskDetails.expand": "Vergrößern",
+	"taskDetails.collapse": "Verkleinern",
 	"taskDetails.noComments": "Keine Kommentare",
 	"taskDetails.moreProperties": "+ Weitere Eigenschaften",
 	"taskDetails.entryModifiedFile": "geänderte Datei",

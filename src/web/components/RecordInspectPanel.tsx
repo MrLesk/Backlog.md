@@ -1,13 +1,13 @@
+import { readTaskRouteState } from "../lib/task-links";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	DECISION_SECTION_KEYS,
 	getAdditionalDecisionMarkdown,
 } from "../../markdown/structured-sections";
-import type { Decision, Document, Task } from "../../types";
+import type { Decision, Document } from "../../types";
 import { decisionIdKey } from "../../utils/decision-id";
 import { documentIdKey } from "../../utils/document-id";
-import { canonicalTaskId } from "../../utils/task-id";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -15,7 +15,6 @@ import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import { useTheme } from "../contexts/ThemeContext";
 import type { TranslationKey } from "../i18n";
 import {
-	type ActivePanelRecord,
 	buildCloseOverlayPanelNavigation,
 	buildPopPanelNavigation,
 	readActivePanelRecord,
@@ -91,61 +90,6 @@ function DecisionPanelContent({ decision, theme }: { decision: Decision; theme: 
 	);
 }
 
-function TaskSectionBlock({
-	title,
-	source,
-	theme,
-}: {
-	title: string;
-	source?: string;
-	theme: "light" | "dark";
-}) {
-	if (!source?.trim()) return null;
-	return (
-		<section className="space-y-2">
-			<h2 className="section-caption">{title}</h2>
-			<div className="record-markdown task-markdown" data-color-mode={theme}>
-				<MermaidMarkdown source={source} theme={theme} />
-			</div>
-		</section>
-	);
-}
-
-function TaskPanelContent({ task, theme }: { task: Task; theme: "light" | "dark" }) {
-	const { t } = useI18n();
-	const criteria = task.acceptanceCriteriaItems ?? [];
-	return (
-		<div className="space-y-5">
-			<div>
-				<h1 className="record-title">{task.title}</h1>
-				<div className="record-meta mt-1.5">
-					<span>{task.id}</span>
-					<span className="rounded-chip bg-surface-2 px-1.5 py-0.5 text-ink-2">{task.status}</span>
-					{task.priority && <span>{task.priority}</span>}
-					{task.assignee?.length > 0 && <span>{task.assignee.join(", ")}</span>}
-				</div>
-			</div>
-			<TaskSectionBlock title={t("taskDetails.description")} source={task.description} theme={theme} />
-			{criteria.length > 0 && (
-				<section className="space-y-2">
-					<h2 className="section-caption">{t("taskDetails.acceptanceCriteria")}</h2>
-					<ul className="space-y-1.5 text-sm text-ink">
-						{criteria.map((item) => (
-							<li key={item.index} className="flex items-start gap-2.5">
-								<input type="checkbox" checked={item.checked} disabled className="checkbox mt-0.5 shrink-0" />
-								<span className={item.checked ? "text-ink-2 line-through" : ""}>{item.text}</span>
-							</li>
-						))}
-					</ul>
-				</section>
-			)}
-			<TaskSectionBlock title={t("taskDetails.implementationPlan")} source={task.implementationPlan} theme={theme} />
-			<TaskSectionBlock title={t("taskDetails.implementationNotes")} source={task.implementationNotes} theme={theme} />
-			<TaskSectionBlock title={t("taskDetails.finalSummary")} source={task.finalSummary} theme={theme} />
-		</div>
-	);
-}
-
 function InspectPanelHeader({
 	recordId,
 	backLabel,
@@ -189,13 +133,11 @@ function InspectPanelHeader({
 }
 
 export interface RecordInspectPanelProps {
-	tasks?: readonly Task[];
 	docs?: readonly Document[];
 	decisions?: readonly Decision[];
 }
 
 export default function RecordInspectPanel({
-	tasks = [],
 	docs = [],
 	decisions = [],
 }: RecordInspectPanelProps) {
@@ -206,14 +148,14 @@ export default function RecordInspectPanel({
 	const { apiClient, projectId, workspaceRecords } = useBrowserAccess();
 	const indices = useRecordLinkIndices();
 
-	const active: ActivePanelRecord | null = readActivePanelRecord(addressBarLocation);
+	const panel = readActivePanelRecord(addressBarLocation);
+	const active = panel?.kind === "task" ? null : panel;
 	const isOverlay = Boolean(active?.overlay);
 	const panelNav = readPanelNavigationState(addressBarLocation.state);
 	const previousItem = panelNav.panelStack?.at(-1);
 
 	const [loadedDoc, setLoadedDoc] = useState<Document | null>(null);
 	const [loadedDecision, setLoadedDecision] = useState<Decision | null>(null);
-	const [loadedTask, setLoadedTask] = useState<Task | null>(null);
 	const [error, setError] = useState("");
 
 	const panelRef = useRef<HTMLElement | null>(null);
@@ -231,19 +173,12 @@ export default function RecordInspectPanel({
 		return decisions.find((item) => decisionIdKey(item.id) === key) ?? null;
 	}, [active, decisions]);
 
-	const fallbackTask = useMemo(() => {
-		if (active?.kind !== "task" || !active.overlay) return null;
-		const key = canonicalTaskId(active.id);
-		return tasks.find((item) => canonicalTaskId(item.id) === key) ?? null;
-	}, [active, tasks]);
-
 	useEffect(() => {
 		if (!active || !active.overlay) return;
 		let cancelled = false;
 		setError("");
 		setLoadedDoc(null);
 		setLoadedDecision(null);
-		setLoadedTask(null);
 
 		const onFailure = (hasFallback: boolean) => (err: unknown) => {
 			if (!cancelled && !hasFallback) {
@@ -265,19 +200,12 @@ export default function RecordInspectPanel({
 					if (!cancelled) setLoadedDecision(detail);
 				})
 				.catch(onFailure(Boolean(fallbackDecision)));
-		} else if (active.kind === "task") {
-			void apiClient
-				.fetchTask(active.id)
-				.then((detail) => {
-					if (!cancelled) setLoadedTask(detail);
-				})
-				.catch(onFailure(Boolean(fallbackTask)));
 		}
 
 		return () => {
 			cancelled = true;
 		};
-	}, [active?.id, active?.kind, active?.overlay, apiClient, fallbackDecision, fallbackDoc, fallbackTask]);
+	}, [active?.id, active?.kind, active?.overlay, apiClient, fallbackDecision, fallbackDoc]);
 
 	useLayoutEffect(() => {
 		if (!isOverlay) return;
@@ -292,10 +220,10 @@ export default function RecordInspectPanel({
 	const resolvedLink = resolveRecordFromIndices(active.id, indices, projectId, workspaceRecords);
 	const docRecord = loadedDoc ?? fallbackDoc;
 	const decisionRecord = loadedDecision ?? fallbackDecision;
-	const taskRecord = loadedTask ?? fallbackTask;
 	const toolbarLabels = getEditorToolbarLabels(locale);
 
 	function handleClose() {
+		if (readTaskRouteState(addressBarLocation.state).returnToTask) return navigate(-1);
 		const closeNav = buildCloseOverlayPanelNavigation(addressBarLocation);
 		navigate(closeNav.to, { state: closeNav.state, replace: true });
 	}
@@ -313,8 +241,6 @@ export default function RecordInspectPanel({
 		<DocumentPanelContent doc={docRecord} theme={theme} />
 	) : active.kind === "decision" && decisionRecord ? (
 		<DecisionPanelContent decision={decisionRecord} theme={theme} />
-	) : active.kind === "task" && taskRecord ? (
-		<TaskPanelContent task={taskRecord} theme={theme} />
 	) : (
 		<p className="text-sm text-ink-3">{t("common.loading")}</p>
 	);

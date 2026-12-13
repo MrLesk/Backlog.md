@@ -77,7 +77,8 @@ export default function Layout({
 }: LayoutProps) {
 	const pageScroll = useRef<HTMLDivElement>(null);
 	const addressBarLocation = useAddressBarLocation();
-	const hasOverlayPanel = Boolean(readActivePanelRecord(addressBarLocation)?.overlay);
+	const panel = readActivePanelRecord(addressBarLocation);
+	const hasOverlayPanel = panel?.kind === "doc" || panel?.kind === "decision";
 	// While a task is open, pagePath is that of the page beneath it, so opening and closing a task keep the reading
 	// position of that page.
 	useLayoutEffect(() => {
@@ -115,7 +116,7 @@ export default function Layout({
 							<TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>
 						</div>
 					)}
-					<RecordInspectPanel tasks={tasks} docs={docs} decisions={decisions} />
+					<RecordInspectPanel docs={docs} decisions={decisions} />
 					<BranchIndexingIndicator message={loadingMessage} />
 				</main>
 		</BrowserFrame>

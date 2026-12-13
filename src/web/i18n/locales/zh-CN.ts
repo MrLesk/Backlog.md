@@ -286,6 +286,7 @@ export const zhCN = {
 
 	"taskDetails.closeTask": "关闭任务",
 	"taskDetails.expand": "展开整页",
+	"taskDetails.collapse": "收起到侧栏",
 	"taskDetails.noComments": "暂无评论",
 	"taskDetails.moreProperties": "+ 更多属性",
 	"taskDetails.entryModifiedFile": "修改文件",

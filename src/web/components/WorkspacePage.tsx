@@ -129,7 +129,8 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const location = useLocation();
 	const navigate = useNavigate();
 	const { workspaceRecords } = useBrowserAccess();
-	const hasOverlayPanel = Boolean(readActivePanelRecord(location)?.overlay);
+	const panel = readActivePanelRecord(location);
+	const hasOverlayPanel = panel?.kind === "doc" || panel?.kind === "decision";
 	const route = workspaceRecords ? null : taskRouteOf(location);
 	const selectedId = route ? overviewTaskProject(location) : undefined;
 	const hasValidOwner = projectsWithRoot.some((entry) => entry.id === selectedId);
@@ -144,9 +145,9 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const scopeEntry = projectsWithRoot.find((entry) => entry.id === (scopeId ?? "."));
 	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
 	const page = route ? pageBeneath(location, selectedId) : location;
-	const isAllTasks = !workspaceRecords && location.pathname === `${scopeBase}/tasks`;
+	const isAllTasks = !workspaceRecords && page.pathname === `${scopeBase}/tasks`;
 	const isArchitecture = !workspaceRecords && page.pathname === `${scopeBase}/architecture`;
-	const isStatistics = !workspaceRecords && location.pathname === `${scopeBase}/statistics`;
+	const isStatistics = !workspaceRecords && page.pathname === `${scopeBase}/statistics`;
 	const subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics" = isAllTasks
 		? "/tasks"
 		: isArchitecture

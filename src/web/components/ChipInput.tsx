@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import React, { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useI18n } from '../contexts/I18nContext';
 
 interface ChipInputProps {
@@ -17,7 +17,7 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const activeOptionRef = useRef<HTMLLIElement>(null);
-  const inputId = `chip-input-${name}`;
+  const inputId = useId();
   const listId = `${inputId}-options`;
   const query = inputValue.trim().toLowerCase();
   const sameChip = (left: string, right: string) => suggestions

@@ -84,7 +84,8 @@ const setupDom = () => {
 };
 
 function LocationProbe() {
-	currentPath = useLocation().pathname;
+	const location = useLocation();
+	currentPath = location.pathname + location.search;
 	return null;
 }
 
@@ -106,6 +107,7 @@ const renderTask = async (
 						<Link to="/milestones">Milestones</Link>
 						<TaskDetails
 							task={shownTask}
+							presentation={shownTask ? "page" : "panel"}
 							onClose={options.onClose ?? (() => {})}
 							onSubmit={options.onSubmit}
 							availableTasks={options.availableTasks ?? [task, dependency]}
@@ -121,7 +123,7 @@ const renderTask = async (
 
 /** Existing task, opens in preview mode. */
 const mountPage = () => renderTask(task);
-const mountCreateDialog = (onClose: () => void) => renderTask(undefined, { onClose });
+const mountCreatePanel = (onClose: () => void) => renderTask(undefined, { onClose });
 
 const click = async (element: Element): Promise<MouseEvent> => {
 	const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
@@ -252,7 +254,7 @@ describe("Task details navigation with unsaved edits", () => {
 
 		await click(findChipLink(container));
 
-		expect(currentPath).toStartWith("/tasks/BACK-2/");
+		expect(currentPath).toBe("/tasks/BACK-1?panelTask=BACK-2");
 	});
 
 	it("guards comment drafts in preview, on Cancel and on Escape", async () => {
@@ -318,17 +320,17 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(currentPath).toBe("/tasks/BACK-1");
 	});
 
-	it("focuses the title and closes an untouched create dialog with the close button", async () => {
+	it("focuses the title and closes an untouched create panel with the close button", async () => {
 		let closes = 0;
-		const container = await mountCreateDialog(() => (closes += 1));
-		const close = container.querySelector<HTMLButtonElement>("button[aria-label='Close modal']")!;
+		const container = await mountCreatePanel(() => (closes += 1));
+		const close = container.querySelector<HTMLButtonElement>("button[aria-label='Close task']")!;
 		expect(close.disabled).toBe(false);
 		expect(document.activeElement).toBe(container.querySelector("input[aria-label='Title']"));
 		await click(close);
 		expect(closes).toBe(1);
 	});
 
-	it("keeps the dialog open until creation finishes and closes once", async () => {
+	it("keeps the panel open until creation finishes and closes once", async () => {
 		const pending = Promise.withResolvers<void>();
 		let closes = 0;
 		const container = await renderTask(undefined, { onClose: () => (closes += 1), onSubmit: () => pending.promise });
@@ -338,10 +340,10 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(create.disabled).toBe(true);
 		await typeInto(title, "Review keyboard focus");
 		await click(create);
-		expect(container.querySelector<HTMLButtonElement>("button[aria-label='Close modal']")!.disabled).toBe(true);
+		expect(container.querySelector<HTMLButtonElement>("button[aria-label='Close task']")!.disabled).toBe(true);
 		expect(buttons.find((button) => button.textContent === "Cancel")!.disabled).toBe(true);
 		await pressKey(title, "Escape");
-		await click(container.querySelector("[role='dialog']")!.parentElement!);
+		await click(container.querySelector("article")!.previousElementSibling!);
 		expect(closes).toBe(0);
 
 		await act(async () => pending.resolve());
@@ -350,7 +352,7 @@ describe("Task details navigation with unsaved edits", () => {
 
 	it("lets an open picker handle Escape before asking to discard a status-only change", async () => {
 		let closes = 0;
-		const container = await mountCreateDialog(() => (closes += 1));
+		const container = await mountCreatePanel(() => (closes += 1));
 		const status = findCombobox(container, "Task status");
 		await selectComboboxOption(status, "In Progress");
 		const prompts = declineOnConfirm();
@@ -368,10 +370,10 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(closes).toBe(1);
 	});
 
-	it("dismisses dependency suggestions before the create dialog", async () => {
+	it("dismisses dependency suggestions before the create panel", async () => {
 		let closes = 0;
-		const container = await mountCreateDialog(() => (closes += 1));
-		const search = container.querySelector<HTMLTextAreaElement>("#dependency-input")!;
+		const container = await mountCreatePanel(() => (closes += 1));
+		const search = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Add a dependency']")!;
 		await typeInto(search, dependency.id);
 		expect(container.textContent).toContain(dependency.title);
 		await pressKey(search, "Escape");
@@ -383,9 +385,9 @@ describe("Task details navigation with unsaved edits", () => {
 
 	it("asks before discarding an unfinished checklist entry, until the user clears it", async () => {
 		let closes = 0;
-		const container = await mountCreateDialog(() => (closes += 1));
+		const container = await mountCreatePanel(() => (closes += 1));
 		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
-		const close = container.querySelector("button[aria-label='Close modal']")!;
+		const close = container.querySelector("button[aria-label='Close task']")!;
 		const prompts = declineOnConfirm();
 		await typeInto(entry, "Keyboard focus returns");
 		await click(close);
@@ -400,9 +402,9 @@ describe("Task details navigation with unsaved edits", () => {
 
 	it("protects create-mode metadata entered before any title", async () => {
 		let closes = 0;
-		const container = await mountCreateDialog(() => (closes += 1));
+		const container = await mountCreatePanel(() => (closes += 1));
 
-		const dependencyInput = container.querySelector("#dependency-input");
+		const dependencyInput = container.querySelector("textarea[aria-label='Add a dependency']");
 		expect(dependencyInput).toBeTruthy();
 		await typeInto(dependencyInput as HTMLTextAreaElement, dependency.id);
 		await pressKey(dependencyInput as Element, "Enter");
@@ -416,8 +418,8 @@ describe("Task details navigation with unsaved edits", () => {
 
 		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel")!;
 		await click(cancel);
-		await click(container.querySelector("button[aria-label='Close modal']")!);
-		await click(container.querySelector("[role='dialog']")!.parentElement!);
+		await click(container.querySelector("button[aria-label='Close task']")!);
+		await click(container.querySelector("article")!.previousElementSibling!);
 		expect(prompts).toHaveLength(4);
 		expect(closes).toBe(0);
 		window.confirm = () => true;
@@ -454,7 +456,7 @@ describe("Task details navigation with unsaved edits", () => {
 
 		window.confirm = () => true;
 		await click(subtaskTitle as Element);
-		expect(currentPath).toStartWith("/tasks/BACK-1.1/");
+		expect(currentPath).toBe("/tasks/BACK-1?panelTask=BACK-1.1");
 	});
 
 	it("asks before the Parent row leaves unsaved edits", async () => {
@@ -509,6 +511,6 @@ describe("Task details navigation with unsaved edits", () => {
 		await click(findChipLink(container));
 
 		expect(prompts).toBe(0);
-		expect(currentPath).toStartWith("/tasks/BACK-2/");
+		expect(currentPath).toBe("/tasks/BACK-1?panelTask=BACK-2");
 	});
 });

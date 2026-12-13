@@ -1,4 +1,4 @@
-import { type KeyboardEventHandler, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEventHandler, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useI18n } from "../contexts/I18nContext";
@@ -20,13 +20,17 @@ interface ViewedFile {
 
 interface TaskPageLayoutProps {
 	presentation?: TaskPresentation;
-	onExpand?: () => void;
+	onTogglePresentation?: () => void;
+	sourceTaskId?: string;
+	mayLeave?: () => boolean;
+	initialFocusRef?: RefObject<HTMLInputElement | null>;
+	contentRef?: RefObject<HTMLDivElement | null>;
 	taskId: string;
 	/** What screen readers call the page: the ID and the title once the task is read. */
 	label?: string;
 	/** Closes the task: the close button, and Escape when nothing inside the page used it first. */
 	onClose: () => void;
-	/** While true, the page cannot be closed (a demotion is running). */
+	/** Keep the task open while a write is in progress. */
 	closeDisabled?: boolean;
 	/** The main controls, such as Edit or Cancel and Save. */
 	actions?: ReactNode;
@@ -56,7 +60,11 @@ interface TaskPageLayoutProps {
 /** TaskDetails supplies the same form in either presentation. While the task loads, App shows only this header. */
 export default function TaskPageLayout({
 	presentation = "page",
-	onExpand,
+	onTogglePresentation,
+	sourceTaskId,
+	mayLeave,
+	initialFocusRef,
+	contentRef,
 	taskId,
 	label,
 	onClose,
@@ -77,18 +85,29 @@ export default function TaskPageLayout({
 	const isPanel = presentation === "panel";
 	const inMap = isPanel && addressBarLocation.pathname.endsWith(APP_PAGES.architecture.path);
 	const panelNav = readPanelNavigationState(addressBarLocation.state);
-	const previousPanelItem = isPanel ? panelNav.panelStack?.at(-1) : undefined;
+	const previousPanelId = isPanel ? panelNav.panelStack?.at(-1)?.id ?? sourceTaskId : undefined;
 	const pageRef = useRef<HTMLElement>(null);
-	const bodyRef = useRef<HTMLDivElement>(null);
+	const fallbackRef = useRef<HTMLDivElement>(null);
+	const bodyRef = contentRef ?? fallbackRef;
 	// Where the task text was scrolled to, kept while it is shown, so returning from a file goes back there.
 	const taskTextScrollTopRef = useRef(0);
+	// A wider page can be too short to scroll as far as the panel. Ignore that automatic
+	// adjustment so collapsing restores the original position, unless the user scrolls.
+	const clampedScroll = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const body = bodyRef.current;
+		if (!body || file) return;
+		body.scrollTop = taskTextScrollTopRef.current;
+		clampedScroll.current = body.scrollTop < taskTextScrollTopRef.current ? body.scrollTop : null;
+	}, [presentation]);
+
 	// What had focus when the file opened: the file's link in a side panel, which gets focus back with the task text.
 	const fileOpenerRef = useRef<HTMLElement | null>(null);
 	const filePath = file?.path;
 
 	// A task that opens, here or in place of another one, starts at its top (or saved panel stack scroll) with keyboard focus on the page.
 	useEffect(() => {
-		pageRef.current?.focus({ preventScroll: true });
+		(initialFocusRef?.current ?? pageRef.current)?.focus({ preventScroll: true });
 		const targetScroll = isPanel ? (panelNav.restorePanelScrollTop ?? 0) : 0;
 		taskTextScrollTopRef.current = targetScroll;
 		if (bodyRef.current) bodyRef.current.scrollTop = targetScroll;
@@ -137,6 +156,13 @@ export default function TaskPageLayout({
 		fileOpenerRef.current = null;
 	}, [filePath]);
 
+	function goBack() {
+		const previous = buildPopPanelNavigation(addressBarLocation);
+		if (!previous) return onClose();
+		if (mayLeave && !mayLeave()) return;
+		navigate(previous.to, { state: previous.state, replace: true });
+	}
+
 	const breadcrumb = inMap && !file ? (
 		<div className="map-task-label min-w-0 flex-[1_1_100px]">
 			<Breadcrumb recordId={taskId} />
@@ -144,16 +170,29 @@ export default function TaskPageLayout({
 	) : (
 		<TaskBreadcrumb taskId={taskId} fileName={filePath === undefined ? undefined : fileNameOf(filePath)} />
 	);
-	const expandButton = isPanel && onExpand && (inMap ? (
-		<IconButton variant="secondary" label={t("taskDetails.expand")} disabled={closeDisabled} onClick={onExpand}>
-			<ExpandIcon />
-		</IconButton>
-	) : (
-		<Button variant="quiet" size="sm" disabled={closeDisabled} leadingIcon={<ExpandIcon />} onClick={onExpand}>
-			{t("taskDetails.expand")}
+	const toggleButton = onTogglePresentation && (isPanel && !inMap ? (
+		<Button variant="quiet" size="sm" disabled={closeDisabled} leadingIcon={<ExpandIcon />} onClick={onTogglePresentation}>
+			<span className="max-sm:sr-only">{t("taskDetails.expand")}</span>
 		</Button>
+	) : (
+		<IconButton variant={inMap ? "secondary" : "quiet"} label={t(isPanel ? "taskDetails.expand" : "taskDetails.collapse")} disabled={closeDisabled} onClick={onTogglePresentation}>
+			{isPanel ? <ExpandIcon /> : (
+				<svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+					<path d="M14 2 9.5 6.5m0-4v4h4M2 14l4.5-4.5m-4 0h4v4" />
+				</svg>
+			)}
+		</IconButton>
 	));
 	const iconVariant = inMap ? "secondary" : "quiet";
+	const trail = previousPanelId && !file ? (
+		<>
+			<Button variant="quiet" size="sm" disabled={closeDisabled} onClick={goBack}>
+				<span aria-hidden="true">&larr;</span>
+				<span>{getEditorToolbarLabels(locale).backTo(previousPanelId)}</span>
+			</Button>
+			<span className="font-mono text-xs text-ink-2">{taskId}</span>
+		</>
+	) : breadcrumb;
 	const controls = (
 		<div className="ml-auto flex shrink-0 items-center gap-1.5">
 			{!file && actions}
@@ -169,7 +208,7 @@ export default function TaskPageLayout({
 					/>
 				</div>
 			)}
-			{expandButton}
+			{toggleButton}
 			<IconButton
 				variant={iconVariant}
 				label={t("taskDetails.closeTask")}
@@ -179,6 +218,16 @@ export default function TaskPageLayout({
 				<CloseIcon />
 			</IconButton>
 		</div>
+	);
+
+	const header = (
+		<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "px-4 lg:px-5"}`}>
+			<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+				{trail}
+				{controls}
+			</div>
+			{!file && heading && <div className="-mx-3 max-h-[25dvh] overflow-y-auto px-3 pt-3 pb-4">{heading}</div>}
+		</header>
 	);
 
 	return (
@@ -210,43 +259,24 @@ export default function TaskPageLayout({
 					if (file) file.onClose();
 					else onClose();
 				}}
-				className={`relative flex h-full flex-col bg-surface outline-none ${isPanel ? "ml-auto w-full sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl" : ""}`}
+				className={`relative flex h-full min-w-0 flex-col bg-surface outline-none ${isPanel ? "ml-auto w-full sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl" : ""}`}
 			>
-				<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "panel-gutter"}`}>
-					<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
-						{previousPanelItem && !file && (
-							<Button
-								variant="quiet"
-								size="sm"
-								disabled={closeDisabled}
-								onClick={() => {
-									const popNav = buildPopPanelNavigation(addressBarLocation);
-									if (popNav) navigate(popNav.to, { state: popNav.state, replace: true });
-								}}
-							>
-								<span aria-hidden="true">&larr;</span>
-								<span>{getEditorToolbarLabels(locale).backTo(previousPanelItem.id)}</span>
-							</Button>
-						)}
-						{breadcrumb}
-						{controls}
-					</div>
-					{isPanel && !file && heading && <div className="max-h-[25dvh] overflow-y-auto px-2 -mx-2 pb-4">{heading}</div>}
-				</header>
-				<div ref={bodyRef} data-panel-scroll-body={isPanel ? "true" : undefined} onScroll={() => {
-					if (!file && bodyRef.current) taskTextScrollTopRef.current = bodyRef.current.scrollTop;
-				}} className={`min-h-0 flex-1 overflow-y-auto pt-6 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "panel-gutter"}`}>
+				{header}
+				<div ref={bodyRef} data-panel-scroll-body="true" onScroll={() => {
+					const body = bodyRef.current;
+					if (!body || file || body.scrollTop === clampedScroll.current) return;
+					clampedScroll.current = null;
+					taskTextScrollTopRef.current = body.scrollTop;
+				}} className={`min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] pt-5 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "px-4 lg:px-5"}`}>
 					{main !== undefined && (
 						<>
-							{isPanel && notices}
+							{notices}
 							<TaskColumns
 								presentation={presentation}
 								viewingFile={Boolean(file)}
 								main={
 									<>
-										{!isPanel && notices}
 										<div className={file ? "hidden" : "contents"}>
-											{!isPanel && heading}
 											{main}
 										</div>
 										{file?.viewer}
@@ -301,34 +331,35 @@ export function TaskColumns({
 	const { t } = useI18n();
 	const isPanel = presentation === "panel";
 	const reading = (
-		<div key="reading" className={`flex min-w-0 flex-col gap-[22px] ${isPanel ? "" : "@xl:col-start-1 @xl:row-start-1 @xl:row-span-3"}`}>
+		<div key="reading" className={`flex min-w-0 flex-col gap-[22px] ${isPanel ? "" : "@2xl:col-start-1 @2xl:row-start-1 @2xl:row-span-3"}`}>
 			{main}
 		</div>
 	);
 	const propertyList = (
-		<aside key="properties" aria-label={t("taskDetails.taskProperties")} className={isPanel ? "min-w-0" : "min-w-0 @xl:col-start-2 @xl:row-start-1"}>
+		<aside key="properties" aria-label={t("taskDetails.taskProperties")} className={isPanel ? "min-w-0" : "min-w-0 @2xl:col-start-2 @2xl:row-start-1"}>
 			{properties}
 		</aside>
 	);
 	return (
 		<div className="@container">
-			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @xl:grid @xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @xl:grid-rows-[auto_auto_1fr] @xl:items-start @xl:gap-x-8 @xl:gap-y-3"}>
-				{isPanel && !viewingFile ? [propertyList, reading] : [reading, propertyList]}
-				<div className={`flex min-w-0 flex-col gap-3 empty:hidden ${isPanel ? "" : "@xl:col-start-2 @xl:row-start-2"}`}>{files}</div>
+			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @2xl:grid @2xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start @2xl:gap-x-8 @2xl:gap-y-3"}>
+				{viewingFile ? [reading, propertyList] : [propertyList, reading]}
+				<div className={`flex min-w-0 flex-col gap-3 empty:hidden ${isPanel ? "" : "@2xl:col-start-2 @2xl:row-start-2"}`}>{files}</div>
 			</div>
 		</div>
 	);
 }
 
 /** A section of the reading column: a caption, an optional detail beside it, and the content. */
-export function TaskSection({ title, detail, collapsible, children }: {
+export function TaskSection({ title, detail, collapsible, initiallyExpanded = false, children }: {
 	title: string;
 	detail?: ReactNode;
 	collapsible?: boolean;
+	initiallyExpanded?: boolean;
 	children: ReactNode;
 }) {
 	const headingId = useId();
-	const [expanded, setExpanded] = useState(false);
+	const [expanded, setExpanded] = useState(initiallyExpanded);
 	if (collapsible) {
 		return (
 			<section aria-labelledby={headingId} className="min-w-0 border-t border-line-soft">

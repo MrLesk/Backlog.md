@@ -231,8 +231,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     @apply px-2 lg:px-5;
 }
 
-/* The size of the small controls of a task: the buttons of its head and the fields of its properties, on the task page
-   and in the dialog that creates a task. A control that wraps its content, such as a field of chips, grows taller. */
+/* Shared task header and property controls grow with their content. */
 @utility compact-control {
     min-height: 26px;
     border-radius: 7px;
@@ -240,8 +239,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 /* The field of a property in a task's side column: a select, a field of chips, the dependency field or the due date.
    Its padding sits in a negative margin, so its text lines up with the values beside it, and its frame shows on hover
-   and while it has focus, so on the task page a property reads as its value. In the dialog that creates a task the list
-   of properties carries data-framed-fields, and every frame shows, so each property reads as a field to fill in. */
+   and while it has focus, so each property reads as its value. */
 @utility property-field {
     @apply compact-control;
     margin-left: -0.5rem;
@@ -268,39 +266,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 }
 
-/* The create form shares fields with the task page, with room for aligned inputs instead of inline values. */
-.task-create {
-    .section-caption {
-        @apply font-sans text-sm font-medium normal-case tracking-normal text-ink;
-    }
-
-    .task-section {
-        @apply my-3.5 gap-1.5;
-    }
-
-    .bl-cm-host {
-        @apply overflow-hidden rounded-b-[9px];
-    }
-
-    .task-panel {
-        @apply gap-1.5 border-0 p-0;
-    }
-
-    dt {
-        @apply min-h-8 text-[13px] text-ink-2;
-    }
+/* Two compact columns fit in wider panels. The page sidebar and narrow screens use one. */
+.task-properties {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
 
     .property-field {
-        @apply ml-0 min-h-8 w-full min-w-0 text-[13px] font-normal;
-    }
-
-    .property-field:has(input, textarea) {
-        @apply grid items-center;
-    }
-
-    /* Dependencies are last in the form. Open their suggestions above the field, away from the action bar. */
-    .dependency-options {
-        @apply top-auto bottom-full mt-0 mb-1 max-h-48;
+        @apply min-h-7 min-w-0 text-[13px] font-normal;
     }
 
     .property-field :is(input, textarea) {
@@ -451,10 +422,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         --color-accent-emphasis: #2563eb !important;
     }
 
-    /* A task's Markdown, on the task page and in the dialog that creates a task, takes the shared colors in both
-       themes instead of the library's: no canvas of its own, ink text and teal links. Documents, decisions and the
-       answers to a task's questions wrap their Markdown in task-markdown too. The [data-color-mode] in the selectors
-       outranks the dark theme rule above, which matches on the same attribute. */
+    /* Task views, documents, decisions and answers share Markdown colors. The data-color-mode
+       selector outranks the library theme above. */
     .task-markdown[data-color-mode] .wmde-markdown {
         --color-canvas-default: var(--color-surface) !important;
         --color-canvas-subtle: var(--color-surface-2) !important;

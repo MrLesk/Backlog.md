@@ -287,6 +287,7 @@ export const ko = {
 
 	"taskDetails.closeTask": "작업 닫기",
 	"taskDetails.expand": "확장",
+	"taskDetails.collapse": "축소",
 	"taskDetails.noComments": "댓글 없음",
 	"taskDetails.moreProperties": "+ 추가 속성",
 	"taskDetails.entryModifiedFile": "수정된 파일",

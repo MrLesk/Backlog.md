@@ -15,7 +15,7 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
 
 const DATE_FORMATS = ["yyyy-mm-dd", "dd/mm/yyyy", "mm/dd/yyyy"];
 
-/** A text or number field of a setting. The form frames every field, as the dialog that creates a task does. */
+/** A text or number field of a setting. The form frames every field. */
 const FIELD = "property-field text-ink aria-invalid:border-blocked";
 
 /**
@@ -483,7 +483,7 @@ interface SettingsPageProps {
 /**
  * The frame of every state of the page: the header, then one column at the left with a hairline between its sections.
  * From md up the header stays in place and only the column scrolls, as on the Tasks page, so Cancel and Save stay in
- * reach. The column frames every field of the form, as the dialog that creates a task does (data-framed-fields).
+ * reach. The column uses data-framed-fields to show borders on every control.
  */
 function SettingsPage({ toolbar, children }: SettingsPageProps) {
 	const { t } = useI18n();

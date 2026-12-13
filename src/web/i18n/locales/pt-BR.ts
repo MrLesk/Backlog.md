@@ -287,6 +287,7 @@ export const ptBR = {
 
 	"taskDetails.closeTask": "Fechar tarefa",
 	"taskDetails.expand": "Expandir",
+	"taskDetails.collapse": "Recolher",
 	"taskDetails.noComments": "Sem comentários",
 	"taskDetails.moreProperties": "+ Mais propriedades",
 	"taskDetails.entryModifiedFile": "arquivo modificado",

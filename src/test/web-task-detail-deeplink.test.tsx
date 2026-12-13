@@ -383,6 +383,9 @@ const resolveMockResponse = async (url: URL): Promise<Response> => {
 		if (url.pathname === "/api/tasks/duplicates") {
 			return json(emptyDuplicatePlan());
 		}
+		if (url.pathname === "/api/project-file") {
+			return json({ path: url.searchParams.get("path"), content: "linkedFileContent" });
+		}
 		if (url.pathname === "/api/version") {
 			return json({ version: "test" });
 		}
@@ -1014,7 +1017,7 @@ describe("task detail routes", () => {
 		);
 	});
 
-	it("fetches a graph-linked task exactly once, without a redundant sync refetch", async () => {
+	it("reads a graph link once, keeps the linked editor mounted and guards Back to the source page", async () => {
 		const foundation: Task = {
 			id: "BACK-201",
 			title: "Graph foundation",
@@ -1049,14 +1052,14 @@ describe("task detail routes", () => {
 
 		try {
 			const container = await renderApp("/board/BACK-201");
-			const link = container.querySelector('a[aria-label="Open BACK-202: Graph follower"]');
+			const link = taskPageOf(container)!.querySelector('a[aria-label="Open BACK-202: Graph follower"]');
 			expect(link).toBeTruthy();
 
 			const operation = new FetchOperation("graph link navigation", [
 				expectFetch("linked task", "/api/task/BACK-202"),
 			]);
 			await act(async () => {
-				(link as HTMLElement).dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+				(link as HTMLElement).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
 				await Promise.resolve();
 			});
 			await act(async () => operation.settle("linked task"));
@@ -1069,10 +1072,62 @@ describe("task detail routes", () => {
 			operation.finish();
 			const detailFetches = operation.calls.filter((call) => call.url.startsWith("/api/task/"));
 			expect(detailFetches.map((call) => call.url)).toEqual(["/api/task/BACK-202"]);
+			const linked = () => container.querySelector<HTMLElement>("article[aria-label^='BACK-202:']");
+			const edit = Array.from(linked()!.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Edit")!;
+			await click(edit);
+			const title = linked()!.querySelector<HTMLInputElement>("input[aria-label='Title']")!;
+			await setInputValue(title, "Unsaved graph edit");
+			await click(Array.from(linked()!.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Expand")!);
+			expect(window.location.pathname).toStartWith("/board/BACK-202/");
+			expect(linked()!.contains(title)).toBe(true);
+			await click(linked()!.querySelector<HTMLButtonElement>("button[aria-label='Collapse']")!);
+			const back = Array.from(linked()!.querySelectorAll("button")).find((button) => button.textContent?.includes("Back to BACK-201"))!;
+			window.confirm = () => false;
+			await click(back);
+			expect(linked()!.contains(title)).toBe(true);
+			window.confirm = () => true;
+			const returned = nextHistoryChange("/board/BACK-201");
+			await click(back);
+			await act(async () => returned);
+			expect(window.location.pathname + window.location.search).toBe("/board/BACK-201");
+			expect(linked()).toBeNull();
+			expect(link?.isConnected).toBe(true);
 		} finally {
 			tasks.splice(tasks.indexOf(detailFoundation), 1);
 			tasks.splice(tasks.indexOf(detailFollower), 1);
 			for (const result of addedResults) searchResults.splice(searchResults.indexOf(result), 1);
+		}
+	});
+
+	it("opens the searched task after expanding a reference, regardless of earlier panel history", async () => {
+		const first = tasks[0]!;
+		const second = tasks[1]!;
+		const originalFirst = first.dependencies;
+		const originalSecond = second.dependencies;
+		first.dependencies = [second.id];
+		second.dependencies = ["BACK-7"];
+		try {
+			const container = await renderApp("/tasks?task=BACK-101");
+			const openReference = async (id: string) => {
+				const link = taskPageOf(container)!.querySelector<HTMLAnchorElement>(`a[aria-label^="Open ${id}:"]`);
+				await click(link!, [expectFetch("opened reference", "/api/task/" + id)]);
+			};
+			await openReference(second.id);
+			await click(expandTaskButton(container)!);
+			await openReference("BACK-7");
+			const panel = container.querySelector("article[aria-label^='BACK-7:']")!;
+			expect(panel.textContent).toContain("Back to BACK-001.02");
+			await click(Array.from(panel.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Expand")!);
+
+			const results = await searchFromSidebar(container, "Jira");
+			const jira = results.find((link) => link.textContent?.includes("Jira task"));
+			await click(jira!, [expectFetch("selected search result", "/api/task/JIRA-007")]);
+			expect(window.location.pathname).toStartWith("/tasks/JIRA-007/");
+			expect(taskPageOf(container)?.getAttribute("aria-label")).toContain("JIRA-007");
+			expect(container.querySelector("article[aria-label^='BACK-7:']")).toBeNull();
+		} finally {
+			first.dependencies = originalFirst;
+			second.dependencies = originalSecond;
 		}
 	});
 
@@ -1170,7 +1225,12 @@ describe("task detail routes", () => {
 		);
 		await click(edit as HTMLButtonElement);
 		const titleField = () => taskPageOf(container)?.querySelector<HTMLInputElement>("input[aria-label='Title']");
-		await setInputValue(titleField() as HTMLInputElement, "Unsaved panel edit");
+		const title = titleField()!;
+		await setInputValue(title, "Unsaved panel edit");
+		title.setSelectionRange(2, 6);
+		const body = title.closest("article")!.querySelector<HTMLElement>("[data-panel-scroll-body]")!;
+		body.scrollTop = 137;
+		body.dispatchEvent(new window.Event("scroll"));
 
 		const prompts: string[] = [];
 		window.confirm = (message) => {
@@ -1179,9 +1239,20 @@ describe("task detail routes", () => {
 		};
 		await click(expandTaskButton(container) as HTMLButtonElement);
 		expect(window.location.pathname + window.location.search).toBe(dedicatedPath);
-		expect(titleField()?.value).toBe("Unsaved panel edit");
-		expect(prompts).toHaveLength(0);
 		expect(expandTaskButton(container)).toBeUndefined();
+		const expectSameEditor = () => {
+			expect(titleField()).toBe(title);
+			expect(title.value).toBe("Unsaved panel edit");
+			expect([title.selectionStart, title.selectionEnd]).toEqual([2, 6]);
+			expect(body.scrollTop).toBe(137);
+			expect(prompts).toHaveLength(0);
+		};
+		expectSameEditor();
+
+		await click(container.querySelector<HTMLButtonElement>("button[aria-label='Collapse']")!);
+		expect(hasTaskPanelUrl("/tasks", "BACK-101")).toBe(true);
+		expectSameEditor();
+		await click(expandTaskButton(container)!);
 
 		await clickWithHistory(container.querySelector("button[aria-label='Close task']") as HTMLButtonElement);
 		expect(prompts).toHaveLength(1);
@@ -1727,8 +1798,19 @@ describe("task detail routes", () => {
 		expect(window.location.pathname).toBe("/tasks");
 	});
 
-	it("keeps edits on another task when an earlier archive finishes", async () => {
-		const container = await renderApp("/tasks/BACK-101");
+	it("shows a linked task's file only in the linked panel", async () => {
+		const container = await renderApp("/tasks/BACK-101?panelTask=BACK-001.02#file=src/linked.ts");
+		const source = container.querySelector("article[aria-label^='BACK-101:']");
+		const linked = container.querySelector("article[aria-label^='BACK-001.02:']");
+		expect(linked?.textContent).toContain("linkedFileContent");
+		expect(source?.textContent).not.toContain("linkedFileContent");
+	});
+
+	it.each(["search", "dependency"])("keeps edits made through %s when an earlier archive finishes", async (entry) => {
+		const first = tasks[0]!;
+		const formerDependencies = first.dependencies;
+		first.dependencies = ["BACK-001.02"];
+		const container = await renderApp("/tasks/BACK-101").finally(() => { first.dependencies = formerDependencies; });
 		await click(container.querySelector("button[aria-label='More actions']") as HTMLButtonElement);
 		const archiveItem = Array.from(container.querySelectorAll("[role='menuitem']")).find(
 			(element) => element.textContent === "Archive",
@@ -1739,21 +1821,21 @@ describe("task detail routes", () => {
 		await click(archiveItem as HTMLButtonElement);
 		archive.finish();
 
-		const result = (await searchFromSidebar(container, "Padded")).find((link) =>
-			link.textContent?.includes("Padded subtask"),
-		);
-		await click(result as HTMLAnchorElement, [expectFetch("second task", "/api/task/BACK-001.02")]);
-		const edit = Array.from(taskPageOf(container)?.querySelectorAll("button") ?? []).find(
-			(button) => button.textContent === "Edit",
-		);
-		await click(edit as HTMLButtonElement);
-		const titleField = () => taskPageOf(container)?.querySelector<HTMLInputElement>("input[placeholder='Enter task title']");
+		const result = entry === "dependency"
+			? taskPageOf(container)?.querySelector("a[aria-label^='Open BACK-001.02:']")
+			: (await searchFromSidebar(container, "Padded")).find((link) => link.textContent?.includes("Padded subtask"));
+		await click(result!, [expectFetch("second task", "/api/task/BACK-001.02")]);
+		const secondPage = () => container.querySelector("article[aria-label^='BACK-001.02:']");
+		const edit = Array.from(secondPage()!.querySelectorAll("button")).find((button) => button.textContent === "Edit");
+		await click(edit!);
+		const titleField = () => secondPage()?.querySelector<HTMLInputElement>("input[placeholder='Enter task title']");
 		await setInputValue(titleField() as HTMLInputElement, "Unsaved title");
 
 		await runOperation("refresh after archive", [expectFetch("updated tasks", "/api/search")], () => {
 			archive.respond("archive", json({}));
 		});
-		expect(window.location.pathname).toBe("/tasks/BACK-001.02/padded-subtask");
+		if (entry === "search") expect(window.location.pathname).toBe("/tasks/BACK-001.02/padded-subtask");
+		else expect(new URLSearchParams(window.location.search).get("panelTask")).toBe("BACK-001.02");
 		expect(titleField()?.value).toBe("Unsaved title");
 	});
 

@@ -132,13 +132,17 @@ function RecordHoverCard({
 			</div>
 			<div className="mb-2 line-clamp-2 font-medium text-ink">{record.title}</div>
 			<div className="flex items-center justify-between gap-2 border-t border-line-soft pt-1.5">
-				<button
-					type="button"
-					onClick={onOpenPanel}
+				<a
+					href={record.href}
+					onClick={(event) => {
+						if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+						event.preventDefault();
+						onOpenPanel();
+					}}
 					className="font-medium text-accent-text hover:underline focus-ring"
 				>
 					{labels.openInPanel}
-				</button>
+				</a>
 				<a
 					href={record.href}
 					target="_blank"
@@ -527,7 +531,7 @@ export default function MarkdownEditor({
 			<div className={bodyGridClass}>
 				{showWritePane && (
 					<div className="min-w-0">
-						<div ref={cmHostRef} className="bl-cm-host" style={{ height: resolvedHeight }} />
+						<div ref={cmHostRef} className={compact ? "bl-cm-host overflow-hidden rounded-b-[9px]" : "bl-cm-host"} style={{ height: resolvedHeight }} />
 						<textarea
 							hidden={compact}
 							tabIndex={-1}
@@ -583,7 +587,7 @@ export default function MarkdownEditor({
 						const nav = buildOpenPanelNavigation(location, {
 							kind: hoverCard.record.kind,
 							id: hoverCard.record.id,
-						});
+						}, containerRef.current?.closest<HTMLElement>("[data-panel-scroll-body]")?.scrollTop);
 						setHoverCard(null);
 						navigate(nav.to, { state: nav.state, replace: nav.replace });
 					}}

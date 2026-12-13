@@ -1,62 +1,49 @@
-import PropertySelect from "./PropertySelect";
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import TaskProperties, { type TaskPropertyOptions, type TaskPropertyUpdate, type TaskPropertyValues } from "./TaskProperties";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  isWorkingCopyTask,
   type AcceptanceCriterion,
   type LinkedDecisionSummary,
-  type Milestone,
   type Task,
   type TaskComment,
   type TaskDecisionNotice,
 } from "../../types";
-import { evaluateTaskGoverningDecisions, normalizeDecisionReferenceInput } from "../../core/record-links";
-import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
+import { evaluateTaskGoverningDecisions } from "../../core/record-links";
+import { type TaskDetail, taskDependencyGraph } from "../../core/task-detail";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { commentInputError } from "../../utils/task-comment";
-import { decisionIdKey } from "../../utils/decision-id";
-import Modal, { isExpandedCombobox } from "./Modal";
+import { isExpandedCombobox } from "./Modal";
 import { ApiError, type BrowserTaskDetail, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import { useTheme } from "../contexts/ThemeContext";
-import { type TranslateFn, type TranslatePluralFn, useI18n } from "../contexts/I18nContext";
+import { useI18n } from "../contexts/I18nContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
-import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
+import { TaskChecklistSection, TaskComments, TaskTextSection } from "./TaskSections";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import type { MenuAction } from "./ActionsMenu";
-import { DecisionStatusMark, ReplacementDecisionLink } from "./DecisionStatus";
-import MarkdownEditor from "./MarkdownEditor";
-import MermaidMarkdown from "./MermaidMarkdown";
+import { ReplacementDecisionLink } from "./DecisionStatus";
 import OpenQuestionsMark from "./OpenQuestionsMark";
 import { ArchivedRecordActions } from "./RecordArchive";
-import ChipInput from "./ChipInput";
-import DependencyInput from "./DependencyInput";
 import { DependencyGraphSection } from "./DependencyGraphSection";
-import PriorityBars from "./PriorityBars";
-import StatusMark from "./StatusMark";
-import StoredDate from "./StoredDate";
-import TaskBranch from "./TaskBranch";
 import TaskQuestions from "./TaskQuestions";
-import TaskFileList from "./TaskFileList";
+import TaskReferences from "./TaskReferences";
 import TaskFileViewer from "./TaskFileViewer";
-import TaskLink, { useOpenTask } from "./TaskLink";
-import TaskPageLayout, { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON, TaskPanel, TaskSection } from "./TaskPageLayout";
-import { DEFAULT_STATUSES } from "../../constants/index.ts";
-import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
-import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
-import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
-import { resolveMilestoneId, resolveMilestoneLabel as formatMilestoneLabel } from "../utils/milestones";
+import { useOpenTask } from "./TaskLink";
+import TaskPageLayout, { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
 import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
-import { Link, useNavigate } from "react-router-dom";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { useNavigate } from "react-router-dom";
 import { describeSubtasks } from "./SubtaskControls";
 import SubtaskTree from "./SubtaskTree";
 
-interface Props {
+interface Props extends TaskPropertyOptions {
+  definitionOfDoneDefaults?: string[];
+  defaultAssignee?: string[];
   presentation?: TaskPresentation;
-  onExpand?: () => void;
+  onTogglePresentation?: () => void;
+  sourceTaskId?: string;
+  active?: boolean;
   task?: Task | BrowserTaskDetail; // Absent while creating a task or a draft
   onClose: () => void;
   onSaved?: () => Promise<void> | void; // refresh callback
@@ -65,19 +52,11 @@ interface Props {
   onArchive?: () => Promise<void> | void; // For archiving tasks
   onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[]) => void; // Reports records that lost a reference
   availableStatuses?: string[]; // The configured statuses in order, for the Status choices, status marks and subtask progress
-  availableLabels?: string[];
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   isDraftMode?: boolean; // Whether creating a draft
-  availablePriorities?: string[];
-  availableTypes?: string[];
-  milestoneEntities?: Milestone[];
-  archivedMilestoneEntities?: Milestone[];
-  definitionOfDoneDefaults?: string[];
-  defaultAssignee?: string[];
-  dateFormat?: string;
 }
 
-type Mode = "preview" | "edit" | "create";
+type Mode = "preview" | "edit";
 
 type TaskUpdatePayload = TaskUpdateRequest & {
   definitionOfDoneAdd?: string[];
@@ -87,11 +66,7 @@ type TaskUpdatePayload = TaskUpdateRequest & {
   disableDefinitionOfDoneDefaults?: boolean;
 };
 
-type InlineMetaUpdatePayload = Omit<Partial<Task>, "milestone"> & {
-  milestone?: string | null;
-};
-
-type TaskDetailsFormState = {
+type TaskDetailsFormState = TaskPropertyValues & {
   title: string;
   description: string;
   plan: string;
@@ -100,17 +75,9 @@ type TaskDetailsFormState = {
   finalSummary: string;
   criteria: AcceptanceCriterion[];
   definitionOfDone: AcceptanceCriterion[];
-  status: string;
-  assignee: string[];
-  labels: string[];
-  priority: string;
-  taskType: string;
-  dependencies: string[];
   references: string[];
   decisions: string[];
   modifiedFiles: string[];
-  milestone: string;
-  dueDate: string;
 };
 
 // Shared empty defaults. A `= []` default parameter allocates a fresh array on every render, so
@@ -119,34 +86,11 @@ type TaskDetailsFormState = {
 const EMPTY_STATUSES: string[] = [];
 const EMPTY_TASKS: Task[] = [];
 
-function formatLocalizedReadinessBlockers(
-  readiness: NonNullable<ReturnType<typeof taskReadiness>>,
-  t: TranslateFn,
-  tPlural: TranslatePluralFn,
-): string {
-  const reasons: string[] = [];
-  if (readiness.blockingDependencies.length > 0) {
-    reasons.push(t("taskDetails.blockedBy", { ids: readiness.blockingDependencies.join(", ") }));
-  }
-  if (readiness.missingDependencies.length > 0) {
-    reasons.push(
-      tPlural(
-        readiness.missingDependencies.length,
-        "taskDetails.unknownDependencyOne",
-        "taskDetails.unknownDependencyOther",
-        { ids: readiness.missingDependencies.join(", ") },
-      ),
-    );
-  }
-  return reasons.join("; ");
-}
-
 const areJsonEqual = (first: unknown, second: unknown): boolean => JSON.stringify(first) === JSON.stringify(second);
 
 const isTaskChangedError = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 409 && typeof error.data === "object" &&
   error.data !== null && "code" in error.data && error.data.code === "TASK_CHANGED";
-
 
 const isEditableKeyboardTarget = (target: EventTarget | null): boolean =>
   ((target as Element | null)?.closest?.('input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])') ?? null) !== null;
@@ -194,14 +138,12 @@ const buildTaskDetailsFormState = ({
   dueDate: task?.dueDate || "",
 });
 
-/**
- * A task: an existing task or draft as the task page, or a new one in the dialog that creates it. It owns the form
- * state of the task, its edits and its writes; TaskPageLayout and the panels below only draw it. It is mounted only
- * while it shows something.
- */
+/** The same fields, permissions and write queue serve the panel and page. New records have no task yet. */
 export default function TaskDetails({
   presentation = "page",
-  onExpand,
+  onTogglePresentation,
+  sourceTaskId,
+  active = true,
   task,
   onClose,
   onSaved,
@@ -210,16 +152,11 @@ export default function TaskDetails({
   onArchive,
   onDependencyCleanup,
   availableStatuses = EMPTY_STATUSES,
-  availableLabels = [],
   availableTasks = EMPTY_TASKS,
-  availablePriorities,
-  availableTypes,
-  milestoneEntities,
-  archivedMilestoneEntities,
   isDraftMode,
   definitionOfDoneDefaults,
   defaultAssignee,
-  dateFormat,
+  ...propertyOptions
 }: Props) {
   const { theme } = useTheme();
   const { t, tPlural } = useI18n();
@@ -239,7 +176,7 @@ export default function TaskDetails({
   const recordIdentity = [task?.id, task?.source, task?.branch, isOpenDraft ? "draft" : "task"].join("\0");
   const recordIdentityRef = useRef(recordIdentity);
   recordIdentityRef.current = recordIdentity;
-  const [interactiveMode, setMode] = useState<Mode>(isCreateMode ? "create" : "preview");
+  const [interactiveMode, setMode] = useState<Mode>(isCreateMode ? "edit" : "preview");
   const mode = canWrite ? interactiveMode : "preview";
   const canEditPreview = mode === "preview" && Boolean(capabilities?.canEdit);
   // The files of a task open in the viewer while the task is being read on a live server (canWrite is false only in a
@@ -248,8 +185,8 @@ export default function TaskDetails({
   const addressBarLocation = useAddressBarLocation();
   const navigate = useNavigate();
   const questionSection = useRef<HTMLDivElement>(null);
-  const questionHash = /^#q[1-9]\d*$/.test(addressBarLocation.hash) ? addressBarLocation.hash : "";
-  const fromFeedback = new URLSearchParams(addressBarLocation.search).get("needsFeedback") === "true";
+  const questionHash = active && /^#q[1-9]\d*$/.test(addressBarLocation.hash) ? addressBarLocation.hash : "";
+  const fromFeedback = active && new URLSearchParams(addressBarLocation.search).get("needsFeedback") === "true";
   useEffect(() => {
     const target = questionHash || (fromFeedback ? "[data-open-question]" : "");
     const question = target && questionSection.current?.querySelector<HTMLElement>(target);
@@ -259,7 +196,7 @@ export default function TaskDetails({
     }
   }, [task?.id, questionHash, fromFeedback]);
   const canOpenFiles = canWrite && !isCreateMode && mode === "preview";
-  const viewedFile = canOpenFiles ? viewedFileOf(addressBarLocation) : null;
+  const viewedFile = active && canOpenFiles ? viewedFileOf(addressBarLocation) : null;
   const showTaskText = () => {
     const taskText = taskTextTarget(addressBarLocation);
     navigate(taskText.to, { state: taskText.state, replace: taskText.replace });
@@ -283,7 +220,7 @@ export default function TaskDetails({
   const saveBlocked = isReadOnly || demoting || lifecycleMutating || newVersionAvailable || refreshing || hasPendingUpdates;
   const [error, setError] = useState<string | null>(null);
 
-  const createFormRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(task?.title || "");
 
@@ -296,7 +233,6 @@ export default function TaskDetails({
   const [commentAuthor, setCommentAuthor] = useState("");
   const [commentError, setCommentError] = useState<string | null>(null);
   const commentField = useRef<HTMLTextAreaElement>(null);
-  const commentErrorId = useId();
   const [commentSaving, setCommentSaving] = useState(false);
   const [commentsChanged, setCommentsChanged] = useState(false);
   const [finalSummary, setFinalSummary] = useState(task?.finalSummary || "");
@@ -313,19 +249,6 @@ export default function TaskDetails({
   );
   const initialDefinitionOfDone = task?.definitionOfDoneItems ?? (isCreateMode ? defaultDefinitionOfDone : []);
   const [definitionOfDone, setDefinitionOfDone] = useState<AcceptanceCriterion[]>(initialDefinitionOfDone);
-  const priorityOptions = useMemo(() => getPriorityOptions(availablePriorities), [availablePriorities]);
-  const typeOptions = useMemo(() => getTaskTypeValues(availableTypes), [availableTypes]);
-  const resolveMilestoneToId = useCallback(
-    (value?: string | null): string =>
-      resolveMilestoneId(value, milestoneEntities ?? [], archivedMilestoneEntities ?? []),
-    [milestoneEntities, archivedMilestoneEntities],
-  );
-  const resolveMilestoneLabel = useCallback(
-    (value?: string | null): string =>
-      formatMilestoneLabel(value, milestoneEntities ?? [], archivedMilestoneEntities ?? []),
-    [milestoneEntities, archivedMilestoneEntities],
-  );
-
   // Sidebar metadata (inline edit)
   const [status, setStatus] = useState(isDraftMode ? "Draft" : (task?.status || (availableStatuses?.[0] || "To Do")));
   const [assignee, setAssignee] = useState<string[]>(task?.assignee || createModeAssignee);
@@ -341,38 +264,7 @@ export default function TaskDetails({
   const [modifiedFiles, setModifiedFiles] = useState<string[]>(task?.modifiedFiles || []);
   const [milestone, setMilestone] = useState<string>(task?.milestone || "");
   const [dueDate, setDueDate] = useState<string>(task?.dueDate || "");
-  const canonicalTypeSelection = resolveTaskTypeValue(taskType, typeOptions);
-  const typeSelectionValue = canonicalTypeSelection ?? taskType;
-  const milestoneSelectionValue = resolveMilestoneToId(milestone);
-  const hasMilestoneSelection = (milestoneEntities ?? []).some((milestoneEntity) => milestoneEntity.id === milestoneSelectionValue);
-
-  // Both derived at read time and delivered with the task itself, so there is nothing to resolve
-  // or fetch here: the verdict the page shows is the one every other surface shows.
   const dependencyGraph = taskDependencyGraph(task);
-  const readiness = taskReadiness(task);
-  // The verdict answers for the status and the dependencies it was read with, and it belongs to the
-  // Dependencies card, so it is shown only while all of that still describes what is on screen. An
-  // optimistic edit that has not come back yet - including one whose save failed and left the shown
-  // status ahead of the record - shows no badge rather than a claim about what it replaced.
-  const shownReadiness =
-    readiness &&
-    (readiness.isReady || readiness.isBlocked) &&
-    dependencies.length > 0 &&
-    dependencies.join(",") === (task?.dependencies ?? []).join(",") &&
-    status === (task?.status ?? "")
-      ? readiness
-      : null;
-
-  // Dependency validation stays local-only (see BACK-623), so the picker must only suggest what a
-  // save can accept: a cross-branch task is rejected, and so is a canonically ambiguous ID that more
-  // than one local file claims. The index drops those collisions already, so a task survives only
-  // when it is the one its own canonical ID resolves to.
-  const localAvailableTasks = useMemo(() => {
-    const local = availableTasks.filter(isWorkingCopyTask);
-    const index = buildTaskIdIndex(local);
-    return local.filter((candidate) => resolveTaskReference(index, candidate.id) === candidate);
-  }, [availableTasks]);
-
   // Hierarchy is derived from the shared corpus rather than the task payload: the single-task
   // API does not carry parent/subtask fields, while the list the page already receives does.
   // The task page has no filters, so its Subtasks tree lists every subtask in that list.
@@ -504,7 +396,7 @@ export default function TaskDetails({
       handleCancelEdit();
       return;
     }
-    if (mode === "edit" && ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s")) {
+    if (mode === "edit" && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       e.stopPropagation();
       void handleSave();
@@ -605,7 +497,6 @@ export default function TaskDetails({
         preserveDirtyRefreshValue(current, previousFormState.milestone, nextFormState.milestone),
       );
       setDueDate((current) => preserveDirtyRefreshValue(current, previousFormState.dueDate, nextFormState.dueDate));
-      setMode(isCreateMode ? "create" : modeRef.current);
       formBaselineRef.current = nextFormState;
       formRevisionRef.current = task?.revision;
       setNewVersionAvailable(false);
@@ -617,7 +508,7 @@ export default function TaskDetails({
     lastIncomingVersionRef.current = task?.revision ?? JSON.stringify(nextFormState);
     setCommentBody("");
     setCommentAuthor("");
-    setMode(isCreateMode ? "create" : "preview");
+    setMode(isCreateMode ? "edit" : "preview");
   }, [task, isCreateMode, isDraftMode, availableStatuses, defaultDefinitionOfDone, createModeAssignee]);
 
   const refreshAfterCommentChange = useCallback(() => {
@@ -668,14 +559,14 @@ export default function TaskDetails({
       decisions.length > 0 ||
       modifiedFiles.length > 0);
   const hasUnsavedEdits =
-    hasCommentDraft || ((mode === "edit" || mode === "create") && (isDirty || hasCreateModeEntries));
+    hasCommentDraft || (mode === "edit" && (isDirty || hasCreateModeEntries));
 
   const leaveWithUnsavedEditsMessage = t("taskDetails.discardUnsavedLeave");
   // Every way out of this task asks this before it leaves unsaved edits behind: closing it, a subtask row, and any
   // link in the window (the guard below).
   const mayLeaveEdits = useCallback(() => {
     // Add and Enter fields keep their text locally until it becomes part of the task.
-    const pending = createFormRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-pending-entry]");
+    const pending = contentRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-pending-entry]");
     const hasPendingText = pending && Array.from(pending).some(field => field.value.trim() !== "");
     if (!hasUnsavedEdits && !hasPendingText) return true;
     return window.confirm(leaveWithUnsavedEditsMessage);
@@ -684,16 +575,15 @@ export default function TaskDetails({
   // A click on a subtask row outside its title link opens that subtask.
   const openTask = useOpenTask();
   const openRelatedTask = (relatedTask: Task) => {
-    if (mayLeaveEdits()) openTask(relatedTask);
+    if (mayLeaveEdits()) openTask(relatedTask, contentRef.current?.scrollTop);
   };
 
   // While there are unsaved edits, a link anywhere in the window that leaves this page (a task link on the page, the
   // breadcrumb, the sidebar) asks the same question first. It listens on the document, before the link's own handler,
   // because the page is not modal: the sidebar and the header stay usable while a task is open.
   useEffect(() => {
-    if (!hasUnsavedEdits && !isCreateMode) return;
     const askBeforeLeaving = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.defaultPrevented || event.button !== 0 || contentRef.current?.closest("[inert]")) return;
       // A link opened in another tab or window leaves nothing behind.
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
@@ -709,7 +599,7 @@ export default function TaskDetails({
     };
     document.addEventListener("click", askBeforeLeaving, true);
     return () => document.removeEventListener("click", askBeforeLeaving, true);
-  }, [hasUnsavedEdits, isCreateMode, mayLeaveEdits]);
+  }, [mayLeaveEdits]);
 
   // The close button: back to where the task was opened from, after the same question.
   const closeTask = () => {
@@ -1022,7 +912,7 @@ export default function TaskDetails({
     }
   };
 
-  const handleInlineMetaUpdate = async (updates: InlineMetaUpdatePayload) => {
+  const handleInlineMetaUpdate = async (updates: TaskPropertyUpdate) => {
     if (demoting) return;
     // Don't allow updates on a read-only task
     if (isReadOnly) return;
@@ -1257,23 +1147,18 @@ export default function TaskDetails({
     }
   };
 
-  const checkedCount = criteria.filter((c) => c.checked).length;
-  const definitionCheckedCount = definitionOfDone.filter((c) => c.checked).length;
   const canDemote = mode === "preview" && Boolean(capabilities?.canDemote);
   const canArchive = mode === "preview" && Boolean(onArchive && capabilities?.canArchive);
   const canRestore = mode === "preview" && Boolean(capabilities?.canRestore);
   const canDelete = mode === "preview" && Boolean(capabilities?.canDelete);
-  const isEditing = mode === "edit" || mode === "create";
-  const isCompactPanelPreview = presentation === "panel" && !isEditing;
+  const isEditing = mode === "edit";
   const hasOpenQuestions = Boolean(task?.questions?.some((q) => !q.answer));
-  const comments = displayComments;
-  const documentation = task?.documentation ?? [];
   // Properties are controls while the task can be changed and plain values otherwise.
   const canChangeProperties = isCreateMode ? canWrite : Boolean(capabilities?.canChangeProperties);
 
   const editActions = (
     <>
-      <button type="button" onClick={handleCancelEdit} disabled={demoting || (isCreateMode && saving)} className={SECONDARY_BUTTON}>
+      <button type="button" onClick={handleCancelEdit} disabled={demoting || saving || commentSaving} className={SECONDARY_BUTTON}>
         {t("common.cancel")}
       </button>
       <button type="button" onClick={() => void handleSave()} disabled={saving || saveBlocked || (isCreateMode && !title.trim())} className={PRIMARY_BUTTON}>
@@ -1293,10 +1178,8 @@ export default function TaskDetails({
       value={title}
       onChange={(event) => setTitle(event.target.value)}
       placeholder={t("taskDetails.enterTitle")}
-      required={isCreateMode}
-      className={`rounded-control border border-line bg-surface font-semibold leading-tight tracking-tight text-ink placeholder:font-normal placeholder:text-ink-3 focus-ring ${
-        isCreateMode ? "w-full px-3 py-2 text-lg" : "-mx-2 -my-[7px] w-[calc(100%+1rem)] px-[7px] py-1.5 text-2xl"
-      }`}
+      required
+      className="-mx-2 -my-[7px] w-[calc(100%+1rem)] rounded-control border border-line bg-surface px-[7px] py-1.5 text-2xl font-semibold leading-tight tracking-tight text-ink placeholder:font-normal placeholder:text-ink-3 focus-ring"
     />
   );
 
@@ -1308,7 +1191,7 @@ export default function TaskDetails({
         onPromoted={() => {
           void onSaved?.();
         }}
-        dateFormat={dateFormat}
+        dateFormat={propertyOptions.dateFormat}
         theme={theme}
         onSave={async (change) => {
           await persistTaskUpdates(change);
@@ -1324,17 +1207,13 @@ export default function TaskDetails({
 
   const sections = (
     <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
-      <TaskSection title={t("taskDetails.description")}>
-        <MarkdownField
-          compactLabel={isCreateMode ? t("taskDetails.description") : undefined}
-          value={description}
-          onChange={setDescription}
-          isEditing={isEditing}
-          emptyText={t("taskDetails.noDescription")}
-          editorHeight={320}
-          theme={theme}
-        />
-      </TaskSection>
+      <TaskTextSection
+        title={t("taskDetails.description")}
+        value={description}
+        onChange={setDescription}
+        isEditing={isEditing}
+        emptyText={t("taskDetails.noDescription")}
+      />
 
       {hasOpenQuestions && questionsBlock}
 
@@ -1371,67 +1250,26 @@ export default function TaskDetails({
         </TaskSection>
       )}
 
-      <TaskSection
-        title={t("taskDetails.acceptanceCriteria")}
-        detail={
-          criteria.length > 0 && (
-            <ProgressRing
-              done={checkedCount}
-              total={criteria.length}
-              label={t("taskDetails.acProgressLabel")}
-              title={t("taskDetails.acProgressChecked", { checked: checkedCount, total: criteria.length })}
-              density="list"
-            />
-          )
-        }
-      >
-        {isEditing ? (
-          <AcceptanceCriteriaEditor criteria={criteria} onChange={setCriteria} />
-        ) : (
-          <Checklist
-            items={criteria}
-            emptyText={t("taskDetails.noAcceptanceCriteria")}
-            canToggle={canEditPreview}
-            onToggle={(index, checked) => void handleToggleCriterion(index, checked)}
-          />
-        )}
-      </TaskSection>
+      <TaskChecklistSection
+        items={criteria}
+        isEditing={isEditing}
+        canToggle={canEditPreview}
+        onChange={setCriteria}
+        onToggle={handleToggleCriterion}
+      />
 
       {!hasOpenQuestions && questionsBlock}
 
-      {(!isCompactPanelPreview || definitionOfDone.length > 0) && (
-        <TaskSection
-          title={t("taskDetails.definitionOfDone")}
-          detail={
-            definitionOfDone.length > 0 && (
-              <ProgressRing
-                done={definitionCheckedCount}
-                total={definitionOfDone.length}
-                label={t("taskDetails.dodProgressLabel")}
-                title={t("taskDetails.dodProgressChecked", { checked: definitionCheckedCount, total: definitionOfDone.length })}
-                density="list"
-              />
-            )
-          }
-        >
-          {isEditing ? (
-            <AcceptanceCriteriaEditor
-              criteria={definitionOfDone}
-              onChange={setDefinitionOfDone}
-              label={t("taskDetails.definitionOfDone")}
-              singleLine={false}
-              preserveIndices
-              disableToggle={isCreateMode}
-            />
-          ) : (
-            <Checklist
-              items={definitionOfDone}
-              emptyText={t("taskDetails.noDefinitionOfDone")}
-              canToggle={canEditPreview}
-              onToggle={(index, checked) => void handleToggleDefinitionOfDone(index, checked)}
-            />
-          )}
-        </TaskSection>
+      {(isEditing || definitionOfDone.length > 0) && (
+        <TaskChecklistSection
+          definition
+          items={definitionOfDone}
+          isEditing={isEditing}
+          canToggle={canEditPreview}
+          disableToggle={isCreateMode}
+          onChange={setDefinitionOfDone}
+          onToggle={handleToggleDefinitionOfDone}
+        />
       )}
 
       {dependencyGraph && dependencyGraph.nodes.length > 1 && (
@@ -1440,399 +1278,36 @@ export default function TaskDetails({
         </TaskSection>
       )}
 
-      {(!isCompactPanelPreview || plan.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.implementationPlan")} collapsible={isCreateMode}>
-          <MarkdownField
-            compactLabel={isCreateMode ? t("taskDetails.implementationPlan") : undefined}
-            value={plan}
-            onChange={setPlan}
-            isEditing={isEditing}
-            emptyText={t("taskDetails.noPlan")}
-            editorHeight={280}
-            theme={theme}
-          />
-        </TaskSection>
-      )}
+      <TaskTextSection title={t("taskDetails.implementationPlan")} value={plan} onChange={setPlan} isEditing={isEditing} />
+      <TaskTextSection title={t("taskDetails.implementationNotes")} value={notes} onChange={setNotes} isEditing={isEditing} />
 
-      {(!isCompactPanelPreview || notes.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.implementationNotes")} collapsible={isCreateMode}>
-          <MarkdownField
-            compactLabel={isCreateMode ? t("taskDetails.implementationNotes") : undefined}
-            value={notes}
-            onChange={setNotes}
-            isEditing={isEditing}
-            emptyText={t("taskDetails.noNotes")}
-            editorHeight={280}
-            theme={theme}
-          />
-        </TaskSection>
-      )}
-
-      {isCompactPanelPreview && canEditPreview && (!plan.trim() || !notes.trim() || definitionOfDone.length === 0) && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!plan.trim() && (
-            <button type="button" onClick={() => setMode("edit")} className={QUIET_CONTROL}>
-              + {t("taskDetails.implementationPlan")}
-            </button>
-          )}
-          {!notes.trim() && (
-            <button type="button" onClick={() => setMode("edit")} className={QUIET_CONTROL}>
-              + {t("taskDetails.implementationNotes")}
-            </button>
-          )}
-          {definitionOfDone.length === 0 && (
-            <button type="button" onClick={() => setMode("edit")} className={QUIET_CONTROL}>
-              + {t("taskDetails.definitionOfDone")}
-            </button>
-          )}
-        </div>
-      )}
-
-      {!isCreateMode && (
-        <TaskSection
-          title={t("taskDetails.comments")}
-          detail={comments.length > 0 && <span className="font-mono text-[11.5px] font-medium text-ink-3">{comments.length}</span>}
-        >
-          {comments.length > 0 ? (
-            <div className="flex flex-col gap-4">
-              {comments.map((comment) => (
-                <article key={`${comment.index}-${comment.createdDate}`} className="border-l-2 border-line pl-3">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2 font-mono text-xs text-ink-3">
-                    <span className="font-medium text-ink-2">#{comment.index}</span>
-                    {comment.author ? <span>{comment.author}</span> : null}
-                    {comment.createdDate ? <StoredDate value={comment.createdDate} dateFormat={dateFormat} /> : null}
-                  </div>
-                  <MarkdownText source={comment.body} theme={theme} />
-                </article>
-              ))}
-            </div>
-          ) : !isCompactPanelPreview ? (
-            <p className="text-sm text-ink-3">{t("taskDetails.noComments")}</p>
-          ) : null}
-          {!isReadOnly && (
-            <div className="mt-1.5 flex flex-col gap-2">
-              {(mode === "edit" || hasCommentDraft) && (
-                <input
-                  type="text"
-                  value={commentAuthor}
-                  disabled={saving || commentSaving}
-                  onChange={(e) => { setCommentAuthor(e.target.value); setCommentError(null); }}
-                  placeholder={t("taskDetails.commentAuthorPlaceholder")}
-                  aria-label={t("taskDetails.commentAuthorLabel")}
-                  className={TEXT_FIELD}
-                />
-              )}
-              <textarea
-                ref={commentField}
-                value={commentBody}
-                disabled={saving || commentSaving}
-                aria-invalid={Boolean(commentError)}
-                aria-describedby={commentError ? commentErrorId : undefined}
-                onChange={(e) => { setCommentBody(e.target.value); setCommentError(null); }}
-                rows={mode === "edit" || commentBody.trim().length > 0 ? 3 : 2}
-                placeholder={t("taskDetails.commentPlaceholder")}
-                aria-label={t("taskDetails.commentLabel")}
-                className={TEXT_FIELD}
-              />
-              {commentError && <p id={commentErrorId} role="alert" className="text-sm text-blocked">{commentError}</p>}
-              {(mode === "edit" || hasCommentDraft) && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void handleAddComment()}
-                    disabled={saving || saveBlocked || commentSaving || !comment.body}
-                    className={SECONDARY_BUTTON}
-                  >
-                    {commentSaving ? t("taskDetails.addingComment") : t("taskDetails.addComment")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </TaskSection>
-      )}
-
-      {(isEditing || finalSummary.trim().length > 0) && (
-        <TaskSection title={t("taskDetails.finalSummary")} collapsible={isCreateMode}>
-          <MarkdownField
-            compactLabel={isCreateMode ? t("taskDetails.finalSummary") : undefined}
-            value={finalSummary}
-            onChange={setFinalSummary}
-            isEditing={isEditing}
-            emptyText=""
-            editorHeight={220}
-            theme={theme}
-            placeholder={t("taskDetails.finalSummaryPlaceholder")}
-          />
-        </TaskSection>
-      )}
-    </fieldset>
-  );
-
-  const statusValues = availableStatuses.length ? availableStatuses : DEFAULT_STATUSES;
-  const statusChoices = statusValues.map((value) => ({ value, label: value }));
-  const typeChoices = [
-    { value: "", label: t("taskDetails.noType") },
-    // A value the configuration no longer lists is still shown as it is.
-    ...(!canonicalTypeSelection && taskType.trim() ? [{ value: taskType, label: t("common.notConfigured", { value: taskType }) }] : []),
-    ...typeOptions.map((value) => ({ value, label: value })),
-  ];
-  const milestoneChoices = [
-    { value: "", label: t("tasks.noMilestone") },
-    ...(!hasMilestoneSelection && milestoneSelectionValue
-      ? [{ value: milestoneSelectionValue, label: resolveMilestoneLabel(milestoneSelectionValue) }]
-      : []),
-    ...(milestoneEntities ?? []).map((milestoneEntity) => ({ value: milestoneEntity.id, label: milestoneEntity.title })),
-  ];
-  const priorityLabel = formatPriorityLabel(priority, availablePriorities);
-  const milestoneLabel = resolveMilestoneLabel(milestoneSelectionValue);
-
-  const typeRow = (
-    <PropertyRow label={t("common.type")}>
-      {canChangeProperties ? (
-        <PropertySelect
-          label={t("taskDetails.taskType")}
-          framed={isCreateMode}
-          value={typeSelectionValue}
-          choices={typeChoices}
-          onChange={(value) => void handleTaskTypeChange(value)}
-          disabled={isTypeUpdating}
-          describedBy={typeUpdateError ? "task-type-update-error" : undefined}
-          invalid={Boolean(typeUpdateError)}
-        >
-          {typeSelectionValue ? <span className={TYPE_CHIP}>{typeSelectionValue}</span> : <PropertyText value="" />}
-        </PropertySelect>
-      ) : typeSelectionValue ? (
-        <span className={TYPE_CHIP}>{typeSelectionValue}</span>
-      ) : (
-        <PropertyText value="" />
-      )}
-      {typeUpdateError ? (
-        <p id="task-type-update-error" role="alert" className="basis-full text-xs font-normal text-blocked">
-          {typeUpdateError}
-        </p>
-      ) : null}
-    </PropertyRow>
-  );
-
-  const milestoneRow = (
-    <PropertyRow label={t("common.milestone")}>
-      {canChangeProperties ? (
-        <PropertySelect
-          label={t("taskDetails.taskMilestone")}
-          framed={isCreateMode}
-          value={milestoneSelectionValue}
-          choices={milestoneChoices}
-          onChange={(value) => {
-            setMilestone(value);
-            void handleInlineMetaUpdate({ milestone: value.trim().length > 0 ? value : null });
-          }}
-        >
-          <PropertyText value={milestoneLabel} />
-        </PropertySelect>
-      ) : (
-        <PropertyText value={milestoneLabel} />
-      )}
-    </PropertyRow>
-  );
-
-  const parentRow = task ? (
-    <PropertyRow label={t("common.parent")}>
-      {parentTask ? (
-        <TaskLink
-          task={parentTask}
-          title={t("tasks.parentTaskLabel", { id: parentTask.id, title: parentTask.title })}
-          aria-label={t("tasks.parentTaskLabel", { id: parentTask.id, title: parentTask.title })}
-          className="flex min-w-0 items-baseline gap-1.5 rounded-[4px] hover:text-ink focus-ring"
-        >
-          <span className="shrink-0 font-mono text-xs text-ink-3">{parentTask.id}</span>
-          <span className="truncate hover:underline">{parentTask.title}</span>
-        </TaskLink>
-      ) : (
-        <PropertyText value={task.parentTaskId ?? ""} mono />
-      )}
-    </PropertyRow>
-  ) : null;
-
-  const dependenciesRow = (
-    <PropertyRow label={t("common.dependencies")}>
-      <div className="flex w-full min-w-0 flex-col gap-1.5">
-        <DependencyInput
-          value={dependencies}
-          onChange={canChangeProperties ? (value) => void handleInlineMetaUpdate({ dependencies: value }) : undefined}
-          availableTasks={availableTasks}
-          suggestableTasks={localAvailableTasks}
-          currentTaskId={task?.id}
-          label=""
+      {task && (
+        <TaskComments
+          comments={displayComments}
+          dateFormat={propertyOptions.dateFormat}
+          isEditing={isEditing}
+          readOnly={isReadOnly}
+          busy={saving || commentSaving}
+          canSubmit={!saveBlocked && Boolean(comment.body)}
+          commentSaving={commentSaving}
+          author={commentAuthor}
+          body={commentBody}
+          error={commentError}
+          fieldRef={commentField}
+          onAuthorChange={(value) => { setCommentAuthor(value); setCommentError(null); }}
+          onBodyChange={(value) => { setCommentBody(value); setCommentError(null); }}
+          onAdd={handleAddComment}
         />
-        {shownReadiness && (
-          <p className={`flex items-start gap-1.5 text-xs font-medium ${shownReadiness.isReady ? "text-accent-text" : "text-blocked"}`}>
-            <ReadinessMark isReady={shownReadiness.isReady} />
-            <span>{shownReadiness.isReady ? t("taskDetails.readyToStart") : formatLocalizedReadinessBlockers(shownReadiness, t, tPlural)}</span>
-          </p>
-        )}
-      </div>
-    </PropertyRow>
-  );
+      )}
 
-  const showTypeInline = !isCompactPanelPreview || Boolean(typeSelectionValue || typeUpdateError);
-  const showMilestoneInline = !isCompactPanelPreview || Boolean(milestoneSelectionValue);
-  const showParentInline = !isCompactPanelPreview || Boolean(task?.parentTaskId);
-  const showDependenciesInline = !isCompactPanelPreview || dependencies.length > 0 || Boolean(shownReadiness && !shownReadiness.isReady);
-  const hasCollapsedOptionalProps =
-    isCompactPanelPreview && (!showTypeInline || !showMilestoneInline || !showParentInline || !showDependenciesInline);
-
-  const properties = (
-    <TaskPanel title={t("common.properties")} plain={presentation === "panel"}>
-      <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
-        <dl
-          className={`grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-2.5 ${isCreateMode ? "gap-y-2" : "gap-y-1"}`}
-          data-framed-fields={isCreateMode || undefined}
-        >
-          <PropertyRow label={t("common.status")}>
-            {canChangeProperties && !isOpenDraft ? (
-              <PropertySelect
-                label={t("taskDetails.taskStatus")}
-                framed={isCreateMode}
-                value={status}
-                choices={statusChoices.some((choice) => choice.value === status) || !status ? statusChoices : [{ value: status, label: status }, ...statusChoices]}
-                onChange={(value) => void handleInlineMetaUpdate({ status: value })}
-              >
-                <StatusMark status={status} statuses={availableStatuses} decorative />
-                <span className="truncate">{status}</span>
-              </PropertySelect>
-            ) : (
-              <>
-                <StatusMark status={status} statuses={availableStatuses} decorative />
-                <span className="min-w-0 wrap-anywhere">{status}</span>
-              </>
-            )}
-          </PropertyRow>
-
-          <PropertyRow label={t("common.priority")}>
-            {canChangeProperties ? (
-              <PropertySelect
-                label={t("taskDetails.taskPriority")}
-                framed={isCreateMode}
-                value={priority}
-                choices={[{ value: "", label: t("tasks.noPriority") }, ...priorityOptions]}
-                onChange={(value) => void handleInlineMetaUpdate({ priority: value as Task["priority"] })}
-              >
-                <PriorityBars priority={priority || undefined} priorities={availablePriorities} />
-                <PropertyText value={priority ? priorityLabel : ""} />
-              </PropertySelect>
-            ) : (
-              <>
-                <PriorityBars priority={priority || undefined} priorities={availablePriorities} />
-                <PropertyText value={priority ? priorityLabel : ""} />
-              </>
-            )}
-          </PropertyRow>
-
-          <PropertyRow label={t("common.assignee")}>
-            {canChangeProperties ? (
-              <ChipInput
-                name="assignee"
-                label={t("common.assignee")}
-                value={assignee}
-                onChange={(value) => void handleInlineMetaUpdate({ assignee: value })}
-                placeholder={t("taskDetails.addAssigneePlaceholder")}
-              />
-            ) : (
-              <PropertyText value={assignee.join(", ")} mono />
-            )}
-          </PropertyRow>
-
-          {showTypeInline && typeRow}
-
-          <PropertyRow label={t("common.labels")}>
-            {canChangeProperties ? (
-              <ChipInput
-                name="labels"
-                label={t("common.labels")}
-                suggestions={availableLabels}
-                value={labels}
-                onChange={(value) => void handleInlineMetaUpdate({ labels: value })}
-                placeholder={t("taskDetails.addLabelPlaceholder")}
-              />
-            ) : labels.length > 0 ? (
-              labels.map((label) => (
-                <span key={label} className={LABEL_CHIP}>
-                  {label}
-                </span>
-              ))
-            ) : (
-              <PropertyText value="" />
-            )}
-          </PropertyRow>
-
-          {showMilestoneInline && milestoneRow}
-
-          {isEditing ? (
-            <PropertyRow label={t("common.due")}>
-              <input
-                type="date"
-                aria-label={t("taskDetails.dueDate")}
-                value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
-                className="property-field font-mono text-xs text-ink"
-              />
-            </PropertyRow>
-          ) : (
-            task?.dueDate && (
-              <PropertyRow label={t("common.due")}>
-                <StoredDate value={task.dueDate} dateFormat={dateFormat} className="font-mono text-xs font-normal text-ink-2" />
-              </PropertyRow>
-            )
-          )}
-
-          {showParentInline && parentRow}
-          {showDependenciesInline && dependenciesRow}
-
-          {task?.branch && (
-            <PropertyRow label={t("common.branch")}>
-              <TaskBranch branch={task.branch} />
-            </PropertyRow>
-          )}
-
-          {!isCompactPanelPreview && task && (
-            <PropertyRow label={t("common.created")}>
-              <StoredDate value={task.createdDate} dateFormat={dateFormat} className="font-mono text-xs font-normal text-ink-2" />
-            </PropertyRow>
-          )}
-
-          {!isCompactPanelPreview && task?.updatedDate && (
-            <PropertyRow label={t("common.updated")}>
-              <StoredDate value={task.updatedDate} dateFormat={dateFormat} className="font-mono text-xs font-normal text-ink-2" />
-            </PropertyRow>
-          )}
-
-          {hasCollapsedOptionalProps && (
-            <details className="col-span-2 mt-1">
-              <summary className="cursor-pointer list-none text-xs font-medium text-ink-3 hover:text-ink focus-ring">
-                {t("taskDetails.moreProperties")}
-              </summary>
-              <dl className="mt-1.5 grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1">
-                {!showTypeInline && typeRow}
-                {!showMilestoneInline && milestoneRow}
-                {!showParentInline && parentRow}
-                {!showDependenciesInline && dependenciesRow}
-              </dl>
-            </details>
-          )}
-        </dl>
-        {isCompactPanelPreview && task && (
-          <p className="mt-2 font-mono text-[11px] text-ink-3">
-            {t("common.created")} <StoredDate value={task.createdDate} dateFormat={dateFormat} compact />
-            {task.updatedDate && (
-              <>
-                {" · "}{t("common.updated")} <StoredDate value={task.updatedDate} dateFormat={dateFormat} compact />
-              </>
-            )}
-          </p>
-        )}
-      </fieldset>
-    </TaskPanel>
+      <TaskTextSection
+        title={t("taskDetails.finalSummary")}
+        value={finalSummary}
+        onChange={setFinalSummary}
+        isEditing={isEditing}
+        placeholder={t("taskDetails.finalSummaryPlaceholder")}
+      />
+    </fieldset>
   );
 
   const governingDecisionEvaluation = useMemo(() => {
@@ -1864,96 +1339,6 @@ export default function TaskDetails({
         };
     return evaluateTaskGoverningDecisions(syntheticTask, [...recordLinkIndices.decisions.values()], []);
   }, [decisions, recordLinkIndices.decisions, task]);
-
-  // References use the same property controls when creating, editing or reading a writable task.
-  // Only references can name architecture elements. Modified files always use the file viewer.
-  const fileViewer = canOpenFiles ? { viewedFile } : undefined;
-  const fileLists = (
-    <>
-      {(canChangeProperties || references.length > 0) && (
-        <TaskFileList
-          title={t("taskDetails.references")}
-          items={references}
-          gromaReferences={task && "gromaReferences" in task ? task.gromaReferences : undefined}
-          emptyText={isCreateMode ? "" : t("taskDetails.noReferences")}
-          entryName={t("taskDetails.entryReference")}
-          onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ references: references.filter((_, i) => i !== index) }) : undefined}
-          onAdd={canChangeProperties ? (value) => void handleInlineMetaUpdate({ references: [...references, value] }) : undefined}
-          addPlaceholder={t("taskDetails.referencePlaceholder")}
-          fileViewer={fileViewer}
-        />
-      )}
-      {((!isCreateMode && !isCompactPanelPreview && canWrite) || modifiedFiles.length > 0) && (
-        <TaskFileList
-          title={t("taskDetails.modifiedFiles")}
-          items={modifiedFiles}
-          emptyText={t("taskDetails.noModifiedFiles")}
-          entryName={t("taskDetails.entryModifiedFile")}
-          onRemove={canChangeProperties ? (index) => void handleInlineMetaUpdate({ modifiedFiles: modifiedFiles.filter((_, i) => i !== index) }) : undefined}
-          onAdd={canEditPreview ? (value) => void handleInlineMetaUpdate({ modifiedFiles: [...modifiedFiles, value] }) : undefined}
-          addPlaceholder={t("taskDetails.modifiedFilePlaceholder")}
-          scrolls
-          fileViewer={fileViewer}
-        />
-      )}
-      {(!isCompactPanelPreview || decisions.length > 0) && (canWrite || decisions.length > 0) && (
-        <TaskDecisionsPanel
-          items={decisions}
-          showEmpty={!isCreateMode}
-          resolved={governingDecisionEvaluation.resolvedDecisions}
-          onRemove={
-            canChangeProperties
-              ? (index) => void handleInlineMetaUpdate({ decisions: decisions.filter((_, i) => i !== index) })
-              : undefined
-          }
-          onAdd={
-            canEditPreview || isCreateMode
-              ? (rawValue) => {
-                  const normalized = normalizeDecisionReferenceInput(rawValue);
-                  if (!normalized) return;
-                  const key = decisionIdKey(normalized) ?? normalized.toLowerCase();
-                  if (decisions.some((existing) => (decisionIdKey(existing) ?? existing.toLowerCase()) === key)) return;
-                  void handleInlineMetaUpdate({ decisions: [...decisions, normalized] });
-                }
-              : undefined
-          }
-        />
-      )}
-      {documentation.length > 0 && (
-        <TaskFileList title={t("taskDetails.documentation")} items={documentation} emptyText="" entryName={t("taskDetails.entryDocument")} />
-      )}
-    </>
-  );
-
-  if (!task) {
-    return (
-      <Modal
-        isOpen
-        onClose={closeTask}
-        title={isDraftMode ? t("taskDetails.createNewDraft") : t("taskDetails.createNewTask")}
-        maxWidthClass="max-w-5xl"
-        initialFocusRef={titleRef}
-        disableEscapeClose={saving}
-        footer={
-          <>
-            {error && <p role="alert" className="mr-auto min-w-0 text-sm wrap-anywhere text-blocked">{error}</p>}
-            {editActions}
-          </>
-        }
-      >
-        <div ref={createFormRef} className="task-create grid min-w-0 gap-5 md:grid-cols-[minmax(0,1fr)_21rem] md:gap-6">
-          <div className="min-w-0">
-            {titleField}
-            {sections}
-          </div>
-          <aside aria-label={t("taskDetails.taskProperties")} className="flex min-w-0 flex-col gap-4 border-t border-line-soft pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-6">
-            {properties}
-            {fileLists}
-          </aside>
-        </div>
-      </Modal>
-    );
-  }
 
   const moreActions: MenuAction[] = [
     ...(canDemote ? [{ label: t("taskDetails.demoteToDraft"), onSelect: () => void handleDemote() }] : []),
@@ -2023,7 +1408,7 @@ export default function TaskDetails({
         </div>
       )}
       {/* One note for every task that cannot be changed; only the reason differs. */}
-      {isReadOnlyRecord && (
+      {task && isReadOnlyRecord && (
         <p className="flex items-center gap-2 rounded-control bg-surface-2 px-3 py-[9px] text-sm text-ink-2">
           {task.branch && (
             <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-ink-3" aria-hidden="true">
@@ -2050,16 +1435,20 @@ export default function TaskDetails({
   return (
     <TaskPageLayout
       presentation={presentation}
-      onExpand={onExpand}
-      taskId={task.id}
-      label={`${task.id}: ${title}`}
+      onTogglePresentation={onTogglePresentation}
+      sourceTaskId={sourceTaskId}
+      taskId={task?.id ?? (isDraftMode ? t("taskDetails.createNewDraft") : t("taskDetails.createNewTask"))}
+      label={task ? `${task.id}: ${title}` : undefined}
+      contentRef={contentRef}
+      initialFocusRef={isCreateMode ? titleRef : undefined}
+      mayLeave={mayLeaveEdits}
       onClose={closeTask}
-      closeDisabled={demoting}
+      closeDisabled={demoting || saving || commentSaving || lifecycleMutating}
       actions={pageActions}
       moreActions={canEditPreview ? moreActions : undefined}
       notices={notices}
       heading={
-        mode === "edit" ? (
+        isEditing || !task ? (
           titleField
         ) : (
           <div className="flex flex-wrap items-baseline gap-2">
@@ -2078,8 +1467,37 @@ export default function TaskDetails({
         )
       }
       main={sections}
-      properties={properties}
-      files={fileLists}
+      properties={
+        <TaskProperties
+          {...propertyOptions}
+          task={task}
+          parentTask={parentTask}
+          values={{ status, assignee, labels, priority, taskType, dependencies, milestone, dueDate }}
+          availableStatuses={availableStatuses}
+          availableTasks={availableTasks}
+          presentation={presentation}
+          canChangeProperties={canChangeProperties}
+          isOpenDraft={isOpenDraft}
+          isEditing={isEditing}
+          demoting={demoting}
+          onChange={handleInlineMetaUpdate}
+          onDueDateChange={setDueDate}
+          onTypeChange={handleTaskTypeChange}
+          typeUpdateError={typeUpdateError}
+          isTypeUpdating={isTypeUpdating}
+        />
+      }
+      files={
+        <TaskReferences
+          task={task}
+          references={references}
+          modifiedFiles={modifiedFiles}
+          decisions={decisions}
+          resolved={governingDecisionEvaluation.resolvedDecisions}
+          fileViewer={canOpenFiles ? { viewedFile } : undefined}
+          onChange={canChangeProperties ? handleInlineMetaUpdate : undefined}
+        />
+      }
       onKeyDownCapture={handlePageKeyDownCapture}
       file={
         viewedFile
@@ -2087,232 +1505,5 @@ export default function TaskDetails({
           : undefined
       }
     />
-  );
-}
-
-const TEXT_FIELD =
-  "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus-ring";
-/** The quiet type chip and the label chips of the Tasks page's rows. */
-const TYPE_CHIP = "rounded-chip px-1.5 py-0.5 text-[11.5px] font-medium text-ink-2 ring-1 ring-line ring-inset";
-const LABEL_CHIP = "rounded-chip bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-medium text-ink-2";
-
-/** One property of the side panel: its name and its value, or the control that changes it. */
-function PropertyRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <>
-      <dt className="flex min-h-[26px] items-center text-[12.5px] text-ink-3">{label}</dt>
-      <dd className="flex min-h-[26px] min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-ink">{children}</dd>
-    </>
-  );
-}
-
-/** The mark before the readiness verdict, in the verdict's color: a check when ready, an hourglass when blocked. */
-function ReadinessMark({ isReady }: { isReady: boolean }) {
-  return (
-    <svg viewBox="0 0 16 16" className="mt-px size-3.5 shrink-0" aria-hidden="true">
-      <path
-        d={isReady ? "m3.5 8.5 3 3 6-7" : "M4.5 2.5h7M4.5 13.5h7M5.5 2.5c0 3.5 5 3.5 5 5.5s-5 2-5 5.5M10.5 2.5c0 3.5-5 3.5-5 5.5s5 2 5 5.5"}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-/** A property's value as text; an empty one reads None. */
-function PropertyText({ value, mono = false }: { value: string; mono?: boolean }) {
-  const { t } = useI18n();
-  if (!value) return <span className="font-mono text-xs font-normal text-ink-3">{t("common.none")}</span>;
-  return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs font-normal text-ink-2" : ""}`}>{value}</span>;
-}
-
-/** Acceptance criteria or Definition of Done items outside edit mode, each checked in place while the task can change. */
-function Checklist({
-  items,
-  emptyText,
-  canToggle,
-  onToggle,
-}: {
-  items: AcceptanceCriterion[];
-  emptyText: string;
-  canToggle: boolean;
-  onToggle: (index: number, checked: boolean) => void;
-}) {
-  if (items.length === 0) return <p className="text-sm text-ink-3">{emptyText}</p>;
-  return (
-    <ul role="list" className="flex flex-col">
-      {items.map((item) => (
-        <li key={item.index}>
-          <label className="grid max-w-[72ch] grid-cols-[16px_minmax(0,1fr)] items-start gap-x-2.5 py-1 text-sm leading-normal text-ink">
-            <input
-              type="checkbox"
-              checked={item.checked}
-              disabled={!canToggle}
-              onChange={(event) => onToggle(item.index, event.target.checked)}
-              className="mt-[3px] checkbox focus-ring"
-            />
-            <span>
-              <span className="mr-1.5 font-mono text-xs font-medium text-ink-3">#{item.index}</span>
-              {item.text}
-            </span>
-          </label>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** Markdown as the page shows it, in the reading column's type and the shared colors. */
-function MarkdownText({ source, theme }: { source: string; theme: "light" | "dark" }) {
-  return (
-    <div className="task-markdown" data-color-mode={theme}>
-      <MermaidMarkdown source={source} theme={theme} />
-    </div>
-  );
-}
-
-/** A Markdown field of the task: rendered outside edit mode, an editor in it. */
-function MarkdownField({
-  value,
-  onChange,
-  compactLabel,
-  isEditing,
-  emptyText,
-  editorHeight,
-  theme,
-  placeholder,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  isEditing: boolean;
-  emptyText: string;
-  editorHeight: number;
-  compactLabel?: string;
-  theme: "light" | "dark";
-  placeholder?: string;
-}) {
-  if (!isEditing) {
-    return value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{emptyText}</p>;
-  }
-  return (
-    <MarkdownEditor
-      value={value}
-      onChange={onChange}
-      label={compactLabel}
-      compact={Boolean(compactLabel)}
-      defaultMode={compactLabel ? "write" : undefined}
-      height={compactLabel ? 120 : editorHeight}
-      placeholder={placeholder}
-    />
-  );
-}
-
-function TaskDecisionsPanel({
-  items,
-  showEmpty,
-  resolved,
-  onRemove,
-  onAdd,
-}: {
-  items: string[];
-  showEmpty: boolean;
-  resolved: readonly LinkedDecisionSummary[];
-  onRemove?: (index: number) => void;
-  onAdd?: (value: string) => void;
-}) {
-  const { t } = useI18n();
-  const { sections } = useBrowserAccess();
-  const recordLinkIndices = useRecordLinkIndices();
-  const inputId = useId();
-  const resolvedByKey = useMemo(() => {
-    const map = new Map<string, LinkedDecisionSummary>();
-    for (const item of resolved) {
-      const key = decisionIdKey(item.id);
-      if (key) map.set(key, item);
-    }
-    return map;
-  }, [resolved]);
-
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const input = event.currentTarget.elements.namedItem("decisionEntry") as HTMLInputElement;
-    const raw = input.value.trim();
-    if (!raw) return;
-    onAdd?.(raw);
-    input.value = "";
-  };
-
-  return (
-    <TaskPanel title={t("taskDetails.decisions")} count={items.length}>
-      {items.length > 0 ? (
-        <ul role="list" className="-mx-1.5 flex flex-col gap-px">
-          {items.map((item, index) => {
-            const key = decisionIdKey(item);
-            const summary = (key ? resolvedByKey.get(key) : undefined) ?? (key ? recordLinkIndices.decisions.get(key) : undefined);
-            const targetPath = createRecordUrlPath("/decisions", summary ?? { id: key ?? item, title: "" });
-            return (
-              <li
-                key={`${index}-${item}`}
-                className="group flex min-h-[30px] items-center gap-1 rounded-[7px] pr-0.5 pl-1.5 hover:bg-hover"
-              >
-                {sections.decisions ? (
-                  <Link
-                    to={targetPath}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[4px] py-[5px] text-[12px] text-ink-2 hover:text-ink hover:underline focus-ring"
-                  >
-                    {summary && <DecisionStatusMark status={summary.status} />}
-                    <span className="shrink-0 font-mono text-[11.5px] text-ink-3">{summary?.id ?? item}</span>
-                    {summary?.title && <span className="min-w-0 truncate">{summary.title}</span>}
-                  </Link>
-                ) : (
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5 py-[5px] font-mono text-[11.5px] text-ink-2">
-                    {summary?.id ?? item}
-                  </span>
-                )}
-                {onRemove && (
-                  <button
-                    type="button"
-                    onClick={() => onRemove(index)}
-                    aria-label={t("taskDetails.removeEntryItem", { entry: t("taskDetails.entryDecision"), item })}
-                    title={t("taskDetails.removeEntry", { entry: t("taskDetails.entryDecision") })}
-                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-surface-2 hover:text-blocked focus-visible:opacity-100 focus-ring"
-                  >
-                    <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-                      <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : showEmpty ? (
-        <p className="text-xs text-ink-3">{t("taskDetails.noDecisions")}</p>
-      ) : null}
-      {onAdd && (
-        <form onSubmit={handleSubmit} className="flex gap-1.5">
-          <label htmlFor={inputId} className="sr-only">
-            {t("taskDetails.addEntry", { entry: t("taskDetails.entryDecision") })}
-          </label>
-          <input
-            id={inputId}
-            name="decisionEntry"
-            data-pending-entry
-            type="text"
-            placeholder={t("taskDetails.decisionPlaceholder")}
-            className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"
-          />
-          <button
-            type="submit"
-            className="h-8 shrink-0 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
-          >
-            {t("common.add")}
-          </button>
-        </form>
-      )}
-    </TaskPanel>
   );
 }

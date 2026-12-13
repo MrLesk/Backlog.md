@@ -290,6 +290,7 @@ export const en = {
 
 	"taskDetails.closeTask": "Close task",
 	"taskDetails.expand": "Expand",
+	"taskDetails.collapse": "Collapse",
 	"taskDetails.noComments": "No comments",
 	"taskDetails.moreProperties": "+ More properties",
 	"taskDetails.entryModifiedFile": "modified file",

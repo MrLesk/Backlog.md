@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, type KeyboardEvent } from 'react';
+import React, { useState, useId, useRef, useEffect, useMemo, type KeyboardEvent } from 'react';
 import { type Task } from '../../types';
 import { useI18n } from '../contexts/I18nContext';
 import { buildTaskIdIndex, resolveTaskReference } from '../utils/task-id-links';
@@ -26,7 +26,7 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
   const [suggestions, setSuggestions] = useState<Task[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const inputId = 'dependency-input';
+  const inputId = useId();
   const suggestionSource = suggestableTasks ?? availableTasks;
 
   // Resolve chips through the same canonical identity the markdown auto-links use, so

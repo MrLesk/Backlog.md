@@ -286,6 +286,7 @@ export const fr = {
 
 	"taskDetails.closeTask": "Fermer la tâche",
 	"taskDetails.expand": "Agrandir",
+	"taskDetails.collapse": "Réduire",
 	"taskDetails.noComments": "Aucun commentaire",
 	"taskDetails.moreProperties": "+ Plus de propriétés",
 	"taskDetails.entryModifiedFile": "fichier modifié",

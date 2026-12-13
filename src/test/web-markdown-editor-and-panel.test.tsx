@@ -279,7 +279,7 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 			return (
 				<div className="relative">
 					<MarkdownEditor value={draft} onChange={setDraft} height={240} label="Draft" defaultMode="split" />
-					<RecordInspectPanel tasks={FIXTURE_TASKS} docs={FIXTURE_DOCS} decisions={FIXTURE_DECISIONS} />
+					<RecordInspectPanel docs={FIXTURE_DOCS} decisions={FIXTURE_DECISIONS} />
 				</div>
 			);
 		}

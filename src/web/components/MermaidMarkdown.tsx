@@ -7,12 +7,7 @@ import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
-import {
-	buildOpenPanelNavigation,
-	type PanelRecordKind,
-	readActivePanelRecord,
-} from "../lib/record-panel";
-import { taskRouteOf } from "../lib/task-links";
+import { buildOpenPanelNavigation, type PanelRecordKind } from "../lib/record-panel";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
@@ -120,25 +115,8 @@ function MarkdownLink({
 	const routerRoot = useHref("/");
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
 	if (task) {
-		const { href: _href, onClick, ...linkProps } = props;
-		return (
-			<TaskLink
-				{...linkProps}
-				task={task}
-				onClick={(event) => {
-					onClick?.(event);
-					if (event.defaultPrevented || !isPlainLeftClick(event)) return;
-					const hasPanel = Boolean(readActivePanelRecord(addressBarLocation));
-					const onTaskPage = taskRouteOf(addressBarLocation)?.presentation === "page";
-					if (hasPanel || onTaskPage) {
-						event.preventDefault();
-						const scrollTop = enclosingPanelScrollTop(event.currentTarget);
-						const nav = buildOpenPanelNavigation(addressBarLocation, { kind: "task", id: task.id }, scrollTop);
-						navigate(nav.to, { state: nav.state, replace: nav.replace });
-					}
-				}}
-			/>
-		);
+		const { href: _href, ...linkProps } = props;
+		return <TaskLink {...linkProps} task={task} />;
 	}
 	if (recordPath) {
 		if (routerRoot === "/" && (projectId || workspaceRecords)) {

@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import {
 	type ComponentProps,
 	Fragment,
@@ -278,7 +279,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	// what opened search before App mounts the task page, which gives focus back there when it closes. A click that
 	// opens a new tab or window, with a modifier key or another button, leaves the dialog open.
 	const closeWhenOpeningHere = (event: MouseEvent) => {
-		if (event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) onClose();
+		if (event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) flushSync(onClose);
 	};
 
 	return (

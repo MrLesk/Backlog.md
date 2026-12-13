@@ -287,6 +287,7 @@ export const es = {
 
 	"taskDetails.closeTask": "Cerrar tarea",
 	"taskDetails.expand": "Expandir",
+	"taskDetails.collapse": "Contraer",
 	"taskDetails.noComments": "Sin comentarios",
 	"taskDetails.moreProperties": "+ Más propiedades",
 	"taskDetails.entryModifiedFile": "archivo modificado",

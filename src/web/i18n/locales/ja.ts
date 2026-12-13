@@ -288,6 +288,7 @@ export const ja = {
 
 	"taskDetails.closeTask": "タスクを閉じる",
 	"taskDetails.expand": "拡大表示",
+	"taskDetails.collapse": "縮小表示",
 	"taskDetails.noComments": "コメントなし",
 	"taskDetails.moreProperties": "+ その他のプロパティ",
 	"taskDetails.entryModifiedFile": "変更ファイル",
