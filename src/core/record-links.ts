@@ -1,4 +1,3 @@
-import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type {
 	Decision,
@@ -28,7 +27,8 @@ export interface ExtractedRecordMentions {
 export function visitRecordMentions(markdown: string, visit: (id: string, offset: number) => void): void {
 	if (!/(?:doc|decision)-\d/i.test(markdown)) return;
 	const tree = fromMarkdown(markdown);
-	function walk(node: Nodes) {
+	type MarkdownNode = typeof tree | (typeof tree.children)[number];
+	function walk(node: MarkdownNode) {
 		if (node.type === "link" || node.type === "linkReference" || node.type === "definition") return;
 		if (node.type === "text" && node.position) {
 			const { start, end } = node.position;
