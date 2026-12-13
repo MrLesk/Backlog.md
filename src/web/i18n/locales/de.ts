@@ -437,8 +437,6 @@ export const de = {
 	"decisions.statusRejected": "Abgelehnt",
 	"decisions.statusSuperseded": "Abgelöst",
 	"decisions.proposedWaiting": "Vorgeschlagen, wartet auf Entscheidung",
-	"decisions.proposedNotDecided": "Vorgeschlagen, noch nicht entschieden",
-	"decisions.proposedPrefix": "Vorgeschlagen",
 	"decisions.accept": "Annehmen",
 	"decisions.reject": "Ablehnen",
 	"decisions.unableToLoad": "Entscheidungen konnten nicht geladen werden.",

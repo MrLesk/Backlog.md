@@ -433,8 +433,6 @@ export const zhCN = {
 	"decisions.statusRejected": "已拒绝",
 	"decisions.statusSuperseded": "已取代",
 	"decisions.proposedWaiting": "已提议，等待决定",
-	"decisions.proposedNotDecided": "已提议，尚未决定",
-	"decisions.proposedPrefix": "提议于",
 	"decisions.accept": "接受",
 	"decisions.reject": "拒绝",
 	"decisions.unableToLoad": "无法加载决策。",

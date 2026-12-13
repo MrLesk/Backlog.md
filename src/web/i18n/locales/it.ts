@@ -436,8 +436,6 @@ export const it = {
 	"decisions.statusRejected": "Rifiutata",
 	"decisions.statusSuperseded": "Sostituita",
 	"decisions.proposedWaiting": "Proposta, in attesa di decisione",
-	"decisions.proposedNotDecided": "Proposta, non ancora decisa",
-	"decisions.proposedPrefix": "Proposta",
 	"decisions.accept": "Accetta",
 	"decisions.reject": "Rifiuta",
 	"decisions.unableToLoad": "Impossibile caricare le decisioni.",

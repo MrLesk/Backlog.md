@@ -435,8 +435,6 @@ export const ko = {
 	"decisions.statusRejected": "반려됨",
 	"decisions.statusSuperseded": "대체됨",
 	"decisions.proposedWaiting": "제안됨, 결정 대기 중",
-	"decisions.proposedNotDecided": "제안됨, 아직 결정되지 않음",
-	"decisions.proposedPrefix": "제안일",
 	"decisions.accept": "승인",
 	"decisions.reject": "반려",
 	"decisions.unableToLoad": "의사결정을 불러올 수 없습니다.",

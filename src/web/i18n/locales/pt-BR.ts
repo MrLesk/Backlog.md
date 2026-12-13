@@ -436,8 +436,6 @@ export const ptBR = {
 	"decisions.statusRejected": "Rejeitada",
 	"decisions.statusSuperseded": "Substituída",
 	"decisions.proposedWaiting": "Proposta, aguardando decisão",
-	"decisions.proposedNotDecided": "Proposta, ainda não decidida",
-	"decisions.proposedPrefix": "Proposta",
 	"decisions.accept": "Aceitar",
 	"decisions.reject": "Rejeitar",
 	"decisions.unableToLoad": "Não foi possível carregar as decisões.",

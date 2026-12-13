@@ -436,8 +436,6 @@ export const ja = {
 	"decisions.statusRejected": "却下",
 	"decisions.statusSuperseded": "置き換え済み",
 	"decisions.proposedWaiting": "提案中・判断待ち",
-	"decisions.proposedNotDecided": "提案中 (未決定)",
-	"decisions.proposedPrefix": "提案日",
 	"decisions.accept": "承認",
 	"decisions.reject": "却下",
 	"decisions.unableToLoad": "意思決定を読み込めませんでした。",

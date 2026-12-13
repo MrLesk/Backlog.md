@@ -20,6 +20,7 @@ interface DecisionPageLayoutProps {
 	dateFormat?: string;
 	/** The breadcrumb row's buttons: Edit, Open in editor and More actions, or Cancel and Save while editing. */
 	actions?: ReactNode;
+	reviewActions?: ReactNode;
 	/** The heading while reading, the field while editing. */
 	title: ReactNode;
 	/** The value of the Status property: the Status control, or the badge alone when the decision cannot change. */
@@ -38,6 +39,7 @@ export default function DecisionPageLayout({
 	record,
 	dateFormat,
 	actions,
+	reviewActions,
 	title,
 	status,
 	outlineKey,
@@ -65,10 +67,13 @@ export default function DecisionPageLayout({
 		>
 			{title}
 			{record && (
-				<div className="record-meta">
-					<span>{record.id}</span>
-					<StoredDate value={record.date} dateFormat={dateFormat} />
-					{record.archived && <ArchivedLabel />}
+				<div className="flex flex-wrap items-center gap-3">
+					<div className="record-meta">
+						<span>{record.id}</span>
+						<StoredDate value={record.date} dateFormat={dateFormat} />
+						{record.archived && <ArchivedLabel />}
+					</div>
+					{reviewActions}
 				</div>
 			)}
 			{children}

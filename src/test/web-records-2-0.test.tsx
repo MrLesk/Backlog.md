@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { type TaskDetail, toTaskDetail } from "../core/task-detail.ts";
 import type { Decision, Document, Task } from "../types/index.ts";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
+import DecisionReviewDrawer from "../web/components/DecisionReviewDrawer.tsx";
 import DecisionLog from "../web/components/DecisionLog.tsx";
 import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
 import DocumentationIndex from "../web/components/DocumentationIndex.tsx";
@@ -111,6 +112,39 @@ function findButton(label: string): HTMLButtonElement | undefined {
 		(btn) => btn.textContent?.trim() === label,
 	) as HTMLButtonElement | undefined;
 }
+
+it("reviews a proposal with the owner’s allowed actions and keeps it open on failure", async () => {
+	const decision: Decision = {
+		id: "decision-1", title: "Use trace headers", date: "2026-04-04", status: "proposed",
+		context: "Correlation", decision: "Use W3C", consequences: "Linked traces",
+		rawContent: "## Context\n\nCorrelation\n\n## Evidence\n\nTraces.",
+	};
+	const requests: string[] = [];
+	globalThis.fetch = (async (input, init) => {
+		const url = String(input);
+		if (url.endsWith("/workspace/api/decision-statuses")) return Response.json(["Proposed", "Accepted"]);
+		if (init?.method === "PUT") {
+			requests.push(`${url} ${JSON.parse(String(init.body)).status}`);
+			if (requests.length > 1) return Response.json({});
+			return Response.json({ error: "Review changed" }, { status: 409 });
+		}
+		return Response.json({}, { status: 404 });
+	}) as typeof fetch;
+	let resolved = 0;
+	let closed = 0;
+	await mount(<DecisionReviewDrawer decision={decision} project={{ id: ".", path: "/workspace", name: "Team" }}
+		onResolved={() => { resolved++; }} onClose={() => { closed++; }} />);
+	expect(findButton("Reject")).toBeUndefined();
+	expect(container.querySelector("aside a")?.getAttribute("href")).toBe("/workspace/decisions/1/use-trace-headers");
+	const accept = findButton("Accept")!;
+	await act(async () => { accept.click(); accept.click(); });
+	expect(requests).toEqual(["/workspace/api/decisions/decision-1 Accepted"]);
+	expect(resolved).toBe(0);
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Review changed");
+	await act(async () => accept.click());
+	expect(resolved).toBe(1);
+	expect(closed).toBe(0);
+});
 
 describe("Task architecture references", () => {
 	async function addReference(value: string) {

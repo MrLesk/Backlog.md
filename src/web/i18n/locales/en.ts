@@ -438,8 +438,6 @@ export const en = {
 	"decisions.statusRejected": "Rejected",
 	"decisions.statusSuperseded": "Superseded",
 	"decisions.proposedWaiting": "Proposed, waiting for a decision",
-	"decisions.proposedNotDecided": "Proposed, not decided yet",
-	"decisions.proposedPrefix": "Proposed",
 	"decisions.accept": "Accept",
 	"decisions.reject": "Reject",
 	"decisions.unableToLoad": "Unable to load decisions.",

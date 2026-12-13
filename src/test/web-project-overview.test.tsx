@@ -354,12 +354,13 @@ it("serves standalone /api/overview, navigates to Overview on BrandMark click, t
 	await act(async () => {
 		decisionRow.click();
 	});
-	await waitFor(() => container.querySelector("aside") !== null, "DecisionReviewDrawer to open");
-	const acceptButton = [...container.querySelectorAll<HTMLButtonElement>("aside button")].find(
-		(button) => button.textContent?.trim() === "Accept",
-	)!;
+	const findAcceptButton = () =>
+		[...container.querySelectorAll<HTMLButtonElement>("aside button")].find(
+			(button) => button.textContent?.trim() === "Accept",
+		);
+	await waitFor(() => Boolean(findAcceptButton()), "the drawer to load the project's review actions");
 	await act(async () => {
-		acceptButton.click();
+		findAcceptButton()!.click();
 	});
 	await waitFor(
 		() =>

@@ -1,10 +1,6 @@
 import { readTaskRouteState } from "../lib/task-links";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-	DECISION_SECTION_KEYS,
-	getAdditionalDecisionMarkdown,
-} from "../../markdown/structured-sections";
 import type { Decision, Document } from "../../types";
 import { decisionIdKey } from "../../utils/decision-id";
 import { documentIdKey } from "../../utils/document-id";
@@ -13,7 +9,6 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import { useTheme } from "../contexts/ThemeContext";
-import type { TranslationKey } from "../i18n";
 import {
 	buildCloseOverlayPanelNavigation,
 	buildPopPanelNavigation,
@@ -21,7 +16,9 @@ import {
 	readPanelNavigationState,
 	resolveRecordFromIndices,
 } from "../lib/record-panel";
-import { collectReadingSections } from "../utils/reading-markdown";
+import { DecisionContent, useDecisionContent } from "./DecisionContent";
+import { DecisionStatusBadge } from "./DecisionStatus";
+import StoredDate from "./StoredDate";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { getEditorToolbarLabels } from "./markdown-editor/labels";
 import { Button, ButtonLink, CloseIcon, ExpandIcon, IconButton } from "./ui";
@@ -53,39 +50,18 @@ function DocumentPanelContent({ doc, theme }: { doc: Document; theme: "light" | 
 	);
 }
 
-function DecisionPanelContent({ decision, theme }: { decision: Decision; theme: "light" | "dark" }) {
-	const { t } = useI18n();
-	const compiled = useMemo(
-		() =>
-			collectReadingSections([
-				...DECISION_SECTION_KEYS.map((key) => ({
-					title: t(`decisions.section.${key}` as TranslationKey),
-					body: decision[key]?.trim() || t("decisions.notRecorded"),
-				})),
-				{ body: getAdditionalDecisionMarkdown(decision.rawContent) },
-			]),
-		[decision, t],
-	);
-
+function DecisionPanelContent({ decision }: { decision: Decision }) {
+	const content = useDecisionContent(decision);
 	return (
 		<div className="space-y-4">
 			<div>
 				<h1 className="record-title">{decision.title}</h1>
 				<div className="record-meta mt-1.5">
-					<span>{decision.id}</span>
-					{decision.status && (
-						<span className="rounded-chip bg-surface-2 px-1.5 py-0.5 text-ink-2">{decision.status}</span>
-					)}
-					{decision.date && <span>{decision.date}</span>}
+					<DecisionStatusBadge status={decision.status} />
+					{decision.date && <StoredDate value={decision.date} />}
 				</div>
 			</div>
-			<div className="record-markdown task-markdown" data-color-mode={theme}>
-				<MermaidMarkdown
-					source={compiled.source}
-					theme={theme}
-					sectionHeadings={compiled.headings}
-				/>
-			</div>
+			<DecisionContent content={content} />
 		</div>
 	);
 }
@@ -240,7 +216,7 @@ export default function RecordInspectPanel({
 	) : active.kind === "doc" && docRecord ? (
 		<DocumentPanelContent doc={docRecord} theme={theme} />
 	) : active.kind === "decision" && decisionRecord ? (
-		<DecisionPanelContent decision={decisionRecord} theme={theme} />
+		<DecisionPanelContent decision={decisionRecord} />
 	) : (
 		<p className="text-sm text-ink-3">{t("common.loading")}</p>
 	);
