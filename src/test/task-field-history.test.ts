@@ -114,13 +114,31 @@ ${body}
 		expect(await core.getDocumentViewText("./Design.MD")).toContain("# Branch doc");
 	});
 
+	it("respects the exclusion on the selected version and only changes it on the owning branch", async () => {
+		const guide = join(core.fs.docsDir, "guide.md");
+		await Bun.write(guide, "---\nid: doc-4\n---\n# Original\n");
+		await commit(1, "To Do");
+		await $`git switch -c update`.cwd(dir).quiet();
+		await core.setDocumentExcluded("doc-4", true);
+		await commit(2, "To Do");
+		await $`git switch feature`.cwd(dir).quiet();
+		expect(await core.listDocuments()).toEqual([]);
+		expect(await core.getDocument("doc-4")).toBeNull();
+		await expect(core.setDocumentExcluded("doc-4", false)).rejects.toThrow("update");
+	});
+
 	it("loads branch documents and decisions without opening tasks and keeps them read-only", async () => {
 		await Bun.write(join(core.fs.docsDir, "Design.MD"), "---\nid: doc-4\ntitle: Branch guide\n---\n# Branch doc\n");
 		await Bun.write(
 			join(core.fs.decisionsDir, "choice.md"),
 			"---\nid: decision-9\ntitle: Branch rule\nstatus: accepted\n---\n## Decision\nAllowed.\n",
 		);
-		await Bun.write(join(core.fs.docsDir, "README.md"), "# Loose note\n");
+		await Bun.write(join(core.fs.docsDir, "README.md"), '---\nexclude-from-backlog: "true"\n---\n# Loose note\n');
+		await Bun.write(join(core.fs.docsDir, "index.md"), "---\nexclude-from-backlog: true\n---\n# Branch index\n");
+		await Bun.write(
+			join(core.fs.docsDir, "hidden.md"),
+			"---\nid: doc-7\nexclude-from-backlog: true\n---\n# Branch note\n",
+		);
 		await commit(3, "Done");
 		await $`git switch main`.cwd(dir).quiet();
 		const read = core.fs.listTasks;
@@ -141,7 +159,7 @@ ${body}
 		await expect(core.updateDecisionFromInput("9", { title: "Local decision" })).rejects.toThrow();
 		expect(await core.fs.listDocuments()).toEqual([]);
 		expect(await core.fs.listDecisions()).toEqual([]);
-		expect((await core.createDocumentFromInput({ title: "Local" })).id).toBe("doc-5");
+		expect((await core.createDocumentFromInput({ title: "Local" })).id).toBe("doc-8");
 		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-10");
 	});
 

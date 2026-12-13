@@ -256,12 +256,11 @@ async function cleanupExclusivelyMovedAssets(
 	copiedSourceFiles: ReadonlyMap<string, string>,
 ): Promise<string[]> {
 	if (copiedSourceFiles.size === 0) return [];
-	const [tasks, archivedTasks, drafts, docs, archivedDocs, decisions, archivedDecisions] = await Promise.all([
+	const [tasks, archivedTasks, drafts, docs, decisions, archivedDecisions] = await Promise.all([
 		sourceCore.filesystem.listTasks(),
 		sourceCore.filesystem.listArchivedTasks(),
 		sourceCore.filesystem.listDrafts(),
-		sourceCore.filesystem.listDocuments(),
-		sourceCore.filesystem.listArchivedDocuments(),
+		sourceCore.filesystem.listStoredDocuments(),
 		sourceCore.filesystem.listDecisions(),
 		sourceCore.filesystem.listArchivedDecisions(),
 	]);
@@ -281,7 +280,7 @@ async function cleanupExclusivelyMovedAssets(
 		scanText(task.implementationNotes);
 		scanText(task.finalSummary);
 	}
-	for (const doc of [...docs, ...archivedDocs]) {
+	for (const doc of docs) {
 		scanText(doc.rawContent);
 	}
 	for (const decision of [...decisions, ...archivedDecisions]) {

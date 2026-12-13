@@ -8,7 +8,12 @@ import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_STATUSES } from "../constan
 import { moveWithoutReplacing } from "../core/archived-task-move.ts";
 import { findMilestoneRestoreConflict } from "../core/milestone-lifecycle.ts";
 import { attachMutationState } from "../core/mutation-state.ts";
-import { addDocumentIdentity, markdownHeader, updateMarkdownFile } from "../markdown/document-file.ts";
+import {
+	addDocumentIdentity,
+	markdownHeader,
+	setDocumentExclusion,
+	updateMarkdownFile,
+} from "../markdown/document-file.ts";
 import { patchFrontmatter } from "../markdown/frontmatter.ts";
 import {
 	parseDecision,
@@ -2126,6 +2131,21 @@ export class FileSystem {
 		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 	}
 
+	async setDocumentExcluded(document: Document, excluded: boolean): Promise<Document> {
+		const path = this.contentRecordFilePath("document", document);
+		const before = await this.readDocumentSource(document);
+		const current = parseDocument(before, document.path);
+		if (current.kind !== document.kind || current.id !== document.id)
+			throw new Error("The document identity changed. Review it before editing.");
+		if (Boolean(current.excludedFromBacklog) === excluded) return current;
+		const after = setDocumentExclusion(before, excluded);
+		const updated = parseDocument(after, document.path);
+		if (Boolean(updated.excludedFromBacklog) !== excluded || (await this.readDocumentSource(document)) !== before)
+			throw new Error("The document changed. Review it before editing.");
+		await this.writeRecordFile(path, after, path);
+		return updated;
+	}
+
 	async updateDocumentFile(
 		document: MarkdownDocumentFile,
 		changes: { title?: string; content?: string },
@@ -2190,7 +2210,7 @@ export class FileSystem {
 	 * {@link listArchivedDocuments}.
 	 */
 	async listDocuments(unreadable?: string[]): Promise<Document[]> {
-		return await this.readDocumentsUnder(this.docsDir, this.archiveDocsDir, unreadable);
+		return (await this.readDocumentsUnder(this.docsDir, unreadable)).filter((doc) => !doc.excludedFromBacklog);
 	}
 
 	/**
@@ -2198,27 +2218,33 @@ export class FileSystem {
 	 * collected in `unreadable` are relative to the archive folder for documents.
 	 */
 	async listArchivedDocuments(unreadable?: string[]): Promise<Document[]> {
-		const documents = await this.readDocumentsUnder(this.archiveDocsDir, this.docsDir, unreadable);
-		return documents.map((document) => ({ ...document, archived: true }));
+		return (await this.readDocumentsUnder(this.archiveDocsDir, unreadable)).filter((doc) => !doc.excludedFromBacklog);
+	}
+
+	/** Include excluded files for identity checks and selecting versions across branches. */
+	async listStoredDocuments(unreadable?: string[]): Promise<Document[]> {
+		const [active, archived] = await Promise.all([
+			this.readDocumentsUnder(this.docsDir, unreadable),
+			this.readDocumentsUnder(this.archiveDocsDir, unreadable),
+		]);
+		return [...active, ...archived];
 	}
 
 	/**
 	 * Reads the documents stored under one of the two document folders. `path` on each document is
 	 * relative to `directory`. The archive contains only managed records.
 	 */
-	private async readDocumentsUnder(
-		directory: string,
-		otherDocumentsDir: string,
-		unreadable?: string[],
-	): Promise<Document[]> {
+	private async readDocumentsUnder(directory: string, unreadable?: string[]): Promise<Document[]> {
+		const archived = directory === this.archiveDocsDir;
+		const otherDocumentsDir = archived ? this.docsDir : this.archiveDocsDir;
 		const docs: Document[] = [];
 		for (const relativePath of await this.findDocumentFiles(directory, otherDocumentsDir, unreadable)) {
 			try {
 				const bytes = await readFile(join(directory, ...relativePath.split("/")));
 				const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 				const document = parseDocument(content, relativePath);
-				if (directory === this.archiveDocsDir && document.kind === "file") continue;
-				docs.push(document);
+				if (archived && document.kind === "file") continue;
+				docs.push(archived ? { ...document, archived: true } : document);
 			} catch {
 				// One malformed file must not hide every other document from lookups.
 				unreadable?.push(relativePath);

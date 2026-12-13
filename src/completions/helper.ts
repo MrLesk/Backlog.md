@@ -111,7 +111,7 @@ async function getArgumentCompletions(argumentName: string, context: CompletionC
 	}
 	if (lowerName.includes("docid") || lowerName.includes("documentid")) {
 		if (archivedOnly) return await getArchivedDocumentIds();
-		return await getActiveDocumentSelectors(context.subcommand === "view" || context.subcommand === "edit");
+		return await getActiveDocumentSelectors(["view", "edit", "exclude"].includes(context.subcommand ?? ""));
 	}
 	if (lowerName.includes("title") || lowerName.includes("name")) {
 		return []; // Free-form text, no completions

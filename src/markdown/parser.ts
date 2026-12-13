@@ -12,7 +12,7 @@ import { parseSourceQuestion } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
-import { markdownHeader, readMarkdownFile } from "./document-file.ts";
+import { DOCUMENT_EXCLUSION_FIELD, markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import {
 	AcceptanceCriteriaManager,
@@ -178,8 +178,9 @@ export function parseDocument(content: string, path?: string): Document {
 		return readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "");
 	}
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
+	const exclusion = frontmatter[DOCUMENT_EXCLUSION_FIELD] === true ? { excludedFromBacklog: true } : {};
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
-		return readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || ""));
+		return { ...readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || "")), ...exclusion };
 	}
 	const receipt = frontmatter.promotion_pending;
 	const pendingPromotion =
@@ -192,6 +193,7 @@ export function parseDocument(content: string, path?: string): Document {
 			? { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile }
 			: undefined;
 	return {
+		...exclusion,
 		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || (path ? readMarkdownFile(rawContent, path, "").title : "")),

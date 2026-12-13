@@ -96,6 +96,45 @@ describe("Core decision state machine and lineage", () => {
 });
 
 describe("Core document lifecycle, adoption, and unified validation", () => {
+	it("changes only the exclusion marker in an existing header", async () => {
+		const path = join(core.fs.docsDir, "guide.md");
+		for (const [selector, header] of [
+			["./guide.md", "# Keep this comment"],
+			["doc-7", "id: doc-7\nowner: team # keep"],
+		] as const) {
+			const original = `---\n${header}\n---\n# Guide\n`;
+			await writeFile(path, original);
+			await core.setDocumentExcluded(selector, true);
+			expect(await core.getDocument(selector)).toBeNull();
+			await core.setDocumentExcluded(selector, false);
+			expect(await readFile(path, "utf8")).toBe(original);
+		}
+		await writeFile(path, "---\n# Keep\nexclude-from-backlog: true\n---\n# Guide\n");
+		await core.setDocumentExcluded("./guide.md", false);
+		expect(await readFile(path, "utf8")).toBe("---\n# Keep\n---\n# Guide\n");
+	});
+
+	it("hides marked documents from live reads and search while keeping their IDs reserved", async () => {
+		const path = join(core.fs.docsDir, "index.md");
+		const original = "---\nid: doc-7\ntitle: Handbook\n---\n# Notes\n";
+		const hidden = original.replace("id:", "exclude-from-backlog: true\nid:");
+		await writeFile(path, original);
+		const session = new Core(testDir, { enableWatchers: true });
+		try {
+			const store = await session.getContentStore();
+			expect(store.getDocuments().map((doc) => doc.id)).toEqual(["doc-7"]);
+			await writeFile(path, hidden);
+			await waitUntil(() => store.getDocuments().length === 0, "remove the marked document from the live list", 4000);
+			expect(await core.getDocument("doc-7")).toBeNull();
+			expect(await core.searchRecords({ query: "Handbook", types: ["document"] })).toEqual([]);
+			expect((await core.createDocumentFromInput({ title: "Next" })).id).toBe("doc-8");
+			await writeFile(path, original.replace("id:", "exclude-from-backlog: false\nid:"));
+			await waitUntil(() => store.getDocuments().some((doc) => doc.id === "doc-7"), "show the document again", 4000);
+		} finally {
+			session.disposeContentStore();
+		}
+	});
+
 	it("assigns IDs to stable Markdown at startup and after creation without changing invalid IDs", async () => {
 		const notes = join(core.fs.docsDir, ".notes");
 		await mkdir(notes, { recursive: true });
@@ -103,6 +142,9 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		await writeFile(existing, "# Hello");
 		const invalid = join(notes, "invalid.md");
 		await writeFile(invalid, "---\nid: ''\n---\nFix me");
+		const excluded = join(notes, "directory.md");
+		const guide = "---\nexclude-from-backlog: true\n---\n# Directory";
+		await writeFile(excluded, guide);
 		const session = new Core(testDir, { enableWatchers: true });
 		try {
 			const store = await session.getContentStore();
@@ -120,6 +162,7 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 			);
 			expect((await core.getDocument("doc-2"))?.path).toBe(".notes/README.MD");
 			expect(await readFile(invalid, "utf8")).toBe("---\nid: ''\n---\nFix me");
+			expect(await readFile(excluded, "utf8")).toBe(guide);
 		} finally {
 			session.disposeContentStore();
 		}

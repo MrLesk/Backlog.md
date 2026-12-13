@@ -1302,6 +1302,10 @@ export class ContentStore {
 					return false;
 				}
 				const next = parseDocument(await file.text(), path);
+				if (next.excludedFromBacklog) {
+					this.removeDocument(path);
+					return false;
+				}
 				if (current && !this.hasDocumentChanged(current, next)) return event === "change";
 				if (this.publishWatchedDocument(next, path)) await this.refreshDocumentsFromDisk(undefined, epoch);
 				return false;

@@ -40,16 +40,13 @@ async function currentIds(fs: FileSystem, type: EntityType, prefix: string, boar
 		return ids;
 	}
 	const unreadable: string[] = [];
-	const collections =
+	const records =
 		type === EntityType.Document
-			? await Promise.all([fs.listDocuments(unreadable), fs.listArchivedDocuments(unreadable)])
-			: await Promise.all([fs.listDecisions(unreadable), fs.listArchivedDecisions(unreadable)]);
+			? await fs.listStoredDocuments(unreadable)
+			: (await Promise.all([fs.listDecisions(unreadable), fs.listArchivedDecisions(unreadable)])).flat();
 	if (unreadable.length)
 		throw new Error(`Cannot allocate an ID. Check unreadable records in ${fs.backlogDir}: ${unreadable.join(", ")}`);
-	return collections
-		.flat()
-		.map((record) => record.id)
-		.filter(Boolean);
+	return records.map((record) => record.id).filter(Boolean);
 }
 
 /** Every retained file holds its ID. Only active files in the selected

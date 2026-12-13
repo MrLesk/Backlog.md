@@ -357,6 +357,8 @@ export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
 	recordSource?: RecordSource;
+	/** Excluded files still own their IDs on disk. */
+	excludedFromBacklog?: boolean;
 	title: string;
 	createdDate: string;
 	updatedDate?: string;

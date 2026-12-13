@@ -12,6 +12,8 @@ import {
 	stringifyFrontmatter,
 } from "./frontmatter.ts";
 
+export const DOCUMENT_EXCLUSION_FIELD = "exclude-from-backlog";
+
 /** Two thematic breaks delimit metadata only when they enclose YAML fields or an empty header. */
 export function markdownHeader(source: string): string {
 	normalizeYamlOpeningLine(source);
@@ -34,6 +36,44 @@ export function readMarkdownFile(body: string, path: string, frontmatterTitle: s
 	return { kind: "file", id: "", path, title, rawContent: body, createdDate: "" };
 }
 
+function splitDocumentSource(source: string) {
+	const header = markdownHeader(source);
+	const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
+	const body = source.slice((header || bom).length);
+	const newline = source.includes("\r\n") ? "\r\n" : "\n";
+	return { header, bom, body, newline };
+}
+
+function headerFields(header: string) {
+	const start = header.indexOf("\n") + 1;
+	const end = header.lastIndexOf("\n---") + 1;
+	return { start, end, fields: header.slice(start, end) };
+}
+
+/** Set only the opt-out field. A file without metadata keeps its original body and line endings. */
+export function setDocumentExclusion(source: string, excluded: boolean): string {
+	const { header, bom, body, newline } = splitDocumentSource(source);
+	const marker = `${DOCUMENT_EXCLUSION_FIELD}: true${newline}`;
+	if (!header) return excluded ? `${bom}---${newline}${marker}---${newline}${body}` : source;
+
+	if (excluded) {
+		// A header made up of comments has no YAML entries for patchFrontmatter to preserve.
+		const { start, fields } = headerFields(header);
+		if (parseYaml(fields).contents === null) return source.slice(0, start) + marker + source.slice(start);
+		return patchFrontmatter(header, { [DOCUMENT_EXCLUSION_FIELD]: true }) + body;
+	}
+
+	// Removing a standalone entry by itself also keeps any comments directly above it.
+	const markerStart = header.indexOf(`\n${marker}`) + 1;
+	const updated =
+		markerStart > 0
+			? header.slice(0, markerStart) + header.slice(markerStart + marker.length)
+			: patchFrontmatter(header, { [DOCUMENT_EXCLUSION_FIELD]: undefined });
+	// Keep the delimiters when removing them would turn a Markdown example into metadata.
+	const needsHeader = body.startsWith("---") || !/^\uFEFF?---\r?\n\s*---\s*$/.test(updated);
+	return (needsHeader ? updated : bom) + body;
+}
+
 /** Add only the ID by default. Keep the existing Markdown byte for byte,
  * including its BOM, comments, line endings and any relative links. */
 export function addDocumentIdentity(
@@ -41,19 +81,14 @@ export function addDocumentIdentity(
 	id: string,
 	edits: { title?: string; labels?: string[] } = {},
 ): string {
-	const header = markdownHeader(source);
-	const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
-	const newline = source.includes("\r\n") ? "\r\n" : "\n";
-	const body = source.slice((header || bom).length);
+	const { header, bom, body, newline } = splitDocumentSource(source);
 	if (!header && /^---(?:[ \t]*ya?ml)?[ \t]*\r?\n(?:[ \t]*#.*\r?\n)*[ \t]*[\w-]+\s*:/i.test(body)) {
 		throw new Error("Check the unfinished YAML header before adding a document ID.");
 	}
 	const original = header ? parseFrontmatter(preprocessFrontmatter(header)).data : {};
 	if (Object.hasOwn(original, "id"))
 		throw new Error("An ID entry already exists. Review the document before assigning an ID.");
-	const start = header.indexOf("\n") + 1;
-	const end = header.lastIndexOf("\n---") + 1;
-	const fields = header.slice(start, end);
+	const { start, fields } = headerFields(header);
 	const root = parseYaml(fields, { keepSourceTokens: true }).contents;
 	let updated: string;
 	if (!header) updated = `${bom}---${newline}id: ${id}${newline}---${newline}`;
@@ -115,11 +150,9 @@ function writeTitleField(source: string, title: string, newline: string): string
 function updateTitleHeader(header: string, title: string): string {
 	const original = parseFrontmatter(preprocessFrontmatter(header)).data;
 	if (original.title === title) return header;
-	const start = header.indexOf("\n") + 1;
-	const end = header.lastIndexOf("\n---") + 1;
+	const { start, end, fields } = headerFields(header);
 	const newline = header[start - 2] === "\r" ? "\r\n" : "\n";
-	const fields = writeTitleField(header.slice(start, end), title, newline);
-	const updated = header.slice(0, start) + fields + header.slice(end);
+	const updated = header.slice(0, start) + writeTitleField(fields, title, newline) + header.slice(end);
 	try {
 		if (isDeepStrictEqual(parseFrontmatter(preprocessFrontmatter(updated)).data, { ...original, title }))
 			return updated;
@@ -138,10 +171,8 @@ export function updateMarkdownFile(
 	currentTitle: string,
 	changes: { title?: string; content?: string },
 ): string {
-	const header = markdownHeader(source);
-	const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
-	const body = changes.content ?? source.slice((header || bom).length);
-	const newline = source.includes("\r\n") ? "\r\n" : "\n";
+	const { header, bom, body: originalBody, newline } = splitDocumentSource(source);
+	const body = changes.content ?? originalBody;
 	let prefix = header;
 	if (!header) {
 		const title = changes.title ?? currentTitle;

@@ -1685,7 +1685,7 @@ export class Core {
 	}
 
 	/** One project view, with local files kept separate for subsequent mutations. */
-	async readLibrary(): Promise<Library> {
+	private async readLibraryRecords(): Promise<Library> {
 		const fs = this.fs;
 		const root = fs.backlogDir;
 		const reader = this.contentReader;
@@ -1701,11 +1701,18 @@ export class Core {
 		} finally {
 			if (this.readingLibrary === pending) this.readingLibrary = undefined;
 		}
-		return this.readLibrary();
+		return this.readLibraryRecords();
 	}
 
-	readRelatedRecords(source?: NonNullable<Task["fieldSources"]>["content"]) {
-		return this.contentReader.related(source);
+	/** Filter after selecting a version so an older copy cannot replace a hidden document. */
+	async readLibrary(): Promise<Library> {
+		const library = await this.readLibraryRecords();
+		return { ...library, documents: library.documents.filter((doc) => !doc.excludedFromBacklog) };
+	}
+
+	async readRelatedRecords(source?: NonNullable<Task["fieldSources"]>["content"]) {
+		const records = await this.contentReader.related(source);
+		return { ...records, documents: records.documents.filter((doc) => !doc.excludedFromBacklog) };
 	}
 
 	async listDecisions(): Promise<Decision[]> {
@@ -1727,12 +1734,12 @@ export class Core {
 	async getDocument(
 		documentId: string,
 		kind?: DocumentSelectorKind,
-		access: "read" | "edit" = "read",
+		access: "read" | "edit" | "exclusion" = "read",
 	): Promise<Document | null> {
 		const library =
-			access === "edit"
-				? await this.contentReader.read(await this.fs.loadConfig(), { requireComplete: true })
-				: await this.readLibrary();
+			access === "read"
+				? await this.readLibraryRecords()
+				: await this.contentReader.read(await this.fs.loadConfig(), { requireComplete: true });
 		const item = findDocumentBySelector(
 			library.documents,
 			documentId,
@@ -1742,7 +1749,8 @@ export class Core {
 					: this.fs.contentRecordProjectPath("document", doc),
 			kind,
 		);
-		if (access === "edit" && item?.recordSource)
+		if (item?.excludedFromBacklog && access !== "exclusion") return null;
+		if (access !== "read" && item?.recordSource)
 			throw new RecordRefusedError(`Document ${documentId} is read-only here. Edit it on ${item.recordSource.branch}.`);
 		return item;
 	}
@@ -1770,12 +1778,8 @@ export class Core {
 
 	/** Resolve only files a write in this checkout can target, including the archive. */
 	async getStoredDocument(documentId: string, kind?: DocumentSelectorKind): Promise<Document | null> {
-		const [documents, archivedDocuments] = await Promise.all([
-			this.fs.listDocuments(),
-			this.fs.listArchivedDocuments(),
-		]);
 		return findDocumentBySelector(
-			[...documents, ...archivedDocuments],
+			await this.fs.listStoredDocuments(),
 			documentId,
 			(document) => this.fs.contentRecordProjectPath("document", document),
 			kind,
@@ -4960,9 +4964,7 @@ export class Core {
 				plan.files.map(({ document }) => document.path),
 			);
 			const { ids: occupied } = await this.recordIds.collect(EntityType.Document, config);
-			const local = new Set(
-				[...(await fs.listDocuments()), ...(await fs.listArchivedDocuments())].map((doc) => documentIdKey(doc.id)),
-			);
+			const local = new Set((await fs.listStoredDocuments()).map((doc) => documentIdKey(doc.id)));
 			const results: ManagedDocument[] = [];
 			for (const { document, revision: expected } of plan.files) {
 				const id =
@@ -5080,7 +5082,8 @@ export class Core {
 				selector,
 				async () => {
 					const existing = await this.getStoredDocument(selector, trimmed.startsWith("./") ? "file" : undefined);
-					if (!existing) throw new DocumentNotFoundError(documentNotFoundMessage(selector));
+					if (!existing || existing.excludedFromBacklog)
+						throw new DocumentNotFoundError(documentNotFoundMessage(selector));
 					if (existing.archived) throw new ContentRecordArchivedError("document", existing.id);
 					if (existing.kind !== "file") {
 						if (existing.path === selector) return existing;
@@ -5137,6 +5140,35 @@ export class Core {
 		autoCommit?: boolean,
 		selectorKind?: DocumentSelectorKind,
 	): Promise<Document> {
+		return this.withEditableDocument(identifier, selectorKind, "edit", (document) =>
+			this.applyDocumentChanges(document, changesFor(document), autoCommit),
+		);
+	}
+
+	async setDocumentExcluded(identifier: string, excluded: boolean): Promise<Document> {
+		return this.withEditableDocument(identifier, undefined, "exclusion", async (document) => {
+			if (Boolean(document.excludedFromBacklog) === excluded) return document;
+			const commit = await this.shouldAutoCommit();
+			const updated = await this.fs.setDocumentExcluded(document, excluded).catch(refuseBrokenFrontmatterReference);
+			if (excluded && document.path) this.contentStore?.removeDocument(document.path);
+			else this.contentStore?.addDocument(updated);
+			if (commit) {
+				await this.commitWrittenFile(
+					`backlog: ${excluded ? "Exclude" : "Include"} document ${document.path}`,
+					[],
+					this.fs.contentRecordFilePath("document", document),
+				);
+			}
+			return updated;
+		});
+	}
+
+	private async withEditableDocument(
+		identifier: string,
+		selectorKind: DocumentSelectorKind | undefined,
+		operation: "edit" | "exclusion",
+		change: (document: Document) => Promise<Document>,
+	): Promise<Document> {
 		let selector = identifier;
 		let kind = selectorKind;
 		if (!kind && selector.startsWith("./")) {
@@ -5154,7 +5186,7 @@ export class Core {
 			"document",
 			lockId,
 			async () => {
-				const existingDoc = await this.getDocument(selector, kind, "edit");
+				const existingDoc = await this.getDocument(selector, kind, operation);
 				if (
 					existingDoc &&
 					(candidate === null ||
@@ -5169,7 +5201,7 @@ export class Core {
 					throw new ContentRecordArchivedError("document", existingDoc.id);
 				}
 
-				return this.applyDocumentChanges(existingDoc, changesFor(existingDoc), autoCommit);
+				return change(existingDoc);
 			},
 			pathLock,
 		);

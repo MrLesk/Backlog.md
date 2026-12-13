@@ -24,6 +24,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
 - **Docs and project decisions**
   - Search first with `backlog search "exports" --type document,decision`. If your team keeps docs or decisions elsewhere, link the original URL or path with `--add-doc`.
   - Use a doc for reusable instructions. Try `backlog doc create "How to add an export" -p guides`, `backlog doc list`, `backlog doc search "export"` and `backlog doc view doc-1`.
+  - To keep a Markdown file out of Docs, search and automatic ID assignment, run `backlog doc exclude ./README.md`. This sets `exclude-from-backlog: true` in the YAML header. Add `--undo` to show the file again.
   - Reserve decisions for choices that guide future work. For example, `backlog decision create "Use UTC for all exports" --context "Teams compare files across time zones" --decision "Write every export timestamp in UTC"`. Use `--consequences` to explain tradeoffs.
   - If a task answer already sets this project rule, you can promote it directly. For example, if question 2 covers all exports, `backlog task promote-answer {{TASK_ID:123}} 2 --title "Use UTC for all exports"` links the proposal to the answer. Mark decisions accepted only after approval.
   - Link relevant records to the task with `backlog task edit {{TASK_ID:123}} --add-doc doc-1 --add-decision decision-1`.

@@ -37,6 +37,31 @@ afterEach(async () => {
 });
 
 describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobility", () => {
+	it("excludes a guide by frontmatter and brings it back without changing its Markdown", async () => {
+		const core = new Core(root);
+		await initializeFilesystemTestProject(core, "Docs");
+		const guide = join(core.fs.docsDir, "README.md");
+		const body = "# Directory index\r\n\r\n[Guide](guides/README.md)\r\n";
+		await writeFile(guide, body);
+		await mkdir(join(core.fs.docsDir, "guides"));
+		await writeFile(join(core.fs.docsDir, "guides", "README.md"), "# Guide");
+
+		expect((await runCli(root, "doc", "exclude", "./README.md")).exitCode).toBe(0);
+		const marked = `---\r\nexclude-from-backlog: true\r\n---\r\n${body}`;
+		expect(await readFile(guide, "utf8")).toBe(marked);
+		expect((await core.listDocuments()).map((doc) => doc.path)).toEqual(["guides/README.md"]);
+		expect((await runCli(root, "doc", "view", "./README.md")).exitCode).not.toBe(0);
+		expect((await runCli(root, "doc", "adopt", "./README.md")).exitCode).not.toBe(0);
+		expect((await core.previewDocumentAdoption()).files.map((entry) => entry.document.path)).toEqual([
+			"guides/README.md",
+		]);
+		expect(await readFile(guide, "utf8")).toBe(marked);
+
+		expect((await runCli(root, "doc", "exclude", "./README.md", "--undo")).exitCode).toBe(0);
+		expect(await readFile(guide, "utf8")).toBe(body);
+		expect((await core.getDocument("./README.md"))?.title).toBe("Directory index");
+	});
+
 	it("previews existing files, requires a fresh confirmation and preserves paths after adoption", async () => {
 		const core = new Core(root);
 		await initializeFilesystemTestProject(core, "Existing");

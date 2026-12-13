@@ -4648,6 +4648,19 @@ function registerRecordCommands(parent: Command) {
 			}
 		});
 
+	addHelpSchema(docCmd.command("exclude <docId>"), {
+		arguments: [{ name: "docId", description: "Document ID or docs-relative Markdown path prefixed with ./" }],
+		notes: ["Sets exclude-from-backlog: true in YAML frontmatter. Existing IDs stay reserved."],
+		examples: ["backlog doc exclude ./README.md", "backlog doc exclude ./README.md --undo"],
+	})
+		.description("hide a Markdown file from Docs, search and automatic ID assignment")
+		.option("--undo", "remove the marker and show the file again")
+		.action(async (docId: string, options) => {
+			const core = await getCore();
+			const document = await core.setDocumentExcluded(docId, !options.undo);
+			console.log(`${options.undo ? "Included" : "Excluded"} document ${documentSelector(document)}`);
+		});
+
 	addHelpSchema(docCmd.command("adopt [filePath]"), {
 		arguments: [
 			{

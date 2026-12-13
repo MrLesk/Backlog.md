@@ -75,13 +75,12 @@ async function localLibrary(fs: FileSystem): Promise<Library> {
 		fs.backlogDir,
 		libraryFolders(fs.backlogDirName).map((folder) => join(fs.rootDir, folder)),
 		async () => {
-			const [docs, archivedDocs, decisions, archivedDecisions] = await Promise.all([
-				fs.listDocuments(),
-				fs.listArchivedDocuments(),
+			const [documents, decisions, archivedDecisions] = await Promise.all([
+				fs.listStoredDocuments(),
 				fs.listDecisions(),
 				fs.listArchivedDecisions(),
 			]);
-			return { documents: [...docs, ...archivedDocs], decisions: [...decisions, ...archivedDecisions] };
+			return { documents, decisions: [...decisions, ...archivedDecisions] };
 		},
 		await fs.getGitCheckout(),
 	);

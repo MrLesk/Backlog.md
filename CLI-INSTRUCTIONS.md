@@ -64,6 +64,7 @@ Use the document ID for a managed record or the exact path under the configured 
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The command prints the saved project-relative path, such as `backlog/docs/guides/New-Guide.md`.
 - Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Documents and decisions use the `id` in their YAML header. Filenames may include an old ID or no ID at all. You can rename a file while keeping its ID. Changing its title in Backlog keeps the existing filename.
+- Run `backlog doc exclude ./README.md` or `backlog doc exclude doc-1` to set `exclude-from-backlog: true` in the YAML header. This hides the file from Docs and search and skips automatic ID assignment. Existing IDs stay reserved. Add `--undo` to remove the flag. Any filename works.
 - Use `backlog doc adopt ./guides/README.md` to assign a `doc-N` ID in place. To review a collection, run `backlog doc adopt --all` and repeat it with `--confirm` and the printed revision. A change to the selection or file contents requires a fresh preview.
 - Confirmation enables `autoAssignDocumentIds`. New projects without existing unnumbered documents start with it on. The interactive terminal and browser assign IDs in the open project after a file settles. Lists, search, `--watch` and exports leave pending files unchanged. An invalid ID or damaged header needs manual review. Use `backlog config set autoAssignDocumentIds false` to disable automatic assignment.
 - Use `backlog doc search "query"` to search documents. Open a result with its ID (`backlog doc view doc-1`) or file selector (`backlog doc view ./guides/README.md`). Use `--limit <number>` to cap results, or `--json` for structured output. In `backlog search "query" --type document --json`, an ordinary Markdown file has `kind: "file"`, a null `id`, a project-relative `path`, and a `selector` you can pass to `doc view` or `doc edit`.
@@ -462,6 +463,7 @@ Use docs for guidance people can reuse across tasks, such as how to add an expor
 | Edit content | `backlog doc edit doc-1 --content "Updated markdown"` |
 | Edit metadata/path | `backlog doc edit doc-1 --title "Setup Handbook" -l setup,runbook -p guides` |
 | Adopt Markdown file | `backlog doc adopt "./guides/Team Handbook.md"` |
+| Hide a document or show it again | `backlog doc exclude ./README.md` or `backlog doc exclude ./README.md --undo` |
 | List docs | `backlog doc list` (add `--labels <labels>` to filter, `--archived` for archived docs, `--json` for structured output) |
 | Search docs | `backlog doc search "architecture" --limit 5` |
 | View doc | `backlog doc view doc-1` (add `--json` for structured output including backlinks) |
