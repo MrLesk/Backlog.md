@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { subtreeProjectsOfScope } from "../../utils/subproject-tree";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -13,6 +13,47 @@ const sharedRecordPages: Array<{ labelKey: TranslationKey; path: string; icon: s
 	{ labelKey: "nav.sharedDocs", path: "/documentation", icon: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8h4 M6 10h4" },
 	{ labelKey: "nav.sharedDecisions", path: "/decisions", icon: "m8 2 6 6-6 6-6-6z M5.5 8l1.5 1.5L10.5 6" },
 ];
+
+/** Docs and decisions share a router only within the current workspace or superproject. */
+function SharedRecordLink({
+	scopeId,
+	path,
+	title,
+	className,
+	activeClassName,
+	children,
+}: {
+	scopeId?: string;
+	path: string;
+	title?: string;
+	className: string;
+	activeClassName: string;
+	children: ReactNode;
+}) {
+	const { workspaceRecords, projectId } = useBrowserAccess();
+	const { t } = useI18n();
+	if (!workspaceRecords || projectId !== scopeId) {
+		const base = scopeId ? projectPageBase(scopeId) : "/workspace";
+		return <a href={base + path} title={title} className={className}>{children}</a>;
+	}
+
+	return (
+		<NavLink
+			to={path}
+			title={title}
+			className={({ isActive }) => className + (isActive ? activeClassName : "")}
+			onClick={(event) => {
+				// In-page navigation skips the Markdown editor's beforeunload warning.
+				if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+				if (document.querySelector("[data-unsaved-markdown]") && !window.confirm(t("taskDetails.discardUnsaved"))) {
+					event.preventDefault();
+				}
+			}}
+		>
+			{children}
+		</NavLink>
+	);
+}
 
 function SuperprojectHeaderRow({
 	project,
@@ -155,20 +196,13 @@ function ScopedSuperprojectLinks({
 					<span>{t("nav.statistics")}</span>
 				</a>
 			</li>
-			{sharedRecordPages.map(({ labelKey, path }) => {
-				const active = workspaceRecords && pathname.startsWith(path);
-				return (
-					<li key={path}>
-						<a
-							href={`${base}${path}`}
-							aria-current={active ? "page" : undefined}
-							className={subRow + (active ? activeSubRow : "")}
-						>
-							<span>{t(labelKey)}</span>
-						</a>
-					</li>
-				);
-			})}
+			{sharedRecordPages.map(({ labelKey, path }) => (
+				<li key={path}>
+					<SharedRecordLink scopeId={scopeId} path={path} className={subRow} activeClassName={activeSubRow}>
+						<span>{t(labelKey)}</span>
+					</SharedRecordLink>
+				</li>
+			))}
 		</ul>
 	);
 }
@@ -384,21 +418,14 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 			</a>
 
 			{sharedRecordPages.map(({ labelKey, path, icon }) => {
-				const selected = !workspace.scopeId && workspaceRecords && pathname.startsWith(path);
 				const label = t(labelKey);
 				return (
-					<a
-						key={path}
-						href={"/workspace" + path}
-						title={label}
-						aria-current={selected ? "page" : undefined}
-						className={row + (selected ? activeRow : "")}
-					>
+					<SharedRecordLink key={path} path={path} title={label} className={row} activeClassName={activeRow}>
 						<svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 fill-none stroke-current" strokeWidth="1.4">
 							<path d={icon} />
 						</svg>
 						<span className={collapsed ? "sr-only" : ""}>{label}</span>
-					</a>
+					</SharedRecordLink>
 				);
 			})}
 

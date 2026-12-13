@@ -13,9 +13,11 @@ import DocumentationIndex from "../web/components/DocumentationIndex.tsx";
 import MarkdownEditor from "../web/components/MarkdownEditor.tsx";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
+import WorkspaceNavigation from "../web/components/WorkspaceNavigation.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import { WorkspaceProvider } from "../web/contexts/WorkspaceContext.tsx";
 import type { DecisionWithDetail, DocumentWithDetail } from "../web/lib/api.ts";
 import { setNativeInputValue } from "./react-dom-input.ts";
 
@@ -217,6 +219,48 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		);
 		const standaloneDoc = new JSDOM(standaloneHtml).window.document;
 		expect(standaloneDoc.querySelector("img")?.getAttribute("src")).toBe("/assets/local.png");
+	});
+
+	it("switches shared record lists in place and asks before leaving unsaved Markdown", async () => {
+		await act(async () => {
+			root?.render(
+				<ThemeProvider>
+					<MemoryRouter basename="/workspace" initialEntries={["/workspace/documentation/new"]}>
+						<WorkspaceProvider projects={[]}>
+							<BrowserAccessProvider workspaceRecords>
+								<WorkspaceNavigation collapsed={false}>{null}</WorkspaceNavigation>
+								<Routes>
+									<Route path="documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />} />
+									<Route path="documentation" element={<DocumentationIndex docs={[]} isLoading={false} onRetry={() => {}} />} />
+									<Route path="decisions" element={<DecisionLog decisions={[]} statuses={[]} />} />
+								</Routes>
+							</BrowserAccessProvider>
+						</WorkspaceProvider>
+					</MemoryRouter>,
+				</ThemeProvider>
+			);
+		});
+		const docs = container.querySelector<HTMLAnchorElement>('nav a[href="/workspace/documentation"]')!;
+		const decisions = container.querySelector<HTMLAnchorElement>('nav a[href="/workspace/decisions"]')!;
+		const body = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Document text"]')!;
+		await act(async () => setNativeInputValue(body, "Keep this text"));
+		let prompts = 0;
+		window.confirm = () => {
+			prompts++;
+			return prompts === 2;
+		};
+		await act(async () => decisions.click());
+		expect(prompts).toBe(1);
+		expect(body.isConnected).toBe(true);
+		expect(body.value).toBe("Keep this text");
+
+		await act(async () => decisions.click());
+		expect(decisions.getAttribute("aria-current")).toBe("page");
+		expect(container.querySelector('a[href="/workspace/decisions/new"]')).toBeTruthy();
+		await act(async () => docs.click());
+		expect(docs.getAttribute("aria-current")).toBe("page");
+		expect(container.querySelector('a[href="/workspace/documentation/new"]')).toBeTruthy();
+		expect(prompts).toBe(2);
 	});
 
 	it("uploads pasted images into MarkdownEditor, toggles Write/Split/Preview, and guards dirty beforeunload", async () => {
