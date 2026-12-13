@@ -17,6 +17,7 @@ import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ProjectProvider } from "../web/contexts/ProjectContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import { taskRouteOf } from "../web/lib/task-links.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
 
 let projectRoot = "";
@@ -369,4 +370,19 @@ it("serves standalone /api/overview, navigates to Overview on BrandMark click, t
 		"accepted decision to leave Waiting for you",
 	);
 	expect(refreshCalls).toBe(1);
+	// Follow an individual draft both as a separate page and as an in-app panel over this Overview.
+	const draft = overviewJson.drafts[1]!;
+	const row = [...container.querySelectorAll<HTMLAnchorElement>("a.overview-waiting")].find((link) =>
+		link.textContent?.includes(draft.title),
+	);
+	expect(row).toBeDefined();
+	expect(taskRouteOf({ pathname: row!.pathname, search: row!.search })).toEqual({
+		presentation: "page",
+		taskId: draft.id,
+	});
+	await act(async () => {
+		row!.click();
+	});
+	expect(dom.window.location.pathname).toBe("/");
+	expect(new URLSearchParams(dom.window.location.search).get("task")).toBe(draft.id);
 });

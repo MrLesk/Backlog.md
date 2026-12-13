@@ -109,9 +109,9 @@ function ProjectWaitingSection({
 	const createdLabel = t("common.created").toLowerCase();
 
 	const draftRows = visibleDrafts.map((draft, index) => (
-		<Link
+		<TaskLink
 			key={draft.id}
-			to={APP_PAGES.drafts.path}
+			task={draft}
 			className="overview-waiting overview-waiting--single focus-ring"
 		>
 			<WaitingCells
@@ -130,7 +130,7 @@ function ProjectWaitingSection({
 				dateFormat={dateFormat}
 				action={t("overview.open")}
 			/>
-		</Link>
+		</TaskLink>
 	));
 
 	const waitingCount = questionRows.length + decisionRows.length + draftCount;
