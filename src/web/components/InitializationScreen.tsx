@@ -59,7 +59,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 	const [backlogDirectorySource, setBacklogDirectorySource] = useState<BacklogDirectoryChoice>("backlog");
 	const [backlogDirectory, setBacklogDirectory] = useState("backlog");
 	const [configLocation, setConfigLocation] = useState<ConfigLocationChoice>("folder");
-	const [rootConfigPath, setRootConfigPath] = useState<string | null>(null);
 	const [advancedConfig, setAdvancedConfig] = useState<AdvancedInitConfig>(INITIAL_ADVANCED_CONFIG);
 
 	const [isInitializing, setIsInitializing] = useState(false);
@@ -78,7 +77,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 				}
 				const suggestedSource = status.backlogDirectorySource ?? "backlog";
 				const suggestedDirectory = status.backlogDirectory ?? "backlog";
-				setRootConfigPath(status.rootConfigPath ?? null);
 				setBacklogDirectorySource(suggestedSource);
 				setBacklogDirectory(suggestedDirectory);
 				setConfigLocation(status.configLocation ?? (suggestedSource === "custom" ? "root" : "folder"));
@@ -206,7 +204,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 						onBacklogDirectoryChange={setBacklogDirectory}
 						configLocation={configLocation}
 						onConfigLocationChange={setConfigLocation}
-						rootConfigPath={rootConfigPath}
 						advancedConfig={advancedConfig}
 						onAdvancedConfigChange={setAdvancedConfig}
 					/>

@@ -1,4 +1,5 @@
 import type React from "react";
+import { DEFAULT_FILES } from "../../constants/index.ts";
 import { useI18n } from "../contexts/I18nContext";
 import { choiceCardClass, INPUT_FIELD } from "./ui/controls";
 
@@ -26,7 +27,6 @@ interface InitializationAdvancedSettingsProps {
 	onBacklogDirectoryChange: (dir: string) => void;
 	configLocation: ConfigLocationChoice;
 	onConfigLocationChange: (location: ConfigLocationChoice) => void;
-	rootConfigPath: string | null;
 	advancedConfig: AdvancedInitConfig;
 	onAdvancedConfigChange: React.Dispatch<React.SetStateAction<AdvancedInitConfig>>;
 }
@@ -83,7 +83,7 @@ function RadioChoiceCard<Value extends string>({
 				onChange={() => onSelect(value)}
 				className="accent-ink focus-ring mt-0.5 shrink-0"
 			/>
-			<span className="min-w-0">
+			<span className="min-w-0 wrap-anywhere">
 				<span className="block font-mono text-xs font-medium text-ink">{label}</span>
 				<span className="block text-[11.5px] text-ink-3">{description}</span>
 			</span>
@@ -98,7 +98,6 @@ function FolderLocationSection({
 	onBacklogDirectoryChange,
 	configLocation,
 	onConfigLocationChange,
-	rootConfigFile,
 }: {
 	backlogDirectorySource: BacklogDirectoryChoice;
 	onBacklogDirectorySourceChange: (choice: BacklogDirectoryChoice) => void;
@@ -106,17 +105,16 @@ function FolderLocationSection({
 	onBacklogDirectoryChange: (dir: string) => void;
 	configLocation: ConfigLocationChoice;
 	onConfigLocationChange: (location: ConfigLocationChoice) => void;
-	rootConfigFile: string;
 }) {
 	const { t } = useI18n();
 	const folderChoices = [
 		{ id: "backlog" as const, label: "backlog/", description: t("init.storeInBacklog") },
 		{ id: ".backlog" as const, label: ".backlog/", description: t("init.storeInDotBacklog") },
-		{ id: "custom" as const, label: t("init.customPath"), description: t("init.useRootPointer", { file: rootConfigFile }) },
+		{ id: "custom" as const, label: t("init.customPath"), description: t("init.useRootPointer", { file: DEFAULT_FILES.ROOT_CONFIG }) },
 	];
 	const configChoices = [
-		{ id: "folder" as const, label: `${backlogDirectory}/config.yml`, description: t("init.storeConfigInFolder") },
-		{ id: "root" as const, label: "backlog.config.yml", description: t("init.storeConfigInRoot") },
+		{ id: "folder" as const, label: `${backlogDirectory}/${DEFAULT_FILES.CONFIG}`, description: t("init.storeConfigInFolder") },
+		{ id: "root" as const, label: DEFAULT_FILES.ROOT_CONFIG, description: t("init.storeConfigInRoot") },
 	];
 
 	return (
@@ -149,7 +147,7 @@ function FolderLocationSection({
 						placeholder={t("init.relativeDirPlaceholder")}
 						className={`${INPUT_FIELD} font-mono text-xs`}
 					/>
-					<p className="text-[11.5px] text-ink-3">{t("init.relativeDirHint", { file: rootConfigFile })}</p>
+					<p className="text-[11.5px] text-ink-3">{t("init.relativeDirHint", { file: DEFAULT_FILES.ROOT_CONFIG })}</p>
 				</div>
 			) : (
 				<div className="space-y-1.5 pt-2">
@@ -320,16 +318,14 @@ export default function InitializationAdvancedSettings({
 	onBacklogDirectoryChange,
 	configLocation,
 	onConfigLocationChange,
-	rootConfigPath,
 	advancedConfig,
 	onAdvancedConfigChange,
 }: InitializationAdvancedSettingsProps) {
 	const { t } = useI18n();
-	const rootConfigFile = rootConfigPath ?? "backlog.config.yml";
 	const configSummary =
 		configLocation === "root" || backlogDirectorySource === "custom"
-			? rootConfigFile
-			: `${backlogDirectory}/config.yml`;
+			? DEFAULT_FILES.ROOT_CONFIG
+			: `${backlogDirectory}/${DEFAULT_FILES.CONFIG}`;
 
 	return (
 		<div className="rounded-control border border-line bg-surface-2/45">
@@ -368,7 +364,6 @@ export default function InitializationAdvancedSettings({
 						onBacklogDirectoryChange={onBacklogDirectoryChange}
 						configLocation={configLocation}
 						onConfigLocationChange={onConfigLocationChange}
-						rootConfigFile={rootConfigFile}
 					/>
 					<WorkflowAndIdSections
 						advancedConfig={advancedConfig}

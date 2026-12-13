@@ -119,11 +119,11 @@ function AggregatedTaskItem({
 		<TaskLink
 			task={task}
 			overviewProject={project.id}
-			className="flex min-h-9 items-center gap-2.5 px-3.5 py-1.5 text-[13px] hover:bg-hover focus-ring"
+			className="flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2.5 text-[13px] hover:bg-hover focus-ring @2xl:flex-nowrap @2xl:py-1.5"
 		>
 			<StatusMark status={task.status} statuses={project.overview?.workflow ?? []} />
-			<span className="w-20 shrink-0 truncate font-mono text-xs font-medium text-ink-3">{task.id}</span>
-			<span className="min-w-0 flex-1 truncate font-medium text-ink">{task.title}</span>
+			<span className="mr-auto max-w-36 shrink-0 truncate font-mono text-xs font-medium text-ink-3 @2xl:w-20">{task.id}</span>
+			<span className="order-last min-w-0 w-full wrap-anywhere font-medium text-ink @2xl:order-none @2xl:flex-1 @2xl:truncate">{task.title}</span>
 			{needsFeedback(task) && (
 				<span className="inline-flex items-center gap-1 rounded-chip bg-you/12 px-1.5 py-0.5 text-[11px] font-medium text-you">
 					<OpenQuestionsIcon className="size-3" />
@@ -132,11 +132,11 @@ function AggregatedTaskItem({
 			)}
 			<AcceptanceCriteriaProgress task={task} density="list" />
 			<span
-				className="inline-flex max-w-64 shrink-0 items-center gap-1.5 truncate text-xs text-ink-2"
+				className="order-last inline-flex w-full shrink-0 items-center gap-1.5 text-xs text-ink-2 @2xl:order-none @2xl:w-auto @2xl:max-w-64"
 				title={attribution}
 			>
 				<ProjectMark id={project.id} />
-				<span className="truncate">{attribution}</span>
+				<span className="min-w-0 wrap-anywhere @2xl:truncate">{attribution}</span>
 				{project.overview?.taskPrefix && <TaskPrefix prefix={project.overview.taskPrefix} />}
 			</span>
 		</TaskLink>
@@ -285,7 +285,7 @@ export default function SuperprojectTasksView({
 							<span>{group.label}</span>
 							<span className="font-mono text-ink-3">{group.rows.length}</span>
 						</h2>
-						<div className="overview-card divide-y divide-line-soft">
+						<div className="overview-card @container divide-y divide-line-soft">
 							{group.rows.map(({ project, task }) => (
 								<AggregatedTaskItem
 									key={`${project.id}:${task.id}`}
