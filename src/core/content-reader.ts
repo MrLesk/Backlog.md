@@ -27,7 +27,7 @@ import { RecordRefusedError } from "../utils/entity-id.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
-import { recordHistory } from "./record-history.ts";
+import { normalizeLineEndings, recordHistory } from "./record-history.ts";
 import { recordFolders } from "./record-ids.ts";
 import { parseTaskFile, taskFolders } from "./task-loader.ts";
 
@@ -259,7 +259,8 @@ export class ContentReader {
 					const revision = getTaskRevision(raw);
 					const initial = history(head, id);
 					const prior = initial?.record ?? (stored ? parseFile({ path, key: "", content: stored }, paths) : undefined);
-					const time = stored === raw ? (initial?.time ?? 0) : editTime(record, prior, (await stat(file)).mtimeMs);
+					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
+					const time = unchanged ? (initial?.time ?? 0) : editTime(record, prior, (await stat(file)).mtimeMs);
 					// Before adoption the original tracked path was the document's
 					// only identity. Distinct paths can claim the same number offline.
 					const matching = versions.find(

@@ -138,6 +138,27 @@ describe("worktree task refresh", () => {
 		},
 	);
 
+	it("finishes a local title edit while a linked checkout commits a burst of status changes", async () => {
+		const { main, sibling } = await setupPair();
+		const read = main.fs.readWorkingCopyTaskLists.bind(main.fs);
+		const updates = ["In Progress", "Done", "To Do", "In Progress", "Done"];
+		const scan = spyOn(main.fs, "readWorkingCopyTaskLists").mockImplementation(async (readActive) => {
+			const rows = await read(readActive);
+			const status = updates.shift();
+			if (status) await sibling.updateTaskFromInput("1", { status }, true);
+			return rows;
+		});
+		try {
+			const saved = await main.updateTaskFromInput("1", { title: "Edited locally" }, false);
+			expect(updates).toEqual([]);
+			expect(saved).toMatchObject({ title: "Edited locally", status: "Done" });
+			expect(await main.fs.loadTask("1")).toMatchObject({ title: "Edited locally", status: "To Do" });
+			expect(await sibling.fs.loadTask("1")).toMatchObject({ title: "A", status: "Done" });
+		} finally {
+			scan.mockRestore();
+		}
+	});
+
 	it("preserves the time of a hand-edited status when a later CLI edit only adds a label", async () => {
 		const { main, sibling } = await setupPair();
 		const manualStatus = async (core: Core, id: string, value: string, when: Date) => {

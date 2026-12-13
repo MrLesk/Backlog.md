@@ -2059,7 +2059,7 @@ export class Core {
 	private async rollbackCreatedTask(write: CreatedTaskWrite): Promise<CreatedTaskRollbackResult> {
 		let indexRestored = true;
 		if (write.generatedIndexEntries) {
-			indexRestored = await this.git.restoreIndexEntriesIfMatches(
+			indexRestored = await this.git.restoreFileIndex(
 				write.filePath,
 				write.generatedIndexEntries,
 				write.previousIndexEntries ?? [],
@@ -5874,16 +5874,22 @@ export class Core {
 		const snapshotAfter = await this.computeActiveBranchSnapshot(await readConfig(), filesystem, git);
 		if (projectChanged()) return await retryForCurrentProject();
 		if (snapshotBefore.stabilityFingerprint !== snapshotAfter.stabilityFingerprint) {
-			// A checkout can move through several revisions during one read.
-			// Give disk changes a time budget independent of ordinary ref changes.
+			// A local save can change both the files and the commit of a checked-out
+			// branch. Count both as checkout activity while the same sources remain.
+			// Switching projects or moving an unattended ref is a different snapshot.
 			if (Date.now() < worktreeDeadline) {
+				const sources = (snapshot: ActiveBranchSnapshot) =>
+					JSON.stringify([
+						snapshot.settingsKey,
+						snapshot.currentBranch,
+						snapshot.branchTips.map((tip) =>
+							tip.current || tip.worktree ? [tip.ref, tip.name, tip.worktree, tip.checkoutVersion] : tip,
+						),
+					]);
 				const checkout = (snapshot: ActiveBranchSnapshot) =>
 					snapshot.branchTips.find((tip) => tip.current)?.checkoutVersion;
-				const refs = (snapshot: ActiveBranchSnapshot) =>
-					JSON.stringify([snapshot.settingsKey, snapshot.branchTips.map(({ changes, ...tip }) => tip)]);
 				const switched = checkout(snapshotBefore) !== checkout(snapshotAfter);
-				const linked = snapshotBefore.branchTips.some((tip) => tip.worktree);
-				if ((!options.forMutation && switched) || (linked && refs(snapshotBefore) === refs(snapshotAfter)))
+				if ((!options.forMutation && switched) || sources(snapshotBefore) === sources(snapshotAfter))
 					return this.loadTasksWithStableBranchSnapshot(options, snapshotAttempt, snapshotAfter, worktreeDeadline);
 			}
 			return await retryForCurrentProject(snapshotAfter);

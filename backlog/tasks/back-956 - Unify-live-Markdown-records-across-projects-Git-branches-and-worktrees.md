@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-12T23:29:29Z'
-updated_date: '2026-12-13T02:46:36Z'
+updated_date: '2026-12-13T03:07:18Z'
 labels: []
 dependencies: []
 references:
@@ -144,6 +144,7 @@ modified_files:
   - src/utils/editor.ts
   - src/test/web-task-details-unsaved-navigation.test.tsx
   - scripts/smoke-parallel-task-locking.sh
+  - src/file-system/replace-record.ts
 priority: high
 type: feature
 ordinal: 536000
@@ -208,6 +209,12 @@ Verified the full isolated runner with 1,578 passing non-DOM tests, 12 skipped a
 A real Git revert restoring old frontmatter stamps was incorrectly dated by the old value. Verified the fix from both branches for task status and document content. All 108 focused tests and all 17 bundled/compiled terminal cases passed. The full stress rerun passed, including 84 reads during rapid switches, 4,352 independently calculated field results, 16 simultaneous Git auto-commits, 24 creates and 1,696 unique workspace tasks. Measured 1.03 s cold for 10,000 tasks and 500 branches, 1.40 s across three checkouts, identical after cache removal. Confirmed the browser keeps the prior assignee on cancellation. Simplified the now task-only rename handling and verified 181 tests covering the reader and watcher.
 
 The full-context review reproduced three issues. Distinct tracked files adopted with the same ID now remain ambiguous. A shared file revision connects a squash merge to later edits. Board and terminal saves return the resolved row without copying other checkouts' fields into the file. Verified all three with regression tests and 227 focused passes. A second fixture found that adding a label gave an earlier manual status the wrong time. Capture the earlier edit against HEAD before saving, including when a competing edit arrives later. Confirmed both scenarios. Updated the parallel locking script to use current init options and checked create, promote, demote and contended edit with 12 clients on Bun 1.4.4.
+
+GitHub CI on 64d64ae3 passed Linux, macOS, all six builds and Nix. Windows failed three checks. An open task blocked replacement, a checkout with Windows line endings hid a newer title, and the five parallel commits took longer than the test limit. Reproduced the title failure with Git core.autocrlf enabled.
+
+Reproduced all three stale content selections using Windows line endings. History now compares the text while save checks keep using the exact bytes. On Windows, an open destination can be replaced using FileRenameInfoEx with POSIX rename semantics. Verified the memory layout and Unicode paths in a local test library. The Windows runner will exercise the actual system call.
+
+Traced the five-writer timeout with 50 ms added to every Git process. Batched staging and index checks reduced 344 launches to 184. The original 10-second limit, five concurrent writers, staged-file protection and rollback assertions all passed. Verified disabled, folder and configured Git hooks. Another 16-process stress run across two linked checkouts with SHA-256 Git objects and Windows line endings first refused three independent edits during a burst of commits. Now changes to the same checked-out branches share the existing checkout stability check. All 16 commits succeeded, both checkouts returned the same task fields, both protected staged files survived, and every configured post-commit hook ran. A separate 16-commit run in one checkout passed too.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -215,7 +222,7 @@ The full-context review reproduced three issues. Distinct tracked files adopted 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The CLI, terminal and browser now share a project view of Markdown files across Git branches and linked checkouts. Changes to status, labels and assignment are timed separately. Related content uses the selected source. Shared local locks, checked saves and explicit takeover protect parallel work. Documents and decisions use frontmatter IDs and keep their filenames.
 
-Type checks, Biome, compiled CLI checks and both reviews passed after fixes. The full CI runner passed 1,826 tests. All 12 interactive cases skipped there passed separately, with six also checked against the compiled binary. Stress checks passed across 10,000 tasks, 500 branches and three worktrees, including cache removal and 18 overlapping commands. The 32-project workspace returned all 1,696 records. Verified 4,352 field values, 84 reads during rapid switches, 24 concurrent creates, 16 concurrent commits and one winner among 12 claim attempts. Tested disabled, offline and incomplete remotes and competing document adoptions.
+Type checks, Biome, compiled CLI checks and both reviews passed after fixes. The full CI runner passed 1,828 tests. All 12 interactive cases skipped there passed separately, with six also checked against the compiled binary. Stress checks passed across 10,000 tasks, 500 branches and three worktrees, including cache removal and 18 overlapping commands. The 32-project workspace returned all 1,696 records. Verified 4,352 field values, 84 reads during rapid switches, 24 concurrent creates, 16 concurrent commits and one winner among 12 claim attempts. The follow-up also verified Windows line endings, slow Git commands and 16 concurrent commits split across two worktrees. Tested disabled, offline and incomplete remotes and competing document adoptions.
 
 Separate clones see changes after a push and fetch. Existing branch age settings are respected. Review existing documents once with `backlog doc adopt --all` before enabling automatic ID assignment. See the branch visibility and concurrent edits section in CLI-INSTRUCTIONS.md.
 <!-- SECTION:FINAL_SUMMARY:END -->

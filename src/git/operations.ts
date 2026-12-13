@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lstat, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { $ } from "bun";
@@ -67,18 +67,19 @@ function indexEntriesEqual(left: readonly GitIndexEntry[], right: readonly GitIn
 	);
 }
 
-function parseIndexEntries(output: string): GitIndexEntry[] {
-	return output
-		.split("\0")
-		.filter(Boolean)
-		.flatMap((record) => {
-			const tabIndex = record.indexOf("\t");
-			if (tabIndex < 0) return [];
-			const [mode, objectId, stageText] = record.slice(0, tabIndex).split(" ");
-			const stage = Number(stageText);
-			if (!mode || !objectId || !Number.isInteger(stage)) return [];
-			return [{ mode, objectId, stage }];
-		});
+type SelectedEntries = Map<string, GitIndexEntry[]>;
+
+function parseIndexEntries(output: string, paths: readonly string[]): SelectedEntries {
+	const entries: SelectedEntries = new Map(paths.map((path) => [path, []]));
+	for (const record of output.split("\0")) {
+		const tab = record.indexOf("\t");
+		if (tab < 0) continue;
+		const [mode, objectId, stageText] = record.slice(0, tab).split(" ");
+		const stage = Number(stageText);
+		if (!mode || !objectId || !Number.isInteger(stage)) continue;
+		entries.get(record.slice(tab + 1))?.push({ mode, objectId, stage });
+	}
+	return entries;
 }
 
 async function readBytes(
@@ -161,20 +162,22 @@ export class GitOperations {
 
 	// One index per checkout. Backlog writers wait here, while readers and edits
 	// to other files remain independent. Git still guards against external writers.
-	private readonly lockedIndex = new AsyncLocalStorage<string>();
+	private readonly lockedIndex = new AsyncLocalStorage<{ root: string; gitDir: string }>();
 
-	private async withIndexLock<T>(repoRoot: string, apply: () => Promise<T>): Promise<T> {
+	private async withIndexLock<T>(repoRoot: string, apply: (gitDir: string) => Promise<T>): Promise<T> {
 		// Adding a task or reconciling changes from hooks can nest index operations.
 		const root = await realpath(repoRoot);
-		if (this.lockedIndex.getStore() === root) return apply();
+		const held = this.lockedIndex.getStore();
+		if (held?.root === root) return apply(held.gitDir);
 		const { stdout } = await this.execGit(["rev-parse", "--absolute-git-dir"], { cwd: root, readOnly: true });
-		const release = await lockfile.lock(join(stdout.trimEnd(), "backlog-index"), {
+		const gitDir = stdout.trimEnd();
+		const release = await lockfile.lock(join(gitDir, "backlog-index"), {
 			realpath: false,
 			stale: 10_000,
 			retries: { retries: 400, minTimeout: 50, maxTimeout: 100, randomize: true, factor: 1 },
 		});
 		try {
-			return await this.lockedIndex.run(root, apply);
+			return await this.lockedIndex.run({ root, gitDir }, apply, gitDir);
 		} finally {
 			await release();
 		}
@@ -260,8 +263,8 @@ export class GitOperations {
 			return;
 		}
 
-		return this.withIndexLock(resolvedRepoRoot, () =>
-			this.commitStagedPaths(message, uniqueRelativePaths, resolvedRepoRoot),
+		return this.withIndexLock(resolvedRepoRoot, (gitDir) =>
+			this.commitStagedPaths(message, uniqueRelativePaths, resolvedRepoRoot, gitDir),
 		);
 	}
 
@@ -269,47 +272,45 @@ export class GitOperations {
 		message: string,
 		uniqueRelativePaths: string[],
 		resolvedRepoRoot: string,
+		gitDir: string,
 	): Promise<void> {
-		const { stdout: stagedForPaths } = await this.execGit(
-			["diff", "--name-only", "--cached", "--", ...uniqueRelativePaths],
-			{
+		const [{ stdout: staged }, initial, signCommit, hooks] = await Promise.all([
+			this.execGit(["--literal-pathspecs", "diff", "--name-only", "--cached", "--", ...uniqueRelativePaths], {
 				cwd: resolvedRepoRoot,
 				readOnly: true,
-			},
-		);
-		if (!stagedForPaths.trim()) {
-			return;
-		}
+			}),
+			this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot),
+			this.shouldSignCommit(resolvedRepoRoot),
+			this.hasCommitHooks(resolvedRepoRoot),
+		]);
+		if (!staged.trim()) return;
 
-		await this.assertNoCommitOperationInProgress(resolvedRepoRoot);
-
-		let ownedEntries = new Map<string, GitIndexEntry[]>();
-		for (const relativePath of uniqueRelativePaths) {
-			ownedEntries.set(relativePath, await this.getIndexEntries(join(resolvedRepoRoot, relativePath)));
-		}
-		let commitEntries = ownedEntries;
-
+		let ownedEntries = initial;
+		let commitEntries = initial;
 		const temporaryDirectory = await mkdtemp(join(tmpdir(), "backlog-git-commit-"));
 		const temporaryIndexEnv = { GIT_INDEX_FILE: join(temporaryDirectory, "index") };
 		const messagePath = join(temporaryDirectory, "message");
 		try {
-			const signCommit = await this.shouldSignCommit(resolvedRepoRoot);
-			let baseHead = await this.resolveHead(resolvedRepoRoot);
-			await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, baseHead, commitEntries);
 			await writeFile(messagePath, `${message}\n`);
-			if (!this.config?.bypassGitHooks) {
-				await this.runCommitHook("pre-commit", [], resolvedRepoRoot, temporaryIndexEnv);
-			}
-			commitEntries = await this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot, temporaryIndexEnv);
-			await this.runCommitHook("prepare-commit-msg", [messagePath, "message"], resolvedRepoRoot, temporaryIndexEnv);
-			if (!this.config?.bypassGitHooks) {
-				await this.runCommitHook("commit-msg", [messagePath], resolvedRepoRoot, temporaryIndexEnv);
+			// Only hooks need an editable copy of the index before the final tree.
+			if (hooks) {
+				await this.assertNoCommitOperationInProgress(gitDir);
+				const head = await this.resolveHead(resolvedRepoRoot);
+				await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, head, commitEntries);
+				if (!this.config?.bypassGitHooks) {
+					await this.runCommitHook("pre-commit", [], resolvedRepoRoot, temporaryIndexEnv);
+				}
+				commitEntries = await this.readSelectedIndexEntries(uniqueRelativePaths, resolvedRepoRoot, temporaryIndexEnv);
+				await this.runCommitHook("prepare-commit-msg", [messagePath, "message"], resolvedRepoRoot, temporaryIndexEnv);
+				if (!this.config?.bypassGitHooks) {
+					await this.runCommitHook("commit-msg", [messagePath], resolvedRepoRoot, temporaryIndexEnv);
+				}
 			}
 			let lastHeadUpdateError: Error | undefined;
 
 			for (let attempt = 1; attempt <= 3; attempt += 1) {
-				await this.assertNoCommitOperationInProgress(resolvedRepoRoot);
-				baseHead = await this.resolveHead(resolvedRepoRoot);
+				await this.assertNoCommitOperationInProgress(gitDir);
+				const baseHead = await this.resolveHead(resolvedRepoRoot);
 				await this.populateTemporaryIndex(resolvedRepoRoot, temporaryIndexEnv, baseHead, commitEntries);
 				const { stdout: treeOutput } = await this.execGit(["write-tree"], {
 					cwd: resolvedRepoRoot,
@@ -335,19 +336,10 @@ export class GitOperations {
 				});
 				const commitId = commitOutput.trim();
 
-				// The last lookup of each path in this commit, so it stays before update-ref: once HEAD
-				// holds a link committed here, its path resolves to the file it points to. See
-				// changedFileLinkPath.
-				for (const relativePath of uniqueRelativePaths) {
-					const reconciled = await this.restoreIndexEntriesIfMatches(
-						join(resolvedRepoRoot, relativePath),
-						ownedEntries.get(relativePath) ?? [],
-						commitEntries.get(relativePath) ?? [],
-					);
-					if (!reconciled) {
-						throw new Error(`Git index changed before the selected commit could be finalized: ${relativePath}`);
-					}
-				}
+				// Recheck every selected entry together before publishing HEAD. Use
+				// the original index paths even if a hook changed a link on disk.
+				const conflict = await this.restoreIndexEntriesIfMatches(resolvedRepoRoot, ownedEntries, commitEntries);
+				if (conflict) throw new Error(`Git index changed before the selected commit could be finalized: ${conflict}`);
 				ownedEntries = commitEntries;
 
 				try {
@@ -357,7 +349,7 @@ export class GitOperations {
 							cwd: resolvedRepoRoot,
 						},
 					);
-					await this.runCommitHook("post-commit", [], resolvedRepoRoot, {}).catch(() => undefined);
+					if (hooks) await this.runCommitHook("post-commit", [], resolvedRepoRoot, {}).catch(() => undefined);
 					return;
 				} catch (error) {
 					lastHeadUpdateError = error instanceof Error ? error : new Error(String(error));
@@ -371,7 +363,7 @@ export class GitOperations {
 		}
 	}
 
-	private async assertNoCommitOperationInProgress(repoRoot: string): Promise<void> {
+	private async assertNoCommitOperationInProgress(gitDir: string): Promise<void> {
 		const operationMarkers = [
 			{ path: "MERGE_HEAD", name: "merge" },
 			{ path: "rebase-merge", name: "rebase" },
@@ -381,13 +373,7 @@ export class GitOperations {
 		] as const;
 
 		for (const marker of operationMarkers) {
-			const { stdout } = await this.execGit(["rev-parse", "--git-path", marker.path], {
-				cwd: repoRoot,
-				readOnly: true,
-			});
-			const configuredPath = stdout.trim();
-			if (!configuredPath) continue;
-			const markerPath = isAbsolute(configuredPath) ? configuredPath : join(repoRoot, configuredPath);
+			const markerPath = join(gitDir, marker.path);
 			if (await stat(markerPath).catch(() => null)) {
 				throw new Error(`Cannot auto-commit selected files while a Git ${marker.name} is in progress`);
 			}
@@ -415,36 +401,84 @@ export class GitOperations {
 	private async readSelectedIndexEntries(
 		relativePaths: readonly string[],
 		repoRoot: string,
-		env: Record<string, string>,
-	): Promise<Map<string, GitIndexEntry[]>> {
-		const entries = new Map<string, GitIndexEntry[]>();
-		for (const relativePath of relativePaths) {
-			const { stdout } = await this.execGit(["ls-files", "-s", "-z", "--", relativePath], {
-				cwd: repoRoot,
-				readOnly: true,
-				env,
-			});
-			entries.set(relativePath, parseIndexEntries(stdout));
+		env?: Record<string, string>,
+	): Promise<SelectedEntries> {
+		const { stdout } = await this.execGit(["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...relativePaths], {
+			cwd: repoRoot,
+			readOnly: true,
+			env,
+		});
+		return parseIndexEntries(stdout, relativePaths);
+	}
+
+	// All selected paths are replaced in one index update. A zero mode clears
+	// any old stages, including the old name of a renamed task.
+	private async writeIndexEntries(
+		repoRoot: string,
+		updates: SelectedEntries,
+		hashLength: number,
+		env?: Record<string, string>,
+	): Promise<void> {
+		const zeroId = "0".repeat(hashLength);
+		const records: string[] = [];
+		for (const [path, entries] of updates) {
+			records.push(`0 ${zeroId}\t${path}\0`);
+			for (const entry of entries) {
+				records.push(`${entry.mode} ${entry.objectId} ${entry.stage}\t${path}\0`);
+			}
 		}
-		return entries;
+		await this.execGit(["update-index", "-z", "--index-info"], { cwd: repoRoot, env, input: records.join("") });
 	}
 
 	private async populateTemporaryIndex(
 		repoRoot: string,
 		env: Record<string, string>,
 		baseHead: string | null,
-		selectedEntries: ReadonlyMap<string, readonly GitIndexEntry[]>,
+		selectedEntries: SelectedEntries,
 	): Promise<void> {
 		await this.execGit(baseHead ? ["read-tree", baseHead] : ["read-tree", "--empty"], { cwd: repoRoot, env });
-		for (const [relativePath, entries] of selectedEntries) {
-			await this.execGit(["update-index", "--force-remove", "--", relativePath], { cwd: repoRoot, env });
-			if (entries.length === 0) continue;
-			await this.execGit(["update-index", "-z", "--index-info"], {
-				cwd: repoRoot,
-				env,
-				input: entries.map((entry) => `${entry.mode} ${entry.objectId} ${entry.stage}\t${relativePath}\0`).join(""),
-			});
-		}
+		const first = [...selectedEntries.values()].find((entries) => entries.length)?.[0];
+		await this.writeIndexEntries(repoRoot, selectedEntries, baseHead?.length ?? first?.objectId.length ?? 40, env);
+	}
+
+	/** Return the conflicting path without changing any entry if another
+	 * process staged a different version. */
+	async restoreIndexEntriesIfMatches(
+		repoRoot: string,
+		expected: SelectedEntries,
+		desired: SelectedEntries,
+	): Promise<string | undefined> {
+		return this.withIndexLock(repoRoot, async () => {
+			const current = await this.readSelectedIndexEntries([...expected.keys()], repoRoot);
+			const changes: SelectedEntries = new Map();
+			let hashLength = 40;
+			for (const [path, before] of expected) {
+				if (!indexEntriesEqual(current.get(path) ?? [], before)) return path;
+				const after = desired.get(path) ?? [];
+				if (indexEntriesEqual(before, after)) continue;
+				changes.set(path, after);
+				hashLength = (before[0] ?? after[0])?.objectId.length ?? hashLength;
+			}
+			if (changes.size) await this.writeIndexEntries(repoRoot, changes, hashLength);
+		});
+	}
+
+	// Ask Git for the hooks folder so custom paths and linked worktrees
+	// work. Configured hooks can also exist without any executable here.
+	private async hasCommitHooks(repoRoot: string): Promise<boolean> {
+		const cwd = { cwd: repoRoot, readOnly: true };
+		const [{ stdout: path }, { stdout: configured }] = await Promise.all([
+			this.execGit(["rev-parse", "--git-path", "hooks"], cwd),
+			this.execGit(["config", "--name-only", "--get-regexp", "^hook\\."], { ...cwd, acceptedExitCodes: [1] }),
+		]);
+		if (configured) return true;
+		const names = await readdir(resolve(repoRoot, path.trimEnd())).catch((error: NodeJS.ErrnoException) => {
+			// A hooks path such as /dev/null disables directory hooks.
+			if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+			throw error;
+		});
+		const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
+		return names.some((name) => hooks.includes(name.toLowerCase()));
 	}
 
 	private async runCommitHook(
@@ -533,43 +567,23 @@ export class GitOperations {
 		if (!context || !(await this.isRepository(context.repoRoot))) {
 			return [];
 		}
-		const { stdout } = await this.execGit(["ls-files", "-s", "-z", "--", context.relativePath], {
-			cwd: context.repoRoot,
-			readOnly: true,
-		});
-		return parseIndexEntries(stdout);
+		const entries = await this.readSelectedIndexEntries([context.relativePath], context.repoRoot);
+		return entries.get(context.relativePath) ?? [];
 	}
 
-	async restoreIndexEntriesIfMatches(
+	async restoreFileIndex(
 		filePath: string,
 		expectedEntries: readonly GitIndexEntry[],
 		restoreEntries: readonly GitIndexEntry[],
 	): Promise<boolean> {
 		const context = await this.getPathContext(filePath);
-		if (!context || !(await this.isRepository(context.repoRoot))) {
-			return false;
-		}
-		return this.withIndexLock(context.repoRoot, async () => {
-			const currentEntries = await this.getIndexEntries(filePath);
-			if (!indexEntriesEqual(currentEntries, expectedEntries)) {
-				return false;
-			}
-			if (indexEntriesEqual(currentEntries, restoreEntries)) {
-				return true;
-			}
-
-			const objectIdLength = expectedEntries[0]?.objectId.length ?? restoreEntries[0]?.objectId.length ?? 40;
-			const zeroObjectId = "0".repeat(objectIdLength);
-			const records = [`0 ${zeroObjectId}\t${context.relativePath}\0`];
-			for (const entry of restoreEntries) {
-				records.push(`${entry.mode} ${entry.objectId} ${entry.stage}\t${context.relativePath}\0`);
-			}
-			await this.execGit(["update-index", "-z", "--index-info"], {
-				cwd: context.repoRoot,
-				input: records.join(""),
-			});
-			return true;
-		});
+		if (!context || !(await this.isRepository(context.repoRoot))) return false;
+		const conflict = await this.restoreIndexEntriesIfMatches(
+			context.repoRoot,
+			new Map([[context.relativePath, [...expectedEntries]]]),
+			new Map([[context.relativePath, [...restoreEntries]]]),
+		);
+		return !conflict;
 	}
 
 	async retryGitOperation<T>(operation: () => Promise<T>, operationName: string, maxRetries = 3): Promise<T> {
@@ -813,16 +827,17 @@ export class GitOperations {
 		return this.withIndexLock(repoRoot, async () => {
 			const oldName = this.normalizeGitPath(relative(repoRoot, source?.path ?? from));
 			const newName = this.normalizeGitPath(relative(repoRoot, destination?.path ?? to));
+			const paths = [newName];
 			if (oldName !== newName && oldName.toLowerCase() === newName.toLowerCase()) {
 				// On a case-insensitive disk the old spelling still opens the new file. Remove
 				// its exact index entry first so Git can stage the new spelling.
 				await this.execGit(["update-index", "--force-remove", "--", oldName], { cwd: repoRoot });
-			} else if ((await this.getIndexEntries(fromPath)).length > 0) {
-				await this.execGit(["add", "--all", "--", oldName], { cwd: repoRoot });
+			} else {
+				const previous = await this.readSelectedIndexEntries([oldName], repoRoot);
+				if (previous.get(oldName)?.length) paths.push(oldName);
 			}
 
-			// Always stage the new file location
-			await this.execGit(["add", "--", newName], { cwd: repoRoot });
+			await this.execGit(["--literal-pathspecs", "add", "--all", "--", ...paths], { cwd: repoRoot });
 			return repoRoot === this.projectRoot ? null : repoRoot;
 		});
 	}

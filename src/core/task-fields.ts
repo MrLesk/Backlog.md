@@ -4,7 +4,7 @@ import { TASK_FIELDS, type Task, type TaskField, type TaskFieldTimes, type TaskU
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
-import { recordHistory } from "./record-history.ts";
+import { normalizeLineEndings, recordHistory } from "./record-history.ts";
 import type { TaskIdentityRecord } from "./task-identity-index.ts";
 
 export class TaskAssignmentConflict extends RecordRefusedError {
@@ -47,38 +47,41 @@ export function checkAssignment(project: string, visible: Task, input: TaskUpdat
 	throw new TaskAssignmentConflict(`${visible.id} is assigned to ${visible.assignee.join(", ")}. ${action}`, revision);
 }
 
-function comparableContent(task: Task): Record<string, unknown> {
-	return {
-		id: task.id,
-		title: task.title,
-		reporter: task.reporter,
-		createdDate: task.createdDate,
-		dueDate: task.dueDate,
-		milestone: task.milestone,
-		dependencies: task.dependencies ?? [],
-		references: task.references ?? [],
-		documentation: task.documentation ?? [],
-		decisions: task.decisions ?? [],
-		modifiedFiles: task.modifiedFiles ?? [],
-		rawContent: task.rawContent ?? "",
-		description: task.description,
-		implementationPlan: task.implementationPlan,
-		implementationNotes: task.implementationNotes,
-		comments: task.comments ?? [],
-		questions: task.questions ?? [],
-		finalSummary: task.finalSummary,
-		acceptanceCriteriaItems: task.acceptanceCriteriaItems ?? [],
-		definitionOfDoneItems: task.definitionOfDoneItems ?? [],
-		parentTaskId: task.parentTaskId,
-		subtasks: task.subtasks ?? [],
-		priority: task.priority,
-		type: task.type,
-		onStatusChange: task.onStatusChange,
-	};
+function comparableContent(task: Task): string {
+	return JSON.stringify(
+		{
+			id: task.id,
+			title: task.title,
+			reporter: task.reporter,
+			createdDate: task.createdDate,
+			dueDate: task.dueDate,
+			milestone: task.milestone,
+			dependencies: task.dependencies ?? [],
+			references: task.references ?? [],
+			documentation: task.documentation ?? [],
+			decisions: task.decisions ?? [],
+			modifiedFiles: task.modifiedFiles ?? [],
+			rawContent: task.rawContent ?? "",
+			description: task.description,
+			implementationPlan: task.implementationPlan,
+			implementationNotes: task.implementationNotes,
+			comments: task.comments ?? [],
+			questions: task.questions ?? [],
+			finalSummary: task.finalSummary,
+			acceptanceCriteriaItems: task.acceptanceCriteriaItems ?? [],
+			definitionOfDoneItems: task.definitionOfDoneItems ?? [],
+			parentTaskId: task.parentTaskId,
+			subtasks: task.subtasks ?? [],
+			priority: task.priority,
+			type: task.type,
+			onStatusChange: task.onStatusChange,
+		},
+		(_key, value) => (typeof value === "string" ? normalizeLineEndings(value) : value),
+	);
 }
 
 export function sameField(a: Task, b: Task, field: TaskField): boolean {
-	if (field === "content") return JSON.stringify(comparableContent(a)) === JSON.stringify(comparableContent(b));
+	if (field === "content") return comparableContent(a) === comparableContent(b);
 	if (field === "status") return a.status === b.status;
 	return JSON.stringify(a[field] ?? []) === JSON.stringify(b[field] ?? []);
 }

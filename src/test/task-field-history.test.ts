@@ -55,6 +55,30 @@ ${body}
 		await safeCleanup(dir);
 	});
 
+	it("ignores Git checkout line endings when dating task, document and decision content", async () => {
+		await $`git config core.autocrlf true`.cwd(dir).quiet();
+		await $`git switch main`.cwd(dir).quiet();
+		const writeLibrary = async (version: string) => {
+			await Bun.write(join(core.fs.docsDir, "guide.md"), `---\nid: doc-4\ntitle: ${version} guide\n---\n# Guide\n`);
+			await Bun.write(
+				join(core.fs.decisionsDir, "rule.md"),
+				`---\nid: decision-9\ntitle: ${version} rule\nstatus: accepted\n---\n## Decision\nText\n`,
+			);
+		};
+		await writeLibrary("Original");
+		await commit(1, "To Do", [], "## Description\n\nOriginal text");
+		await $`git switch -c update`.cwd(dir).quiet();
+		await writeLibrary("Updated");
+		await commit(2, "To Do", [], "## Description\n\nUpdated text");
+		await $`git switch main`.cwd(dir).quiet();
+		expect(await Bun.file(path).text()).toContain("\r\n");
+		expect([
+			(await core.getTask("1"))?.description,
+			(await core.getDocument("4"))?.title,
+			(await core.getDecision("9"))?.title,
+		]).toEqual(["Updated text", "Updated guide", "Updated rule"]);
+	});
+
 	it("keeps a task's decisions, document and dependency at its captured commit when main and the branch move", async () => {
 		await Bun.write(join(core.fs.docsDir, "Design.MD"), "---\nid: doc-4\ntitle: Branch guide\n---\n# Branch doc\n");
 		await Bun.write(

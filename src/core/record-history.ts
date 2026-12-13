@@ -1,5 +1,11 @@
 import type { RecordCommit, RecordFile } from "../git/record-reader.ts";
 
+// A checkout may use CRLF for a blob stored with LF. Compare their text
+// for history, but keep the exact file bytes for save checks.
+export function normalizeLineEndings(text: string): string {
+	return text.replaceAll("\r\n", "\n");
+}
+
 /** Walk only versions of the requested identity. The graph and blob reads are shared across all tips. */
 export function recordHistory<T extends { revision?: string }, V extends object>(
 	steps: RecordCommit[],

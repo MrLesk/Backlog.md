@@ -77,6 +77,7 @@ import { assertTaskRevision, getTaskRevision, TaskChangedError } from "../utils/
 import { sortByTaskId } from "../utils/task-sorting.ts";
 import { normalizeStoredTimestamp } from "../utils/utc-timestamp.ts";
 import { serializeConfig } from "./config-serialization.ts";
+import { replaceRecordFile } from "./replace-record.ts";
 import {
 	type GitCheckout,
 	MOVE_LOCK_STALE_MS,
@@ -1134,7 +1135,7 @@ export class FileSystem {
 				return;
 			}
 			if (loadedFromPath === targetPath) {
-				await rename(temp, source);
+				await replaceRecordFile(temp, source);
 				return;
 			}
 			await this.withRecordMove(async () => {
@@ -1147,7 +1148,7 @@ export class FileSystem {
 					await moveWithoutReplacing(loadedFromPath, targetPath);
 				}
 				try {
-					await rename(temp, await realpath(targetPath));
+					await replaceRecordFile(temp, await realpath(targetPath));
 				} catch (error) {
 					if (status === "own") await rename(targetPath, loadedFromPath);
 					else await moveWithoutReplacing(targetPath, loadedFromPath);
