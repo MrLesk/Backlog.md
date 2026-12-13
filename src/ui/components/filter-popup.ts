@@ -1,4 +1,4 @@
-import { box, list, scrollablebox, stripBlessedTags } from "neo-neo-bblessed";
+import { box, list, scrollablebox, stripBlessedTags, visibleWidth } from "neo-neo-bblessed";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import type {
@@ -159,6 +159,22 @@ export function createPopupChrome(options: PopupChromeOptions): {
 	return { popup, backdrop, close, reflow };
 }
 
+function createPickerPopup(options: PopupChromeOptions) {
+	// Leave room for both side borders and padding, and the Close button beside the title.
+	const minWidth = Math.max(visibleWidth(options.helpText) + 4, visibleWidth(options.title) + 16);
+	const width = Math.max(minWidth, resolveDimension(options.width ?? "50%", options.screen.width));
+	const { popup, close } = createPopupChrome({ ...options, width });
+	const contentBox = box({
+		parent: popup,
+		top: 1,
+		left: 1,
+		right: 1,
+		bottom: 2,
+		style: { bg: "default" },
+	}) as BoxInterface;
+	return { popup, contentBox, close };
+}
+
 export async function openSingleSelectFilterPopup(options: {
 	screen: ScreenInterface;
 	title: string;
@@ -174,24 +190,17 @@ export async function openSingleSelectFilterPopup(options: {
 		const theme = getTuiTheme();
 		let settled = false;
 		let finish: (value: string | null) => void = () => {};
-		const { popup, close } = createPopupChrome({
+		const helpText =
+			options.helpText ??
+			` ${tuiFg("[↑↓/jk]", theme.accentText)}Navigate | ${tuiFg("[Enter/Click]", theme.accentText)}Select | ${tuiFg("[Esc]", theme.accentText)}Cancel`;
+		const { popup, contentBox, close } = createPickerPopup({
 			screen: options.screen,
 			title: options.title,
-			helpText:
-				options.helpText ??
-				` ${tuiFg("[↑↓/jk]", theme.accentText)}Navigate | ${tuiFg("[Enter/Click]", theme.accentText)}Select | ${tuiFg("[Esc]", theme.accentText)}Cancel`,
+			helpText,
 			width: "48%",
 			height: "60%",
 			onDismiss: () => finish(null),
 		});
-		const contentBox = box({
-			parent: popup,
-			top: 1,
-			left: 1,
-			width: "100%-4",
-			height: "100%-3",
-			style: { bg: "default" },
-		}) as BoxInterface;
 
 		const selectedIndex = Math.max(
 			0,
@@ -295,7 +304,7 @@ export async function openMultiSelectFilterPopup(options: {
 		const applyCol = plainHelp.indexOf("[Enter]");
 		const cancelCol = plainHelp.indexOf("[Esc]");
 
-		const { popup, close } = createPopupChrome({
+		const { popup, contentBox, close } = createPickerPopup({
 			screen: options.screen,
 			title: options.title,
 			helpText: effectiveHelp,
@@ -307,14 +316,6 @@ export async function openMultiSelectFilterPopup(options: {
 				else if (cancelCol >= 0 && relX >= cancelCol - 1) finish(null);
 			},
 		});
-		const contentBox = box({
-			parent: popup,
-			top: 1,
-			left: 1,
-			width: "100%-4",
-			height: "100%-3",
-			style: { bg: "default" },
-		}) as BoxInterface;
 
 		const selectedSet = new Set(options.selectedItems.map((item) => item.toLowerCase()));
 		const selectableItems = options.items.map((label) => ({ id: label, title: label }));

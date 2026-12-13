@@ -3,7 +3,7 @@
  * Filter items flow left-to-right and wrap to new rows when they don't fit.
  */
 
-import blessed, { box, textinput } from "neo-neo-bblessed";
+import blessed, { box, textinput, truncateTaggedText } from "neo-neo-bblessed";
 import { formatLabelSummary } from "../../utils/label-filter.ts";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
@@ -56,7 +56,7 @@ const ALL_FILTER_ITEMS: FilterItem[] = [
 	{ id: "status", labelText: "Status:", labelWidth: 8, minWidth: 22, flexGrow: false },
 	{ id: "type", labelText: "Type:", labelWidth: 6, minWidth: 18, flexGrow: false },
 	{ id: "priority", labelText: "Priority:", labelWidth: 10, minWidth: 20, flexGrow: false },
-	{ id: "milestone", labelText: "Milestone:", labelWidth: 11, minWidth: 22, flexGrow: false },
+	{ id: "milestone", labelText: "Milestone:", labelWidth: 11, minWidth: 25, flexGrow: false },
 	{ id: "labels", labelText: "Labels:", labelWidth: 8, minWidth: 18, flexGrow: false },
 ];
 
@@ -386,7 +386,7 @@ export class FilterHeader {
 	): BoxInterface {
 		const button = box({
 			parent: this.container,
-			content: this.getPopupButtonContent(field),
+			content: this.getPopupButtonContent(field, width),
 			top: y,
 			left: x,
 			width,
@@ -444,32 +444,32 @@ export class FilterHeader {
 		return button as BoxInterface;
 	}
 
-	private getPopupButtonContent(field: Exclude<FilterControlId, "search">): string {
+	private getPopupButtonLabel(field: Exclude<FilterControlId, "search">): string {
 		switch (field) {
 			case "status":
-				if (this.state.status.length === 0) return "All ▼";
-				if (this.state.status.length === 1) return `${this.state.status[0]} ▼`;
-				return `${this.state.status.length} selected ▼`;
-			case "type":
-				if (this.state.taskTypes.length === 0) return "All ▼";
-				if (this.state.taskTypes.length === 1) return `${this.state.taskTypes[0]} ▼`;
-				return `${this.state.taskTypes.length} selected ▼`;
-			case "priority":
-				return this.state.priority ? `${this.state.priority} ▼` : "All ▼";
-			case "milestone":
-				if (!this.state.milestone) {
-					return "All ▼";
-				}
-				return `${this.state.milestone === NO_MILESTONE_FILTER_VALUE ? NO_MILESTONE_FILTER_LABEL : this.state.milestone} ▼`;
-			case "labels": {
-				const summary = formatLabelSummary(this.state.labels).replace(/^Labels:\s*/, "");
-				return `${summary} ▼`;
+			case "type": {
+				const selected = field === "status" ? this.state.status : this.state.taskTypes;
+				return selected.length > 1 ? `${selected.length} selected` : selected[0] || "All";
 			}
+			case "priority":
+				return this.state.priority || "All";
+			case "milestone":
+				return this.state.milestone === NO_MILESTONE_FILTER_VALUE
+					? NO_MILESTONE_FILTER_LABEL
+					: this.state.milestone || "All";
+			case "labels":
+				return formatLabelSummary(this.state.labels).replace(/^Labels:\s*/, "");
 		}
 	}
 
+	private getPopupButtonContent(field: Exclude<FilterControlId, "search">, width: number): string {
+		const label = truncateTaggedText(this.getPopupButtonLabel(field), width - 2);
+		return `${label} ▼`;
+	}
+
 	private updateButton(id: Exclude<FilterControlId, "search">): void {
-		this.widgets.get(id)?.control.setContent(this.getPopupButtonContent(id));
+		const button = this.widgets.get(id)?.control;
+		if (button) button.setContent(this.getPopupButtonContent(id, Number(button.width)));
 	}
 
 	private emitFilterChange(): void {
