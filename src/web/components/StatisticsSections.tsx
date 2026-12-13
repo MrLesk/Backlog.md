@@ -224,42 +224,37 @@ export function RefTaskList({
 function archetypeMeta(
 	archetype: ProjectArchetype,
 	t: ReturnType<typeof useI18n>["t"],
-): { label: string; chipClass: string; tileFill: string; borderColor: string } {
+): { label: string; chipClass: string; tileColor: string } {
 	switch (archetype) {
 		case "jammed":
 			return {
 				label: t("stats.archetypeJammed"),
 				chipClass: "bg-blocked-bg text-blocked",
-				tileFill: "var(--color-blocked-bg)",
-				borderColor: "var(--color-blocked)",
+				tileColor: "var(--color-blocked)",
 			};
 		case "starved":
 			return {
 				label: t("stats.archetypeStarved"),
 				chipClass: "bg-you-bg text-you",
-				tileFill: "var(--color-you-bg)",
-				borderColor: "var(--color-you)",
+				tileColor: "var(--color-you)",
 			};
 		case "dormant":
 			return {
 				label: t("stats.archetypeDormant"),
 				chipClass: "bg-surface-2 text-ink-3",
-				tileFill: "var(--color-surface-2)",
-				borderColor: "var(--color-line)",
+				tileColor: "var(--color-ink-3)",
 			};
 		case "complete":
 			return {
 				label: t("stats.archetypeComplete"),
 				chipClass: "bg-surface-2 text-ink",
-				tileFill: "var(--color-surface)",
-				borderColor: "var(--color-ink-3)",
+				tileColor: "var(--color-ink-2)",
 			};
 		default:
 			return {
 				label: t("stats.archetypeHealthy"),
 				chipClass: "bg-surface-2 text-accent-text",
-				tileFill: "var(--color-surface)",
-				borderColor: "var(--color-accent-strong)",
+				tileColor: "var(--color-accent-text)",
 			};
 	}
 }
@@ -279,21 +274,27 @@ function sortPortfolioNodes(
 	});
 }
 
+// main.tsx mounts a router for one project at a time. Portfolio links use native anchors to switch projects.
+function portfolioProjectHref(id: string, page: "statistics" | "tasks") {
+	return (id === "." ? "" : projectPageBase(id)) + "/" + page;
+}
+
 function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey: PortfolioSortKey }) {
-	const { t } = useI18n();
+	const { t, tPlural } = useI18n();
 	const meta = archetypeMeta(node.archetype, t);
 	const depth = sortKey === "tree" && node.treePath ? node.treePath.split("/").length - 1 : 0;
-	const statsHref = node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`;
-	const tasksHref = node.id === "." ? "/tasks" : `${projectPageBase(node.id)}/tasks`;
+	const statsHref = portfolioProjectHref(node.id, "statistics");
+	const tasksHref = portfolioProjectHref(node.id, "tasks");
+	const openLabel = tPlural(node.openTasks, "stats.openOne", "stats.openOther");
 
 	return (
 		<li className="panel-gutter py-2.5 transition-colors hover:bg-hover">
 			<div className="grid grid-cols-1 items-center gap-3 @3xl:grid-cols-[minmax(190px,1.4fr)_auto_minmax(140px,1fr)_auto_auto]">
 				<div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 14 }}>
 					{node.id !== "." && <ProjectMark id={node.id} />}
-					<Link to={statsHref} className="truncate text-[13.5px] font-semibold text-ink hover:underline focus-ring">
+					<a href={statsHref} className="truncate text-[13.5px] font-semibold text-ink hover:underline focus-ring">
 						{node.name}
-					</Link>
+					</a>
 					{node.isSuperproject && (
 						<span className="rounded-chip border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2">
 							{node.repoCount}
@@ -317,13 +318,13 @@ function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey
 					)}
 				</div>
 
-				<Link
-					to={tasksHref}
+				<a
+					href={tasksHref}
 					className="flex items-center gap-1.5 rounded-control font-mono text-xs text-ink-2 hover:text-ink hover:underline focus-ring"
 				>
-					<span>{`${node.openTasks} open / ${node.totalTasks}`}</span>
-					<span className="text-ink-3">{`(${node.completionPercentage}%)`}</span>
-				</Link>
+					<span>{`${node.openTasks}/${node.totalTasks} ${openLabel}`}</span>
+					<span className="text-ink-3">· {t("stats.percentDone", { percent: node.completionPercentage })}</span>
+				</a>
 
 				<StackedBar
 					heightClass="h-2"
@@ -344,17 +345,54 @@ function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey
 
 				<div className="flex items-center justify-end gap-2 font-mono text-xs text-ink-3">
 					{node.waitingCount > 0 && (
-						<Link
-							to={`${tasksHref}?needsFeedback=true`}
+						<a
+							href={`${tasksHref}?needsFeedback=true`}
 							className="rounded-chip bg-you-bg px-1.5 py-0.5 font-medium text-you hover:underline focus-ring"
 						>
 							{`? ${node.waitingCount}`}
-						</Link>
+						</a>
 					)}
 					<span>{t("stats.daysShort", { days: node.medianLeadTimeDays })}</span>
 				</div>
 			</div>
 		</li>
+	);
+}
+
+function PortfolioTreemap({ nodes }: { nodes: readonly WorkspacePortfolioNode[] }) {
+	const { t, tPlural } = useI18n();
+	const label = t("stats.portfolioTreemap");
+	const projects = nodes.filter((node) => !node.error);
+	const leaves = projects.filter((node) => !node.isSuperproject);
+	const openProjects = (leaves.length ? leaves : projects).filter((node) => node.openTasks > 0);
+	const items: TreemapTileItem[] = openProjects.map((node) => {
+		const meta = archetypeMeta(node.archetype, t);
+		const openLabel = tPlural(node.openTasks, "stats.openOne", "stats.openOther");
+		const ready = tPlural(node.stages.ready, "stats.readyCountOne", "stats.readyCountOther");
+		const completed = t("common.percentCompleted", {
+			percent: node.completionPercentage,
+			done: node.completedTasks,
+			total: node.totalTasks,
+		});
+		return {
+			id: node.id,
+			value: node.openTasks,
+			title: node.name,
+			valueLabel: openLabel,
+			subtitle: ready,
+			status: meta.label,
+			color: meta.tileColor,
+			description: [node.lineage, `${node.openTasks} ${openLabel}`, ready, meta.label, completed].join(" · "),
+			href: portfolioProjectHref(node.id, "statistics"),
+		};
+	});
+
+	return (
+		<Section title={label}>
+			<div className="panel-gutter">
+				<TreemapChart items={items} label={label} emptyLabel={t("stats.noOpenTasks")} />
+			</div>
+		</Section>
 	);
 }
 
@@ -366,24 +404,6 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 	if (!portfolio || portfolio.nodes.length === 0) {
 		return <EmptyLine text={t("stats.noTasks")} />;
 	}
-
-	const leafNodes = portfolio.nodes.filter((n) => !n.isSuperproject && !n.error);
-	const openTreemapSource = (leafNodes.length > 0 ? leafNodes : portfolio.nodes).filter(
-		(n) => !n.error && n.openTasks > 0,
-	);
-	const treemapItems: TreemapTileItem[] = openTreemapSource.map((node) => {
-		const meta = archetypeMeta(node.archetype, t);
-		return {
-			id: node.id,
-			value: node.openTasks,
-			title: node.lineage,
-			subtitle: `${node.openTasks} open / ${node.totalTasks} (${node.completionPercentage}%)`,
-			badge: `${meta.label} · ${node.stages.ready} ready`,
-			fill: meta.tileFill,
-			borderColor: meta.borderColor,
-			href: node.id === "." ? "/statistics" : `${projectPageBase(node.id)}/statistics`,
-		};
-	});
 
 	const allFilterPills: Array<{ key: ProjectArchetype | "all"; label: string; count: number }> = [
 		{ key: "all", label: t("stats.windowAll"), count: portfolio.nodes.length },
@@ -454,14 +474,7 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 				</ul>
 			</Section>
 
-			<Section
-				title={t("stats.portfolioTreemap")}
-				badge={<span className="font-mono text-xs text-ink-3">Sized by open tasks</span>}
-			>
-				<div className="panel-gutter">
-					<TreemapChart items={treemapItems} emptyLabel="No open tasks across projects" />
-				</div>
-			</Section>
+			<PortfolioTreemap nodes={portfolio.nodes} />
 		</div>
 	);
 }

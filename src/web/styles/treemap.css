@@ -1,0 +1,112 @@
+.treemap {
+	position: relative;
+	height: 11rem;
+	margin: -3px;
+}
+
+.treemap > li {
+	container-type: size;
+	position: absolute;
+	left: var(--tile-x);
+	top: var(--tile-y);
+	width: var(--tile-width);
+	height: var(--tile-height);
+	padding: 3px;
+}
+
+@container (width < 44rem) {
+	.treemap:has(> li:nth-child(3)) {
+		height: 20rem;
+	}
+
+	.treemap > li {
+		left: var(--tile-y);
+		top: var(--tile-x);
+		width: var(--tile-height);
+		height: var(--tile-width);
+	}
+}
+
+.treemap-tile {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	height: 100%;
+	padding: clamp(6px, 16cqh, 16px) clamp(8px, 6cqw, 16px);
+	overflow: hidden;
+	border-radius: var(--radius-control);
+	background: color-mix(in srgb, var(--tile-color) 9%, var(--color-surface));
+	color: var(--color-ink);
+	font-size: clamp(13px, min(8cqw, 17cqh), 16px);
+	line-height: 1.25;
+}
+
+.treemap-tile:hover {
+	background: color-mix(in srgb, var(--tile-color) 15%, var(--color-surface));
+}
+
+.treemap-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--tile-color);
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.treemap-counts {
+	--count-size: clamp(16px, min(10cqw, 24cqh), 30px);
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 6px;
+	max-height: calc(var(--count-size) + 3px);
+	overflow: hidden;
+	line-height: 1;
+	color: var(--color-ink-2);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.treemap-counts strong {
+	color: var(--color-ink);
+	margin-right: 2px;
+	font-size: var(--count-size);
+	font-weight: 600;
+}
+
+/* Only show whole lines. The link always includes the full project path and counts. */
+@container (width < 210px) {
+	.treemap-status span:last-child {
+		display: none;
+	}
+}
+
+@container (width < 165px) {
+	.treemap-tile {
+		padding-inline: 6px;
+	}
+
+	.treemap-counts {
+		font-size: 12px;
+	}
+}
+
+@container (height < 52px) or (width < 80px) {
+	.treemap-tile {
+		justify-content: center;
+		padding: 0 6px;
+	}
+
+	.treemap-counts {
+		display: none;
+	}
+}
+
+@container (height < 18px) or (width < 40px) {
+	.treemap-tile > span {
+		display: none;
+	}
+}

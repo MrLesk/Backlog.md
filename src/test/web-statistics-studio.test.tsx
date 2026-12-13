@@ -203,7 +203,7 @@ describe("Web Statistics Studio 2.0", () => {
 					path: "/ws/api",
 					relativePath: "api",
 					treePath: "api",
-					projectInput: { projectId: "api", projectName: "API Service", tasks: sampleTasks },
+					projectInput: { projectId: "api", projectName: "API Service", tasks: sampleTasks.slice(0, 3) },
 				},
 				{
 					id: "docs-app",
@@ -249,13 +249,39 @@ describe("Web Statistics Studio 2.0", () => {
 
 			expect(document.body.textContent).toContain("Super Workspace statistics");
 			expect(document.body.textContent).toContain("Projects health & velocity");
-			expect(document.body.textContent).toContain("Portfolio volume & health");
-			expect(document.body.textContent).toContain("API Service");
 			expect(document.body.textContent).toContain("Docs Portal");
-			// Treemap sizes strictly by openTasks > 0, so completed-only Docs Portal (0 open) does not claim treemap area
-			const treemapTiles = [...document.querySelectorAll("[role='listitem']")];
-			expect(treemapTiles).toHaveLength(1);
-			expect(treemapTiles[0]?.textContent).toContain("API Service");
+			const apiTasks = document.querySelector('a[href="/projects/api/tasks"]');
+			expect(apiTasks?.textContent).toContain("2/3 open");
+			expect(apiTasks?.textContent).toContain("33% done");
+
+			// Only projects with open work get a tile. The details must be available even when a tile is small.
+			const tiles = document.querySelectorAll('ul[aria-label="Open tasks by project"] a');
+			expect(tiles).toHaveLength(1);
+			expect(tiles[0]?.getAttribute("href")).toBe("/projects/api/statistics");
+			const label = tiles[0]?.getAttribute("aria-label");
+			expect(label).toContain("API Service");
+			expect(label).toContain("2 open");
+			expect(label).toContain("0 ready");
+			expect(label).toContain("33% completed");
+
+			// A project has its own router. The browser must load it for both the row and its tile.
+			const destinations: string[] = [];
+			document.addEventListener("click", (event) => {
+				const link = event.target as HTMLAnchorElement;
+				if (!event.defaultPrevented) destinations.push(link.pathname + link.search);
+				event.preventDefault();
+			});
+			await act(async () => {
+				for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="/projects/api/"]')) {
+					link.click();
+				}
+			});
+			expect(destinations.sort()).toEqual([
+				"/projects/api/statistics",
+				"/projects/api/statistics",
+				"/projects/api/tasks",
+				"/projects/api/tasks?needsFeedback=true",
+			]);
 			expect(wsFetchSpy).toHaveBeenCalledWith({ scopeId: undefined, windowDays: null });
 		} finally {
 			wsFetchSpy.mockRestore();

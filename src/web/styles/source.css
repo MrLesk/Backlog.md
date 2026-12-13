@@ -100,6 +100,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 @import "tailwindcss";
 @import "./architecture.css";
 @import "./task-flow.css";
+@import "./treemap.css";
 @import "./workspace-overview.css";
 @import '@uiw/react-markdown-preview/markdown.css';
 
