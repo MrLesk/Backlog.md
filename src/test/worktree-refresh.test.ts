@@ -145,12 +145,20 @@ describe("worktree task refresh", () => {
 		const scan = spyOn(main.fs, "readWorkingCopyTaskLists").mockImplementation(async (readActive) => {
 			const rows = await read(readActive);
 			const status = updates.shift();
-			if (status) await sibling.updateTaskFromInput("1", { status }, true);
+			if (status) {
+				// Commit from a second checkout without nesting another cross-branch
+				// scan inside every read of the first checkout.
+				const task = await sibling.fs.loadTask("1");
+				if (!task) throw new Error("Missing sibling task");
+				const path = await sibling.updateTask({ ...task, status }, false);
+				await $`git commit -m ${status} -- ${path}`.cwd(WORKTREE_DIR).quiet();
+			}
 			return rows;
 		});
 		try {
 			const saved = await main.updateTaskFromInput("1", { title: "Edited locally" }, false);
 			expect(updates).toEqual([]);
+			expect((await $`git rev-list --count main..HEAD`.cwd(WORKTREE_DIR).text()).trim()).toBe("5");
 			expect(saved).toMatchObject({ title: "Edited locally", status: "Done" });
 			expect(await main.fs.loadTask("1")).toMatchObject({ title: "Edited locally", status: "To Do" });
 			expect(await sibling.fs.loadTask("1")).toMatchObject({ title: "A", status: "Done" });

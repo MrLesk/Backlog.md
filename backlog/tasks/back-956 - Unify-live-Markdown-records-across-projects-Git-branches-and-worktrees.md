@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-12T23:29:29Z'
-updated_date: '2026-12-13T03:07:18Z'
+updated_date: '2026-12-13T03:13:29Z'
 labels: []
 dependencies: []
 references:
@@ -215,6 +215,10 @@ GitHub CI on 64d64ae3 passed Linux, macOS, all six builds and Nix. Windows faile
 Reproduced all three stale content selections using Windows line endings. History now compares the text while save checks keep using the exact bytes. On Windows, an open destination can be replaced using FileRenameInfoEx with POSIX rename semantics. Verified the memory layout and Unicode paths in a local test library. The Windows runner will exercise the actual system call.
 
 Traced the five-writer timeout with 50 ms added to every Git process. Batched staging and index checks reduced 344 launches to 184. The original 10-second limit, five concurrent writers, staged-file protection and rollback assertions all passed. Verified disabled, folder and configured Git hooks. Another 16-process stress run across two linked checkouts with SHA-256 Git objects and Windows line endings first refused three independent edits during a burst of commits. Now changes to the same checked-out branches share the existing checkout stability check. All 16 commits succeeded, both checkouts returned the same task fields, both protected staged files survived, and every configured post-commit hook ran. A separate 16-commit run in one checkout passed too.
+
+CI on f844c594 passed all three previously failing Windows checks, including the actual open-file replacement and all five concurrent Git commits in 6.85 seconds. The new status burst regression took longer than ten seconds on Windows. The local Git trace showed 282 Git launches because its second writer invoked a full cross-branch read and auto-commit inside every read of the first writer.
+
+The status burst fixture now saves the other checkout through Backlog and commits the file with Git, so it avoids recursively scanning every branch while the first checkout is reading. It still makes five separate status changes and now also verifies the five Git commits. The revised test failed on 64d64ae3 with the original unstable snapshot error. On the fix, Git launches fell from 282 to 109 and the test took 6.98 seconds with Windows line endings and 50 ms added to every Git process. All 532 local platform checks passed. The application code is unchanged from f844c594.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
