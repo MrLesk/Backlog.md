@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { AcceptanceCriterion, TaskComment } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
+import { commentInputError } from "../utils/task-comment.ts";
 import { getStructuredSectionTitles } from "./section-titles.ts";
 
 export type StructuredSectionKey = "description" | "implementationPlan" | "implementationNotes" | "finalSummary";
@@ -1233,14 +1234,6 @@ function normalizeCommentMetadata(value: string | undefined): string | undefined
 	return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
-function containsCommentMarker(value: string | undefined): boolean {
-	return /<!--\s*COMMENTS?:/i.test(value ?? "");
-}
-
-function containsCommentDelimiter(value: string | undefined): boolean {
-	return /^\s*---\s*$/m.test((value ?? "").replace(/\r\n/g, "\n"));
-}
-
 function parseCommentMetadata(
 	lines: string[],
 	fallbackIndex: number,
@@ -1371,30 +1364,12 @@ function formatCommentBlock(comment: TaskComment): string {
 	const body = String(comment.body ?? "")
 		.replace(/\r\n/g, "\n")
 		.trim();
-	if (containsCommentMarker(body)) {
-		throw new Error("Comment body cannot contain Backlog comment markers.");
-	}
-	if (containsCommentDelimiter(body)) {
-		throw new Error("Comment body cannot contain standalone '---' delimiter lines.");
-	}
-	const lines: string[] = [];
 	const author = normalizeCommentMetadata(comment.author);
-	if (author) {
-		if (containsCommentMarker(author)) {
-			throw new Error("Comment author cannot contain Backlog comment markers.");
-		}
-		if (containsCommentDelimiter(author)) {
-			throw new Error("Comment author cannot contain standalone '---' delimiter lines.");
-		}
-		lines.push(`author: ${author}`);
-	}
 	const createdDate = String(comment.createdDate ?? "").trim();
-	if (containsCommentMarker(createdDate)) {
-		throw new Error("Comment created date cannot contain Backlog comment markers.");
-	}
-	if (containsCommentDelimiter(createdDate)) {
-		throw new Error("Comment created date cannot contain standalone '---' delimiter lines.");
-	}
+	const error = commentInputError({ body, author, createdDate });
+	if (error) throw new Error(error);
+	const lines: string[] = [];
+	if (author) lines.push(`author: ${author}`);
 	if (createdDate) {
 		lines.push(`created: ${createdDate}`);
 	}

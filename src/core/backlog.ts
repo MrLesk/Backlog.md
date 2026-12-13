@@ -103,6 +103,7 @@ import {
 	stringArraysEqual,
 	validateDependencies,
 } from "../utils/task-builders.ts";
+import { commentInputError } from "../utils/task-comment.ts";
 import {
 	documentationEntryNamesFile,
 	formatDocumentationReferencesMessage,
@@ -2696,46 +2697,16 @@ export class Core {
 			return { value: `${current}\n\n${additionBlock}`, changed: true };
 		};
 
-		const containsCommentMarker = (inputValue: string): boolean => /<!--\s*COMMENTS?:/i.test(inputValue);
-		const containsCommentDelimiter = (inputValue: string): boolean =>
-			/^\s*---\s*$/m.test(inputValue.replace(/\r\n/g, "\n"));
-
-		const sanitizeCommentInput = (value: TaskCommentInput | string): TaskCommentInput | undefined => {
-			const rawBody = typeof value === "string" ? value : value.body;
-			const body = String(rawBody ?? "")
+		const sanitizeCommentInput = (value: TaskCommentInput | string): TaskCommentInput => {
+			const comment = typeof value === "string" ? { body: value } : value;
+			const body = String(comment.body ?? "")
 				.replace(/\r\n/g, "\n")
 				.trim();
-			if (body.length === 0) return undefined;
-			if (containsCommentMarker(body)) {
-				throw new Error("Comment body cannot contain Backlog comment markers.");
-			}
-			if (containsCommentDelimiter(body)) {
-				throw new Error("Comment body cannot contain standalone '---' delimiter lines.");
-			}
-			const author =
-				typeof value === "string"
-					? undefined
-					: String(value.author ?? "")
-							.replace(/\s+/g, " ")
-							.trim();
-			const createdDate = typeof value === "string" ? undefined : String(value.createdDate ?? "").trim();
-			if (author && containsCommentMarker(author)) {
-				throw new Error("Comment author cannot contain Backlog comment markers.");
-			}
-			if (author && containsCommentDelimiter(author)) {
-				throw new Error("Comment author cannot contain standalone '---' delimiter lines.");
-			}
-			if (createdDate && containsCommentMarker(createdDate)) {
-				throw new Error("Comment created date cannot contain Backlog comment markers.");
-			}
-			if (createdDate && containsCommentDelimiter(createdDate)) {
-				throw new Error("Comment created date cannot contain standalone '---' delimiter lines.");
-			}
-			return {
-				body,
-				...(author && { author }),
-				...(createdDate && { createdDate }),
-			};
+			const author = comment.author?.replace(/\s+/g, " ").trim();
+			const createdDate = comment.createdDate?.trim();
+			const error = commentInputError({ body, author, createdDate });
+			if (error) throw new Error(error);
+			return { body, author, createdDate: createdDate || undefined };
 		};
 
 		if (input.clearImplementationPlan) {
@@ -2809,7 +2780,6 @@ export class Core {
 			const createdDate = formatUtcTimestamp();
 			for (const value of input.appendComments) {
 				const sanitized = sanitizeCommentInput(value);
-				if (!sanitized) continue;
 				currentComments.push({
 					index: nextIndex++,
 					body: sanitized.body,

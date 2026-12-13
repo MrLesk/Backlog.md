@@ -180,16 +180,12 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.clearImplementationNotes = true;
 	}
 
-	const commentsAppends = sanitizeAppend(args.commentsAppend);
-	if (commentsAppends) {
-		const author =
-			typeof args.commentAuthor === "string" && args.commentAuthor.trim().length > 0
-				? args.commentAuthor.trim()
-				: undefined;
-		updateInput.appendComments = commentsAppends.map((body) => ({
-			body,
-			...(author && { author }),
-		}));
+	if (args.commentAuthor !== undefined && !args.commentsAppend?.length) {
+		throw new Error("--comment-author requires --comment.");
+	}
+	if (args.commentsAppend?.length) {
+		const author = args.commentAuthor?.trim();
+		updateInput.appendComments = args.commentsAppend.map((body) => ({ body, ...(author && { author }) }));
 	}
 
 	if (typeof args.finalSummary === "string") {

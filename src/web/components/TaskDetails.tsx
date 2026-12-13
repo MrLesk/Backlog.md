@@ -12,6 +12,7 @@ import {
 import { evaluateTaskGoverningDecisions, normalizeDecisionReferenceInput } from "../../core/record-links";
 import { type TaskDetail, taskDependencyGraph, taskReadiness } from "../../core/task-detail";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
+import { commentInputError } from "../../utils/task-comment";
 import { decisionIdKey } from "../../utils/decision-id";
 import Modal, { isExpandedCombobox } from "./Modal";
 import { ApiError, type BrowserTaskDetail, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
@@ -139,8 +140,6 @@ function formatLocalizedReadinessBlockers(
   }
   return reasons.join("; ");
 }
-
-const containsCommentDelimiterLine = (value: string): boolean => /^\s*---\s*$/m.test(value.replace(/\r\n/g, "\n"));
 
 const areJsonEqual = (first: unknown, second: unknown): boolean => JSON.stringify(first) === JSON.stringify(second);
 
@@ -295,6 +294,9 @@ export default function TaskDetails({
   const [displayComments, setDisplayComments] = useState<TaskComment[]>(task?.comments ?? []);
   const [commentBody, setCommentBody] = useState("");
   const [commentAuthor, setCommentAuthor] = useState("");
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const commentField = useRef<HTMLTextAreaElement>(null);
+  const commentErrorId = useId();
   const [commentSaving, setCommentSaving] = useState(false);
   const [commentsChanged, setCommentsChanged] = useState(false);
   const [finalSummary, setFinalSummary] = useState(task?.finalSummary || "");
@@ -386,7 +388,7 @@ export default function TaskDetails({
     setPlan(next.plan);
     setNotes(next.notes);
     setDisplayComments(next.displayComments);
-    setCommentSaving(false);
+    setCommentError(null);
     setCommentsChanged(false);
     setFinalSummary(next.finalSummary);
     setCriteria(next.criteria);
@@ -558,7 +560,6 @@ export default function TaskDetails({
       setPlan((current) => preserveDirtyRefreshValue(current, previousFormState.plan, nextFormState.plan));
       setNotes((current) => preserveDirtyRefreshValue(current, previousFormState.notes, nextFormState.notes));
       setDisplayComments(nextFormState.displayComments);
-      setCommentSaving(false);
       setCommentsChanged(false);
       setFinalSummary((current) =>
         preserveDirtyRefreshValue(current, previousFormState.finalSummary, nextFormState.finalSummary),
@@ -625,7 +626,33 @@ export default function TaskDetails({
     if (onSaved) void onSaved();
   }, [commentsChanged, onSaved]);
 
-  const hasCommentDraft = commentBody.trim() !== "" || commentAuthor.trim() !== "";
+  const comment = { body: commentBody.trim(), author: commentAuthor.trim() };
+  const hasCommentDraft = Boolean(comment.body || comment.author);
+  const commentUpdate = {
+    commentsAppend: [comment.body],
+    ...(comment.author && { commentAuthor: comment.author }),
+  };
+
+  const showCommentError = (message: string) => {
+    setCommentError(message);
+    requestAnimationFrame(() => {
+      commentField.current?.focus();
+      commentField.current?.scrollIntoView?.({ block: "center" });
+    });
+  };
+
+  const validateComment = () => {
+    const problem = commentInputError(comment);
+    if (problem) showCommentError(problem);
+    return !problem;
+  };
+
+  useEffect(() => {
+    if (!hasCommentDraft) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [hasCommentDraft]);
   // Nothing is persisted while creating, so any entered field is unsaved work.
   const hasCreateModeEntries =
     isCreateMode &&
@@ -641,7 +668,7 @@ export default function TaskDetails({
       decisions.length > 0 ||
       modifiedFiles.length > 0);
   const hasUnsavedEdits =
-    (mode === "edit" || mode === "create") && (isDirty || hasCommentDraft || hasCreateModeEntries);
+    hasCommentDraft || ((mode === "edit" || mode === "create") && (isDirty || hasCreateModeEntries));
 
   const leaveWithUnsavedEditsMessage = t("taskDetails.discardUnsavedLeave");
   // Every way out of this task asks this before it leaves unsaved edits behind: closing it, a subtask row, and any
@@ -686,7 +713,7 @@ export default function TaskDetails({
 
   // The close button: back to where the task was opened from, after the same question.
   const closeTask = () => {
-    if (demoting || (isCreateMode && saveInFlightRef.current) || !mayLeaveEdits()) return;
+    if (demoting || commentSaving || saveInFlightRef.current || !mayLeaveEdits()) return;
     editSessionRef.current += 1;
     refreshAfterCommentChange();
     onClose();
@@ -694,8 +721,8 @@ export default function TaskDetails({
 
   const handleCancelEdit = () => {
     if (isCreateMode) return closeTask();
-    if (demoting) return;
-    if (isDirty) {
+    if (demoting || commentSaving || saveInFlightRef.current) return;
+    if (hasUnsavedEdits) {
       const confirmDiscard = window.confirm(t("taskDetails.discardUnsaved"));
       if (!confirmDiscard) return;
     }
@@ -833,8 +860,6 @@ export default function TaskDetails({
         return;
       }
       resetForm(next, latest.revision);
-      setCommentBody("");
-      setCommentAuthor("");
       modeRef.current = "edit";
       setMode("edit");
       if (onSaved) await onSaved();
@@ -846,10 +871,11 @@ export default function TaskDetails({
   };
 
   const handleSave = async () => {
-    if (saveBlocked || saveInFlightRef.current) return;
+    if (saveBlocked || commentSaving || saveInFlightRef.current) return;
+    if (hasCommentDraft && !validateComment()) return;
     // Nothing was edited: leave edit mode without a request, because the file already holds every field. Properties
     // and comments changed in edit mode were written when they changed.
-    if (!isCreateMode && !isDirty) {
+    if (!isCreateMode && !isDirty && !hasCommentDraft) {
       modeRef.current = "preview";
       setMode("preview");
       refreshAfterCommentChange();
@@ -917,8 +943,14 @@ export default function TaskDetails({
         delete taskData.dependencies;
         delete taskData.priority;
         delete taskData.milestone;
-        const updated = await persistTaskUpdates(taskData);
+        // Send the pending comment and edited fields in a single revision-checked write.
+        const updated = await persistTaskUpdates({
+          ...(isDirty && taskData),
+          ...(hasCommentDraft && commentUpdate),
+        });
         if (!isCurrent()) return;
+        setCommentBody("");
+        setCommentAuthor("");
         resetForm(buildTaskDetailsFormState({
           task: updated, isCreateMode: false, isDraftMode, availableStatuses,
           defaultDefinitionOfDone, createModeAssignee,
@@ -945,7 +977,8 @@ export default function TaskDetails({
         errorMessage = err;
       }
 
-      setError(errorMessage);
+      if (hasCommentDraft) showCommentError(errorMessage);
+      else setError(errorMessage);
     } finally {
       if (isCurrent()) {
         saveInFlightRef.current = false;
@@ -1058,32 +1091,17 @@ export default function TaskDetails({
   };
 
   const handleAddComment = async () => {
-    if (demoting) return;
-    if (!task || isReadOnly) return;
-    const body = commentBody.trim();
-    if (!body) return;
-    const author = commentAuthor.trim();
-    if (containsCommentDelimiterLine(body)) {
-      setError("Comment body cannot contain standalone '---' delimiter lines.");
-      return;
-    }
-    if (author && containsCommentDelimiterLine(author)) {
-      setError("Comment author cannot contain standalone '---' delimiter lines.");
-      return;
-    }
+    if (!task || saveBlocked || commentSaving || saveInFlightRef.current || !validateComment()) return;
     setCommentSaving(true);
-    setError(null);
+    setCommentError(null);
     try {
-      const updatedTask = await persistTaskUpdates({
-        commentsAppend: [body],
-        ...(author.length > 0 && { commentAuthor: author }),
-      });
+      const updatedTask = await persistTaskUpdates(commentUpdate);
       setDisplayComments(updatedTask.comments ?? []);
       setCommentsChanged(true);
       setCommentBody("");
       setCommentAuthor("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      showCommentError(err instanceof Error ? err.message : String(err));
     } finally {
       setCommentSaving(false);
     }
@@ -1093,7 +1111,7 @@ export default function TaskDetails({
 
 	const handleDemote = async () => {
 		if (!task || !canDemote || activeDemotionRequest.current !== null) return;
-		if (!window.confirm(t("taskDetails.confirmDemote", { title: task.title }))) return;
+		if (!mayLeaveEdits() || !window.confirm(t("taskDetails.confirmDemote", { title: task.title }))) return;
 
 		const request = { identity: recordIdentity };
 		activeDemotionRequest.current = request;
@@ -1164,7 +1182,7 @@ export default function TaskDetails({
 
   const handleArchive = async () => {
     if (!capabilities?.canArchive || demoting || lifecycleMutating || !task || !onArchive) return;
-    if (!window.confirm(t("taskDetails.confirmArchive", { title: task.title }))) return;
+    if (!mayLeaveEdits() || !window.confirm(t("taskDetails.confirmArchive", { title: task.title }))) return;
     setError(null);
     try {
       await onArchive();
@@ -1493,30 +1511,36 @@ export default function TaskDetails({
           ) : null}
           {!isReadOnly && (
             <div className="mt-1.5 flex flex-col gap-2">
-              {(mode === "edit" || commentBody.trim().length > 0 || commentAuthor.trim().length > 0) && (
+              {(mode === "edit" || hasCommentDraft) && (
                 <input
                   type="text"
                   value={commentAuthor}
-                  onChange={(e) => setCommentAuthor(e.target.value)}
+                  disabled={saving || commentSaving}
+                  onChange={(e) => { setCommentAuthor(e.target.value); setCommentError(null); }}
                   placeholder={t("taskDetails.commentAuthorPlaceholder")}
                   aria-label={t("taskDetails.commentAuthorLabel")}
                   className={TEXT_FIELD}
                 />
               )}
               <textarea
+                ref={commentField}
                 value={commentBody}
-                onChange={(e) => setCommentBody(e.target.value)}
+                disabled={saving || commentSaving}
+                aria-invalid={Boolean(commentError)}
+                aria-describedby={commentError ? commentErrorId : undefined}
+                onChange={(e) => { setCommentBody(e.target.value); setCommentError(null); }}
                 rows={mode === "edit" || commentBody.trim().length > 0 ? 3 : 2}
                 placeholder={t("taskDetails.commentPlaceholder")}
                 aria-label={t("taskDetails.commentLabel")}
                 className={TEXT_FIELD}
               />
-              {(mode === "edit" || commentBody.trim().length > 0) && (
+              {commentError && <p id={commentErrorId} role="alert" className="text-sm text-blocked">{commentError}</p>}
+              {(mode === "edit" || hasCommentDraft) && (
                 <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => void handleAddComment()}
-                    disabled={commentSaving || commentBody.trim().length === 0}
+                    disabled={saving || saveBlocked || commentSaving || !comment.body}
                     className={SECONDARY_BUTTON}
                   >
                     {commentSaving ? t("taskDetails.addingComment") : t("taskDetails.addComment")}

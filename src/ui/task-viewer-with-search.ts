@@ -63,6 +63,7 @@ import {
 import { type BoundaryNavigationKey, createGenericList, type GenericList } from "./components/generic-list.ts";
 import { openHelpPopup } from "./components/help-popup.ts";
 import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task-architecture.ts";
+import { addTaskComment } from "./components/task-comment.ts";
 import { openTaskComposer } from "./components/task-composer.ts";
 import { openTaskFlow } from "./components/task-flow.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
@@ -1251,7 +1252,13 @@ export async function viewTaskEnhanced(
 				id: "questions",
 				shortcut: "W",
 				label: "Questions",
-				onPress: () => void handleQuestions(),
+				onPress: () => void handleDiscussion("questions"),
+			});
+			actionPills.push({
+				id: "comment",
+				shortcut: "C",
+				label: "Comment",
+				onPress: () => void handleDiscussion("comment"),
 			});
 			if (typeof core.demoteTask === "function" && currentSelectedTask.status.trim().toLowerCase() !== "draft") {
 				actionPills.push({
@@ -1322,7 +1329,7 @@ export async function viewTaskEnhanced(
 			}
 		} else if (currentFocus === "detail") {
 			content =
-				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
+				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[C]{/}Comment | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
 		} else {
 			// Task list help
 			content = getTaskListFooterContent({
@@ -1430,7 +1437,7 @@ export async function viewTaskEnhanced(
 		await runWithModalGuard(() => openTaskArchitecture(screen, core.filesystem, target));
 	};
 
-	const handleQuestions = async () => {
+	const handleDiscussion = async (action: "questions" | "comment") => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
 		const targetTask = currentFocus === "detail" ? currentSelectedTask : getCurrentShortcutTask();
 		if (!targetTask) return;
@@ -1442,9 +1449,11 @@ export async function viewTaskEnhanced(
 		try {
 			const updated = await runWithModalGuard(async () => {
 				if (targetTask.filePath && dirname(targetTask.filePath) === (await core.filesystem.getDraftsDir())) {
-					throw new Error("Questions are available on tasks after draft promotion.");
+					throw new Error("Task discussion is available after draft promotion.");
 				}
-				return editTaskQuestions(screen, core, targetTask);
+				return action === "comment"
+					? addTaskComment(screen, core, targetTask)
+					: editTaskQuestions(screen, core, targetTask);
 			});
 			if (updated) {
 				const index = allTasks.findIndex((entry) => entry.id === targetTask.id);
@@ -1657,7 +1666,8 @@ export async function viewTaskEnhanced(
 	});
 
 	keys.bind(["C-g"], () => void handleArchitecture());
-	keys.bind(["w", "W"], () => void handleQuestions());
+	keys.bind(["w", "W"], () => void handleDiscussion("questions"));
+	keys.bind(["c", "C"], () => void handleDiscussion("comment"));
 	keys.bind(["y", "Y"], () => void handleYank());
 	keys.bind(["D", "S-d"], () => void handleDemoteTask());
 

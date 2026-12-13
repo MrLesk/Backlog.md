@@ -455,6 +455,48 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("keeps rejected comment text in the task viewer and appends the corrected comment once", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Payment history" });
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Payment history"));
+			harness.typeText("c");
+			await harness.waitFor(() => harness.getText().includes("Add comment"));
+			// The terminal starts reading on the turn after focus so the opening key is ignored.
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			harness.typeText("Checked invoices");
+			await harness.waitFor(() => harness.getText().includes("Checked invoices"));
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("Keep editing"));
+			harness.typeText("n");
+			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			harness.press("enter");
+			harness.typeText("---");
+			harness.typeText("\x13");
+			await harness.waitFor(() => harness.getText().includes("delimiter"));
+			expect(harness.getText()).toContain("Checked invoices");
+			expect((await core.filesystem.loadTask(task.id))?.comments ?? []).toHaveLength(0);
+			harness.typeText(" notesX");
+			harness.typeText("\x7f"); // Remove the typo with Backspace.
+			harness.typeText("\x1b[D"); // Switch fields with the cursor inside a word.
+			harness.press("tab");
+			await harness.waitFor(() => harness.getText().includes("--- notes"));
+			harness.typeText("Alex");
+			harness.typeText("\x13");
+			await harness.waitFor(() => harness.getText().includes("Comments") && !harness.getText().includes("Add comment"));
+			expect(harness.getText()).toContain("Checked invoices");
+			expect((await core.filesystem.loadTask(task.id))?.comments).toEqual([
+				expect.objectContaining({ body: "Checked invoices\n--- notes", author: "Alex" }),
+			]);
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("keeps subtask IDs and titles visible in the list and on the board at 80 columns", async () => {
 		const parent = await core.createTaskFromInput({
 			title: "Totals",

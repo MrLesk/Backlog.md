@@ -57,6 +57,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	TASK_FLOW,
 	TASK_ARCHITECTURE,
 	{ key: "W", desc: "Ask or answer a task question" },
+	{ key: "C", desc: "Add a comment to the selected task" },
 	{ key: "E", desc: "Edit task" },
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },

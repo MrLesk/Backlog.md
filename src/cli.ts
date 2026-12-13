@@ -3370,7 +3370,7 @@ function configureEditCommand(cmd: Command) {
 			"append a comment (standalone '---' lines are reserved; repeatable)",
 			createMultiValueAccumulator(),
 		)
-		.option("--comment-author <author>", "author to record on appended comments")
+		.option("--comment-author <author>", "author for all appended comments (requires --comment)")
 		.option(
 			"--modified-file <path>",
 			"replace the complete list of changed paths (repeat for every project-relative path)",

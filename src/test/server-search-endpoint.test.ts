@@ -384,6 +384,25 @@ describe("BacklogServer search endpoint", () => {
 		expect((await fetchJson<Task>(`/api/task/${created.id}`)).type).toBe("Bug");
 	});
 
+	it("rejects incomplete comments before saving other edits", async () => {
+		const created = await fetchJson<Task>("/api/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Keep original", status: "To Do" }),
+		});
+		for (const comment of [{ commentsAppend: ["Good", " "] }, { commentAuthor: "Alex" }, { commentsAppend: ["---"] }]) {
+			const result = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/${created.id}`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Changed", ...comment }),
+			});
+			expect(result.status).toBe(400);
+		}
+		const saved = await fetchJson<Task>(`/api/task/${created.id}`);
+		expect(saved.title).toBe("Keep original");
+		expect(saved.comments ?? []).toHaveLength(0);
+	});
+
 	it("appends comments through the task update API and indexes comment text", async () => {
 		const created = await fetchJson<Task>("/api/tasks", {
 			method: "POST",

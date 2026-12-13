@@ -223,6 +223,32 @@ describe("CLI Integration", () => {
 			await initializeTestProject(core, "Edit Test Project", true);
 		});
 
+		it("rejects incomplete comments without partially updating the task", async () => {
+			const core = new Core(TEST_DIR);
+			const { task } = await core.createTaskFromInput({ title: "Comments" });
+			for (const flags of [
+				["--comment-author", "Alex"],
+				["--comment", "Valid", "--comment", " "],
+				["--comment", "First\n---\nSecond"],
+			]) {
+				const result = await $`bun ${CLI_PATH} task edit ${task.id} --title "Changed" ${flags}`
+					.cwd(TEST_DIR)
+					.quiet()
+					.nothrow();
+				expect(result.exitCode).not.toBe(0);
+				expect(result.stderr.toString()).toMatch(/comment/i);
+			}
+			await $`bun ${CLI_PATH} task edit ${task.id} --comment "One, two" --comment "Three" --comment-author Alex`
+				.cwd(TEST_DIR)
+				.quiet();
+			const saved = await core.filesystem.loadTask(task.id);
+			expect(saved?.title).toBe("Comments");
+			expect(saved?.comments?.map(({ body, author }) => [body, author])).toEqual([
+				["One, two", "Alex"],
+				["Three", "Alex"],
+			]);
+		});
+
 		it("should update task title, description, and status", async () => {
 			setSystemTime(new Date(EDIT_TIME));
 			const core = new Core(TEST_DIR);

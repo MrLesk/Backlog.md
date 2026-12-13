@@ -255,6 +255,53 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(currentPath).toStartWith("/tasks/BACK-2/");
 	});
 
+	it("guards comment drafts in preview, on Cancel and on Escape", async () => {
+		const container = await mountPage();
+		const comment = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]')!;
+		await typeInto(comment, "Keep this draft");
+		const prompts = declineOnConfirm();
+		expect((await click(findChipLink(container))).defaultPrevented).toBe(true);
+		await startEditing(container);
+		await pressKey(comment, "Escape");
+		await click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel")!);
+		expect(prompts).toHaveLength(3);
+		expect(comment.value).toBe("Keep this draft");
+	});
+
+	it("keeps a rejected comment beside its error and saves a correction once with the task", async () => {
+		const container = await mountPage();
+		await startEditingWithUnsavedChanges(container);
+		const comment = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]')!;
+		const author = container.querySelector<HTMLInputElement>('input[aria-label="Comment author"]')!;
+		const button = (name: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === name)!;
+		const originalFetch = globalThis.fetch;
+		const writes: unknown[] = [];
+		globalThis.fetch = (async (_input, options) => {
+			const update = JSON.parse(String(options?.body));
+			writes.push(update);
+			return Response.json({ ...task, title: update.title, comments: [{ index: 1, body: "Corrected", author: "Alex" }] });
+		}) as typeof fetch;
+		try {
+			await typeInto(author, "Alex");
+			await typeInto(comment, "First\n---\nSecond");
+			for (const action of ["Add comment", "Save"]) {
+				await click(button(action));
+				expect(comment.value).toContain("---");
+				expect(comment.parentElement?.querySelector('[role="alert"]')?.textContent).toContain("---");
+				expect(writes).toHaveLength(0);
+			}
+			await typeInto(comment, "Corrected");
+			await click(button("Save"));
+			expect(writes).toEqual([expect.objectContaining({
+				title: task.title + " with unsaved work", commentsAppend: ["Corrected"], commentAuthor: "Alex",
+			})]);
+			expect(comment.value).toBe("");
+			expect(container.querySelector("article")?.textContent).toContain("Corrected");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	it("protects a comment draft that is the only unsaved work", async () => {
 		const container = await mountPage();
 		await startEditing(container);

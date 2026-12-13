@@ -7,14 +7,16 @@ import { Core } from "../core/backlog.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import type { Task, TaskCreateInput } from "../types/index.ts";
 import { getCreatedTaskBoardOutcome, renderBoardTui, upsertBoardTask } from "../ui/board.ts";
-import { openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
-import type { CaretLines } from "../ui/components/task-composer.ts";
 import {
+	type CaretLines,
 	caretIndexFromCursor,
-	createTaskComposerValues,
 	cursorFromCaretIndex,
 	deletionEnd,
 	deletionStart,
+} from "../ui/components/composer-input.ts";
+import { openSingleSelectFilterPopup } from "../ui/components/filter-popup.ts";
+import {
+	createTaskComposerValues,
 	getTaskComposerLayout,
 	getTaskComposerPriorityChoices,
 	getTaskComposerStatusChoices,

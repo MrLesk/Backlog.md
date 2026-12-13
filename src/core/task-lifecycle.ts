@@ -282,14 +282,12 @@ const ARRAY_UPDATE_FIELDS = [
 
 function normalizeCommentsPayload(updates: Record<string, unknown>): TaskCommentInput[] | undefined {
 	if ("appendComments" in updates && Array.isArray(updates.appendComments)) {
-		return updates.appendComments
-			.map((entry) => {
-				if (typeof entry === "string") return { body: entry.trim() };
-				const record = (entry ?? {}) as { body?: unknown; author?: unknown };
-				const author = typeof record.author === "string" && record.author.trim() ? record.author.trim() : undefined;
-				return { body: String(record.body ?? "").trim(), ...(author ? { author } : {}) };
-			})
-			.filter((comment) => comment.body.length > 0);
+		return updates.appendComments.map((entry) => {
+			if (typeof entry === "string") return { body: entry.trim() };
+			const record = (entry ?? {}) as { body?: unknown; author?: unknown };
+			const author = typeof record.author === "string" && record.author.trim() ? record.author.trim() : undefined;
+			return { body: String(record.body ?? "").trim(), ...(author ? { author } : {}) };
+		});
 	}
 
 	if (!("commentsAppend" in updates) || !Array.isArray(updates.commentsAppend)) {
@@ -300,12 +298,10 @@ function normalizeCommentsPayload(updates: Record<string, unknown>): TaskComment
 		typeof updates.commentAuthor === "string" && updates.commentAuthor.trim().length > 0
 			? updates.commentAuthor.trim()
 			: undefined;
-	return updates.commentsAppend
-		.map((body) => ({
-			body: String(body ?? "").trim(),
-			...(author ? { author } : {}),
-		}))
-		.filter((comment) => comment.body.length > 0);
+	return updates.commentsAppend.map((body) => ({
+		body: String(body ?? "").trim(),
+		...(author ? { author } : {}),
+	}));
 }
 
 function applyDodIndexFields(updates: Record<string, unknown>, updateInput: TaskUpdateInput): string | null {
@@ -374,6 +370,9 @@ export function normalizeTaskUpdatePayload(
 	}
 
 	const appendComments = normalizeCommentsPayload(payload);
+	if (payload.commentAuthor !== undefined && !appendComments?.length) {
+		return { ok: false, error: "Comment text is required." };
+	}
 	if (appendComments !== undefined) {
 		updateInput.appendComments = appendComments;
 	}
