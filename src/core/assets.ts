@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { AssetSaveInput, SavedAsset } from "../types/index.ts";
-import { RecordRefusedError } from "./backlog.ts";
+import { RecordRefusedError } from "../utils/entity-id.ts";
 
 type MarkdownRoot = ReturnType<typeof fromMarkdown>;
 type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];

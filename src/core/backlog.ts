@@ -5511,7 +5511,7 @@ export class Core {
 			const localTask = await this.fs.loadTask(resolvedTask.id);
 			editableTask = localTask ?? resolvedTask;
 
-			taskFilePath = await getTaskPath(editableTask.id, this);
+			taskFilePath = await getTaskPath(editableTask.id, this.fs);
 			if (!taskFilePath) {
 				const rowFilePath = editableTask.filePath;
 				if (rowFilePath !== undefined && dirname(rowFilePath) === draftsDir) {

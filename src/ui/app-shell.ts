@@ -17,8 +17,7 @@ import { openHelpPopup } from "./components/help-popup.ts";
 import { openSplashPopup } from "./components/splash-popup.ts";
 import { nextTuiTab, TopNav, type TopNavBadges, TUI_TABS, type TuiTabId } from "./components/top-nav.ts";
 import { mountStatisticsTab } from "./statistics-tui.ts";
-import { loadWorkspaceOverviewViewModel } from "./superproject-overview-model.ts";
-import { buildSubprojectSwitcherChoices } from "./superproject-session.ts";
+import { buildSubprojectSwitcherChoices, loadWorkspaceOverviewViewModel } from "./superproject-overview-model.ts";
 import {
 	buildTaskViewerMilestoneFilterModel,
 	type TasksMountedController,
@@ -764,7 +763,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		};
 
 		const loadSwitcherChoices = async (): Promise<FilterPopupChoice[]> => {
-			if (currentScopeRoot) return buildSubprojectSwitcherChoices(currentScopeRoot, true);
+			if (currentScopeRoot) return buildSubprojectSwitcherChoices(currentScopeRoot);
 			return options.superprojectSwitcher ? options.superprojectSwitcher.loadChoices() : [];
 		};
 

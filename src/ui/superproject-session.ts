@@ -1,38 +1,11 @@
 import { Core } from "../core/backlog.ts";
-import { mapWorkspaceProjects, readWorkspaceProjectSummary } from "../core/workspace.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import type { Task } from "../types/index.ts";
-import { isLeafOrRecordProject, relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { runBacklogTuiShell } from "./app-shell.ts";
-import type { FilterPopupChoice } from "./components/filter-popup.ts";
 import type { TuiTabId } from "./components/top-nav.ts";
 import { loadWorkspaceOverviewViewModel, printPlainWorkspaceOverview } from "./superproject-overview-model.ts";
 
 type SessionView = "projects" | "kanban" | "task-list" | "task-detail";
-
-export async function buildSubprojectSwitcherChoices(
-	workspaceRoot: string,
-	includeProjectsHome = true,
-): Promise<FilterPopupChoice[]> {
-	const entries = await readWorkspaceProjects(workspaceRoot);
-	const projects = [{ id: ".", path: workspaceRoot }, ...entries.filter(isLeafOrRecordProject)];
-	const summaries = await mapWorkspaceProjects(projects, readWorkspaceProjectSummary);
-	const byId = new Map(entries.map((entry) => [entry.id, entry]));
-	const choices: FilterPopupChoice[] = [];
-	if (includeProjectsHome) {
-		choices.push({ value: "__projects__", label: "★ Projects Home (Workspace Overview)" });
-	}
-	for (const summary of summaries) {
-		if ("error" in summary) continue;
-		const lineage = summary.id === "." ? `${summary.name} (root)` : relativeLineageLabel(summary, undefined, byId);
-		const prefix = summary.taskPrefix ? `${summary.taskPrefix.toUpperCase()} · ` : "";
-		choices.push({
-			value: summary.id,
-			label: `${lineage}  (${prefix}${summary.openTasks} open)`,
-		});
-	}
-	return choices;
-}
 
 export async function openSubprojectUnifiedSession(
 	workspaceRoot: string,

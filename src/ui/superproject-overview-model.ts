@@ -1,11 +1,35 @@
 import { Core } from "../core/backlog.ts";
-import { mapWorkspaceProjects, readWorkspaceProjectData, type WorkspaceOverviewTask } from "../core/workspace.ts";
+import {
+	mapWorkspaceProjects,
+	readWorkspaceProjectData,
+	readWorkspaceProjectSummary,
+	type WorkspaceOverviewTask,
+} from "../core/workspace.ts";
 import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import type { Decision, Task } from "../types/index.ts";
-import { relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
+import { isLeafOrRecordProject, relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { newestOpenQuestion } from "../utils/task-questions.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
+import type { FilterPopupChoice } from "./components/filter-popup.ts";
+
+export async function buildSubprojectSwitcherChoices(workspaceRoot: string): Promise<FilterPopupChoice[]> {
+	const entries = await readWorkspaceProjects(workspaceRoot);
+	const projects = [{ id: ".", path: workspaceRoot }, ...entries.filter(isLeafOrRecordProject)];
+	const summaries = await mapWorkspaceProjects(projects, readWorkspaceProjectSummary);
+	const byId = new Map(entries.map((entry) => [entry.id, entry]));
+	const choices: FilterPopupChoice[] = [{ value: "__projects__", label: "★ Projects Home (Workspace Overview)" }];
+	for (const summary of summaries) {
+		if ("error" in summary) continue;
+		const lineage = summary.id === "." ? `${summary.name} (root)` : relativeLineageLabel(summary, undefined, byId);
+		const prefix = summary.taskPrefix ? `${summary.taskPrefix.toUpperCase()} · ` : "";
+		choices.push({
+			value: summary.id,
+			label: `${lineage}  (${prefix}${summary.openTasks} open)`,
+		});
+	}
+	return choices;
+}
 
 export interface OverviewNodeSnapshot {
 	entry: WorkspaceProject;

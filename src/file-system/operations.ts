@@ -96,14 +96,6 @@ export interface WorkingCopyTaskLists {
 	archivedTasks: Task[];
 }
 
-// Interface for task path resolution context
-interface TaskPathContext {
-	filesystem: {
-		tasksDir: string;
-		archivedTaskDirs?: string[];
-	};
-}
-
 interface CreateLockOptions {
 	timeoutMs?: number;
 	retryDelayMs?: number;
@@ -1209,7 +1201,6 @@ export class FileSystem {
 
 	async loadTask(taskId: string, readTasks = () => this.readWorkingCopyTaskLists()): Promise<Task | null> {
 		try {
-			const tasksDir = await this.getTasksDir();
 			const { activeTasks, archivedTasks } = await readTasks();
 			const identityMatches = [...activeTasks, ...archivedTasks].filter((task) => taskIdsEqual(taskId, task.id));
 			if (identityMatches.length > 1) {
@@ -1222,9 +1213,7 @@ export class FileSystem {
 			if (activeMatch?.filePath) return activeMatch;
 			if (identityMatches.length === 1) return null;
 
-			const core = { filesystem: { tasksDir, archivedTaskDirs: await this.getArchivedTaskDirs() } };
-			const filepath = await getTaskPath(taskId, core as TaskPathContext);
-
+			const filepath = await getTaskPath(taskId, this);
 			if (!filepath) return null;
 
 			const content = await Bun.file(filepath).text();

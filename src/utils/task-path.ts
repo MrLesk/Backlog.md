@@ -1,20 +1,11 @@
-import { basename, join } from "node:path";
-import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { join } from "node:path";
+import type { FileSystem } from "../file-system/operations.ts";
 import type { Task } from "../types/index.ts";
 import { AmbiguousIdError } from "./entity-id.ts";
 import { buildGlobPattern, escapeRegex, extractAnyPrefix, extractIdFromFilename } from "./prefix-config.ts";
 import { canonicalTaskId, normalizeTaskId, taskIdsEqual } from "./task-id.ts";
 
 export { canonicalTaskId, normalizeTaskId, taskIdsEqual } from "./task-id.ts";
-
-// Interface for task path resolution context
-interface TaskPathContext {
-	filesystem: {
-		tasksDir: string;
-		/** Directories archived tasks are read from; omit to resolve against active tasks only. */
-		archivedTaskDirs?: string[];
-	};
-}
 
 const TASK_FILENAME_ID_PATTERN = /^([a-zA-Z]+)-([a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*) -/;
 
@@ -72,14 +63,9 @@ export function extractTaskIdFromFilename(filename: string): string | null {
 	return normalizeTaskId(`${prefix}-${body}`, prefix);
 }
 
-/**
- * Get the file path for a task by ID.
- * For numeric-only IDs, automatically detects the prefix from existing files.
- */
-export async function getTaskPath(taskId: string, core?: Core | TaskPathContext): Promise<string | null> {
-	const filesystem = (core ?? (await createRuntimeCore())).filesystem;
-	const archivedTaskDirs =
-		"getArchivedTaskDirs" in filesystem ? await filesystem.getArchivedTaskDirs() : (filesystem.archivedTaskDirs ?? []);
+/** Resolve an active task only. Archived matches count toward ambiguity, never toward the result. */
+export async function getTaskPath(taskId: string, filesystem: FileSystem): Promise<string | null> {
+	const archivedTaskDirs = await filesystem.getArchivedTaskDirs();
 	const activeMatches = await findMatchingTaskPaths(filesystem.tasksDir, taskId);
 	const archivedMatches = (
 		await Promise.all(archivedTaskDirs.map((directory) => findMatchingTaskPaths(directory, taskId)))
@@ -176,21 +162,4 @@ export function findDuplicateDraftFilenameGroups(filenames: readonly string[]): 
  */
 function draftIdsEqual(left: string, right: string): boolean {
 	return draftIdentityKey(left) === draftIdentityKey(right);
-}
-
-/**
- * Get the filename (without directory) for a task by ID.
- * For numeric-only IDs, automatically detects the prefix from existing files.
- */
-export async function getTaskFilename(taskId: string, core?: Core | TaskPathContext): Promise<string | null> {
-	const path = await getTaskPath(taskId, core);
-	return path ? basename(path) : null;
-}
-
-/**
- * Check if a task file exists
- */
-export async function taskFileExists(taskId: string, core?: Core | TaskPathContext): Promise<boolean> {
-	const path = await getTaskPath(taskId, core);
-	return path !== null;
 }
