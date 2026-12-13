@@ -108,6 +108,7 @@ const renderTask = async (
 						<TaskDetails
 							task={shownTask}
 							presentation={shownTask ? "page" : "panel"}
+							onTogglePresentation={() => {}}
 							onClose={options.onClose ?? (() => {})}
 							onSubmit={options.onSubmit}
 							availableTasks={options.availableTasks ?? [task, dependency]}
@@ -124,6 +125,10 @@ const renderTask = async (
 /** Existing task, opens in preview mode. */
 const mountPage = () => renderTask(task);
 const mountCreatePanel = (onClose: () => void) => renderTask(undefined, { onClose });
+
+const headerButtons = (container: HTMLElement) =>
+	Array.from(container.querySelectorAll<HTMLButtonElement>("article > header button"));
+const cancelButton = (container: HTMLElement) => headerButtons(container).find((button) => button.textContent === "Cancel")!;
 
 const click = async (element: Element): Promise<MouseEvent> => {
 	const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
@@ -265,7 +270,7 @@ describe("Task details navigation with unsaved edits", () => {
 		expect((await click(findChipLink(container))).defaultPrevented).toBe(true);
 		await startEditing(container);
 		await pressKey(comment, "Escape");
-		await click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cancel")!);
+		await click(cancelButton(container));
 		expect(prompts).toHaveLength(3);
 		expect(comment.value).toBe("Keep this draft");
 	});
@@ -320,13 +325,15 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(currentPath).toBe("/tasks/BACK-1");
 	});
 
-	it("focuses the title and closes an untouched create panel with the close button", async () => {
+	it("focuses the title and offers only Cancel to dismiss a new task from the header", async () => {
 		let closes = 0;
 		const container = await mountCreatePanel(() => (closes += 1));
-		const close = container.querySelector<HTMLButtonElement>("button[aria-label='Close task']")!;
-		expect(close.disabled).toBe(false);
+		const actions = headerButtons(container).map((button) => button.getAttribute("aria-label") ?? button.textContent);
+		expect(actions).toEqual(["Expand", "Cancel", "Create"]);
+		const cancel = cancelButton(container);
+		expect(cancel.disabled).toBe(false);
 		expect(document.activeElement).toBe(container.querySelector("input[aria-label='Title']"));
-		await click(close);
+		await click(cancel);
 		expect(closes).toBe(1);
 	});
 
@@ -345,13 +352,13 @@ describe("Task details navigation with unsaved edits", () => {
 		let closes = 0;
 		const container = await renderTask(undefined, { onClose: () => (closes += 1), onSubmit: () => pending.promise });
 		const title = container.querySelector<HTMLInputElement>("input[aria-label='Title']")!;
-		const buttons = Array.from(container.querySelectorAll("button"));
+		const buttons = headerButtons(container);
 		const create = buttons.find((button) => button.textContent === "Create")!;
 		expect(create.disabled).toBe(true);
 		await typeInto(title, "Review keyboard focus");
 		await click(create);
-		expect(container.querySelector<HTMLButtonElement>("button[aria-label='Close task']")!.disabled).toBe(true);
-		expect(buttons.find((button) => button.textContent === "Cancel")!.disabled).toBe(true);
+		expect(buttons.find((button) => button.textContent === "Expand")!.disabled).toBe(true);
+		expect(cancelButton(container).disabled).toBe(true);
 		await pressKey(title, "Escape");
 		await click(container.querySelector("article")!.previousElementSibling!);
 		expect(closes).toBe(0);
@@ -398,16 +405,16 @@ describe("Task details navigation with unsaved edits", () => {
 		let closes = 0;
 		const container = await mountCreatePanel(() => (closes += 1));
 		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
-		const close = container.querySelector("button[aria-label='Close task']")!;
+		const cancel = cancelButton(container);
 		const prompts = declineOnConfirm();
 		await typeInto(entry, "Keyboard focus returns");
-		await click(close);
+		await click(cancel);
 		expect(prompts).toHaveLength(1);
 		expect(closes).toBe(0);
 		expect(entry.value).toBe("Keyboard focus returns");
 
 		await typeInto(entry, "");
-		await click(close);
+		await click(cancel);
 		expect(closes).toBe(1);
 	});
 
@@ -427,9 +434,9 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(event.defaultPrevented).toBe(true);
 		expect(currentPath).toBe("/tasks/BACK-1");
 
-		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel")!;
+		const cancel = cancelButton(container);
 		await click(cancel);
-		await click(container.querySelector("button[aria-label='Close task']")!);
+		await pressKey(cancel, "Escape");
 		await click(container.querySelector("article")!.previousElementSibling!);
 		expect(prompts).toHaveLength(4);
 		expect(closes).toBe(0);

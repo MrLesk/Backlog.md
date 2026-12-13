@@ -19,6 +19,8 @@ interface ViewedFile {
 }
 
 interface TaskPageLayoutProps {
+	/** For a new task or draft, Cancel already closes the form. */
+	isCreateMode?: boolean;
 	presentation?: TaskPresentation;
 	onTogglePresentation?: () => void;
 	sourceTaskId?: string;
@@ -59,6 +61,7 @@ interface TaskPageLayoutProps {
 
 /** TaskDetails supplies the same form in either presentation. While the task loads, App shows only this header. */
 export default function TaskPageLayout({
+	isCreateMode = false,
 	presentation = "page",
 	onTogglePresentation,
 	sourceTaskId,
@@ -193,8 +196,13 @@ export default function TaskPageLayout({
 			<span className="font-mono text-xs text-ink-2">{taskId}</span>
 		</>
 	) : breadcrumb;
-	const controls = (
-		<div className="ml-auto flex shrink-0 items-center gap-1.5">
+	const controls = isCreateMode ? (
+		<>
+			{toggleButton}
+			{actions}
+		</>
+	) : (
+		<>
 			{!file && actions}
 			{!file && moreActions.length > 0 && (
 				<div className="relative">
@@ -217,14 +225,14 @@ export default function TaskPageLayout({
 			>
 				<CloseIcon />
 			</IconButton>
-		</div>
+		</>
 	);
 
 	const header = (
 		<header className={`shrink-0 border-b border-line-soft ${isPanel ? "px-4 sm:px-6" : "px-4 lg:px-5"}`}>
 			<div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-2">
 				{trail}
-				{controls}
+				<div className="ml-auto flex shrink-0 items-center gap-1.5">{controls}</div>
 			</div>
 			{!file && heading && <div className="-mx-3 max-h-[25dvh] overflow-y-auto px-3 pt-3 pb-4">{heading}</div>}
 		</header>

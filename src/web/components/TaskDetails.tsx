@@ -1426,6 +1426,7 @@ export default function TaskDetails({
 
   return (
     <TaskPageLayout
+      isCreateMode={isCreateMode}
       presentation={presentation}
       onTogglePresentation={onTogglePresentation}
       sourceTaskId={sourceTaskId}
