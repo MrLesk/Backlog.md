@@ -198,10 +198,10 @@ const SideNavigation = memo(function SideNavigation({
 	const pageLinks: Array<{ path: string; label: string; Icon: ComponentType; visible: boolean; end?: boolean; count?: ReactNode }> = [
 		{ path: APP_PAGES.overview.path, label: t(APP_PAGES.overview.labelKey), Icon: Icons.Overview, visible: canWrite && sections.tasks, end: true, count: overviewCount },
 		{ path: tasksPath, label: t(APP_PAGES.tasks.labelKey), Icon: Icons.Tasks, visible: sections.tasks, count: countBadge(taskCount, t('nav.nounTask')) },
-		{ path: APP_PAGES.architecture.path, label: t(APP_PAGES.architecture.labelKey), Icon: Icons.Architecture, visible: showArchitecture },
 		...(isCollapsed && !inWorkspace ? [draftLink, milestoneLink] : [milestoneLink, draftLink]),
 		{ path: APP_PAGES.documents.path, label: t(APP_PAGES.documents.labelKey), Icon: Icons.DocumentPage, visible: sections.docs, count: countBadge(docs.length, t('nav.nounDocument')) },
 		{ path: APP_PAGES.decisions.path, label: t(APP_PAGES.decisions.labelKey), Icon: Icons.Decision, visible: sections.decisions, count: countBadge(decisions.length, t('nav.nounDecision')) },
+		{ path: APP_PAGES.architecture.path, label: t(APP_PAGES.architecture.labelKey), Icon: Icons.Architecture, visible: showArchitecture },
 		{ path: APP_PAGES.statistics.path, label: t(APP_PAGES.statistics.labelKey), Icon: Icons.Statistics, visible: sections.tasks },
 		{ path: APP_PAGES.settings.path, label: t(APP_PAGES.settings.labelKey), Icon: Icons.DocumentSettings, visible: inWorkspace },
 	].filter(({ visible }) => visible);

@@ -176,6 +176,13 @@ function ScopedSuperprojectLinks({
 					{openTasks > 0 && <span className="ml-auto font-mono text-[11px] text-ink-3">{openTasks}</span>}
 				</a>
 			</li>
+			{sharedRecordPages.map(({ labelKey, path }) => (
+				<li key={path}>
+					<SharedRecordLink scopeId={scopeId} path={path} className={subRow} activeClassName={activeSubRow}>
+						<span>{t(labelKey)}</span>
+					</SharedRecordLink>
+				</li>
+			))}
 			{hasGroma && (
 				<li>
 					<a
@@ -196,13 +203,6 @@ function ScopedSuperprojectLinks({
 					<span>{t("nav.statistics")}</span>
 				</a>
 			</li>
-			{sharedRecordPages.map(({ labelKey, path }) => (
-				<li key={path}>
-					<SharedRecordLink scopeId={scopeId} path={path} className={subRow} activeClassName={activeSubRow}>
-						<span>{t(labelKey)}</span>
-					</SharedRecordLink>
-				</li>
-			))}
 		</ul>
 	);
 }
@@ -378,6 +378,18 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 				)}
 			</a>
 
+			{sharedRecordPages.map(({ labelKey, path, icon }) => {
+				const label = t(labelKey);
+				return (
+					<SharedRecordLink key={path} path={path} title={label} className={row} activeClassName={activeRow}>
+						<svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 fill-none stroke-current" strokeWidth="1.4">
+							<path d={icon} />
+						</svg>
+						<span className={collapsed ? "sr-only" : ""}>{label}</span>
+					</SharedRecordLink>
+				);
+			})}
+
 			{canWrite && (
 				<a
 					href="/architecture"
@@ -416,18 +428,6 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 				</svg>
 				<span className={collapsed ? "sr-only" : ""}>{t("nav.statistics")}</span>
 			</a>
-
-			{sharedRecordPages.map(({ labelKey, path, icon }) => {
-				const label = t(labelKey);
-				return (
-					<SharedRecordLink key={path} path={path} title={label} className={row} activeClassName={activeRow}>
-						<svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 fill-none stroke-current" strokeWidth="1.4">
-							<path d={icon} />
-						</svg>
-						<span className={collapsed ? "sr-only" : ""}>{label}</span>
-					</SharedRecordLink>
-				);
-			})}
 
 			<h2 className={collapsed ? "sr-only" : "section-caption mb-1 mt-4 px-2"}>{t("nav.projects")}</h2>
 			{topLevelProjects.map((project) => renderProjectNode(project))}
