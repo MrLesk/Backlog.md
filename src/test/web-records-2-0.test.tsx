@@ -460,7 +460,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(restoredCalled).toBe(true);
 	});
 
-	it("renders decision lineage, supersedes via modal, and filters workspace project scopes", async () => {
+	it("renders decision lineage and supersedes via the modal", async () => {
 		let supersedePayload: unknown = null;
 		const oldDecision: DecisionWithDetail = {
 			id: "decision-1",
@@ -549,39 +549,67 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 
 		expect(supersedePayload).toEqual({ title: "Use Postgres" });
 		expect(container.querySelector("h1")?.textContent).toBe("Use Postgres");
+	});
 
-		// Verify workspace project scope filtering on DocumentationIndex and DecisionLog
-		const scopedDocs: DocumentWithDetail[] = [
-			{
-				id: "doc-1",
-				title: "Workspace Charter",
-				createdDate: "2026-01-01",
-				rawContent: "",
-				projectScope: { id: ".", treePath: ".", projectName: "Workspace" },
-			},
-			{
-				id: "doc-1",
-				title: "API Guide",
-				createdDate: "2026-01-02",
-				rawContent: "",
-				projectScope: { id: "api", treePath: "api", projectName: "API Service" },
-			},
+	it("keeps the owner's records first and keeps matching IDs and folder names in their own project", async () => {
+		const own = { id: ".", treePath: ".", projectName: "Commerce" };
+		const api = { id: "api", treePath: "api", projectName: "API Service" };
+		const docs: DocumentWithDetail[] = [
+			{ id: "doc-1", title: "API Guide", path: "ops/guide.md", createdDate: "2026-03-01", rawContent: "", projectScope: api },
+			{ id: "doc-1", title: "Team Charter", path: "ops/charter.md", createdDate: "2026-01-01", rawContent: "", projectScope: own },
+			{ id: "doc-2", title: "Handbook", path: "handbook.md", createdDate: "2026-02-01", rawContent: "", projectScope: own },
 		];
-		await mount(<DocumentationIndex docs={scopedDocs} isLoading={false} onRetry={() => {}} />, "/documentation");
-		const scopeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Project scope"]')!;
-		expect(scopeSelect).toBeTruthy();
-		expect(container.querySelector('a[href^="/projects/api/documentation/1"]')).toBeTruthy();
-
-		const scopedDecisions: DecisionWithDetail[] = [
-			{ ...oldDecision, projectScope: { id: ".", treePath: ".", projectName: "Workspace" } },
-			{ ...newDecision, projectScope: { id: "api", treePath: "api", projectName: "API Service" } },
+		const decision = {
+			id: "decision-1", status: "accepted", date: "2026-01-01", context: "", decision: "", consequences: "", rawContent: "",
+		};
+		const decisions = [
+			{ ...decision, title: "API Policy", date: "2026-02-01", projectScope: api, supersededBy: "decision-2", status: "superseded" },
+			{ ...decision, title: "Return Policy", projectScope: own },
 		];
-		await mount(
-			<DecisionLog decisions={scopedDecisions} statuses={["proposed", "accepted", "superseded"]} />,
-			"/decisions",
+		const renderIndex = async (route: string, node: ReactNode) => {
+			await act(async () => {
+				root?.render(
+					<ThemeProvider>
+						<BrowserAccessProvider workspaceRecords projectId="commerce">
+							<MemoryRouter key={route} basename="/projects/commerce" initialEntries={[`/projects/commerce/${route}`]}>
+								{node}
+							</MemoryRouter>
+						</BrowserAccessProvider>
+					</ThemeProvider>,
+				);
+			});
+		};
+		const headings = () => [...container.querySelectorAll("h2")].map((heading) => heading.textContent);
+		const findRecord = (title: string) =>
+			[...container.querySelectorAll("a")].find((item) => item.textContent?.includes(title));
+		await renderIndex("documentation", <DocumentationIndex docs={docs} isLoading={false} onRetry={() => {}} />);
+		expect(findRecord("Team Charter")?.getAttribute("href")).toBe("/projects/commerce/documentation/1/team-charter");
+		expect(findRecord("API Guide")?.getAttribute("href")).toBe("/projects/api/documentation/1/api-guide");
+		expect(headings()).toEqual([expect.stringContaining(own.projectName), expect.stringContaining(api.projectName)]);
+		const folders = [...container.querySelectorAll<HTMLButtonElement>("h3 button")].filter((item) =>
+			item.textContent?.includes("ops"),
+		);
+		expect(folders).toHaveLength(2);
+		await act(async () => folders[0]!.click());
+		expect(findRecord("Team Charter")?.closest("[hidden]")).toBeTruthy();
+		expect(findRecord("API Guide")?.closest("[hidden]")).toBeNull();
+		const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Project scope"]')!;
+		expect(filter).toBeTruthy();
+		await act(async () => {
+			filter.value = "api";
+			filter.dispatchEvent(new window.Event("change", { bubbles: true }));
+		});
+		expect(findRecord("Handbook")).toBeUndefined();
+		expect(findRecord("API Guide")).toBeTruthy();
+		await renderIndex(
+			"decisions",
+			<DecisionLog decisions={decisions} statuses={["proposed", "accepted", "superseded"]} />,
 		);
 		expect(container.querySelector('select[aria-label="Project scope"]')).toBeTruthy();
-		expect(container.querySelector('a[href^="/projects/api/decisions/2"]')).toBeTruthy();
+		expect(findRecord("Return Policy")?.getAttribute("href")).toBe("/projects/commerce/decisions/1/return-policy");
+		expect(findRecord("API Policy")?.getAttribute("href")).toBe("/projects/api/decisions/1/api-policy");
+		expect(findRecord("decision-2")?.getAttribute("href")).toStartWith("/projects/api/decisions/2");
+		expect(headings()).toEqual([expect.stringContaining(own.projectName), expect.stringContaining(api.projectName)]);
 	});
 
 	it("surfaces governing decisions and supersession warnings with active successor link on TaskDetails", async () => {

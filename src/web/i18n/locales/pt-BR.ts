@@ -94,8 +94,8 @@ export const ptBR = {
 	"nav.docs": "Docs",
 	"nav.decisions": "Decisões",
 	"nav.settings": "Configurações",
-	"nav.sharedDocs": "Docs compartilhados",
-	"nav.sharedDecisions": "Decisões compartilhadas",
+	"nav.allDocs": "Todos os documentos",
+	"nav.allDecisions": "Todas as decisões",
 	"nav.menu": "Menu de navegação",
 	"nav.openMenu": "Abrir navegação",
 	"nav.closeMenu": "Fechar menu de navegação",
@@ -795,7 +795,6 @@ export const ptBR = {
 
 	"workspace.scopeFilter": "Escopo do projeto",
 	"workspace.allProjects": "Todos os projetos",
-	"workspace.rootScope": "Workspace",
 	"workspace.chooseTargetProject": "Projeto de destino",
 
 	"taskDetails.decisions": "Decisões",

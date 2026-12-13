@@ -94,8 +94,8 @@ export const ko = {
 	"nav.docs": "문서",
 	"nav.decisions": "의사결정",
 	"nav.settings": "설정",
-	"nav.sharedDocs": "공유 문서",
-	"nav.sharedDecisions": "공유 의사결정",
+	"nav.allDocs": "전체 문서",
+	"nav.allDecisions": "전체 의사결정",
 	"nav.menu": "탐색 메뉴",
 	"nav.openMenu": "탐색 메뉴 열기",
 	"nav.closeMenu": "탐색 메뉴 닫기",
@@ -792,7 +792,6 @@ export const ko = {
 
 	"workspace.scopeFilter": "프로젝트 범위",
 	"workspace.allProjects": "모든 프로젝트",
-	"workspace.rootScope": "워크스페이스",
 	"workspace.chooseTargetProject": "대상 프로젝트",
 
 	"taskDetails.decisions": "결정 사항",

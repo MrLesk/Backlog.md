@@ -1,0 +1,118 @@
+import { type ReactNode, useMemo } from "react";
+import { Link } from "react-router-dom";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
+import { useI18n } from "../contexts/I18nContext";
+import type { ProjectRecordScope } from "../lib/api";
+import { projectPageBase } from "../lib/workspace";
+import { ProjectMark } from "./ProjectMark";
+
+type ScopedRecord = { projectScope?: ProjectRecordScope };
+
+function projectName(project: ProjectRecordScope) {
+	return project.projectName || project.treePath || project.id;
+}
+
+/** The index arrives in project tree order. Keep that order even when dates or filters reorder the rows. */
+export function useRecordProjects(
+	active: readonly ScopedRecord[],
+	archived: readonly ScopedRecord[] | undefined,
+	selected: string | null,
+) {
+	const projects = useMemo(() => {
+		const byId = new Map<string, ProjectRecordScope>();
+		for (const { projectScope } of [...active, ...(archived ?? [])]) {
+			if (projectScope) byId.set(projectScope.id, projectScope);
+		}
+		const own = byId.get(".");
+		if (!own) return [...byId.values()];
+		byId.delete(".");
+		return [own, ...byId.values()];
+	}, [active, archived]);
+	const projectFilter = projects.find((project) => project.id === selected)?.id ?? "";
+	return { projects, projectFilter };
+}
+
+export function RecordProjectFilter({
+	projects,
+	value,
+	onChange,
+}: {
+	projects: ProjectRecordScope[];
+	value: string;
+	onChange: (value: string) => void;
+}) {
+	const { t } = useI18n();
+	if (projects.length < 2) return null;
+	return (
+		<select
+			aria-label={t("workspace.scopeFilter")}
+			value={value}
+			onChange={(event) => onChange(event.target.value)}
+			className="h-8 max-w-full rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
+		>
+			<option value="">{t("workspace.allProjects")}</option>
+			{projects.map((project) => (
+				<option key={project.id} value={project.id}>{projectName(project)}</option>
+			))}
+		</select>
+	);
+}
+
+/** A local project index has no projectScope. A workspace index uses "." for the current root, including a nested one. */
+export function RecordProjects<T extends ScopedRecord>({
+	projects,
+	records,
+	table = false,
+	children,
+}: {
+	projects: ProjectRecordScope[];
+	records: T[];
+	table?: boolean;
+	children: (records: T[], project?: ProjectRecordScope) => ReactNode;
+}) {
+	const { projectId } = useBrowserAccess();
+	if (!projects.length) return children(records);
+	const groups = new Map<string, T[]>();
+	for (const record of records) {
+		const id = record.projectScope?.id ?? ".";
+		const group = groups.get(id);
+		if (group) group.push(record);
+		else groups.set(id, [record]);
+	}
+	return projects.map((project) => {
+		const group = groups.get(project.id);
+		if (!group) return null;
+		const id = project.id === "." ? projectId : project.id;
+		const heading = (
+			<h2 className="flex min-h-9 items-center gap-2 border-t border-line-soft bg-surface-2 panel-gutter py-1.5 text-[13px] font-semibold">
+				{id && <ProjectMark id={id} />}
+				<span className="min-w-0 wrap-anywhere">{projectName(project)}</span>
+				<span className="font-mono text-[11.5px] font-medium text-ink-3">{group.length}</span>
+			</h2>
+		);
+		return (
+			<div key={project.id} role={table ? "rowgroup" : undefined}>
+				{table ? <div role="row"><div role="rowheader">{heading}</div></div> : heading}
+				{children(group, project)}
+			</div>
+		);
+	});
+}
+
+/** "." uses the current router's base. A child project has its own router and must be opened by its full path. */
+export function RecordIndexLink({
+	project,
+	path,
+	indexSearch,
+	...props
+}: {
+	project?: ProjectRecordScope;
+	path: string;
+	indexSearch?: string;
+	className: string;
+	"aria-label"?: string;
+	children: ReactNode;
+}) {
+	if (project && project.id !== ".") return <a href={projectPageBase(project.id) + path} {...props} />;
+	return <Link to={path} state={{ indexSearch }} {...props} />;
+}

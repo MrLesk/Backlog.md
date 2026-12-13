@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useOutletContext, useSearchParams } from "react-router-dom";
+import { useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 import { parseStoredUtcDate } from "../../utils/utc-timestamp";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { DecisionWithDetail } from "../lib/api";
-import { projectPageBase } from "../lib/workspace";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import {
 	DecisionStatusBadge,
@@ -14,6 +13,7 @@ import {
 	ReplacementDecisionLink,
 } from "./DecisionStatus";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
+import { RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
 import StoredDate from "./StoredDate";
 
 interface DecisionLogProps {
@@ -27,7 +27,7 @@ const columns =
 	"grid grid-cols-[12px_minmax(0,1fr)_auto] items-center gap-x-3.5 px-4 sm:grid-cols-[12px_96px_minmax(0,1fr)_96px] sm:px-5 min-[73.8125rem]:grid-cols-[12px_96px_minmax(0,1fr)_250px_96px]";
 
 export default function DecisionLog({ decisions, archivedDecisions, statuses, dateFormat }: DecisionLogProps) {
-	const { apiClient, canWrite, projectId } = useBrowserAccess();
+	const { apiClient, canWrite, workspaceRecords } = useBrowserAccess();
 	const { t } = useI18n();
 	const load = useOutletContext<{ isLoading?: boolean; error?: Error | null } | null>();
 	const location = useLocation();
@@ -65,26 +65,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 	const effectiveError = showingArchived && archivedDecisions === undefined ? archivedError : load?.error;
 	const effectiveLoading = showingArchived && archivedDecisions === undefined ? archivedLoading : load?.isLoading;
 
-	const projectScopes = useMemo(() => {
-		const byId = new Map<string, string>();
-		for (const item of [...decisions, ...(archivedDecisions ?? [])]) {
-			if (!item.projectScope) continue;
-			const label =
-				item.projectScope.id === "."
-					? t("workspace.rootScope")
-					: (item.projectScope.projectName || item.projectScope.treePath || item.projectScope.id);
-			if (!byId.has(item.projectScope.id)) byId.set(item.projectScope.id, label);
-		}
-		return [...byId.entries()]
-			.map(([id, label]) => ({ id, label }))
-			.sort((left, right) => {
-				if (left.id === ".") return -1;
-				if (right.id === ".") return 1;
-				return left.label.localeCompare(right.label);
-			});
-	}, [archivedDecisions, decisions, t]);
-
-	const projectFilter = projectScopes.find((scope) => scope.id === params.get("project"))?.id ?? "";
+	const { projects, projectFilter } = useRecordProjects(decisions, archivedDecisions, params.get("project"));
 	const ordered = useMemo(
 		() =>
 			[...sourceDecisions].sort((a, b) => {
@@ -101,8 +82,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 			(!projectFilter || item.projectScope?.id === projectFilter) &&
 			(!query || item.id.toLowerCase().includes(query) || item.title.toLowerCase().includes(query)),
 	);
-	const localScopeId = projectId ?? ".";
-	const showScopeBadge = projectScopes.length > 0 && !projectFilter;
+	const title = t(workspaceRecords ? "nav.allDecisions" : "nav.decisions");
 
 	function changeFilter(key: string, value: string) {
 		setParams(
@@ -129,8 +109,10 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 	return (
 		<section aria-label={t("decisions.logLabel")} className="text-ink">
 			<RecordIndexHeader
-				title={t("nav.decisions")}
-				count={sourceDecisions.length}
+				title={title}
+				count={status || query || projectFilter
+					? t("common.countOfTotal", { visible: visible.length, total: sourceDecisions.length })
+					: sourceDecisions.length}
 				filter={
 					<div className="flex flex-wrap items-center gap-2">
 						<RecordFilterTabs
@@ -153,21 +135,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 								onChange={(value) => changeFilter("archived", value)}
 							/>
 						)}
-						{projectScopes.length > 1 && (
-							<select
-								aria-label={t("workspace.scopeFilter")}
-								value={projectFilter}
-								onChange={(event) => changeFilter("project", event.target.value)}
-								className="h-8 rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-ink focus-ring"
-							>
-								<option value="">{t("workspace.allProjects")}</option>
-								{projectScopes.map((scope) => (
-									<option key={scope.id} value={scope.id}>
-										{scope.label}
-									</option>
-								))}
-							</select>
-						)}
+						<RecordProjectFilter projects={projects} value={projectFilter} onChange={(value) => changeFilter("project", value)} />
 					</div>
 				}
 				search={{ label: t("decisions.searchDecisions"), value: search, onChange: (value) => changeFilter("q", value) }}
@@ -178,7 +146,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 					{empty}
 				</p>
 			) : (
-				<div role="table" aria-label={t("nav.decisions")}>
+				<div role="table" aria-label={title}>
 					<div role="row" className={`${columns} h-8 border-b border-line-soft section-caption`}>
 						<span role="columnheader" aria-label={t("decisions.decisionStatus")} />
 						<span role="columnheader" className="hidden sm:block">
@@ -190,16 +158,11 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 						</span>
 						<span role="columnheader">{t("common.date")}</span>
 					</div>
-					{visible.map((item) => (
-						<DecisionLogRow
-							key={`${item.projectScope?.id ?? ""}:${item.path ?? item.id}`}
-							item={item}
-							indexSearch={location.search}
-							localScopeId={localScopeId}
-							showScopeBadge={showScopeBadge}
-							dateFormat={dateFormat}
-						/>
-					))}
+					<RecordProjects projects={projects} records={visible} table>
+						{(records) => records.map((item) => (
+							<DecisionLogRow key={item.path ?? item.id} item={item} indexSearch={location.search} dateFormat={dateFormat} />
+						))}
+					</RecordProjects>
 				</div>
 			)}
 		</section>
@@ -209,22 +172,14 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 function DecisionLogRow({
 	item,
 	indexSearch,
-	localScopeId,
-	showScopeBadge,
 	dateFormat,
 }: {
 	item: DecisionWithDetail;
 	indexSearch: string;
-	localScopeId: string;
-	showScopeBadge: boolean;
 	dateFormat?: string;
 }) {
 	const { t } = useI18n();
 	const recordPath = createRecordUrlPath("/decisions", item);
-	const scope = item.projectScope;
-	const crossScopeHref = scope && scope.id !== localScopeId ? `${projectPageBase(scope.id)}${recordPath}` : null;
-	const scopeLabel =
-		scope?.id === "." ? t("workspace.rootScope") : (scope?.projectName || scope?.treePath || scope?.id || "");
 	const linkClassName = `focus-ring wrap-anywhere after:absolute after:inset-0 hover:underline ${
 		item.status.toLowerCase() === "superseded" ? "text-ink-3" : "font-medium"
 	}`;
@@ -242,20 +197,9 @@ function DecisionLogRow({
 				{item.id}
 			</span>
 			<div role="cell" className="flex min-w-0 flex-wrap items-center gap-2">
-				{crossScopeHref ? (
-					<a href={crossScopeHref} className={linkClassName}>
-						{item.title}
-					</a>
-				) : (
-					<Link to={recordPath} state={{ indexSearch }} className={linkClassName}>
-						{item.title}
-					</Link>
-				)}
-				{showScopeBadge && scopeLabel && (
-					<span className="rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-2">
-						{scopeLabel}
-					</span>
-				)}
+				<RecordIndexLink project={item.projectScope} path={recordPath} indexSearch={indexSearch} className={linkClassName}>
+					{item.title}
+				</RecordIndexLink>
 				<span className="block basis-full font-mono text-xs text-ink-3 sm:hidden">{item.id}</span>
 			</div>
 			<div
@@ -266,7 +210,7 @@ function DecisionLogRow({
 				{item.supersededBy && (
 					<span className="text-xs text-ink-3">
 						{t("decisions.byPrefix")}
-						<ReplacementDecisionLink id={item.supersededBy} indexSearch={indexSearch} />
+						<ReplacementDecisionLink project={item.projectScope} id={item.supersededBy} indexSearch={indexSearch} />
 					</span>
 				)}
 			</div>

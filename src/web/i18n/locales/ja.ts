@@ -94,8 +94,8 @@ export const ja = {
 	"nav.docs": "ドキュメント",
 	"nav.decisions": "意思決定",
 	"nav.settings": "設定",
-	"nav.sharedDocs": "共有ドキュメント",
-	"nav.sharedDecisions": "共有の意思決定",
+	"nav.allDocs": "すべてのドキュメント",
+	"nav.allDecisions": "すべての意思決定",
 	"nav.menu": "ナビゲーションメニュー",
 	"nav.openMenu": "ナビゲーションを開く",
 	"nav.closeMenu": "ナビゲーションメニューを閉じる",
@@ -798,7 +798,6 @@ export const ja = {
 
 	"workspace.scopeFilter": "プロジェクト範囲",
 	"workspace.allProjects": "すべてのプロジェクト",
-	"workspace.rootScope": "ワークスペース",
 	"workspace.chooseTargetProject": "移動先プロジェクト",
 
 	"taskDetails.decisions": "決定事項",

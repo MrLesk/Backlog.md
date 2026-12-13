@@ -93,8 +93,8 @@ export const zhCN = {
 	"nav.docs": "文档",
 	"nav.decisions": "决策",
 	"nav.settings": "设置",
-	"nav.sharedDocs": "共享文档",
-	"nav.sharedDecisions": "共享决策",
+	"nav.allDocs": "全部文档",
+	"nav.allDecisions": "全部决策",
 	"nav.menu": "导航菜单",
 	"nav.openMenu": "打开导航",
 	"nav.closeMenu": "关闭导航菜单",
@@ -776,7 +776,6 @@ export const zhCN = {
 
 	"workspace.scopeFilter": "项目范围",
 	"workspace.allProjects": "所有项目",
-	"workspace.rootScope": "工作区",
 	"workspace.chooseTargetProject": "目标项目",
 
 	"taskDetails.decisions": "决策",

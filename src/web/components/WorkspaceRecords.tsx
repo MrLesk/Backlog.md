@@ -53,22 +53,22 @@ export default function WorkspaceRecords() {
 		};
 	}, [projectId, refresh]);
 
-	const localScopeId = projectId ?? ".";
+	// The record index is relative to the queried workspace, including a nested superproject.
 	const ownDocs = useMemo(
-		() => (index?.docs ?? []).filter((doc) => !doc.projectScope || doc.projectScope.id === localScopeId),
-		[index?.docs, localScopeId],
+		() => (index?.docs ?? []).filter((doc) => !doc.projectScope || doc.projectScope.id === "."),
+		[index?.docs],
 	);
 	const ownDecisions = useMemo(
 		() =>
 			(index?.decisions ?? []).filter(
-				(decision) => !decision.projectScope || decision.projectScope.id === localScopeId,
+				(decision) => !decision.projectScope || decision.projectScope.id === ".",
 			),
-		[index?.decisions, localScopeId],
+		[index?.decisions],
 	);
 	// Until the records arrive, the header of the page they belong to names it: this router serves only Docs and Decisions.
 	const waitingHeader = (
 		<PageHeader
-			title={t(pathname.startsWith(APP_PAGES.decisions.path) ? APP_PAGES.decisions.labelKey : APP_PAGES.documents.labelKey)}
+			title={t(pathname.startsWith(APP_PAGES.decisions.path) ? "nav.allDecisions" : "nav.allDocs")}
 		/>
 	);
 	if (error) {

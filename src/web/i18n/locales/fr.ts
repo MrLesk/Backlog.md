@@ -93,8 +93,8 @@ export const fr = {
 	"nav.docs": "Docs",
 	"nav.decisions": "Décisions",
 	"nav.settings": "Paramètres",
-	"nav.sharedDocs": "Docs partagés",
-	"nav.sharedDecisions": "Décisions partagées",
+	"nav.allDocs": "Tous les documents",
+	"nav.allDecisions": "Toutes les décisions",
 	"nav.menu": "Menu de navigation",
 	"nav.openMenu": "Ouvrir la navigation",
 	"nav.closeMenu": "Fermer le menu de navigation",
@@ -795,7 +795,6 @@ export const fr = {
 
 	"workspace.scopeFilter": "Périmètre du projet",
 	"workspace.allProjects": "Tous les projets",
-	"workspace.rootScope": "Espace de travail",
 	"workspace.chooseTargetProject": "Projet cible",
 
 	"taskDetails.decisions": "Décisions",
