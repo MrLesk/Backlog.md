@@ -237,9 +237,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     border-radius: 7px;
 }
 
-/* The field of a property in a task's side column: a select, a field of chips, the dependency field or the due date.
-   Its padding sits in a negative margin, so its text lines up with the values beside it, and its frame shows on hover
-   and while it has focus, so each property reads as its value. */
+/* Inline fields align their values with the surrounding text. Forms and task properties keep the border visible. */
 @utility property-field {
     @apply compact-control;
     margin-left: -0.5rem;
@@ -271,11 +269,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
 
     .property-field {
-        @apply min-h-7 min-w-0 text-[13px] font-normal;
+        @apply ml-0 min-h-8 w-full min-w-0 rounded-control border-line bg-surface px-2.5 text-[13px] font-normal;
     }
 
     .property-field :is(input, textarea) {
-        @apply placeholder:font-sans placeholder:text-[13px];
+        @apply text-[13px] placeholder:font-sans placeholder:text-[13px];
     }
 }
 

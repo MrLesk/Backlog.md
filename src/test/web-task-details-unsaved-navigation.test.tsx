@@ -366,8 +366,9 @@ describe("Task details navigation with unsaved edits", () => {
 		const status = findCombobox(container, "Task status");
 		await selectComboboxOption(status, "In Progress");
 		const prompts = declineOnConfirm();
+		container.querySelector<HTMLInputElement>("input[aria-label='Title']")!.focus();
 		await click(status);
-		await pressKey(status, "Escape");
+		await pressKey(document.activeElement!, "Escape");
 		expect(status.getAttribute("aria-expanded")).toBe("false");
 		expect(prompts).toHaveLength(0);
 		expect(closes).toBe(0);

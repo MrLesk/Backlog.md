@@ -88,6 +88,9 @@ export const COMPACT_SECONDARY_BUTTON = buttonClass({ variant: "secondary", size
 export const COMPACT_DESTRUCTIVE_BUTTON = buttonClass({ variant: "destructive", size: "sm" });
 export const QUIET_CONTROL = buttonClass({ variant: "quiet", size: "sm" });
 
+export const SELECT_TRIGGER =
+	"inline-flex min-h-8 min-w-0 items-center gap-2 rounded-control border border-line bg-surface px-2.5 py-1 text-left text-[13px] font-normal text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:opacity-60";
+
 export const INPUT_FIELD =
 	"h-8 w-full rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-blocked";
 

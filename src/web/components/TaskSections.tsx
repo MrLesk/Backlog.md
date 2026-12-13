@@ -1,13 +1,39 @@
-import { type RefObject, useId } from "react";
+import { type FormEventHandler, type RefObject, useId } from "react";
 import type { AcceptanceCriterion, TaskComment } from "../../types";
 import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { Button, INPUT_FIELD } from "./ui";
+import { DocumentTextIcon, EditPencilIcon, ListIcon } from "./ui/icons";
 import AcceptanceCriteriaEditor from "./AcceptanceCriteriaEditor";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
 import { SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
+
+export function TaskEntryForm({ name, entry, placeholder, onSubmit }: {
+  name: string;
+  entry: string;
+  placeholder?: string;
+  onSubmit: FormEventHandler<HTMLFormElement>;
+}) {
+  const { t } = useI18n();
+  const inputId = useId();
+  return (
+    <form onSubmit={onSubmit} className="flex items-start gap-2">
+      <label htmlFor={inputId} className="sr-only">{t("taskDetails.addEntry", { entry })}</label>
+      <input
+        id={inputId}
+        name={name}
+        data-pending-entry
+        type="text"
+        placeholder={placeholder}
+        className={`${INPUT_FIELD} min-w-0 flex-1`}
+      />
+      <Button type="submit">{t("common.add")}</Button>
+    </form>
+  );
+}
 
 export function TaskChecklistSection({
   definition = false, items, isEditing, canToggle, disableToggle, onChange, onToggle,
@@ -101,20 +127,33 @@ function MarkdownText({ source, theme }: { source: string; theme: "light" | "dar
   );
 }
 
-/** An optional section starts collapsed only when opening an editor with an empty value. */
-export function TaskTextSection({ title, value, onChange, isEditing, emptyText, placeholder }: {
-  title: string;
+const sectionIcons = {
+  description: null,
+  implementationPlan: ListIcon,
+  implementationNotes: EditPencilIcon,
+  finalSummary: DocumentTextIcon,
+};
+
+/** The description stays open. Other sections start collapsed when they are empty. */
+export function TaskTextSection({ field, value, onChange, isEditing }: {
+  field: keyof typeof sectionIcons;
   value: string;
   onChange: (value: string) => void;
   isEditing: boolean;
-  emptyText?: string;
-  placeholder?: string;
 }) {
   const { theme } = useTheme();
-  const optional = emptyText === undefined;
+  const { t } = useI18n();
+  const optional = field !== "description";
   if (!isEditing && optional && !value.trim()) return null;
+
+  const title = t(`taskDetails.${field}`);
+  const Icon = sectionIcons[field];
   return (
-    <TaskSection title={title} collapsible={optional && isEditing} initiallyExpanded={Boolean(value.trim())}>
+    <TaskSection
+      title={isEditing && Icon ? <><Icon className="size-4 shrink-0" />{title}</> : title}
+      collapsible={optional && isEditing}
+      initiallyExpanded={Boolean(value.trim())}
+    >
       {isEditing ? (
         <MarkdownEditor
           value={value}
@@ -123,9 +162,9 @@ export function TaskTextSection({ title, value, onChange, isEditing, emptyText, 
           compact
           defaultMode="write"
           height={optional ? 144 : 180}
-          placeholder={placeholder}
+          placeholder={field === "finalSummary" ? t("taskDetails.finalSummaryPlaceholder") : undefined}
         />
-      ) : value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{emptyText}</p>}
+      ) : value ? <MarkdownText source={value} theme={theme} /> : <p className="text-sm text-ink-3">{t("taskDetails.noDescription")}</p>}
     </TaskSection>
   );
 }

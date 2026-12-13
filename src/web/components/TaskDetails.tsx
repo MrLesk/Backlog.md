@@ -1208,11 +1208,10 @@ export default function TaskDetails({
   const sections = (
     <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
       <TaskTextSection
-        title={t("taskDetails.description")}
+        field="description"
         value={description}
         onChange={setDescription}
         isEditing={isEditing}
-        emptyText={t("taskDetails.noDescription")}
       />
 
       {hasOpenQuestions && questionsBlock}
@@ -1278,8 +1277,8 @@ export default function TaskDetails({
         </TaskSection>
       )}
 
-      <TaskTextSection title={t("taskDetails.implementationPlan")} value={plan} onChange={setPlan} isEditing={isEditing} />
-      <TaskTextSection title={t("taskDetails.implementationNotes")} value={notes} onChange={setNotes} isEditing={isEditing} />
+      <TaskTextSection field="implementationPlan" value={plan} onChange={setPlan} isEditing={isEditing} />
+      <TaskTextSection field="implementationNotes" value={notes} onChange={setNotes} isEditing={isEditing} />
 
       {task && (
         <TaskComments
@@ -1301,11 +1300,10 @@ export default function TaskDetails({
       )}
 
       <TaskTextSection
-        title={t("taskDetails.finalSummary")}
+        field="finalSummary"
         value={finalSummary}
         onChange={setFinalSummary}
         isEditing={isEditing}
-        placeholder={t("taskDetails.finalSummaryPlaceholder")}
       />
     </fieldset>
   );

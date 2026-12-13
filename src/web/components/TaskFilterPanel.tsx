@@ -57,11 +57,10 @@ function FilterSelect({ name, label, value, options, onChange }: FilterSelectPro
 			onChange={onChange}
 			showCaret
 			wrapperClassName={`relative ${DROPDOWN_CLASS}`}
-			triggerClassName="flex h-8 w-full items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-sm text-ink transition-colors duration-200 hover:bg-hover focus-ring"
 			menuClassName="min-w-full max-w-72 max-h-56"
 		>
 			<span>{name}</span>
-			<span className="ml-auto truncate text-xs text-ink-3">{choice}</span>
+			<span className="ml-auto truncate text-ink-3">{choice}</span>
 		</SelectPopover>
 	);
 }

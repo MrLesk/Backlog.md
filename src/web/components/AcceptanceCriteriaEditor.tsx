@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { type AcceptanceCriterion } from "../../types";
 import { normalizeAcceptanceCriterionText } from "../../utils/acceptance-criteria.ts";
 import { useI18n } from "../contexts/I18nContext";
+import { Button, INPUT_FIELD } from "./ui";
+
+const ITEM_FIELD = `${INPUT_FIELD} min-h-8 min-w-0 flex-1 resize-none overflow-hidden py-1 leading-5`;
 
 interface Props {
   criteria: AcceptanceCriterion[];
@@ -131,7 +134,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               onInput={(e) => autoResize(e.currentTarget)}
-              className="min-w-0 flex-1 resize-none overflow-hidden rounded-control border border-line bg-surface px-2 py-1 text-sm leading-5 text-ink placeholder:text-ink-3 focus-ring"
+              className={ITEM_FIELD}
             />
             <button
               type="button"
@@ -142,7 +145,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             </button>
           </li>
         ))}
-        <li className="flex items-center gap-2">
+        <li className="flex items-start gap-2">
           <textarea
             ref={newRef}
             rows={1}
@@ -156,15 +159,9 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             onPaste={handlePaste}
             onInput={(e) => autoResize(e.currentTarget)}
             placeholder={t("taskDetails.newCriterion")}
-            className="min-w-0 flex-1 resize-none overflow-hidden rounded-control border border-line bg-surface px-2 py-1 text-sm leading-5 text-ink placeholder:text-ink-3 focus-ring"
+            className={ITEM_FIELD}
           />
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="shrink-0 rounded-control border border-line bg-surface px-2.5 py-1 text-sm font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
-          >
-            {t("common.add")}
-          </button>
+          <Button onClick={handleAdd}>{t("common.add")}</Button>
         </li>
       </ul>
       {error && <p role="alert" className="text-sm text-blocked">{error}</p>}

@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { buttonClass, POPOVER_ITEM, POPOVER_MENU } from "./ui";
+import { ChevronDownIcon, POPOVER_ITEM, POPOVER_MENU } from "./ui";
+import { SELECT_TRIGGER } from "./ui/controls";
 
 interface LabelFilterDropdownProps {
 	availableLabels: string[];
@@ -75,18 +76,17 @@ export default function LabelFilterDropdown({
 				onClick={() => setIsOpen((open) => !open)}
 				aria-expanded={isOpen}
 				aria-controls={menuId}
-				className={buttonClass({ variant: "secondary", className: `${className} justify-between text-left font-normal` })}
+				className={`${SELECT_TRIGGER} ${className}`}
 			>
-				<div className="flex items-center justify-between gap-2">
-					<span>{effectiveLabel}</span>
-					<span className="truncate text-xs text-ink-3">
-						{selectedLabels.length === 0
-							? effectiveEmptyLabel
-							: selectedLabels.length === 1
-								? selectedLabels[0]
-								: t("tasks.selectedCount", { count: selectedLabels.length })}
-					</span>
-				</div>
+				<span>{effectiveLabel}</span>
+				<span className="ml-auto truncate text-ink-3">
+					{selectedLabels.length === 0
+						? effectiveEmptyLabel
+						: selectedLabels.length === 1
+							? selectedLabels[0]
+							: t("tasks.selectedCount", { count: selectedLabels.length })}
+				</span>
+				<ChevronDownIcon className={`size-3.5 shrink-0 text-ink-3 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
 			</button>
 			{isOpen && (
 				<div

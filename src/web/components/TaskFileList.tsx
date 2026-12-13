@@ -1,4 +1,4 @@
-import { type FormEvent, useId } from "react";
+import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -8,7 +8,8 @@ import type { GromaReference } from "../../types/groma.ts";
 import { architectureLink } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
-import { TaskPanel } from "./TaskPageLayout";
+import { TaskSection } from "./TaskPageLayout";
+import { TaskEntryForm } from "./TaskSections";
 import { ArchitectureIcon } from "./ui/icons";
 
 interface TaskFileListProps {
@@ -56,7 +57,6 @@ export default function TaskFileList({
 }: TaskFileListProps) {
 	const { apiClient } = useBrowserAccess();
 	const { t } = useI18n();
-	const inputId = useId();
 	const editor = useOpenInEditor();
 
 	const addEntry = (event: FormEvent<HTMLFormElement>) => {
@@ -71,7 +71,7 @@ export default function TaskFileList({
 	};
 
 	return (
-		<TaskPanel title={title} count={items.length}>
+		<TaskSection title={title} detail={items.length > 0 && <span className="section-caption">{items.length}</span>}>
 			{items.length > 0 ? (
 				<ul role="list" className={`-mx-1.5 flex flex-col gap-px ${scrolls ? "max-h-64 overflow-y-auto overscroll-contain" : ""}`}>
 					{items.map((item, index) => {
@@ -121,28 +121,8 @@ export default function TaskFileList({
 				<p className="text-xs text-ink-3">{emptyText}</p>
 			) : null}
 			{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
-			{onAdd && (
-				<form onSubmit={addEntry} className="flex gap-1.5">
-					<label htmlFor={inputId} className="sr-only">
-						{t("taskDetails.addEntry", { entry: entryName })}
-					</label>
-					<input
-						id={inputId}
-						name="entry"
-						data-pending-entry
-						type="text"
-						placeholder={addPlaceholder}
-						className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"
-					/>
-					<button
-						type="submit"
-						className="h-8 shrink-0 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
-					>
-						{t("common.add")}
-					</button>
-				</form>
-			)}
-		</TaskPanel>
+			{onAdd && <TaskEntryForm name="entry" entry={entryName} placeholder={addPlaceholder} onSubmit={addEntry} />}
+		</TaskSection>
 	);
 }
 

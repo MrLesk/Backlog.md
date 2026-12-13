@@ -25,6 +25,24 @@ export function ArchitectureIcon({ className = "size-3.5 shrink-0" }: IconProps 
 	);
 }
 
+export function ListIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+			<path d="M6 3.5h7.5M6 8h7.5M6 12.5h7.5" />
+			<path d="M2.5 3.5h.1M2.5 8h.1M2.5 12.5h.1" strokeWidth="2" />
+		</svg>
+	);
+}
+
+export function DocumentTextIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M9 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V6L9 1.5Z" />
+			<path d="M9 1.5V6h4.5M5.5 8.5h5m-5 3h3" />
+		</svg>
+	);
+}
+
 export function PlusIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
 	return (
 		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

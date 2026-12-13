@@ -1,4 +1,4 @@
-import React, { useId, useMemo } from "react";
+import React, { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { normalizeDecisionReferenceInput } from "../../core/record-links";
 import type { LinkedDecisionSummary, Task } from "../../types";
@@ -10,7 +10,8 @@ import type { BrowserTaskDetail } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import { DecisionStatusMark } from "./DecisionStatus";
 import TaskFileList from "./TaskFileList";
-import { TaskPanel } from "./TaskPageLayout";
+import { TaskSection } from "./TaskPageLayout";
+import { TaskEntryForm } from "./TaskSections";
 
 export default function TaskReferences({
   task, references, modifiedFiles, decisions, resolved, fileViewer, onChange,
@@ -96,7 +97,6 @@ function TaskDecisionsPanel({
   const { t } = useI18n();
   const { sections } = useBrowserAccess();
   const recordLinkIndices = useRecordLinkIndices();
-  const inputId = useId();
   const resolvedByKey = useMemo(() => {
     const map = new Map<string, LinkedDecisionSummary>();
     for (const item of resolved) {
@@ -156,33 +156,20 @@ function TaskDecisionsPanel({
   }
 
   return (
-    <TaskPanel title={t("taskDetails.decisions")} count={items.length}>
+    <TaskSection title={t("taskDetails.decisions")} detail={items.length > 0 && <span className="section-caption">{items.length}</span>}>
       {items.length > 0 && (
         <ul role="list" className="-mx-1.5 flex flex-col gap-px">
           {items.map(renderDecision)}
         </ul>
       )}
       {onAdd && (
-        <form onSubmit={handleSubmit} className="flex gap-1.5">
-          <label htmlFor={inputId} className="sr-only">
-            {t("taskDetails.addEntry", { entry: t("taskDetails.entryDecision") })}
-          </label>
-          <input
-            id={inputId}
-            name="decisionEntry"
-            data-pending-entry
-            type="text"
-            placeholder={t("taskDetails.decisionPlaceholder")}
-            className="h-8 min-w-0 flex-1 rounded-control border border-line bg-surface px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus-ring"
-          />
-          <button
-            type="submit"
-            className="h-8 shrink-0 rounded-control border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors duration-200 hover:bg-hover focus-ring"
-          >
-            {t("common.add")}
-          </button>
-        </form>
+        <TaskEntryForm
+          name="decisionEntry"
+          entry={t("taskDetails.entryDecision")}
+          placeholder={t("taskDetails.decisionPlaceholder")}
+          onSubmit={handleSubmit}
+        />
       )}
-    </TaskPanel>
+    </TaskSection>
   );
 }

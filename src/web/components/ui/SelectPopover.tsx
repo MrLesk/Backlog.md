@@ -8,7 +8,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { POPOVER_ITEM, POPOVER_MENU } from "./controls";
+import { POPOVER_ITEM, POPOVER_MENU, SELECT_TRIGGER } from "./controls";
 
 export interface SelectChoice {
 	value: string;
@@ -80,7 +80,7 @@ export default function SelectPopover({
 	describedBy,
 	invalid = false,
 	wrapperClassName = "relative inline-flex min-w-0",
-	triggerClassName = "inline-flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink transition-colors duration-200 hover:bg-hover focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:opacity-60",
+	triggerClassName = `${SELECT_TRIGGER} w-full justify-between`,
 	menuClassName = "min-w-44 max-w-72 max-h-64",
 	side = "auto",
 	align = "start",
@@ -105,6 +105,8 @@ export default function SelectPopover({
 
 	const openMenu = (initialIndex = selectedIndex) => {
 		if (disabled || saving || visibleChoices.length === 0) return;
+		// WebKit can leave focus on the task after a click. The open combobox must receive Escape and arrow keys.
+		buttonRef.current?.focus({ preventScroll: true });
 		setResolvedSide(computePopoverSide(side, buttonRef.current));
 		setActiveIndex(Math.max(0, Math.min(initialIndex, visibleChoices.length - 1)));
 		setIsOpen(true);

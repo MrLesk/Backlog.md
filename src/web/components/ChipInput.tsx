@@ -86,14 +86,12 @@ const ChipInput: React.FC<ChipInputProps> = ({ value, onChange, placeholder, lab
     onChange(value.filter((_, i) => i !== index));
   };
 
-  // A quiet field, as the property values beside it: its frame shows on hover and focus. The property list names it
-  // on screen, so its own label is for screen readers only.
   return (
     <div className="w-full">
       <label htmlFor={inputId} className="sr-only">
         {label || name}
       </label>
-      <div className={`relative property-field py-0.5 focus-within:bg-surface ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}>
+      <div className={`relative flex items-center property-field py-0.5 focus-within:bg-surface ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}>
         <div className="flex w-full flex-wrap items-center gap-1">
           {value.map((item, index) => (
             <span

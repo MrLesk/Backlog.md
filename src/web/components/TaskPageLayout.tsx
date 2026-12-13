@@ -331,7 +331,7 @@ export function TaskColumns({
 	const { t } = useI18n();
 	const isPanel = presentation === "panel";
 	const reading = (
-		<div key="reading" className={`flex min-w-0 flex-col gap-[22px] ${isPanel ? "" : "@2xl:col-start-1 @2xl:row-start-1 @2xl:row-span-3"}`}>
+		<div key="reading" className={`flex min-w-0 flex-col gap-6 ${isPanel ? "" : "@2xl:col-start-1 @2xl:row-start-1 @2xl:row-span-3"}`}>
 			{main}
 		</div>
 	);
@@ -342,17 +342,18 @@ export function TaskColumns({
 	);
 	return (
 		<div className="@container">
-			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @2xl:grid @2xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start @2xl:gap-x-8 @2xl:gap-y-3"}>
+			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @2xl:grid @2xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start @2xl:gap-x-8 @2xl:gap-y-6"}>
 				{viewingFile ? [reading, propertyList] : [propertyList, reading]}
-				<div className={`flex min-w-0 flex-col gap-3 empty:hidden ${isPanel ? "" : "@2xl:col-start-2 @2xl:row-start-2"}`}>{files}</div>
+				<div className={`flex min-w-0 flex-col gap-6 empty:hidden ${isPanel ? "" : "@2xl:col-start-2 @2xl:row-start-2"}`}>{files}</div>
 			</div>
 		</div>
 	);
 }
 
-/** A section of the reading column: a caption, an optional detail beside it, and the content. */
-export function TaskSection({ title, detail, collapsible, initiallyExpanded = false, children }: {
-	title: string;
+/** Task sections share a heading and spacing in both columns. */
+export function TaskSection({ title, detail, hideTitle, collapsible, initiallyExpanded = false, children }: {
+	title: ReactNode;
+	hideTitle?: boolean;
 	detail?: ReactNode;
 	collapsible?: boolean;
 	initiallyExpanded?: boolean;
@@ -366,9 +367,9 @@ export function TaskSection({ title, detail, collapsible, initiallyExpanded = fa
 				<h3 id={headingId}>
 					<button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
 						className="flex w-full items-center gap-2 rounded-control py-2 text-left text-[13px] font-medium text-ink-2 hover:text-ink focus-ring">
-						<ChevronRightIcon className={`size-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`} />
 						{title}
 						{detail}
+						<ChevronRightIcon className={`ml-auto size-3.5 shrink-0 text-ink-3 ${expanded ? "rotate-90" : ""}`} />
 					</button>
 				</h3>
 				{expanded && <div className="pb-3">{children}</div>}
@@ -377,26 +378,12 @@ export function TaskSection({ title, detail, collapsible, initiallyExpanded = fa
 	}
 	return (
 		<section aria-labelledby={headingId} className="task-section flex min-w-0 flex-col gap-2">
-			<div className="flex min-h-5 items-center gap-2">
+			<div className={hideTitle ? "sr-only" : "flex min-h-5 items-center gap-2"}>
 				<h3 id={headingId} className="section-caption">
 					{title}
 				</h3>
 				{detail}
 			</div>
-			{children}
-		</section>
-	);
-}
-
-/** A panel of the side column: Properties, or a list of files. */
-export function TaskPanel({ title, count, plain = false, children }: { title: string; count?: number; plain?: boolean; children: ReactNode }) {
-	const headingId = useId();
-	return (
-		<section aria-labelledby={headingId} className={plain ? "min-w-0" : "task-panel flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-line px-4 py-3.5"}>
-			<h3 id={headingId} className={plain ? "sr-only" : "section-caption flex items-center gap-2"}>
-				{title}
-				{count !== undefined && count > 0 && <span className="tracking-normal">{count}</span>}
-			</h3>
 			{children}
 		</section>
 	);

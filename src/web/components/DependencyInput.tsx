@@ -107,7 +107,6 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
     return <p className="font-mono text-xs font-normal text-ink-3">{t('common.none')}</p>;
   }
 
-  // A quiet field, as the property values beside it: its frame shows on hover and focus.
   return (
     <div className="w-full">
       {resolvedLabel ? (
@@ -115,7 +114,7 @@ const DependencyInput: React.FC<DependencyInputProps> = ({ value, onChange, avai
           {resolvedLabel}
         </label>
       ) : null}
-      <div className="relative property-field focus-within:bg-surface">
+      <div className={onChange ? "relative grid items-center property-field" : undefined}>
         <div className="max-h-60 overflow-auto py-0.5">
           {value.length > 0 && (
             <div className="flex flex-wrap gap-1 py-0.5">

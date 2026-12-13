@@ -4,7 +4,7 @@ import { isWorkingCopyTask, type Milestone, type Task } from "../../types";
 import { type TranslateFn, type TranslatePluralFn, useI18n } from "../contexts/I18nContext";
 import type { TaskPresentation } from "../lib/task-links";
 import TaskLink from "./TaskLink";
-import { TaskPanel } from "./TaskPageLayout";
+import { TaskSection } from "./TaskPageLayout";
 import PropertySelect from "./PropertySelect";
 import ChipInput from "./ChipInput";
 import DependencyInput from "./DependencyInput";
@@ -177,7 +177,7 @@ export default function TaskProperties({
           describedBy={typeUpdateError ? typeErrorId : undefined}
           invalid={Boolean(typeUpdateError)}
         >
-          {typeSelectionValue ? <span className={TYPE_CHIP}>{typeSelectionValue}</span> : <PropertyText value="" />}
+          <PropertyText value={typeSelectionValue} />
         </PropertySelect>
       ) : typeSelectionValue ? (
         <span className={TYPE_CHIP}>{typeSelectionValue}</span>
@@ -250,9 +250,9 @@ export default function TaskProperties({
   );
 
   return (
-    <TaskPanel title={t("common.properties")} plain={presentation === "panel"}>
+    <TaskSection title={t("common.properties")} hideTitle={presentation === "panel"}>
       <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
-        <dl className="task-properties grid min-w-0 items-start gap-x-6 gap-y-1.5">
+        <dl className="task-properties grid min-w-0 items-start gap-x-6 gap-y-2">
           <PropertyRow label={t("common.status")}>
             {canChangeProperties && !isOpenDraft ? (
               <PropertySelect
@@ -293,7 +293,7 @@ export default function TaskProperties({
                 aria-label={t("taskDetails.dueDate")}
                 value={dueDate}
                 onChange={(event) => onDueDateChange(event.target.value)}
-                className="property-field font-mono text-xs text-ink"
+                className="property-field text-ink"
               />
             </PropertyRow>
           ) : (
@@ -324,7 +324,7 @@ export default function TaskProperties({
           </p>
         )}
       </fieldset>
-    </TaskPanel>
+    </TaskSection>
   );
 }
 
@@ -358,8 +358,8 @@ const LABEL_CHIP = "rounded-chip bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-m
 function PropertyRow({ label, children, fullWidth }: { label: string; children: React.ReactNode; fullWidth?: boolean }) {
   return (
     <div className={`grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-2 ${fullWidth ? "col-span-full" : ""}`}>
-      <dt className="flex min-h-[28px] items-center text-[12.5px] text-ink-3 wrap-anywhere">{label}</dt>
-      <dd className="flex min-h-[28px] min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-ink">{children}</dd>
+      <dt className="flex min-h-8 items-center text-[13px] text-ink-2 wrap-anywhere">{label}</dt>
+      <dd className="flex min-h-8 min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-ink">{children}</dd>
     </div>
   );
 }
@@ -383,7 +383,7 @@ function ReadinessMark({ isReady }: { isReady: boolean }) {
 /** A property's value as text; an empty one reads None. */
 function PropertyText({ value, mono = false }: { value: string; mono?: boolean }) {
   const { t } = useI18n();
-  if (!value) return <span className="font-mono text-xs font-normal text-ink-3">{t("common.none")}</span>;
+  if (!value) return <span className="font-normal text-ink-3">{t("common.none")}</span>;
   return <span className={`min-w-0 wrap-anywhere ${mono ? "font-mono text-xs font-normal text-ink-2" : ""}`}>{value}</span>;
 }
 
