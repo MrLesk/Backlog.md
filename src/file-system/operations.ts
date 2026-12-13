@@ -1713,10 +1713,9 @@ export class FileSystem {
 			return (
 				await Array.fromAsync(new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: draftsDir, followSymlinks: true }))
 			).sort();
-		} catch {
-			// A directory that cannot be scanned is a finding, not an empty store: surface it so
-			// doctor never reports draft identities as healthy without having checked them.
-			unreadable?.push(draftsDir);
+		} catch (error) {
+			// A fresh checkout can lack the empty drafts folder. Other scan failures still need review.
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable?.push(draftsDir);
 			return [];
 		}
 	}

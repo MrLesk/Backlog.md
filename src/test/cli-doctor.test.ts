@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmod, mkdir, readdir, unlink } from "node:fs/promises";
+import { chmod, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -132,9 +132,20 @@ describe("backlog doctor", () => {
 		expect(remainingDrafts).toEqual(["draft-01 - Beta.md", "draft-1 - Alpha.md"]);
 	});
 
+	it("accepts a checkout without a drafts directory and leaves it absent", async () => {
+		await removeDuplicateTasks();
+		const draftsDir = await core.filesystem.getDraftsDir();
+		await rmdir(draftsDir);
+
+		const result = await $`bun ${cliPath} doctor`.cwd(testDir).quiet().nothrow();
+		expect(result.exitCode).toBe(0);
+		await expect(readdir(draftsDir)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
 	it.skipIf(process.platform === "win32")(
 		"surfaces an unscannable drafts directory as a finding instead of reporting healthy",
 		async () => {
+			await removeDuplicateTasks();
 			const draftsDir = await core.filesystem.getDraftsDir();
 			// chmod is a no-op for root, so confirm the directory really became unreadable first.
 			await chmod(draftsDir, 0o000);
