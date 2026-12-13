@@ -83,7 +83,7 @@ export async function openQuestionDecision(
 	const record = edits
 		? await core.promoteTaskAnswer(task.id, question.index, edits)
 		: question.decisionId
-			? await core.getDecision(question.decisionId)
+			? await core.getAnswerDecision(question.decisionId)
 			: null;
 	if (!record || !sameSourceQuestion(record.sourceQuestion, { taskId: task.id, index: question.index })) {
 		throw new Error("The project decision for this answer is no longer available.");

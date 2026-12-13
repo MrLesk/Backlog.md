@@ -1,7 +1,9 @@
 import type { Decision, Document, Task } from "../../types/index.ts";
 import { decisionIdKey } from "../../utils/decision-id.ts";
 import { documentIdKey } from "../../utils/document-id.ts";
+import { splitProjectReference } from "../../utils/record-reference.ts";
 import { canonicalTaskId } from "../../utils/task-id.ts";
+import { recordPageBase } from "../lib/workspace.ts";
 import { createRecordUrlPath } from "./urlHelpers.ts";
 
 /** Canonical task ID -> the task it identifies. */
@@ -96,7 +98,7 @@ type MarkdownNode = {
 };
 
 /** Covers every ID shape `isValidTaskId` accepts, including legacy non-numeric bodies. */
-const TASK_ID_CANDIDATE = /[A-Za-z]+-[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*/g;
+const TASK_ID_CANDIDATE = /(?:(?:\.|[A-Za-z0-9][A-Za-z0-9_-]*)::)?[A-Za-z]+-[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*/g;
 /** A candidate preceded by one of these is part of a longer identifier or path. */
 const PRECEDING_REJECT = /[\p{L}\p{N}\p{M}_\-/\\.]$/u;
 /** A candidate followed by an identifier character or a file extension is not an ID reference. */
@@ -119,6 +121,13 @@ function resolveCandidateLink(
 	candidate: string,
 	indices: RecordLinkIndices,
 ): { url: string; hProperties: Record<string, string> } | null {
+	const { project, id } = splitProjectReference(candidate);
+	if (project) {
+		if (!/^(?:doc|decision)-\d+$/i.test(id)) return null;
+		const base = /^doc-/i.test(id) ? "/documentation" : "/decisions";
+		const url = recordPageBase(project) + createRecordUrlPath(base, { id, title: "" });
+		return { url, hProperties: { dataRecordProject: project } };
+	}
 	const task = resolveTaskReference(indices.tasks, candidate);
 	if (task) {
 		return {
@@ -166,7 +175,7 @@ function splitRecordIds(value: string, indices: RecordLinkIndices): MarkdownNode
 		const preceding = value.slice(Math.max(0, start - 2), start);
 		const following = value.slice(end, end + 3);
 		const target =
-			!PRECEDING_REJECT.test(preceding) && !FOLLOWING_REJECT.test(following)
+			preceding !== "::" && !PRECEDING_REJECT.test(preceding) && !FOLLOWING_REJECT.test(following)
 				? resolveCandidateLink(candidate, indices)
 				: null;
 

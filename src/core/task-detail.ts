@@ -5,11 +5,14 @@ import type {
 	Task,
 	TaskDecisionNotice,
 } from "../types/index.ts";
+import { questionOwner } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
+import { projectReference, splitProjectReference } from "../utils/record-reference.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { Core } from "./backlog.ts";
+import type { Library } from "./content-reader.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
 import { evaluateTaskGoverningDecisions, resolveTaskDocuments } from "./record-links.ts";
 import {
@@ -148,6 +151,46 @@ export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem 
 	};
 }
 
+/** Local IDs can repeat in every checkout. Only read an outside project if the task names it explicitly. */
+async function linkedProjects(core: Core, task: Task): Promise<Library> {
+	const references = [
+		...(task.documentation ?? []),
+		...(task.decisions ?? []),
+		...(task.questions ?? []).map((question) => question.decisionId ?? ""),
+	];
+	const projects = new Set<string>();
+	for (const reference of references) {
+		const { project } = splitProjectReference(reference);
+		if (project) projects.add(project);
+	}
+	const records: Library = { documents: [], decisions: [] };
+	if (!projects.size || task.fieldSources?.content) return records;
+	const scope = await core.recordWorkspace();
+	if (!scope) return records;
+	for (const project of projects) {
+		const owner = scope.open(project);
+		if (!owner) continue;
+		const [docs, active, archived] = await Promise.all([
+			owner.fs.listStoredDocuments(),
+			owner.fs.listDecisions(),
+			owner.fs.listArchivedDecisions(),
+		]);
+		for (const doc of docs) {
+			if (doc.kind !== "file" && !doc.excludedFromBacklog)
+				records.documents.push({ ...doc, id: projectReference(project, doc.id) });
+		}
+		for (const decision of [...active, ...archived]) {
+			records.decisions.push({
+				...decision,
+				id: projectReference(project, decision.id),
+				supersededBy: decision.supersededBy && projectReference(project, decision.supersededBy),
+				sourceQuestion: questionOwner(decision) === scope.current ? decision.sourceQuestion : undefined,
+			});
+		}
+	}
+	return records;
+}
+
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */
 export async function loadTaskDetail(
 	core: Core,
@@ -160,12 +203,13 @@ export async function loadTaskDetail(
 		? { tasks: related.tasks, archivedTasks: related.archivedTasks, statuses: (await core.fs.loadConfig())?.statuses }
 		: await loadTaskCorpus(core, { includeCrossBranch: options.includeCrossBranch, refreshCrossBranch: false });
 	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft });
+	const linked = await linkedProjects(core, task);
 	if (task.documentation?.length) {
 		const documents = related?.documents ?? [
 			...(await core.fs.listDocuments()),
 			...(await core.fs.listArchivedDocuments()),
 		];
-		detail.resolvedDocuments = resolveTaskDocuments(core, task, documents);
+		detail.resolvedDocuments = resolveTaskDocuments(core, task, [...documents, ...linked.documents]);
 	}
 	const hasLinkedQuestions = task.questions?.some((q) => q.decisionId) ?? false;
 	const hasGoverningDecisions = (task.decisions?.length ?? 0) > 0;
@@ -174,6 +218,7 @@ export async function loadTaskDetail(
 	const [active, archived] = related
 		? [related.decisions.filter((item) => !item.archived), related.decisions.filter((item) => item.archived)]
 		: await Promise.all([core.filesystem.listDecisions(), core.filesystem.listArchivedDecisions()]);
+	for (const decision of linked.decisions) (decision.archived ? archived : active).push(decision);
 	return { ...detail, ...resolveTaskDecisionLinks(task, detail.capabilities, active, archived) };
 }
 

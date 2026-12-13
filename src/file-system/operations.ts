@@ -57,7 +57,7 @@ import {
 } from "../utils/document-path.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import type { DraftIdentityFindings } from "../utils/duplicate-detection.ts";
-import { AmbiguousIdError, isAmbiguousIdError } from "../utils/entity-id.ts";
+import { AmbiguousIdError, isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
 import { isWithin } from "../utils/path-within.ts";
 import {
 	buildGlobPattern,
@@ -342,6 +342,17 @@ export function newTaskLockError(taskId: string): Error {
 
 export function taskLockErrorMessage(taskId: string): string {
 	return `Edit failed: ${taskId} is being modified by another process; retry if appropriate.`;
+}
+
+/** Recovery needs both copies if an outside edit prevented a link from being restored. */
+export class IncompleteMoveError extends RecordRefusedError {}
+
+/** A workspace move publishes the new file before changing links, then removes the original last. */
+export interface RecordMoveLinks {
+	linkHashes?: Record<string, string>;
+	rewriteBody(body: string): string;
+	sourceQuestion?: string;
+	updateLinks(removeSource: () => Promise<void>): Promise<void>;
 }
 
 /**
@@ -1100,9 +1111,9 @@ export class FileSystem {
 		return filepath;
 	}
 
-	/** Called under the record lock after an external editor has returned. */
-	async publishEditorSave(path: string, before: string, after: string, id: string): Promise<void> {
-		if ((await Bun.file(path).text()) !== before) throw new TaskChangedError(id);
+	/** Replace only the version that was read. The caller holds its record lock. */
+	async writeRecordIfUnchanged(path: string, before: string, after: string, id: string): Promise<void> {
+		if ((await readFile(path, "utf8")) !== before) throw new TaskChangedError(id);
 		await this.writeRecordFile(path, after, path);
 	}
 
@@ -1884,12 +1895,63 @@ export class FileSystem {
 		return result;
 	}
 
+	/** Find every local task or draft that can survive a move, including completed and archived work.
+	 * An unreadable directory cannot be assumed to have no links. */
+	async taskFilesForRecordMove() {
+		const prefix = (await this.loadConfig())?.prefixes?.task ?? "task";
+		const files: { path: string; draft: boolean }[] = [];
+		const scan = async (directory: string, draft: boolean) => {
+			const pattern = buildGlobPattern(draft ? "draft" : prefix.toLowerCase());
+			try {
+				for await (const name of new Bun.Glob(pattern).scan({ cwd: directory, followSymlinks: true })) {
+					files.push({ path: join(directory, name), draft });
+				}
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+		};
+		for (const directory of [this.tasksDir, this.completedTasksDir, this.archiveTasksDir]) await scan(directory, false);
+		for (const directory of [await this.getDraftsDir(), await this.getArchiveDraftsDir()]) await scan(directory, true);
+		return files;
+	}
+
+	private async finishRecordMove(
+		links: RecordMoveLinks,
+		from: string | undefined,
+		bytes: Buffer | undefined,
+		destination: { path: string; content: string; created: boolean },
+	) {
+		async function checkDestination() {
+			if ((await readFile(destination.path, "utf8")) !== destination.content) {
+				throw new IncompleteMoveError(
+					`The destination changed during the move. Check both copies before retrying: ${destination.path}`,
+				);
+			}
+		}
+
+		try {
+			await links.updateLinks(async () => {
+				await checkDestination();
+				if (!from || !bytes) return;
+				if (!(await readFile(from)).equals(bytes)) throw new Error("The source changed during the move. Try again.");
+				await unlink(from);
+			});
+		} catch (error) {
+			if (destination.created && !(error instanceof IncompleteMoveError)) {
+				await checkDestination();
+				await unlink(destination.path);
+			}
+			throw error;
+		}
+	}
+
 	/** Publish at the destination before consuming the exact source. The temporary receipt makes an interrupted move retryable across volumes. */
 	async moveDecisionToWorkspace(
 		record: Decision | null,
 		destination: FileSystem,
 		workspaceId: string,
 		projectId: string,
+		links: RecordMoveLinks,
 		pending?: Decision,
 	): Promise<Decision> {
 		let target: string;
@@ -1914,22 +1976,18 @@ export class FileSystem {
 					id: workspaceId,
 					source_project: projectId,
 					source_decision: record.id,
-					promotion_pending: { sourceHash, sourceFile: basename(from) },
-				}) + original.slice(header.length);
+					source_question: links.sourceQuestion,
+					promotion_pending: {
+						sourceHash,
+						sourceFile: basename(from),
+						...(links.linkHashes && { linkHashes: links.linkHashes }),
+					},
+				}) + links.rewriteBody(original.slice(header.length));
 			const name = await destination.availableName(destination.decisionsDir, basename(from));
 			target = join(destination.decisionsDir, name);
 			await destination.writeRecordFile(target, published, undefined);
 		}
-		if (from && bytes) {
-			try {
-				if (!(await readFile(from)).equals(bytes))
-					throw new Error("The project decision changed during promotion. Try again.");
-				await unlink(from);
-			} catch (error) {
-				if (!pending) await unlink(target);
-				throw error;
-			}
-		}
+		await this.finishRecordMove(links, from, bytes, { path: target, content: published, created: !pending });
 		return { ...parseDecision(published), path: basename(target) };
 	}
 
@@ -1948,34 +2006,25 @@ export class FileSystem {
 		record: Decision,
 		destination: FileSystem,
 		projectDecisionId: string,
-		targetProjectId: string,
+		links: RecordMoveLinks,
 	): Promise<Decision> {
 		const from = this.contentRecordFilePath("decision", record);
 		const bytes = await readFile(from);
 		const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 		const header = markdownHeader(original);
 		if (!header) throw new Error(`Decision ${record.id} has no readable front matter.`);
-		const keepQuestionLink = !record.sourceProject || record.sourceProject === targetProjectId;
 		const published =
 			patchFrontmatter(header, {
 				id: projectDecisionId,
 				source_project: undefined,
 				source_decision: undefined,
 				promotion_pending: undefined,
-				...(!keepQuestionLink ? { source_question: undefined, answer_promotion: undefined } : {}),
-			}) + original.slice(header.length);
+				source_question: links.sourceQuestion,
+			}) + links.rewriteBody(original.slice(header.length));
 		const name = await destination.availableName(destination.decisionsDir, basename(from));
 		const target = join(destination.decisionsDir, name);
 		await destination.writeRecordFile(target, published, undefined);
-		try {
-			if (!(await readFile(from)).equals(bytes)) {
-				throw new Error("The workspace decision changed during demotion. Try again.");
-			}
-			await unlink(from);
-		} catch (error) {
-			await unlink(target).catch(() => {});
-			throw error;
-		}
+		await this.finishRecordMove(links, from, bytes, { path: target, content: published, created: true });
 		return { ...parseDecision(published), path: basename(target) };
 	}
 
@@ -1985,8 +2034,8 @@ export class FileSystem {
 		destination: FileSystem,
 		workspaceId: string,
 		projectId: string,
+		links: RecordMoveLinks,
 		pending?: ManagedDocument,
-		rewriteBody?: (body: string) => string,
 	): Promise<ManagedDocument> {
 		let target: string;
 		let targetRelativePath: string;
@@ -2017,16 +2066,24 @@ export class FileSystem {
 						id: workspaceId,
 						source_project: projectId,
 						source_document: record.id,
-						promotion_pending: { sourceHash, sourceFile: sourceRelative },
-					}) + (rewriteBody ? rewriteBody(rawSuffix) : rawSuffix);
+						promotion_pending: {
+							sourceHash,
+							sourceFile: sourceRelative,
+							...(links.linkHashes && { linkHashes: links.linkHashes }),
+						},
+					}) + links.rewriteBody(rawSuffix);
 			} else {
 				published = serializeDocument({
 					...record,
 					id: workspaceId,
-					rawContent: rewriteBody ? rewriteBody(record.rawContent) : record.rawContent,
+					rawContent: links.rewriteBody(record.rawContent),
 					sourceProject: projectId,
 					sourceDocumentId: record.id,
-					pendingPromotion: { sourceHash: sourceHash ?? "", sourceFile: sourceRelative },
+					pendingPromotion: {
+						sourceHash: sourceHash ?? "",
+						sourceFile: sourceRelative,
+						...(links.linkHashes && { linkHashes: links.linkHashes }),
+					},
 				});
 			}
 			const name = await destination.availableName(join(destination.docsDir, subPath), basename(from));
@@ -2034,17 +2091,7 @@ export class FileSystem {
 			target = join(destination.docsDir, ...targetRelativePath.split("/"));
 			await destination.writeRecordFile(target, published, undefined);
 		}
-		if (from && bytes) {
-			try {
-				if (!(await readFile(from)).equals(bytes)) {
-					throw new Error("The project document changed during promotion. Try again.");
-				}
-				await unlink(from);
-			} catch (error) {
-				if (!pending) await unlink(target).catch(() => {});
-				throw error;
-			}
-		}
+		await this.finishRecordMove(links, from, bytes, { path: target, content: published, created: !pending });
 		const parsed = parseDocument(published, targetRelativePath);
 		if (parsed.kind === "file") throw new Error(`Moved document ${workspaceId} lost its managed identity.`);
 		return { ...parsed, path: targetRelativePath };
@@ -2067,7 +2114,7 @@ export class FileSystem {
 		record: ManagedDocument,
 		destination: FileSystem,
 		projectDocId: string,
-		rewriteBody?: (body: string) => string,
+		links: RecordMoveLinks,
 	): Promise<ManagedDocument> {
 		const from = this.contentRecordFilePath("document", record);
 		const bytes = await readFile(from);
@@ -2085,12 +2132,12 @@ export class FileSystem {
 					source_project: undefined,
 					source_document: undefined,
 					promotion_pending: undefined,
-				}) + (rewriteBody ? rewriteBody(rawSuffix) : rawSuffix);
+				}) + links.rewriteBody(rawSuffix);
 		} else {
 			published = serializeDocument({
 				...record,
 				id: projectDocId,
-				rawContent: rewriteBody ? rewriteBody(record.rawContent) : record.rawContent,
+				rawContent: links.rewriteBody(record.rawContent),
 				sourceProject: undefined,
 				sourceDocumentId: undefined,
 				pendingPromotion: undefined,
@@ -2100,15 +2147,7 @@ export class FileSystem {
 		const targetRelativePath = subPath ? `${subPath}/${name}` : name;
 		const target = join(destination.docsDir, ...targetRelativePath.split("/"));
 		await destination.writeRecordFile(target, published, undefined);
-		try {
-			if (!(await readFile(from)).equals(bytes)) {
-				throw new Error("The workspace document changed during demotion. Try again.");
-			}
-			await unlink(from);
-		} catch (error) {
-			await unlink(target).catch(() => {});
-			throw error;
-		}
+		await this.finishRecordMove(links, from, bytes, { path: target, content: published, created: true });
 		const parsed = parseDocument(published, targetRelativePath);
 		if (parsed.kind === "file") throw new Error(`Document ${projectDocId} lost its managed identity.`);
 		return { ...parsed, path: targetRelativePath };

@@ -4,7 +4,7 @@ import { DEFAULT_DECISION_STATUSES } from "../../constants";
 import { resolveDecisionCapabilities } from "../../core/record-lifecycle";
 import type { Decision } from "../../types";
 import { decisionIdKey, decisionIdsEqual } from "../../utils/decision-id";
-import { parseSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
+import { parseSourceQuestion, questionOwner, sameSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -244,7 +244,7 @@ function DecisionPage({ id, decisions, listedDecision, onRefreshData, dateFormat
 	const sourceParam = search.get("fromQuestion");
 	if (decision && sourceParam !== null) {
 		const source = parseSourceQuestion(sourceParam);
-		if (!source || !sameSourceQuestion(decision.sourceQuestion, source)) {
+		if (!source || questionOwner(decision) !== source.projectId || !sameSourceQuestion(decision.sourceQuestion, source)) {
 			return <DecisionUnavailable message="The decision for this answer is no longer available in this project." />;
 		}
 	}

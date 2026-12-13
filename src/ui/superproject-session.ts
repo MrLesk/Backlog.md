@@ -26,7 +26,7 @@ export async function openSubprojectUnifiedSession(
 		const entry = entries.find((item) => item.id === activeId);
 		const targetPath = activeId === "." ? workspaceRoot : entry?.path;
 		if (targetPath) {
-			core = new Core(targetPath);
+			core = new Core(targetPath, { workspaceRoot });
 			const config = await core.filesystem.loadConfig();
 			const badgeName = entry?.name ?? config?.projectName ?? activeId;
 			projectBadge = activeId === "." ? `${badgeName} (root)` : `${badgeName} (${activeId})`;

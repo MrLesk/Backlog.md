@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { Core } from "../core/backlog.ts";
-import { mapWorkspaceProjects } from "../core/workspace.ts";
+import { mapWorkspaceProjects } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
 

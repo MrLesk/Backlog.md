@@ -110,8 +110,10 @@ export class BrowserProject {
 		projectPath: string,
 		readonly id?: string,
 		private readonly overviewWatch = new WorkspaceWatch(),
+		workspaceRoot?: string,
+		mountedProject?: (id: string) => Core | undefined,
 	) {
-		this.core = new Core(projectPath, { enableWatchers: !id });
+		this.core = new Core(projectPath, { enableWatchers: !id, workspaceRoot, mountedProject });
 		if (id) this.core.filesystem.pinBacklogDirectory();
 		this.basePath = id ? projectPageBase(id) : "";
 	}

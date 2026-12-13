@@ -8,9 +8,9 @@ import {
 	type TaskQuestion,
 	type TaskUpdateInput,
 } from "../types/index.ts";
-import { decisionIdsEqual } from "../utils/decision-id.ts";
 import { decisionMatchesAnswer } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
+import { decisionReferenceKey } from "../utils/record-reference.ts";
 
 export type TaskReadOnlyReason = "archived" | "cross-branch" | "static-export";
 
@@ -114,9 +114,13 @@ function resolveSingleQuestion(
 		};
 	}
 
-	const decisionId = question.decisionId;
-	const activeMatches = activeDecisions.filter((decision) => decisionIdsEqual(decision.id, decisionId));
-	const archivedMatches = archivedDecisions.filter((decision) => decisionIdsEqual(decision.id, decisionId));
+	const decisionId = decisionReferenceKey(question.decisionId);
+	const activeMatches = activeDecisions.filter(
+		(decision) => decisionId && decisionReferenceKey(decision.id) === decisionId,
+	);
+	const archivedMatches = archivedDecisions.filter(
+		(decision) => decisionId && decisionReferenceKey(decision.id) === decisionId,
+	);
 	const allMatches = [...activeMatches, ...archivedMatches];
 	const matched = allMatches.length === 1 ? allMatches[0] : undefined;
 

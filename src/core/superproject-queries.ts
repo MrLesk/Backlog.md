@@ -1,4 +1,4 @@
-import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
+import { mapWorkspaceProjects, resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Decision, DecisionSearchResult, Document, DocumentSearchResult, Task } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
@@ -6,8 +6,7 @@ import { collectDescendantIds } from "../utils/subproject-tree.ts";
 import { taskIdsEqual } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
-import { mapWorkspaceProjects, readProjectTaskList } from "./workspace.ts";
-import { openWorkspaceRecords } from "./workspace-records.ts";
+import { readProjectTaskList } from "./workspace.ts";
 
 export interface ReadableSubprojectScope {
 	id: string;
@@ -273,7 +272,7 @@ export async function collectSuperprojectTasks(
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const criteria = parseFilterCriteria(options);
 	const collected = await collectRows<ScopedTask>(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const data = await readProjectTaskList(core);
 		const tasks =
 			criteria.state === "active"
@@ -344,7 +343,7 @@ export async function collectSuperprojectSearchHits(
 		labelMatch: "all" as const,
 	};
 	const results = await collectRows(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.fs.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const hits = await core.searchRecords({ query, types, filters });
@@ -383,7 +382,7 @@ export async function collectSuperprojectDrafts(
 	const collected: ScopedDraft[] = [];
 	for (const scope of scopes) {
 		try {
-			const core = new Core(scope.root);
+			const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 			const config = await core.filesystem.loadConfig({ useCache: false });
 			const drafts = options.archived ? await core.filesystem.listArchivedDrafts() : await core.filesystem.listDrafts();
 			for (const draft of sortTasks(drafts, sortField, config?.priorities)) {
@@ -418,7 +417,7 @@ export async function resolveSuperprojectTaskForView(
 ): Promise<ResolvedSuperprojectTask> {
 	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const localTasks = await core.queryTasks();
 		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
 		return task ? { scope, core, task, localTasks } : null;
@@ -434,13 +433,6 @@ export async function resolveSuperprojectTaskForView(
 	}
 	const single = matches[0];
 	return single ? { kind: "found", ...single } : { kind: "not-found" };
-}
-
-async function openScopeCore(scope: ReadableSubprojectScope): Promise<Core> {
-	if (scope.id === "." || scope.isSuperproject) {
-		return await openWorkspaceRecords(scope.root);
-	}
-	return new Core(scope.root);
 }
 
 function documentMatchesFilter(doc: Document, labels: string[], needle: string): boolean {
@@ -475,7 +467,7 @@ export async function collectSuperprojectDocuments(
 	const labels = parseListOption(options.labels);
 	const needle = cleanTextOption(options.search);
 	return collectRows<ScopedDocument>(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
@@ -502,7 +494,7 @@ export async function collectSuperprojectDecisions(
 	const statuses = parseListOption(options.status);
 	const needle = cleanTextOption(options.search);
 	return collectRows<ScopedDecision>(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.fs.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
@@ -526,7 +518,7 @@ export async function collectSuperprojectDocumentSearch(
 ): Promise<ScopedDocumentSearchHit[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const collected = await collectRows<ScopedDocumentSearchHit>(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const hits = await core.searchRecords({ query, types: ["document"] });
@@ -555,7 +547,7 @@ export async function collectSuperprojectDecisionSearch(
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
 	const statuses = parseListOption(options.status);
 	const collected = await collectRows<ScopedDecisionSearchHit>(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const hits = await core.searchRecords({ query, types: ["decision"] });
@@ -588,7 +580,7 @@ export async function resolveSuperprojectDocumentForView(
 ): Promise<ResolvedSuperprojectDocument> {
 	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const document = await core.getDocument(docSelector);
 		if (!document) return null;
 		const config = await core.fs.loadConfig();
@@ -624,7 +616,7 @@ export async function resolveSuperprojectDecisionForView(
 ): Promise<ResolvedSuperprojectDecision> {
 	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = await openScopeCore(scope);
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const decision = await core.getDecisionForView(decisionId);
 		if (!decision) return null;
 		const config = await core.fs.loadConfig();

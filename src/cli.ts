@@ -4463,6 +4463,9 @@ function registerRecordCommands(parent: Command) {
 		};
 	}
 
+	const movedLinksNote =
+		"Backlog updates links in the workspace checkouts. A link like .::doc-2 points to the workspace root and api::decision-3 points to the api project. Use --project . or --project api with the local ID to open it.";
+
 	addHelpSchema(decisionCmd.command("promote <decisionId>"), {
 		arguments: [
 			{
@@ -4470,7 +4473,7 @@ function registerRecordCommands(parent: Command) {
 				description: "Decision ID in the source project to move up to this workspace",
 			},
 		],
-		notes: ["Pass the global --project <project> option to name the source project."],
+		notes: ["Pass the global --project <project> option to name the source project.", movedLinksNote],
 		examples: [moveExample("decision promote decision-1")],
 	})
 		.description("move a project decision up into this workspace")
@@ -4492,6 +4495,7 @@ function registerRecordCommands(parent: Command) {
 		],
 		notes: [
 			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
+			movedLinksNote,
 		],
 		examples: ["backlog decision demote decision-1", moveExample("decision demote decision-1")],
 	})
@@ -4518,6 +4522,7 @@ function registerRecordCommands(parent: Command) {
 		],
 		notes: [
 			"Pass the global --project <project> option to name the source project. Exclusively referenced backlog/assets files move with the document.",
+			movedLinksNote,
 		],
 		examples: [moveExample("doc promote doc-1")],
 	})
@@ -4540,6 +4545,7 @@ function registerRecordCommands(parent: Command) {
 		],
 		notes: [
 			"Defaults to source_project when previously promoted; otherwise pass the global --project <project> option.",
+			movedLinksNote,
 		],
 		examples: ["backlog doc demote doc-1", moveExample("doc demote doc-1")],
 	})

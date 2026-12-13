@@ -10,6 +10,7 @@ import {
 	isTaskLockError,
 	ProjectFileError,
 } from "../file-system/operations.ts";
+import { workspaceRecordLocation } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { type GitBranchTip, type GitIndexEntry, GitOperations, getBranchHistoryCutoff } from "../git/operations.ts";
 import { captureRecordTips, WorktreeChangedError, withRepositoryReads } from "../git/record-reader.ts";
@@ -57,8 +58,8 @@ import {
 } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { decisionIdKey, decisionIdsEqual, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
-import { decisionMatchesAnswer, formatSourceQuestion } from "../utils/decision-source-question.ts";
+import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
+import { decisionMatchesAnswer, formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import {
 	documentIdKey,
@@ -90,6 +91,7 @@ import {
 	normalizeId,
 } from "../utils/prefix-config.ts";
 import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
+import { decisionReferenceKey, projectReference, splitProjectReference } from "../utils/record-reference.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
 import {
 	getCanonicalStatus as resolveCanonicalStatus,
@@ -145,6 +147,7 @@ import {
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
 import { attachMutationState, type DemotionFailureCause, type MutationStateKey } from "./mutation-state.ts";
+import { computeRecordBacklinks } from "./record-backlinks.ts";
 import { RecordIds } from "./record-ids.ts";
 import {
 	assertNoDecisionSupersessionCycle,
@@ -156,7 +159,7 @@ import {
 	resolveDocumentCapabilities,
 	resolveNextDocumentLabels,
 } from "./record-lifecycle.ts";
-import { computeDecisionBacklinks, computeDocumentBacklinks, normalizeDecisionReferenceList } from "./record-links.ts";
+import { normalizeDecisionReferenceList } from "./record-links.ts";
 import {
 	calculateBlockOrdinals,
 	calculateNewOrdinal,
@@ -730,7 +733,20 @@ export class Core {
 	private remoteRefRefreshPromise: Promise<void> | null = null;
 	private lastRemoteRefRefreshAt = 0;
 
-	constructor(projectRoot: string, options?: { enableWatchers?: boolean; workspaceRecordsDirectory?: string }) {
+	private readonly workspaceRoot?: string;
+	private readonly mountedProject?: (id: string) => Core | undefined;
+
+	constructor(
+		projectRoot: string,
+		options?: {
+			enableWatchers?: boolean;
+			workspaceRecordsDirectory?: string;
+			workspaceRoot?: string;
+			mountedProject?: (id: string) => Core | undefined;
+		},
+	) {
+		this.workspaceRoot = options?.workspaceRoot ?? process.env.BACKLOG_SUPERPROJECT_ROOT;
+		this.mountedProject = options?.mountedProject;
 		const recordsDirectory = options?.workspaceRecordsDirectory;
 		this.fs = new FileSystem(
 			projectRoot,
@@ -1797,9 +1813,40 @@ export class Core {
 		);
 	}
 
-	/** The question stores the decision ID assigned by the project where the answer was promoted. */
-	protected decisionQuestionOrigin(decision: Decision): { project: Core; decisionId: string } | null {
-		return { project: this, decisionId: decision.id };
+	/** Resolve only configured members of the same workspace. Never turn Markdown into a filesystem path. */
+	async recordWorkspace() {
+		if (!this.workspaceRoot && !(await this.fs.loadConfig())?.projects?.length) return;
+		const { root, projects } = await workspaceRecordLocation(this.workspaceRoot ?? this.fs.rootDir);
+		const roots = new Map([[".", root]]);
+		for (const project of projects) {
+			if (!project.error) roots.set(project.id, project.path);
+		}
+		const here = await realpath(this.fs.rootDir);
+		const current =
+			here === (await realpath(root)) ? "." : projects.find((entry) => !entry.error && entry.path === here)?.id;
+		if (!current) return;
+		return {
+			current,
+			roots,
+			open: (id: string) => {
+				if (id === current) return this;
+				const path = roots.get(id);
+				if (!path) return;
+				// Reuse a browser checkout only while it still owns this ID.
+				const mounted = this.mountedProject?.(id);
+				return mounted?.fs.rootDir === path ? mounted : new Core(path, { workspaceRoot: root });
+			},
+		};
+	}
+
+	/** Reopening an answer must use its recorded project, even after its old local ID has been reused. */
+	async getAnswerDecision(reference: string): Promise<Decision | null> {
+		const { project, id } = splitProjectReference(reference);
+		if (!project) return this.getStoredDecision(id);
+		const scope = await this.recordWorkspace();
+		const decision = await scope?.open(project)?.getStoredDecision(id);
+		if (!scope || !decision || questionOwner(decision) !== scope.current) return null;
+		return { ...decision, id: projectReference(project, decision.id) };
 	}
 
 	/** Detail reads expose source links only while the numbered question still names this decision. */
@@ -1807,11 +1854,17 @@ export class Core {
 		const decision = await this.getDecision(decisionId);
 		const source = decision?.sourceQuestion;
 		if (!decision || !source) return decision;
-		const origin = this.decisionQuestionOrigin(decision);
+		const sourceProject = questionOwner(decision);
+		const scope = sourceProject ? await this.recordWorkspace() : undefined;
+		const origin = sourceProject ? scope?.open(sourceProject) : this;
 		if (!origin) return { ...decision, sourceQuestion: undefined };
+		const reference = projectReference(origin === this ? undefined : scope?.current, decision.id);
+		// Earlier promotions kept the old decision ID on the answer. Its promotion ID still has to match.
+		const legacyId =
+			!source.projectId && decision.sourceProject && decision.promotionId ? decision.sourceDecisionId : undefined;
 		try {
 			const tasks =
-				decision.recordSource && origin.project === this
+				decision.recordSource && origin === this
 					? (await this.readRelatedRecords(decision.recordSource)).tasks.filter((row) =>
 							taskIdsEqual(row.id, source.taskId),
 						)
@@ -1820,12 +1873,13 @@ export class Core {
 				? tasks.length === 1
 					? tasks[0]
 					: undefined
-				: await origin.project.loadTaskById(source.taskId, { includeCrossBranch: false });
+				: await origin.loadTaskById(source.taskId, { includeCrossBranch: false });
 			const question = task?.questions?.find((q) => q.index === source.index);
 			if (
 				question?.decisionId &&
 				question.promotionId === decision.promotionId &&
-				decisionIdsEqual(question.decisionId, origin.decisionId)
+				(decisionReferenceKey(question.decisionId) === decisionReferenceKey(reference) ||
+					(legacyId && decisionReferenceKey(question.decisionId) === decisionReferenceKey(legacyId)))
 			)
 				return decision;
 		} catch (error) {
@@ -1841,7 +1895,7 @@ export class Core {
 			this.getDecisionStatuses(),
 			this.readRelatedRecords(decision.recordSource),
 		]);
-		const referencedBy = await computeDecisionBacklinks(this, decision, related);
+		const referencedBy = await computeRecordBacklinks(this, decision, related);
 		return {
 			decision,
 			capabilities: resolveDecisionCapabilities(decision, statuses, options.readOnly),
@@ -1857,7 +1911,7 @@ export class Core {
 	): Promise<DocumentDetail | null> {
 		const document = await this.getDocument(selector, kind);
 		if (!document) return null;
-		const referencedBy = await computeDocumentBacklinks(this, document);
+		const referencedBy = await computeRecordBacklinks(this, document);
 		return {
 			document,
 			capabilities: resolveDocumentCapabilities(document, options.readOnly),
@@ -4796,7 +4850,7 @@ export class Core {
 				const source = { taskId: task.id, index };
 				const ref = formatSourceQuestion(source);
 				if (question.decisionId) {
-					const linked = await this.getStoredDecision(question.decisionId);
+					const linked = await this.getAnswerDecision(question.decisionId);
 					if (!linked || !decisionMatchesAnswer(linked, task.id, question)) {
 						throw new RecordRefusedError(
 							`The project decision linked from ${ref} (${question.decisionId}) is no longer available for this answer.`,
@@ -5571,7 +5625,7 @@ export class Core {
 				const stamped = upsertTaskUpdatedDate(after, formatUtcTimestamp());
 				saved = await this.fs.withDraftLock({ filePath, canonicalId: draft.canonicalId }, async () => {
 					await verifyCheckout();
-					await this.fs.publishEditorSave(filePath, before, stamped, draft.canonicalId);
+					await this.fs.writeRecordIfUnchanged(filePath, before, stamped, draft.canonicalId);
 					return { ...draft.task, ...parseTask(stamped), filePath };
 				});
 			} else {
@@ -5605,7 +5659,7 @@ export class Core {
 								});
 								const updated = { ...normalizeTaskIdentity(parseTask(stamped)), filePath };
 								await verifyCheckout();
-								await this.fs.publishEditorSave(filePath, before, stamped, next.id);
+								await this.fs.writeRecordIfUnchanged(filePath, before, stamped, next.id);
 								return this.publishSavedTask(updated, snapshot.identityIndex);
 							}),
 						);

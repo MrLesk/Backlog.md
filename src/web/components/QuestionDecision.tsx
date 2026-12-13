@@ -1,13 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import type { ResolvedTaskQuestion } from "../../core/task-lifecycle";
 import type { Decision, LinkedDecisionSummary, TaskQuestion } from "../../types";
 import { formatSourceQuestion, sameSourceQuestion } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
-import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
-import { projectPageBase } from "../lib/workspace";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { splitProjectReference } from "../../utils/record-reference";
+import { RecordLink } from "./RecordProjects";
 import { INPUT_FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
 
 const TEXTAREA_FIELD =
@@ -27,9 +25,8 @@ function QuestionDecisionLink({
 	created?: Decision;
 	resolved?: ResolvedTaskQuestion;
 }) {
-	const { apiClient, canWrite } = useBrowserAccess();
+	const { apiClient, canWrite, projectId } = useBrowserAccess();
 	const { t } = useI18n();
-	const project = useOverviewTaskProject();
 	const link = useRef<HTMLAnchorElement>(null);
 	useEffect(() => {
 		if (created) link.current?.focus();
@@ -60,7 +57,7 @@ function QuestionDecisionLink({
 		};
 	}, [apiClient, id, preResolved]);
 
-	const source = { taskId, index };
+	const source = { taskId, index, projectId: splitProjectReference(id).project ? projectId : undefined };
 	let validTarget: { id: string; title: string } | null | undefined;
 	if (created) {
 		validTarget = sameSourceQuestion(created.sourceQuestion, source) ? created : null;
@@ -77,17 +74,17 @@ function QuestionDecisionLink({
 			<span className="text-xs text-ink-3">{t("taskDetails.projectDecisionUnavailable")}</span>
 		) : null;
 	}
-	const path = createRecordUrlPath("/decisions", validTarget);
 	const query = new URLSearchParams({ fromQuestion: formatSourceQuestion(source) });
 	return (
-		<Link
+		<RecordLink
 			ref={link}
-			to={`${project ? projectPageBase(project) : ""}${path}?${query}`}
-			reloadDocument={Boolean(project)}
+			base="/decisions"
+			record={validTarget}
+			suffix={`?${query}`}
 			className="rounded font-medium text-accent-text underline-offset-2 hover:underline focus-ring"
 		>
 			{validTarget.id} · {validTarget.title}
-		</Link>
+		</RecordLink>
 	);
 }
 

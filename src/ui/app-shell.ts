@@ -451,7 +451,9 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 	const ownsScreen = !options.screen;
 	const releaseInput = ownsScreen ? keepTuiInputAlive() : () => {};
 
-	let currentScopeRoot = options.workspaceRoot ?? process.env.BACKLOG_SUPERPROJECT_ROOT;
+	const workspaceRoot = options.workspaceRoot ?? process.env.BACKLOG_SUPERPROJECT_ROOT;
+	// Drilling into a project changes navigation. Shared record IDs still belong to the launch workspace.
+	let currentScopeRoot = workspaceRoot;
 	const scopeStack: string[] = [];
 	let activeProjectId =
 		options.initialProjectId ?? (options.workspaceRoot ? undefined : process.env.BACKLOG_ACTIVE_SUBPROJECT);
@@ -470,7 +472,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 	};
 	const selectProject = (root: string) => {
 		closeProject();
-		activeCore = new Core(root);
+		activeCore = new Core(root, { workspaceRoot });
 	};
 
 	const resolveProjectLabel = async (): Promise<string> => {

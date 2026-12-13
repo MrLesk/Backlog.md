@@ -4,6 +4,7 @@ import {
 	type Document,
 	type Milestone,
 	type ParsedMarkdown,
+	type PendingPromotion,
 	TASK_FIELDS,
 	type Task,
 	type TaskFieldTimes,
@@ -138,19 +139,23 @@ export function parseTask(content: string): Task {
 	};
 }
 
+function readPendingPromotion(receipt: unknown): PendingPromotion | undefined {
+	if (!receipt || typeof receipt !== "object") return;
+	if (!("sourceHash" in receipt) || typeof receipt.sourceHash !== "string") return;
+	if (!("sourceFile" in receipt) || typeof receipt.sourceFile !== "string") return;
+	const result: PendingPromotion = { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile };
+	if ("linkHashes" in receipt && receipt.linkHashes && typeof receipt.linkHashes === "object") {
+		result.linkHashes = Object.fromEntries(
+			Object.entries(receipt.linkHashes).filter(([, hash]) => typeof hash === "string"),
+		);
+	}
+	return result;
+}
+
 export function parseDecision(content: string): Decision {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["date", "updated_date"]);
 	const sections = getDecisionSections(rawContent);
-	const receipt = frontmatter.promotion_pending;
-	const pendingPromotion =
-		typeof receipt === "object" &&
-		receipt &&
-		"sourceHash" in receipt &&
-		typeof receipt.sourceHash === "string" &&
-		"sourceFile" in receipt &&
-		typeof receipt.sourceFile === "string"
-			? { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile }
-			: undefined;
+	const pendingPromotion = readPendingPromotion(frontmatter.promotion_pending);
 
 	return {
 		id: String(frontmatter.id || ""),
@@ -182,16 +187,7 @@ export function parseDocument(content: string, path?: string): Document {
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
 		return { ...readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || "")), ...exclusion };
 	}
-	const receipt = frontmatter.promotion_pending;
-	const pendingPromotion =
-		typeof receipt === "object" &&
-		receipt &&
-		"sourceHash" in receipt &&
-		typeof receipt.sourceHash === "string" &&
-		"sourceFile" in receipt &&
-		typeof receipt.sourceFile === "string"
-			? { sourceHash: receipt.sourceHash, sourceFile: receipt.sourceFile }
-			: undefined;
+	const pendingPromotion = readPendingPromotion(frontmatter.promotion_pending);
 	return {
 		...exclusion,
 		...(path !== undefined && { path }),

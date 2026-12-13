@@ -1,5 +1,7 @@
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
+import type { LinkedDocumentSummary } from "../../types";
+import { documentReferenceKey, parseRecordReference } from "../../utils/record-reference";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -8,6 +10,7 @@ import type { GromaReference } from "../../types/groma.ts";
 import { architectureLink } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
+import { RecordLink } from "./RecordProjects";
 import { TaskSection } from "./TaskPageLayout";
 import { TaskEntryForm } from "./TaskSections";
 import { ArchitectureIcon } from "./ui/icons";
@@ -17,6 +20,9 @@ interface TaskFileListProps {
 	title: string;
 	/** Paths, element IDs and URLs, in the order the task lists them. */
 	items: string[];
+	/** Modified files are always paths, even when the file name resembles an ID. */
+	recordReferences?: boolean;
+	documents?: LinkedDocumentSummary[];
 	gromaReferences?: GromaReference[];
 	/** What the panel says while the list is empty. */
 	emptyText: string;
@@ -38,6 +44,18 @@ interface TaskFileListProps {
 	fileViewer?: { viewedFile: string | null };
 }
 
+function linkedRecord(item: string, documents: LinkedDocumentSummary[] = []) {
+	const parsed = parseRecordReference(item);
+	if (!parsed) return;
+	const { reference, kind, fragment: suffix } = parsed;
+	if (kind === "decision") {
+		return { base: "/decisions" as const, record: { id: reference, title: "" }, suffix };
+	}
+	const key = documentReferenceKey(reference);
+	const record = documents.find((doc) => documentReferenceKey(doc.id) === key);
+	return { base: "/documentation" as const, record: record ?? { id: reference, title: "" }, suffix };
+}
+
 const isUrl = (value: string) => value.startsWith("http://") || value.startsWith("https://");
 
 /**
@@ -46,6 +64,8 @@ const isUrl = (value: string) => value.startsWith("http://") || value.startsWith
 export default function TaskFileList({
 	title,
 	items,
+	recordReferences,
+	documents,
 	gromaReferences,
 	emptyText,
 	entryName,
@@ -55,7 +75,7 @@ export default function TaskFileList({
 	scrolls = false,
 	fileViewer,
 }: TaskFileListProps) {
-	const { apiClient } = useBrowserAccess();
+	const { apiClient, sections } = useBrowserAccess();
 	const { t } = useI18n();
 	const editor = useOpenInEditor();
 
@@ -75,15 +95,24 @@ export default function TaskFileList({
 			{items.length > 0 ? (
 				<ul role="list" className={`-mx-1.5 flex flex-col gap-px ${scrolls ? "max-h-64 overflow-y-auto overscroll-contain" : ""}`}>
 					{items.map((item, index) => {
-						const linked = fileViewer !== undefined && !isUrl(item);
 						const element = gromaReferences?.find((reference) => reference.id === item);
+						const record = !element && recordReferences ? linkedRecord(item, documents) : undefined;
+						const linked = !record && fileViewer !== undefined && !isUrl(item);
 						const isViewed = linked && !element && fileViewer.viewedFile === item;
 						return (
 							<li
 								key={`${index}-${item}`}
 								className={`group flex min-h-[30px] items-center gap-0.5 rounded-[7px] pr-0.5 pl-1.5 ${isViewed ? "bg-surface-2 ring-1 ring-line ring-inset" : "hover:bg-hover"}`}
 							>
-								{linked ? (
+								{record && (record.base === "/documentation" ? sections.docs : sections.decisions) ? (
+									<RecordLink
+										{...record}
+										className="flex min-w-0 flex-1 items-baseline gap-1.5 rounded px-1 py-[5px] text-[12px] text-ink-2 hover:text-ink hover:underline focus-ring"
+									>
+										<span className="font-mono text-[11.5px] wrap-anywhere">{item}</span>
+										{record.record.title && <span className="truncate">{record.record.title}</span>}
+									</RecordLink>
+								) : linked ? (
 									<ReferenceLink item={item} isViewed={isViewed} element={element} />
 								) : (
 									<EntryText entry={item} />

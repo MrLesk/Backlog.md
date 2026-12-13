@@ -1,9 +1,12 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, type Ref, useMemo } from "react";
 import { Link } from "react-router-dom";
+import { splitProjectReference } from "../../utils/record-reference";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import type { ProjectRecordScope } from "../lib/api";
-import { projectPageBase } from "../lib/workspace";
+import { projectPageBase, recordPageBase } from "../lib/workspace";
+import { createRecordUrlPath, type RecordListPath } from "../utils/urlHelpers";
 import { ProjectMark } from "./ProjectMark";
 
 type ScopedRecord = { projectScope?: ProjectRecordScope };
@@ -115,4 +118,34 @@ export function RecordIndexLink({
 }) {
 	if (project && project.id !== ".") return <a href={projectPageBase(project.id) + path} {...props} />;
 	return <Link to={path} state={{ indexSearch }} {...props} />;
+}
+
+/** A reference stored in Markdown names an absolute workspace owner, unlike the relative "." of an index row. */
+export function RecordLink({
+	base,
+	record,
+	suffix = "",
+	indexSearch,
+	...props
+}: {
+	base: RecordListPath;
+	record: { id: string; title: string; selector?: string };
+	suffix?: string;
+	indexSearch?: string;
+	ref?: Ref<HTMLAnchorElement>;
+	className: string;
+	children: ReactNode;
+}) {
+	const overviewProject = useOverviewTaskProject();
+	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
+	const { project, id } = splitProjectReference(record.id || record.selector || "");
+	if (project && (!canWrite || (!projectId && !workspaceRecords))) {
+		return <span className={props.className}>{props.children}</span>;
+	}
+	const path = record.id
+		? createRecordUrlPath(base, { id, title: record.title })
+		: `/documentation/file?${new URLSearchParams({ path: id })}`;
+	const owner = project ?? overviewProject;
+	if (owner) return <a href={recordPageBase(owner) + path + suffix} {...props} />;
+	return <Link to={path + suffix} state={{ indexSearch }} {...props} />;
 }

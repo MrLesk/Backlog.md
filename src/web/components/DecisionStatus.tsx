@@ -5,7 +5,7 @@ import type { TranslationKey } from "../i18n";
 import type { ProjectRecordScope } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
 import PropertySelect from "./PropertySelect";
-import { RecordIndexLink } from "./RecordProjects";
+import { RecordIndexLink, RecordLink } from "./RecordProjects";
 
 const standardStatuses = new Map<string, { label: string; labelKey: TranslationKey; badge: string }>([
 	["proposed", { label: "Proposed", labelKey: "decisions.statusProposed", badge: "border-you/30 bg-you-bg text-you" }],
@@ -203,10 +203,18 @@ export function ReplacementDecisionLink({
 	indexSearch?: string;
 	project?: ProjectRecordScope;
 }) {
+	const className = "relative font-mono text-xs text-ink-2 underline-offset-2 hover:underline focus-ring";
+	if (!project) {
+		return (
+			<RecordLink base="/decisions" record={{ id, title: "" }} indexSearch={indexSearch} className={className}>
+				{id}
+			</RecordLink>
+		);
+	}
 	return (
 		<RecordIndexLink
 			project={project}
-			className="relative font-mono text-xs text-ink-2 underline-offset-2 hover:underline focus-ring"
+			className={className}
 			path={createRecordUrlPath("/decisions", { id, title: "" })}
 			indexSearch={indexSearch}
 		>

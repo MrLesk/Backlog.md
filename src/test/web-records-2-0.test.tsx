@@ -13,6 +13,7 @@ import DocumentationDetail from "../web/components/DocumentationDetail.tsx";
 import DocumentationIndex from "../web/components/DocumentationIndex.tsx";
 import MarkdownEditor from "../web/components/MarkdownEditor.tsx";
 import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
+import { RecordBacklinksSection } from "../web/components/RecordPage.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import WorkspaceNavigation from "../web/components/WorkspaceNavigation.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
@@ -460,6 +461,24 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(restoredCalled).toBe(true);
 	});
 
+	it.each(["api", "store"])("checks the answer owner in an old link when %s uses the same IDs", async (owner) => {
+		const decision: Decision = {
+			id: "decision-1", title: "Use UTC", date: "2026-01-01", status: "accepted",
+			context: "", decision: "", consequences: "", rawContent: "",
+			sourceQuestion: { taskId: "TASK-1", index: 1 }, sourceProject: owner,
+		};
+		globalThis.fetch = (async (input) =>
+			Response.json(String(input).endsWith("/api/decision-statuses") ? ["proposed", "accepted"] : decision)) as typeof fetch;
+		await mount(
+			<Routes>
+				<Route path="/decisions/:id/:title?"
+					element={<DecisionDetail decisions={[decision]} onRefreshData={async () => {}} />} />
+			</Routes>,
+			"/decisions/1/use-utc?fromQuestion=api%3A%3ATASK-1%23q1",
+		);
+		expect(container.textContent?.includes(decision.title)).toBe(owner === "api");
+	});
+
 	it("renders decision lineage and supersedes via the modal", async () => {
 		let supersedePayload: unknown = null;
 		const oldDecision: DecisionWithDetail = {
@@ -610,6 +629,54 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(findRecord("API Policy")?.getAttribute("href")).toBe("/projects/api/decisions/1/api-policy");
 		expect(findRecord("decision-2")?.getAttribute("href")).toStartWith("/projects/api/decisions/2");
 		expect(headings()).toEqual([expect.stringContaining(own.projectName), expect.stringContaining(api.projectName)]);
+	});
+
+	it("opens the owning record from a task, Markdown and the return links after a workspace move", async () => {
+		const task: Task = {
+			id: "TASK-12",
+			title: "Migrate storage layer",
+			status: "In Progress",
+			assignee: [],
+			createdDate: "2026-01-10",
+			labels: [],
+			dependencies: [],
+			decisions: [".::decision-1"],
+			documentation: [".::doc-2#export"],
+			references: ["ops::doc-2", "src/index.ts"],
+			description: "See [[.::doc-2]] and ops::decision-1.",
+		};
+		const detail: TaskDetail = {
+			...toTaskDetail(task, { tasks: [task], archivedTasks: [], statuses: ["To Do", "In Progress", "Done"] }),
+			resolvedDecisions: [{ id: ".::decision-1", title: "Use SQLite", status: "accepted" }],
+			resolvedDocuments: [{ id: ".::doc-2", selector: ".::doc-2", title: "Storage guide" }],
+		};
+		await mount(
+			<BrowserAccessProvider projectId="api"><TaskDetails task={detail} onClose={() => {}} /></BrowserAccessProvider>,
+			"/tasks/TASK-12",
+		);
+		const destinations = () => [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+		expect(destinations()).toEqual(expect.arrayContaining([
+			"/workspace/decisions/1/use-sqlite",
+			"/workspace/documentation/2/storage-guide#export",
+			"/projects/ops/documentation/2",
+			"/workspace/documentation/2",
+			"/projects/ops/decisions/1",
+		]));
+		await mount(
+			<BrowserAccessProvider workspaceRecords>
+				<RecordBacklinksSection referencedBy={{
+					tasks: [{ id: "api::TASK-12", title: task.title, status: task.status, relation: "explicit" }],
+					documents: [{id:"api::doc-1",selector:"api::doc-1",title:"Notes"}],
+					decisions: [{id:"ops::decision-1",title:"Replicas",status:"accepted"}],
+				}} />
+			</BrowserAccessProvider>,
+			"/documentation/2",
+		);
+		expect(destinations()).toEqual([
+			"/projects/api/tasks/TASK-12/migrate-storage-layer",
+			"/projects/api/documentation/1/notes",
+			"/projects/ops/decisions/1/replicas",
+		]);
 	});
 
 	it("surfaces governing decisions and supersession warnings with active successor link on TaskDetails", async () => {

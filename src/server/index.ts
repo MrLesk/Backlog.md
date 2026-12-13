@@ -194,6 +194,7 @@ export class BacklogServer {
 	private readonly gromaPlugin: GromaPluginHost;
 	private readonly overviewWatch = new WorkspaceWatch();
 	private projects = new Map<string, BrowserProject>();
+	private readonly mountedProject = (id: string) => this.projects.get(id)?.core;
 	private server: Server<ProjectSocketData> | null = null;
 	private loopbackOnly = true;
 	private runtimeWorkingDirectory: string | null = null;
@@ -239,7 +240,13 @@ export class BacklogServer {
 			try {
 				let project = this.projects.get(entry.id);
 				if (project?.core.fs.rootDir !== entry.path) {
-					project = new BrowserProject(entry.path, entry.id, this.overviewWatch);
+					project = new BrowserProject(
+						entry.path,
+						entry.id,
+						this.overviewWatch,
+						this.workspace?.root,
+						this.mountedProject,
+					);
 				}
 				await readProjectName(project);
 				next.set(entry.id, project);
@@ -381,7 +388,7 @@ export class BacklogServer {
 					}
 				},
 			});
-			const getCore = () => openWorkspaceRecords(workspaceTarget);
+			const getCore = async () => this.mountedProject(".") ?? openWorkspaceRecords(workspaceTarget);
 			addHandlers("/workspace/api/record-events", {
 				GET: (req) => {
 					this.server?.timeout(req, 0);
@@ -551,7 +558,7 @@ export class BacklogServer {
 		if (this.workspace) {
 			const { root, projects } = this.workspace;
 			if (resolveBacklogDirectory(root).configPath)
-				this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch));
+				this.projects.set(".", new BrowserProject(root, ".", this.overviewWatch, root, this.mountedProject));
 			this.projects = await this.loadWorkspaceProjects(projects);
 		}
 

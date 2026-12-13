@@ -6,7 +6,6 @@ import {
 	resolveSuperprojectRoot,
 	type WorkspaceProject,
 } from "../file-system/workspace.ts";
-import { withRepositoryReads } from "../git/record-reader.ts";
 import { type BacklogConfig, type Decision, EntityType, type Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { getPrefixForType } from "../utils/prefix-config.ts";
@@ -31,17 +30,6 @@ export interface WorkspaceProjectData {
 	branch: string | null;
 	decisions: Decision[];
 	drafts: Task[];
-}
-
-/** Keep configuration order and limit simultaneous project reads. */
-export function mapWorkspaceProjects<T, R>(projects: readonly T[], read: (project: T) => Promise<R>): Promise<R[]> {
-	return withRepositoryReads(async () => {
-		const results: R[] = [];
-		for (let first = 0; first < projects.length; first += 4) {
-			results.push(...(await Promise.all(projects.slice(first, first + 4).map((project) => read(project)))));
-		}
-		return results;
-	});
 }
 
 async function readProjectTasks(core: Core) {

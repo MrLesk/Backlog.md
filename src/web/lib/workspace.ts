@@ -12,6 +12,11 @@ export type BrowserWorkspace =
 // Browsers remove "." path segments. Mounted project IDs never contain "@".
 const ROOT_SEGMENT = "@root";
 
+/** Shared records have a dedicated router. Tasks in the same root use /projects/@root. */
+export function recordPageBase(projectId: string): string {
+	return projectId === "." ? "/workspace" : projectPageBase(projectId);
+}
+
 export function projectPageBase(projectId: string): string {
 	return `/projects/${projectId === "." ? ROOT_SEGMENT : encodeURIComponent(projectId)}`;
 }

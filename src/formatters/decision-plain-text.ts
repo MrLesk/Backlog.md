@@ -1,6 +1,6 @@
 import { stripDecisionSectionMarkers } from "../markdown/structured-sections.ts";
 import type { Decision, DecisionDetail, RecordBacklinks } from "../types/index.ts";
-import { formatSourceQuestion } from "../utils/decision-source-question.ts";
+import { formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
 
 function formatReferencedByLine(referencedBy: RecordBacklinks): string | null {
 	const items = [
@@ -22,8 +22,10 @@ export function formatDecisionPlainText(input: Decision | DecisionDetail): strin
 		`Status: ${decision.status}`,
 	];
 	if (decision.sourceQuestion) {
-		const project = decision.sourceProject ? `${decision.sourceProject}/` : "";
-		lines.push(`Source question: ${project}${formatSourceQuestion(decision.sourceQuestion)}`);
+		const { taskId, index } = decision.sourceQuestion;
+		const projectId = questionOwner(decision);
+		const project = projectId ? `${projectId}/` : "";
+		lines.push(`Source question: ${project}${formatSourceQuestion({ taskId, index })}`);
 	}
 	if (decision.supersededBy) lines.push(`Superseded by: ${decision.supersededBy}`);
 	if (isDetail) {

@@ -1,9 +1,8 @@
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
-import { readWorkspaceProjects } from "../file-system/workspace.ts";
+import { mapWorkspaceProjects, readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
 import { Core } from "./backlog.ts";
-import { mapWorkspaceProjects } from "./workspace.ts";
 
 interface Subscription {
 	core: Core;

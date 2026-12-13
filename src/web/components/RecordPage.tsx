@@ -1,9 +1,12 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import type { RecordBacklinks } from "../../types";
+import { splitProjectReference } from "../../utils/record-reference";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { projectPageBase } from "../lib/workspace";
+import { createUrlPath } from "../utils/urlHelpers";
+import { RecordLink } from "./RecordProjects";
 import Modal from "./Modal";
 import { Breadcrumb, PageHeader } from "./PageHeader";
 import TaskLink from "./TaskLink";
@@ -212,9 +215,20 @@ export function RecordProperties({ children }: { children: ReactNode }) {
 	);
 }
 
+const BACKLINK = "flex min-w-0 items-baseline gap-1.5 rounded text-ink-2 hover:text-ink hover:underline focus-ring";
+
+function BacklinkLabel({ id, title }: { id: string; title: string }) {
+	return (
+		<>
+			<span className="shrink-0 font-mono text-xs text-ink-3">{id}</span>
+			<span className="min-w-0 truncate">{title}</span>
+		</>
+	);
+}
+
 export function RecordBacklinksSection({ referencedBy }: { referencedBy?: RecordBacklinks }) {
 	const { t } = useI18n();
-	const { sections } = useBrowserAccess();
+	const { sections, canWrite, workspaceRecords } = useBrowserAccess();
 	if (!referencedBy) return null;
 	const { tasks, documents, decisions } = referencedBy;
 	if (tasks.length === 0 && documents.length === 0 && decisions.length === 0) return null;
@@ -226,49 +240,34 @@ export function RecordBacklinksSection({ referencedBy }: { referencedBy?: Record
 		>
 			<h3 className="section-caption">{t("common.referencedBy")}</h3>
 			<ul className="flex flex-col gap-1.5 text-[12.5px]">
-				{tasks.map((task) => (
-					<li key={`task:${task.id}`} className="min-w-0">
-						{sections.tasks ? (
-							<TaskLink
-								task={task}
-								className="flex min-w-0 items-baseline gap-1.5 rounded text-ink-2 hover:text-ink hover:underline focus-ring"
-							>
-								<span className="shrink-0 font-mono text-xs text-ink-3">{task.id}</span>
-								<span className="min-w-0 truncate">{task.title}</span>
-							</TaskLink>
-						) : (
-							<span className="flex min-w-0 items-baseline gap-1.5 text-ink-2">
-								<span className="shrink-0 font-mono text-xs text-ink-3">{task.id}</span>
-								<span className="min-w-0 truncate">{task.title}</span>
-							</span>
-						)}
-					</li>
-				))}
-				{documents.map((doc) => {
-					const to = doc.id
-						? createRecordUrlPath("/documentation", doc)
-						: `/documentation/file?${new URLSearchParams({ path: doc.selector })}`;
+				{tasks.map((task) => {
+					const { project, id } = splitProjectReference(task.id);
+					const owner = project ?? (workspaceRecords ? "." : undefined);
+					const label = <BacklinkLabel id={task.id} title={task.title} />;
 					return (
-						<li key={`doc:${doc.id || doc.selector}`} className="min-w-0">
-							<Link
-								to={to}
-								className="flex min-w-0 items-baseline gap-1.5 rounded text-ink-2 hover:text-ink hover:underline focus-ring"
-							>
-								<span className="shrink-0 font-mono text-xs text-ink-3">{doc.id || doc.selector}</span>
-								<span className="min-w-0 truncate">{doc.title}</span>
-							</Link>
+						<li key={task.id} className="min-w-0">
+							{owner && canWrite ? (
+								<a href={projectPageBase(owner) + createUrlPath("/tasks", id, task.title)} className={BACKLINK}>
+									{label}
+								</a>
+							) : sections.tasks && !project ? (
+								<TaskLink task={task} className={BACKLINK}>{label}</TaskLink>
+							) : <span className="flex items-baseline gap-1.5">{label}</span>}
 						</li>
 					);
 				})}
+				{documents.map((doc) => (
+					<li key={`doc:${doc.id || doc.selector}`} className="min-w-0">
+						<RecordLink base="/documentation" record={doc} className={BACKLINK}>
+							<BacklinkLabel id={doc.id || doc.selector} title={doc.title} />
+						</RecordLink>
+					</li>
+				))}
 				{decisions.map((decision) => (
-					<li key={`decision:${decision.id}`} className="min-w-0">
-						<Link
-							to={createRecordUrlPath("/decisions", decision)}
-							className="flex min-w-0 items-baseline gap-1.5 rounded text-ink-2 hover:text-ink hover:underline focus-ring"
-						>
-							<span className="shrink-0 font-mono text-xs text-ink-3">{decision.id}</span>
-							<span className="min-w-0 truncate">{decision.title}</span>
-						</Link>
+					<li key={decision.id} className="min-w-0">
+						<RecordLink base="/decisions" record={decision} className={BACKLINK}>
+							<BacklinkLabel id={decision.id} title={decision.title} />
+						</RecordLink>
 					</li>
 				))}
 			</ul>

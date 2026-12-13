@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { DECISION_SECTION_KEYS } from "../../markdown/structured-sections";
-import { formatSourceQuestion } from "../../utils/decision-source-question";
+import { formatSourceQuestion, questionOwner } from "../../utils/decision-source-question";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
@@ -99,6 +99,7 @@ function DecisionProperties({
 	if (!record) return <RecordProperties>{statusProperty}</RecordProperties>;
 
 	const source = record.sourceQuestion;
+	const origin = questionOwner(record) ?? (workspaceRecords ? "." : undefined);
 	return (
 		<RecordProperties>
 			{statusProperty}
@@ -108,22 +109,22 @@ function DecisionProperties({
 			</dd>
 			<dt>{t("common.updated")}</dt>
 			<dd>{record.updatedDate ? <StoredDate value={record.updatedDate} dateFormat={dateFormat} /> : t("common.never")}</dd>
-			{source && sections.tasks && (
+			{source && !origin && sections.tasks && (
 				<SourceQuestionProperty
 					key={`${record.id}/${formatSourceQuestion(source)}`}
 					source={source}
 					decisionId={record.id}
 				/>
 			)}
-			{workspaceRecords && record.sourceProject && source && (
+			{origin && source && (
 				<>
 					<dt>{t("decisions.sourceQuestion")}</dt>
 					<dd>
 						<a
-							href={`${projectPageBase(record.sourceProject)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
+							href={`${projectPageBase(origin)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
 							className="rounded text-accent-text underline-offset-2 hover:underline focus-ring"
 						>
-							{record.sourceProject}/{formatSourceQuestion(source)}
+							{formatSourceQuestion({ ...source, projectId: origin })}
 						</a>
 					</dd>
 				</>

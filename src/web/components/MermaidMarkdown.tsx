@@ -100,6 +100,7 @@ function MarkdownLink({
 	"data-record-path": recordPath,
 	"data-record-kind": recordKind,
 	"data-record-id": recordId,
+	"data-record-project": recordProject,
 	...props
 }: ComponentProps<"a"> & {
 	node?: unknown;
@@ -107,12 +108,17 @@ function MarkdownLink({
 	"data-record-path"?: string;
 	"data-record-kind"?: PanelRecordKind;
 	"data-record-id"?: string;
+	"data-record-project"?: string;
 }) {
 	const index = useTaskIdIndex();
-	const { projectId, workspaceRecords } = useBrowserAccess();
+	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
 	const addressBarLocation = useAddressBarLocation();
 	const navigate = useNavigate();
 	const routerRoot = useHref("/");
+	// Cross-project links leave the current router. A local panel could open a different record with the same ID.
+	if (recordProject) {
+		return canWrite && (projectId || workspaceRecords) ? <a {...props} /> : <>{props.children}</>;
+	}
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
 	if (task) {
 		const { href: _href, ...linkProps } = props;

@@ -50,10 +50,10 @@ async function buildSubtreeFilterChoices(superprojectRoot: string): Promise<Filt
 	return choices;
 }
 
-async function formatScopedTaskPreview(entry: ScopedTask): Promise<string> {
+async function formatScopedTaskPreview(entry: ScopedTask, workspaceRoot: string): Promise<string> {
 	const header = `Project: ${entry.projectName} (${entry.treePath})\n${"-".repeat(52)}\n`;
 	try {
-		const detail = await loadTaskDetail(new Core(entry.root), entry.task);
+		const detail = await loadTaskDetail(new Core(entry.root, { workspaceRoot }), entry.task);
 		return header + formatTaskPlainText(detail);
 	} catch {
 		return `${header}${entry.task.id} [${entry.task.status}] - ${entry.task.title}\n\n${entry.task.description ?? ""}`;
@@ -209,7 +209,7 @@ export async function runSuperprojectTasksTui(
 				screen.render();
 				return;
 			}
-			void formatScopedTaskPreview(current).then((text) => {
+			void formatScopedTaskPreview(current, superprojectRoot).then((text) => {
 				if (token !== previewToken) return;
 				rightPane.setContent(text);
 				screen.render();
@@ -345,8 +345,8 @@ export async function runSuperprojectTasksTui(
 	}
 }
 
-async function formatSearchHitPreview(hit: ScopedSearchHit): Promise<string> {
-	const core = new Core(hit.root);
+async function formatSearchHitPreview(hit: ScopedSearchHit, workspaceRoot: string): Promise<string> {
+	const core = new Core(hit.root, { workspaceRoot });
 	const header = `Project: ${hit.projectName} (${hit.subproject}) · ${hit.type.toUpperCase()}\n${"-".repeat(52)}\n`;
 	try {
 		if (hit.type === "task") {
@@ -417,7 +417,7 @@ export async function runSuperprojectSearchTui(
 				screen.render();
 				return;
 			}
-			void formatSearchHitPreview(current).then((text) => {
+			void formatSearchHitPreview(current, superprojectRoot).then((text) => {
 				if (token !== previewToken) return;
 				rightPane.setContent(text);
 				screen.render();

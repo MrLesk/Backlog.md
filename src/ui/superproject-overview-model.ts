@@ -1,11 +1,10 @@
 import { Core } from "../core/backlog.ts";
 import {
-	mapWorkspaceProjects,
 	readWorkspaceProjectData,
 	readWorkspaceProjectSummary,
 	type WorkspaceOverviewTask,
 } from "../core/workspace.ts";
-import { readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
+import { mapWorkspaceProjects, readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import type { Decision, Task } from "../types/index.ts";
 import { isLeafOrRecordProject, relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";

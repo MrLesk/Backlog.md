@@ -282,8 +282,16 @@ export interface DecisionUpdateInput {
 }
 
 export interface DecisionSourceQuestion {
+	projectId?: string;
 	taskId: string;
 	index: number;
+}
+
+export interface PendingPromotion {
+	sourceHash: string;
+	sourceFile: string;
+	/** Project-relative file names and their expected contents after rewriting links, for Git retries. */
+	linkHashes?: Record<string, string>;
 }
 
 export interface Decision {
@@ -296,7 +304,7 @@ export interface Decision {
 	sourceProject?: string;
 	sourceDecisionId?: string;
 	/** Source revision present on the destination between publishing a workspace move and consuming the project file. */
-	pendingPromotion?: { sourceHash: string; sourceFile: string };
+	pendingPromotion?: PendingPromotion;
 	id: string;
 	title: string;
 	date: string;
@@ -350,7 +358,7 @@ export type ManagedDocument = DocumentFields & {
 	path?: string;
 	sourceProject?: string;
 	sourceDocumentId?: string;
-	pendingPromotion?: { sourceHash: string; sourceFile: string };
+	pendingPromotion?: PendingPromotion;
 };
 export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path: string };
 export type Document = ManagedDocument | MarkdownDocumentFile;

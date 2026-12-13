@@ -1,7 +1,8 @@
 import type { Command } from "commander";
-import { mapWorkspaceProjects, readWorkspaceProjectSummary } from "../core/workspace.ts";
+import { readWorkspaceProjectSummary } from "../core/workspace.ts";
 import {
 	addConfiguredSubprojects,
+	mapWorkspaceProjects,
 	readWorkspaceProjects,
 	removeConfiguredSubproject,
 } from "../file-system/workspace.ts";

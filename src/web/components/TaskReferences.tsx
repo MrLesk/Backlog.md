@@ -1,13 +1,12 @@
 import React, { useMemo } from "react";
-import { Link } from "react-router-dom";
 import { normalizeDecisionReferenceInput } from "../../core/record-links";
 import type { LinkedDecisionSummary, Task } from "../../types";
-import { decisionIdKey } from "../../utils/decision-id";
+import { decisionReferenceKey } from "../../utils/record-reference";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import type { BrowserTaskDetail } from "../lib/api";
-import { createRecordUrlPath } from "../utils/urlHelpers";
+import { RecordLink } from "./RecordProjects";
 import { DecisionStatusMark } from "./DecisionStatus";
 import TaskFileList from "./TaskFileList";
 import { TaskSection } from "./TaskPageLayout";
@@ -31,8 +30,8 @@ export default function TaskReferences({
   function addDecision(rawValue: string) {
     const normalized = normalizeDecisionReferenceInput(rawValue);
     if (!normalized) return;
-    const key = decisionIdKey(normalized) ?? normalized.toLowerCase();
-    if (decisions.some((existing) => (decisionIdKey(existing) ?? existing.toLowerCase()) === key)) return;
+    const key = decisionReferenceKey(normalized) ?? normalized.toLowerCase();
+    if (decisions.some((existing) => (decisionReferenceKey(existing) ?? existing.toLowerCase()) === key)) return;
     onChange?.({ decisions: [...decisions, normalized] });
   }
 
@@ -42,6 +41,7 @@ export default function TaskReferences({
         <TaskFileList
           title={t("taskDetails.references")}
           items={references}
+          recordReferences
           gromaReferences={task && "gromaReferences" in task ? task.gromaReferences : undefined}
           emptyText={onChange ? "" : t("taskDetails.noReferences")}
           entryName={t("taskDetails.entryReference")}
@@ -77,7 +77,14 @@ export default function TaskReferences({
         />
       )}
       {documentation.length > 0 && (
-        <TaskFileList title={t("taskDetails.documentation")} items={documentation} emptyText="" entryName={t("taskDetails.entryDocument")} />
+        <TaskFileList
+          title={t("taskDetails.documentation")}
+          items={documentation}
+          recordReferences
+          documents={task && "resolvedDocuments" in task ? task.resolvedDocuments : undefined}
+          emptyText=""
+          entryName={t("taskDetails.entryDocument")}
+        />
       )}
     </>
   );
@@ -100,7 +107,7 @@ function TaskDecisionsPanel({
   const resolvedByKey = useMemo(() => {
     const map = new Map<string, LinkedDecisionSummary>();
     for (const item of resolved) {
-      const key = decisionIdKey(item.id);
+      const key = decisionReferenceKey(item.id);
       if (key) map.set(key, item);
     }
     return map;
@@ -116,23 +123,23 @@ function TaskDecisionsPanel({
   };
 
   function renderDecision(item: string, index: number) {
-    const key = decisionIdKey(item);
+    const key = decisionReferenceKey(item);
     const summary = key ? resolvedByKey.get(key) ?? recordLinkIndices.decisions.get(key) : undefined;
-    const targetPath = createRecordUrlPath("/decisions", summary ?? { id: key ?? item, title: "" });
     return (
       <li
         key={`${index}-${item}`}
         className="group flex min-h-[30px] items-center gap-1 rounded-[7px] pr-0.5 pl-1.5 hover:bg-hover"
       >
         {sections.decisions ? (
-          <Link
-            to={targetPath}
+          <RecordLink
+            base="/decisions"
+            record={summary ?? { id: key ?? item, title: "" }}
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[4px] py-[5px] text-[12px] text-ink-2 hover:text-ink hover:underline focus-ring"
           >
             {summary && <DecisionStatusMark status={summary.status} />}
             <span className="shrink-0 font-mono text-[11.5px] text-ink-3">{summary?.id ?? item}</span>
             {summary?.title && <span className="min-w-0 truncate">{summary.title}</span>}
-          </Link>
+          </RecordLink>
         ) : (
           <span className="flex min-w-0 flex-1 items-center gap-1.5 py-[5px] font-mono text-[11.5px] text-ink-2">
             {summary?.id ?? item}
