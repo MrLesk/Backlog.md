@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-13T10:41:44Z'
-updated_date: '2026-12-13T11:02:46Z'
+updated_date: '2026-12-13T11:08:00Z'
 field_updated_at:
-  status: '2026-12-13T11:02:46.495Z'
-  content: '2026-12-13T11:02:46.495Z'
+  status: '2026-12-13T11:08:00.649Z'
+  content: '2026-12-13T11:08:00.649Z'
 labels: []
 dependencies: []
 references:
@@ -35,6 +35,7 @@ modified_files:
   - src/ui/components/composer-input.ts
   - src/ui/components/task-composer.ts
   - src/test/tui-task-composer.test.ts
+  - src/ui/components/confirm-popup.ts
 ordinal: 538000
 ---
 
@@ -66,6 +67,8 @@ A task can appear saved while a comment is lost on closing the browser editor. C
 3. Exercise CLI, TUI and API append and read paths. Address silent input loss and let people comment from the task viewer. Run checks and review in isolation from pending visual changes.
 
 4. Reuse the task composer’s cursor and text handling for comment text and author. Verify that Backspace corrects a typo and Tab inside a word switches fields without editing the comment.
+
+5. Prevent the colored confirmation row from wrapping the Keep editing label and verify both color modes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -76,6 +79,10 @@ Reproduced #1326 and added coverage in the existing web navigation tests. A comp
 The CLI accepted author-only and blank input and the API silently dropped a blank entry in a batch. Tests confirmed both now reject incomplete comments without saving the other edits. Verified repeated comments, attribution, the shipped help and authoring instructions. In the terminal, the first keyboard check showed a typo survived Backspace and Tab inserted a character mid-word. Shared composer handling corrected both. The task viewer and Markdown retained the corrected multiline text and author exactly once.
 
 bun run check:types, bun run check and bun run build passed on the isolated changes. The CLI, core, API and terminal run passed 137 tests with one unrelated draft picker test skipped. 37 web tests passed separately. After sharing text handling, both terminal suites passed all 86 tests including the new keyboard regression. Reviewed with codehygiene. Also checked types with the pending local UI changes.
+
+Ubuntu CI showed only Keep on the cancellation button. Reproduced with NO_COLOR unset and TERM=xterm-256color. The shared confirmation widget wraps a multiword button label on a single-row control when it includes color tags.
+
+The shared confirm buttons fit their calculated row width. Disabling wrapping on their one-line row fixed the clipped label without changing the text or the test. The regression failed before the fix with color enabled. Afterward all 18 shell tests passed in color, and the same comment test passed in truecolor and monochrome. Types, Biome, the build and codehygiene passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

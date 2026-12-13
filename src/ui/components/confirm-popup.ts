@@ -45,6 +45,7 @@ export async function openConfirmPopup(options: {
 			left: "center",
 			width: buttonRowWidth,
 			height: 1,
+			wrap: false,
 			align: "center",
 			tags: true,
 			mouse: true,
