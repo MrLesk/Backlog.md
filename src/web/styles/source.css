@@ -843,7 +843,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     .bl-cm-host .cm-content {
         padding: 12px 0;
-        caret-color: var(--color-ink);
+        /* CodeMirror sets a black caret outside the cascade layers. */
+        caret-color: var(--color-ink) !important;
     }
 
     .bl-cm-host .cm-line {

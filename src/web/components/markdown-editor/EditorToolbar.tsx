@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { ResolvedRecordLink } from "../../lib/record-panel";
 import {
 	adjustLineIndent,
@@ -66,6 +66,37 @@ function ChevronIcon() {
 	);
 }
 
+/** The toolbar can wrap at any button when a task changes width. Keep each menu under its button and inside the toolbar edges. */
+function positionToolbarMenu(menu: HTMLDivElement | null) {
+	const anchor = menu?.parentElement;
+	const toolbar = menu?.closest<HTMLElement>('[role="toolbar"]');
+	if (!menu || !anchor || !toolbar) return;
+
+	const position = () => {
+		const width = toolbar.clientWidth;
+		menu.style.maxWidth = `${width}px`;
+		const roomOnRight = width - anchor.offsetLeft;
+		menu.style.left = `${Math.min(0, roomOnRight - menu.offsetWidth)}px`;
+	};
+
+	position();
+	if (typeof ResizeObserver === "undefined") return;
+	const observer = new ResizeObserver(position);
+	observer.observe(toolbar);
+	return () => observer.disconnect();
+}
+
+function ToolbarMenu({ className, children }: { className: string; children: ReactNode }) {
+	return (
+		<div
+			ref={positionToolbarMenu}
+			className={`absolute top-full z-40 mt-1 rounded-[9px] border border-line bg-surface shadow-lg ${className}`}
+		>
+			{children}
+		</div>
+	);
+}
+
 function StyleMenu({
 	activeStyle,
 	labels,
@@ -76,7 +107,7 @@ function StyleMenu({
 	onPick: (style: BlockStyleKey) => void;
 }) {
 	return (
-		<div className="absolute top-full left-0 z-40 mt-1 w-60 rounded-[9px] border border-line bg-surface p-1 shadow-lg">
+		<ToolbarMenu className="w-60 p-1">
 			{BLOCK_STYLE_OPTIONS.map((opt) => (
 				<button
 					key={opt.key}
@@ -91,7 +122,7 @@ function StyleMenu({
 					<span className="font-mono text-xs text-ink-3">{opt.syntax}</span>
 				</button>
 			))}
-		</div>
+		</ToolbarMenu>
 	);
 }
 
@@ -113,7 +144,7 @@ function LinkMenu({
 	}, []);
 
 	return (
-		<div className="absolute top-full left-0 z-40 mt-1 w-64 space-y-2 rounded-[9px] border border-line bg-surface p-2.5 shadow-lg">
+		<ToolbarMenu className="w-64 space-y-2 p-2.5">
 			<div className="text-xs font-semibold text-ink">{labels.insertLink}</div>
 			<input
 				ref={inputRef}
@@ -145,7 +176,7 @@ function LinkMenu({
 					{labels.insert}
 				</button>
 			</div>
-		</div>
+		</ToolbarMenu>
 	);
 }
 
@@ -194,7 +225,7 @@ function RecordPickerMenu({
 		.slice(0, 40);
 
 	return (
-		<div className="absolute top-full left-0 z-40 mt-1 w-72 rounded-[9px] border border-line bg-surface p-1.5 shadow-lg">
+		<ToolbarMenu className="w-72 p-1.5">
 			<input
 				ref={inputRef}
 				type="search"
@@ -210,7 +241,7 @@ function RecordPickerMenu({
 					filtered.map((item) => <RecordPickerItem key={`${item.kind}:${item.id}`} item={item} onPick={onPick} />)
 				)}
 			</div>
-		</div>
+		</ToolbarMenu>
 	);
 }
 
@@ -223,7 +254,7 @@ function TableGridMenu({
 }) {
 	const [hover, setHover] = useState({ rows: 3, cols: 3 });
 	return (
-		<div className="absolute top-full left-0 z-40 mt-1 rounded-[9px] border border-line bg-surface p-2.5 shadow-lg">
+		<ToolbarMenu className="p-2.5">
 			<div className="mb-1.5 font-mono text-xs text-ink-2">{labels.tableSize(hover.cols, hover.rows)}</div>
 			<div className="grid w-28 grid-cols-5 gap-1">
 				{TABLE_CELLS.map(({ row, col }) => {
@@ -242,7 +273,7 @@ function TableGridMenu({
 					);
 				})}
 			</div>
-		</div>
+		</ToolbarMenu>
 	);
 }
 
@@ -432,14 +463,14 @@ export default function EditorToolbar({
 					<ChevronIcon />
 				</button>
 				{openMenu === "callout" && (
-					<div className="absolute top-full right-0 z-40 mt-1 w-44 rounded-[9px] border border-line bg-surface p-1 shadow-lg sm:left-0">
+					<ToolbarMenu className="w-44 p-1">
 						{CALLOUT_OPTIONS.map((opt) => (
 							<button key={opt.kind} type="button" onClick={() => { insertBlockSnippet(viewRef.current, buildCalloutBlock(opt.kind)); setOpenMenu(null); }} className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-xs hover:bg-hover">
 								<span className={`size-2 rounded-circle ${opt.dotClass}`} />
 								<span className="font-medium text-ink">{opt.label}</span>
 							</button>
 						))}
-					</div>
+					</ToolbarMenu>
 				)}
 			</div>
 
@@ -449,13 +480,13 @@ export default function EditorToolbar({
 					<ChevronIcon />
 				</button>
 				{openMenu === "code" && (
-					<div className="absolute top-full right-0 z-40 mt-1 w-44 rounded-[9px] border border-line bg-surface p-1 text-xs shadow-lg">
+					<ToolbarMenu className="w-44 p-1 text-xs">
 						{CODE_OPTIONS.map((opt) => (
 							<button key={opt.lang} type="button" onClick={() => { insertBlockSnippet(viewRef.current, buildCodeBlock(opt.lang)); setOpenMenu(null); }} className={`w-full rounded-[6px] px-2.5 py-1.5 text-left hover:bg-hover ${opt.accent ? "font-medium text-accent-text" : "text-ink"}`}>
 								{opt.label}
 							</button>
 						))}
-					</div>
+					</ToolbarMenu>
 				)}
 			</div>
 

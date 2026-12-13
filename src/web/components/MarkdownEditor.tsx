@@ -187,7 +187,7 @@ export default function MarkdownEditor({
 	const [activeStyle, setActiveStyle] = useState<BlockStyleKey>("p");
 	const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
 	const [linkMenuToken, setLinkMenuToken] = useState(0);
-	const [showFormatting, setShowFormatting] = useState(!compact);
+	const [showFormatting, setShowFormatting] = useState(true);
 	const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 	const [uploadingCount, setUploadingCount] = useState(0);
 	const [uploadError, setUploadError] = useState("");

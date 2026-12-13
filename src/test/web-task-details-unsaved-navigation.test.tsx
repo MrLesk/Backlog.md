@@ -330,6 +330,16 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(closes).toBe(1);
 	});
 
+	it("lets the user format a new task description immediately and returns focus to the editor", async () => {
+		const container = await renderTask(undefined);
+		const editor = container.querySelector("[role='textbox'][aria-label='Description']");
+		const bold = container.querySelector("button[aria-label='Bold']");
+		expect(bold).toBeTruthy();
+		await click(bold!);
+		expect(document.activeElement).toBe(editor);
+		expect(editor?.textContent).toMatch(/^\*\*.+\*\*$/);
+	});
+
 	it("keeps the panel open until creation finishes and closes once", async () => {
 		const pending = Promise.withResolvers<void>();
 		let closes = 0;
