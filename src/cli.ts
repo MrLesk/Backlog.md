@@ -37,7 +37,12 @@ import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from ".
 import { watchTaskLists } from "./commands/watch-json.ts";
 import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES } from "./constants/index.ts";
-import { CONTENT_RECORD_WORDS, describeContentRecordChange, formatCleanupResult } from "./core/backlog.ts";
+import {
+	CONTENT_RECORD_WORDS,
+	describeContentRecordChange,
+	formatCleanupResult,
+	formatCleanupTaskCount,
+} from "./core/backlog.ts";
 import {
 	applyCliConfigSet,
 	CONFIG_GET_KEYS,
@@ -5836,7 +5841,7 @@ addHelpSchema(program.command("cleanup"), {
 				return;
 			}
 
-			console.log(`Found ${terminalStatusTasks.length} tasks marked as ${terminalStatus}.`);
+			console.log(`Found ${formatCleanupTaskCount(terminalStatusTasks.length)} marked as ${terminalStatus}.`);
 
 			const selectedAgePrompt = await clack.select({
 				message: "Minimum age for cleanup",
@@ -5868,7 +5873,7 @@ addHelpSchema(program.command("cleanup"), {
 			}
 
 			const confirmedPrompt = await clack.confirm({
-				message: `Archive ${tasksToArchive.length} tasks?`,
+				message: `Archive ${formatCleanupTaskCount(tasksToArchive.length)}?`,
 				initialValue: false,
 			});
 			const confirmed = clack.isCancel(confirmedPrompt) ? false : confirmedPrompt;

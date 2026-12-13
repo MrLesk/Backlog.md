@@ -298,6 +298,10 @@ export interface CleanupResult {
 	failures: Array<{ taskId: string; reason: string }>;
 }
 
+export function formatCleanupTaskCount(count: number): string {
+	return `${count} ${count === 1 ? "task" : "tasks"}`;
+}
+
 /** The lines both `backlog cleanup` and the browser's cleanup show for a cleanup result. */
 export function formatCleanupResult(
 	result: CleanupResult,
@@ -306,7 +310,7 @@ export function formatCleanupResult(
 	return {
 		skipped: result.skipped.map(({ taskId, reason }) => `Skipped task ${taskId}: ${reason}`),
 		failed: result.failures.map(({ taskId, reason }) => `Failed to archive task ${taskId}: ${reason}`),
-		summary: `Successfully archived ${result.archivedTaskIds.length} of ${selectedCount} tasks.`,
+		summary: `Successfully archived ${result.archivedTaskIds.length} of ${formatCleanupTaskCount(selectedCount)}.`,
 	};
 }
 
