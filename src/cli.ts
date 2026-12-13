@@ -7,6 +7,7 @@ import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
+import { refreshAgentInstructions } from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
@@ -911,6 +912,7 @@ try {
 			});
 			workspace = context?.kind === "workspace";
 			resolvedRoot = context?.root;
+			if (resolvedRoot) await refreshAgentInstructions(resolvedRoot);
 			if (context?.kind === "project") {
 				const core = new Core(context.root);
 				const cfg = await core.filesystem.loadConfig();
@@ -997,10 +999,11 @@ program.hook("preSubcommand", async (root, top) => {
 program.hook("preAction", async (_program, command) => {
 	let top = command;
 	while (top.parent && top.parent !== program) top = top.parent;
-	if (top.name() === "init" || top.name() === "workspace") return;
+	if (top.name() === "init") return;
 	const workspaceEntry =
-		command === browserCmd ||
+		top === browserCmd ||
 		[
+			"workspace",
 			"instructions",
 			"agent-instructions",
 			"doc",
@@ -1014,12 +1017,12 @@ program.hook("preAction", async (_program, command) => {
 		(top.name() === "board" && command.name() !== "export") ||
 		(top.name() === "task" && (["list", "view", "flow"].includes(command.name()) || command === taskCmd)) ||
 		(top.name() === "draft" && command.name() === "list");
-	if (top === browserCmd) return;
 	const { cwd } = await resolveRuntimeCwd();
 	const context = await findBacklogContext(cwd);
 	if (context?.kind === "workspace" && !workspaceEntry) {
 		throw new Error(PROJECT_SELECTION_REQUIRED);
 	}
+	if (context) await refreshAgentInstructions(context.root);
 });
 
 addHelpSchema(program.command("init [projectName]"), {

@@ -1,10 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { CLI_AGENT_NUDGE } from "./constants/index.ts";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { GitOperations } from "./git/operations.ts";
-import { getVersion } from "./utils/version.ts";
+import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "./guidelines/index.ts";
 
 export type AgentInstructionFile = "AGENTS.md" | "CLAUDE.md";
 
@@ -16,18 +14,6 @@ export interface AgentInstructionWriteResult {
 	filePath: string;
 }
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-async function loadContent(textOrPath: string): Promise<string> {
-	if (textOrPath.includes("\n")) return textOrPath;
-	try {
-		const path = isAbsolute(textOrPath) ? textOrPath : join(__dirname, textOrPath);
-		return await Bun.file(path).text();
-	} catch {
-		return textOrPath;
-	}
-}
-
 const MARKERS = {
 	start: "<!-- BACKLOG.MD GUIDELINES START -->",
 	end: "<!-- BACKLOG.MD GUIDELINES END -->",
@@ -37,12 +23,36 @@ function hasBacklogGuidelines(content: string): boolean {
 	return content.includes(MARKERS.start);
 }
 
-function versionMarkerLine(version: string): string {
-	return `<!-- backlog.md-instructions-version: ${version} -->`;
+const managedAgentInstructions = `${MARKERS.start}
+<!-- backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION} -->
+${CLI_AGENT_NUDGE}
+${MARKERS.end}`;
+
+const managedBlockPattern = new RegExp(`^${RegExp.escape(MARKERS.start)}$.*?^${RegExp.escape(MARKERS.end)}$`, "gms");
+
+function refreshManagedBlock(block: string): string {
+	if (block.includes(MARKERS.start, 1)) return block;
+	// Older installations may predate the version marker. Leave malformed markers alone.
+	const version = block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
+	if (!version && block.includes("backlog.md-instructions-version")) return block;
+	if (version && Bun.semver.order(version, CLI_AGENT_NUDGE_VERSION) >= 0) return block;
+	return block.includes("\r\n") ? managedAgentInstructions.replaceAll("\n", "\r\n") : managedAgentInstructions;
 }
 
-function wrapWithMarkers(content: string, version: string): string {
-	return `\n${MARKERS.start}\n${versionMarkerLine(version)}\n${content}\n${MARKERS.end}\n`;
+/** Startup only updates existing registrations. Only init can add a block or create a file. */
+export async function refreshAgentInstructions(projectRoot: string): Promise<void> {
+	for (const name of resolveInitAgentInstructionFiles(projectRoot)) {
+		const file = join(projectRoot, name);
+		try {
+			const content = await readFile(file, "utf8");
+			const updated = content.replace(managedBlockPattern, refreshManagedBlock);
+			if (updated !== content) await writeFile(file, updated);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				console.warn(`Could not refresh Backlog instructions in ${file}:`, error);
+			}
+		}
+	}
 }
 
 function stripGuidelineSection(content: string): { content: string; removed: boolean; firstIndex?: number } {
@@ -124,9 +134,7 @@ export async function addAgentInstructions(
 	files: AgentInstructionFile[] = resolveInitAgentInstructionFiles(projectRoot),
 	autoCommit = false,
 ): Promise<AgentInstructionWriteResult[]> {
-	const content = await loadContent(CLI_AGENT_NUDGE);
-	const version = await getVersion();
-	const wrappedBlock = wrapWithMarkers(content, version);
+	const wrappedBlock = `\n${managedAgentInstructions}\n`;
 	const paths: string[] = [];
 	const results: AgentInstructionWriteResult[] = [];
 
@@ -164,5 +172,3 @@ export async function addAgentInstructions(
 
 	return results;
 }
-
-export { loadContent as _loadAgentGuideline };

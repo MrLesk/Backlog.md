@@ -3,7 +3,7 @@ import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { addAgentInstructions, CLI_AGENT_NUDGE } from "../index.ts";
+import { addAgentInstructions, CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "../index.ts";
 import { createUniqueTestDir, initializeTestProject, isWindows, safeCleanup } from "./test-utils.ts";
 
 let TEST_DIR: string;
@@ -195,9 +195,8 @@ describe("addAgentInstructions", () => {
 		expect((firstRun.match(/<!-- BACKLOG\.MD GUIDELINES END -->/g) || []).length).toBe(1);
 	});
 
-	it("writes and refreshes a version marker matching package.json inside the guidelines block (BACK-267)", async () => {
-		const { version } = await Bun.file(join(__dirname, "../../package.json")).json();
-		const versionMarker = `<!-- backlog.md-instructions-version: ${version} -->`;
+	it("writes and refreshes the embedded instruction version inside the guidelines block", async () => {
+		const versionMarker = `<!-- backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION} -->`;
 		const agentsPath = join(TEST_DIR, "AGENTS.md");
 
 		await addAgentInstructions(TEST_DIR);

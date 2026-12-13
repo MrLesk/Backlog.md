@@ -116,7 +116,9 @@ with an SSE4.2 minimum and automatic CPU-specific paths. Pre-AVX2 compatibility
 is checked under Ivy Bridge emulation. Intel macOS users can use the npm, Bun,
 or Homebrew installation instead.
 
-`backlog init` writes a short managed workflow block into `AGENTS.md` (and also updates `CLAUDE.md` when `CLAUDE.md` already exists in the repository), preserving your existing file contents. Agents run `backlog agent-instructions` when working with Backlog tasks, plans, docs, or decisions, while humans can run `backlog instructions` anytime to open the shipped human guides.
+`backlog init` writes a short managed workflow block into `AGENTS.md` and updates `CLAUDE.md` if it exists. At startup, Backlog refreshes older or unversioned Backlog blocks in the selected project. The instructions have their own version, so unrelated releases leave your files unchanged. Remove the block to opt out until the next `backlog init`.
+
+Agents run `backlog agent-instructions` when working with Backlog tasks, plans, docs, or decisions, while humans can run `backlog instructions` anytime to open the shipped human guides.
 
 Everything is stored as human-readable Markdown in a project-local backlog folder such as `backlog/`, `.backlog/`, or a custom project-relative path configured through `backlog.config.yml` (e.g. `backlog_directory: my-backlog`). Task IDs use a configurable prefix (`backlog init --task-prefix`): the default produces `TASK-1`-style IDs, while this repository uses `back`, so examples below show `BACK-1`-style IDs. Git is optional: `backlog init --no-git` creates a filesystem-only project.
 

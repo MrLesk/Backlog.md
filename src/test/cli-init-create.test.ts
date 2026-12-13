@@ -290,6 +290,32 @@ describe("CLI Integration", () => {
 		});
 	});
 
+	it("refreshes only older managed instructions at startup from a subdirectory", async () => {
+		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+		const agents = join(TEST_DIR, "AGENTS.md");
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		const installed = (await Bun.file(agents).text()).trim();
+		const block = (version: string) =>
+			`<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: ${version} -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->`;
+		const header =
+			"Keep <!-- BACKLOG.MD GUIDELINES START --> and <!-- BACKLOG.MD GUIDELINES END -->.\n" +
+			"<!-- groma:start -->\nKeep this\n<!-- groma:end -->\n";
+		await Bun.write(agents, `${header}${block("0.0.1")}\nFooter`);
+		await Bun.write(claude, block("999.0.0"));
+		const nested = join(TEST_DIR, "src");
+		await mkdir(nested);
+		await $`bun ${CLI_PATH} agent-instructions`.cwd(nested).quiet();
+		expect(await Bun.file(agents).text()).toBe(`${header}${installed}\nFooter`);
+		expect(await Bun.file(claude).text()).toBe(block("999.0.0"));
+
+		const current = installed.replace(CLI_AGENT_NUDGE, "Locally edited");
+		await Bun.write(agents, current);
+		await Bun.write(claude, "<!-- BACKLOG.MD GUIDELINES START -->\nLegacy\n<!-- BACKLOG.MD GUIDELINES END -->");
+		await $`bun ${CLI_PATH} --plain`.cwd(TEST_DIR).quiet();
+		expect(await Bun.file(agents).text()).toBe(current);
+		expect(await Bun.file(claude).text()).toBe(installed);
+	});
+
 	describe("git integration", () => {
 		beforeEach(async () => {
 			// Set up a git repository

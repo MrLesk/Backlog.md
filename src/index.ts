@@ -1,5 +1,4 @@
 export {
-	_loadAgentGuideline,
 	type AgentInstructionFile,
 	type AgentInstructionWriteAction,
 	type AgentInstructionWriteResult,
