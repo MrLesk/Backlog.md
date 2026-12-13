@@ -287,16 +287,38 @@ provenance automatically. Follow the steps below to keep the setup healthy.
 - The workflow pins Node.js 26.13.1 and npm 12.2.3 for trusted publishing.
   Review both pins together when updating release tooling.
 
+### macOS release signing
+
+The prepared release tag builds the Apple Silicon and Intel CLIs. Only the macOS release jobs need Apple credentials.
+[Release](.github/workflows/release.yml) runs [the signing script](scripts/sign-macos.sh) before uploading
+the binary used by both npm and GitHub. Apple must accept the submission and the signed CLI must launch.
+The ZIP is only for submission. macOS looks up the ticket online because
+[Apple cannot attach a ticket to a standalone executable](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+1. Create a GitHub Actions environment named `macos-signing` in the repository settings.
+   Under **Deployment branches and tags**, select **Selected branches and tags** and allow only the tag pattern `v*.*.*`.
+2. In Xcode, use **Settings → Apple Accounts → Manage Certificates** to create or select a
+   [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
+   Export it with its private key as a password-protected `.p12`.
+3. In [App Store Connect](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api),
+   open **Users and Access → Integrations → App Store Connect API → Team Keys**. Generate a key with the
+   **Developer** role. Save the `.p8` download, Key ID and Issuer ID. Keep both files outside the checkout.
+4. Set the five environment secrets from a Mac. Replace the file paths below. The last three commands
+   prompt for the export password, Key ID and Issuer ID.
+
+```sh
+repo=MrLesk/Backlog.md
+base64 -i /path/to/certificate.p12 | gh secret set APPLE_CERTIFICATE_BASE64 -R "$repo" --env macos-signing
+base64 -i /path/to/AuthKey_KEYID.p8 | gh secret set APPLE_NOTARY_KEY_BASE64 -R "$repo" --env macos-signing
+gh secret set APPLE_CERTIFICATE_PASSWORD -R "$repo" --env macos-signing
+gh secret set APPLE_NOTARY_KEY_ID -R "$repo" --env macos-signing
+gh secret set APPLE_NOTARY_ISSUER_ID -R "$repo" --env macos-signing
+```
+
 ### Publishing steps
 
-1. Commit the version bump and create a matching tag. You can either push the
-   tag from your terminal
-   ```bash
-   git tag v<major.minor.patch>
-   git push origin main v<major.minor.patch>
-   ```
-   or create a GitHub Release in the UI (which creates the tag automatically).
-   Both paths trigger the same `Release multi-platform executables` workflow.
+1. Publish a GitHub Release from the merged commit with a new `v<major.minor.patch>` tag.
+   The workflow prepares the tagged source and sets the version automatically.
 2. Monitor the workflow run:
    - `Dry run trusted publish` and `Dry run platform publish` confirm that
      npm accepts the trusted publisher token before any real publish.
