@@ -172,8 +172,10 @@ function splitRecordIds(value: string, indices: RecordLinkIndices): MarkdownNode
 
 		if (target) {
 			parts ??= [];
-			if (start > cursor) {
-				parts.push({ type: "text", value: value.slice(cursor, start) });
+			const wikiLink = preceding === "[[" && following.startsWith("]]");
+			const linkStart = wikiLink ? start - 2 : start;
+			if (linkStart > cursor) {
+				parts.push({ type: "text", value: value.slice(cursor, linkStart) });
 			}
 			parts.push({
 				type: "link",
@@ -181,7 +183,7 @@ function splitRecordIds(value: string, indices: RecordLinkIndices): MarkdownNode
 				data: { hProperties: target.hProperties },
 				children: [{ type: "text", value: candidate }],
 			});
-			cursor = end;
+			cursor = wikiLink ? end + 2 : end;
 		}
 
 		match = TASK_ID_CANDIDATE.exec(value);
