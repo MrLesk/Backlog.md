@@ -264,9 +264,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 }
 
-/* Two compact columns fit in wider panels. The page sidebar and narrow screens use one. */
+/* Each column needs room for the icon, property name and a complete date input. */
 .task-properties {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
 
     .property-field {
         @apply ml-0 min-h-8 w-full min-w-0 rounded-control border-line bg-surface px-2.5 text-[13px] font-normal;

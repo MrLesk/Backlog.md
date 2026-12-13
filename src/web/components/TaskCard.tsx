@@ -13,6 +13,7 @@ import TaskBranch from './TaskBranch';
 import TaskLastChange from './TaskLastChange';
 import TaskLink, { isTaskOpeningClick } from './TaskLink';
 import TaskTags from './TaskTags';
+import { CalendarIcon } from './ui/icons';
 
 interface TaskCardProps {
   task: Task;
@@ -272,10 +273,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
             </span>
             {task.dueDate && (
               <span className="inline-flex items-center gap-1">
-                <svg viewBox="0 0 16 16" className="size-3 shrink-0 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-                  <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
-                  <path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.5h11" strokeLinecap="round" />
-                </svg>
+                <CalendarIcon className="size-3 shrink-0 text-ink-3" />
                 <span>{`${t('common.duePrefix')} `}<StoredDate value={task.dueDate} dateFormat={dateFormat} /></span>
               </span>
             )}

@@ -9,6 +9,7 @@ import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { useI18n } from '../contexts/I18nContext';
 import ErrorBoundary from './ErrorBoundary';
 import BrandMark from './BrandMark';
+import { MilestoneIcon } from './ui/icons';
 import SearchDialog, { SearchIcon } from './SearchDialog';
 import LanguageSwitcher from './LanguageSwitcher';
 import ThemeToggle from './ThemeToggle';
@@ -81,13 +82,7 @@ const Icons = {
 			<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
 		</svg>
 	),
-	Milestone: () => (
-		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<circle cx="12" cy="12" r="9" strokeWidth={2} />
-			<circle cx="12" cy="12" r="5" strokeWidth={2} />
-			<circle cx="12" cy="12" r="1" strokeWidth={2} />
-		</svg>
-	),
+	Milestone: MilestoneIcon,
 	Architecture: () => (
 		<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 16 16">
 			<rect x="2" y="2" width="4.5" height="3.5" rx="0.8" strokeWidth={1.5} />

@@ -11,7 +11,18 @@ import DependencyInput from "./DependencyInput";
 import PriorityBars from "./PriorityBars";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
-import TaskBranch from "./TaskBranch";
+import {
+  ActivityIcon,
+  BranchIcon,
+  CalendarIcon,
+  DependenciesIcon,
+  FlagIcon,
+  MilestoneIcon,
+  ParentTaskIcon,
+  ShapesIcon,
+  TagIcon,
+  UserIcon,
+} from "./ui/icons";
 import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
@@ -134,7 +145,7 @@ export default function TaskProperties({
     : <PropertyText value="" />;
 
   const assigneeRow = (
-    <PropertyRow label={t("common.assignee")}>
+    <PropertyRow field="assignee">
       {canChangeProperties ? (
         <ChipInput
           name="assignee"
@@ -150,7 +161,7 @@ export default function TaskProperties({
   );
 
   const labelsRow = (
-    <PropertyRow label={t("common.labels")}>
+    <PropertyRow field="labels">
       {canChangeProperties ? (
         <ChipInput
           name="labels"
@@ -165,7 +176,7 @@ export default function TaskProperties({
   );
 
   const typeRow = (
-    <PropertyRow label={t("common.type")}>
+    <PropertyRow field="type">
       {canChangeProperties ? (
         <PropertySelect
           label={t("taskDetails.taskType")}
@@ -193,7 +204,7 @@ export default function TaskProperties({
   );
 
   const milestoneRow = (
-    <PropertyRow label={t("common.milestone")}>
+    <PropertyRow field="milestone">
       {canChangeProperties ? (
         <PropertySelect
           label={t("taskDetails.taskMilestone")}
@@ -211,7 +222,7 @@ export default function TaskProperties({
   );
 
   const parentRow = task?.parentTaskId ? (
-    <PropertyRow label={t("common.parent")}>
+    <PropertyRow field="parent">
       {parentTask ? (
         <TaskLink
           task={parentTask}
@@ -229,7 +240,7 @@ export default function TaskProperties({
   ) : null;
 
   const dependenciesRow = (
-    <PropertyRow label={t("common.dependencies")} fullWidth={dependencies.length > 0}>
+    <PropertyRow field="dependencies" fullWidth={dependencies.length > 0}>
       <div className="flex w-full min-w-0 flex-col gap-1.5">
         <DependencyInput
           value={dependencies}
@@ -253,7 +264,7 @@ export default function TaskProperties({
     <TaskSection title={t("common.properties")} hideTitle={presentation === "panel"}>
       <fieldset disabled={demoting} className="contents" aria-busy={demoting}>
         <dl className="task-properties grid min-w-0 items-start gap-x-6 gap-y-2">
-          <PropertyRow label={t("common.status")}>
+          <PropertyRow field="status">
             {canChangeProperties && !isOpenDraft ? (
               <PropertySelect
                 label={t("taskDetails.taskStatus")}
@@ -267,7 +278,7 @@ export default function TaskProperties({
             ) : statusValue}
           </PropertyRow>
 
-          <PropertyRow label={t("common.priority")}>
+          <PropertyRow field="priority">
             {canChangeProperties ? (
               <PropertySelect
                 label={t("taskDetails.taskPriority")}
@@ -287,7 +298,7 @@ export default function TaskProperties({
           {milestoneRow}
 
           {isEditing ? (
-            <PropertyRow label={t("common.due")}>
+            <PropertyRow field="due">
               <input
                 type="date"
                 aria-label={t("taskDetails.dueDate")}
@@ -298,7 +309,7 @@ export default function TaskProperties({
             </PropertyRow>
           ) : (
             task?.dueDate && (
-              <PropertyRow label={t("common.due")}>
+              <PropertyRow field="due">
                 <StoredDate value={task.dueDate} dateFormat={dateFormat} className="font-mono text-xs font-normal text-ink-2" />
               </PropertyRow>
             )
@@ -308,8 +319,10 @@ export default function TaskProperties({
           {dependenciesRow}
 
           {task?.branch && (
-            <PropertyRow label={t("common.branch")}>
-              <TaskBranch branch={task.branch} />
+            <PropertyRow field="branch">
+              <span className="truncate font-mono text-xs font-normal text-ink-2" title={t("tasks.readOnlyBranch", { branch: task.branch })}>
+                {task.branch}
+              </span>
             </PropertyRow>
           )}
         </dl>
@@ -354,11 +367,32 @@ function formatLocalizedReadinessBlockers(
 const TYPE_CHIP = "rounded-chip px-1.5 py-0.5 text-[11.5px] font-medium text-ink-2 ring-1 ring-line ring-inset";
 const LABEL_CHIP = "rounded-chip bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-medium text-ink-2";
 
-/** One property of the side panel: its name and its value, or the control that changes it. */
-function PropertyRow({ label, children, fullWidth }: { label: string; children: React.ReactNode; fullWidth?: boolean }) {
+const propertyIcons = {
+  status: ActivityIcon,
+  priority: FlagIcon,
+  assignee: UserIcon,
+  type: ShapesIcon,
+  labels: TagIcon,
+  milestone: MilestoneIcon,
+  due: CalendarIcon,
+  parent: ParentTaskIcon,
+  dependencies: DependenciesIcon,
+  branch: BranchIcon,
+};
+
+function PropertyRow({ field, children, fullWidth }: {
+  field: keyof typeof propertyIcons;
+  children: React.ReactNode;
+  fullWidth?: boolean;
+}) {
+  const { t } = useI18n();
+  const Icon = propertyIcons[field];
   return (
-    <div className={`grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-2 ${fullWidth ? "col-span-full" : ""}`}>
-      <dt className="flex min-h-8 items-center text-[13px] text-ink-2 wrap-anywhere">{label}</dt>
+    <div className={`grid min-w-0 grid-cols-[6.75rem_minmax(0,1fr)] items-start gap-2 ${fullWidth ? "col-span-full" : ""}`}>
+      <dt className="flex min-h-8 items-center gap-1.5 text-[13px] text-ink-2 wrap-anywhere">
+        <Icon className="size-3.5 shrink-0 text-ink-3" />
+        {t(`common.${field}`)}
+      </dt>
       <dd className="flex min-h-8 min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-ink">{children}</dd>
     </div>
   );

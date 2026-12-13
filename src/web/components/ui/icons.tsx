@@ -25,6 +25,98 @@ export function ArchitectureIcon({ className = "size-3.5 shrink-0" }: IconProps 
 	);
 }
 
+export function ActivityIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M1.5 8h3l2-5.5 3 11 2-5.5h3" />
+		</svg>
+	);
+}
+
+export function FlagIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="M3 14V2.5c4-2.5 6 2.5 10 0v7c-4 2.5-6-2.5-10 0" />
+		</svg>
+	);
+}
+
+export function UserIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+			<circle cx="8" cy="4.75" r="2.75" />
+			<path d="M2.75 14v-1a3.5 3.5 0 0 1 3.5-3.5h3.5a3.5 3.5 0 0 1 3.5 3.5v1" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+export function ShapesIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+			<path d="M8 1.5 11 6.5H5Z" />
+			<rect x="1.75" y="9" width="5" height="5" rx=".75" />
+			<circle cx="11.75" cy="11.5" r="2.5" />
+		</svg>
+	);
+}
+
+export function TagIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+			<path d="M2 2h5.5l6.25 6.25a1 1 0 0 1 0 1.4l-4.1 4.1a1 1 0 0 1-1.4 0L2 7.5Z" />
+			<circle cx="5.25" cy="5.25" r="1" fill="currentColor" stroke="none" />
+		</svg>
+	);
+}
+
+export function MilestoneIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+			<circle cx="8" cy="8" r="6" />
+			<circle cx="8" cy="8" r="3.3" />
+			<circle cx="8" cy="8" r=".65" />
+		</svg>
+	);
+}
+
+export function CalendarIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+			<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
+			<path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.5h11" strokeLinecap="round" />
+		</svg>
+	);
+}
+
+export function DependenciesIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<rect x="1.5" y="1.75" width="6" height="4" rx="1" />
+			<rect x="8.5" y="10.25" width="6" height="4" rx="1" />
+			<path d="M4.5 5.75v4.5a2 2 0 0 0 2 2h2" />
+		</svg>
+	);
+}
+
+export function ParentTaskIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<path d="m2 6 4-4 4 4M6 2v8a3 3 0 0 0 3 3h5" />
+		</svg>
+	);
+}
+
+export function BranchIcon({ className = "size-3.5 shrink-0" }: IconProps = {}) {
+	return (
+		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+			<path d="M4.5 5.5v5M11.5 7c0 2.5-3 2-5.5 3.2" strokeLinecap="round" />
+			<circle cx="4.5" cy="4" r="1.5" />
+			<circle cx="4.5" cy="12" r="1.5" />
+			<circle cx="11.5" cy="5.5" r="1.5" />
+		</svg>
+	);
+}
+
 export function ListIcon({ className = "size-4 shrink-0" }: IconProps = {}) {
 	return (
 		<svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">

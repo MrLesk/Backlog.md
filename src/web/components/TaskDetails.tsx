@@ -22,6 +22,7 @@ import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import type { MenuAction } from "./ActionsMenu";
 import { ReplacementDecisionLink } from "./DecisionStatus";
 import OpenQuestionsMark from "./OpenQuestionsMark";
+import { BranchIcon } from "./ui/icons";
 import { ArchivedRecordActions } from "./RecordArchive";
 import { DependencyGraphSection } from "./DependencyGraphSection";
 import TaskQuestions from "./TaskQuestions";
@@ -1408,14 +1409,7 @@ export default function TaskDetails({
       {/* One note for every task that cannot be changed; only the reason differs. */}
       {task && isReadOnlyRecord && (
         <p className="flex items-center gap-2 rounded-control bg-surface-2 px-3 py-[9px] text-sm text-ink-2">
-          {task.branch && (
-            <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-ink-3" aria-hidden="true">
-              <path d="M4.5 5.5v5M11.5 7c0 2.5-3 2-5.5 3.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-              <circle cx="4.5" cy="4" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="4.5" cy="12" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <circle cx="11.5" cy="5.5" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-          )}
+          {task.branch && <BranchIcon className="size-4 shrink-0 text-ink-3" />}
           <span>
             {task.branch ? (
               <>
