@@ -13,8 +13,8 @@ interface TaskFileViewerProps {
 	onBack: () => void;
 }
 
-/** What the server answered for the file shown: its text, or why the viewer does not show it. */
-type FileRead = { path: string; content: string } | { path: string; error: string };
+/** The URL keeps the task's path. Git may have moved the file since the task was written. */
+type FileRead = { recordedPath: string; file: { path: string; content: string } } | { recordedPath: string; error: string };
 
 const TOKEN_CLASS: Record<TokenKind, string> = {
 	keyword: "text-syntax-keyword",
@@ -39,11 +39,11 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 		// The answer for a file that is no longer shown is dropped, so a slow read cannot replace a newer one.
 		let isShown = true;
 		apiClient.fetchProjectFile(path).then(
-			({ content }) => {
-				if (isShown) setRead({ path, content });
+			(file) => {
+				if (isShown) setRead({ recordedPath: path, file });
 			},
 			(error: unknown) => {
-				if (isShown) setRead({ path, error: error instanceof Error ? error.message : String(error) });
+				if (isShown) setRead({ recordedPath: path, error: error instanceof Error ? error.message : String(error) });
 			},
 		);
 		return () => {
@@ -52,11 +52,11 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 	}, [apiClient, path]);
 
 	// Until the answer for this path arrives, the file is loading; an answer for the previous file is not shown.
-	const current = read?.path === path ? read : null;
-	const lines = useMemo(
-		() => (current && "content" in current ? tokenizedLines(current.content, path) : null),
-		[current, path],
-	);
+	const current = read?.recordedPath === path ? read : null;
+	const file = current && "file" in current ? current.file : null;
+	const currentPath = file?.path ?? path;
+	const openInEditor = () => void editor.open(() => apiClient.openProjectFileInEditor(currentPath));
+	const lines = useMemo(() => (file ? tokenizedLines(file.content, file.path) : null), [file]);
 
 	return (
 		<section aria-label={t("taskDetails.fileViewer")} className="min-w-0 overflow-hidden rounded-[10px] border border-line">
@@ -77,7 +77,10 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 					<span className="flex shrink-0 text-ink-3">
 						<FileIcon />
 					</span>
-					<span className="min-w-0">{path}</span>
+					<span className="min-w-0">
+						{currentPath !== path && <span className="text-ink-3">{path} → </span>}
+						{currentPath}
+					</span>
 				</span>
 				{lines && (
 					<span className="font-mono text-xs whitespace-nowrap text-ink-3">
@@ -89,12 +92,12 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 						variant="secondary"
 						size="sm"
 						leadingIcon={<EditorIcon />}
-						onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(path))}
+						onClick={openInEditor}
 						disabled={editor.pending}
 					>
 						{t("taskDetails.openInEditor")}
 					</Button>
-					<CopyPathButton path={path} />
+					{current && <CopyPathButton path={currentPath} />}
 				</span>
 			</div>
 			{editor.failure && (
@@ -104,7 +107,7 @@ export default function TaskFileViewer({ path, onBack }: TaskFileViewerProps) {
 			)}
 			{lines ? (
 				<ol
-					aria-label={path}
+					aria-label={currentPath}
 					// The list scrolls sideways for long lines, so it takes keyboard focus to scroll with the arrow keys.
 					tabIndex={0}
 					// The line numbers' column fits the longest number.

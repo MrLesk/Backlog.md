@@ -383,8 +383,8 @@ const resolveMockResponse = async (url: URL): Promise<Response> => {
 		if (url.pathname === "/api/tasks/duplicates") {
 			return json(emptyDuplicatePlan());
 		}
-		if (url.pathname === "/api/project-file") {
-			return json({ path: url.searchParams.get("path"), content: "linkedFileContent" });
+		if (url.pathname === "/api/project-file" && url.searchParams.get("path") === "src/linked.ts") {
+			return json({ path: "src/current.ts", content: "linkedFileContent" });
 		}
 		if (url.pathname === "/api/version") {
 			return json({ version: "test" });
@@ -1798,11 +1798,13 @@ describe("task detail routes", () => {
 		expect(window.location.pathname).toBe("/tasks");
 	});
 
-	it("shows a linked task's file only in the linked panel", async () => {
+	it("shows a renamed file only in its linked panel and keeps the original deep link", async () => {
 		const container = await renderApp("/tasks/BACK-101?panelTask=BACK-001.02#file=src/linked.ts");
 		const source = container.querySelector("article[aria-label^='BACK-101:']");
 		const linked = container.querySelector("article[aria-label^='BACK-001.02:']");
-		expect(linked?.textContent).toContain("linkedFileContent");
+		expect(linked?.textContent).toContain("src/linked.ts → src/current.ts");
+		expect(linked?.querySelector('ol[aria-label="src/current.ts"]')?.textContent).toContain("linkedFileContent");
+		expect(window.location.hash).toBe("#file=src/linked.ts");
 		expect(source?.textContent).not.toContain("linkedFileContent");
 	});
 

@@ -5704,8 +5704,25 @@ export class Core {
 		}
 	}
 
-	readProjectFileText(path: string): Promise<string> {
-		return this.fs.readProjectFileText(path);
+	/** Retry only a missing task path. Both attempts use the same project file checks, before any editor starts. */
+	private async readFollowingRename<T>(path: string, read: (file: string) => Promise<T>): Promise<T> {
+		const git = this.git;
+		try {
+			return await read(path);
+		} catch (error) {
+			if (!(error instanceof ProjectFileError) || error.reason !== "missing" || isAbsolute(path)) throw error;
+			const [current] = await git.renamedFiles([path]).catch(() => []);
+			if (!current) throw error;
+			return read(current);
+		}
+	}
+
+	readProjectFile(path: string): Promise<{ path: string; content: string }> {
+		const fs = this.fs;
+		return this.readFollowingRename(path, async (file) => ({
+			path: file,
+			content: await fs.readProjectFileText(file),
+		}));
 	}
 
 	/** Opens a file belonging to this project in an editor without a terminal. */
@@ -5714,8 +5731,12 @@ export class Core {
 		let filePath: string;
 		let projectPath: string;
 		if (target.kind === "project") {
-			filePath = (await fs.resolveProjectFile(target.path)).filePath;
-			projectPath = target.path;
+			const file = await this.readFollowingRename(target.path, async (path) => ({
+				path,
+				filePath: (await fs.resolveProjectFile(path)).filePath,
+			}));
+			filePath = file.filePath;
+			projectPath = file.path;
 		} else {
 			// Managed records may live in a configured or linked Backlog directory.
 			const record =

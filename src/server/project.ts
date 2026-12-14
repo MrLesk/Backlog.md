@@ -429,8 +429,7 @@ export class BrowserProject {
 	private async handleReadProjectFile(req: Request): Promise<Response> {
 		const path = new URL(req.url).searchParams.get("path") ?? "";
 		try {
-			const content = await this.core.readProjectFileText(path);
-			return Response.json({ path, content });
+			return Response.json(await this.core.readProjectFile(path));
 		} catch (error) {
 			if (error instanceof ProjectFileError) return projectFileErrorResponse(error);
 			console.error("Error reading project file:", error);
