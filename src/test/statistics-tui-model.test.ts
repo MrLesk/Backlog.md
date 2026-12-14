@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import * as statsLoader from "../core/statistics-loader.ts";
+import { filterAndSortPortfolioNodes } from "../core/statistics-portfolio.ts";
 import {
 	buildAssigneeGridRows,
 	buildBottleneckAttentionRows,
@@ -13,7 +14,6 @@ import {
 	buildHotspotAndCollisionRows,
 	buildLiveNowActionCards,
 	createInMemoryTuiWindowLoader,
-	filterAndSortPortfolioNodes,
 	formatActivityCadenceTitle,
 	formatAgingHistogramTitle,
 	formatBlockerAndResponseSummary,

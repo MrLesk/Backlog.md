@@ -206,11 +206,21 @@ describe("Web Statistics Studio 2.0", () => {
 					projectInput: { projectId: "api", projectName: "API Service", tasks: sampleTasks.slice(0, 3) },
 				},
 				{
+					id: "support",
+					name: "Support group",
+					path: "/ws/support",
+					treePath: "support",
+					isSuperproject: true,
+					children: ["docs-app"],
+				},
+				{
 					id: "docs-app",
 					name: "Docs Portal",
-					path: "/ws/docs-app",
-					relativePath: "docs-app",
-					treePath: "docs-app",
+					parentId: "support",
+					ancestors: [{ id: "support", name: "Support group" }],
+					path: "/ws/support/docs-app",
+					relativePath: "support/docs-app",
+					treePath: "support/docs-app",
 					projectInput: {
 						projectId: "docs-app",
 						projectName: "Docs Portal",
@@ -263,6 +273,18 @@ describe("Web Statistics Studio 2.0", () => {
 			expect(label).toContain("2 open");
 			expect(label).toContain("0 ready");
 			expect(label).toContain("33% completed");
+
+			// The parent rolls up its completed child. Only the child contributes to the filter count.
+			const complete = [...document.querySelectorAll("button")].find((item) => item.textContent === "Complete 1");
+			expect(complete).toBeDefined();
+			await act(async () => complete?.click());
+			expect(document.body.textContent).toContain("Docs Portal");
+			expect(document.body.textContent).not.toContain("Support group");
+			expect(document.body.textContent).not.toContain("API Service");
+
+			const all = [...document.querySelectorAll("button")].find((item) => item.textContent === "All 3");
+			await act(async () => all?.click());
+			expect(document.body.textContent).toContain("Support group");
 
 			// A project has its own router. The browser must load it for both the row and its tile.
 			const destinations: string[] = [];

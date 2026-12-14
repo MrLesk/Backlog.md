@@ -9,6 +9,12 @@ import {
 	type UnblockerItem,
 	type WorkspacePortfolioNode,
 } from "../../core/statistics";
+import {
+	filterAndSortPortfolioNodes,
+	type PortfolioFilterKey,
+	portfolioFilters,
+	type PortfolioSortKey,
+} from "../../core/statistics-portfolio";
 import type { Task } from "../../types";
 import { formatPriorityLabel } from "../../utils/priority-config";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
@@ -259,21 +265,6 @@ function archetypeMeta(
 	}
 }
 
-type PortfolioSortKey = "tree" | "open" | "blocked" | "waiting" | "friction";
-
-function sortPortfolioNodes(
-	nodes: readonly WorkspacePortfolioNode[],
-	sortKey: PortfolioSortKey,
-): WorkspacePortfolioNode[] {
-	if (sortKey === "tree") return [...nodes];
-	return [...nodes].sort((a, b) => {
-		if (sortKey === "open") return b.openTasks - a.openTasks || a.name.localeCompare(b.name);
-		if (sortKey === "blocked") return b.stages.blocked - a.stages.blocked || b.openTasks - a.openTasks;
-		if (sortKey === "waiting") return b.waitingCount - a.waitingCount || b.openTasks - a.openTasks;
-		return b.frictionScore - a.frictionScore || b.openTasks - a.openTasks;
-	});
-}
-
 // main.tsx mounts a router for one project at a time. Portfolio links use native anchors to switch projects.
 function portfolioProjectHref(id: string, page: "statistics" | "tasks") {
 	return (id === "." ? "" : projectPageBase(id)) + "/" + page;
@@ -398,28 +389,15 @@ function PortfolioTreemap({ nodes }: { nodes: readonly WorkspacePortfolioNode[] 
 
 export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot }) {
 	const { t } = useI18n();
-	const [archetypeFilter, setArchetypeFilter] = useState<ProjectArchetype | "all">("all");
+	const [archetypeFilter, setArchetypeFilter] = useState<PortfolioFilterKey>("all");
 	const [sortKey, setSortKey] = useState<PortfolioSortKey>("tree");
-	const portfolio = snapshot.portfolio;
-	if (!portfolio || portfolio.nodes.length === 0) {
-		return <EmptyLine text={t("stats.noTasks")} />;
-	}
+	const visibleNodes = useMemo(
+		() => filterAndSortPortfolioNodes(snapshot, archetypeFilter, sortKey),
+		[snapshot, archetypeFilter, sortKey],
+	);
+	if (!snapshot.portfolio?.nodes.length) return <EmptyLine text={t("stats.noTasks")} />;
 
-	const allFilterPills: Array<{ key: ProjectArchetype | "all"; label: string; count: number }> = [
-		{ key: "all", label: t("stats.windowAll"), count: portfolio.nodes.length },
-		{ key: "healthy", label: t("stats.archetypeHealthy"), count: portfolio.archetypeCounts.healthy },
-		{ key: "jammed", label: t("stats.archetypeJammed"), count: portfolio.archetypeCounts.jammed },
-		{ key: "starved", label: t("stats.archetypeStarved"), count: portfolio.archetypeCounts.starved },
-		{ key: "dormant", label: t("stats.archetypeDormant"), count: portfolio.archetypeCounts.dormant },
-		{ key: "complete", label: t("stats.archetypeComplete"), count: portfolio.archetypeCounts.complete },
-	];
-	const filterPills = allFilterPills.filter((item) => item.key === "all" || item.count > 0);
-
-	const visibleNodes = useMemo(() => {
-		const filtered = portfolio.nodes.filter((node) => archetypeFilter === "all" || node.archetype === archetypeFilter);
-		return sortPortfolioNodes(filtered, sortKey);
-	}, [portfolio.nodes, archetypeFilter, sortKey]);
-
+	const filterPills = portfolioFilters(snapshot, archetypeFilter);
 	const sortOptions: Array<{ key: PortfolioSortKey; label: string }> = [
 		{ key: "tree", label: "Hierarchy" },
 		{ key: "open", label: "Open" },
@@ -439,6 +417,7 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 								<button
 									key={pill.key}
 									type="button"
+									aria-pressed={archetypeFilter === pill.key}
 									onClick={() => setArchetypeFilter(pill.key)}
 									className={`cursor-pointer rounded-chip px-2 py-0.5 font-mono text-[11px] transition-colors focus-ring ${
 										archetypeFilter === pill.key
@@ -446,15 +425,16 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 											: "bg-surface-2 text-ink-2 hover:bg-hover hover:text-ink"
 									}`}
 								>
-									{`${pill.label} ${pill.count}`}
+									{`${pill.key === "all" ? t("stats.windowAll") : archetypeMeta(pill.key, t).label} ${pill.count}`}
 								</button>
 							))}
 						</div>
-						<div className="flex items-center gap-1 border-l border-line-soft pl-2">
+						<div className="flex flex-wrap items-center gap-1 border-l border-line-soft pl-2">
 							{sortOptions.map((opt) => (
 								<button
 									key={opt.key}
 									type="button"
+									aria-pressed={sortKey === opt.key}
 									onClick={() => setSortKey(opt.key)}
 									className={`cursor-pointer rounded-chip px-1.5 py-0.5 font-mono text-[10.5px] transition-colors focus-ring ${
 										sortKey === opt.key ? "bg-surface text-ink ring-1 ring-inset ring-line" : "text-ink-3 hover:text-ink"
@@ -474,7 +454,7 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 				</ul>
 			</Section>
 
-			<PortfolioTreemap nodes={portfolio.nodes} />
+			<PortfolioTreemap nodes={visibleNodes} />
 		</div>
 	);
 }

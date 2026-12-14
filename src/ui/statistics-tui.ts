@@ -16,6 +16,12 @@ import {
 	type StatisticsSnapshot,
 	type WorkspacePortfolioNode,
 } from "../core/statistics.ts";
+import {
+	filterAndSortPortfolioNodes,
+	type PortfolioFilterKey,
+	type PortfolioSortKey,
+	portfolioFilters,
+} from "../core/statistics-portfolio.ts";
 import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
 import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox, createInlineActionStrip, type InlineActionPill } from "./components/action-bar.ts";
@@ -33,7 +39,6 @@ import {
 	buildLiveNowActionCards,
 	createInMemoryTuiWindowLoader,
 	type DeliveryTuiRow,
-	filterAndSortPortfolioNodes,
 	formatActivityCadenceTitle,
 	formatAgingHistogramTitle,
 	formatBlockerAndResponseSummary,
@@ -43,13 +48,10 @@ import {
 	formatRecordsSummaryLine,
 	formatWindowPillLabel,
 	getBottleneckSliceChoices,
-	getPortfolioFilterChoices,
 	getStatisticsSubTabs,
 	inspectStatisticsTaskInTui,
 	OPEN_SCOPE_PANEL_TITLE,
 	PORTFOLIO_SORT_CYCLE,
-	type PortfolioFilterKey,
-	type PortfolioSortKey,
 	resolveStatisticsTuiLayout,
 	STATISTICS_WINDOWS,
 	type StatisticsSubTabId,
@@ -473,7 +475,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		const compact = currentLayout().compact;
 
 		const visibleNodes = filterAndSortPortfolioNodes(current, portfolioFilter, portfolioSort);
-		const filterChoices = getPortfolioFilterChoices(current);
+		const filterChoices = portfolioFilters(current, portfolioFilter);
 
 		if (!compact) {
 			stackedbar({
@@ -517,9 +519,17 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			left: 1,
 			right: 1,
 		});
+		const filterLabels: Record<PortfolioFilterKey, string> = {
+			all: "All",
+			healthy: "Healthy",
+			jammed: "Jammed",
+			starved: "Starved",
+			dormant: "Dormant",
+			complete: "Complete",
+		};
 		const filterPills: InlineActionPill[] = filterChoices.map((choice) => ({
 			id: `filter:${choice.key}`,
-			label: `${choice.label} ${choice.count}`,
+			label: `${filterLabels[choice.key]} ${choice.count}`,
 			active: portfolioFilter === choice.key,
 			onPress: () => {
 				portfolioFilter = choice.key;
@@ -1328,7 +1338,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 
 	const cycleActiveSubTabFilter = () => {
 		if (activeTab === "portfolio") {
-			const choices = getPortfolioFilterChoices(current);
+			const choices = portfolioFilters(current, portfolioFilter);
 			if (choices.length <= 1) return;
 			const idx = choices.findIndex((c) => c.key === portfolioFilter);
 			const next = choices[(idx + 1) % choices.length];

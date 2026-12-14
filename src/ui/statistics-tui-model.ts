@@ -2,7 +2,6 @@ import { Core } from "../core/backlog.ts";
 import {
 	type AgeDistribution,
 	formatDurationHoursOrDays,
-	type ProjectArchetype,
 	type StatisticsSnapshot,
 	type WorkspacePortfolioNode,
 } from "../core/statistics.ts";
@@ -12,11 +11,10 @@ import {
 	readProjectStatisticsInput,
 	readWorkspaceStatisticsInput,
 } from "../core/statistics-loader.ts";
+import type { PortfolioSortKey } from "../core/statistics-portfolio.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 
 export type StatisticsSubTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
-export type PortfolioFilterKey = "all" | ProjectArchetype;
-export type PortfolioSortKey = "tree" | "open" | "blocked" | "waiting" | "friction";
 export type BottleneckSliceKey = "all" | "questions" | "decisions" | "blocked" | "stale" | "overdue";
 export type AgingChartMode = "lead" | "wip";
 
@@ -230,38 +228,6 @@ export function formatLiveNowPillLabels(cards: readonly LiveTuiActionCard[], col
 	if (measureRow(standardLabels) <= available) return standardLabels;
 
 	return cards.map((card) => `${COMPACT_NOW_TITLES[card.id]}: ${card.count}`);
-}
-
-export function getPortfolioFilterChoices(
-	snapshot: StatisticsSnapshot,
-): Array<{ key: PortfolioFilterKey; label: string; count: number }> {
-	const portfolio = snapshot.portfolio;
-	if (!portfolio) return [];
-	const all: Array<{ key: PortfolioFilterKey; label: string; count: number }> = [
-		{ key: "all", label: "All", count: portfolio.nodes.length },
-		{ key: "healthy", label: "Healthy", count: portfolio.archetypeCounts.healthy },
-		{ key: "jammed", label: "Jammed", count: portfolio.archetypeCounts.jammed },
-		{ key: "starved", label: "Starved", count: portfolio.archetypeCounts.starved },
-		{ key: "dormant", label: "Dormant", count: portfolio.archetypeCounts.dormant },
-		{ key: "complete", label: "Complete", count: portfolio.archetypeCounts.complete },
-	];
-	return all.filter((item) => item.key === "all" || item.count > 0);
-}
-
-export function filterAndSortPortfolioNodes(
-	snapshot: StatisticsSnapshot,
-	filter: PortfolioFilterKey,
-	sortKey: PortfolioSortKey,
-): WorkspacePortfolioNode[] {
-	const nodes = snapshot.portfolio?.nodes ?? [];
-	const filtered = filter === "all" ? [...nodes] : nodes.filter((n) => n.archetype === filter);
-	if (sortKey === "tree") return filtered;
-	return filtered.sort((a, b) => {
-		if (sortKey === "open") return b.openTasks - a.openTasks || a.name.localeCompare(b.name);
-		if (sortKey === "blocked") return b.stages.blocked - a.stages.blocked || b.openTasks - a.openTasks;
-		if (sortKey === "waiting") return b.waitingCount - a.waitingCount || b.openTasks - a.openTasks;
-		return b.frictionScore - a.frictionScore || b.openTasks - a.openTasks;
-	});
 }
 
 export function formatPortfolioNodeReason(node: WorkspacePortfolioNode | undefined): string {

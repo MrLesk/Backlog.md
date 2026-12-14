@@ -1,0 +1,36 @@
+import type { StatisticsSnapshot, WorkspacePortfolioNode } from "./statistics.ts";
+
+const HEALTH_FILTERS = ["healthy", "jammed", "starved", "dormant", "complete"] as const;
+export type PortfolioFilterKey = "all" | (typeof HEALTH_FILTERS)[number];
+export type PortfolioSortKey = "tree" | "open" | "blocked" | "waiting" | "friction";
+
+export function portfolioFilters(snapshot: StatisticsSnapshot, selected: PortfolioFilterKey) {
+	const portfolio = snapshot.portfolio;
+	if (!portfolio) return [];
+	const choices: Array<{ key: PortfolioFilterKey; count: number }> = [{ key: "all", count: portfolio.nodes.length }];
+	for (const key of HEALTH_FILTERS) {
+		const count = portfolio.archetypeCounts[key];
+		if (count > 0 || key === selected) choices.push({ key, count });
+	}
+	return choices;
+}
+
+export function filterAndSortPortfolioNodes(
+	snapshot: StatisticsSnapshot,
+	filter: PortfolioFilterKey,
+	sortKey: PortfolioSortKey,
+): WorkspacePortfolioNode[] {
+	const nodes = snapshot.portfolio?.nodes ?? [];
+	// Group rows summarize a subtree. Only individual projects contribute to the health counts.
+	const filtered =
+		filter === "all"
+			? [...nodes]
+			: nodes.filter((node) => !node.isSuperproject && !node.error && node.archetype === filter);
+	if (sortKey === "tree") return filtered;
+	return filtered.sort((a, b) => {
+		if (sortKey === "open") return b.openTasks - a.openTasks || a.name.localeCompare(b.name);
+		if (sortKey === "blocked") return b.stages.blocked - a.stages.blocked || b.openTasks - a.openTasks;
+		if (sortKey === "waiting") return b.waitingCount - a.waitingCount || b.openTasks - a.openTasks;
+		return b.frictionScore - a.frictionScore || b.openTasks - a.openTasks;
+	});
+}
