@@ -49,9 +49,8 @@ export type OverviewActionRow =
 	| { kind: "heading"; label: string }
 	| { kind: "domain"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
 	| { kind: "repo"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
-	| { kind: "question"; label: OverviewLabel; detail: string; root: string; projectId: string; task: Task }
-	| { kind: "decision"; label: OverviewLabel; detail: string }
-	| { kind: "draft"; label: OverviewLabel; detail: string };
+	| { kind: "question"; label: OverviewLabel; detail: string; projectId: string; task: Task }
+	| { kind: "decision" | "draft"; label: OverviewLabel; detail: string; projectId: string; recordId: string };
 
 async function loadNodeSnapshot(entry: WorkspaceProject): Promise<OverviewNodeSnapshot | null> {
 	if (entry.error) return null;
@@ -132,16 +131,17 @@ function collectWaitingOverviewRows(
 					shortNote: snap.projectName,
 				},
 				detail: `{bold}${lineage} / ${q.task.id}{/bold}\n${q.task.title}\n\n{yellow-fg}Open Question Q${q.index}:{/yellow-fg}\n${q.body}\n\n${q.task.description ?? ""}\n\nPress Enter to open ${q.task.id} in Tasks.`,
-				root: snap.entry.path,
 				projectId,
 				task: q.task,
 			});
 		}
 	}
-	for (const { snap, lineage } of sources) {
+	for (const { snap, lineage, projectId } of sources) {
 		for (const dec of snap.decisions) {
 			waitingRows.push({
 				kind: "decision",
+				projectId,
+				recordId: dec.id,
 				label: {
 					prefix: `  {yellow-fg}◆{/yellow-fg} ${dec.id}: `,
 					title: dec.title,
@@ -152,10 +152,12 @@ function collectWaitingOverviewRows(
 			});
 		}
 	}
-	for (const { snap, lineage } of sources) {
+	for (const { snap, lineage, projectId } of sources) {
 		for (const draft of snap.drafts) {
 			waitingRows.push({
 				kind: "draft",
+				projectId,
+				recordId: draft.id,
 				label: {
 					prefix: `  {gray-fg}◌{/gray-fg} ${draft.id}: `,
 					title: draft.title,

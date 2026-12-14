@@ -910,16 +910,19 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			if (req.tab === "workspace-project") {
 				void (async () => {
 					await switchWorkspaceSubproject(req.projectId);
-					const session = await ensureTaskSession();
-					if (req.selectedTask) session.selectedTask = req.selectedTask;
-					await switchToTab(
-						req.targetTab ?? "kanban",
-						{
-							selectedTaskId: req.selectedTask?.id,
-							startWithDetailFocus: Boolean(req.selectedTask && req.targetTab === "tasks"),
-						},
-						true,
-					);
+					if (activeProjectId !== req.projectId) return;
+					const params: TabMountParams = {};
+					if (req.targetTab === "tasks" && req.selectedTask) {
+						const session = await ensureTaskSession();
+						session.selectedTask = req.selectedTask;
+						params.selectedTaskId = req.selectedTask.id;
+						params.startWithDetailFocus = true;
+					} else if (req.targetTab === "drafts") {
+						params.selectedDraftId = req.recordId;
+					} else if (req.targetTab === "decisions") {
+						params.selectedDecisionId = req.recordId;
+					}
+					await switchToTab(req.targetTab, params, true);
 				})();
 				return;
 			}

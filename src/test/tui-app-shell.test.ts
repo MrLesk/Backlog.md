@@ -349,14 +349,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
-	it("keeps the project visible on workspace rows with the same draft ID", async () => {
+	it("shows the owner and opens the correct workspace draft when IDs repeat", async () => {
 		const title = "Allow staff to compare this month with last month";
 		for (const name of ["Shop", "Billing"]) {
 			const root = join(testDir, name);
 			await mkdir(root);
 			const child = new Core(root);
 			await initializeFilesystemTestProject(child, `${name} Web`);
-			await child.createTaskFromInput({ title, status: "Draft" });
+			await child.createTaskFromInput({ title, status: "Draft", description: `Review the ${name} ledger.` });
 		}
 		await addConfiguredSubprojects(testDir, ["./Shop", "./Billing"]);
 		const harness = createHeadlessHarness(80, 28);
@@ -375,6 +375,60 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			expect(rows[1]).toContain("(Billing Web)");
 			harness.resizeWidth(160);
 			await harness.waitFor(() => harness.getText().includes(`${title} (Billing Web)`));
+			harness.typeText("\x1b[B");
+			await harness.waitFor(() => harness.getText().includes("Review the Billing ledger."));
+			harness.press("enter");
+			await harness.waitFor(() => harness.isTopTabActive("[5]Drafts") && harness.getText().includes("Draft Preview"));
+			expect(harness.getText()).toContain("Review the Billing ledger.");
+			expect(harness.getText()).not.toContain("Review the Shop ledger.");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("opens the selected workspace decision in the root project after a live rename", async () => {
+		const childRoot = join(testDir, "shop");
+		await mkdir(childRoot);
+		const child = new Core(childRoot);
+		await initializeFilesystemTestProject(child, "Shop");
+		await addConfiguredSubprojects(testDir, ["./shop"]);
+		for (const project of [core, child]) {
+			await project.createDecisionFromInput({
+				title: "Reporting",
+				status: "proposed",
+				context: "Keep an audit trail.",
+			});
+			await project.createDecisionFromInput({
+				title: "Refunds",
+				status: "proposed",
+				context: project === core ? "All divisions." : "Online orders only.",
+			});
+		}
+		const harness = createHeadlessHarness(168, 34);
+		const shell = runBacklogTuiShell({
+			core,
+			workspaceRoot: testDir,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("Refunds (Apollo Studio)"));
+			if (!harness.getText().includes("All divisions.")) harness.typeText("\x1b[B");
+			await harness.waitFor(() => harness.getText().includes("All divisions."));
+			await core.updateDecisionFromInput("decision-2", { title: "Returns" });
+			await harness.waitFor(() => harness.getText().includes("Returns (Apollo Studio)"));
+			expect(harness.getText()).toContain("All divisions.");
+			const open = harness.getLines().findIndex((line) => line.includes("[Enter]Open"));
+			expect(open).toBeGreaterThan(0);
+			harness.click(harness.getLine(open).indexOf("[Enter]Open") + 2, open);
+			await harness.waitFor(
+				() => harness.isTopTabActive("[7]Decisions") && harness.getText().includes("Decisions (2)"),
+			);
+			expect(harness.getText()).toContain("All divisions.");
+			expect(harness.getText()).not.toContain("Online orders only.");
 		} finally {
 			harness.typeText("q");
 			await shell;

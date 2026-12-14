@@ -12,7 +12,7 @@ import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { buildOverviewWelcomeMarkdown } from "../components/splash-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
-import { formatOverviewLabel, type OverviewLabel, plainOverviewLabel } from "../overview-row.ts";
+import { formatOverviewLabel, type OverviewLabel } from "../overview-row.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { loadWorkspaceOverviewViewModel } from "../superproject-overview-model.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
@@ -688,6 +688,13 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 				targetTab: "tasks",
 				selectedTask: current.task,
 			});
+		} else if (current.kind === "decision" || current.kind === "draft") {
+			ctx.navigate({
+				tab: "workspace-project",
+				projectId: current.projectId,
+				targetTab: current.kind === "draft" ? "drafts" : "decisions",
+				recordId: current.recordId,
+			});
 		} else if (current.kind === "repo" && !viewModel.entries.find((e) => e.id === current.projectId)?.error) {
 			ctx.navigate({
 				tab: "workspace-project",
@@ -754,11 +761,11 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		viewModel = next;
 		const index = selected
 			? next.rows.findIndex((row) => {
-					if (row.kind !== selected.kind) return false;
-					if (row.kind === "question" && selected.kind === "question")
-						return row.root === selected.root && row.task.id === selected.task.id;
-					if ("root" in row && "root" in selected) return row.root === selected.root;
-					return plainOverviewLabel(row.label) === plainOverviewLabel(selected.label);
+					if (row.kind === "heading" || selected.kind === "heading") return row.label === selected.label;
+					if (row.kind !== selected.kind || row.projectId !== selected.projectId) return false;
+					if (row.kind === "question" && selected.kind === "question") return row.task.id === selected.task.id;
+					if ("recordId" in row && "recordId" in selected) return row.recordId === selected.recordId;
+					return true;
 				})
 			: -1;
 		renderRows(index);

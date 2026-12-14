@@ -3,6 +3,11 @@ import type { BacklogConfig, Task } from "../../types/index.ts";
 import type { TuiTabId } from "../components/top-nav.ts";
 import type { BoxInterface, ScreenInterface } from "../tui.ts";
 
+type WorkspaceDestination =
+	| { targetTab: "kanban" }
+	| { targetTab: "tasks"; selectedTask?: Task }
+	| { targetTab: "decisions" | "drafts"; recordId: string };
+
 export type ShellNavigateRequest =
 	| {
 			tab: TuiTabId;
@@ -19,12 +24,7 @@ export type ShellNavigateRequest =
 			searchQuery?: string;
 			resetFilters?: boolean;
 	  }
-	| {
-			tab: "workspace-project";
-			projectId: string;
-			targetTab?: TuiTabId;
-			selectedTask?: Task;
-	  }
+	| ({ tab: "workspace-project"; projectId: string } & WorkspaceDestination)
 	| {
 			tab: "workspace-domain";
 			root: string;
