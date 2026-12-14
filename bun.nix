@@ -1269,9 +1269,9 @@
     url = "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz";
     hash = "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==";
   };
-  "neo-neo-bblessed@2.0.0" = fetchurl {
-    url = "https://registry.npmjs.org/neo-neo-bblessed/-/neo-neo-bblessed-2.0.0.tgz";
-    hash = "sha512-Z8y2Yesofa6OOMx1De6JV+vNKdrwhqbLLNo3Pcif7yuf08VvNfGDvuMzafXQ/Gbl8MSX4gFqe+/0wNeYdMpBeA==";
+  "neo-neo-bblessed@2.0.1" = fetchurl {
+    url = "https://registry.npmjs.org/neo-neo-bblessed/-/neo-neo-bblessed-2.0.1.tgz";
+    hash = "sha512-qARME/B1fnCzMSuAr102grX8byt2Im2Egk2xA/UlJSFOSmDL2M0pzOZcQHEyUXKkxhkrf6NJhu1e3skl24OLrw==";
   };
   "nth-check@2.1.1" = fetchurl {
     url = "https://registry.npmjs.org/nth-check/-/nth-check-2.1.1.tgz";
