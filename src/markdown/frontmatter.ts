@@ -73,13 +73,22 @@ export class FrontmatterReferenceError extends Error {
 }
 
 /**
+ * Owned data nested three levels deep is written inline, on one line; everything above that keeps
+ * the YAML writer's block style. Today only the checklist item numbers of `workflow_history` are
+ * that deep, as in `checked: {ac: [1, 2], dod: [1]}`. A new owned key with values that deep is
+ * written the same way. The YAML writer counts the frontmatter mapping itself as level 0.
+ * gray-matter hands its options on to the YAML writer, but its types do not list the writer's options.
+ */
+const YAML_WRITE_OPTIONS: matter.GrayMatterOption<string, never> & { flowLevel: number } = { flowLevel: 3 };
+
+/**
  * Serialize owned fields above a body. When original source is supplied, keep unknown entries as
  * source text. Undefined owned fields are omitted, rather than recovered as unknown metadata.
  */
 export function stringifyFrontmatter(content: string, data: Record<string, unknown>, originalContent?: string): string {
 	const ownedData = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
 	// Passing a body object prevents gray-matter from interpreting a leading --- block as metadata.
-	const serialized = matter.stringify({ content }, ownedData, {});
+	const serialized = matter.stringify({ content }, ownedData, YAML_WRITE_OPTIONS);
 	if (!originalContent) return serialized;
 	const unknown = preserveUnknownFrontmatter(originalContent, new Set(Object.keys(data)));
 	if (!unknown.text && !unknown.prefix) return serialized;
@@ -285,8 +294,16 @@ export function preprocessFrontmatter(frontmatter: string): string {
 		.join("\n"); // Always join with \n for consistent YAML parsing
 }
 
-/** Change only the named metadata, preserving untouched YAML, delimiters and body. Decision status stays a plain entry. */
-export function patchFrontmatter(content: string, updates: Record<string, unknown>): string {
+/**
+ * Change only the named metadata, preserving untouched YAML, delimiters and body. Decision status stays a plain entry.
+ * Other changed entries move to the top of the frontmatter, unless `keepEntryPositions` is set: then an
+ * entry that is already present is rewritten where it stands.
+ */
+export function patchFrontmatter(
+	content: string,
+	updates: Record<string, unknown>,
+	{ keepEntryPositions = false } = {},
+): string {
 	const original = parseFrontmatter(preprocessFrontmatter(content)).data;
 	const expected = { ...original };
 	const lines = content.split(/(?<=\n)/);
@@ -296,7 +313,9 @@ export function patchFrontmatter(content: string, updates: Record<string, unknow
 		if (value === undefined) delete expected[key];
 		else expected[key] = value;
 		const closingIndex = lines.findIndex((line, index) => index > 0 && line.startsWith("---"));
-		if (key !== "status" && closingIndex > 0) {
+		const entryIndex = lines.findIndex((line, index) => index < closingIndex && new RegExp(`^${key}\\s*:`).test(line));
+		const inPlace = key === "status" || (keepEntryPositions && entryIndex >= 0);
+		if (!inPlace && closingIndex > 0) {
 			// Other metadata uses the existing YAML writer, preserving every entry it does not own.
 			let serialized: string;
 			try {
@@ -317,7 +336,6 @@ export function patchFrontmatter(content: string, updates: Record<string, unknow
 			lines.splice(1, closingIndex - 1, ...entries.split(/(?<=\n)/));
 			continue;
 		}
-		const entryIndex = lines.findIndex((line, index) => index < closingIndex && new RegExp(`^${key}\\s*:`).test(line));
 		if (closingIndex < 0 || entryIndex < 0) {
 			throw new FrontmatterReferenceError(
 				original.id,

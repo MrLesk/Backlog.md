@@ -5,6 +5,8 @@ import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
+import { parseTask } from "../markdown/parser.ts";
+import type { WorkflowHistoryEntry } from "../types/index.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
 describe("actual changes in task history", () => {
@@ -478,5 +480,27 @@ ${body}
 		expect(await core.queryTasks()).toEqual([]);
 		await $`git commit -m removed`.cwd(dir).quiet();
 		expect(await core.queryTasks()).toEqual([]);
+	});
+
+	it("shows the workflow history of every branch copy once and saves an edit's entry only in the local file", async () => {
+		const transitions = (entries: WorkflowHistoryEntry[] | undefined) =>
+			(entries ?? []).map((entry) => `${entry.from} -> ${entry.status}`);
+		const commitStatus = async (status: string) => {
+			await core.updateTaskFromInput("1", { status });
+			await $`git commit -am ${status}`.cwd(dir).quiet();
+		};
+		await commitStatus("In Progress");
+		await $`git switch -c review`.cwd(dir).quiet();
+		await commitStatus("Done");
+		await $`git switch feature`.cwd(dir).quiet();
+		// The displayed status is Done from the review branch, so reopening records Done as the prior status.
+		await core.updateTaskFromInput("1", { status: "In Progress" });
+
+		const shown = (await core.getTask("1"))?.workflowHistory;
+		expect(transitions(shown).sort()).toEqual(["Done -> In Progress", "In Progress -> Done", "To Do -> In Progress"]);
+		const times = (shown ?? []).map((entry) => Date.parse(entry.at));
+		expect(times).toEqual([...times].sort((a, b) => a - b));
+		const saved = parseTask(await Bun.file(path).text()).workflowHistory;
+		expect(transitions(saved)).toEqual(["To Do -> In Progress", "Done -> In Progress"]);
 	});
 });

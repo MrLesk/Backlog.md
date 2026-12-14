@@ -6,6 +6,7 @@ import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeLineEndings, recordHistory } from "./record-history.ts";
 import type { TaskIdentityRecord } from "./task-identity-index.ts";
+import { mergeWorkflowHistories, recordWorkflowChanges } from "./workflow-history.ts";
 
 export class TaskAssignmentConflict extends RecordRefusedError {
 	constructor(
@@ -119,6 +120,7 @@ export function preserveManualChanges(local: Task, committed: Task): Task {
 	return times === local.fieldUpdatedAt ? local : { ...local, fieldUpdatedAt: times };
 }
 
+/** Stamps the fields a command changed and appends its workflow history entry; every save of an existing task goes through it. */
 export function recordFieldChanges(
 	previous: Task | null,
 	task: Task,
@@ -126,6 +128,7 @@ export function recordFieldChanges(
 	input?: TaskUpdateInput,
 ): boolean {
 	if (!previous) return true;
+	recordWorkflowChanges(previous, task, visible, input);
 	task.fieldUpdatedAt = previous.fieldUpdatedAt;
 	let changed = false;
 	for (const field of TASK_FIELDS) {
@@ -260,6 +263,7 @@ export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefin
 		labels: [...(winners.get("labels")?.task.labels ?? content.labels)],
 		fieldUpdatedAt: times,
 		fieldSources: sources,
+		workflowHistory: mergeWorkflowHistories(candidates.map((row) => row.task.workflowHistory)),
 	};
 	if (local) {
 		task.ordinal = local.task.ordinal;
