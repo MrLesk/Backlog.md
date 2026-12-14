@@ -313,6 +313,9 @@ export const ko = {
 	"taskDetails.refreshing": "새로고침 중…",
 	"taskDetails.refreshAndDiscard": "새로고침하고 편집 취소",
 	"taskDetails.archivedReadOnly": "보관된 작업이므로 수정할 수 없습니다.",
+	"taskDetails.completedReadOnly": "완료된 작업입니다. 수정하려면 복원하세요.",
+	"taskDetails.confirmDeleteCompleted":
+		"프로젝트 기록에서 완료된 작업 “{title}”을 영구적으로 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.",
 	"taskDetails.demoteToDraft": "초안으로 전환",
 	"taskDetails.confirmDemote": '"{title}"을(를) 초안으로 전환하시겠습니까? 초안 폴더로 이동됩니다.',
 	"taskDetails.confirmArchive":

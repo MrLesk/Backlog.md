@@ -313,6 +313,9 @@ export const ptBR = {
 	"taskDetails.refreshing": "Atualizando…",
 	"taskDetails.refreshAndDiscard": "Atualizar e descartar edições",
 	"taskDetails.archivedReadOnly": "Esta tarefa está arquivada e não pode ser alterada.",
+	"taskDetails.completedReadOnly": "Esta tarefa foi concluída. Restaure-a para fazer alterações.",
+	"taskDetails.confirmDeleteCompleted":
+		"Excluir permanentemente a tarefa concluída “{title}” do histórico do projeto? Esta ação não pode ser desfeita.",
 	"taskDetails.demoteToDraft": "Rebaixar para rascunho",
 	"taskDetails.confirmDemote": 'Converter "{title}" em rascunho? Ela será movida para a pasta de rascunhos.',
 	"taskDetails.confirmArchive":

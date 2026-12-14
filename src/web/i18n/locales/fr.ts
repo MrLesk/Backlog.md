@@ -312,6 +312,9 @@ export const fr = {
 	"taskDetails.refreshing": "Actualisation…",
 	"taskDetails.refreshAndDiscard": "Actualiser et abandonner les modifications",
 	"taskDetails.archivedReadOnly": "Cette tâche est archivée et ne peut pas être modifiée.",
+	"taskDetails.completedReadOnly": "Cette tâche est terminée. Restaurez-la pour la modifier.",
+	"taskDetails.confirmDeleteCompleted":
+		"Supprimer définitivement la tâche terminée « {title} » de l’historique du projet ? Cette action est irréversible.",
 	"taskDetails.demoteToDraft": "Rétrograder en brouillon",
 	"taskDetails.confirmDemote":
 		"Rétrograder « {title} » en brouillon ? Elle sera déplacée dans le dossier des brouillons.",

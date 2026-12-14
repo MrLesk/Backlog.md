@@ -51,6 +51,7 @@ import type {
 	SearchResult,
 	SearchResultType,
 	Task,
+	TaskRecordState,
 	TaskStatus,
 	TaskUpdateInput,
 } from "../../types/index.ts";
@@ -64,7 +65,7 @@ import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
 
-export type BrowserTaskDetail = TaskDetail & { gromaReferences?: GromaReference[] };
+export type BrowserTaskDetail = TaskDetail & { recordState?: TaskRecordState; gromaReferences?: GromaReference[] };
 
 function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
 	if (kind === "file") {
@@ -409,7 +410,7 @@ export class ApiClient {
 		parent?: string;
 		priority?: SearchPriorityFilter;
 		labels?: string[];
-		state?: "active" | "completed" | "archived";
+		state?: TaskRecordState;
 		crossBranch?: boolean;
 	}): Promise<Task[]> {
 		const params = new URLSearchParams(TASK_LIST_PARAMS);

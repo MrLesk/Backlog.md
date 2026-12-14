@@ -371,6 +371,41 @@ describe("Task view status field", () => {
 		expect(disabled).toBe(false);
 	});
 
+	it.each(["completed", "archived"] as const)("uses the %s state for the notice, warning and delete request", async (recordState) => {
+		const requests: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			if (String(input).includes("/delete")) requests.push(String(input));
+			return Response.json({ success: true, cleanedTaskIds: [] });
+		}) as unknown as typeof globalThis.fetch;
+
+		const completed = recordState === "completed";
+		const task: Task = {
+			...draft("TASK-6", "Return receipts"),
+			status: "Done",
+			source: "archived",
+			// A checkout may itself live under a directory called completed.
+			filePath: `/work/completed/library/backlog/${completed ? "completed" : "archive/tasks"}/task-6.md`,
+		};
+		const detail = { ...toTaskDetail(task, { tasks: [], archivedTasks: [task], statuses: STATUSES }), recordState };
+		const page = await renderPage(detail);
+		const remove = buttonNamed(page, "Delete");
+		expect(page.textContent?.toLowerCase()).toContain(recordState);
+		expect(buttonNamed(page, "Restore")).toBeDefined();
+		let prompt = "";
+		window.confirm = (message) => {
+			prompt = String(message);
+			return false;
+		};
+		await click(remove);
+		expect(prompt.toLowerCase()).toContain(recordState);
+		expect(prompt).toContain(task.title);
+		expect(requests).toEqual([]);
+
+		window.confirm = () => true;
+		await click(remove);
+		expect(requests).toEqual([`/api/tasks/TASK-6/delete${completed ? "?force=true" : ""}`]);
+	});
+
 	it("renders Restore and Delete for archived tasks and renders resolvedQuestions without N+1 decision fetches", async () => {
 		const decisionFetches: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL) => {

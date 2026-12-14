@@ -1,4 +1,6 @@
 export type TaskStatus = string;
+/** Which list owns a task. A task in its final workflow status can still be active on the board. */
+export type TaskRecordState = "active" | "completed" | "archived";
 
 /**
  * How a multi-label filter is combined. Interactive multi-select pickers use "any" so adding a

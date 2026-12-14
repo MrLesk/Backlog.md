@@ -313,6 +313,9 @@ export const it = {
 	"taskDetails.refreshing": "Aggiornamento…",
 	"taskDetails.refreshAndDiscard": "Aggiorna e scarta modifiche",
 	"taskDetails.archivedReadOnly": "Questa attività è archiviata e non può essere modificata.",
+	"taskDetails.completedReadOnly": "Questa attività è completata. Ripristinala per modificarla.",
+	"taskDetails.confirmDeleteCompleted":
+		"Eliminare definitivamente l’attività completata «{title}» dalla cronologia del progetto? Questa azione è irreversibile.",
 	"taskDetails.demoteToDraft": "Retrocedi a bozza",
 	"taskDetails.confirmDemote": 'Retrocedere "{title}" a bozza? Verrà spostata nella cartella delle bozze.',
 	"taskDetails.confirmArchive":

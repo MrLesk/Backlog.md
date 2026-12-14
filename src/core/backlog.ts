@@ -54,6 +54,7 @@ import {
 	type TaskCreateInput,
 	type TaskListFilter,
 	type TaskQuestion,
+	type TaskRecordState,
 	type TaskUpdateInput,
 } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
@@ -206,7 +207,7 @@ interface TaskQueryOptions {
 	filters?: TaskListFilter;
 	query?: string;
 	limit?: number;
-	state?: "active" | "completed" | "archived";
+	state?: TaskRecordState;
 	includeCrossBranch?: boolean;
 	refreshCrossBranch?: boolean;
 }
@@ -1509,6 +1510,16 @@ export class Core {
 		}
 	}
 
+	taskRecordState(task: Task): TaskRecordState {
+		if (task.source !== "archived") return "active";
+		// Resolved branch records carry a project-relative path. Local files use the checked-out backlog root.
+		const path = task.fieldSources?.content?.path;
+		const completed = path
+			? path.startsWith(`${this.fs.backlogDirName}/${DEFAULT_DIRECTORIES.COMPLETED}/`)
+			: this.fs.isTaskInCompletedDir(task);
+		return completed ? "completed" : "archived";
+	}
+
 	async queryTasks(options: TaskQueryOptions = {}): Promise<Task[]> {
 		while (true) {
 			const { filters, query, limit, state = "active" } = options;
@@ -1520,13 +1531,7 @@ export class Core {
 				const archived =
 					snapshot.identityIndex?.getTasks(true).filter((task) => task.source === "archived") ??
 					snapshot.archivedTasks.map((task) => ({ ...task, source: "archived" as const }));
-				rows = archived.filter((task) => {
-					const path = task.fieldSources?.content?.path;
-					const completed = path
-						? path.startsWith(`${fs.backlogDirName}/${DEFAULT_DIRECTORIES.COMPLETED}/`)
-						: fs.isTaskInCompletedDir(task);
-					return completed === (state === "completed");
-				});
+				rows = archived.filter((task) => this.taskRecordState(task) === state);
 			}
 			const resolveMilestoneLabel = filters?.milestone
 				? createMilestoneFilterValueResolver([...(await fs.listMilestones()), ...(await fs.listArchivedMilestones())])

@@ -684,7 +684,11 @@ export class BrowserProject {
 			readGromaElements(this.core.filesystem, resolved.task.references ?? []),
 		]);
 		const gromaReferences = elements.map(({ id, kind }) => ({ id, kind }));
-		return Response.json(gromaReferences.length ? { ...detail, gromaReferences } : detail);
+		return Response.json({
+			...detail,
+			recordState: this.core.taskRecordState(resolved.task),
+			...(gromaReferences.length ? { gromaReferences } : {}),
+		});
 	}
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {

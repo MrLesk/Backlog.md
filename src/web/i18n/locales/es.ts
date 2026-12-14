@@ -313,6 +313,9 @@ export const es = {
 	"taskDetails.refreshing": "Actualizando…",
 	"taskDetails.refreshAndDiscard": "Actualizar y descartar cambios",
 	"taskDetails.archivedReadOnly": "Esta tarea está archivada y no se puede modificar.",
+	"taskDetails.completedReadOnly": "Esta tarea está completada. Restáurala para editarla.",
+	"taskDetails.confirmDeleteCompleted":
+		"¿Eliminar definitivamente la tarea completada «{title}» del historial del proyecto? Esta acción no se puede deshacer.",
 	"taskDetails.demoteToDraft": "Convertir en borrador",
 	"taskDetails.confirmDemote": '¿Convertir "{title}" en borrador? Se moverá a la carpeta de borradores.',
 	"taskDetails.confirmArchive":

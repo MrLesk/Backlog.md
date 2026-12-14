@@ -312,6 +312,8 @@ export const zhCN = {
 	"taskDetails.refreshing": "刷新中…",
 	"taskDetails.refreshAndDiscard": "刷新并放弃编辑",
 	"taskDetails.archivedReadOnly": "此任务已归档，无法修改。",
+	"taskDetails.completedReadOnly": "此任务已完成。如需修改，请先恢复任务。",
+	"taskDetails.confirmDeleteCompleted": "要从项目历史记录中永久删除已完成的任务“{title}”吗？此操作无法撤销。",
 	"taskDetails.demoteToDraft": "转为草稿",
 	"taskDetails.confirmDemote": "将“{title}”转为草稿？它将被移至草稿目录。",
 	"taskDetails.confirmArchive": "归档“{title}”？它将从看板移出，但其 ID、记录、依赖项和引用都会保留。",

@@ -170,6 +170,7 @@ export default function TaskDetails({
   );
   const readOnlyReason = capabilities?.readOnlyReason;
   const isReadOnlyRecord = readOnlyReason === "archived" || readOnlyReason === "cross-branch";
+  const isCompletedRecord = task && "recordState" in task && task.recordState === "completed";
   const isReadOnly = isCreateMode ? !canWrite : Boolean(readOnlyReason) || !canWrite;
   // Promoting a draft replaces it with a new task ID, which the Drafts page does through its own
   // Promote action, so the page shows the draft status without turning the field into a second one.
@@ -1113,9 +1114,8 @@ export default function TaskDetails({
 
   const handleDelete = async () => {
     if (!capabilities?.canDelete || lifecycleMutating || !task) return;
-    const isCompletedRecord = Boolean(task.filePath && /(?:^|[\\/])completed[\\/]/.test(task.filePath));
     const confirmPrompt = isCompletedRecord
-      ? `${t("recordArchive.confirmDelete", { title: task.title })}\n\n(${t("stats.completed")}: backlog/completed/)`
+      ? t("taskDetails.confirmDeleteCompleted", { title: task.title })
       : t("recordArchive.confirmDelete", { title: task.title });
     if (!window.confirm(confirmPrompt)) return;
     setLifecycleMutating(true);
@@ -1416,7 +1416,7 @@ export default function TaskDetails({
                 {t("taskDetails.onBranchReadOnlyPrefix")}<b className="font-semibold text-ink">{task.branch}</b>{t("taskDetails.onBranchReadOnlySuffix")}
               </>
             ) : (
-              t("taskDetails.archivedReadOnly")
+              t(isCompletedRecord ? "taskDetails.completedReadOnly" : "taskDetails.archivedReadOnly")
             )}
           </span>
         </p>

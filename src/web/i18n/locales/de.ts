@@ -314,6 +314,9 @@ export const de = {
 	"taskDetails.refreshing": "Wird aktualisiert…",
 	"taskDetails.refreshAndDiscard": "Aktualisieren und Änderungen verwerfen",
 	"taskDetails.archivedReadOnly": "Diese Aufgabe ist archiviert und kann nicht geändert werden.",
+	"taskDetails.completedReadOnly": "Diese Aufgabe ist abgeschlossen. Stelle sie wieder her, um sie zu bearbeiten.",
+	"taskDetails.confirmDeleteCompleted":
+		"Die abgeschlossene Aufgabe „{title}“ dauerhaft aus dem Projektverlauf löschen? Das lässt sich nicht rückgängig machen.",
 	"taskDetails.demoteToDraft": "Zu Entwurf zurückstufen",
 	"taskDetails.confirmDemote": "„{title}“ zu einem Entwurf zurückstufen? Sie wird in den Entwürfe-Ordner verschoben.",
 	"taskDetails.confirmArchive":

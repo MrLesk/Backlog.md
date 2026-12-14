@@ -316,6 +316,9 @@ export const en = {
 	"taskDetails.refreshing": "Refreshing…",
 	"taskDetails.refreshAndDiscard": "Refresh and discard edits",
 	"taskDetails.archivedReadOnly": "This task is archived, so it cannot be changed.",
+	"taskDetails.completedReadOnly": "This task is in Completed. Restore it to make changes.",
+	"taskDetails.confirmDeleteCompleted":
+		"Permanently delete the completed task “{title}” from project history? This cannot be undone.",
 	"taskDetails.demoteToDraft": "Demote to draft",
 	"taskDetails.confirmDemote": 'Demote "{title}" to draft? It will be moved to the drafts folder.',
 	"taskDetails.confirmArchive":

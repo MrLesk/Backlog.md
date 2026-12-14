@@ -314,6 +314,9 @@ export const ja = {
 	"taskDetails.refreshing": "更新中…",
 	"taskDetails.refreshAndDiscard": "更新して編集を破棄",
 	"taskDetails.archivedReadOnly": "このタスクはアーカイブされているため変更できません。",
+	"taskDetails.completedReadOnly": "このタスクは完了済みです。編集するには復元してください。",
+	"taskDetails.confirmDeleteCompleted":
+		"完了済みのタスク「{title}」をプロジェクトの履歴から完全に削除しますか？この操作は元に戻せません。",
 	"taskDetails.demoteToDraft": "下書きに戻す",
 	"taskDetails.confirmDemote": "「{title}」を下書きに戻しますか？ 下書きフォルダに移動されます。",
 	"taskDetails.confirmArchive":

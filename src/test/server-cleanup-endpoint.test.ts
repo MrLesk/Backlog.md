@@ -272,6 +272,9 @@ describe("BacklogServer cleanup endpoints", () => {
 		expect(completedTasks.map((t) => t.id)).toEqual(["TASK-1"]);
 		expect(archivedTasks.map((t) => t.id)).toEqual(["TASK-2"]);
 
+		expect(await fetchJson("/api/task/TASK-1")).toMatchObject({ recordState: "completed" });
+		expect(await fetchJson("/api/task/TASK-2")).toMatchObject({ recordState: "archived" });
+
 		const refusedDelete = await fetch(`http://127.0.0.1:${serverPort}/api/tasks/TASK-1/delete`, { method: "POST" });
 		expect(refusedDelete.status).toBe(400);
 		expect(((await refusedDelete.json()) as { error: string }).error).toContain("Pass --force");
