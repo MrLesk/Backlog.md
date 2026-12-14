@@ -179,6 +179,7 @@ import {
 } from "./task-fields.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import { BranchTaskLoader, type BranchTaskStateEntry, getTaskLoadingMessage, taskFolders } from "./task-loader.ts";
+import { recordEnteredBoard, recordMovedToDrafts, statusBefore } from "./workflow-history.ts";
 
 interface CreatedTaskWrite {
 	filePath: string;
@@ -2084,6 +2085,7 @@ export class Core {
 		}
 
 		normalizeAssignee(task);
+		recordEnteredBoard(task);
 		return await this.fs.saveTask(task);
 	}
 
@@ -2396,8 +2398,7 @@ export class Core {
 		const originals = bases ?? (await this.taskWriteBases([edit.original]));
 		const originalTask = originals.get(edit.original) ?? edit.original;
 		this.checkContentEdit(task, originalTask, edit.visible);
-		const oldStatus =
-			(edit?.input?.status !== undefined ? edit.visible?.status : undefined) ?? originalTask?.status ?? "";
+		const oldStatus = statusBefore(originalTask, edit.visible, edit.input);
 		const newStatus = task.status ?? "";
 		const statusChanged = oldStatus !== newStatus;
 
@@ -3233,6 +3234,7 @@ export class Core {
 				// Validate against the allocated identity, including dangling references that now resolve.
 				await validateDependencies(task.dependencies ?? [], this, task);
 				normalizeAssignee(task);
+				recordEnteredBoard(task);
 				const savedPath = await this.fs.moveTaskBetweenStates(draft, task, "task");
 				const saved = (await this.fs.loadTask(task.id)) ?? { ...task, filePath: savedPath };
 				this.contentStore?.upsertTask(saved);
@@ -3288,6 +3290,7 @@ export class Core {
 				};
 				await validateDependencies(draft.dependencies ?? [], this, draft);
 				normalizeAssignee(draft);
+				recordMovedToDrafts(original, draft, visible);
 				const savedPath = await this.fs.moveTaskBetweenStates(original, draft, "draft");
 				moved = true;
 				this.contentStore?.transitionTask(original.id);
@@ -5663,9 +5666,12 @@ export class Core {
 								if (dependenciesChanged) await validateDependencies(next.dependencies ?? [], this, next);
 								const bases = await this.taskWriteBases([original]);
 								recordFieldChanges(bases.get(original) ?? original, next, visible, input);
-								const stamped = patchFrontmatter(upsertTaskUpdatedDate(after, formatUtcTimestamp()), {
-									field_updated_at: next.fieldUpdatedAt,
-								});
+								// Keep both entries where an ordinary save writes them, so the next save does not move them.
+								const stamped = patchFrontmatter(
+									upsertTaskUpdatedDate(after, formatUtcTimestamp()),
+									{ field_updated_at: next.fieldUpdatedAt, workflow_history: next.workflowHistory },
+									{ keepEntryPositions: true },
+								);
 								const updated = { ...normalizeTaskIdentity(parseTask(stamped)), filePath };
 								await verifyCheckout();
 								await this.fs.writeRecordIfUnchanged(filePath, before, stamped, next.id);

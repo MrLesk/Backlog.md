@@ -78,6 +78,7 @@ export function serializeTask(task: Task, originalContent = ""): string {
 		type: task.type || undefined,
 		ordinal: task.ordinal,
 		onStatusChange: task.onStatusChange || undefined,
+		workflow_history: task.workflowHistory?.length ? task.workflowHistory : undefined,
 	};
 
 	let contentBody = task.rawContent ?? "";

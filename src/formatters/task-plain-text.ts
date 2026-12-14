@@ -1,5 +1,5 @@
 import type { TaskDetail } from "../core/task-detail.ts";
-import type { Task, TaskDecisionNotice } from "../types/index.ts";
+import type { ChecklistItemNumbers, Task, TaskDecisionNotice, WorkflowHistoryEntry } from "../types/index.ts";
 import type { ChecklistItem } from "../ui/checklist.ts";
 import { transformCodePathsPlain } from "../ui/code-path.ts";
 import { formatStatusWithIcon } from "../ui/status-icon.ts";
@@ -267,5 +267,29 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 		lines.push("");
 	}
 
+	if (task.workflowHistory?.length) {
+		lines.push("## Workflow History");
+		lines.push(...task.workflowHistory.map(formatWorkflowHistoryLine));
+		lines.push("");
+	}
+
 	return lines.join("\n");
+}
+
+function formatItemNumbers(label: string, numbers: ChecklistItemNumbers): string {
+	const lists: string[] = [];
+	if (numbers.ac) lists.push(`AC ${numbers.ac.map((number) => `#${number}`).join(", ")}`);
+	if (numbers.dod) lists.push(`DoD ${numbers.dod.map((number) => `#${number}`).join(", ")}`);
+	return `${label}: ${lists.join("; ")}`;
+}
+
+/** For example: `- 2026-12-14 20:23 (UTC): Status: To Do -> In Progress | Checked: AC #1, #2` */
+function formatWorkflowHistoryLine(entry: WorkflowHistoryEntry): string {
+	const changes: string[] = [];
+	if (entry.status !== undefined) {
+		changes.push(`Status: ${entry.from === undefined ? entry.status : `${entry.from} -> ${entry.status}`}`);
+	}
+	if (entry.checked) changes.push(formatItemNumbers("Checked", entry.checked));
+	if (entry.unchecked) changes.push(formatItemNumbers("Unchecked", entry.unchecked));
+	return `- ${formatDateForDisplay(entry.at, plainDateDisplayOptions)}: ${changes.join(" | ")}`;
 }

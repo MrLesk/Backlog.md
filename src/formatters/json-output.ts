@@ -2,6 +2,7 @@ import { isAbsolute, join, relative } from "node:path";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import type {
+	ChecklistItemNumbers,
 	Decision,
 	DecisionDetail,
 	DecisionSearchResult,
@@ -13,6 +14,7 @@ import type {
 	Task,
 	TaskDecisionNotice,
 	TaskSearchResult,
+	WorkflowHistoryEntry,
 } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import { documentSelector } from "../utils/document-id.ts";
@@ -67,6 +69,16 @@ type TaskEntryJson = {
 	author: string | null;
 };
 
+type ChecklistItemNumbersJson = { ac: number[]; dod: number[] };
+
+type WorkflowHistoryEntryJson = {
+	at: string;
+	from: string | null;
+	status: string | null;
+	checked: ChecklistItemNumbersJson;
+	unchecked: ChecklistItemNumbersJson;
+};
+
 /** The normalized dependency context: an explicit root, every reached node, and directed edges. */
 type DependencyGraphJson = {
 	root: string;
@@ -97,6 +109,7 @@ type TaskDetailsJson = TaskSummaryJson & {
 	comments: Array<TaskEntryJson & { index: number }>;
 	questions: Array<TaskEntryJson & { index: number; answer: TaskEntryJson | null; decisionId?: string }>;
 	finalSummary: string | null;
+	workflowHistory: WorkflowHistoryEntryJson[];
 };
 
 type DocumentSummaryJson =
@@ -208,6 +221,20 @@ function toTaskEntryJson(entry: { body: string; createdDate: string; author?: st
 	return { body: entry.body, createdAt: normalizePublicDate(entry.createdDate), author: nullable(entry.author) };
 }
 
+function toItemNumbersJson(numbers: ChecklistItemNumbers | undefined): ChecklistItemNumbersJson {
+	return { ac: numbers?.ac ?? [], dod: numbers?.dod ?? [] };
+}
+
+function toWorkflowHistoryEntryJson(entry: WorkflowHistoryEntry): WorkflowHistoryEntryJson {
+	return {
+		at: entry.at,
+		from: nullable(entry.from),
+		status: nullable(entry.status),
+		checked: toItemNumbersJson(entry.checked),
+		unchecked: toItemNumbersJson(entry.unchecked),
+	};
+}
+
 function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJson {
 	return {
 		...toTaskSummaryJson({ ...task, isReady: task.readiness.isReady, isBlocked: task.readiness.isBlocked }),
@@ -236,6 +263,7 @@ function toTaskDetailsJson(task: TaskDetail, projectRoot: string): TaskDetailsJs
 			...(task.questionDecisionLinks?.[question.index] && { decisionId: task.questionDecisionLinks[question.index] }),
 		})),
 		finalSummary: nullable(task.finalSummary),
+		workflowHistory: (task.workflowHistory ?? []).map(toWorkflowHistoryEntryJson),
 	};
 }
 

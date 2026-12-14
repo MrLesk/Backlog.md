@@ -1,5 +1,6 @@
 import {
 	type AcceptanceCriterion,
+	type ChecklistItemNumbers,
 	type Decision,
 	type Document,
 	type Milestone,
@@ -8,11 +9,13 @@ import {
 	TASK_FIELDS,
 	type Task,
 	type TaskFieldTimes,
+	type WorkflowHistoryEntry,
 } from "../types/index.ts";
 import { parseSourceQuestion } from "../utils/decision-source-question.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
 import { normalizePriorityValue } from "../utils/priority-config.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
+import { formatUtcTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { DOCUMENT_EXCLUSION_FIELD, markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
 import {
@@ -78,6 +81,41 @@ function readFieldTimes(value: unknown): TaskFieldTimes | undefined {
 	return Object.keys(times).length ? times : undefined;
 }
 
+function readItemNumbers(value: unknown): ChecklistItemNumbers | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return;
+	const numbers: ChecklistItemNumbers = {};
+	for (const list of ["ac", "dod"] as const) {
+		const items = (value as Record<string, unknown>)[list];
+		const readable = Array.isArray(items)
+			? items.filter((item): item is number => typeof item === "number" && Number.isInteger(item) && item > 0)
+			: [];
+		if (readable.length) numbers[list] = readable;
+	}
+	return numbers.ac || numbers.dod ? numbers : undefined;
+}
+
+/** Keep each readable entry, as field_updated_at does. Entries are rebuilt in one key order. */
+function readWorkflowHistory(value: unknown): WorkflowHistoryEntry[] | undefined {
+	if (!Array.isArray(value)) return;
+	const entries: WorkflowHistoryEntry[] = [];
+	for (const item of value) {
+		if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+		const fields = item as Record<string, unknown>;
+		// YAML reads an unquoted timestamp as a Date.
+		const at = fields.at instanceof Date ? fields.at : parseStoredUtcDate(String(fields.at ?? ""));
+		if (!at || Number.isNaN(at.getTime())) continue;
+		const entry: WorkflowHistoryEntry = { at: formatUtcTimestamp(at) };
+		if (typeof fields.from === "string") entry.from = fields.from;
+		if (typeof fields.status === "string") entry.status = fields.status;
+		const checked = readItemNumbers(fields.checked);
+		if (checked) entry.checked = checked;
+		const unchecked = readItemNumbers(fields.unchecked);
+		if (unchecked) entry.unchecked = unchecked;
+		if (entry.status !== undefined || checked || unchecked) entries.push(entry);
+	}
+	return entries.length ? entries : undefined;
+}
+
 export function parseTask(content: string): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
@@ -136,6 +174,7 @@ export function parseTask(content: string): Task {
 		type: frontmatter.type ? String(frontmatter.type) : undefined,
 		ordinal: frontmatter.ordinal !== undefined ? Number(frontmatter.ordinal) : undefined,
 		onStatusChange: frontmatter.onStatusChange ? String(frontmatter.onStatusChange) : undefined,
+		workflowHistory: readWorkflowHistory(frontmatter.workflow_history),
 	};
 }
 

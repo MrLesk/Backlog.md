@@ -66,6 +66,32 @@ export const TASK_FIELDS = ["status", "assignee", "labels", "content"] as const;
 export type TaskField = (typeof TASK_FIELDS)[number];
 export type TaskFieldTimes = Partial<Record<TaskField, string>>;
 
+/** Checklist items by their 1-based number in the list as the command saved it. A later removal renumbers the list. */
+export interface ChecklistItemNumbers {
+	/** Acceptance criteria. */
+	ac?: number[];
+	/** Definition of Done items. */
+	dod?: number[];
+}
+
+/**
+ * One Backlog command that put a task on the board or changed its status or checkboxes. The rules
+ * that write entries live in `src/core/workflow-history.ts`. An entry never names who ran the command.
+ */
+export interface WorkflowHistoryEntry {
+	/** When the command saved the task, UTC to the second. */
+	at: string;
+	/**
+	 * The status before a status change. Absent when the task entered the board (created, or promoted
+	 * from a draft) and on entries that only change checkboxes.
+	 */
+	from?: string;
+	/** The status after the change. Present only when the status changed or the task entered the board. */
+	status?: string;
+	checked?: ChecklistItemNumbers;
+	unchecked?: ChecklistItemNumbers;
+}
+
 export interface RecordSource {
 	revision?: string;
 	branch: string;
@@ -132,6 +158,11 @@ export interface Task {
 	source?: "local" | "remote" | "archived" | "local-branch";
 	/** Optional per-task callback command to run on status change (overrides global config) */
 	onStatusChange?: string;
+	/**
+	 * Stored as `workflow_history`, oldest first; absent when nothing was recorded. A task shown from
+	 * several branches lists the entries of every copy, but a save keeps only its own file's entries.
+	 */
+	workflowHistory?: WorkflowHistoryEntry[];
 }
 
 export interface MilestoneBucket {
