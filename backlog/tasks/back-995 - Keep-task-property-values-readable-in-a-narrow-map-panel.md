@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-14T20:50:31Z'
-updated_date: '2026-12-14T20:57:15Z'
+updated_date: '2026-12-14T20:59:47Z'
 field_updated_at:
-  status: '2026-12-14T20:57:15.981Z'
-  content: '2026-12-14T20:57:15.981Z'
+  status: '2026-12-14T20:59:47.861Z'
+  content: '2026-12-14T20:59:47.861Z'
 labels: []
 dependencies: []
 references:
@@ -22,6 +22,7 @@ modified_files:
   - src/web/components/ui/SelectPopover.tsx
   - src/web/components/TaskPageLayout.tsx
   - src/web/styles/architecture.css
+  - src/test/web-groma-architecture.test.tsx
 type: bug
 ordinal: 574000
 ---
@@ -53,6 +54,8 @@ At 320 CSS pixels the embedded task reader breaks the word Medium across two lin
 3. Check in Chrome at 320 pixels and wider and run the task panel tests and source checks.
 
 4. Measure menu space inside the scrollable task area. On short maps let the title scroll with the contents so task actions remain available.
+
+5. Exercise the short task dock in the embedded workspace navigation test, including title scrolling and the return to the same map.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -62,10 +65,12 @@ In Chrome at 320 by 568 the browser window had space above Status but the task b
 
 AC 1. In Chrome, opened Storefront Web STORE-1 from the architecture map. At 320 by 568, Medium fits on one line. All three statuses are visible and priority options are reachable. On a 667 by 350 map the title scrolls with the task and the actions stay pinned. End reached the last status and Escape left the task open.
 AC 2. At 390 by 768 the property labels were beside their values. Checked the picker in the full page as well. bun run check:types, bun run check and 80 tests for task navigation, demotion, unsaved changes and UI controls passed. Code Hygiene reported no findings on changed lines.
+
+The separate embedded navigation suite exposed a missing ResizeObserver in its simulated browser. The fixture now reports a short dock like the one checked in Chrome, restores the browser globals afterwards and verifies that the title is in the task scroll area before expansion. The ten map navigation tests, types and Biome pass. No changes were needed in the app.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Kept task properties readable inside short and narrow map docks. The shared picker measures its scroll area and keeps choices accessible. Verified the phone and full page flows in Chrome and ran the task UI checks.
+Task properties fit narrow map panels and the picker measures the visible scroll area. Chrome checks covered phone, landscape and full-page navigation. The task suites and the embedded navigation regression pass.
 <!-- SECTION:FINAL_SUMMARY:END -->

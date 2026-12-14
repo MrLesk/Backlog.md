@@ -28,6 +28,7 @@ const globals = [
 	"Event",
 	"CustomEvent",
 	"WebSocket",
+	"ResizeObserver",
 	"IS_REACT_ACT_ENVIRONMENT",
 ];
 const originalGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -48,6 +49,14 @@ beforeEach(() => {
 	globalThis.Event = dom.window.Event;
 	globalThis.CustomEvent = dom.window.CustomEvent;
 	Object.assign(globalThis, {
+		ResizeObserver: class {
+			constructor(private notify: () => void) {}
+			observe(panel: HTMLElement) {
+				Object.defineProperty(panel, "clientHeight", { value: 166, configurable: true });
+				this.notify();
+			}
+			disconnect() {}
+		},
 		WebSocket: class {
 			close() {}
 		},
@@ -247,6 +256,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(window.getComputedStyle(iframe).visibility).toBe("visible");
 		await sendMapMessage({ gromaOpenTask: { taskId: "TASK-1", projectKey: "sales-storefront" } });
 		expect(new URLSearchParams(window.location.search).get("project")).toBe("storefront");
+		expect(document.querySelector("[data-panel-scroll-body] h1")?.textContent).toBe("Wishlist");
 		expect(document.querySelector("iframe")?.contentDocument).toBe(map);
 		await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Expand"]')!.click());
 		expect(window.location.pathname).toContain("/TASK-1");
