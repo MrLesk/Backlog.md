@@ -11,6 +11,7 @@ import { isLeafOrRecordProject, relativeLineageLabel, subtreeProjectsOfScope } f
 import { newestOpenQuestion } from "../utils/task-questions.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { FilterPopupChoice } from "./components/filter-popup.ts";
+import { type OverviewLabel, plainOverviewLabel } from "./overview-row.ts";
 
 export async function buildSubprojectSwitcherChoices(workspaceRoot: string): Promise<FilterPopupChoice[]> {
 	const entries = await readWorkspaceProjects(workspaceRoot);
@@ -46,11 +47,11 @@ export interface OverviewNodeSnapshot {
 
 export type OverviewActionRow =
 	| { kind: "heading"; label: string }
-	| { kind: "domain"; label: string; detail: string; root: string; projectId: string; isDirectChild: boolean }
-	| { kind: "repo"; label: string; detail: string; root: string; projectId: string; isDirectChild: boolean }
-	| { kind: "question"; label: string; detail: string; root: string; projectId: string; task: Task }
-	| { kind: "decision"; label: string; detail: string }
-	| { kind: "draft"; label: string; detail: string };
+	| { kind: "domain"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
+	| { kind: "repo"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
+	| { kind: "question"; label: OverviewLabel; detail: string; root: string; projectId: string; task: Task }
+	| { kind: "decision"; label: OverviewLabel; detail: string }
+	| { kind: "draft"; label: OverviewLabel; detail: string };
 
 async function loadNodeSnapshot(entry: WorkspaceProject): Promise<OverviewNodeSnapshot | null> {
 	if (entry.error) return null;
@@ -124,7 +125,12 @@ function collectWaitingOverviewRows(
 		for (const q of snap.questions) {
 			waitingRows.push({
 				kind: "question",
-				label: `  {yellow-fg}?{/yellow-fg} ${q.task.id}: ${q.body}  {gray-fg}(${lineage}){/gray-fg}`,
+				label: {
+					prefix: `  {yellow-fg}?{/yellow-fg} ${q.task.id}: `,
+					title: q.body,
+					note: lineage,
+					shortNote: snap.projectName,
+				},
 				detail: `{bold}${lineage} / ${q.task.id}{/bold}\n${q.task.title}\n\n{yellow-fg}Open Question Q${q.index}:{/yellow-fg}\n${q.body}\n\n${q.task.description ?? ""}\n\nPress Enter to open ${q.task.id} in Tasks.`,
 				root: snap.entry.path,
 				projectId,
@@ -136,7 +142,12 @@ function collectWaitingOverviewRows(
 		for (const dec of snap.decisions) {
 			waitingRows.push({
 				kind: "decision",
-				label: `  {yellow-fg}◆{/yellow-fg} ${dec.id}: ${dec.title}  {gray-fg}(${lineage}){/gray-fg}`,
+				label: {
+					prefix: `  {yellow-fg}◆{/yellow-fg} ${dec.id}: `,
+					title: dec.title,
+					note: lineage,
+					shortNote: snap.projectName,
+				},
 				detail: `{bold}${lineage}{/bold}\n\n${formatDecisionPlainText(dec)}`,
 			});
 		}
@@ -145,7 +156,12 @@ function collectWaitingOverviewRows(
 		for (const draft of snap.drafts) {
 			waitingRows.push({
 				kind: "draft",
-				label: `  {gray-fg}◌{/gray-fg} ${draft.id}: ${draft.title}  {gray-fg}(${lineage}){/gray-fg}`,
+				label: {
+					prefix: `  {gray-fg}◌{/gray-fg} ${draft.id}: `,
+					title: draft.title,
+					note: lineage,
+					shortNote: snap.projectName,
+				},
 				detail: `{bold}${lineage} / ${draft.id}{/bold}\n${draft.title}\n\n${draft.description ?? "Draft record."}`,
 			});
 		}
@@ -226,7 +242,10 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 			const name = entry.name ?? entry.id;
 			rows.push({
 				kind: "domain",
-				label: `${indent}{bold}▸ ${name}{/bold} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg} · ${children} ${children === 1 ? "project" : "projects"} · ${subtreeOpen} open`,
+				label: {
+					full: `${indent}{bold}▸ ${name}{/bold} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg} · ${children} ${children === 1 ? "project" : "projects"} · ${subtreeOpen} open`,
+					compact: `${indent}{bold}▸ ${name}{/bold} · ${subtreeOpen} open`,
+				},
 				detail: `{bold}${name} (Nested Workspace){/bold}\nKey: ${entry.id}\nPath: ${entry.relativePath ?? entry.path}\nNested projects: ${children}\nOpen tasks including nested projects: ${subtreeOpen}\n\nPress Enter to open ${name}.`,
 				root: entry.path,
 				projectId: entry.id,
@@ -240,7 +259,10 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 		const activeMark = entry.id === activeProjectId ? "{cyan-fg}★{/cyan-fg}" : "●";
 		rows.push({
 			kind: "repo",
-			label: `${indent}${activeMark} ${snap.projectName} {gray-fg}(${entry.id}){/gray-fg} · ${snap.openTasks} open`,
+			label: {
+				full: `${indent}${activeMark} ${snap.projectName} {gray-fg}(${entry.id}){/gray-fg} · ${snap.openTasks} open`,
+				compact: `${indent}${activeMark} ${snap.projectName} · ${snap.openTasks} open`,
+			},
 			detail: formatRepoPreview(snap, lineage),
 			root: entry.path,
 			projectId: entry.id,
@@ -267,6 +289,6 @@ export function printPlainWorkspaceOverview(
 	);
 	console.log("");
 	for (const row of rows) {
-		console.log(row.label.replace(/\{[^{}]+\}/g, ""));
+		console.log(plainOverviewLabel(row.label));
 	}
 }

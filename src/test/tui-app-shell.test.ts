@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
 import { createProgram, createScreen, type ScreenInterface } from "../ui/tui.ts";
@@ -312,6 +313,71 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.typeText("q");
 			await shell;
 		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("fits Overview counts and keeps the selected draft across resizes", async () => {
+		await core.createDecisionFromInput({
+			title: "Keep result history for the last three billing periods",
+			status: "proposed",
+			context: "Agents can compare prices.",
+			decision: "Retain three results.",
+		});
+		const title = "Allow staff to compare this month with last month";
+		const { task: draft } = await core.createTaskFromInput({ title, status: "Draft" });
+		const harness = createHeadlessHarness(80, 28);
+		const shell = runBacklogTuiShell({ core, initialTab: "overview", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes(draft.id));
+			const pulse = harness.getLines().find((line) => line.includes("Active:"));
+			expect(pulse).toContain("Waiting: 1");
+			expect(pulse).toContain("Drafts: 1");
+			expect(harness.getText()).toContain("… (proposed decision)");
+			expect(harness.getText()).toContain("… (draft)");
+			harness.typeText("\x1b[B");
+			await harness.waitFor(() => harness.getText().includes("Draft awaiting"));
+			harness.resizeWidth(160);
+			await harness.waitFor(() => harness.getText().includes(`${title} (draft)`));
+			harness.press("enter");
+			await harness.waitFor(() => harness.isTopTabActive("[5]Drafts"));
+			expect(harness.getText()).toContain(draft.id);
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("keeps the project visible on workspace rows with the same draft ID", async () => {
+		const title = "Allow staff to compare this month with last month";
+		for (const name of ["Shop", "Billing"]) {
+			const root = join(testDir, name);
+			await mkdir(root);
+			const child = new Core(root);
+			await initializeFilesystemTestProject(child, `${name} Web`);
+			await child.createTaskFromInput({ title, status: "Draft" });
+		}
+		await addConfiguredSubprojects(testDir, ["./Shop", "./Billing"]);
+		const harness = createHeadlessHarness(80, 28);
+		const shell = runBacklogTuiShell({
+			core,
+			workspaceRoot: testDir,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("DRAFT-1"));
+			const rows = harness.getLines().filter((line) => line.includes("DRAFT-1:"));
+			expect(rows).toHaveLength(2);
+			expect(rows[0]).toContain("(Shop Web)");
+			expect(rows[1]).toContain("(Billing Web)");
+			harness.resizeWidth(160);
+			await harness.waitFor(() => harness.getText().includes(`${title} (Billing Web)`));
+		} finally {
+			harness.typeText("q");
+			await shell;
 			harness.destroy();
 		}
 	});

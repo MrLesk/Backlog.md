@@ -1,10 +1,10 @@
-import { box, list, markdownview, renderHorizontalSmoothBar } from "neo-neo-bblessed";
+import { box, list, markdownview, renderHorizontalSmoothBar, visibleWidth } from "neo-neo-bblessed";
 import { computeProjectOverview, firstSummaryLine, type ProjectOverview } from "../../core/overview.ts";
 import { readWorkspaceProjectData } from "../../core/workspace.ts";
 import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
 import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
 import { backgroundRefresh } from "../../git/refresh.ts";
-import type { Decision, Task } from "../../types/index.ts";
+import type { Task } from "../../types/index.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { getVersion } from "../../utils/version.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
@@ -12,6 +12,7 @@ import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { buildOverviewWelcomeMarkdown } from "../components/splash-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatOverviewLabel, type OverviewLabel, plainOverviewLabel } from "../overview-row.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { loadWorkspaceOverviewViewModel } from "../superproject-overview-model.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
@@ -20,10 +21,20 @@ import { createScopedKeyBinder, type MountedTabController, type ShellTabContext 
 
 type SingleOverviewRow =
 	| { kind: "heading"; label: string }
-	| { kind: "question"; label: string; detail: string; taskId: string }
-	| { kind: "decision"; label: string; detail: string; decision: Decision }
-	| { kind: "draft"; label: string; detail: string; draft: Task }
-	| { kind: "task"; label: string; detail: string; task: Task };
+	| { kind: "question" | "decision" | "draft" | "task"; id: string; label: OverviewLabel; detail: string };
+
+function overviewLabels(navList: ListInterface, rows: { label: OverviewLabel }[]) {
+	// A style reset at the last column can wrap the last word off the single-line item.
+	const width = Number(navList.width) - 1;
+	return rows.map((row) => formatOverviewLabel(row.label, width));
+}
+
+function resizeOverviewRows(navList: ListInterface, rows: { label: OverviewLabel }[]) {
+	// Replacing the list would reselect by rendered text, which can match more than one row.
+	overviewLabels(navList, rows).forEach((label, index) => {
+		navList.setItem?.(index, label);
+	});
+}
 
 function buildTaskPreviewMarkdown(task: Task, extraHeader?: string): string {
 	const lines: string[] = [`# ${task.id} - ${task.title}`, ""];
@@ -56,28 +67,42 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 	if (hasWaiting) {
 		rows.push({ kind: "heading", label: ` ${tuiFg("WAITING FOR YOU", theme.waiting, { bold: true })}` });
 		for (const entry of overview.questionEntries) {
-			const headline = entry.question.body.split("\n")[0] ?? "";
-			const moreTag = entry.more > 0 ? ` (+${entry.more} more)` : "";
+			const moreTag = entry.more > 0 ? `+${entry.more} more` : "";
 			rows.push({
 				kind: "question",
-				taskId: entry.task.id,
-				label: `  ${tuiFg("?", theme.waiting, { bold: true })} {bold}${entry.task.id}{/bold} ${headline.slice(0, 48)}${moreTag}`,
+				id: entry.task.id,
+				label: {
+					prefix: `  ${tuiFg("?", theme.waiting, { bold: true })} {bold}${entry.task.id}{/bold} `,
+					title: entry.question.body,
+					note: moreTag,
+					noteColor: "default",
+				},
 				detail: buildTaskPreviewMarkdown(entry.task, `Open Question Q${entry.question.index}: ${entry.question.body}`),
 			});
 		}
 		for (const dec of overview.proposed) {
 			rows.push({
 				kind: "decision",
-				decision: dec,
-				label: `  ${tuiFg("◐", theme.info)} {bold}${dec.id}{/bold} ${dec.title} ${tuiFg("(proposed decision)", theme.muted)}`,
+				id: dec.id,
+				label: {
+					prefix: `  ${tuiFg("◐", theme.info)} {bold}${dec.id}{/bold} `,
+					title: dec.title,
+					note: "proposed decision",
+					noteColor: theme.muted,
+				},
 				detail: `# ${dec.id} - ${dec.title}\n\n**Status:** ${dec.status}\n\n## Context\n${dec.context || "No context"}\n\n## Decision\n${dec.decision || "Pending review"}`,
 			});
 		}
 		for (const draft of (overview.drafts?.items ?? []).slice(0, 6)) {
 			rows.push({
 				kind: "draft",
-				draft,
-				label: `  ${tuiFg("✎", theme.muted)} {bold}${draft.id}{/bold} ${draft.title} ${tuiFg("(draft)", theme.muted)}`,
+				id: draft.id,
+				label: {
+					prefix: `  ${tuiFg("✎", theme.muted)} {bold}${draft.id}{/bold} `,
+					title: draft.title,
+					note: "draft",
+					noteColor: theme.muted,
+				},
 				detail: buildTaskPreviewMarkdown(draft, "Draft awaiting triage or promotion"),
 			});
 		}
@@ -91,8 +116,8 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 			const icon = getStatusIcon(task.status, false);
 			rows.push({
 				kind: "task",
-				task,
-				label: `  ${tuiFg(icon, theme.accentText)} {bold}${task.id}{/bold} - ${task.title}`,
+				id: task.id,
+				label: { prefix: `  ${tuiFg(icon, theme.accentText)} {bold}${task.id}{/bold} - `, title: task.title },
 				detail: buildTaskPreviewMarkdown(task),
 			});
 		}
@@ -105,8 +130,8 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 		for (const task of overview.upNext) {
 			rows.push({
 				kind: "task",
-				task,
-				label: `  ${tuiFg("○", theme.success)} {bold}${task.id}{/bold} - ${task.title}`,
+				id: task.id,
+				label: { prefix: `  ${tuiFg("○", theme.success)} {bold}${task.id}{/bold} - `, title: task.title },
 				detail: buildTaskPreviewMarkdown(task, "Ready to start"),
 			});
 		}
@@ -117,8 +142,8 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 		for (const task of overview.recentlyCompleted ?? []) {
 			rows.push({
 				kind: "task",
-				task,
-				label: `  ${tuiFg("✔", theme.success)} {bold}${task.id}{/bold} - ${task.title}`,
+				id: task.id,
+				label: { prefix: `  ${tuiFg("✔", theme.success)} {bold}${task.id}{/bold} - `, title: task.title },
 				detail: buildTaskPreviewMarkdown(task),
 			});
 		}
@@ -253,6 +278,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		height: 3,
 		border: ROUNDED_BORDER,
 		tags: true,
+		wrap: false,
 		label: ` Project Pulse · Backlog.md v${version} `,
 		style: { bg: "default", border: { fg: theme.borderMuted } },
 	}) as BoxInterface;
@@ -325,6 +351,24 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	);
 
 	let rows: SingleOverviewRow[] = [];
+	let pulse: { ratio: number; counts: string[] } | undefined;
+
+	const renderPulse = () => {
+		if (!pulse) return;
+		const width = Number(summaryBox.width) - 2;
+		const counts = pulse.counts.join("   ");
+		const barWidth = Math.min(22, width - visibleWidth(counts) - 3);
+		if (barWidth < 1) {
+			summaryBox.setContent(pulse.counts.join(" "));
+			return;
+		}
+		const bar = renderHorizontalSmoothBar(pulse.ratio, barWidth, {
+			color: theme.success,
+			trackColor: theme.borderMuted,
+		});
+		summaryBox.setContent(` ${bar} ${counts}`);
+	};
+
 	let statuses: string[] = ["To Do", "In Progress", "Done"];
 	let types: string[] | undefined;
 	let priorities: string[] | undefined;
@@ -335,16 +379,14 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		if (!row || row.kind === "heading") return;
 		switch (row.kind) {
 			case "question":
-				ctx.navigate({ tab: "tasks", selectedTaskId: row.taskId });
-				break;
 			case "task":
-				ctx.navigate({ tab: "tasks", selectedTaskId: row.task.id });
+				ctx.navigate({ tab: "tasks", selectedTaskId: row.id });
 				break;
 			case "decision":
-				ctx.navigate({ tab: "decisions", selectedDecisionId: row.decision.id });
+				ctx.navigate({ tab: "decisions", selectedDecisionId: row.id });
 				break;
 			case "draft":
-				ctx.navigate({ tab: "drafts", selectedDraftId: row.draft.id });
+				ctx.navigate({ tab: "drafts", selectedDraftId: row.id });
 				break;
 		}
 	};
@@ -387,22 +429,28 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		const total = data.tasks.length;
 		const done = data.tasks.filter((t) => isTerminalStatus(t.status, statuses)).length;
 		const ratio = total > 0 ? done / total : 0;
-		const bar = renderHorizontalSmoothBar(ratio, 22, { color: theme.success, trackColor: theme.borderMuted });
 		const waitingTotal = overview.questionEntries.length + overview.proposed.length;
-		summaryBox.setContent(
-			` ${bar} {bold}${Math.round(ratio * 100)}%{/bold} (${done}/${total} done)   ` +
-				`${tuiFg("Active:", theme.accentText)} {bold}${overview.inProgress.length}{/bold}   ` +
-				`${tuiFg("Up Next:", theme.success)} {bold}${overview.upNextTotal ?? 0}{/bold}   ` +
-				`${tuiFg("Waiting:", theme.waiting)} {bold}${waitingTotal}{/bold}   ` +
+		pulse = {
+			ratio,
+			counts: [
+				`{bold}${Math.round(ratio * 100)}%{/bold} (${done}/${total} done)`,
+				`${tuiFg("Active:", theme.accentText)} {bold}${overview.inProgress.length}{/bold}`,
+				`${tuiFg("Up Next:", theme.success)} {bold}${overview.upNextTotal ?? 0}{/bold}`,
+				`${tuiFg("Waiting:", theme.waiting)} {bold}${waitingTotal}{/bold}`,
 				`${tuiFg("Drafts:", theme.muted)} {bold}${data.drafts.length}{/bold}`,
-		);
+			],
+		};
+		renderPulse();
 
 		const selected = rows[navList.selected ?? 0];
 		rows = buildSingleProjectRows(overview);
-		navList.setItems(rows.map((r) => r.label));
+		navList.setItems(overviewLabels(navList, rows));
 		const firstSelectable = rows.findIndex((r) => r.kind !== "heading");
 		const previous = selected
-			? rows.findIndex((row) => row.kind === selected.kind && row.label === selected.label)
+			? rows.findIndex((row) => {
+					if (row.kind === "heading" || selected.kind === "heading") return row.label === selected.label;
+					return row.kind === selected.kind && row.id === selected.id;
+				})
 			: -1;
 		navList.select(previous < 0 ? Math.max(0, firstSelectable) : previous);
 		syncPreview();
@@ -459,7 +507,11 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 	return {
 		isModalActive: () => modalOpen,
 		focus: () => navList.focus(),
-		onResize: () => actionBar.refresh(),
+		onResize: () => {
+			renderPulse();
+			resizeOverviewRows(navList, rows);
+			actionBar.refresh();
+		},
 		destroy: () => {
 			unsubscribe();
 			keys.unbindAll();
@@ -608,12 +660,16 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		ctx.screen.render();
 	};
 
-	const renderRows = (index = -1) => {
+	const renderWorkspaceTitle = () => {
 		const count = viewModel.entries.length;
-		leftBox.setLabel?.(
-			` Waiting for You · ${count} ${count === 1 ? "project" : "projects"} · ${viewModel.totalOpen} open `,
-		);
-		navList.setItems(viewModel.rows.map((r) => r.label));
+		const totals = `${count} ${count === 1 ? "project" : "projects"} · ${viewModel.totalOpen} open`;
+		const full = ` Waiting for You · ${totals} `;
+		leftBox.setLabel?.(visibleWidth(full) <= Number(leftBox.width) - 3 ? full : ` ${totals} `);
+	};
+
+	const renderRows = (index = -1) => {
+		renderWorkspaceTitle();
+		navList.setItems(overviewLabels(navList, viewModel.rows));
 		const first = viewModel.rows.findIndex((r) => r.kind !== "heading");
 		navList.select(index < 0 ? Math.max(0, first) : index);
 		syncPreview();
@@ -702,7 +758,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 					if (row.kind === "question" && selected.kind === "question")
 						return row.root === selected.root && row.task.id === selected.task.id;
 					if ("root" in row && "root" in selected) return row.root === selected.root;
-					return row.label === selected.label;
+					return plainOverviewLabel(row.label) === plainOverviewLabel(selected.label);
 				})
 			: -1;
 		renderRows(index);
@@ -715,7 +771,11 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	return {
 		isModalActive: () => modalOpen,
 		focus: () => navList.focus(),
-		onResize: () => actionBar.refresh(),
+		onResize: () => {
+			renderWorkspaceTitle();
+			resizeOverviewRows(navList, viewModel.rows);
+			actionBar.refresh();
+		},
 		destroy: () => {
 			stopWatching();
 			keys.unbindAll();
