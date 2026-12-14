@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { computeProjectStatistics, computeWorkspaceStatistics, formatDurationHoursOrDays } from "../core/statistics.ts";
 import type { Decision, Document, Milestone, Task } from "../types/index.ts";
+import { ApiClient } from "../web/lib/api.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 
 pinTimeZone("Asia/Taipei");
@@ -224,6 +225,30 @@ describe("computeProjectStatistics baseline counts & health", () => {
 
 		expect(stats.projectHealth.staleTasks.length).toBe(1);
 		expect(stats.projectHealth.staleTasks[0]?.id).toBe("task-1");
+	});
+
+	test("published milestone progress uses archived blockers without adding them to the task count", async () => {
+		const site = new ApiClient(
+			{},
+			{
+				version: "test",
+				config: { projectName: "Storefront", statuses, labels: [], dateFormat: "yyyy-mm-dd" },
+				milestones: [{ id: "m-1", title: "Checkout", description: "", rawContent: "" }],
+				tasks: [
+					createTask({ id: "TASK-1", milestone: "m-1", dependencies: ["TASK-8"] }),
+					createTask({ id: "TASK-2", milestone: "checkout", dependencies: ["TASK-9"] }),
+				],
+				archivedDependencyStatuses: [
+					{ id: "TASK-8", status: "Done" },
+					{ id: "TASK-9", status: "In Progress" },
+				],
+			},
+		);
+
+		const report = await site.fetchStatistics();
+		expect(report.summary?.totalTasks).toBe(2);
+		expect(report.delivery?.milestones[0]).toMatchObject({ total: 2, ready: 1, blocked: 1 });
+		expect(report.bottlenecks?.blockedTasks.items[0]?.abandonedDependencies).toEqual(["TASK-9"]);
 	});
 
 	test("identifies blocked tasks correctly", () => {

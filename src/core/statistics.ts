@@ -2,348 +2,70 @@ import { DEFAULT_DECISION_STATUSES, DEFAULT_STATUSES } from "../constants/index.
 import type { BacklogConfig, Decision, Document, Milestone, Task } from "../types/index.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import { reachableTaskIds } from "../utils/dependency-graph.ts";
-import { formatPriorityLabel, getPriorityValues, normalizePriorityValue } from "../utils/priority-config.ts";
-import {
-	createReadinessGraph,
-	formatReadinessBlockers,
-	getTaskReadiness,
-	type ReadinessGraph,
-	type TaskReadiness,
-} from "../utils/readiness.ts";
-import {
-	countLeafReposInSubtree,
-	relativeLineageLabel,
-	type SubprojectTreeNode,
-	subtreeProjectsOfScope,
-} from "../utils/subproject-tree.ts";
+import { getPriorityValues, normalizePriorityValue } from "../utils/priority-config.ts";
+import { countLeafReposInSubtree, relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { canonicalTaskId } from "../utils/task-id.ts";
 import { unansweredQuestions } from "../utils/task-questions.ts";
-import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
-import { getTaskTypeValues, resolveTaskTypeValue } from "../utils/task-type-config.ts";
-import { createStatusResolver, isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
-import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { getTaskTypeValues } from "../utils/task-type-config.ts";
+import { isInitialStatus } from "../utils/terminal-status.ts";
+import {
+	emptyStageBreakdown,
+	projectDistributions,
+	sumStageBreakdowns,
+	workspaceDistributions,
+} from "./statistics-distributions.ts";
+import type {
+	EpicStatisticsRow,
+	MilestoneStatisticsRow,
+	ProjectArchetype,
+	ProjectStatisticsInput,
+	RankedTaskGroup,
+	StatisticsSnapshot,
+	StatisticsTask,
+	StatisticsTaskRef,
+	UnblockerItem,
+	WaitingDecisionItem,
+	WaitingDraftItem,
+	WaitingQuestionItem,
+	WorkspaceNodeInput,
+	WorkspacePortfolioNode,
+	WorkspaceStatisticsInput,
+} from "./statistics-model.ts";
+import { projectRigor, workspaceRigor } from "./statistics-rigor.ts";
+import { collectStatisticsTasks, compareTaskRefsDeterministically } from "./statistics-tasks.ts";
+import {
+	buildHumanResponseTime,
+	buildTrendSeries,
+	DAY_MS,
+	diffDaysFloor,
+	isDateWithinBounds,
+	mergeTrends,
+	parseDateSafe,
+	poolAgeDistributions,
+	poolHumanResponseTimes,
+	reportActivity,
+	startOfUtcDay,
+	toUtcDayKey,
+} from "./statistics-time.ts";
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-const NO_PRIORITY_KEY = "__unprioritized__";
-const AGE_BUCKET_LABELS = ["<1d", "1-3d", "4-7d", "8-14d", "15-30d", "30d+"] as const;
-export type AgeBucketLabel = (typeof AGE_BUCKET_LABELS)[number];
+export type {
+	AgeDistribution,
+	DailyActivityPoint,
+	MilestoneStatisticsRow,
+	ProjectArchetype,
+	ProjectStatisticsInput,
+	RankedTaskGroup,
+	StatisticsSnapshot,
+	StatisticsTaskRef,
+	TaskStatistics,
+	UnblockerItem,
+	WorkspaceNodeInput,
+	WorkspacePortfolioNode,
+	WorkspaceStatisticsInput,
+} from "./statistics-model.ts";
 
 export const STATISTICS_SECTIONS = ["summary", "actions", "flow", "portfolio"] as const;
 export type StatisticsSection = (typeof STATISTICS_SECTIONS)[number];
-
-export interface TaskStatistics {
-	statusCounts: Map<string, number>;
-	priorityCounts: Map<string, number>;
-	noPriorityCount: number;
-	totalTasks: number;
-	completedTasks: number;
-	completionPercentage: number;
-	draftCount: number;
-	recentActivity: {
-		created: Task[];
-		updated: Task[];
-	};
-	projectHealth: {
-		averageTaskAge: number;
-		staleTasks: Task[];
-		blockedTasks: Task[];
-	};
-}
-
-export interface StatisticsTaskRef {
-	id: string;
-	title: string;
-	status: string;
-	priority: string | null;
-	type: string | null;
-	assignees: string[];
-	labels: string[];
-	milestone: string | null;
-	createdDate: string;
-	updatedDate: string | null;
-	dueDate: string | null;
-	ageDays: number;
-	daysSinceUpdate: number;
-	isReady: boolean;
-	isBlocked: boolean;
-	blockingDependencies: string[];
-	missingDependencies: string[];
-	abandonedDependencies: string[];
-	blockerSummary: string;
-	needsFeedback: boolean;
-	branch?: string;
-	projectId?: string;
-	projectName?: string;
-	treePath?: string;
-}
-
-export interface AgeBucket {
-	label: AgeBucketLabel;
-	count: number;
-}
-
-export interface AgeDistribution {
-	count: number;
-	averageDays: number;
-	medianDays: number;
-	p85Days: number;
-	maxDays: number;
-	averageHours: number;
-	medianHours: number;
-	p85Hours: number;
-	maxHours: number;
-	valuesHours: number[];
-	buckets: AgeBucket[];
-}
-
-export interface UnblockerItem extends StatisticsTaskRef {
-	immediateReadyCount: number;
-	immediateReadyIds: string[];
-	directDependentsCount: number;
-	transitiveDependentsCount: number;
-	dependentIds: string[];
-	gatedMilestones: string[];
-}
-
-export interface WaitingQuestionItem {
-	task: StatisticsTaskRef;
-	questionIndex: number;
-	questionBody: string;
-	askedDate: string;
-	waitingDays: number;
-	additionalQuestions: number;
-	downstreamBlockedCount: number;
-}
-
-export interface WaitingDecisionItem {
-	id: string;
-	title: string;
-	status: string;
-	date: string;
-	waitingDays: number;
-	projectId?: string;
-	projectName?: string;
-}
-
-export interface WaitingDraftItem {
-	id: string;
-	title: string;
-	createdDate: string;
-	ageDays: number;
-	priority: string | null;
-	projectId?: string;
-	projectName?: string;
-}
-
-export interface HumanResponseTimeStats {
-	answeredCount: number;
-	medianHours: number;
-	p85Hours: number;
-	valuesHours: number[];
-}
-
-export interface TrailingPaceStats {
-	weeksAnalyzed: number;
-	totalCompleted: number;
-	avgPerWeek: number;
-	medianPerWeek: number;
-	minPerWeek: number;
-	maxPerWeek: number;
-}
-
-export interface WeeklyTrendPoint {
-	weekStart: string;
-	label: string;
-	created: number;
-	completed: number;
-	netDelta: number;
-	cumulativeOpen: number;
-	bugsCreated: number;
-	bugsCompleted: number;
-}
-
-export interface DailyActivityPoint {
-	date: string;
-	created: number;
-	updated: number;
-	completed: number;
-	decisions: number;
-	total: number;
-}
-
-export interface StageBreakdown {
-	draft: number;
-	ready: number;
-	blocked: number;
-	blockedTodo: number;
-	blockedInProgress: number;
-	todoOther: number;
-	inProgress: number;
-	done: number;
-	boardDone: number;
-	archivedDone: number;
-}
-
-export interface PriorityStatusRow {
-	priority: string;
-	label: string;
-	total: number;
-	ready: number;
-	blocked: number;
-	inProgress: number;
-	done: number;
-	byStatus: Record<string, number>;
-}
-
-export interface TypeBreakdownRow {
-	type: string;
-	total: number;
-	open: number;
-	inProgress: number;
-	blocked: number;
-	done: number;
-}
-
-export interface AssigneeWorkloadRow {
-	assignee: string;
-	total: number;
-	open: number;
-	ready: number;
-	inProgress: number;
-	blocked: number;
-	done: number;
-}
-
-export interface LabelBreakdownRow {
-	label: string;
-	total: number;
-	open: number;
-	done: number;
-}
-
-export interface MilestoneStatisticsRow {
-	id: string;
-	title: string;
-	dueDate: string | null;
-	daysUntilDue: number | null;
-	isOverdue: boolean;
-	total: number;
-	done: number;
-	inProgress: number;
-	ready: number;
-	blocked: number;
-	progressPercentage: number;
-	projectedWeeksRemaining: number | null;
-	atRisk: boolean;
-	projectId?: string;
-	projectName?: string;
-}
-
-export interface EpicStatisticsRow {
-	id: string;
-	title: string;
-	status: string;
-	totalSubtasks: number;
-	completedSubtasks: number;
-	inProgressSubtasks: number;
-	blockedSubtasks: number;
-	progressPercentage: number;
-	projectId?: string;
-	projectName?: string;
-}
-
-export interface CodeHotspotRow {
-	path: string;
-	taskCount: number;
-	openTaskCount: number;
-	activeInProgressCount: number;
-	bugCount: number;
-	activeTaskIds: string[];
-}
-
-export interface FileCollisionPair {
-	taskA: string;
-	taskB: string;
-	sharedFiles: string[];
-	projectId?: string;
-}
-
-export interface PredictedCollisionItem {
-	readyTask: StatisticsTaskRef;
-	activeTaskIds: string[];
-	overlappingFiles: string[];
-}
-
-export interface ChecklistProgress {
-	checked: number;
-	total: number;
-	percentage: number;
-	tasksWithItems: number;
-	tasksMissingItems: number;
-}
-
-export interface FinishedCoreLoopAssigneeRow {
-	assignee: string;
-	doneCount: number;
-	withPlanCount: number;
-	allCheckedCount: number;
-	withSummaryCount: number;
-	fullLoopCount: number;
-	fullLoopPercentage: number;
-}
-
-export interface FinishedCoreLoopAudit {
-	totalDone: number;
-	withAcceptanceCriteria: number;
-	withPlan: number;
-	allCriteriaChecked: number;
-	withFinalSummary: number;
-	fullLoopCount: number;
-	fullLoopPercentage: number;
-	byAssignee: FinishedCoreLoopAssigneeRow[];
-}
-
-export type ProjectArchetype = "healthy" | "starved" | "jammed" | "dormant" | "complete" | "empty";
-
-export interface WorkspacePortfolioNode {
-	id: string;
-	name: string;
-	lineage: string;
-	path: string;
-	relativePath: string;
-	treePath: string;
-	parentId?: string;
-	isSuperproject: boolean;
-	hasOwnRecords: boolean;
-	repoCount: number;
-	archetype: ProjectArchetype;
-	archetypeReason: string;
-	frictionScore: number;
-	totalTasks: number;
-	openTasks: number;
-	completedTasks: number;
-	completionPercentage: number;
-	stages: StageBreakdown;
-	waitingCount: number;
-	openQuestionsCount: number;
-	proposedDecisionsCount: number;
-	draftCount: number;
-	openBugCount: number;
-	stalledWipCount: number;
-	overdueCount: number;
-	createdInWindow: number;
-	completedInWindow: number;
-	medianLeadTimeDays: number;
-	activeWipMedianDays: number;
-	weeklyCompletedSeries: number[];
-	error?: string;
-}
-
-export interface RankedTaskGroup<T = StatisticsTaskRef> {
-	total: number;
-	items: T[];
-}
 
 export function parseStatisticsWindowParam(raw: unknown): number | null | "invalid" {
 	if (raw === undefined || raw === null || raw === "") return null;
@@ -381,493 +103,6 @@ export function formatDurationHoursOrDays(hours: number, days: number): string {
 		return `${rounded}h`;
 	}
 	return `${days}d`;
-}
-
-export interface StatisticsSnapshot {
-	schemaVersion: 2;
-	scope: {
-		kind: "project" | "workspace";
-		id: string;
-		name: string;
-		path: string;
-		projectCount: number;
-		statuses: string[];
-		priorities: string[];
-		types: string[];
-		contestedIds: string[];
-		windowDays: number | null;
-		generatedAt: string;
-	};
-	summary: {
-		totalTasks: number;
-		openTasks: number;
-		completedTasks: number;
-		boardDoneCount: number;
-		archivedDoneCount: number;
-		archivedCancelledCount: number;
-		completionPercentage: number;
-		draftCount: number;
-		readyCount: number;
-		unassignedReadyCount: number;
-		inProgressCount: number;
-		blockedCount: number;
-		stalledWipCount: number;
-		staleBacklogCount: number;
-		overdueCount: number;
-		dueSoonCount: number;
-		openBugCount: number;
-		waitingOnHumanCount: number;
-	};
-	waiting: {
-		total: number;
-		openQuestionsCount: number;
-		tasksWithQuestionsCount: number;
-		downstreamBlockedByQuestionsCount: number;
-		proposedDecisionsCount: number;
-		draftCount: number;
-		oldestQuestionDays: number;
-		oldestDraftDays: number;
-		humanResponseTime: HumanResponseTimeStats;
-		questions: WaitingQuestionItem[];
-		decisions: WaitingDecisionItem[];
-		drafts: WaitingDraftItem[];
-	};
-	trends: {
-		windowDays: number | null;
-		effectiveDays: number;
-		bucketGranularity: "day" | "week";
-		createdInWindow: number;
-		completedInWindow: number;
-		updatedInWindow: number;
-		netDelta: number;
-		flowRatio: number | null;
-		createdLast7d: number;
-		completedLast7d: number;
-		updatedLast7d: number;
-		createdLast30d: number;
-		completedLast30d: number;
-		updatedLast30d: number;
-		avgCompletedPerWeek: number;
-		trailingPace: TrailingPaceStats;
-		estimatedWipWeeks: number | null;
-		weeklySeries: WeeklyTrendPoint[];
-		dailyActivity: DailyActivityPoint[];
-	};
-	timings: {
-		leadTime: AgeDistribution;
-		activeWipAge: AgeDistribution;
-		backlogAge: AgeDistribution;
-	};
-	bottlenecks: {
-		blockedByWorkCount: number;
-		blockedByUnknownCount: number;
-		blockedByAbandonedCount: number;
-		unblockers: RankedTaskGroup<UnblockerItem>;
-		blockedTasks: RankedTaskGroup<StatisticsTaskRef>;
-		stalledWipTasks: RankedTaskGroup<StatisticsTaskRef>;
-		staleBacklogTasks: RankedTaskGroup<StatisticsTaskRef>;
-		overdueTasks: RankedTaskGroup<StatisticsTaskRef>;
-		dueSoonTasks: RankedTaskGroup<StatisticsTaskRef>;
-	};
-	distributions: {
-		stages: StageBreakdown;
-		statusOrder: string[];
-		statusCounts: Record<string, number>;
-		priorityOrder: string[];
-		priorityCounts: Record<string, number>;
-		noPriorityCount: number;
-		statusByPriority: PriorityStatusRow[];
-		types: TypeBreakdownRow[];
-		assignees: AssigneeWorkloadRow[];
-		labels: LabelBreakdownRow[];
-	};
-	delivery: {
-		milestones: MilestoneStatisticsRow[];
-		unassignedMilestoneOpenCount: number;
-		epics: EpicStatisticsRow[];
-	};
-	rigor: {
-		acceptanceCriteria: ChecklistProgress;
-		definitionOfDone: ChecklistProgress;
-		activeWipAcceptanceCriteria: ChecklistProgress;
-		activeWipDefinitionOfDone: ChecklistProgress;
-		finishedCoreLoopAudit: FinishedCoreLoopAudit;
-		unplannedInProgressTasks: RankedTaskGroup<StatisticsTaskRef>;
-		unscopedOpenCount: number;
-		missingSummaryDoneCount: number;
-		promotedDecisionsCount: number;
-		readyToCloseParents: StatisticsTaskRef[];
-		pruneCandidatesCount: number;
-		collisionPairs: FileCollisionPair[];
-		predictedCollisions: PredictedCollisionItem[];
-		activeCollisions: CodeHotspotRow[];
-		codeHotspots: CodeHotspotRow[];
-	};
-	records: {
-		documents: {
-			total: number;
-			active: number;
-			archived: number;
-			byLabel: Record<string, number>;
-		};
-		decisions: {
-			total: number;
-			active: number;
-			archived: number;
-			byStatus: Record<string, number>;
-		};
-	};
-	portfolio?: {
-		archetypeCounts: Record<ProjectArchetype, number>;
-		nodes: WorkspacePortfolioNode[];
-	};
-	recentRefs: {
-		created: StatisticsTaskRef[];
-		updated: StatisticsTaskRef[];
-	};
-	// Legacy 1.x fields kept coherent on the snapshot for backwards-compatible consumers.
-	totalTasks: number;
-	completedTasks: number;
-	completionPercentage: number;
-	draftCount: number;
-	noPriorityCount: number;
-	statusCounts: Record<string, number>;
-	priorityCounts: Record<string, number>;
-	recentActivity: {
-		created: Task[];
-		updated: Task[];
-	};
-	projectHealth: {
-		averageTaskAge: number;
-		staleTasks: Task[];
-		blockedTasks: Task[];
-	};
-}
-
-export interface ProjectStatisticsInput {
-	projectId?: string;
-	projectName?: string;
-	projectPath?: string;
-	treePath?: string;
-	tasks: Task[];
-	drafts?: Task[];
-	statuses?: readonly string[];
-	priorities?: readonly string[];
-	types?: readonly string[];
-	decisionStatuses?: readonly string[];
-	dependencyTasks?: readonly TaskDependencyRecord[];
-	ambiguousIds?: ReadonlySet<string>;
-	milestones?: Milestone[];
-	archivedMilestones?: Milestone[];
-	documents?: Document[];
-	decisions?: Decision[];
-	windowDays?: number | null;
-	referenceDate?: Date;
-}
-
-export interface WorkspaceNodeInput extends SubprojectTreeNode {
-	path: string;
-	relativePath?: string;
-	treePath?: string;
-	projectInput?: ProjectStatisticsInput;
-}
-
-export interface WorkspaceStatisticsInput {
-	scopeId?: string;
-	scopeName: string;
-	scopePath: string;
-	rootInput?: ProjectStatisticsInput;
-	nodes: WorkspaceNodeInput[];
-	windowDays?: number | null;
-	referenceDate?: Date;
-}
-
-function toUtcDayKey(date: Date): string {
-	return date.toISOString().slice(0, 10);
-}
-
-function startOfUtcDay(date: Date): Date {
-	return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-function startOfIsoWeekUtc(date: Date): Date {
-	const day = startOfUtcDay(date);
-	const dow = day.getUTCDay();
-	const offset = dow === 0 ? -6 : 1 - dow;
-	return new Date(day.getTime() + offset * DAY_MS);
-}
-
-function parseDateSafe(raw: string | undefined): Date | null {
-	if (!raw) return null;
-	const parsed = parseStoredUtcDate(raw);
-	return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
-}
-
-function diffDaysFloor(later: Date, earlier: Date): number {
-	return Math.max(0, Math.floor((later.getTime() - earlier.getTime()) / DAY_MS));
-}
-
-function diffHoursExact(later: Date, earlier: Date): number {
-	return Math.max(0, Number(((later.getTime() - earlier.getTime()) / HOUR_MS).toFixed(2)));
-}
-
-function ageBucketOf(days: number): AgeBucketLabel {
-	if (days < 1) return "<1d";
-	if (days <= 3) return "1-3d";
-	if (days <= 7) return "4-7d";
-	if (days <= 14) return "8-14d";
-	if (days <= 30) return "15-30d";
-	return "30d+";
-}
-
-function percentileFloat(sortedValues: readonly number[], p: number): number {
-	if (sortedValues.length === 0) return 0;
-	const idx = Math.min(sortedValues.length - 1, Math.max(0, Math.ceil((p / 100) * sortedValues.length) - 1));
-	return sortedValues[idx] ?? 0;
-}
-
-function medianFloat(sortedValues: readonly number[]): number {
-	if (sortedValues.length === 0) return 0;
-	const mid = Math.floor(sortedValues.length / 2);
-	if (sortedValues.length % 2 === 1) return sortedValues[mid] ?? 0;
-	return ((sortedValues[mid - 1] ?? 0) + (sortedValues[mid] ?? 0)) / 2;
-}
-
-export function buildAgeDistributionFromHours(rawHours: readonly number[]): AgeDistribution {
-	const bucketCounts = new Map<AgeBucketLabel, number>(AGE_BUCKET_LABELS.map((label) => [label, 0]));
-	if (rawHours.length === 0) {
-		return {
-			count: 0,
-			averageDays: 0,
-			medianDays: 0,
-			p85Days: 0,
-			maxDays: 0,
-			averageHours: 0,
-			medianHours: 0,
-			p85Hours: 0,
-			maxHours: 0,
-			valuesHours: [],
-			buckets: AGE_BUCKET_LABELS.map((label) => ({ label, count: 0 })),
-		};
-	}
-	const sortedHours = [...rawHours].map((v) => Math.max(0, Number(v.toFixed(2)))).sort((a, b) => a - b);
-	const sortedDaysFloor = sortedHours.map((h) => Math.floor(h / 24));
-	let sumHours = 0;
-	let sumDays = 0;
-	for (let i = 0; i < sortedHours.length; i++) {
-		const h = sortedHours[i] ?? 0;
-		const d = sortedDaysFloor[i] ?? 0;
-		sumHours += h;
-		sumDays += d;
-		const bucket = ageBucketOf(d);
-		bucketCounts.set(bucket, (bucketCounts.get(bucket) ?? 0) + 1);
-	}
-	const medHours = Number(medianFloat(sortedHours).toFixed(1));
-	const medDays = Math.round(medianFloat(sortedDaysFloor));
-	const p85Hours = Number(percentileFloat(sortedHours, 85).toFixed(1));
-	const p85Days = Math.round(percentileFloat(sortedDaysFloor, 85));
-	const maxHours = Number((sortedHours[sortedHours.length - 1] ?? 0).toFixed(1));
-	const maxDays = sortedDaysFloor[sortedDaysFloor.length - 1] ?? 0;
-
-	return {
-		count: sortedHours.length,
-		averageDays: Math.round(sumDays / sortedHours.length),
-		medianDays: medDays,
-		p85Days,
-		maxDays,
-		averageHours: Number((sumHours / sortedHours.length).toFixed(1)),
-		medianHours: medHours,
-		p85Hours,
-		maxHours,
-		valuesHours: sortedHours,
-		buckets: AGE_BUCKET_LABELS.map((label) => ({ label, count: bucketCounts.get(label) ?? 0 })),
-	};
-}
-
-export function buildAgeDistribution(valuesDays: readonly number[]): AgeDistribution {
-	return buildAgeDistributionFromHours(valuesDays.map((d) => Math.max(0, d) * 24));
-}
-
-function buildHumanResponseTime(valuesHours: readonly number[]): HumanResponseTimeStats {
-	if (valuesHours.length === 0) {
-		return { answeredCount: 0, medianHours: 0, p85Hours: 0, valuesHours: [] };
-	}
-	const sorted = [...valuesHours].map((v) => Math.max(0, Number(v.toFixed(2)))).sort((a, b) => a - b);
-	return {
-		answeredCount: sorted.length,
-		medianHours: Number(medianFloat(sorted).toFixed(1)),
-		p85Hours: Number(percentileFloat(sorted, 85).toFixed(1)),
-		valuesHours: sorted,
-	};
-}
-
-function normalizeExactRepoPath(rawPath: string): string {
-	const cleaned = rawPath
-		.trim()
-		.replaceAll("\\", "/")
-		.replace(/^(?:\.\/|\/)+/, "")
-		.replace(/\/+/g, "/");
-	if (!cleaned || cleaned.includes(" ") || /^[a-z]+:\/\//i.test(cleaned)) return "";
-	return cleaned;
-}
-
-function normalizeCodeAreaPath(rawPath: string): string {
-	const cleaned = normalizeExactRepoPath(rawPath);
-	if (!cleaned) return "";
-	const parts = cleaned.split("/").filter(Boolean);
-	if (parts.length <= 2) return parts.join("/");
-	return `${parts[0]}/${parts[1]}`;
-}
-
-function recordActiveModifiedFiles(
-	activeFilesByPath: Map<string, { taskIds: string[]; bugCount: number }>,
-	taskId: string,
-	modifiedFiles: readonly string[] | undefined,
-	isBug: boolean,
-): void {
-	for (const rawFile of modifiedFiles ?? []) {
-		const exactFile = normalizeExactRepoPath(rawFile);
-		if (!exactFile) continue;
-		const entry = activeFilesByPath.get(exactFile) ?? { taskIds: [], bugCount: 0 };
-		if (!entry.taskIds.includes(taskId)) {
-			entry.taskIds.push(taskId);
-			if (isBug) entry.bugCount++;
-		}
-		activeFilesByPath.set(exactFile, entry);
-	}
-}
-
-function emptyStageBreakdown(draft = 0): StageBreakdown {
-	return {
-		draft,
-		ready: 0,
-		blocked: 0,
-		blockedTodo: 0,
-		blockedInProgress: 0,
-		todoOther: 0,
-		inProgress: 0,
-		done: 0,
-		boardDone: 0,
-		archivedDone: 0,
-	};
-}
-
-function emptyChecklistProgress(): ChecklistProgress {
-	return {
-		checked: 0,
-		total: 0,
-		percentage: 0,
-		tasksWithItems: 0,
-		tasksMissingItems: 0,
-	};
-}
-
-function accumulateChecklist(progress: ChecklistProgress, items: ReadonlyArray<{ checked: boolean }>): void {
-	if (items.length === 0) {
-		progress.tasksMissingItems++;
-		return;
-	}
-	progress.tasksWithItems++;
-	progress.total += items.length;
-	for (const item of items) {
-		if (item.checked) progress.checked++;
-	}
-}
-
-function finalizeChecklist(progress: ChecklistProgress): void {
-	progress.percentage = progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 0;
-}
-
-function classifyBlockerDetails(
-	task: Task,
-	readiness: TaskReadiness,
-	graph: ReadinessGraph,
-): {
-	openWorkBlockers: string[];
-	abandonedDependencies: string[];
-	blockerSummary: string;
-} {
-	if (!readiness.isBlocked) {
-		return { openWorkBlockers: [], abandonedDependencies: [], blockerSummary: "" };
-	}
-	const openWorkBlockers: string[] = [];
-	const abandonedDependencies: string[] = [];
-	for (const depId of readiness.blockingDependencies) {
-		if (graph.isArchivedRecord(depId, task)) abandonedDependencies.push(depId);
-		else openWorkBlockers.push(depId);
-	}
-	const baseSummary = formatReadinessBlockers({
-		...readiness,
-		blockingDependencies: openWorkBlockers,
-	});
-	const parts: string[] = [];
-	if (baseSummary) parts.push(baseSummary);
-	if (abandonedDependencies.length > 0) {
-		const noun = abandonedDependencies.length === 1 ? "dependency" : "dependencies";
-		parts.push(`Abandoned ${noun} ${abandonedDependencies.join(", ")}`);
-	}
-	return {
-		openWorkBlockers,
-		abandonedDependencies,
-		blockerSummary: parts.join("; "),
-	};
-}
-
-function makeTaskRef(
-	task: Task,
-	options: {
-		now: Date;
-		isReady: boolean;
-		isBlocked: boolean;
-		blockingDependencies: string[];
-		missingDependencies: string[];
-		abandonedDependencies: string[];
-		blockerSummary: string;
-		resolvedType: string | null;
-		projectId?: string;
-		projectName?: string;
-		treePath?: string;
-	},
-): StatisticsTaskRef {
-	const created = parseDateSafe(task.createdDate);
-	const updated = parseDateSafe(task.updatedDate) ?? created;
-	const ageDays = created ? diffDaysFloor(options.now, created) : 0;
-	const daysSinceUpdate = updated ? diffDaysFloor(options.now, updated) : ageDays;
-	return {
-		id: task.id,
-		title: task.title,
-		status: task.status,
-		priority: normalizePriorityValue(task.priority) ?? null,
-		type: options.resolvedType,
-		assignees: [...(task.assignee ?? [])],
-		labels: [...(task.labels ?? [])],
-		milestone: task.milestone?.trim() || null,
-		createdDate: task.createdDate,
-		updatedDate: task.updatedDate ?? null,
-		dueDate: task.dueDate ?? null,
-		ageDays,
-		daysSinceUpdate,
-		isReady: options.isReady,
-		isBlocked: options.isBlocked,
-		blockingDependencies: options.blockingDependencies,
-		missingDependencies: options.missingDependencies,
-		abandonedDependencies: options.abandonedDependencies,
-		blockerSummary: options.blockerSummary,
-		needsFeedback: unansweredQuestions(task).length > 0,
-		...(task.branch ? { branch: task.branch } : {}),
-		...(options.projectId ? { projectId: options.projectId } : {}),
-		...(options.projectName ? { projectName: options.projectName } : {}),
-		...(options.treePath ? { treePath: options.treePath } : {}),
-	};
-}
-
-function compareTaskRefsDeterministically(
-	a: Pick<StatisticsTaskRef, "id" | "projectId">,
-	b: Pick<StatisticsTaskRef, "id" | "projectId">,
-): number {
-	const projCmp = (a.projectId ?? "").localeCompare(b.projectId ?? "");
-	if (projCmp !== 0) return projCmp;
-	return a.id.localeCompare(b.id, undefined, { numeric: true });
 }
 
 function computeTransitiveDependents(
@@ -958,261 +193,6 @@ function computeTransitiveDependents(
 	return { unblockers, transitiveMap };
 }
 
-function computeTrailingEightWeekPace(
-	countedTasks: ReadonlyArray<{ task: Task; completed: boolean }>,
-	now: Date,
-): TrailingPaceStats {
-	const currentWeekStart = startOfIsoWeekUtc(now);
-	const eightWeekStart = new Date(currentWeekStart.getTime() - 7 * 7 * DAY_MS);
-	const weeklyCounts = Array<number>(8).fill(0);
-	let earliestMs: number | null = null;
-
-	for (const { task, completed } of countedTasks) {
-		const created = parseDateSafe(task.createdDate);
-		const updated = parseDateSafe(task.updatedDate);
-		if (created && created.getTime() <= now.getTime()) {
-			earliestMs = earliestMs === null ? created.getTime() : Math.min(earliestMs, created.getTime());
-		}
-		if (!completed) continue;
-		const completionDate = updated ?? created;
-		if (!completionDate || completionDate.getTime() > now.getTime()) continue;
-		const weekAligned = startOfIsoWeekUtc(completionDate);
-		const idx = Math.floor((weekAligned.getTime() - eightWeekStart.getTime()) / (7 * DAY_MS));
-		if (idx >= 0 && idx < 8) {
-			weeklyCounts[idx] = (weeklyCounts[idx] ?? 0) + 1;
-		}
-	}
-
-	const lifespanWeeks =
-		earliestMs !== null ? Math.min(8, Math.max(1, Math.ceil((now.getTime() - earliestMs + DAY_MS) / (7 * DAY_MS)))) : 1;
-	const activeSlice = weeklyCounts.slice(8 - lifespanWeeks);
-	const totalCompleted = activeSlice.reduce((sum, val) => sum + val, 0);
-	const sorted = [...activeSlice].sort((a, b) => a - b);
-
-	return {
-		weeksAnalyzed: lifespanWeeks,
-		totalCompleted,
-		avgPerWeek: Number((totalCompleted / lifespanWeeks).toFixed(1)),
-		medianPerWeek: Number(medianFloat(sorted).toFixed(1)),
-		minPerWeek: sorted[0] ?? 0,
-		maxPerWeek: sorted[sorted.length - 1] ?? 0,
-	};
-}
-
-function isDateWithinBounds(date: Date | null, cutoff: Date | null, now: Date): boolean {
-	if (!date) return false;
-	if (date.getTime() > now.getTime()) return false;
-	return cutoff === null || date.getTime() >= cutoff.getTime();
-}
-
-function buildTrendSeries(options: {
-	countedTasks: Array<{ task: Task; completed: boolean; isBug: boolean }>;
-	decisions: Decision[];
-	now: Date;
-	windowDays: number | null;
-	currentOpenCount: number;
-}): StatisticsSnapshot["trends"] {
-	const { countedTasks, decisions, now, windowDays, currentOpenCount } = options;
-	const isUnbounded = windowDays === null || windowDays <= 0;
-	const finiteDays = !isUnbounded ? Math.floor(windowDays) : null;
-	const todayUtc = startOfUtcDay(now);
-	const currentWeekStart = startOfIsoWeekUtc(now);
-	const sevenDayCutoff = new Date(now.getTime() - 7 * DAY_MS);
-	const thirtyDayCutoff = new Date(now.getTime() - 30 * DAY_MS);
-
-	let earliestMs: number | null = null;
-	for (const { task } of countedTasks) {
-		const cDate = parseDateSafe(task.createdDate);
-		if (cDate && cDate.getTime() <= now.getTime()) {
-			earliestMs = earliestMs === null ? cDate.getTime() : Math.min(earliestMs, cDate.getTime());
-		}
-		const uDate = parseDateSafe(task.updatedDate);
-		if (uDate && uDate.getTime() <= now.getTime()) {
-			earliestMs = earliestMs === null ? uDate.getTime() : Math.min(earliestMs, uDate.getTime());
-		}
-	}
-	const allTimeSpanDays = earliestMs !== null ? Math.max(7, diffDaysFloor(now, new Date(earliestMs)) + 1) : 28;
-	const effectiveDays = finiteDays ?? allTimeSpanDays;
-	const bucketGranularity: "day" | "week" = finiteDays !== null && finiteDays <= 21 ? "day" : "week";
-
-	const bucketCount =
-		bucketGranularity === "day"
-			? Math.max(1, finiteDays ?? 14)
-			: finiteDays !== null
-				? Math.max(4, Math.ceil(effectiveDays / 7))
-				: Math.min(104, Math.max(4, Math.ceil(effectiveDays / 7)));
-	const firstBucketStart =
-		bucketGranularity === "day"
-			? new Date(todayUtc.getTime() - (bucketCount - 1) * DAY_MS)
-			: new Date(currentWeekStart.getTime() - (bucketCount - 1) * 7 * DAY_MS);
-	const bucketStepMs = bucketGranularity === "day" ? DAY_MS : 7 * DAY_MS;
-	const windowCutoff = finiteDays !== null ? new Date(now.getTime() - finiteDays * DAY_MS) : null;
-
-	const weekBuckets = Array.from({ length: bucketCount }, (_, idx) => {
-		const start = new Date(firstBucketStart.getTime() + idx * bucketStepMs);
-		const iso = toUtcDayKey(start);
-		return {
-			weekStart: iso,
-			label: iso.slice(5),
-			created: 0,
-			completed: 0,
-			netDelta: 0,
-			cumulativeOpen: 0,
-			bugsCreated: 0,
-			bugsCompleted: 0,
-		};
-	});
-
-	const heatmapDays = finiteDays !== null ? Math.min(365, Math.max(14, finiteDays)) : 112;
-	const firstDayUtc = new Date(todayUtc.getTime() - (heatmapDays - 1) * DAY_MS);
-	const dailyMap = new Map<string, DailyActivityPoint>();
-	const dailyList: DailyActivityPoint[] = [];
-	for (let i = 0; i < heatmapDays; i++) {
-		const d = new Date(firstDayUtc.getTime() + i * DAY_MS);
-		const key = toUtcDayKey(d);
-		const pt: DailyActivityPoint = { date: key, created: 0, updated: 0, completed: 0, decisions: 0, total: 0 };
-		dailyMap.set(key, pt);
-		dailyList.push(pt);
-	}
-
-	let createdInWindow = 0;
-	let completedInWindow = 0;
-	let updatedInWindow = 0;
-	let createdLast7d = 0;
-	let completedLast7d = 0;
-	let updatedLast7d = 0;
-	let createdLast30d = 0;
-	let completedLast30d = 0;
-	let updatedLast30d = 0;
-
-	const bucketIndexOf = (d: Date): number => {
-		const aligned = bucketGranularity === "day" ? startOfUtcDay(d) : startOfIsoWeekUtc(d);
-		return Math.floor((aligned.getTime() - firstBucketStart.getTime()) / bucketStepMs);
-	};
-
-	for (const { task, completed, isBug } of countedTasks) {
-		const createdDate = parseDateSafe(task.createdDate);
-		const updatedDate = parseDateSafe(task.updatedDate);
-		const completionDate = completed ? (updatedDate ?? createdDate) : null;
-
-		if (createdDate && createdDate.getTime() <= now.getTime()) {
-			if (isDateWithinBounds(createdDate, windowCutoff, now)) createdInWindow++;
-			if (createdDate >= sevenDayCutoff) createdLast7d++;
-			if (createdDate >= thirtyDayCutoff) createdLast30d++;
-			const dayPt = dailyMap.get(toUtcDayKey(createdDate));
-			if (dayPt) {
-				dayPt.created++;
-				dayPt.total++;
-			}
-			const wb = weekBuckets[bucketIndexOf(createdDate)];
-			if (wb) {
-				wb.created++;
-				if (isBug) wb.bugsCreated++;
-			}
-		}
-
-		if (updatedDate && updatedDate.getTime() <= now.getTime()) {
-			if (isDateWithinBounds(updatedDate, windowCutoff, now)) updatedInWindow++;
-			if (updatedDate >= sevenDayCutoff) updatedLast7d++;
-			if (updatedDate >= thirtyDayCutoff) updatedLast30d++;
-			if (!completed) {
-				const dayPt = dailyMap.get(toUtcDayKey(updatedDate));
-				if (dayPt) {
-					dayPt.updated++;
-					dayPt.total++;
-				}
-			}
-		}
-
-		for (const comment of task.comments ?? []) {
-			const cDate = parseDateSafe(comment.createdDate);
-			const dayPt = cDate && cDate.getTime() <= now.getTime() ? dailyMap.get(toUtcDayKey(cDate)) : undefined;
-			if (dayPt) {
-				dayPt.updated++;
-				dayPt.total++;
-			}
-		}
-		for (const q of task.questions ?? []) {
-			const qDate = parseDateSafe(q.createdDate);
-			const qDay = qDate && qDate.getTime() <= now.getTime() ? dailyMap.get(toUtcDayKey(qDate)) : undefined;
-			if (qDay) {
-				qDay.updated++;
-				qDay.total++;
-			}
-			const aDate = parseDateSafe(q.answer?.createdDate);
-			const aDay = aDate && aDate.getTime() <= now.getTime() ? dailyMap.get(toUtcDayKey(aDate)) : undefined;
-			if (aDay) {
-				aDay.updated++;
-				aDay.total++;
-			}
-		}
-
-		if (completionDate && completionDate.getTime() <= now.getTime()) {
-			if (isDateWithinBounds(completionDate, windowCutoff, now)) completedInWindow++;
-			if (completionDate >= sevenDayCutoff) completedLast7d++;
-			if (completionDate >= thirtyDayCutoff) completedLast30d++;
-			const dayPt = dailyMap.get(toUtcDayKey(completionDate));
-			if (dayPt) {
-				dayPt.completed++;
-				dayPt.total++;
-			}
-			const wb = weekBuckets[bucketIndexOf(completionDate)];
-			if (wb) {
-				wb.completed++;
-				if (isBug) wb.bugsCompleted++;
-			}
-		}
-	}
-
-	for (const decision of decisions) {
-		const decDate = parseDateSafe(decision.updatedDate || decision.date);
-		if (!decDate || decDate.getTime() > now.getTime()) continue;
-		const dayPt = dailyMap.get(toUtcDayKey(decDate));
-		if (dayPt) {
-			dayPt.decisions++;
-			dayPt.total++;
-		}
-	}
-
-	for (const wb of weekBuckets) {
-		wb.netDelta = wb.created - wb.completed;
-	}
-
-	let runningOpen = currentOpenCount;
-	for (let i = weekBuckets.length - 1; i >= 0; i--) {
-		const wb = weekBuckets[i];
-		if (!wb) continue;
-		wb.cumulativeOpen = Math.max(0, runningOpen);
-		runningOpen -= wb.netDelta;
-	}
-
-	const avgCompletedPerWeek = Number((completedInWindow / Math.max(1 / 7, effectiveDays / 7)).toFixed(1));
-	const flowRatio = createdInWindow > 0 ? Number((completedInWindow / createdInWindow).toFixed(2)) : null;
-	const trailingPace = computeTrailingEightWeekPace(countedTasks, now);
-
-	return {
-		windowDays: finiteDays,
-		effectiveDays,
-		bucketGranularity,
-		createdInWindow,
-		completedInWindow,
-		updatedInWindow,
-		netDelta: createdInWindow - completedInWindow,
-		flowRatio,
-		createdLast7d,
-		completedLast7d,
-		updatedLast7d,
-		createdLast30d,
-		completedLast30d,
-		updatedLast30d,
-		avgCompletedPerWeek,
-		trailingPace,
-		estimatedWipWeeks: null,
-		weeklySeries: weekBuckets,
-		dailyActivity: dailyList,
-	};
-}
-
 function summarizeDocumentsAndDecisions(
 	documents: readonly Document[],
 	decisions: readonly Decision[],
@@ -1269,7 +249,7 @@ function summarizeDocumentsAndDecisions(
 	};
 }
 
-export function classifyProjectArchetype(metrics: {
+function classifyProjectArchetype(metrics: {
 	totalTasks: number;
 	openTasks: number;
 	readyCount: number;
@@ -1348,723 +328,49 @@ export function classifyProjectArchetype(metrics: {
 	};
 }
 
-function buildCollisionOutputs(
-	activeFilesByPath: ReadonlyMap<string, { taskIds: string[]; bugCount: number }>,
-	readyTaskRefsWithRefs: ReadonlyArray<{ ref: StatisticsTaskRef; references: readonly string[] }>,
-	projectId?: string,
-): {
-	activeCollisions: CodeHotspotRow[];
-	collisionPairs: FileCollisionPair[];
-	predictedCollisions: PredictedCollisionItem[];
-} {
-	const activeCollisions: CodeHotspotRow[] = [];
-	const pairMap = new Map<string, { taskA: string; taskB: string; sharedFiles: Set<string> }>();
+type MilestoneCounts = Pick<MilestoneStatisticsRow, "total" | "done" | "inProgress" | "ready" | "blocked">;
 
-	for (const [filePath, entry] of activeFilesByPath) {
-		if (entry.taskIds.length < 2) continue;
-		const sortedIds = [...new Set(entry.taskIds)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-		if (sortedIds.length < 2) continue;
-		activeCollisions.push({
-			path: filePath,
-			taskCount: sortedIds.length,
-			openTaskCount: sortedIds.length,
-			activeInProgressCount: sortedIds.length,
-			bugCount: entry.bugCount,
-			activeTaskIds: sortedIds,
-		});
-		for (let i = 0; i < sortedIds.length; i++) {
-			for (let j = i + 1; j < sortedIds.length; j++) {
-				const taskA = sortedIds[i] as string;
-				const taskB = sortedIds[j] as string;
-				const key = `${taskA}::${taskB}`;
-				let pair = pairMap.get(key);
-				if (!pair) {
-					pair = { taskA, taskB, sharedFiles: new Set<string>() };
-					pairMap.set(key, pair);
-				}
-				pair.sharedFiles.add(filePath);
-			}
-		}
-	}
-
-	activeCollisions.sort((a, b) => b.activeInProgressCount - a.activeInProgressCount || a.path.localeCompare(b.path));
-	const collisionPairs: FileCollisionPair[] = [...pairMap.values()]
-		.map((p) => ({
-			taskA: p.taskA,
-			taskB: p.taskB,
-			sharedFiles: [...p.sharedFiles].sort(),
-			...(projectId ? { projectId } : {}),
-		}))
-		.sort((a, b) => b.sharedFiles.length - a.sharedFiles.length || a.taskA.localeCompare(b.taskA));
-
-	const predictedCollisions: PredictedCollisionItem[] = [];
-	for (const { ref, references } of readyTaskRefsWithRefs) {
-		const overlappingFiles: string[] = [];
-		const activeIds = new Set<string>();
-		for (const rawRef of references) {
-			const normRef = normalizeExactRepoPath(rawRef);
-			if (!normRef) continue;
-			const activeHit = activeFilesByPath.get(normRef);
-			if (!activeHit || activeHit.taskIds.length === 0) continue;
-			if (!overlappingFiles.includes(normRef)) overlappingFiles.push(normRef);
-			for (const id of activeHit.taskIds) activeIds.add(id);
-		}
-		if (overlappingFiles.length > 0) {
-			predictedCollisions.push({
-				readyTask: ref,
-				activeTaskIds: [...activeIds].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-				overlappingFiles: overlappingFiles.sort(),
-			});
-		}
-	}
-	predictedCollisions.sort((a, b) => b.overlappingFiles.length - a.overlappingFiles.length);
-
-	return { activeCollisions, collisionPairs, predictedCollisions };
-}
-
-/**
- * Compute comprehensive 2.0 statistics for a single project corpus.
- * Pure and deterministic: safe to run on the server, in the CLI/TUI, and in static browser exports.
- */
-export function computeProjectStatistics(input: ProjectStatisticsInput): StatisticsSnapshot {
-	const now = input.referenceDate ?? new Date();
-	const todayKey = toUtcDayKey(now);
-	const dueSoonKey = toUtcDayKey(new Date(startOfUtcDay(now).getTime() + 7 * DAY_MS));
-	const oneWeekAgo = new Date(now.getTime() - 7 * DAY_MS);
-	const windowDays =
-		typeof input.windowDays === "number" && Number.isFinite(input.windowDays) && input.windowDays > 0
-			? Math.floor(input.windowDays)
-			: null;
-	const windowCutoff = windowDays !== null ? new Date(now.getTime() - windowDays * DAY_MS) : null;
-	const recentCutoff = windowCutoff ?? oneWeekAgo;
-
-	const statuses = input.statuses?.length ? [...input.statuses] : [...DEFAULT_STATUSES];
-	const priorities = getPriorityValues(input.priorities);
-	const types = getTaskTypeValues(input.types);
-	const decisionStatuses = input.decisionStatuses?.length
-		? [...input.decisionStatuses]
-		: getDecisionStatusValues({ decisionStatuses: [...DEFAULT_DECISION_STATUSES] });
-	const drafts = input.drafts ?? [];
-	const inWindowDrafts =
-		windowCutoff === null
-			? drafts
-			: drafts.filter((d) => {
-					const created = parseDateSafe(d.createdDate);
-					const updated = parseDateSafe(d.updatedDate);
-					return isDateWithinBounds(created, windowCutoff, now) || isDateWithinBounds(updated, windowCutoff, now);
-				});
-	const documents = input.documents ?? [];
-	const decisions = input.decisions ?? [];
-	const milestones = input.milestones ?? [];
-
-	// Detect contested IDs from both external caller index and duplicate IDs inside input.tasks
-	const seenIdCounts = new Map<string, number>();
-	for (const t of input.tasks) {
-		const cid = canonicalTaskId(t.id);
-		seenIdCounts.set(cid, (seenIdCounts.get(cid) ?? 0) + 1);
-	}
-	const contestedSet = new Set<string>();
-	for (const id of input.ambiguousIds ?? []) contestedSet.add(canonicalTaskId(id));
-	for (const [cid, count] of seenIdCounts) {
-		if (count > 1) contestedSet.add(cid);
-	}
-	const contestedIds = [...contestedSet].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-
-	const resolveStatus = createStatusResolver(statuses);
-	const boardTasks = input.tasks.filter((t) => t.source !== "archived");
-	const archivedFromTasks = input.tasks.filter((t) => t.source === "archived");
-	const extraDepRecords = (input.dependencyTasks ?? []).filter(
-		(rec) => !input.tasks.some((t) => canonicalTaskId(t.id) === canonicalTaskId(rec.id)),
-	);
-	const graph = createReadinessGraph({
-		tasks: boardTasks,
-		archivedTasks: [...archivedFromTasks, ...extraDepRecords],
-		statuses,
-		ambiguousIds: contestedSet,
-	});
-
-	const statusCountsMap = new Map<string, number>(statuses.map((s) => [s, 0]));
-	const priorityCountsMap = new Map<string, number>(priorities.map((p) => [p, 0]));
-	let noPriorityCount = 0;
-
-	const liveStages = emptyStageBreakdown(drafts.length);
-	const windowStages = emptyStageBreakdown(inWindowDrafts.length);
-
-	let archivedCancelledCount = 0;
-	let unassignedReadyCount = 0;
-	let openBugCount = 0;
-	let unscopedOpenCount = 0;
-	let missingSummaryDoneCount = 0;
+function indexMilestones(rows: readonly StatisticsTask[]) {
+	const byKey = new Map<string, MilestoneCounts>();
 	let unassignedMilestoneOpenCount = 0;
-	let pruneCandidatesCount = 0;
-	let blockedByWorkCount = 0;
-	let blockedByUnknownCount = 0;
-	let blockedByAbandonedCount = 0;
-
-	const acProgress = emptyChecklistProgress();
-	const dodProgress = emptyChecklistProgress();
-	const activeWipAcProgress = emptyChecklistProgress();
-	const activeWipDodProgress = emptyChecklistProgress();
-
-	let finishedTotalDone = 0;
-	let finishedWithAc = 0;
-	let finishedWithPlan = 0;
-	let finishedAllChecked = 0;
-	let finishedWithSummary = 0;
-	let finishedFullLoop = 0;
-	const finishedByAssignee = new Map<
-		string,
-		{
-			assignee: string;
-			doneCount: number;
-			withPlanCount: number;
-			allCheckedCount: number;
-			withSummaryCount: number;
-			fullLoopCount: number;
-		}
-	>();
-
-	const leadTimeHours: number[] = [];
-	const activeWipAgeHours: number[] = [];
-	const backlogAgeHours: number[] = [];
-	const responseTimeHours: number[] = [];
-	let legacyTotalAge = 0;
-	let legacyAgedCount = 0;
-
-	const recentlyCreatedTasks: Task[] = [];
-	const recentlyUpdatedTasks: Task[] = [];
-	const recentlyCreatedRefs: StatisticsTaskRef[] = [];
-	const recentlyUpdatedRefs: StatisticsTaskRef[] = [];
-	const legacyStaleTasks: Task[] = [];
-	const legacyBlockedTasks: Task[] = [];
-
-	const blockedRefs: StatisticsTaskRef[] = [];
-	const stalledWipRefs: StatisticsTaskRef[] = [];
-	const staleBacklogRefs: StatisticsTaskRef[] = [];
-	const overdueRefs: StatisticsTaskRef[] = [];
-	const dueSoonRefs: StatisticsTaskRef[] = [];
-	const unplannedWipRefs: StatisticsTaskRef[] = [];
-	const unfinishedByCanonicalId = new Map<string, StatisticsTaskRef>();
-	const rawQuestionEntries: Array<{ task: Task; ref: StatisticsTaskRef }> = [];
-	const countedForTrends: Array<{ task: Task; completed: boolean; isBug: boolean }> = [];
-	const activeFilesByPath = new Map<string, { taskIds: string[]; bugCount: number }>();
-	const readyTaskRefsWithRefs: Array<{ ref: StatisticsTaskRef; references: readonly string[] }> = [];
-
-	const priorityRowMap = new Map<string, PriorityStatusRow>();
-	for (const p of priorities) {
-		priorityRowMap.set(p, {
-			priority: p,
-			label: formatPriorityLabel(p, input.priorities),
-			total: 0,
-			ready: 0,
-			blocked: 0,
-			inProgress: 0,
-			done: 0,
-			byStatus: {},
-		});
-	}
-	const noPriorityRow: PriorityStatusRow = {
-		priority: NO_PRIORITY_KEY,
-		label: "No priority",
-		total: 0,
-		ready: 0,
-		blocked: 0,
-		inProgress: 0,
-		done: 0,
-		byStatus: {},
-	};
-
-	const typeMap = new Map<string, TypeBreakdownRow>();
-	for (const t of types) {
-		typeMap.set(t.toLowerCase(), { type: t, total: 0, open: 0, inProgress: 0, blocked: 0, done: 0 });
-	}
-	const untypedRow: TypeBreakdownRow = { type: "untyped", total: 0, open: 0, inProgress: 0, blocked: 0, done: 0 };
-
-	const assigneeMap = new Map<string, AssigneeWorkloadRow>();
-	const labelMap = new Map<string, LabelBreakdownRow>();
-	const hotspotMap = new Map<string, CodeHotspotRow>();
-	const subtasksByParent = new Map<string, Array<{ completed: boolean; inProgress: boolean; blocked: boolean }>>();
-	const tasksByCanonical = new Map<string, Task>();
-	const refsByCanonical = new Map<string, StatisticsTaskRef>();
-
-	for (const task of input.tasks) {
-		for (const q of task.questions ?? []) {
-			if (!q.answer?.createdDate) continue;
-			const asked = parseDateSafe(q.createdDate);
-			const answered = parseDateSafe(q.answer.createdDate);
-			if (asked && answered && answered.getTime() >= asked.getTime()) {
-				responseTimeHours.push(diffHoursExact(answered, asked));
-			}
-		}
-
-		if (!task.status) continue;
-		const completed = isTerminalStatus(task.status, statuses);
-		if (task.source === "archived" && !completed) {
-			archivedCancelledCount++;
+	for (const { ref, completed, contested, inProgress } of rows) {
+		const key = ref.milestone?.toLowerCase();
+		if (!key) {
+			if (!completed) unassignedMilestoneOpenCount++;
 			continue;
 		}
-
-		const cid = canonicalTaskId(task.id);
-		const isContested = contestedSet.has(cid);
-		if (!isContested) tasksByCanonical.set(cid, task);
-
-		const resolvedStatus = resolveStatus(task.status);
-		const createdDate = parseDateSafe(task.createdDate);
-		const updatedDate = parseDateSafe(task.updatedDate);
-		const completionDate = completed ? (updatedDate ?? createdDate) : null;
-		const isTaskInWindow =
-			windowCutoff === null ||
-			isDateWithinBounds(createdDate, windowCutoff, now) ||
-			isDateWithinBounds(updatedDate, windowCutoff, now) ||
-			isDateWithinBounds(completionDate, windowCutoff, now);
-		const isCompletedInWindow =
-			completed && (windowCutoff === null || isDateWithinBounds(completionDate, windowCutoff, now));
-
-		if (isTaskInWindow) {
-			statusCountsMap.set(resolvedStatus, (statusCountsMap.get(resolvedStatus) ?? 0) + 1);
-		}
-
-		const initial = !completed && isInitialStatus(task.status, statuses);
-		const inProgress = !completed && !initial;
-		const readiness: TaskReadiness =
-			task.source === "archived" || completed
-				? { isReady: false, isBlocked: false, blockingDependencies: [], missingDependencies: [] }
-				: getTaskReadiness(task, graph);
-		const blockerDetails = classifyBlockerDetails(task, readiness, graph);
-		const isBlocked = readiness.isBlocked;
-		const isReady = !completed && !isContested && readiness.isReady && task.source !== "archived";
-
-		const canonicalType = resolveTaskTypeValue(task.type, types) ?? (task.type?.trim() || null);
-		const isBug = (canonicalType ?? "").toLowerCase() === "bug";
-
-		const ref = makeTaskRef(task, {
-			now,
-			isReady,
-			isBlocked,
-			blockingDependencies: readiness.blockingDependencies,
-			missingDependencies: readiness.missingDependencies,
-			abandonedDependencies: blockerDetails.abandonedDependencies,
-			blockerSummary: blockerDetails.blockerSummary,
-			resolvedType: canonicalType,
-			projectId: input.projectId,
-			projectName: input.projectName,
-			treePath: input.treePath,
-		});
-		if (!isContested) refsByCanonical.set(cid, ref);
-
-		countedForTrends.push({ task, completed, isBug });
-
-		if (completed) {
-			liveStages.done++;
-			if (task.source === "archived") liveStages.archivedDone++;
-			else liveStages.boardDone++;
-			if (isTaskInWindow) {
-				windowStages.done++;
-				if (task.source === "archived") windowStages.archivedDone++;
-				else windowStages.boardDone++;
-			}
-			const hasSummary = Boolean(task.finalSummary?.trim() || task.implementationNotes?.trim());
-			if (!hasSummary) {
-				missingSummaryDoneCount++;
-			}
-			if (isCompletedInWindow) {
-				const acItems = task.acceptanceCriteriaItems ?? [];
-				const dodItems = task.definitionOfDoneItems ?? [];
-				const hasAc = acItems.length > 0;
-				const hasPlan = Boolean(task.implementationPlan?.trim());
-				const allChecked =
-					(acItems.length > 0 || dodItems.length > 0) &&
-					acItems.every((i) => i.checked) &&
-					dodItems.every((i) => i.checked);
-				const fullLoop = hasAc && hasPlan && allChecked && hasSummary;
-				finishedTotalDone++;
-				if (hasAc) finishedWithAc++;
-				if (hasPlan) finishedWithPlan++;
-				if (allChecked) finishedAllChecked++;
-				if (hasSummary) finishedWithSummary++;
-				if (fullLoop) finishedFullLoop++;
-
-				const owners = task.assignee?.length ? task.assignee : [];
-				for (const person of owners) {
-					const trimmed = person.trim();
-					if (!trimmed) continue;
-					const lower = trimmed.toLowerCase();
-					const aEntry = finishedByAssignee.get(lower) ?? {
-						assignee: trimmed,
-						doneCount: 0,
-						withPlanCount: 0,
-						allCheckedCount: 0,
-						withSummaryCount: 0,
-						fullLoopCount: 0,
-					};
-					aEntry.doneCount++;
-					if (hasPlan) aEntry.withPlanCount++;
-					if (allChecked) aEntry.allCheckedCount++;
-					if (hasSummary) aEntry.withSummaryCount++;
-					if (fullLoop) aEntry.fullLoopCount++;
-					finishedByAssignee.set(lower, aEntry);
-				}
-			}
-		} else {
-			if (!isContested) {
-				unfinishedByCanonicalId.set(cid, ref);
-			}
-			if (isBug) openBugCount++;
-			if (!task.milestone?.trim()) unassignedMilestoneOpenCount++;
-			if (!task.description?.trim() && !(task.acceptanceCriteriaItems?.length ?? 0)) {
-				unscopedOpenCount++;
-			}
-			if (ref.needsFeedback) {
-				rawQuestionEntries.push({ task, ref });
-			}
-
-			accumulateChecklist(acProgress, task.acceptanceCriteriaItems ?? []);
-			accumulateChecklist(dodProgress, task.definitionOfDoneItems ?? []);
-			if (inProgress) {
-				accumulateChecklist(activeWipAcProgress, task.acceptanceCriteriaItems ?? []);
-				accumulateChecklist(activeWipDodProgress, task.definitionOfDoneItems ?? []);
-			}
-
-			if (isBlocked) {
-				liveStages.blocked++;
-				if (inProgress) liveStages.blockedInProgress++;
-				else liveStages.blockedTodo++;
-				if (isTaskInWindow) {
-					windowStages.blocked++;
-					if (inProgress) windowStages.blockedInProgress++;
-					else windowStages.blockedTodo++;
-				}
-				blockedRefs.push(ref);
-				legacyBlockedTasks.push(task);
-				if (blockerDetails.openWorkBlockers.length > 0) blockedByWorkCount++;
-				if (readiness.missingDependencies.length > 0) blockedByUnknownCount++;
-				if (blockerDetails.abandonedDependencies.length > 0) blockedByAbandonedCount++;
-			}
-			if (inProgress) {
-				liveStages.inProgress++;
-				if (isTaskInWindow) windowStages.inProgress++;
-				const wipHours = createdDate ? diffHoursExact(now, createdDate) : 0;
-				activeWipAgeHours.push(wipHours);
-				if (ref.daysSinceUpdate > 14) {
-					stalledWipRefs.push(ref);
-				} else {
-					recordActiveModifiedFiles(activeFilesByPath, task.id, task.modifiedFiles, isBug);
-				}
-				if (!task.implementationPlan?.trim()) unplannedWipRefs.push(ref);
-			} else if (!isBlocked) {
-				if (isReady) {
-					liveStages.ready++;
-					if (isTaskInWindow) windowStages.ready++;
-					if ((task.assignee?.length ?? 0) === 0) unassignedReadyCount++;
-					if ((task.references?.length ?? 0) > 0) {
-						readyTaskRefsWithRefs.push({ ref, references: task.references ?? [] });
-					}
-				} else {
-					liveStages.todoOther++;
-					if (isTaskInWindow) windowStages.todoOther++;
-				}
-			}
-			if (initial) {
-				const bHours = createdDate ? diffHoursExact(now, createdDate) : 0;
-				backlogAgeHours.push(bHours);
-				if (ref.daysSinceUpdate > 30) staleBacklogRefs.push(ref);
-				if (ref.daysSinceUpdate > 90 && (task.assignee?.length ?? 0) === 0 && !task.milestone?.trim()) {
-					pruneCandidatesCount++;
-				}
-			}
-
-			if (task.dueDate) {
-				const cleanDue = task.dueDate.trim().slice(0, 10);
-				if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
-					if (cleanDue < todayKey) overdueRefs.push(ref);
-					else if (cleanDue <= dueSoonKey) dueSoonRefs.push(ref);
-				}
-			}
-		}
-
-		if (isTaskInWindow) {
-			const normPriority = normalizePriorityValue(task.priority);
-			let pRow = noPriorityRow;
-			if (normPriority) {
-				priorityCountsMap.set(normPriority, (priorityCountsMap.get(normPriority) ?? 0) + 1);
-				pRow = priorityRowMap.get(normPriority) ?? {
-					priority: normPriority,
-					label: formatPriorityLabel(normPriority, input.priorities),
-					total: 0,
-					ready: 0,
-					blocked: 0,
-					inProgress: 0,
-					done: 0,
-					byStatus: {},
-				};
-				priorityRowMap.set(normPriority, pRow);
-			} else {
-				noPriorityCount++;
-			}
-			pRow.total++;
-			pRow.byStatus[resolvedStatus] = (pRow.byStatus[resolvedStatus] ?? 0) + 1;
-			if (completed) pRow.done++;
-			else if (isBlocked) pRow.blocked++;
-			else if (inProgress) pRow.inProgress++;
-			else if (isReady) pRow.ready++;
-
-			let tRow = untypedRow;
-			if (canonicalType) {
-				const key = canonicalType.toLowerCase();
-				tRow = typeMap.get(key) ?? { type: canonicalType, total: 0, open: 0, inProgress: 0, blocked: 0, done: 0 };
-				typeMap.set(key, tRow);
-			}
-			tRow.total++;
-			if (completed) tRow.done++;
-			else {
-				tRow.open++;
-				if (inProgress) tRow.inProgress++;
-				if (isBlocked) tRow.blocked++;
-			}
-
-			for (const person of task.assignee ?? []) {
-				const trimmed = person.trim();
-				if (!trimmed) continue;
-				const key = trimmed.toLowerCase();
-				const row = assigneeMap.get(key) ?? {
-					assignee: trimmed,
-					total: 0,
-					open: 0,
-					ready: 0,
-					inProgress: 0,
-					blocked: 0,
-					done: 0,
-				};
-				row.total++;
-				if (completed) row.done++;
-				else {
-					row.open++;
-					if (isReady) row.ready++;
-					if (inProgress) row.inProgress++;
-					if (isBlocked) row.blocked++;
-				}
-				assigneeMap.set(key, row);
-			}
-
-			for (const rawLabel of task.labels ?? []) {
-				const lbl = rawLabel.trim();
-				if (!lbl) continue;
-				const key = lbl.toLowerCase();
-				const row = labelMap.get(key) ?? { label: lbl, total: 0, open: 0, done: 0 };
-				row.total++;
-				if (completed) row.done++;
-				else row.open++;
-				labelMap.set(key, row);
-			}
-		}
-
-		// Directory-level historical hotspots (2-segment grouping)
-		const seenAreasForTask = new Set<string>();
-		for (const modFile of task.modifiedFiles ?? []) {
-			const area = normalizeCodeAreaPath(modFile);
-			if (!area || seenAreasForTask.has(area)) continue;
-			seenAreasForTask.add(area);
-			if (!isTaskInWindow && !inProgress) continue;
-			const hRow = hotspotMap.get(area) ?? {
-				path: area,
-				taskCount: 0,
-				openTaskCount: 0,
-				activeInProgressCount: 0,
-				bugCount: 0,
-				activeTaskIds: [],
-			};
-			if (isTaskInWindow) {
-				hRow.taskCount++;
-				if (!completed) hRow.openTaskCount++;
-				if (isBug) hRow.bugCount++;
-			}
-			if (inProgress && ref.daysSinceUpdate <= 14) {
-				hRow.activeInProgressCount++;
-				hRow.activeTaskIds.push(task.id);
-			}
-			hotspotMap.set(area, hRow);
-		}
-
-		if (task.parentTaskId) {
-			const pKey = canonicalTaskId(task.parentTaskId);
-			const list = subtasksByParent.get(pKey) ?? [];
-			list.push({ completed, inProgress, blocked: isBlocked });
-			subtasksByParent.set(pKey, list);
-		}
-
-		if (createdDate) {
-			if (isDateWithinBounds(createdDate, recentCutoff, now)) {
-				recentlyCreatedTasks.push(task);
-				recentlyCreatedRefs.push(ref);
-			}
-			let taskSpanDays: number;
-			if (completed && updatedDate) {
-				taskSpanDays = Math.max(0, Math.floor((updatedDate.getTime() - createdDate.getTime()) / DAY_MS));
-				if (isCompletedInWindow) {
-					leadTimeHours.push(diffHoursExact(updatedDate, createdDate));
-				}
-			} else {
-				taskSpanDays = diffDaysFloor(now, createdDate);
-			}
-			if (isTaskInWindow) {
-				legacyTotalAge += taskSpanDays;
-				legacyAgedCount++;
-			}
-		}
-		if (updatedDate && isDateWithinBounds(updatedDate, recentCutoff, now)) {
-			recentlyUpdatedTasks.push(task);
-			recentlyUpdatedRefs.push(ref);
-		}
-		if (!completed) {
-			const lastTouch = updatedDate ?? createdDate;
-			if (lastTouch && lastTouch < new Date(now.getTime() - 30 * DAY_MS)) {
-				legacyStaleTasks.push(task);
-			}
-		}
+		const counts = byKey.get(key) ?? { total: 0, done: 0, inProgress: 0, ready: 0, blocked: 0 };
+		counts.total++;
+		if (completed) counts.done++;
+		else if (!contested && ref.isBlocked) counts.blocked++;
+		else if (inProgress) counts.inProgress++;
+		else if (ref.isReady) counts.ready++;
+		byKey.set(key, counts);
 	}
+	return { byKey, unassignedMilestoneOpenCount };
+}
 
-	recentlyCreatedTasks.sort(
-		(a, b) => (parseDateSafe(b.createdDate)?.getTime() ?? 0) - (parseDateSafe(a.createdDate)?.getTime() ?? 0),
-	);
-	recentlyUpdatedTasks.sort(
-		(a, b) => (parseDateSafe(b.updatedDate)?.getTime() ?? 0) - (parseDateSafe(a.updatedDate)?.getTime() ?? 0),
-	);
-	recentlyCreatedRefs.sort(
-		(a, b) => (parseDateSafe(b.createdDate)?.getTime() ?? 0) - (parseDateSafe(a.createdDate)?.getTime() ?? 0),
-	);
-	recentlyUpdatedRefs.sort(
-		(a, b) =>
-			(parseDateSafe(b.updatedDate ?? undefined)?.getTime() ?? 0) -
-			(parseDateSafe(a.updatedDate ?? undefined)?.getTime() ?? 0),
-	);
-
-	stalledWipRefs.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate || compareTaskRefsDeterministically(a, b));
-	staleBacklogRefs.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate || compareTaskRefsDeterministically(a, b));
-	blockedRefs.sort((a, b) => b.ageDays - a.ageDays || compareTaskRefsDeterministically(a, b));
-	overdueRefs.sort(
-		(a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "") || compareTaskRefsDeterministically(a, b),
-	);
-	dueSoonRefs.sort(
-		(a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "") || compareTaskRefsDeterministically(a, b),
-	);
-
-	const { unblockers, transitiveMap } = computeTransitiveDependents(unfinishedByCanonicalId, statuses);
-
-	// Human waiting bottlenecks: pair the oldest unanswered question's body, date, and age consistently
-	const questionBlockedDownstream = new Set<string>();
-	let openQuestionsCount = 0;
-	const waitingQuestions: WaitingQuestionItem[] = [];
-	for (const { task, ref } of rawQuestionEntries) {
-		const openList = unansweredQuestions(task);
-		if (openList.length === 0) continue;
-		openQuestionsCount += openList.length;
-		let oldestQuestion = openList[0] as NonNullable<(typeof openList)[number]>;
-		let oldestMs = parseDateSafe(oldestQuestion.createdDate)?.getTime() ?? Number.POSITIVE_INFINITY;
-		for (const candidate of openList.slice(1)) {
-			const candidateMs = parseDateSafe(candidate.createdDate)?.getTime() ?? Number.POSITIVE_INFINITY;
-			if (candidateMs < oldestMs) {
-				oldestQuestion = candidate;
-				oldestMs = candidateMs;
-			}
-		}
-		const askedDate = oldestQuestion.createdDate || task.createdDate;
-		const askedParsed = parseDateSafe(askedDate);
-		const waitingDays = askedParsed ? diffDaysFloor(now, askedParsed) : 0;
-		const trans = transitiveMap.get(canonicalTaskId(task.id));
-		if (trans) {
-			for (const depKey of trans) questionBlockedDownstream.add(depKey);
-		}
-		waitingQuestions.push({
-			task: ref,
-			questionIndex: oldestQuestion.index,
-			questionBody: oldestQuestion.body,
-			askedDate,
-			waitingDays,
-			additionalQuestions: Math.max(0, openList.length - 1),
-			downstreamBlockedCount: trans?.size ?? 0,
-		});
-	}
-	waitingQuestions.sort(
-		(a, b) =>
-			b.downstreamBlockedCount - a.downstreamBlockedCount ||
-			b.waitingDays - a.waitingDays ||
-			compareTaskRefsDeterministically(a.task, b.task),
-	);
-
-	const proposedDecisions: WaitingDecisionItem[] = decisions
-		.filter((d) => !d.archived && d.status.trim().toLowerCase() === "proposed")
-		.map((d) => {
-			const parsed = parseDateSafe(d.date);
-			return {
-				id: d.id,
-				title: d.title,
-				status: d.status,
-				date: d.date,
-				waitingDays: parsed ? diffDaysFloor(now, parsed) : 0,
-				...(input.projectId ? { projectId: input.projectId } : {}),
-				...(input.projectName ? { projectName: input.projectName } : {}),
-			};
-		})
-		.sort((a, b) => b.waitingDays - a.waitingDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
-
-	const waitingDrafts: WaitingDraftItem[] = drafts
-		.map((draft) => {
-			const parsed = parseDateSafe(draft.createdDate);
-			return {
-				id: draft.id,
-				title: draft.title,
-				createdDate: draft.createdDate,
-				ageDays: parsed ? diffDaysFloor(now, parsed) : 0,
-				priority: normalizePriorityValue(draft.priority) ?? null,
-				...(input.projectId ? { projectId: input.projectId } : {}),
-				...(input.projectName ? { projectName: input.projectName } : {}),
-			};
-		})
-		.sort((a, b) => b.ageDays - a.ageDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
-
-	const totalTasks = Array.from(statusCountsMap.values()).reduce((sum, count) => sum + count, 0);
-	const completedTasks = windowStages.done;
-	const openTasks = Math.max(0, totalTasks - completedTasks);
-	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-	const liveOpenTasks = Math.max(0, countedForTrends.length - liveStages.done);
-
-	const trends = buildTrendSeries({
-		countedTasks: countedForTrends,
-		decisions,
-		now,
-		windowDays,
-		currentOpenCount: liveOpenTasks,
-	});
-	const forecastPace = trends.trailingPace.avgPerWeek > 0 ? trends.trailingPace.avgPerWeek : trends.avgCompletedPerWeek;
-	trends.estimatedWipWeeks = forecastPace > 0 ? Number((liveStages.inProgress / forecastPace).toFixed(1)) : null;
-
-	// Milestones progress & trailing-pace forecast
-	const milestoneRows: MilestoneStatisticsRow[] = milestones.map((m) => {
-		const mKeyId = m.id.trim().toLowerCase();
-		const mKeyTitle = m.title.trim().toLowerCase();
-		let mTotal = 0;
-		let mDone = 0;
-		let mInProgress = 0;
-		let mReady = 0;
-		let mBlocked = 0;
-
-		for (const { task, completed } of countedForTrends) {
-			const taskM = (task.milestone ?? "").trim().toLowerCase();
-			if (!taskM || (taskM !== mKeyId && taskM !== mKeyTitle)) continue;
-			mTotal++;
-			if (completed) {
-				mDone++;
-				continue;
-			}
-			const ref = unfinishedByCanonicalId.get(canonicalTaskId(task.id));
-			if (ref?.isBlocked) mBlocked++;
-			else if (!isInitialStatus(task.status, statuses)) mInProgress++;
-			else if (ref?.isReady) mReady++;
-		}
-
-		const remaining = Math.max(0, mTotal - mDone);
-		const progressPercentage = mTotal > 0 ? Math.round((mDone / mTotal) * 100) : 0;
-		const cleanDue = m.dueDate?.trim().slice(0, 10) || null;
+function milestoneProgress(
+	input: ProjectStatisticsInput,
+	rows: readonly StatisticsTask[],
+	now: Date,
+	forecastPace: number,
+) {
+	const { byKey, unassignedMilestoneOpenCount } = indexMilestones(rows);
+	const milestones: MilestoneStatisticsRow[] = (input.milestones ?? []).map((milestone) => {
+		// Tasks can name a milestone by ID or title. A title equal to the ID must count once.
+		const id = milestone.id.trim().toLowerCase();
+		const title = milestone.title.trim().toLowerCase();
+		const byId = byKey.get(id);
+		const byTitle = id === title ? undefined : byKey.get(title);
+		const total = (byId?.total ?? 0) + (byTitle?.total ?? 0);
+		const done = (byId?.done ?? 0) + (byTitle?.done ?? 0);
+		const inProgress = (byId?.inProgress ?? 0) + (byTitle?.inProgress ?? 0);
+		const ready = (byId?.ready ?? 0) + (byTitle?.ready ?? 0);
+		const blocked = (byId?.blocked ?? 0) + (byTitle?.blocked ?? 0);
+		const remaining = Math.max(0, total - done);
+		const progressPercentage = total > 0 ? Math.round((done / total) * 100) : 0;
+		const cleanDue = milestone.dueDate?.trim().slice(0, 10) || null;
 		let daysUntilDue: number | null = null;
 		let isOverdue = false;
 		if (cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
@@ -2082,23 +388,23 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 		}
 		const atRisk =
 			isOverdue ||
-			(remaining > 0 && mBlocked / Math.max(1, remaining) >= 0.5) ||
+			(remaining > 0 && blocked / Math.max(1, remaining) >= 0.5) ||
 			(daysUntilDue !== null &&
 				daysUntilDue >= 0 &&
 				projectedWeeksRemaining !== null &&
 				projectedWeeksRemaining * 7 > daysUntilDue);
 
 		return {
-			id: m.id,
-			title: m.title,
+			id: milestone.id,
+			title: milestone.title,
 			dueDate: cleanDue,
 			daysUntilDue,
 			isOverdue,
-			total: mTotal,
-			done: mDone,
-			inProgress: mInProgress,
-			ready: mReady,
-			blocked: mBlocked,
+			total,
+			done,
+			inProgress,
+			ready,
+			blocked,
 			progressPercentage,
 			projectedWeeksRemaining,
 			atRisk,
@@ -2107,23 +413,33 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 		};
 	});
 
-	// Parent epics roll-up & ready-to-close open parents
+	return { milestones, unassignedMilestoneOpenCount };
+}
+
+function epicProgress(input: ProjectStatisticsInput, rows: readonly StatisticsTask[]) {
+	const tasksById = new Map<string, StatisticsTask>();
+	const children = new Map<string, StatisticsTask[]>();
+	for (const row of rows) {
+		if (!row.contested) tasksById.set(row.canonicalId, row);
+		if (!row.task.parentTaskId) continue;
+		const parentId = canonicalTaskId(row.task.parentTaskId);
+		const list = children.get(parentId) ?? [];
+		list.push(row);
+		children.set(parentId, list);
+	}
 	const epics: EpicStatisticsRow[] = [];
 	const readyToCloseParents: StatisticsTaskRef[] = [];
-	for (const [parentKey, subs] of subtasksByParent) {
-		const parentTask = tasksByCanonical.get(parentKey);
-		if (!parentTask || subs.length === 0) continue;
+	for (const [id, subs] of children) {
+		const parent = tasksById.get(id);
+		if (!parent) continue;
 		const completedSubtasks = subs.filter((s) => s.completed).length;
 		const inProgressSubtasks = subs.filter((s) => s.inProgress).length;
-		const blockedSubtasks = subs.filter((s) => !s.completed && s.blocked).length;
-		if (completedSubtasks === subs.length && !isTerminalStatus(parentTask.status, statuses)) {
-			const parentRef = refsByCanonical.get(parentKey);
-			if (parentRef) readyToCloseParents.push(parentRef);
-		}
+		const blockedSubtasks = subs.filter((s) => !s.completed && s.ref.isBlocked).length;
+		if (completedSubtasks === subs.length && !parent.completed) readyToCloseParents.push(parent.ref);
 		epics.push({
-			id: parentTask.id,
-			title: parentTask.title,
-			status: parentTask.status,
+			id: parent.task.id,
+			title: parent.task.title,
+			status: parent.task.status,
 			totalSubtasks: subs.length,
 			completedSubtasks,
 			inProgressSubtasks,
@@ -2136,68 +452,249 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 	epics.sort((a, b) => b.totalSubtasks - a.totalSubtasks || a.id.localeCompare(b.id, undefined, { numeric: true }));
 	readyToCloseParents.sort(compareTaskRefsDeterministically);
 
-	finalizeChecklist(acProgress);
-	finalizeChecklist(dodProgress);
-	finalizeChecklist(activeWipAcProgress);
-	finalizeChecklist(activeWipDodProgress);
+	return { epics, readyToCloseParents };
+}
 
-	const { activeCollisions, collisionPairs, predictedCollisions } = buildCollisionOutputs(
-		activeFilesByPath,
-		readyTaskRefsWithRefs,
-		input.projectId,
-	);
-	const hotspots = [...hotspotMap.values()]
-		.filter((h) => h.taskCount > 0)
-		.sort(
-			(a, b) =>
-				b.activeInProgressCount - a.activeInProgressCount ||
-				b.openTaskCount - a.openTaskCount ||
-				b.taskCount - a.taskCount,
-		);
+function reportingWindow(days: number | null | undefined) {
+	return typeof days === "number" && Number.isFinite(days) && days > 0 ? Math.floor(days) : null;
+}
 
-	const unconfiguredStatuses = [...statusCountsMap.keys()].filter((s) => !statuses.includes(s));
-	const statusOrder = [...statuses, ...unconfiguredStatuses];
-	const statusCountsObj = Object.fromEntries(statusCountsMap);
-	const priorityCountsObj = Object.fromEntries(priorityCountsMap);
-	const statusByPriority = [
-		...[...priorityRowMap.values()].filter((r) => r.total > 0),
-		...(noPriorityRow.total > 0 ? [noPriorityRow] : []),
-	];
-	const typesList = [
-		...[...typeMap.values()].filter((r) => r.total > 0),
-		...(untypedRow.total > 0 ? [untypedRow] : []),
-	].sort((a, b) => b.total - a.total);
-	const assigneesList = [...assigneeMap.values()].sort(
-		(a, b) => b.open - a.open || b.total - a.total || a.assignee.localeCompare(b.assignee),
-	);
-	const labelsList = [...labelMap.values()].sort(
-		(a, b) => b.open - a.open || b.total - a.total || a.label.localeCompare(b.label),
-	);
+function byTimeSinceUpdate(a: StatisticsTaskRef, b: StatisticsTaskRef) {
+	return b.daysSinceUpdate - a.daysSinceUpdate || compareTaskRefsDeterministically(a, b);
+}
+function byAge(a: StatisticsTaskRef, b: StatisticsTaskRef) {
+	return b.ageDays - a.ageDays || compareTaskRefsDeterministically(a, b);
+}
+function byDueDate(a: StatisticsTaskRef, b: StatisticsTaskRef) {
+	return (a.dueDate ?? "").localeCompare(b.dueDate ?? "") || compareTaskRefsDeterministically(a, b);
+}
 
-	const finishedByAssigneeList: FinishedCoreLoopAssigneeRow[] = [...finishedByAssignee.values()]
-		.map((entry) => ({
-			...entry,
-			fullLoopPercentage: entry.doneCount > 0 ? Math.round((entry.fullLoopCount / entry.doneCount) * 100) : 0,
-		}))
-		.sort((a, b) => b.doneCount - a.doneCount || a.assignee.localeCompare(b.assignee));
-	const finishedCoreLoopAudit: FinishedCoreLoopAudit = {
-		totalDone: finishedTotalDone,
-		withAcceptanceCriteria: finishedWithAc,
-		withPlan: finishedWithPlan,
-		allCriteriaChecked: finishedAllChecked,
-		withFinalSummary: finishedWithSummary,
-		fullLoopCount: finishedFullLoop,
-		fullLoopPercentage: finishedTotalDone > 0 ? Math.round((finishedFullLoop / finishedTotalDone) * 100) : 0,
-		byAssignee: finishedByAssigneeList,
+function ranked<T>(items: T[]): RankedTaskGroup<T> {
+	return { total: items.length, items };
+}
+
+function projectBottlenecks(rows: readonly StatisticsTask[], statuses: readonly string[], now: Date) {
+	const todayKey = toUtcDayKey(now);
+	const dueSoonKey = toUtcDayKey(new Date(startOfUtcDay(now).getTime() + 7 * DAY_MS));
+
+	const openById = new Map<string, StatisticsTaskRef>();
+	const blocked: StatisticsTaskRef[] = [];
+	const stalledTasks: StatisticsTaskRef[] = [];
+	const stale: StatisticsTaskRef[] = [];
+	const overdue: StatisticsTaskRef[] = [];
+	const dueSoon: StatisticsTaskRef[] = [];
+	let blockedByWorkCount = 0;
+	let blockedByUnknownCount = 0;
+	let blockedByAbandonedCount = 0;
+	let openBugCount = 0;
+	let unassignedReadyCount = 0;
+	for (const { ref, canonicalId, completed, contested, inProgress, stalled, isBug, blockedByWork } of rows) {
+		if (completed) continue;
+		if (!contested) openById.set(canonicalId, ref);
+		if (isBug) openBugCount++;
+		if (!inProgress && !ref.isBlocked && ref.isReady && !ref.assignees.length) unassignedReadyCount++;
+		if (ref.isBlocked) {
+			blocked.push(ref);
+			if (blockedByWork) blockedByWorkCount++;
+			if (ref.missingDependencies.length) blockedByUnknownCount++;
+			if (ref.abandonedDependencies.length) blockedByAbandonedCount++;
+		}
+		if (stalled) stalledTasks.push(ref);
+		if (!inProgress && ref.daysSinceUpdate > 30) stale.push(ref);
+		const due = ref.dueDate?.trim().slice(0, 10);
+		if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) continue;
+		if (due < todayKey) overdue.push(ref);
+		else if (due <= dueSoonKey) dueSoon.push(ref);
+	}
+	const { unblockers, transitiveMap } = computeTransitiveDependents(openById, statuses);
+	const bottlenecks: StatisticsSnapshot["bottlenecks"] = {
+		blockedByWorkCount,
+		blockedByUnknownCount,
+		blockedByAbandonedCount,
+		unblockers: ranked(unblockers),
+		blockedTasks: ranked(blocked.sort(byAge)),
+		stalledWipTasks: ranked(stalledTasks.sort(byTimeSinceUpdate)),
+		staleBacklogTasks: ranked(stale.sort(byTimeSinceUpdate)),
+		overdueTasks: ranked(overdue.sort(byDueDate)),
+		dueSoonTasks: ranked(dueSoon.sort(byDueDate)),
 	};
+	return { bottlenecks, transitiveMap, openBugCount, unassignedReadyCount };
+}
 
-	// Waiting on human counts only unanswered questions + proposed decisions; drafts are separate triage inventory
-	const waitingTotal = waitingQuestions.length + proposedDecisions.length;
-	const oldestQuestionDays = waitingQuestions.reduce((max, q) => Math.max(max, q.waitingDays), 0);
-	const oldestDraftDays = waitingDrafts.reduce((max, d) => Math.max(max, d.ageDays), 0);
-	const promotedDecisionsCount = decisions.filter((d) => Boolean(d.sourceQuestion || d.promotionId)).length;
-	const averageTaskAge = legacyAgedCount > 0 ? Math.round(legacyTotalAge / legacyAgedCount) : 0;
+function summarizeWaiting({
+	questions,
+	decisions,
+	drafts,
+	downstreamBlockedByQuestionsCount,
+	humanResponseTime,
+}: Pick<
+	StatisticsSnapshot["waiting"],
+	"questions" | "decisions" | "drafts" | "downstreamBlockedByQuestionsCount" | "humanResponseTime"
+>): StatisticsSnapshot["waiting"] {
+	questions.sort(
+		(a, b) =>
+			b.downstreamBlockedCount - a.downstreamBlockedCount ||
+			b.waitingDays - a.waitingDays ||
+			compareTaskRefsDeterministically(a.task, b.task),
+	);
+	decisions.sort((a, b) => b.waitingDays - a.waitingDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
+	drafts.sort((a, b) => b.ageDays - a.ageDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
+	return {
+		// Count a task once even when it has several questions. Drafts have their own queue.
+		total: questions.length + decisions.length,
+		openQuestionsCount: questions.reduce((count, row) => count + 1 + row.additionalQuestions, 0),
+		tasksWithQuestionsCount: questions.length,
+		downstreamBlockedByQuestionsCount,
+		proposedDecisionsCount: decisions.length,
+		draftCount: drafts.length,
+		oldestQuestionDays: questions.reduce((max, q) => Math.max(max, q.waitingDays), 0),
+		oldestDraftDays: drafts.reduce((max, d) => Math.max(max, d.ageDays), 0),
+		humanResponseTime,
+		questions,
+		decisions,
+		drafts,
+	};
+}
 
+function projectWaiting(
+	input: ProjectStatisticsInput,
+	rows: readonly StatisticsTask[],
+	now: Date,
+	transitiveMap: ReadonlyMap<string, ReadonlySet<string>>,
+	responseTimeHours: readonly number[],
+): StatisticsSnapshot["waiting"] {
+	const decisions = input.decisions ?? [];
+	const drafts = input.drafts ?? [];
+	// Human waiting bottlenecks: pair the oldest unanswered question's body, date, and age consistently
+	const questionBlockedDownstream = new Set<string>();
+	const waitingQuestions: WaitingQuestionItem[] = [];
+	for (const { task, ref, completed, canonicalId } of rows) {
+		if (completed || !ref.needsFeedback) continue;
+		const openList = unansweredQuestions(task);
+		if (openList.length === 0) continue;
+		let oldestQuestion = openList[0] as NonNullable<(typeof openList)[number]>;
+		let oldestMs = parseDateSafe(oldestQuestion.createdDate)?.getTime() ?? Number.POSITIVE_INFINITY;
+		for (const candidate of openList.slice(1)) {
+			const candidateMs = parseDateSafe(candidate.createdDate)?.getTime() ?? Number.POSITIVE_INFINITY;
+			if (candidateMs < oldestMs) {
+				oldestQuestion = candidate;
+				oldestMs = candidateMs;
+			}
+		}
+		const askedDate = oldestQuestion.createdDate || task.createdDate;
+		const askedParsed = parseDateSafe(askedDate);
+		const waitingDays = askedParsed ? diffDaysFloor(now, askedParsed) : 0;
+		const trans = transitiveMap.get(canonicalId);
+		if (trans) {
+			for (const depKey of trans) questionBlockedDownstream.add(depKey);
+		}
+		waitingQuestions.push({
+			task: ref,
+			questionIndex: oldestQuestion.index,
+			questionBody: oldestQuestion.body,
+			askedDate,
+			waitingDays,
+			additionalQuestions: Math.max(0, openList.length - 1),
+			downstreamBlockedCount: trans?.size ?? 0,
+		});
+	}
+	const proposedDecisions: WaitingDecisionItem[] = decisions
+		.filter((d) => !d.archived && d.status.trim().toLowerCase() === "proposed")
+		.map((d) => {
+			const parsed = parseDateSafe(d.date);
+			return {
+				id: d.id,
+				title: d.title,
+				status: d.status,
+				date: d.date,
+				waitingDays: parsed ? diffDaysFloor(now, parsed) : 0,
+				...(input.projectId ? { projectId: input.projectId } : {}),
+				...(input.projectName ? { projectName: input.projectName } : {}),
+			};
+		});
+	const waitingDrafts: WaitingDraftItem[] = drafts.map((draft) => {
+		const parsed = parseDateSafe(draft.createdDate);
+		return {
+			id: draft.id,
+			title: draft.title,
+			createdDate: draft.createdDate,
+			ageDays: parsed ? diffDaysFloor(now, parsed) : 0,
+			priority: normalizePriorityValue(draft.priority) ?? null,
+			...(input.projectId ? { projectId: input.projectId } : {}),
+			...(input.projectName ? { projectName: input.projectName } : {}),
+		};
+	});
+	return summarizeWaiting({
+		questions: waitingQuestions,
+		decisions: proposedDecisions,
+		drafts: waitingDrafts,
+		downstreamBlockedByQuestionsCount: questionBlockedDownstream.size,
+		humanResponseTime: buildHumanResponseTime(responseTimeHours),
+	});
+}
+
+/**
+ * Compute comprehensive 2.0 statistics for a single project corpus.
+ * Pure and deterministic: safe to run on the server, in the CLI/TUI, and in static browser exports.
+ */
+export function computeProjectStatistics(input: ProjectStatisticsInput): StatisticsSnapshot {
+	const now = input.referenceDate ?? new Date();
+
+	const windowDays = reportingWindow(input.windowDays);
+	const windowCutoff = windowDays !== null ? new Date(now.getTime() - windowDays * DAY_MS) : null;
+	const statuses = input.statuses?.length ? [...input.statuses] : [...DEFAULT_STATUSES];
+	const priorities = getPriorityValues(input.priorities);
+	const types = getTaskTypeValues(input.types);
+	const decisionStatuses = input.decisionStatuses?.length
+		? [...input.decisionStatuses]
+		: getDecisionStatusValues({ decisionStatuses: [...DEFAULT_DECISION_STATUSES] });
+	const drafts = input.drafts ?? [];
+	const inWindowDrafts =
+		windowCutoff === null
+			? drafts
+			: drafts.filter((d) => {
+					const created = parseDateSafe(d.createdDate);
+					const updated = parseDateSafe(d.updatedDate);
+					return isDateWithinBounds(created, windowCutoff, now) || isDateWithinBounds(updated, windowCutoff, now);
+				});
+	const documents = input.documents ?? [];
+	const decisions = input.decisions ?? [];
+
+	const { rows, archivedCancelledCount, contestedIds, responseTimeHours } = collectStatisticsTasks(input, {
+		now,
+		windowCutoff,
+		statuses,
+		types,
+	});
+	const { totalTasks, liveStages, distributions } = projectDistributions(rows, {
+		statuses,
+		priorities,
+		configuredPriorities: input.priorities,
+		types,
+		draftCount: drafts.length,
+		windowDraftCount: inWindowDrafts.length,
+	});
+	const windowStages = distributions.stages;
+	const { bottlenecks, transitiveMap, openBugCount, unassignedReadyCount } = projectBottlenecks(rows, statuses, now);
+	const waiting = projectWaiting(input, rows, now, transitiveMap, responseTimeHours);
+	const activity = reportActivity(rows, now, windowCutoff);
+	const completedTasks = windowStages.done;
+	const openTasks = Math.max(0, totalTasks - completedTasks);
+	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+	const liveOpenTasks = Math.max(0, rows.length - liveStages.done);
+
+	const trends = buildTrendSeries({
+		countedTasks: rows,
+		decisions,
+		now,
+		windowDays,
+		currentOpenCount: liveOpenTasks,
+	});
+	const forecastPace = trends.trailingPace.avgPerWeek > 0 ? trends.trailingPace.avgPerWeek : trends.avgCompletedPerWeek;
+	trends.estimatedWipWeeks = forecastPace > 0 ? Number((liveStages.inProgress / forecastPace).toFixed(1)) : null;
+
+	const { milestones, unassignedMilestoneOpenCount } = milestoneProgress(input, rows, now, forecastPace);
+	const { epics, readyToCloseParents } = epicProgress(input, rows);
 	return {
 		schemaVersion: 2,
 		scope: {
@@ -2206,7 +703,7 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 			name: input.projectName ?? "Project",
 			path: input.projectPath ?? "",
 			projectCount: 1,
-			statuses: statusOrder,
+			statuses: distributions.statusOrder,
 			priorities,
 			types,
 			contestedIds,
@@ -2226,221 +723,32 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 			unassignedReadyCount,
 			inProgressCount: liveStages.inProgress,
 			blockedCount: liveStages.blocked,
-			stalledWipCount: stalledWipRefs.length,
-			staleBacklogCount: staleBacklogRefs.length,
-			overdueCount: overdueRefs.length,
-			dueSoonCount: dueSoonRefs.length,
+			stalledWipCount: bottlenecks.stalledWipTasks.total,
+			staleBacklogCount: bottlenecks.staleBacklogTasks.total,
+			overdueCount: bottlenecks.overdueTasks.total,
+			dueSoonCount: bottlenecks.dueSoonTasks.total,
 			openBugCount,
-			waitingOnHumanCount: waitingTotal,
+			waitingOnHumanCount: waiting.total,
 		},
-		waiting: {
-			total: waitingTotal,
-			openQuestionsCount,
-			tasksWithQuestionsCount: waitingQuestions.length,
-			downstreamBlockedByQuestionsCount: questionBlockedDownstream.size,
-			proposedDecisionsCount: proposedDecisions.length,
-			draftCount: waitingDrafts.length,
-			oldestQuestionDays,
-			oldestDraftDays,
-			humanResponseTime: buildHumanResponseTime(responseTimeHours),
-			questions: waitingQuestions,
-			decisions: proposedDecisions,
-			drafts: waitingDrafts,
-		},
+
+		waiting,
 		trends,
-		timings: {
-			leadTime: buildAgeDistributionFromHours(leadTimeHours),
-			activeWipAge: buildAgeDistributionFromHours(activeWipAgeHours),
-			backlogAge: buildAgeDistributionFromHours(backlogAgeHours),
-		},
-		bottlenecks: {
-			blockedByWorkCount,
-			blockedByUnknownCount,
-			blockedByAbandonedCount,
-			unblockers: { total: unblockers.length, items: unblockers },
-			blockedTasks: { total: blockedRefs.length, items: blockedRefs },
-			stalledWipTasks: { total: stalledWipRefs.length, items: stalledWipRefs },
-			staleBacklogTasks: { total: staleBacklogRefs.length, items: staleBacklogRefs },
-			overdueTasks: { total: overdueRefs.length, items: overdueRefs },
-			dueSoonTasks: { total: dueSoonRefs.length, items: dueSoonRefs },
-		},
-		distributions: {
-			stages: windowStages,
-			statusOrder,
-			statusCounts: statusCountsObj,
-			priorityOrder: priorities,
-			priorityCounts: priorityCountsObj,
-			noPriorityCount,
-			statusByPriority,
-			types: typesList,
-			assignees: assigneesList,
-			labels: labelsList,
-		},
-		delivery: {
-			milestones: milestoneRows,
-			unassignedMilestoneOpenCount,
-			epics,
-		},
-		rigor: {
-			acceptanceCriteria: acProgress,
-			definitionOfDone: dodProgress,
-			activeWipAcceptanceCriteria: activeWipAcProgress,
-			activeWipDefinitionOfDone: activeWipDodProgress,
-			finishedCoreLoopAudit,
-			unplannedInProgressTasks: { total: unplannedWipRefs.length, items: unplannedWipRefs },
-			unscopedOpenCount,
-			missingSummaryDoneCount,
-			promotedDecisionsCount,
-			readyToCloseParents,
-			pruneCandidatesCount,
-			collisionPairs,
-			predictedCollisions,
-			activeCollisions,
-			codeHotspots: hotspots.slice(0, 20),
-		},
+		timings: activity.timings,
+		bottlenecks,
+		distributions,
+		delivery: { milestones, unassignedMilestoneOpenCount, epics },
+		rigor: projectRigor(input, rows, readyToCloseParents),
 		records: summarizeDocumentsAndDecisions(documents, decisions, decisionStatuses),
-		recentRefs: {
-			created: recentlyCreatedRefs.slice(0, 8),
-			updated: recentlyUpdatedRefs.slice(0, 8),
-		},
+		recentRefs: activity.recentRefs,
 		totalTasks,
 		completedTasks,
 		completionPercentage,
-		draftCount: inWindowDrafts.length,
-		noPriorityCount,
-		statusCounts: statusCountsObj,
-		priorityCounts: priorityCountsObj,
-		recentActivity: {
-			created: recentlyCreatedTasks.slice(0, 5),
-			updated: recentlyUpdatedTasks.slice(0, 5),
-		},
-		projectHealth: {
-			averageTaskAge,
-			staleTasks: legacyStaleTasks.slice(0, 5),
-			blockedTasks: legacyBlockedTasks.slice(0, 5),
-		},
-	};
-}
-
-function sumStageBreakdowns(items: readonly StageBreakdown[]): StageBreakdown {
-	const out = emptyStageBreakdown(0);
-	for (const item of items) {
-		out.draft += item.draft;
-		out.ready += item.ready;
-		out.blocked += item.blocked;
-		out.blockedTodo += item.blockedTodo ?? 0;
-		out.blockedInProgress += item.blockedInProgress ?? 0;
-		out.todoOther += item.todoOther;
-		out.inProgress += item.inProgress;
-		out.done += item.done;
-		out.boardDone += item.boardDone;
-		out.archivedDone += item.archivedDone;
-	}
-	return out;
-}
-
-function sumChecklists(items: readonly ChecklistProgress[]): ChecklistProgress {
-	const out = emptyChecklistProgress();
-	for (const item of items) {
-		out.checked += item.checked;
-		out.total += item.total;
-		out.tasksWithItems += item.tasksWithItems;
-		out.tasksMissingItems += item.tasksMissingItems;
-	}
-	finalizeChecklist(out);
-	return out;
-}
-
-function poolAgeDistributions(
-	snapshots: readonly StatisticsSnapshot[],
-	key: keyof StatisticsSnapshot["timings"],
-): AgeDistribution {
-	const firstSnap = snapshots[0];
-	if (!firstSnap) return buildAgeDistributionFromHours([]);
-	if (snapshots.length === 1) return firstSnap.timings[key];
-	const pooledHours: number[] = [];
-	for (const snap of snapshots) {
-		const dist = snap.timings[key];
-		if (dist.valuesHours?.length) {
-			pooledHours.push(...dist.valuesHours);
-		}
-	}
-	return buildAgeDistributionFromHours(pooledHours);
-}
-
-function poolHumanResponseTimes(snapshots: readonly StatisticsSnapshot[]): HumanResponseTimeStats {
-	const pooledHours: number[] = [];
-	for (const snap of snapshots) {
-		if (snap.waiting.humanResponseTime?.valuesHours?.length) {
-			pooledHours.push(...snap.waiting.humanResponseTime.valuesHours);
-		}
-	}
-	return buildHumanResponseTime(pooledHours);
-}
-
-function mergeFinishedCoreLoopAudits(snapshots: readonly StatisticsSnapshot[]): FinishedCoreLoopAudit {
-	let totalDone = 0;
-	let withAcceptanceCriteria = 0;
-	let withPlan = 0;
-	let allCriteriaChecked = 0;
-	let withFinalSummary = 0;
-	let fullLoopCount = 0;
-	const assigneeAcc = new Map<
-		string,
-		{
-			assignee: string;
-			doneCount: number;
-			withPlanCount: number;
-			allCheckedCount: number;
-			withSummaryCount: number;
-			fullLoopCount: number;
-		}
-	>();
-
-	for (const snap of snapshots) {
-		const audit = snap.rigor.finishedCoreLoopAudit;
-		if (!audit) continue;
-		totalDone += audit.totalDone;
-		withAcceptanceCriteria += audit.withAcceptanceCriteria;
-		withPlan += audit.withPlan;
-		allCriteriaChecked += audit.allCriteriaChecked;
-		withFinalSummary += audit.withFinalSummary;
-		fullLoopCount += audit.fullLoopCount;
-		for (const row of audit.byAssignee) {
-			const key = row.assignee.toLowerCase();
-			const existing = assigneeAcc.get(key) ?? {
-				assignee: row.assignee,
-				doneCount: 0,
-				withPlanCount: 0,
-				allCheckedCount: 0,
-				withSummaryCount: 0,
-				fullLoopCount: 0,
-			};
-			existing.doneCount += row.doneCount;
-			existing.withPlanCount += row.withPlanCount;
-			existing.allCheckedCount += row.allCheckedCount;
-			existing.withSummaryCount += row.withSummaryCount;
-			existing.fullLoopCount += row.fullLoopCount;
-			assigneeAcc.set(key, existing);
-		}
-	}
-
-	const byAssignee: FinishedCoreLoopAssigneeRow[] = [...assigneeAcc.values()]
-		.map((entry) => ({
-			...entry,
-			fullLoopPercentage: entry.doneCount > 0 ? Math.round((entry.fullLoopCount / entry.doneCount) * 100) : 0,
-		}))
-		.sort((a, b) => b.doneCount - a.doneCount || a.assignee.localeCompare(b.assignee));
-
-	return {
-		totalDone,
-		withAcceptanceCriteria,
-		withPlan,
-		allCriteriaChecked,
-		withFinalSummary,
-		fullLoopCount,
-		fullLoopPercentage: totalDone > 0 ? Math.round((fullLoopCount / totalDone) * 100) : 0,
-		byAssignee,
+		draftCount: windowStages.draft,
+		noPriorityCount: distributions.noPriorityCount,
+		statusCounts: distributions.statusCounts,
+		priorityCounts: distributions.priorityCounts,
+		recentActivity: activity.recentActivity,
+		projectHealth: activity.projectHealth,
 	};
 }
 
@@ -2480,24 +788,15 @@ function buildErrorPortfolioNode(node: WorkspaceNodeInput, lineage: string): Wor
 	};
 }
 
-/**
- * Aggregate recursive workspace statistics across nested domains and repositories.
- */
-export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): StatisticsSnapshot {
-	const now = input.referenceDate ?? new Date();
-	const windowDays =
-		typeof input.windowDays === "number" && Number.isFinite(input.windowDays) && input.windowDays > 0
-			? Math.floor(input.windowDays)
-			: null;
+function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, windowDays: number | null) {
 	const byId = new Map<string, WorkspaceNodeInput>();
 	for (const n of input.nodes) {
 		if (!byId.has(n.id) || !n.error) byId.set(n.id, n);
 	}
 	const scopedNodes = subtreeProjectsOfScope(input.nodes, input.scopeId);
 
-	// Key snapshots by node object reference as well as valid ID so duplicate errored mounts never double-count valid nodes
+	// A failed mount can share a project ID with a valid one. Only the exact node owns its report.
 	const perNodeSnapshots = new Map<WorkspaceNodeInput, StatisticsSnapshot>();
-	const validSnapshotById = new Map<string, StatisticsSnapshot>();
 	for (const node of scopedNodes) {
 		if (node.error || !node.projectInput) continue;
 		const lineage = relativeLineageLabel(node, input.scopeId, byId);
@@ -2511,7 +810,6 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			referenceDate: now,
 		});
 		perNodeSnapshots.set(node, snap);
-		validSnapshotById.set(node.id, snap);
 	}
 
 	const rootOwnSnapshot =
@@ -2527,271 +825,44 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 				})
 			: undefined;
 
-	const contributingSnapshots: StatisticsSnapshot[] = [];
-	if (rootOwnSnapshot) contributingSnapshots.push(rootOwnSnapshot);
+	// A parent can own docs and decisions without owning any tasks.
+	const records: StatisticsSnapshot[] = rootOwnSnapshot ? [rootOwnSnapshot] : [];
+	const projects: StatisticsSnapshot[] = [...records];
 	for (const node of scopedNodes) {
-		if (node.error) continue;
-		const snap = perNodeSnapshots.get(node);
-		if (!snap) continue;
-		if (node.isSuperproject && !node.hasOwnRecords) continue;
-		contributingSnapshots.push(snap);
+		const report = perNodeSnapshots.get(node);
+		if (!report) continue;
+		records.push(report);
+		if (!node.isSuperproject || node.hasOwnRecords) projects.push(report);
 	}
+	return { byId, scopedNodes, perNodeSnapshots, records, projects };
+}
 
-	const archetypeCounts: Record<ProjectArchetype, number> = {
-		healthy: 0,
-		starved: 0,
-		jammed: 0,
-		dormant: 0,
-		complete: 0,
-		empty: 0,
-	};
-
-	if (contributingSnapshots.length === 0) {
-		const errorOnlyNodes = scopedNodes
-			.filter((node) => node.id !== input.scopeId && Boolean(node.error))
-			.map((node) => buildErrorPortfolioNode(node, relativeLineageLabel(node, input.scopeId, byId)));
-		const emptyBase = computeProjectStatistics({
-			projectId: input.scopeId ?? ".",
-			projectName: input.scopeName,
-			projectPath: input.scopePath,
-			tasks: [],
-			windowDays,
-			referenceDate: now,
-		});
-		return {
-			...emptyBase,
-			scope: {
-				...emptyBase.scope,
-				kind: "workspace",
-				projectCount: 0,
-			},
-			portfolio: {
-				archetypeCounts,
-				nodes: errorOnlyNodes,
-			},
-		};
-	}
-
-	const stages = sumStageBreakdowns(contributingSnapshots.map((s) => s.distributions.stages));
-	const totalTasks = contributingSnapshots.reduce((sum, s) => sum + s.summary.totalTasks, 0);
-	const completedTasks = stages.done;
-	const openTasks = Math.max(0, totalTasks - completedTasks);
-	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
-	// Use blockedTodo (not blocked, which includes blockedInProgress) so To Do + In Progress + Done === totalTasks
-	const mergedStatuses: Record<string, number> = {
-		"To Do": stages.ready + stages.blockedTodo + stages.todoOther,
-		"In Progress": stages.inProgress,
-		Done: stages.done,
-	};
-	const mergedPriorities: Record<string, number> = { high: 0, medium: 0, low: 0 };
-	let noPriorityCount = 0;
-	const priorityRowAcc = new Map<string, PriorityStatusRow>();
-	const typeAcc = new Map<string, TypeBreakdownRow>();
-	const assigneeAcc = new Map<string, AssigneeWorkloadRow>();
-	const labelAcc = new Map<string, LabelBreakdownRow>();
-	const hotspotAcc = new Map<string, CodeHotspotRow>();
-	const activeCollisionAcc: CodeHotspotRow[] = [];
-	const collisionPairAcc: FileCollisionPair[] = [];
-	const predictedCollisionAcc: PredictedCollisionItem[] = [];
-	const contestedAcc = new Set<string>();
-
-	for (const snap of contributingSnapshots) {
-		for (const cid of snap.scope.contestedIds) {
-			contestedAcc.add(snap.scope.id === "." ? cid : `${snap.scope.id}:${cid}`);
-		}
-		noPriorityCount += snap.noPriorityCount;
-		for (const [p, count] of Object.entries(snap.priorityCounts)) {
-			mergedPriorities[p] = (mergedPriorities[p] ?? 0) + count;
-		}
-		for (const pRow of snap.distributions.statusByPriority) {
-			const existing = priorityRowAcc.get(pRow.priority) ?? {
-				priority: pRow.priority,
-				label: pRow.label,
-				total: 0,
-				ready: 0,
-				blocked: 0,
-				inProgress: 0,
-				done: 0,
-				byStatus: {},
-			};
-			existing.total += pRow.total;
-			existing.ready += pRow.ready;
-			existing.blocked += pRow.blocked;
-			existing.inProgress += pRow.inProgress;
-			existing.done += pRow.done;
-			const rowInProgressCount = Object.entries(pRow.byStatus)
-				.filter(([st]) => !isInitialStatus(st, snap.scope.statuses) && !isTerminalStatus(st, snap.scope.statuses))
-				.reduce((sum, [, c]) => sum + c, 0);
-			const rowDoneCount = pRow.done;
-			const rowTodoCount = Math.max(0, pRow.total - rowInProgressCount - rowDoneCount);
-			existing.byStatus["To Do"] = (existing.byStatus["To Do"] ?? 0) + rowTodoCount;
-			existing.byStatus["In Progress"] = (existing.byStatus["In Progress"] ?? 0) + rowInProgressCount;
-			existing.byStatus.Done = (existing.byStatus.Done ?? 0) + rowDoneCount;
-			priorityRowAcc.set(pRow.priority, existing);
-		}
-		for (const tRow of snap.distributions.types) {
-			const key = tRow.type.toLowerCase();
-			const existing = typeAcc.get(key) ?? {
-				type: tRow.type,
-				total: 0,
-				open: 0,
-				inProgress: 0,
-				blocked: 0,
-				done: 0,
-			};
-			existing.total += tRow.total;
-			existing.open += tRow.open;
-			existing.inProgress += tRow.inProgress;
-			existing.blocked += tRow.blocked;
-			existing.done += tRow.done;
-			typeAcc.set(key, existing);
-		}
-		for (const aRow of snap.distributions.assignees) {
-			const key = aRow.assignee.toLowerCase();
-			const existing = assigneeAcc.get(key) ?? {
-				assignee: aRow.assignee,
-				total: 0,
-				open: 0,
-				ready: 0,
-				inProgress: 0,
-				blocked: 0,
-				done: 0,
-			};
-			existing.total += aRow.total;
-			existing.open += aRow.open;
-			existing.ready += aRow.ready;
-			existing.inProgress += aRow.inProgress;
-			existing.blocked += aRow.blocked;
-			existing.done += aRow.done;
-			assigneeAcc.set(key, existing);
-		}
-		for (const lRow of snap.distributions.labels) {
-			const key = lRow.label.toLowerCase();
-			const existing = labelAcc.get(key) ?? { label: lRow.label, total: 0, open: 0, done: 0 };
-			existing.total += lRow.total;
-			existing.open += lRow.open;
-			existing.done += lRow.done;
-			labelAcc.set(key, existing);
-		}
-		const prefix = snap.scope.id === "." ? "" : `${snap.scope.id}:`;
-		for (const hRow of snap.rigor.codeHotspots) {
-			const scopedPath = `${prefix}${hRow.path}`;
-			hotspotAcc.set(scopedPath, { ...hRow, path: scopedPath });
-		}
-		for (const cRow of snap.rigor.activeCollisions) {
-			activeCollisionAcc.push({ ...cRow, path: `${prefix}${cRow.path}` });
-		}
-		for (const pair of snap.rigor.collisionPairs) {
-			collisionPairAcc.push({
-				...pair,
-				sharedFiles: pair.sharedFiles.map((f) => `${prefix}${f}`),
-			});
-		}
-		for (const pred of snap.rigor.predictedCollisions) {
-			predictedCollisionAcc.push({
-				...pred,
-				overlappingFiles: pred.overlappingFiles.map((f) => `${prefix}${f}`),
-			});
-		}
-	}
-
-	const bucketGranularity: "day" | "week" =
-		contributingSnapshots[0]?.trends.bucketGranularity ?? (windowDays !== null && windowDays <= 21 ? "day" : "week");
-	const weekKeyMap = new Map<string, string>();
-	const perSnapWeekly = contributingSnapshots.map((snap) => {
-		const map = new Map<string, WeeklyTrendPoint>();
-		for (const pt of snap.trends.weeklySeries) {
-			weekKeyMap.set(pt.weekStart, pt.label);
-			map.set(pt.weekStart, pt);
-		}
-		return map;
-	});
-	const sortedWeekKeys = [...weekKeyMap.keys()].sort().slice(-104);
-	const mergedWeekly: WeeklyTrendPoint[] = sortedWeekKeys.map((weekStart) => {
-		const created = perSnapWeekly.reduce((s, m) => s + (m.get(weekStart)?.created ?? 0), 0);
-		const completed = perSnapWeekly.reduce((s, m) => s + (m.get(weekStart)?.completed ?? 0), 0);
-		const bugsCreated = perSnapWeekly.reduce((s, m) => s + (m.get(weekStart)?.bugsCreated ?? 0), 0);
-		const bugsCompleted = perSnapWeekly.reduce((s, m) => s + (m.get(weekStart)?.bugsCompleted ?? 0), 0);
-		return {
-			weekStart,
-			label: weekKeyMap.get(weekStart) ?? weekStart.slice(5),
-			created,
-			completed,
-			netDelta: created - completed,
-			cumulativeOpen: 0,
-			bugsCreated,
-			bugsCompleted,
-		};
-	});
-
-	const liveReadyTotal = contributingSnapshots.reduce((s, snap) => s + snap.summary.readyCount, 0);
-	const liveInProgressTotal = contributingSnapshots.reduce((s, snap) => s + snap.summary.inProgressCount, 0);
-	const liveBlockedTotal = contributingSnapshots.reduce((s, snap) => s + snap.summary.blockedCount, 0);
-	const liveBlockedTodoTotal = contributingSnapshots.reduce((s, snap) => {
-		const liveBlockedInProgress = snap.bottlenecks.blockedTasks.items.filter(
-			(item) => !isInitialStatus(item.status, snap.scope.statuses),
+function liveWork(snapshots: readonly StatisticsSnapshot[], windowOpen: number) {
+	let ready = 0;
+	let inProgress = 0;
+	let blocked = 0;
+	let blockedTodo = 0;
+	for (const { summary, bottlenecks, scope } of snapshots) {
+		ready += summary.readyCount;
+		inProgress += summary.inProgressCount;
+		blocked += summary.blockedCount;
+		// Work in progress can be blocked too. Count it once when estimating open work.
+		const blockedStarted = bottlenecks.blockedTasks.items.filter(
+			(item) => !isInitialStatus(item.status, scope.statuses),
 		).length;
-		return s + Math.max(0, snap.summary.blockedCount - liveBlockedInProgress);
-	}, 0);
-	const liveOpenTotal = Math.max(openTasks, liveReadyTotal + liveInProgressTotal + liveBlockedTodoTotal);
-	let runningOpen = liveOpenTotal;
-	for (let i = mergedWeekly.length - 1; i >= 0; i--) {
-		const wb = mergedWeekly[i];
-		if (!wb) continue;
-		wb.cumulativeOpen = Math.max(0, runningOpen);
-		runningOpen -= wb.netDelta;
+		blockedTodo += Math.max(0, summary.blockedCount - blockedStarted);
 	}
+	return { ready, inProgress, blocked, open: Math.max(windowOpen, ready + inProgress + blockedTodo) };
+}
 
-	const dayKeys = new Set<string>();
-	const perSnapDaily = contributingSnapshots.map((snap) => {
-		const map = new Map<string, DailyActivityPoint>();
-		for (const pt of snap.trends.dailyActivity) {
-			dayKeys.add(pt.date);
-			map.set(pt.date, pt);
-		}
-		return map;
-	});
-	const sortedDayKeys = [...dayKeys].sort();
-	const mergedDaily: DailyActivityPoint[] = sortedDayKeys.map((date) => {
-		const created = perSnapDaily.reduce((s, m) => s + (m.get(date)?.created ?? 0), 0);
-		const updated = perSnapDaily.reduce((s, m) => s + (m.get(date)?.updated ?? 0), 0);
-		const completed = perSnapDaily.reduce((s, m) => s + (m.get(date)?.completed ?? 0), 0);
-		const decisionsCount = perSnapDaily.reduce((s, m) => s + (m.get(date)?.decisions ?? 0), 0);
-		return {
-			date,
-			created,
-			updated,
-			completed,
-			decisions: decisionsCount,
-			total: created + updated + completed + decisionsCount,
-		};
-	});
-
-	const createdInWindow = contributingSnapshots.reduce((s, snap) => s + snap.trends.createdInWindow, 0);
-	const completedInWindow = contributingSnapshots.reduce((s, snap) => s + snap.trends.completedInWindow, 0);
-	const updatedInWindow = contributingSnapshots.reduce((s, snap) => s + snap.trends.updatedInWindow, 0);
-	const workspaceEffectiveDays =
-		windowDays ?? Math.max(7, ...contributingSnapshots.map((snap) => snap.trends.effectiveDays));
-	const avgCompletedPerWeek = Number((completedInWindow / Math.max(1 / 7, workspaceEffectiveDays / 7)).toFixed(1));
-	const maxWeeksAnalyzed = Math.max(1, ...contributingSnapshots.map((s) => s.trends.trailingPace.weeksAnalyzed));
-	const trailingTotalCompleted = contributingSnapshots.reduce(
-		(s, snap) => s + snap.trends.trailingPace.totalCompleted,
-		0,
-	);
-	const trailingAvgPerWeek = Number((trailingTotalCompleted / maxWeeksAnalyzed).toFixed(1));
-	const trailingPace: TrailingPaceStats = {
-		weeksAnalyzed: maxWeeksAnalyzed,
-		totalCompleted: trailingTotalCompleted,
-		avgPerWeek: trailingAvgPerWeek,
-		medianPerWeek: Number(
-			contributingSnapshots.reduce((s, snap) => s + snap.trends.trailingPace.medianPerWeek, 0).toFixed(1),
-		),
-		minPerWeek: contributingSnapshots.reduce((s, snap) => s + snap.trends.trailingPace.minPerWeek, 0),
-		maxPerWeek: contributingSnapshots.reduce((s, snap) => s + snap.trends.trailingPace.maxPerWeek, 0),
-	};
-	const workspaceForecastPace = trailingAvgPerWeek > 0 ? trailingAvgPerWeek : avgCompletedPerWeek;
-
+function workspacePortfolio(
+	input: WorkspaceStatisticsInput,
+	reports: ReturnType<typeof collectWorkspaceReports>,
+	trends: StatisticsSnapshot["trends"],
+) {
+	const { byId, scopedNodes, perNodeSnapshots } = reports;
+	const sparkKeys = trends.weeklySeries.slice(-8).map((point) => point.weekStart);
+	const archetypeCounts = emptyArchetypeCounts();
 	const portfolioNodes: WorkspacePortfolioNode[] = scopedNodes
 		.filter((node) => node.id !== input.scopeId)
 		.map((node) => {
@@ -2803,7 +874,7 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			const subtreeNodes = node.isSuperproject ? subtreeProjectsOfScope(input.nodes, node.id) : [node];
 			const subtreeSnaps = subtreeNodes
 				.filter((n) => !n.error && (!n.isSuperproject || n.hasOwnRecords))
-				.map((n) => perNodeSnapshots.get(n) ?? validSnapshotById.get(n.id))
+				.map((n) => perNodeSnapshots.get(n))
 				.filter((s): s is StatisticsSnapshot => s !== undefined);
 			const domainSelfSnap = perNodeSnapshots.get(node);
 			const waitingSourceSnaps =
@@ -2814,35 +885,27 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			const nodeDone = nodeStages.done;
 			const nodeOpen = Math.max(0, nodeTotal - nodeDone);
 			const nodePct = nodeTotal > 0 ? Math.round((nodeDone / nodeTotal) * 100) : 0;
-			const nodeReady = subtreeSnaps.reduce((s, snap) => s + snap.summary.readyCount, 0);
-			const nodeInProgress = subtreeSnaps.reduce((s, snap) => s + snap.summary.inProgressCount, 0);
+
+			const live = liveWork(subtreeSnaps, nodeOpen);
 			const nodeQuestions = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.openQuestionsCount, 0);
 			const nodeQuestionTasks = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.tasksWithQuestionsCount, 0);
 			const nodeDecisions = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.proposedDecisionsCount, 0);
 			const nodeDrafts = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.draftCount, 0);
 			const nodeWaiting = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.total, 0);
 			const nodeStalled = subtreeSnaps.reduce((s, snap) => s + snap.summary.stalledWipCount, 0);
-			const nodeBlocked = subtreeSnaps.reduce((s, snap) => s + snap.summary.blockedCount, 0);
-			const nodeBlockedTodo = subtreeSnaps.reduce((s, snap) => {
-				const bip = snap.bottlenecks.blockedTasks.items.filter(
-					(item) => !isInitialStatus(item.status, snap.scope.statuses),
-				).length;
-				return s + Math.max(0, snap.summary.blockedCount - bip);
-			}, 0);
 			const nodeCreatedWindow = subtreeSnaps.reduce((s, snap) => s + snap.trends.createdInWindow, 0);
 			const nodeCompletedWindow = subtreeSnaps.reduce((s, snap) => s + snap.trends.completedInWindow, 0);
 			const nodeCreated30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.createdLast30d, 0);
 			const nodeCompleted30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.completedLast30d, 0);
 			const nodeUpdated30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.updatedLast30d, 0);
-			const nodeLiveOpen = Math.max(nodeOpen, nodeReady + nodeInProgress + nodeBlockedTodo);
-			const nodeLiveTotal = Math.max(nodeTotal, nodeLiveOpen + nodeDone);
+			const nodeLiveTotal = Math.max(nodeTotal, live.open + nodeDone);
 
 			const { archetype, archetypeReason, frictionScore } = classifyProjectArchetype({
 				totalTasks: nodeLiveTotal,
-				openTasks: nodeLiveOpen,
-				readyCount: nodeReady,
-				inProgressCount: nodeInProgress,
-				blockedCount: nodeBlocked,
+				openTasks: live.open,
+				readyCount: live.ready,
+				inProgressCount: live.inProgress,
+				blockedCount: live.blocked,
 				stalledWipCount: nodeStalled,
 				openQuestionsCount: nodeQuestions,
 				tasksWithQuestionsCount: nodeQuestionTasks,
@@ -2857,7 +920,6 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 
 			const leadDist = poolAgeDistributions(subtreeSnaps, "leadTime");
 			const wipDist = poolAgeDistributions(subtreeSnaps, "activeWipAge");
-			const sparkKeys = sortedWeekKeys.slice(-8);
 			const weeklyCompletedSeries = sparkKeys.map((wk) =>
 				subtreeSnaps.reduce((s, snap) => {
 					const pt = snap.trends.weeklySeries.find((w) => w.weekStart === wk);
@@ -2899,15 +961,11 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			};
 		});
 
-	const allUniqueRecordSnaps: StatisticsSnapshot[] = [];
-	if (rootOwnSnapshot) allUniqueRecordSnaps.push(rootOwnSnapshot);
-	for (const node of scopedNodes) {
-		if (node.error) continue;
-		const snap = perNodeSnapshots.get(node);
-		if (snap) allUniqueRecordSnaps.push(snap);
-	}
+	return { archetypeCounts, nodes: portfolioNodes };
+}
 
-	const allUnblockers = contributingSnapshots
+function workspaceBottlenecks(snapshots: readonly StatisticsSnapshot[]): StatisticsSnapshot["bottlenecks"] {
+	const allUnblockers = snapshots
 		.flatMap((s) => s.bottlenecks.unblockers.items)
 		.sort(
 			(a, b) =>
@@ -2916,52 +974,42 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 				b.transitiveDependentsCount - a.transitiveDependentsCount ||
 				compareTaskRefsDeterministically(a, b),
 		);
-	const allBlocked = contributingSnapshots
-		.flatMap((s) => s.bottlenecks.blockedTasks.items)
-		.sort((a, b) => b.ageDays - a.ageDays || compareTaskRefsDeterministically(a, b));
-	const allStalled = contributingSnapshots
-		.flatMap((s) => s.bottlenecks.stalledWipTasks.items)
-		.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate || compareTaskRefsDeterministically(a, b));
-	const allStale = contributingSnapshots
-		.flatMap((s) => s.bottlenecks.staleBacklogTasks.items)
-		.sort((a, b) => b.daysSinceUpdate - a.daysSinceUpdate || compareTaskRefsDeterministically(a, b));
-	const allOverdue = contributingSnapshots
-		.flatMap((s) => s.bottlenecks.overdueTasks.items)
-		.sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "") || compareTaskRefsDeterministically(a, b));
-	const allDueSoon = contributingSnapshots
-		.flatMap((s) => s.bottlenecks.dueSoonTasks.items)
-		.sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "") || compareTaskRefsDeterministically(a, b));
 
-	const allQuestions = contributingSnapshots
-		.flatMap((s) => s.waiting.questions)
-		.sort(
-			(a, b) =>
-				b.downstreamBlockedCount - a.downstreamBlockedCount ||
-				b.waitingDays - a.waitingDays ||
-				compareTaskRefsDeterministically(a.task, b.task),
-		);
-	const allProposedDecisions = allUniqueRecordSnaps
-		.flatMap((s) => s.waiting.decisions)
-		.sort((a, b) => b.waitingDays - a.waitingDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
-	const allDrafts = contributingSnapshots
-		.flatMap((s) => s.waiting.drafts)
-		.sort((a, b) => b.ageDays - a.ageDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
+	return {
+		blockedByWorkCount: snapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByWorkCount, 0),
+		blockedByUnknownCount: snapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByUnknownCount, 0),
+		blockedByAbandonedCount: snapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByAbandonedCount, 0),
 
-	const unplanned = contributingSnapshots.flatMap((s) => s.rigor.unplannedInProgressTasks.items);
-	const readyToCloseParents = contributingSnapshots
-		.flatMap((s) => s.rigor.readyToCloseParents)
-		.sort(compareTaskRefsDeterministically);
-	const hotspots = [...hotspotAcc.values()].sort(
-		(a, b) => b.activeInProgressCount - a.activeInProgressCount || b.openTaskCount - a.openTaskCount,
-	);
-	activeCollisionAcc.sort((a, b) => b.activeInProgressCount - a.activeInProgressCount || a.path.localeCompare(b.path));
-	collisionPairAcc.sort((a, b) => b.sharedFiles.length - a.sharedFiles.length || a.taskA.localeCompare(b.taskA));
-	predictedCollisionAcc.sort((a, b) => b.overlappingFiles.length - a.overlappingFiles.length);
+		unblockers: ranked(allUnblockers),
+		blockedTasks: ranked(snapshots.flatMap((s) => s.bottlenecks.blockedTasks.items).sort(byAge)),
+		stalledWipTasks: ranked(snapshots.flatMap((s) => s.bottlenecks.stalledWipTasks.items).sort(byTimeSinceUpdate)),
+		staleBacklogTasks: ranked(snapshots.flatMap((s) => s.bottlenecks.staleBacklogTasks.items).sort(byTimeSinceUpdate)),
+		overdueTasks: ranked(snapshots.flatMap((s) => s.bottlenecks.overdueTasks.items).sort(byDueDate)),
+		dueSoonTasks: ranked(snapshots.flatMap((s) => s.bottlenecks.dueSoonTasks.items).sort(byDueDate)),
+	};
+}
 
+function workspaceWaiting(
+	snapshots: readonly StatisticsSnapshot[],
+	records: readonly StatisticsSnapshot[],
+): StatisticsSnapshot["waiting"] {
+	return summarizeWaiting({
+		questions: snapshots.flatMap((s) => s.waiting.questions),
+		decisions: records.flatMap((s) => s.waiting.decisions),
+		drafts: snapshots.flatMap((s) => s.waiting.drafts),
+		downstreamBlockedByQuestionsCount: snapshots.reduce(
+			(count, s) => count + s.waiting.downstreamBlockedByQuestionsCount,
+			0,
+		),
+		humanResponseTime: poolHumanResponseTimes(snapshots),
+	});
+}
+
+function workspaceRecords(records: readonly StatisticsSnapshot[]): StatisticsSnapshot["records"] {
 	const docsByLabel: Record<string, number> = {};
 	const canonicalDocLabel = new Map<string, string>();
 	const decsByStatus: Record<string, number> = {};
-	for (const snap of allUniqueRecordSnaps) {
+	for (const snap of records) {
 		for (const [label, c] of Object.entries(snap.records.documents.byLabel)) {
 			const lower = label.toLowerCase();
 			let key = canonicalDocLabel.get(lower);
@@ -2976,10 +1024,89 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 		}
 	}
 
-	const waitingTotal = allQuestions.length + allProposedDecisions.length;
-	const leafProjectCount =
-		scopedNodes.filter((n) => !n.isSuperproject && !n.error).length || contributingSnapshots.length;
-	const leadDist = poolAgeDistributions(contributingSnapshots, "leadTime");
+	return {
+		documents: {
+			total: records.reduce((s, snap) => s + snap.records.documents.total, 0),
+			active: records.reduce((s, snap) => s + snap.records.documents.active, 0),
+			archived: records.reduce((s, snap) => s + snap.records.documents.archived, 0),
+			byLabel: docsByLabel,
+		},
+		decisions: {
+			total: records.reduce((s, snap) => s + snap.records.decisions.total, 0),
+			active: records.reduce((s, snap) => s + snap.records.decisions.active, 0),
+			archived: records.reduce((s, snap) => s + snap.records.decisions.archived, 0),
+			byStatus: decsByStatus,
+		},
+	};
+}
+
+function emptyArchetypeCounts(): Record<ProjectArchetype, number> {
+	return {
+		healthy: 0,
+		starved: 0,
+		jammed: 0,
+		dormant: 0,
+		complete: 0,
+		empty: 0,
+	};
+}
+
+function workspaceContestedIds(snapshots: readonly StatisticsSnapshot[]) {
+	const ids = new Set<string>();
+	for (const { scope } of snapshots) {
+		for (const id of scope.contestedIds) ids.add(scope.id === "." ? id : `${scope.id}:${id}`);
+	}
+	return [...ids].sort();
+}
+
+/**
+ * Aggregate recursive workspace statistics across nested domains and repositories.
+ */
+export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): StatisticsSnapshot {
+	const now = input.referenceDate ?? new Date();
+
+	const windowDays = reportingWindow(input.windowDays);
+	const reports = collectWorkspaceReports(input, now, windowDays);
+	const { scopedNodes, projects: snapshots, records, byId } = reports;
+	if (snapshots.length === 0) {
+		const errorOnlyNodes = scopedNodes
+			.filter((node) => node.id !== input.scopeId && Boolean(node.error))
+			.map((node) => buildErrorPortfolioNode(node, relativeLineageLabel(node, input.scopeId, byId)));
+		const emptyBase = computeProjectStatistics({
+			projectId: input.scopeId ?? ".",
+			projectName: input.scopeName,
+			projectPath: input.scopePath,
+			tasks: [],
+			windowDays,
+			referenceDate: now,
+		});
+		return {
+			...emptyBase,
+			scope: {
+				...emptyBase.scope,
+				kind: "workspace",
+				projectCount: 0,
+			},
+			portfolio: {
+				archetypeCounts: emptyArchetypeCounts(),
+				nodes: errorOnlyNodes,
+			},
+		};
+	}
+
+	const { distributions, types } = workspaceDistributions(snapshots);
+	const { stages } = distributions;
+	const totalTasks = snapshots.reduce((sum, s) => sum + s.summary.totalTasks, 0);
+	const completedTasks = stages.done;
+	const openTasks = Math.max(0, totalTasks - completedTasks);
+	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+	const live = liveWork(snapshots, openTasks);
+	const waiting = workspaceWaiting(snapshots, records);
+	const bottlenecks = workspaceBottlenecks(snapshots);
+	const trends = mergeTrends(snapshots, windowDays, live.open, live.inProgress);
+	const leafProjectCount = scopedNodes.filter((n) => !n.isSuperproject && !n.error).length || snapshots.length;
+	const leadDist = poolAgeDistributions(snapshots, "leadTime");
 
 	return {
 		schemaVersion: 2,
@@ -2989,10 +1116,11 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			name: input.scopeName,
 			path: input.scopePath,
 			projectCount: leafProjectCount,
-			statuses: ["To Do", "In Progress", "Done"],
-			priorities: Object.keys(mergedPriorities),
-			types: [...typeAcc.values()].map((t) => t.type),
-			contestedIds: [...contestedAcc].sort(),
+
+			statuses: distributions.statusOrder,
+			priorities: distributions.priorityOrder,
+			types,
+			contestedIds: workspaceContestedIds(snapshots),
 			windowDays,
 			generatedAt: now.toISOString(),
 		},
@@ -3002,143 +1130,46 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 			completedTasks,
 			boardDoneCount: stages.boardDone,
 			archivedDoneCount: stages.archivedDone,
-			archivedCancelledCount: contributingSnapshots.reduce((s, snap) => s + snap.summary.archivedCancelledCount, 0),
+			archivedCancelledCount: snapshots.reduce((s, snap) => s + snap.summary.archivedCancelledCount, 0),
 			completionPercentage,
 			draftCount: stages.draft,
-			readyCount: liveReadyTotal,
-			unassignedReadyCount: contributingSnapshots.reduce((s, snap) => s + snap.summary.unassignedReadyCount, 0),
-			inProgressCount: liveInProgressTotal,
-			blockedCount: liveBlockedTotal,
-			stalledWipCount: allStalled.length,
-			staleBacklogCount: allStale.length,
-			overdueCount: allOverdue.length,
-			dueSoonCount: allDueSoon.length,
-			openBugCount: contributingSnapshots.reduce((s, snap) => s + snap.summary.openBugCount, 0),
-			waitingOnHumanCount: waitingTotal,
+			readyCount: live.ready,
+			unassignedReadyCount: snapshots.reduce((s, snap) => s + snap.summary.unassignedReadyCount, 0),
+			inProgressCount: live.inProgress,
+			blockedCount: live.blocked,
+			stalledWipCount: bottlenecks.stalledWipTasks.total,
+			staleBacklogCount: bottlenecks.staleBacklogTasks.total,
+			overdueCount: bottlenecks.overdueTasks.total,
+			dueSoonCount: bottlenecks.dueSoonTasks.total,
+			openBugCount: snapshots.reduce((s, snap) => s + snap.summary.openBugCount, 0),
+			waitingOnHumanCount: waiting.total,
 		},
-		waiting: {
-			total: waitingTotal,
-			openQuestionsCount: contributingSnapshots.reduce((s, snap) => s + snap.waiting.openQuestionsCount, 0),
-			tasksWithQuestionsCount: allQuestions.length,
-			downstreamBlockedByQuestionsCount: contributingSnapshots.reduce(
-				(s, snap) => s + snap.waiting.downstreamBlockedByQuestionsCount,
-				0,
-			),
-			proposedDecisionsCount: allProposedDecisions.length,
-			draftCount: allDrafts.length,
-			oldestQuestionDays: allQuestions.reduce((m, q) => Math.max(m, q.waitingDays), 0),
-			oldestDraftDays: allDrafts.reduce((m, d) => Math.max(m, d.ageDays), 0),
-			humanResponseTime: poolHumanResponseTimes(contributingSnapshots),
-			questions: allQuestions,
-			decisions: allProposedDecisions,
-			drafts: allDrafts,
-		},
-		trends: {
-			windowDays,
-			effectiveDays: workspaceEffectiveDays,
-			bucketGranularity,
-			createdInWindow,
-			completedInWindow,
-			updatedInWindow,
-			netDelta: createdInWindow - completedInWindow,
-			flowRatio: createdInWindow > 0 ? Number((completedInWindow / createdInWindow).toFixed(2)) : null,
-			createdLast7d: contributingSnapshots.reduce((s, snap) => s + snap.trends.createdLast7d, 0),
-			completedLast7d: contributingSnapshots.reduce((s, snap) => s + snap.trends.completedLast7d, 0),
-			updatedLast7d: contributingSnapshots.reduce((s, snap) => s + snap.trends.updatedLast7d, 0),
-			createdLast30d: contributingSnapshots.reduce((s, snap) => s + snap.trends.createdLast30d, 0),
-			completedLast30d: contributingSnapshots.reduce((s, snap) => s + snap.trends.completedLast30d, 0),
-			updatedLast30d: contributingSnapshots.reduce((s, snap) => s + snap.trends.updatedLast30d, 0),
-			avgCompletedPerWeek,
-			trailingPace,
-			estimatedWipWeeks:
-				workspaceForecastPace > 0 ? Number((liveInProgressTotal / workspaceForecastPace).toFixed(1)) : null,
-			weeklySeries: mergedWeekly,
-			dailyActivity: mergedDaily,
-		},
+
+		waiting,
+		trends,
 		timings: {
 			leadTime: leadDist,
-			activeWipAge: poolAgeDistributions(contributingSnapshots, "activeWipAge"),
-			backlogAge: poolAgeDistributions(contributingSnapshots, "backlogAge"),
+			activeWipAge: poolAgeDistributions(snapshots, "activeWipAge"),
+			backlogAge: poolAgeDistributions(snapshots, "backlogAge"),
 		},
-		bottlenecks: {
-			blockedByWorkCount: contributingSnapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByWorkCount, 0),
-			blockedByUnknownCount: contributingSnapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByUnknownCount, 0),
-			blockedByAbandonedCount: contributingSnapshots.reduce(
-				(s, snap) => s + snap.bottlenecks.blockedByAbandonedCount,
-				0,
-			),
-			unblockers: { total: allUnblockers.length, items: allUnblockers },
-			blockedTasks: { total: allBlocked.length, items: allBlocked },
-			stalledWipTasks: { total: allStalled.length, items: allStalled },
-			staleBacklogTasks: { total: allStale.length, items: allStale },
-			overdueTasks: { total: allOverdue.length, items: allOverdue },
-			dueSoonTasks: { total: allDueSoon.length, items: allDueSoon },
-		},
-		distributions: {
-			stages,
-			statusOrder: ["To Do", "In Progress", "Done"],
-			statusCounts: mergedStatuses,
-			priorityOrder: Object.keys(mergedPriorities),
-			priorityCounts: mergedPriorities,
-			noPriorityCount,
-			statusByPriority: [...priorityRowAcc.values()].filter((r) => r.total > 0),
-			types: [...typeAcc.values()].sort((a, b) => b.total - a.total),
-			assignees: [...assigneeAcc.values()].sort(
-				(a, b) => b.open - a.open || b.total - a.total || a.assignee.localeCompare(b.assignee),
-			),
-			labels: [...labelAcc.values()].sort(
-				(a, b) => b.open - a.open || b.total - a.total || a.label.localeCompare(b.label),
-			),
-		},
+
+		bottlenecks,
+		distributions,
 		delivery: {
-			milestones: contributingSnapshots.flatMap((s) => s.delivery.milestones),
-			unassignedMilestoneOpenCount: contributingSnapshots.reduce(
-				(s, snap) => s + snap.delivery.unassignedMilestoneOpenCount,
-				0,
-			),
-			epics: contributingSnapshots.flatMap((s) => s.delivery.epics).sort((a, b) => b.totalSubtasks - a.totalSubtasks),
+			milestones: snapshots.flatMap((s) => s.delivery.milestones),
+			unassignedMilestoneOpenCount: snapshots.reduce((s, snap) => s + snap.delivery.unassignedMilestoneOpenCount, 0),
+			epics: snapshots.flatMap((s) => s.delivery.epics).sort((a, b) => b.totalSubtasks - a.totalSubtasks),
 		},
-		rigor: {
-			acceptanceCriteria: sumChecklists(contributingSnapshots.map((s) => s.rigor.acceptanceCriteria)),
-			definitionOfDone: sumChecklists(contributingSnapshots.map((s) => s.rigor.definitionOfDone)),
-			activeWipAcceptanceCriteria: sumChecklists(contributingSnapshots.map((s) => s.rigor.activeWipAcceptanceCriteria)),
-			activeWipDefinitionOfDone: sumChecklists(contributingSnapshots.map((s) => s.rigor.activeWipDefinitionOfDone)),
-			finishedCoreLoopAudit: mergeFinishedCoreLoopAudits(contributingSnapshots),
-			unplannedInProgressTasks: { total: unplanned.length, items: unplanned },
-			unscopedOpenCount: contributingSnapshots.reduce((s, snap) => s + snap.rigor.unscopedOpenCount, 0),
-			missingSummaryDoneCount: contributingSnapshots.reduce((s, snap) => s + snap.rigor.missingSummaryDoneCount, 0),
-			promotedDecisionsCount: allUniqueRecordSnaps.reduce((s, snap) => s + snap.rigor.promotedDecisionsCount, 0),
-			readyToCloseParents,
-			pruneCandidatesCount: contributingSnapshots.reduce((s, snap) => s + snap.rigor.pruneCandidatesCount, 0),
-			collisionPairs: collisionPairAcc,
-			predictedCollisions: predictedCollisionAcc,
-			activeCollisions: activeCollisionAcc,
-			codeHotspots: hotspots.filter((h) => h.taskCount > 0).slice(0, 20),
-		},
-		records: {
-			documents: {
-				total: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.total, 0),
-				active: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.active, 0),
-				archived: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.documents.archived, 0),
-				byLabel: docsByLabel,
-			},
-			decisions: {
-				total: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.decisions.total, 0),
-				active: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.decisions.active, 0),
-				archived: allUniqueRecordSnaps.reduce((s, snap) => s + snap.records.decisions.archived, 0),
-				byStatus: decsByStatus,
-			},
-		},
-		portfolio: {
-			archetypeCounts,
-			nodes: portfolioNodes,
-		},
+
+		rigor: workspaceRigor(snapshots, records),
+		records: workspaceRecords(records),
+		portfolio: workspacePortfolio(input, reports, trends),
 		recentRefs: {
-			created: contributingSnapshots
+			created: snapshots
 				.flatMap((s) => s.recentRefs.created)
 				.sort((a, b) => (parseDateSafe(b.createdDate)?.getTime() ?? 0) - (parseDateSafe(a.createdDate)?.getTime() ?? 0))
 				.slice(0, 8),
-			updated: contributingSnapshots
+			updated: snapshots
 				.flatMap((s) => s.recentRefs.updated)
 				.sort(
 					(a, b) =>
@@ -3151,23 +1182,24 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 		completedTasks,
 		completionPercentage,
 		draftCount: stages.draft,
-		noPriorityCount,
-		statusCounts: mergedStatuses,
-		priorityCounts: mergedPriorities,
+
+		noPriorityCount: distributions.noPriorityCount,
+		statusCounts: distributions.statusCounts,
+		priorityCounts: distributions.priorityCounts,
 		recentActivity: {
-			created: contributingSnapshots
+			created: snapshots
 				.flatMap((s) => s.recentActivity.created)
 				.sort((a, b) => (parseDateSafe(b.createdDate)?.getTime() ?? 0) - (parseDateSafe(a.createdDate)?.getTime() ?? 0))
 				.slice(0, 5),
-			updated: contributingSnapshots
+			updated: snapshots
 				.flatMap((s) => s.recentActivity.updated)
 				.sort((a, b) => (parseDateSafe(b.updatedDate)?.getTime() ?? 0) - (parseDateSafe(a.updatedDate)?.getTime() ?? 0))
 				.slice(0, 5),
 		},
 		projectHealth: {
 			averageTaskAge: leadDist.averageDays,
-			staleTasks: contributingSnapshots.flatMap((s) => s.projectHealth.staleTasks).slice(0, 5),
-			blockedTasks: contributingSnapshots.flatMap((s) => s.projectHealth.blockedTasks).slice(0, 5),
+			staleTasks: snapshots.flatMap((s) => s.projectHealth.staleTasks).slice(0, 5),
+			blockedTasks: snapshots.flatMap((s) => s.projectHealth.blockedTasks).slice(0, 5),
 		},
 	};
 }
@@ -3190,7 +1222,7 @@ export function computeBrowserSnapshotStatistics(options: {
 		priorities: config.priorities,
 		types: config.types,
 		decisionStatuses: config.decisionStatuses,
-		dependencyTasks: [...tasks, ...archivedDependencyStatuses],
+		dependencyTasks: archivedDependencyStatuses,
 		milestones,
 		documents: docs,
 		decisions,
