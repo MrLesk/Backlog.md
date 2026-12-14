@@ -641,7 +641,15 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 	return projectReport(input).snapshot;
 }
 
-function projectReport(input: ProjectStatisticsInput) {
+// Keep the full counts for workspace health. The public snapshot's totals cover the selected period.
+interface ProjectReport {
+	snapshot: StatisticsSnapshot;
+	weeklyCompletions: number[];
+	liveTaskCount: number;
+	liveOpenTasks: number;
+}
+
+function projectReport(input: ProjectStatisticsInput): ProjectReport {
 	const now = input.referenceDate ?? new Date();
 
 	const windowDays = reportingWindow(input.windowDays);
@@ -754,7 +762,7 @@ function projectReport(input: ProjectStatisticsInput) {
 		recentActivity: activity.recentActivity,
 		projectHealth: activity.projectHealth,
 	};
-	return { snapshot, weeklyCompletions };
+	return { snapshot, weeklyCompletions, liveTaskCount: rows.length, liveOpenTasks };
 }
 
 function buildErrorPortfolioNode(node: WorkspaceNodeInput, lineage: string): WorkspacePortfolioNode {
@@ -801,7 +809,7 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 	const scopedNodes = subtreeProjectsOfScope(input.nodes, input.scopeId);
 
 	const records: StatisticsSnapshot[] = [];
-	const projects: ReturnType<typeof projectReport>[] = [];
+	const projects: ProjectReport[] = [];
 	if (!input.scopeId && input.rootInput) {
 		const root = projectReport({
 			...input.rootInput,
@@ -817,7 +825,7 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 	}
 
 	// A failed mount can share a project ID with a valid one. Only the exact node owns its report.
-	const perNodeSnapshots = new Map<WorkspaceNodeInput, StatisticsSnapshot>();
+	const reportsByNode = new Map<WorkspaceNodeInput, ProjectReport>();
 	for (const node of scopedNodes) {
 		if (node.error || !node.projectInput) continue;
 		const report = projectReport({
@@ -829,30 +837,24 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 			windowDays,
 			referenceDate: now,
 		});
-		perNodeSnapshots.set(node, report.snapshot);
+		reportsByNode.set(node, report);
 		// A parent can own docs and decisions without owning any tasks.
 		records.push(report.snapshot);
 		if (!node.isSuperproject || node.hasOwnRecords) projects.push(report);
 	}
-	return { byId, scopedNodes, perNodeSnapshots, records, projects };
+	return { byId, scopedNodes, reportsByNode, records, projects };
 }
 
-function liveWork(snapshots: readonly StatisticsSnapshot[], windowOpen: number) {
-	let ready = 0;
-	let inProgress = 0;
-	let blocked = 0;
-	let blockedTodo = 0;
-	for (const { summary, bottlenecks, scope } of snapshots) {
-		ready += summary.readyCount;
-		inProgress += summary.inProgressCount;
-		blocked += summary.blockedCount;
-		// Work in progress can be blocked too. Count it once when estimating open work.
-		const blockedStarted = bottlenecks.blockedTasks.items.filter(
-			(item) => !isInitialStatus(item.status, scope.statuses),
-		).length;
-		blockedTodo += Math.max(0, summary.blockedCount - blockedStarted);
+function liveWork(projects: readonly ProjectReport[]) {
+	const live = { total: 0, open: 0, ready: 0, inProgress: 0, blocked: 0 };
+	for (const { snapshot, liveTaskCount, liveOpenTasks } of projects) {
+		live.total += liveTaskCount;
+		live.open += liveOpenTasks;
+		live.ready += snapshot.summary.readyCount;
+		live.inProgress += snapshot.summary.inProgressCount;
+		live.blocked += snapshot.summary.blockedCount;
 	}
-	return { ready, inProgress, blocked, open: Math.max(windowOpen, ready + inProgress + blockedTodo) };
+	return live;
 }
 
 function workspacePortfolio(
@@ -860,7 +862,7 @@ function workspacePortfolio(
 	reports: ReturnType<typeof collectWorkspaceReports>,
 	trends: StatisticsSnapshot["trends"],
 ) {
-	const { byId, scopedNodes, perNodeSnapshots } = reports;
+	const { byId, scopedNodes, reportsByNode } = reports;
 	const sparkKeys = trends.weeklySeries.slice(-8).map((point) => point.weekStart);
 	const archetypeCounts = emptyArchetypeCounts();
 	const portfolioNodes: WorkspacePortfolioNode[] = scopedNodes
@@ -872,11 +874,12 @@ function workspacePortfolio(
 			}
 
 			const subtreeNodes = node.isSuperproject ? subtreeProjectsOfScope(input.nodes, node.id) : [node];
-			const subtreeSnaps = subtreeNodes
-				.filter((n) => !n.error && (!n.isSuperproject || n.hasOwnRecords))
-				.map((n) => perNodeSnapshots.get(n))
-				.filter((s): s is StatisticsSnapshot => s !== undefined);
-			const domainSelfSnap = perNodeSnapshots.get(node);
+			const subtreeReports = subtreeNodes
+				.filter((n) => !n.isSuperproject || n.hasOwnRecords)
+				.map((n) => reportsByNode.get(n))
+				.filter((report): report is ProjectReport => report !== undefined);
+			const subtreeSnaps = subtreeReports.map((report) => report.snapshot);
+			const domainSelfSnap = reportsByNode.get(node)?.snapshot;
 			const waitingSourceSnaps =
 				domainSelfSnap && !subtreeSnaps.includes(domainSelfSnap) ? [domainSelfSnap, ...subtreeSnaps] : subtreeSnaps;
 
@@ -886,7 +889,7 @@ function workspacePortfolio(
 			const nodeOpen = Math.max(0, nodeTotal - nodeDone);
 			const nodePct = nodeTotal > 0 ? Math.round((nodeDone / nodeTotal) * 100) : 0;
 
-			const live = liveWork(subtreeSnaps, nodeOpen);
+			const live = liveWork(subtreeReports);
 			const nodeQuestions = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.openQuestionsCount, 0);
 			const nodeQuestionTasks = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.tasksWithQuestionsCount, 0);
 			const nodeDecisions = waitingSourceSnaps.reduce((s, snap) => s + snap.waiting.proposedDecisionsCount, 0);
@@ -898,10 +901,9 @@ function workspacePortfolio(
 			const nodeCreated30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.createdLast30d, 0);
 			const nodeCompleted30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.completedLast30d, 0);
 			const nodeUpdated30d = subtreeSnaps.reduce((s, snap) => s + snap.trends.updatedLast30d, 0);
-			const nodeLiveTotal = Math.max(nodeTotal, live.open + nodeDone);
 
 			const { archetype, archetypeReason, frictionScore } = classifyProjectArchetype({
-				totalTasks: nodeLiveTotal,
+				totalTasks: live.total,
 				openTasks: live.open,
 				readyCount: live.ready,
 				inProgressCount: live.inProgress,
@@ -1102,7 +1104,7 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 	const openTasks = Math.max(0, totalTasks - completedTasks);
 	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-	const live = liveWork(snapshots, openTasks);
+	const live = liveWork(projects);
 	const waiting = workspaceWaiting(snapshots, records);
 	const bottlenecks = workspaceBottlenecks(snapshots);
 	const trends = mergeTrends({

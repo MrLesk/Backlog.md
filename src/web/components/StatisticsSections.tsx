@@ -256,7 +256,13 @@ function archetypeMeta(
 				chipClass: "bg-surface-2 text-ink",
 				tileColor: "var(--color-ink-2)",
 			};
-		default:
+		case "empty":
+			return {
+				label: t("stats.noTasks"),
+				chipClass: "bg-surface-2 text-ink-3",
+				tileColor: "var(--color-ink-3)",
+			};
+		case "healthy":
 			return {
 				label: t("stats.archetypeHealthy"),
 				chipClass: "bg-surface-2 text-accent-text",

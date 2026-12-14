@@ -549,6 +549,53 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		expect(snap.records.decisions.byStatus.proposed).toBe(1);
 	});
 
+	test("keeps a finished project and its parent complete outside the selected period", () => {
+		const finished = makeTask({ status: "Done", createdDate: "2026-10-01", updatedDate: "2026-10-15" });
+		const nodes = [
+			{ id: "team", path: "/team", isSuperproject: true, children: ["api"] },
+			{ id: "api", path: "/team/api", parentId: "team", projectInput: { tasks: [finished] } },
+			{ id: "empty", path: "/empty", projectInput: { tasks: [] } },
+		];
+		for (const windowDays of [null, 14]) {
+			const report = computeWorkspaceStatistics({
+				scopeName: "Store",
+				scopePath: "/",
+				referenceDate: refDate,
+				nodes,
+				windowDays,
+			});
+			expect(report.summary.totalTasks).toBe(windowDays === null ? 1 : 0);
+			expect(report.portfolio?.nodes.map((node) => [node.id, node.archetype])).toEqual([
+				["team", "complete"],
+				["api", "complete"],
+				["empty", "empty"],
+			]);
+		}
+	});
+
+	test("counts older ambiguous and blocked active tasks once in live workspace history", () => {
+		const createdDate = "2026-10-01";
+		const projectInput = {
+			ambiguousIds: new Set(["API-1"]),
+			tasks: [
+				makeTask({ id: "API-1", createdDate }),
+				makeTask({ id: "API-2", createdDate, status: "In Progress", dependencies: ["API-1"] }),
+			],
+		};
+		const report = computeWorkspaceStatistics({
+			scopeName: "Store",
+			scopePath: "/",
+			referenceDate: refDate,
+			windowDays: 14,
+			nodes: [{ id: "api", path: "/api", projectInput }],
+		});
+		expect(report.summary.totalTasks).toBe(0);
+		expect(report.summary.readyCount).toBe(0);
+		expect(report.summary.blockedCount).toBe(1);
+		expect(report.summary.inProgressCount).toBe(1);
+		expect(report.trends.weeklySeries.at(-1)?.cumulativeOpen).toBe(2);
+	});
+
 	test("uses combined calendar weeks for workspace pace even in a short reporting window", () => {
 		const project = (id: string, createdDate: string, completions: string[]) => ({
 			id,

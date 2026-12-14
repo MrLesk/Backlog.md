@@ -197,6 +197,7 @@ describe("Web Statistics Studio 2.0", () => {
 			scopePath: "/ws",
 			referenceDate: new Date("2026-12-08T12:00:00Z"),
 			nodes: [
+				{ id: "new", name: "New service", path: "/ws/new", projectInput: { tasks: [] } },
 				{
 					id: "api",
 					name: "API Service",
@@ -251,7 +252,7 @@ describe("Web Statistics Studio 2.0", () => {
 							workspaceMode
 							statuses={["To Do", "In Progress", "Done"]}
 							headerTitle="Super Workspace statistics"
-							headerCount="2 projects"
+							headerCount="3 projects"
 						/>
 					</MemoryRouter>,
 				);
@@ -260,6 +261,8 @@ describe("Web Statistics Studio 2.0", () => {
 			expect(document.body.textContent).toContain("Super Workspace statistics");
 			expect(document.body.textContent).toContain("Projects health & velocity");
 			expect(document.body.textContent).toContain("Docs Portal");
+			const newProject = document.querySelector('a[href="/projects/new/statistics"]')?.closest("li");
+			expect(newProject?.textContent).toContain("No tasks");
 			const apiTasks = document.querySelector('a[href="/projects/api/tasks"]');
 			expect(apiTasks?.textContent).toContain("2/3 open");
 			expect(apiTasks?.textContent).toContain("33% done");
@@ -282,7 +285,7 @@ describe("Web Statistics Studio 2.0", () => {
 			expect(document.body.textContent).not.toContain("Support group");
 			expect(document.body.textContent).not.toContain("API Service");
 
-			const all = [...document.querySelectorAll("button")].find((item) => item.textContent === "All 3");
+			const all = [...document.querySelectorAll("button")].find((item) => item.textContent === "All 4");
 			await act(async () => all?.click());
 			expect(document.body.textContent).toContain("Support group");
 
