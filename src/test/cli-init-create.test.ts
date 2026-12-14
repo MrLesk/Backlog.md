@@ -316,6 +316,63 @@ describe("CLI Integration", () => {
 		expect(await Bun.file(claude).text()).toBe(installed);
 	});
 
+	it("answers every backlog mcp call with the MCP removal notice and leaves the project alone", async () => {
+		const notice =
+			"The Backlog.md MCP server is no longer supported. Agents now use the backlog CLI: run backlog agent-instructions.\n" +
+			"Remove the Backlog.md MCP server entry from your agent client.\n";
+		// Sibling folders, so walking up from one of them never finds another.
+		const project = join(TEST_DIR, "shop");
+		const workspace = join(TEST_DIR, "platform");
+		const outside = join(TEST_DIR, "outside");
+		const missing = join(TEST_DIR, "missing");
+
+		await mkdir(project);
+		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
+		// Every other command would replace this older managed block when it starts.
+		const agents = join(project, "AGENTS.md");
+		const olderInstructions =
+			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
+		await Bun.write(agents, olderInstructions);
+
+		await mkdir(join(workspace, "backlog"), { recursive: true });
+		await Bun.write(join(workspace, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n");
+		// Proves the folder is a workspace root: other commands refuse to run there without --project.
+		const workspaceCommand = await $`bun ${CLI_PATH} task create x`.cwd(workspace).nothrow().quiet();
+		expect(workspaceCommand.stderr.toString()).toContain("Choose a project with --project");
+
+		await mkdir(outside);
+
+		const expectNotice = (result: { exitCode: number; stdout: Buffer; stderr: Buffer }) => {
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr.toString()).toBe(notice);
+			// An MCP client reads standard output as protocol messages.
+			expect(result.stdout.toString()).toBe("");
+		};
+		// Whatever follows the name, the answer is the notice. The folder does not change how arguments
+		// are read, so only the project gets every form.
+		for (const args of [["start"], [], ["start", "--debug", "--cwd", missing], ["--help"]]) {
+			expectNotice(await $`bun ${[CLI_PATH, "mcp", ...args]}`.cwd(project).nothrow().quiet());
+		}
+		// Wherever it runs, the answer is the notice: at a workspace root, outside any project, and with a
+		// BACKLOG_CWD that names a missing folder, which stops every other command.
+		for (const dir of [workspace, outside]) {
+			expectNotice(await $`bun ${CLI_PATH} mcp start`.cwd(dir).nothrow().quiet());
+		}
+		expectNotice(
+			await $`bun ${CLI_PATH} mcp start`
+				.cwd(project)
+				.env({ ...process.env, [BACKLOG_CWD_ENV]: missing })
+				.nothrow()
+				.quiet(),
+		);
+		expect(await Bun.file(agents).text()).toBe(olderInstructions);
+
+		// A command entry in the help list starts with two spaces and the command name.
+		const helpLines = (await $`bun ${CLI_PATH} --help`.cwd(outside).text()).split("\n");
+		expect(helpLines.some((line) => line.startsWith("  agent-instructions "))).toBe(true);
+		expect(helpLines.some((line) => line.startsWith("  mcp"))).toBe(false);
+	});
+
 	describe("git integration", () => {
 		beforeEach(async () => {
 			// Set up a git repository
