@@ -638,6 +638,10 @@ function projectWaiting(
  * Pure and deterministic: safe to run on the server, in the CLI/TUI, and in static browser exports.
  */
 export function computeProjectStatistics(input: ProjectStatisticsInput): StatisticsSnapshot {
+	return projectReport(input).snapshot;
+}
+
+function projectReport(input: ProjectStatisticsInput) {
 	const now = input.referenceDate ?? new Date();
 
 	const windowDays = reportingWindow(input.windowDays);
@@ -683,7 +687,7 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 	const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 	const liveOpenTasks = Math.max(0, rows.length - liveStages.done);
 
-	const trends = buildTrendSeries({
+	const { trends, weeklyCompletions } = buildTrendSeries({
 		countedTasks: rows,
 		decisions,
 		now,
@@ -695,7 +699,7 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 
 	const { milestones, unassignedMilestoneOpenCount } = milestoneProgress(input, rows, now, forecastPace);
 	const { epics, readyToCloseParents } = epicProgress(input, rows);
-	return {
+	const snapshot: StatisticsSnapshot = {
 		schemaVersion: 2,
 		scope: {
 			kind: "project",
@@ -750,6 +754,7 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 		recentActivity: activity.recentActivity,
 		projectHealth: activity.projectHealth,
 	};
+	return { snapshot, weeklyCompletions };
 }
 
 function buildErrorPortfolioNode(node: WorkspaceNodeInput, lineage: string): WorkspacePortfolioNode {
@@ -795,43 +800,38 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 	}
 	const scopedNodes = subtreeProjectsOfScope(input.nodes, input.scopeId);
 
+	const records: StatisticsSnapshot[] = [];
+	const projects: ReturnType<typeof projectReport>[] = [];
+	if (!input.scopeId && input.rootInput) {
+		const root = projectReport({
+			...input.rootInput,
+			projectId: ".",
+			projectName: input.scopeName,
+			projectPath: input.scopePath,
+			treePath: ".",
+			windowDays,
+			referenceDate: now,
+		});
+		records.push(root.snapshot);
+		projects.push(root);
+	}
+
 	// A failed mount can share a project ID with a valid one. Only the exact node owns its report.
 	const perNodeSnapshots = new Map<WorkspaceNodeInput, StatisticsSnapshot>();
 	for (const node of scopedNodes) {
 		if (node.error || !node.projectInput) continue;
-		const lineage = relativeLineageLabel(node, input.scopeId, byId);
-		const snap = computeProjectStatistics({
+		const report = projectReport({
 			...node.projectInput,
 			projectId: node.id,
-			projectName: lineage,
+			projectName: relativeLineageLabel(node, input.scopeId, byId),
 			projectPath: node.path,
 			treePath: node.treePath ?? node.id,
 			windowDays,
 			referenceDate: now,
 		});
-		perNodeSnapshots.set(node, snap);
-	}
-
-	const rootOwnSnapshot =
-		!input.scopeId && input.rootInput
-			? computeProjectStatistics({
-					...input.rootInput,
-					projectId: ".",
-					projectName: input.scopeName,
-					projectPath: input.scopePath,
-					treePath: ".",
-					windowDays,
-					referenceDate: now,
-				})
-			: undefined;
-
-	// A parent can own docs and decisions without owning any tasks.
-	const records: StatisticsSnapshot[] = rootOwnSnapshot ? [rootOwnSnapshot] : [];
-	const projects: StatisticsSnapshot[] = [...records];
-	for (const node of scopedNodes) {
-		const report = perNodeSnapshots.get(node);
-		if (!report) continue;
-		records.push(report);
+		perNodeSnapshots.set(node, report.snapshot);
+		// A parent can own docs and decisions without owning any tasks.
+		records.push(report.snapshot);
 		if (!node.isSuperproject || node.hasOwnRecords) projects.push(report);
 	}
 	return { byId, scopedNodes, perNodeSnapshots, records, projects };
@@ -1067,7 +1067,8 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 
 	const windowDays = reportingWindow(input.windowDays);
 	const reports = collectWorkspaceReports(input, now, windowDays);
-	const { scopedNodes, projects: snapshots, records, byId } = reports;
+	const { scopedNodes, projects, records, byId } = reports;
+	const snapshots = projects.map((project) => project.snapshot);
 	if (snapshots.length === 0) {
 		const errorOnlyNodes = scopedNodes
 			.filter((node) => node.id !== input.scopeId && Boolean(node.error))
@@ -1104,7 +1105,13 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 	const live = liveWork(snapshots, openTasks);
 	const waiting = workspaceWaiting(snapshots, records);
 	const bottlenecks = workspaceBottlenecks(snapshots);
-	const trends = mergeTrends(snapshots, windowDays, live.open, live.inProgress);
+	const trends = mergeTrends({
+		snapshots,
+		projectWeeks: projects.map((project) => project.weeklyCompletions),
+		windowDays,
+		liveOpenTotal: live.open,
+		liveInProgressTotal: live.inProgress,
+	});
 	const leafProjectCount = scopedNodes.filter((n) => !n.isSuperproject && !n.error).length || snapshots.length;
 	const leadDist = poolAgeDistributions(snapshots, "leadTime");
 

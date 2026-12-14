@@ -549,6 +549,42 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		expect(snap.records.decisions.byStatus.proposed).toBe(1);
 	});
 
+	test("uses combined calendar weeks for workspace pace even in a short reporting window", () => {
+		const project = (id: string, createdDate: string, completions: string[]) => ({
+			id,
+			path: `/workspace/${id}`,
+			projectInput: {
+				tasks: completions.map((updatedDate, index) =>
+					makeTask({ id: `${id}-${index + 1}`, status: "Done", createdDate, updatedDate }),
+				),
+			},
+		});
+		// One task finishes each Monday. The third project starts partway through the eight weeks.
+		const nodes = [
+			project("SHOP", "2026-10-01", ["2026-10-19", "2026-11-02", "2026-11-23"]),
+			project("API", "2026-10-01", ["2026-10-26", "2026-11-09", "2026-11-30"]),
+			project("DATA", "2026-11-10", ["2026-11-16", "2026-12-07"]),
+		];
+
+		for (const windowDays of [null, 14]) {
+			const report = computeWorkspaceStatistics({
+				scopeName: "Store",
+				scopePath: "/workspace",
+				referenceDate: refDate,
+				nodes,
+				windowDays,
+			});
+			expect(report.trends.trailingPace).toEqual({
+				weeksAnalyzed: 8,
+				totalCompleted: 8,
+				avgPerWeek: 1,
+				medianPerWeek: 1,
+				minPerWeek: 1,
+				maxPerWeek: 1,
+			});
+		}
+	});
+
 	test("rolls up multi-level recursive workspaces across custom workflows and classifies archetypes", () => {
 		const wsSnap = computeWorkspaceStatistics({
 			scopeName: "Acme Platform",

@@ -51,7 +51,7 @@ function medianFloat(sortedValues: readonly number[]): number {
 	return ((sortedValues[mid - 1] ?? 0) + (sortedValues[mid] ?? 0)) / 2;
 }
 
-function computeTrailingEightWeekPace(countedTasks: readonly StatisticsTask[], now: Date): TrailingPaceStats {
+function trailingWeeklyCompletions(countedTasks: readonly StatisticsTask[], now: Date): number[] {
 	const weekMs = 7 * DAY_MS;
 	const firstMonday = startOfIsoWeekUtc(now).getTime() - 7 * weekMs;
 	const weeklyCounts = Array<number>(8).fill(0);
@@ -69,14 +69,18 @@ function computeTrailingEightWeekPace(countedTasks: readonly StatisticsTask[], n
 
 	const lifespanWeeks =
 		earliestMs !== null ? Math.min(8, Math.max(1, Math.ceil((now.getTime() - earliestMs + DAY_MS) / (7 * DAY_MS)))) : 1;
-	const activeSlice = weeklyCounts.slice(8 - lifespanWeeks);
-	const totalCompleted = activeSlice.reduce((sum, val) => sum + val, 0);
-	const sorted = [...activeSlice].sort((a, b) => a - b);
+	return weeklyCounts.slice(8 - lifespanWeeks);
+}
+
+function summarizePace(weeklyCompletions: readonly number[]): TrailingPaceStats {
+	const weeksAnalyzed = weeklyCompletions.length;
+	const totalCompleted = weeklyCompletions.reduce((sum, val) => sum + val, 0);
+	const sorted = [...weeklyCompletions].sort((a, b) => a - b);
 
 	return {
-		weeksAnalyzed: lifespanWeeks,
+		weeksAnalyzed,
 		totalCompleted,
-		avgPerWeek: Number((totalCompleted / lifespanWeeks).toFixed(1)),
+		avgPerWeek: Number((totalCompleted / weeksAnalyzed).toFixed(1)),
 		medianPerWeek: Number(medianFloat(sorted).toFixed(1)),
 		minPerWeek: sorted[0] ?? 0,
 		maxPerWeek: sorted[sorted.length - 1] ?? 0,
@@ -214,7 +218,7 @@ export function buildTrendSeries(options: {
 	now: Date;
 	windowDays: number | null;
 	currentOpenCount: number;
-}): StatisticsSnapshot["trends"] {
+}) {
 	const { countedTasks, decisions, now, currentOpenCount } = options;
 	const windowDays = options.windowDays || null;
 	const cutoff = windowDays === null ? null : new Date(now.getTime() - windowDays * DAY_MS);
@@ -223,7 +227,8 @@ export function buildTrendSeries(options: {
 	const created = eventCounts(countedTasks, "createdDate", now, cutoff);
 	const updated = eventCounts(countedTasks, "updatedDate", now, cutoff);
 	const completed = eventCounts(countedTasks, "completionDate", now, cutoff);
-	return {
+	const weeklyCompletions = trailingWeeklyCompletions(countedTasks, now);
+	const trends: StatisticsSnapshot["trends"] = {
 		windowDays,
 		effectiveDays,
 		bucketGranularity,
@@ -239,11 +244,12 @@ export function buildTrendSeries(options: {
 		completedLast30d: completed.last30d,
 		updatedLast30d: updated.last30d,
 		avgCompletedPerWeek: Number((completed.inWindow / Math.max(1 / 7, effectiveDays / 7)).toFixed(1)),
-		trailingPace: computeTrailingEightWeekPace(countedTasks, now),
+		trailingPace: summarizePace(weeklyCompletions),
 		estimatedWipWeeks: null,
 		weeklySeries: trendBuckets(countedTasks, now, windowDays, effectiveDays, currentOpenCount),
 		dailyActivity: dailyActivity(countedTasks, decisions, now, windowDays),
 	};
+	return { trends, weeklyCompletions };
 }
 
 // Reconstruct the end of each period by walking back from today's open work.
@@ -298,30 +304,36 @@ function mergeDailyActivity(snapshots: readonly StatisticsSnapshot[]) {
 	return [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function mergeTrends(
-	snapshots: readonly StatisticsSnapshot[],
-	windowDays: number | null,
-	liveOpenTotal: number,
-	liveInProgressTotal: number,
-): StatisticsSnapshot["trends"] {
+function workspacePace(projectWeeks: readonly number[][]): TrailingPaceStats {
+	const weeks = Math.max(1, ...projectWeeks.map((counts) => counts.length));
+	const totals = Array<number>(weeks).fill(0);
+	for (const counts of projectWeeks) {
+		// Each series ends this week. A younger project contributes only to the most recent weeks.
+		const start = weeks - counts.length;
+		for (const [index, completed] of counts.entries()) {
+			const week = start + index;
+			totals[week] = (totals[week] ?? 0) + completed;
+		}
+	}
+	return summarizePace(totals);
+}
+
+export function mergeTrends(options: {
+	snapshots: readonly StatisticsSnapshot[];
+	projectWeeks: readonly number[][];
+	windowDays: number | null;
+	liveOpenTotal: number;
+	liveInProgressTotal: number;
+}): StatisticsSnapshot["trends"] {
+	const { snapshots, projectWeeks, windowDays, liveOpenTotal, liveInProgressTotal } = options;
 	const bucketGranularity: "day" | "week" = snapshots[0]?.trends.bucketGranularity ?? trendInterval(windowDays);
 	const createdInWindow = snapshots.reduce((s, snap) => s + snap.trends.createdInWindow, 0);
 	const completedInWindow = snapshots.reduce((s, snap) => s + snap.trends.completedInWindow, 0);
 	const updatedInWindow = snapshots.reduce((s, snap) => s + snap.trends.updatedInWindow, 0);
 	const workspaceEffectiveDays = windowDays ?? Math.max(7, ...snapshots.map((snap) => snap.trends.effectiveDays));
 	const avgCompletedPerWeek = Number((completedInWindow / Math.max(1 / 7, workspaceEffectiveDays / 7)).toFixed(1));
-	const maxWeeksAnalyzed = Math.max(1, ...snapshots.map((s) => s.trends.trailingPace.weeksAnalyzed));
-	const trailingTotalCompleted = snapshots.reduce((s, snap) => s + snap.trends.trailingPace.totalCompleted, 0);
-	const trailingAvgPerWeek = Number((trailingTotalCompleted / maxWeeksAnalyzed).toFixed(1));
-	const trailingPace: TrailingPaceStats = {
-		weeksAnalyzed: maxWeeksAnalyzed,
-		totalCompleted: trailingTotalCompleted,
-		avgPerWeek: trailingAvgPerWeek,
-		medianPerWeek: Number(snapshots.reduce((s, snap) => s + snap.trends.trailingPace.medianPerWeek, 0).toFixed(1)),
-		minPerWeek: snapshots.reduce((s, snap) => s + snap.trends.trailingPace.minPerWeek, 0),
-		maxPerWeek: snapshots.reduce((s, snap) => s + snap.trends.trailingPace.maxPerWeek, 0),
-	};
-	const workspaceForecastPace = trailingAvgPerWeek > 0 ? trailingAvgPerWeek : avgCompletedPerWeek;
+	const trailingPace = workspacePace(projectWeeks);
+	const workspaceForecastPace = trailingPace.avgPerWeek > 0 ? trailingPace.avgPerWeek : avgCompletedPerWeek;
 
 	return {
 		windowDays,
