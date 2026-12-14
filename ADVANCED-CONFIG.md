@@ -46,7 +46,7 @@ Running `backlog config` with no arguments launches the interactive advanced wiz
 
 > Editor setup guide: See [Configuring VIM and Neovim as Default Editor](backlog/docs/doc-002%20-%20Configuring-VIM-and-Neovim-as-Default-Editor.md) for configuration tips and troubleshooting interactive editors.
 
-> **Editor**: The TUI's 'E' key and the browser's Open in editor use the same editor: the `EDITOR` environment variable when it is set, otherwise `defaultEditor`, otherwise the platform default (nano, or notepad on Windows). The browser can only start an editor that opens its own window, such as `code --wait`. For an editor that runs in a terminal, such as vim or nano, it shows the file's path to copy instead. Set the editor with `backlog config set defaultEditor "code --wait"`; the browser's settings and first-run setup do not offer it.
+> **Editor**: The TUI's 'E' key and the browser's Open in editor use the same editor: the `EDITOR` environment variable when it is set, otherwise `defaultEditor`, otherwise the platform default (nano, or notepad on Windows). When you use Rider, the TUI adds `--wait` automatically so it can read your changes after you close the file. The browser can only start an editor that opens its own window, such as `code --wait`. For an editor that runs in a terminal, such as vim or nano, it shows the file's path to copy instead. Set the editor with `backlog config set defaultEditor "code --wait"`; the browser's settings and first-run setup do not offer it.
 
 > **Note**: Set `remoteOperations: false` to work offline. This disables git fetch operations and loads tasks from local branches only, useful when working without network connectivity.
 

@@ -244,7 +244,23 @@ describe("Reading a project file for the viewer", () => {
 	});
 });
 
-describe.skipIf(isWindows)("Opening a file in the editor from the browser", () => {
+describe.skipIf(isWindows)("Opening a file in the editor", () => {
+	it("waits for Rider to save a terminal task edit but launches it directly from the browser", async () => {
+		const editor = await fakeEditor("rider", 'if [ "$1" = "--wait" ]; then echo "Saved in Rider" >> "$2"; fi');
+		process.env.EDITOR = editor.command;
+		const core = new Core(projectRoot);
+		const { task, filePath } = await core.createTaskFromInput({ title: "Original" }, false);
+		if (!filePath) throw new Error("Missing task file");
+
+		const result = await core.editTaskInTui(task.id, undefined);
+		expect(result.changed).toBe(true);
+		expect(await readFile(filePath, "utf8")).toContain("Saved in Rider");
+
+		await startServer();
+		expect((await openInEditor("src/app.ts")).status).toBe(200);
+		expect(await readFile(editor.log, "utf8")).toContain(await realpath(join(projectRoot, "src", "app.ts")));
+	});
+
 	it("starts the editor the CLI would use on the file, in the project folder", async () => {
 		const editor = await fakeEditor("editor");
 		process.env.EDITOR = "../editors/editor";

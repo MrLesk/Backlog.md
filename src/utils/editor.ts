@@ -121,18 +121,18 @@ export async function isEditorAvailable(
 	}
 }
 
-/**
- * Open a file in the editor
- */
+/** Wait for the edit to finish before the terminal reads or removes the file. */
 export async function openInEditor(filePath: string, config?: BacklogConfig | null): Promise<boolean> {
 	const editor = resolveEditor(config).command;
 
 	try {
 		const [command, ...args] = editorCommand(editor);
 
-		// Use Bun.spawn with explicit stdio inheritance for interactive editors
-		// Interactive editors like vim/neovim require direct access to stdin/stdout/stderr
-		// to properly render their UI and receive user input
+		// Rider's launcher otherwise exits as soon as the window opens.
+		if (programName(command).toLowerCase() === "rider" && !args.includes("--wait") && !args.includes("-w")) {
+			args.unshift("--wait");
+		}
+
 		const subprocess = Bun.spawn([command, ...args, filePath], {
 			stdin: "inherit",
 			stdout: "inherit",
