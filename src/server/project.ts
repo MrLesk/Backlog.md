@@ -19,6 +19,7 @@ import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-sy
 import { backgroundRefresh } from "../git/refresh.ts";
 import type { Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
+import { browserTaskRow, requestsParsedTasks } from "../utils/browser-task-list.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
@@ -268,14 +269,15 @@ export class BrowserProject {
 	async overview(req: Request): Promise<Response> {
 		try {
 			const query = new URL(req.url).searchParams;
-			const withRecords = query.get("records") === "true";
-			return Response.json(
-				await backgroundRefresh.run(true, async () =>
-					withRecords
-						? await readWorkspaceProjectData(this.core)
-						: await readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true"),
-				),
-			);
+			const overview = await backgroundRefresh.run(true, async () => {
+				if (query.get("records") !== "true") {
+					return readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true");
+				}
+				const data = await readWorkspaceProjectData(this.core);
+				if (!requestsParsedTasks(query)) return data;
+				return { ...data, tasks: data.tasks.map(browserTaskRow), drafts: data.drafts.map(browserTaskRow) };
+			});
+			return Response.json(overview);
 		} catch (error) {
 			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
 		}
@@ -539,7 +541,7 @@ export class BrowserProject {
 			refreshCrossBranch,
 		});
 
-		return Response.json(tasks);
+		return Response.json(requestsParsedTasks(url.searchParams) ? tasks.map(browserTaskRow) : tasks);
 	}
 
 	private async handleSearch(req: Request): Promise<Response> {
@@ -597,7 +599,10 @@ export class BrowserProject {
 			}
 
 			const results = await this.core.searchRecords(normalized.request);
-			return Response.json(results);
+			if (!requestsParsedTasks(url.searchParams)) return Response.json(results);
+			return Response.json(
+				results.map((result) => (result.type === "task" ? { ...result, task: browserTaskRow(result.task) } : result)),
+			);
 		} catch (error) {
 			console.error("Error performing search:", error);
 			return Response.json({ error: "Search failed" }, { status: 500 });

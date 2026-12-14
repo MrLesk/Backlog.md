@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { Decision, Document, Milestone, Task } from "../types/index.ts";
+import type { Decision, Document, Milestone, SearchResult, Task } from "../types/index.ts";
 import { createUniqueTestDir, retry, safeCleanup, standaloneProjectOf } from "./test-utils.ts";
 
 let TEST_DIR: string;
@@ -139,6 +139,33 @@ describe("BacklogServer search endpoint", () => {
 		expect(finalTypes.has("task")).toBe(true);
 		expect(finalTypes.has("document")).toBe(true);
 		expect(finalTypes.has("decision")).toBe(true);
+	});
+
+	it("omits only the raw task body from browser collections and keeps full records available", async () => {
+		const rows = "taskFields=parsed";
+		const search = "/api/search?includeReadiness=true";
+		const results = await fetchJson<SearchResult[]>(`${search}&${rows}`);
+		const full = await fetchJson<SearchResult[]>(search);
+		const match = full.find((result) => result.type === "task" && result.task.id === baseTask.id);
+		if (match?.type !== "task") throw new Error("Missing task in search results");
+		expect(match.task.rawContent).toContain(baseTask.description);
+		expect(results).toEqual(
+			full.map((result) => {
+				if (result.type !== "task") return result;
+				const { rawContent: _, ...task } = result.task;
+				return { ...result, task };
+			}),
+		);
+
+		const tasks = await fetchJson<Task[]>(`/api/tasks?${rows}`);
+		const overview = await fetchJson<{ tasks: Task[] }>(`/api/overview?records=true&${rows}`);
+		for (const collection of [tasks, overview.tasks]) {
+			const task = collection.find((item) => item.id === baseTask.id);
+			expect(task?.description).toBe(baseTask.description);
+			expect(task).not.toHaveProperty("rawContent");
+		}
+		const detail = await fetchJson<Task>(`/api/tasks/${baseTask.id}`);
+		expect(detail.rawContent).toBe(match.task.rawContent);
 	});
 
 	it("refreshes task refs only when the requested result types include tasks", async () => {

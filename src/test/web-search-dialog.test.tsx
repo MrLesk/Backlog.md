@@ -500,9 +500,9 @@ describe("search dialog in a workspace", () => {
 
 		// One request to each project's own search, all sent before any answer, and none for Ledger.
 		expect(requestsTo("search")).toEqual([
-			"/projects/fig/api/search?query=invoice&limit=15",
-			"/projects/orchard/api/search?query=invoice&limit=15",
-			"/projects/pear/api/search?query=invoice&limit=15",
+			"/projects/fig/api/search?taskFields=parsed&query=invoice&limit=15",
+			"/projects/orchard/api/search?taskFields=parsed&query=invoice&limit=15",
+			"/projects/pear/api/search?taskFields=parsed&query=invoice&limit=15",
 		]);
 		// Nothing is listed until every project has answered.
 		expect(statusLine()).toBe("Searching…");
