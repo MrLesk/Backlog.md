@@ -92,6 +92,17 @@ export default function TaskPageLayout({
 	const pageRef = useRef<HTMLElement>(null);
 	const fallbackRef = useRef<HTMLDivElement>(null);
 	const bodyRef = contentRef ?? fallbackRef;
+	// In a short map dock only the actions stay pinned. Scroll the title with the task.
+	const [shortDock, setShortDock] = useState(false);
+	useLayoutEffect(() => {
+		const panel = pageRef.current;
+		if (!inMap || !panel) return;
+		const observer = new ResizeObserver(() => setShortDock(panel.clientHeight < 360));
+		observer.observe(panel);
+		return () => observer.disconnect();
+	}, [inMap]);
+	const scrollTitle = inMap && shortDock;
+
 	// Where the task text was scrolled to, kept while it is shown, so returning from a file goes back there.
 	const taskTextScrollTopRef = useRef(0);
 	// A wider page can be too short to scroll as far as the panel. Ignore that automatic
@@ -234,7 +245,7 @@ export default function TaskPageLayout({
 				{trail}
 				<div className="ml-auto flex shrink-0 items-center gap-1.5">{controls}</div>
 			</div>
-			{!file && heading && <div className="-mx-3 max-h-[25dvh] overflow-y-auto px-3 pt-3 pb-4">{heading}</div>}
+			{!scrollTitle && !file && heading && <div className="-mx-3 max-h-[25dvh] overflow-y-auto px-3 pt-3 pb-4">{heading}</div>}
 		</header>
 	);
 
@@ -276,6 +287,7 @@ export default function TaskPageLayout({
 					clampedScroll.current = null;
 					taskTextScrollTopRef.current = body.scrollTop;
 				}} className={`min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] pt-5 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "px-4 lg:px-5"}`}>
+					{scrollTitle && !file && heading && <div className="map-task-heading pb-4 font-mono">{heading}</div>}
 					{main !== undefined && (
 						<>
 							{notices}

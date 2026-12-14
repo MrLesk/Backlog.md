@@ -39,7 +39,8 @@ div:has(> .architecture-map) {
 	display: none;
 }
 
-[data-map-task] > header h1 {
+[data-map-task] > header h1,
+.map-task-heading h1 {
 	font-size: 20px;
 	line-height: 1.25;
 }

@@ -60,12 +60,24 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 	else (ref as { current: T | null }).current = value;
 }
 
-function computePopoverSide(side: "bottom" | "top" | "auto", button: HTMLButtonElement | null): "bottom" | "top" {
-	if (side !== "auto") return side;
-	if (!button || typeof window === "undefined") return "bottom";
+interface MenuPlacement {
+	side: "bottom" | "top";
+	maxHeight?: number;
+}
+
+function menuPlacement(side: "bottom" | "top" | "auto", button: HTMLButtonElement | null): MenuPlacement {
+	if (side !== "auto" || !button) return { side: side === "top" ? "top" : "bottom" };
 	const rect = button.getBoundingClientRect();
-	const spaceBelow = window.innerHeight - rect.bottom;
-	return spaceBelow < 220 && rect.top > spaceBelow ? "top" : "bottom";
+	const panel = button.closest("[data-panel-scroll-body]")?.getBoundingClientRect();
+	const below = (panel?.bottom ?? window.innerHeight) - rect.bottom;
+	const above = rect.top - (panel?.top ?? 0);
+	const openAbove = below < 220 && above > below;
+	const space = openAbove ? above : below;
+	return {
+		side: openAbove ? "top" : "bottom",
+		// In short panels keep the list scrollable inside the same area as its trigger.
+		maxHeight: panel && space < 256 ? Math.max(0, space - 4) : undefined,
+	};
 }
 
 export default function SelectPopover({
@@ -89,7 +101,7 @@ export default function SelectPopover({
 	children,
 }: SelectPopoverProps) {
 	const [isOpen, setIsOpen] = useState(false);
-	const [resolvedSide, setResolvedSide] = useState<"bottom" | "top">(side === "top" ? "top" : "bottom");
+	const [placement, setPlacement] = useState<MenuPlacement>({ side: "bottom" });
 	const [activeIndex, setActiveIndex] = useState(0);
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -107,7 +119,7 @@ export default function SelectPopover({
 		if (disabled || saving || visibleChoices.length === 0) return;
 		// WebKit can leave focus on the task after a click. The open combobox must receive Escape and arrow keys.
 		buttonRef.current?.focus({ preventScroll: true });
-		setResolvedSide(computePopoverSide(side, buttonRef.current));
+		setPlacement(menuPlacement(side, buttonRef.current));
 		setActiveIndex(Math.max(0, Math.min(initialIndex, visibleChoices.length - 1)));
 		setIsOpen(true);
 	};
@@ -215,7 +227,7 @@ export default function SelectPopover({
 		}
 	};
 
-	const placementClasses = `${resolvedSide === "top" ? "bottom-full mb-1" : "top-full mt-1"} ${
+	const placementClasses = `${placement.side === "top" ? "bottom-full mb-1" : "top-full mt-1"} ${
 		align === "end" ? "right-0" : "left-0"
 	}`;
 	const activeChoice = isOpen ? visibleChoices[activeIndex] : undefined;
@@ -272,6 +284,7 @@ export default function SelectPopover({
 			{isOpen && (
 				<div
 					id={listboxId}
+					style={{ maxHeight: placement.maxHeight }}
 					role="listbox"
 					aria-label={label}
 					className={`absolute ${placementClasses} ${POPOVER_MENU} ${menuClassName}`}
