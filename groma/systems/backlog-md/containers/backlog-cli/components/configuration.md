@@ -11,24 +11,18 @@ groma:
     - scanner: typescript
       file: src/utils/priority-config.ts
     - scanner: typescript
-      file: src/utils/project-config.ts
-    - scanner: typescript
       file: src/utils/task-type-config.ts
     - scanner: typescript
       file: src/utils/status.ts
     - scanner: typescript
       file: src/utils/terminal-status.ts
     - scanner: typescript
-      file: src/core/config-migration.ts
-    - scanner: typescript
-      file: src/core/prefix-migration.ts
-    - scanner: typescript
       file: src/utils/app-info.ts
       symbol: getPackageName
     - scanner: typescript
       file: src/utils/version.ts
       symbol: getVersion
-description: Project defaults, statuses, priorities, types and config migrations
+description: Project defaults, statuses, priorities and task types
 ---
 
-Built-in defaults (folders, statuses, files) and the configurable vocabularies every surface validates against: statuses and the final done status, priorities, task types and projects. It also migrates older config files and draft file names, and reports the running version.
+Defines folder and file defaults and the values each interface uses for statuses, the final done status, priorities and task types. It also reports the running version.

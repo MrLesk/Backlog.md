@@ -9,18 +9,24 @@ groma:
     - scanner: typescript
       file: src/core/statistics.ts
     - scanner: typescript
-      file: src/commands/overview.ts
-      symbol: runOverviewCommand
+      file: src/commands/statistics.ts
     - scanner: typescript
-      file: src/ui/overview-tui.ts
-      symbol: renderOverviewTui
-description: Project statistics for backlog overview and the web statistics page
+      file: src/core/statistics-loader.ts
+    - scanner: typescript
+      file: src/ui/statistics-tui.ts
+description: Project and workspace statistics for the CLI, terminal and web app
 ---
 
-Counts tasks by status and priority, measures completion, and lists recent activity, stale tasks and blocked tasks. `backlog overview` renders the result in the terminal, and the web server returns the same numbers to the statistics page.
+Loads task data for a project or workspace, counts tasks by status and priority, and reports completion, recent activity, stale tasks and blockers. `backlog statistics` and the browser use the same calculations.
 
 ## Relationships
 
 | Source | Target | Description | Technology |
 | --- | --- | --- | --- |
-| [src/commands/overview.ts](../../../../../../src/commands/overview.ts) | [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | Loads tasks | In-process call |
+| [src/core/statistics-loader.ts](../../../../../../src/core/statistics-loader.ts) | [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | Loads tasks | In-process call |
+
+## Derived relationships
+
+| Source | Target | Description | Technology |
+| --- | --- | --- | --- |
+| [src/core/statistics-loader.ts](../../../../../../src/core/statistics-loader.ts) | [src/ui/app-shell.ts](../../../../../../src/ui/app-shell.ts) | Invokes supplied callback: progressCallback | typescript |

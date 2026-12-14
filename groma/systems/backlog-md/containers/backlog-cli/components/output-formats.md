@@ -19,4 +19,4 @@ groma:
 description: Plain text and versioned JSON output for people, scripts and agents
 ---
 
-Turns tasks, search results and dependency graphs into the --plain text and versioned --json shapes that scripts and agents rely on, including `task list --json --watch`, which emits a complete replacement list whenever tasks change. The plain task view is shared with the MCP tools. It also formats stored UTC timestamps for display.
+Formats tasks, search results and dependency graphs as `--plain` text or versioned `--json` for scripts and agents. `backlog task list --json --watch` emits a complete replacement list whenever tasks change. It also formats stored UTC timestamps for display.

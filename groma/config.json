@@ -26,7 +26,7 @@
     },
     {
       "id": "typescript",
-      "source": "@groma/scanner-typescript@0.2.6",
+      "source": "@groma/scanner-typescript@0.2.7",
       "include": [
         "**/*.ts",
         "**/*.tsx",

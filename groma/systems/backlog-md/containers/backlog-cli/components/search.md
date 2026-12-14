@@ -24,7 +24,7 @@ groma:
 description: Fuzzy search and the task filters shared by every surface
 ---
 
-Builds a fuzzy index over tasks, documents and decisions and keeps it in step with the content store. It also owns the one set of task filters (text, status, type, project, priority, assignee, labels, milestone, parent and modified files) used by the CLI, the terminal UI, the web server and the MCP tools.
+Builds a fuzzy index of tasks, documents and decisions and keeps it in step with the content store. The CLI, terminal and web server share its task filters for text, status, type, project, priority, assignee, labels, milestone, parent and modified files.
 
 ## Relationships
 

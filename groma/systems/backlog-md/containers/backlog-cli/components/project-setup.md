@@ -13,14 +13,10 @@ groma:
     - scanner: typescript
       file: src/commands/configure-advanced-settings.ts
       symbol: configureAdvancedSettings
-    - scanner: typescript
-      file: src/utils/agent-selection.ts
-    - scanner: typescript
-      file: src/utils/mcp-client-setup.ts
 description: 'Creates and configures a project: backlog init and backlog config'
 ---
 
-Runs `backlog init` and `backlog config`. Initialization creates the backlog folder and config, reserves ID prefixes, and connects AI tools: it writes agent instruction files or, when the developer picks MCP, registers the connector with Claude Code, Codex, Gemini CLI or Kiro. The browser setup screen runs the same initialization. The advanced config wizard covers cross-branch, Git, ID, editor and Web UI settings.
+`backlog init` creates the project folder and config, reserves ID prefixes and can add agent instructions. Browser setup uses the same initialization. `backlog config` manages settings for Git, cross-branch work, IDs, the editor and web UI.
 
 ## Relationships
 

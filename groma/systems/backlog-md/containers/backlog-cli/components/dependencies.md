@@ -21,7 +21,7 @@ groma:
 description: Dependency graphs, readiness and subtask summaries for task details
 ---
 
-Loads the set of records a read may resolve against and builds each task's detail: what it depends on, what depends on it, whether it is ready or blocked, and its subtasks. It finds dependency cycles and strips links to tasks that were archived or demoted. The CLI, the terminal UI, the web server and the MCP tools all use it.
+Builds the task details used by the CLI, terminal and web server. It resolves prerequisites, dependents and subtasks, reports whether a task is ready or blocked, detects dependency cycles and removes links to archived or demoted tasks.
 
 ## Relationships
 

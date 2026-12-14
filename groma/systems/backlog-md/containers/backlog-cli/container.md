@@ -6,7 +6,7 @@ groma:
   id: backlog-cli
   parent: backlog-md
   technology: Bun, TypeScript, compiled to one binary
-description: 'The backlog executable: commands, terminal UI, local web server and MCP server'
+description: Backlog commands, terminal interface and local web server
 ---
 
-One executable, installed with npm, Bun, Homebrew or Nix, that runs in several modes. Plain commands such as `backlog task create` run and exit; `backlog board` and the interactive task views open a terminal UI; `backlog browser` starts a local HTTP and WebSocket server on 127.0.0.1 that serves the bundled web UI; `backlog mcp start` speaks MCP over stdio for AI clients. Every mode creates a Core for the project folder, so all of them share the same validation, identity rules and Markdown format.
+One executable supports commands, a terminal interface and a local web server. A command such as `backlog task create` runs and exits. `backlog board` opens the interactive board. `backlog browser` starts the HTTP and WebSocket server that serves the bundled web app. Each entry point uses the project core for validation, identity and Markdown storage.
