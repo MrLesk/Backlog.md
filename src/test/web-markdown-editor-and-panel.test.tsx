@@ -298,7 +298,7 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		const panel = container.querySelector("article[aria-label='doc-1']");
 		expect(panel).toBeTruthy();
 		expect(panel?.textContent).toContain("Editor Architecture");
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Draft"]')?.value).toContain(
+		expect(container.querySelector('[role="textbox"][aria-label="Draft"]')?.textContent).toContain(
 			"Unsaved draft referencing doc-1",
 		);
 
@@ -331,7 +331,7 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		const closeBtn = restoredDocPanel.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
 		await act(async () => closeBtn.click());
 		expect(container.querySelector("article[aria-label='doc-1']")).toBeNull();
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Draft"]')?.value).toContain(
+		expect(container.querySelector('[role="textbox"][aria-label="Draft"]')?.textContent).toContain(
 			"Unsaved draft referencing doc-1",
 		);
 	});

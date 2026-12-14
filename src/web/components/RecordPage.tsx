@@ -116,7 +116,10 @@ export function RecordReader({
 	const [headings, setHeadings] = useState<HTMLElement[]>([]);
 
 	useEffect(() => {
-		page.current?.focus({ preventScroll: true });
+		const reader = page.current;
+		if (reader && !reader.contains(reader.ownerDocument.activeElement)) {
+			reader.focus({ preventScroll: true });
+		}
 		if (scrollBody.current) scrollBody.current.scrollTop = 0;
 	}, [id]);
 	useLayoutEffect(() => {
@@ -277,10 +280,12 @@ export function RecordBacklinksSection({ referencedBy }: { referencedBy?: Record
 
 /** The title of a document or decision being edited: a field in the title's place, in the title's type (record-title). */
 export function RecordTitleField({
+	autoFocus,
 	value,
 	placeholder,
 	onChange,
 }: {
+	autoFocus: boolean;
 	value: string;
 	placeholder: string;
 	onChange: (value: string) => void;
@@ -291,6 +296,7 @@ export function RecordTitleField({
 			<span className="section-caption">{t("common.title")}</span>
 			<input
 				type="text"
+				autoFocus={autoFocus}
 				required
 				className="w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-ink placeholder:text-ink-3 focus-ring record-title"
 				placeholder={placeholder}

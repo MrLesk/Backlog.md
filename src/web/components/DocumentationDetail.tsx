@@ -215,6 +215,7 @@ function DocumentSession({
 	}, [savedTitle]);
 
 	const title = changes?.title ?? record?.title ?? "";
+	const trimmedTitle = title.trim();
 	const folder = record?.kind === "file" ? "" : getDocumentSubPathFromRelativePath(record?.path);
 	const content = changes?.content ?? record?.rawContent ?? "";
 	const labels = creating ? newLabels : (record?.labels ?? []);
@@ -229,7 +230,7 @@ function DocumentSession({
 		try {
 			const updated = creating
 				? await apiClient.createDoc({
-						title: title.trim(),
+						title: trimmedTitle,
 						path: editingPath.trim(),
 						content,
 						...(newLabels.length > 0 && { labels: newLabels }),
@@ -260,12 +261,12 @@ function DocumentSession({
 	}
 
 	function saveText() {
-		if (!title.trim()) {
+		if (!trimmedTitle) {
 			setSaveError(t("docs.titleRequired"));
 			return;
 		}
 		const input: DocumentChanges = {};
-		if (changes?.title !== undefined && title.trim() !== record?.title) input.title = title.trim();
+		if (changes?.title !== undefined && trimmedTitle !== record?.title) input.title = trimmedTitle;
 		if (changes?.content !== undefined && content !== record?.rawContent) input.content = content;
 		if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
 		if (!creating && Object.keys(input).length === 0) {
@@ -403,7 +404,7 @@ function DocumentSession({
 			>
 				{t("common.cancel")}
 			</button>
-			<button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={saveText}>
+			<button type="button" className={PRIMARY_BUTTON} disabled={busy || !trimmedTitle} onClick={saveText}>
 				{creating ? t("common.create") : t("common.save")}
 			</button>
 		</>
@@ -516,6 +517,7 @@ function DocumentSession({
 				)}
 			{editing ? (
 				<RecordTitleField
+					autoFocus={creating}
 					value={title}
 					placeholder={t("docs.titlePlaceholder")}
 					onChange={(value) => setChanges({ ...changes, title: value })}

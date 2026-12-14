@@ -531,19 +531,11 @@ export default function MarkdownEditor({
 			{/* Editor & Preview Panes */}
 			<div className={bodyGridClass}>
 				{showWritePane && (
-					<div className="min-w-0">
-						<div ref={cmHostRef} className={compact ? "bl-cm-host overflow-hidden rounded-b-[9px]" : "bl-cm-host"} style={{ height: resolvedHeight }} />
-						<textarea
-							hidden={compact}
-							tabIndex={-1}
-							aria-label={label ?? "Markdown editor"}
-							placeholder={placeholder}
-							value={value}
-							readOnly={!canWrite}
-							onChange={(event) => applyNextValue(event.currentTarget.value)}
-							className="sr-only"
-						/>
-					</div>
+					<div
+						ref={cmHostRef}
+						className={compact ? "bl-cm-host min-w-0 overflow-hidden rounded-b-[9px]" : "bl-cm-host min-w-0"}
+						style={{ height: resolvedHeight }}
+					/>
 				)}
 				{mode !== "write" && (
 					<div

@@ -256,6 +256,30 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(standaloneDoc.querySelector("img")?.getAttribute("src")).toBe("/assets/local.png");
 	});
 
+	for (const section of ["documentation", "decisions"]) {
+		it(`focuses the title and requires text before creating a record in ${section}`, async () => {
+			globalThis.fetch = (async (input) => {
+				if (String(input).endsWith("/api/decision-statuses")) return Response.json(["Proposed"]);
+				return Response.json({}, { status: 404 });
+			}) as typeof fetch;
+			await mount(
+				<Routes>
+					<Route path="/documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />} />
+					<Route path="/decisions/:id" element={<DecisionDetail decisions={[]} onRefreshData={async () => {}} />} />
+				</Routes>,
+				`/${section}/new`,
+			);
+			const title = container.querySelector<HTMLInputElement>("input[required]")!;
+			const create = findButton("Create")!;
+			expect(create.disabled).toBe(true);
+			expect(document.activeElement).toBe(title);
+			await act(async () => setNativeInputValue(title, "   "));
+			expect(create.disabled).toBe(true);
+			await act(async () => setNativeInputValue(title, "Security review"));
+			expect(create.disabled).toBe(false);
+		});
+	}
+
 	it("switches shared record lists in place and asks before leaving unsaved Markdown", async () => {
 		await act(async () => {
 			root?.render(
@@ -277,8 +301,18 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		});
 		const docs = container.querySelector<HTMLAnchorElement>('nav a[href="/workspace/documentation"]')!;
 		const decisions = container.querySelector<HTMLAnchorElement>('nav a[href="/workspace/decisions"]')!;
-		const body = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Document text"]')!;
-		await act(async () => setNativeInputValue(body, "Keep this text"));
+		const body = container.querySelector<HTMLElement>('[role="textbox"][aria-label="Document text"]')!;
+		await act(async () => {
+			const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+			Object.defineProperty(paste, "clipboardData", {
+				value: {
+					files: [],
+					items: [],
+					getData: (type: string) => type === "text/html" ? "<p>Keep this text</p>" : "Keep this text",
+				},
+			});
+			body.dispatchEvent(paste);
+		});
 		let prompts = 0;
 		window.confirm = () => {
 			prompts++;
@@ -287,7 +321,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		await act(async () => decisions.click());
 		expect(prompts).toBe(1);
 		expect(body.isConnected).toBe(true);
-		expect(body.value).toBe("Keep this text");
+		expect(body.textContent).toBe("Keep this text");
 
 		await act(async () => decisions.click());
 		expect(decisions.getAttribute("aria-current")).toBe("page");
@@ -325,8 +359,10 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		}
 
 		await mount(<Harness />);
-		const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Body"]')!;
-		expect(textarea.value).toBe("Intro");
+		const inputs = container.querySelectorAll<HTMLElement>('[aria-label="Body"]');
+		expect(inputs).toHaveLength(1);
+		const editor = inputs[0]!;
+		expect(editor.textContent).toBe("Intro");
 
 		const file = new File([new Uint8Array([1, 2, 3, 4])], "sketch.png", { type: "image/png" });
 		await act(async () => {
@@ -334,13 +370,11 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			Object.defineProperty(pasteEvent, "clipboardData", {
 				value: { files: [file], items: [] },
 			});
-			textarea.dispatchEvent(pasteEvent);
+			editor.dispatchEvent(pasteEvent);
 		});
 
 		expect(uploads).toBe(1);
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Body"]')?.value).toContain(
-			"![sketch](assets/sketch.png)",
-		);
+		expect(editor.textContent).toContain("![sketch](assets/sketch.png)");
 
 		// Switch to Preview mode and verify the uploaded asset renders as an <img> with /assets/sketch.png
 		await act(async () => findButton("Preview")?.click());

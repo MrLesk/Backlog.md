@@ -105,7 +105,12 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 		</>
 	);
 	const titleField = (
-		<RecordTitleField value={fields.title} placeholder={t("decisions.titlePlaceholder")} onChange={(value) => change("title", value)} />
+		<RecordTitleField
+			autoFocus={!record}
+			value={fields.title}
+			placeholder={t("decisions.titlePlaceholder")}
+			onChange={(value) => change("title", value)}
+		/>
 	);
 	const statusField = (
 		<DecisionStatusSelect
