@@ -276,6 +276,46 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("shows the whole decision when its author added text outside the managed sections", async () => {
+		await writeFile(
+			join(core.filesystem.decisionsDir, "Return-dates.md"),
+			[
+				"---",
+				"id: decision-1",
+				"title: Return dates",
+				"status: proposed",
+				"date: 2026-03-01",
+				"---",
+				"Applies to all branches.",
+				"## Context",
+				"<!-- SECTION:CONTEXT:BEGIN -->",
+				"Branches work in several time zones.",
+				"<!-- SECTION:CONTEXT:END -->",
+				"## Decision",
+				"Use the branch date.",
+				"## Evidence",
+				"Three pilot branches used the same date.",
+				"## Context",
+				"Weekend support is required too.",
+			].join("\n"),
+		);
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "decisions", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Use the branch date."));
+			const text = harness.getText();
+			expect(text).toContain("Applies to all branches.");
+			expect(text).toContain("Three pilot branches used the same date.");
+			expect(text).toContain("Weekend support is required too.");
+			expect(text.match(/Branches work in several time zones\./g)).toHaveLength(1);
+			expect(text).not.toContain("SECTION:CONTEXT");
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("navigates all 9 numbered tabs via 1-9, Tab, Shift+Tab, CommandPalette, and mouse clicks", async () => {
 		const taskRes = await core.createTaskFromInput({
 			title: "Ship 9-tab TUI shell",
@@ -290,7 +330,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		await core.updateTaskFromInput(taskRes.task.id, { milestone: "m-0" }, false, { includeCrossBranch: false });
 		await core.createDocumentFromInput({
 			title: "TUI Architecture",
-			content: "# TUI Architecture\n\nSingle-screen 9-tab layout.",
+			content: "# TUI Architecture\n\nSingle-screen 9-tab layout.\n\n# Keyboard navigation",
 		});
 		const adr = await core.createDecisionFromInput({
 			title: "Adopt neo-neo-bblessed 2.0",
@@ -352,7 +392,9 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 
 			harness.typeText("6");
 			await harness.waitFor(() => harness.isTopTabActive("[6]Docs"));
-			await harness.waitFor(() => harness.getText().includes("TUI Architecture"));
+			await harness.waitFor(() => harness.getText().includes("Keyboard navigation"));
+			// One title in the list and one in the reader.
+			expect(harness.getText().match(/TUI Architecture/g)).toHaveLength(2);
 
 			const clickTopBarLabel = (needle: string) => {
 				const line0 = harness.getLine(0);

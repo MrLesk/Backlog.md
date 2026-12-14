@@ -1,4 +1,5 @@
 import * as clack from "@clack/prompts";
+import { documentBodyForDisplay } from "../markdown/document-title.ts";
 import type { Document } from "../types/index.ts";
 import { scrollableViewer } from "./tui.ts";
 
@@ -29,7 +30,7 @@ async function editMarkdownDocument(current: DocumentText, saveChanges: SaveDocu
 
 export async function viewMarkdownDocument(document: DocumentText, saveChanges: SaveDocumentText): Promise<void> {
 	let current = document;
-	while ((await scrollableViewer(`${current.title}\n\n${current.rawContent}`, true)) === "edit") {
+	while ((await scrollableViewer(`${current.title}\n\n${documentBodyForDisplay(current)}`, true)) === "edit") {
 		current = await editMarkdownDocument(current, saveChanges);
 	}
 }

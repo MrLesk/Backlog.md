@@ -1,8 +1,8 @@
 import type { fromMarkdown } from "mdast-util-from-markdown";
-import { toString as markdownText } from "mdast-util-to-string";
 import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from "react";
 import { Link, useHref, useNavigate } from "react-router-dom";
 import MarkdownPreview from "@uiw/react-markdown-preview";
+import { repeatedDocumentTitle } from "../../markdown/document-title.ts";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
@@ -43,8 +43,8 @@ function treatHtmlAsText(this: { data(): object }): void {
 // The record title is already above the document. Keep the source intact for editing.
 function omitRepeatedHeading(title: string) {
 	return () => (tree: ReturnType<typeof fromMarkdown>) => {
-		const first = tree.children[0];
-		if (first?.type === "heading" && first.depth === 1 && markdownText(first).trim() === title.trim()) {
+		const first = repeatedDocumentTitle(tree, title);
+		if (first) {
 			// The preview's later plugins still need the heading to assign unique anchor IDs.
 			first.data = { ...first.data, hProperties: { ...first.data?.hProperties, "data-record-title": "true" } };
 		}

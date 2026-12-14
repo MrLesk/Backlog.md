@@ -1,5 +1,6 @@
 import blessed, { box, list, markdownview } from "neo-neo-bblessed";
 import { buildDecisionLineage, resolveDecisionCapabilities } from "../../core/record-lifecycle.ts";
+import { getAdditionalDecisionMarkdown } from "../../markdown/structured-sections.ts";
 import type { Decision } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { getDecisionStatusValues } from "../../utils/decision-status.ts";
@@ -68,10 +69,8 @@ function formatDecisionMarkdown(decision: Decision, allDecisions: readonly Decis
 	appendSection(sections, "Consequences", decision.consequences);
 	appendSection(sections, "Alternatives", decision.alternatives);
 
-	const body =
-		sections.length > 0
-			? sections.join("\n").trim()
-			: decision.rawContent?.trim() || "*No decision details recorded yet.*";
+	sections.push(getAdditionalDecisionMarkdown(decision.rawContent));
+	const body = sections.join("\n").trim() || "*No decision details recorded yet.*";
 
 	return `# ${decision.title}\n\n${meta.join(" · ")}\n\n---\n\n${body}`;
 }

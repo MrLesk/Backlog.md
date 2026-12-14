@@ -14,6 +14,7 @@ import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import { formatTaskPlainText } from "../formatters/task-plain-text.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
+import { documentBodyForDisplay } from "../markdown/document-title.ts";
 import { relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
@@ -355,7 +356,7 @@ async function formatSearchHitPreview(hit: ScopedSearchHit, workspaceRoot: strin
 			if (task) return header + formatTaskPlainText(await loadTaskDetail(core, task));
 		} else if (hit.type === "document") {
 			const doc = await core.getDocument(hit.id);
-			if (doc) return `${header}${doc.title}\n\n${doc.rawContent ?? ""}`;
+			if (doc) return `${header}${doc.title}\n\n${documentBodyForDisplay(doc)}`;
 		} else if (hit.type === "decision") {
 			const dec = await core.getDecisionForView(hit.id);
 			if (dec) return header + formatDecisionPlainText(dec);

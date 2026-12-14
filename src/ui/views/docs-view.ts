@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import blessed, { box, list, markdownview } from "neo-neo-bblessed";
 import { resolveDocumentCapabilities } from "../../core/record-lifecycle.ts";
+import { documentBodyForDisplay } from "../../markdown/document-title.ts";
 import type { Document } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../components/action-bar.ts";
@@ -28,7 +29,7 @@ function formatDocMarkdown(doc: Document): string {
 		...(doc.labels?.length ? [`Labels: ${doc.labels.join(", ")}`] : []),
 		...(doc.archived ? ["State: Archived"] : []),
 	];
-	const body = doc.rawContent?.trim() || "*Empty document.*";
+	const body = documentBodyForDisplay(doc).trimEnd() || "*Empty document.*";
 	return `# ${doc.title}\n\n${meta.join(" · ")}\n\n---\n\n${body}`;
 }
 
