@@ -55,6 +55,25 @@ export interface GitIndexEntry {
 	stage: number;
 }
 
+/** --name-status -z writes a path after D and a pair after R. A reused path has no unique destination. */
+function fileMoves(output: string): Map<string, string | undefined> {
+	const fields = output.split("\0");
+	const moves = new Map<string, string | undefined>();
+	for (let i = 0; i < fields.length - 1; ) {
+		const status = fields[i++];
+		const from = fields[i++];
+		const to = status?.startsWith("R") ? fields[i++] : undefined;
+		if (!from) continue;
+		if (!to || moves.has(from)) {
+			moves.set(from, undefined);
+		} else {
+			// Git lists the newest changes first. Only later moves can affect this destination.
+			moves.set(from, moves.has(to) ? moves.get(to) : to);
+		}
+	}
+	return moves;
+}
+
 function indexEntriesEqual(left: readonly GitIndexEntry[], right: readonly GitIndexEntry[]): boolean {
 	return (
 		left.length === right.length &&
@@ -930,6 +949,18 @@ export class GitOperations {
 			blobs.set(record.slice(tab + 1), { id: oid, isSymlink: mode === "120000" });
 		}
 		return blobs;
+	}
+
+	/** Find the current names of missing project files, using only renames reported by Git. */
+	async renamedFiles(paths: string[]): Promise<string[]> {
+		if (!paths.length || !(await this.isRepository())) return [];
+		const flags = ["--relative", "--find-renames", "--diff-filter=RD", "--name-status", "-z"];
+		const [staged, history] = await Promise.all([
+			this.execGit(["diff", "--cached", ...flags, "HEAD"], { readOnly: true }),
+			this.execGit(["log", "--first-parent", "--format=", ...flags], { readOnly: true }),
+		]);
+		const moves = fileMoves(staged.stdout + history.stdout);
+		return paths.map((file) => moves.get(file)).filter((file): file is string => file !== undefined);
 	}
 
 	async hashFile(filePath: string): Promise<string | null> {

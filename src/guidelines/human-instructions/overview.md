@@ -32,6 +32,8 @@ After a manual install or upgrade, confirm that `groma web --help` lists `--no-s
 
 Select an element and open **Tasks** to see related work. From a task, follow a linked element back to the map. In terminal task details, press **Ctrl+G** or click **Architecture** to read saved links even without the Groma executable. **Esc** returns to the task.
 
+When Git confirms a file rename, Architecture follows the move to the current component. The task keeps the original path in its references and modified files. Search with that recorded path.
+
 ## Rules of engagement
 
 - Do not edit Backlog task, draft, document, decision, or milestone files by hand; CLI commands keep IDs, filenames, frontmatter, and relationships consistent.

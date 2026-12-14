@@ -736,6 +736,76 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		},
 	);
 
+	it("follows Git moves in task architecture without changing the saved task", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, filesystemOnly: false, remoteOperations: false });
+		await $`git init -b main`.cwd(testDir).quiet();
+		await Bun.write(join(testDir, "src/old cart.ts"), "export const cart = 1;");
+		await Bun.write(join(testDir, "inventory"), "export const items = [];");
+		await Bun.write(join(testDir, "src/old.ts"), "export const retired = true;");
+		await Bun.write(join(testDir, "src/link.ts"), "export const link = true;");
+		await Bun.write(join(testDir, "src/list.ts"), "export const archive = true;");
+		await $`git add src inventory`.cwd(testDir).quiet();
+		await $`git commit -m initial`.cwd(testDir).quiet();
+		const { filePath } = await core.createTaskFromInput({
+			title: "Edit cart",
+			modifiedFiles: ["src/old cart.ts", "src/old.ts", "src/link.ts"],
+			references: ["inventory"],
+		});
+		if (!filePath) throw new Error("Missing saved task");
+		const original = await Bun.file(filePath).text();
+		await $`git mv "src/old cart.ts" src/checkout.ts`.cwd(testDir).quiet();
+		await $`git mv src/link.ts src/destination.ts`.cwd(testDir).quiet();
+		// The previous list moved before inventory arrived at that path.
+		await $`git mv src/list.ts src/archive.ts`.cwd(testDir).quiet();
+		await $`git commit -m moved`.cwd(testDir).quiet();
+		await $`git rm src/old.ts src/destination.ts`.cwd(testDir).quiet();
+		await $`git commit -m removed`.cwd(testDir).quiet();
+		// Neither a reused source nor a reused destination identifies the original code.
+		await Bun.write(join(testDir, "src/destination.ts"), "export const different = true;");
+		await Bun.write(join(testDir, "src/old.ts"), "export const replacement = true;");
+		await $`git add src`.cwd(testDir).quiet();
+		await $`git commit -m unrelated`.cwd(testDir).quiet();
+		await mkdir(join(testDir, "other"));
+		await $`git mv src/old.ts other/old.ts`.cwd(testDir).quiet();
+		await $`git mv src/checkout.ts src/basket.ts`.cwd(testDir).quiet();
+		await $`git mv inventory src/list.ts`.cwd(testDir).quiet();
+		const directory = join(testDir, "groma");
+		await Bun.write(join(directory, "index.md"), "# Shop");
+		for (const [id, file] of [
+			["cart", "src/basket.ts"],
+			["items", "src/list.ts"],
+			["other", "other/old.ts"],
+			["replacement", "src/destination.ts"],
+		]) {
+			await Bun.write(
+				join(directory, "systems/shop/components", `${id}.md`),
+				`---\ntype: C4 Component\ntitle: Shop ${id}\ngroma:\n  id: ${id}\n  code:\n    - file: ${file}\n---\n`,
+			);
+		}
+
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Ctrl+G"));
+			harness.typeText("\x07");
+			await harness.waitFor(() => /Shop cart|No saved architecture/.test(harness.getText()));
+			expect(harness.getText()).toContain("Shop cart");
+			expect(harness.getText()).toContain("src/basket.ts");
+			expect(harness.getText()).toContain("Shop items");
+			expect(harness.getText()).not.toContain("Shop other");
+			expect(harness.getText()).not.toContain("Shop replacement");
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("Ctrl+G"));
+			harness.typeText("q");
+			await shell;
+			expect(await Bun.file(filePath).text()).toBe(original);
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it("reads the selected task's saved architecture from Tasks and Kanban and returns to the same details", async () => {
 		const directory = join(testDir, ".groma");
 		const components = join(directory, "systems/web/containers/site/components");

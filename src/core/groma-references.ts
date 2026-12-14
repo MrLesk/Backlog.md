@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
+import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { GROMA_ELEMENT_TYPES, type GromaReference } from "../types/groma.ts";
 
@@ -22,14 +23,31 @@ interface SavedElement extends GromaReference {
 	files: string[];
 }
 
-function matchingFiles(code: unknown, paths: Set<string>): string[] {
+function sourceFiles(code: unknown): string[] {
 	const matches = new Set<string>();
 	if (Array.isArray(code)) {
 		for (const source of code) {
-			if (paths.has(source?.file)) matches.add(source.file);
+			if (typeof source?.file === "string") matches.add(source.file);
 		}
 	}
 	return [...matches];
+}
+
+async function addRenamedPaths(files: FileSystem, paths: Set<string>, matchedIds: Set<string>): Promise<void> {
+	const missing = [...paths].filter(
+		(path) =>
+			!matchedIds.has(path) &&
+			!isAbsolute(path) &&
+			!path.split(/[\\/]/).includes("..") &&
+			!existsSync(join(files.rootDir, path)),
+	);
+	if (!missing.length) return;
+	const git = new GitOperations(files.rootDir, null, () => files.loadConfig());
+	// Git is optional. Exact saved links still work in an empty or unavailable checkout.
+	const renamed = await git.renamedFiles(missing).catch(() => []);
+	for (const file of renamed) {
+		if (existsSync(join(files.rootDir, file))) paths.add(file);
+	}
 }
 
 /** Source ownership requires reading every element. Only look it up when the user requests it. */
@@ -54,8 +72,7 @@ export async function readGromaElements(
 			const kind = typeof data.type === "string" && GROMA_ELEMENT_TYPES.get(data.type);
 			const meta = data.groma;
 			if (!kind || !meta || typeof meta !== "object" || !("id" in meta) || typeof meta.id !== "string") continue;
-			const matches = "code" in meta ? matchingFiles(meta.code, paths) : [];
-			if (!ids.has(meta.id) && !matches.length) continue;
+			if (!paths.size && !ids.has(meta.id)) continue;
 			elements.push({
 				id: meta.id,
 				kind,
@@ -63,11 +80,19 @@ export async function readGromaElements(
 				status: typeof data.status === "string" ? data.status : "",
 				description: typeof data.description === "string" ? data.description : "",
 				body: content.trim(),
-				files: matches,
+				files: paths.size && "code" in meta ? sourceFiles(meta.code) : [],
 			});
 		} catch {
 			// A missing or unreadable architecture record must not prevent opening the task.
 		}
 	}
-	return elements;
+	if (!paths.size) return elements;
+
+	// An extensionless file at the project root can look like an ID. Resolve exact IDs first.
+	const matchedIds = new Set(elements.filter((element) => ids.has(element.id)).map((element) => element.id));
+	await addRenamedPaths(files, paths, matchedIds);
+	for (const element of elements) {
+		element.files = element.files.filter((file) => paths.has(file));
+	}
+	return elements.filter((element) => ids.has(element.id) || element.files.length);
 }
