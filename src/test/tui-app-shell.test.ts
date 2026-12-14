@@ -687,6 +687,38 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it.each(["tasks", "kanban"] as const)(
+		"keeps the feedback filter clickable without offering task actions on an empty %s view",
+		async (initialTab) => {
+			const { task } = await core.createTaskFromInput({ title: "Check cart", status: "To Do" });
+			const harness = createHeadlessHarness(80, 24);
+			const shell = runBacklogTuiShell({ core, initialTab, screen: harness.screen, exitOnQuit: false });
+			try {
+				await harness.waitFor(() => harness.getText().includes("Check cart"));
+				harness.typeText("u");
+				await harness.waitFor(() => !harness.getText().includes("Check cart"));
+				const taskActions = /\[(?:E|W|C|A|Y|M|Enter)\]/;
+				expect(harness.getText()).not.toMatch(taskActions);
+
+				const switchingToTasks = initialTab === "kanban";
+				harness.typeText(switchingToTasks ? "3" : "2");
+				const feedbackKey = switchingToTasks ? "[U]" : "/U]";
+				await harness.waitFor(() => harness.getText().includes(feedbackKey));
+				expect(harness.getText()).not.toMatch(taskActions);
+				harness.resizeWidth(64);
+				const row = harness.getLines().findIndex((line) => line.includes(feedbackKey));
+				expect(row).toBeGreaterThan(0);
+				harness.click(harness.getLine(row).indexOf(feedbackKey) + 1, row);
+				await harness.waitFor(() => harness.getText().includes(task.id));
+				expect(harness.getText()).toContain("[E]Edit");
+				harness.typeText("q");
+				await shell;
+			} finally {
+				harness.destroy();
+			}
+		},
+	);
+
 	it("opens the filter named by the clicked key and keeps the last shortcuts visible after resize", async () => {
 		await core.createTaskFromInput({ title: "Check footer", status: "To Do", labels: ["design"] });
 		const harness = createHeadlessHarness(110, 30);

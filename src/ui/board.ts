@@ -1021,6 +1021,7 @@ export async function renderBoardTui(
 				);
 			} else {
 				const base = getBoardFooterContent({
+					hasSelection: getSelectedTaskId() !== undefined,
 					hasRepoSwitcher: Boolean(options?.superprojectSwitcher),
 					hasStats: Boolean(options?.onStatisticsPress),
 				});

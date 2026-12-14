@@ -484,7 +484,7 @@ export async function viewTaskEnhanced(
 	}
 
 	// Filters must run on the first render even when returning to a chosen task from the board.
-	// applyFilters keeps that task if visible, otherwise it selects the first matching row.
+	// Keep that task if visible, otherwise select the first matching row.
 	const filtersActive = Boolean(
 		searchQuery ||
 			statusFilter.length > 0 ||
@@ -651,8 +651,7 @@ export async function viewTaskEnhanced(
 		height: `100%-${getHeaderHeight() + 1}`,
 		border: ROUNDED_BORDER,
 		style: { bg: "default", border: { fg: theme.borderMuted } },
-		// Every task is listed until a filter or a limit narrows the list; applyFilters() then sets
-		// the count of the rows that are left.
+		// renderFilteredRows replaces the total with the number of matching rows.
 		label: `\u00A0Tasks (${allTasks.length})\u00A0`,
 	}) as BoxInterface;
 
@@ -739,13 +738,7 @@ export async function viewTaskEnhanced(
 	function focusTaskList(targetIndex?: number): void {
 		if (isExternalOverlayOpen()) return;
 		if (!taskList) {
-			if (descriptionBox) {
-				currentFocus = "detail";
-				setActivePane("detail");
-				descriptionBox.focus();
-				updateHelpBar();
-				screen.render();
-			}
+			focusDetailPane();
 			return;
 		}
 		currentFocus = "list";
@@ -831,7 +824,10 @@ export async function viewTaskEnhanced(
 	function applyFilters() {
 		filteredTasks = listRows();
 		formatRow = taskRowFormatter();
+		renderFilteredRows();
+	}
 
+	function renderFilteredRows() {
 		// Update the task list label
 		if (taskListPane.setLabel) {
 			taskListPane.setLabel(
@@ -1319,6 +1315,7 @@ export async function viewTaskEnhanced(
 
 		let content = "";
 
+		const hasSelection = noResultsMessage === null;
 		const filterFocus = filterHeader.getCurrentFocus();
 		if (currentFocus === "filters" && filterFocus) {
 			if (filterFocus === "search") {
@@ -1327,12 +1324,12 @@ export async function viewTaskEnhanced(
 			} else {
 				content = " {cyan-fg}[Enter/Space]{/}Open Picker | {cyan-fg}[←/→]{/}Prev/Next | {cyan-fg}[Esc]{/}Back";
 			}
-		} else if (currentFocus === "detail") {
+		} else if (currentFocus === "detail" && hasSelection) {
 			content =
 				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[C]{/}Comment | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
 		} else {
-			// Task list help
 			content = getTaskListFooterContent({
+				hasSelection,
 				hasRepoSwitcher: Boolean(options.superprojectSwitcher),
 			});
 		}
@@ -1758,9 +1755,6 @@ export async function viewTaskEnhanced(
 		if (options.exitOnQuit !== false) process.exit(0);
 	});
 
-	// Initial setup
-	updateHelpBar();
-
 	// The rows the list shows. applyFilters() replaces them whenever the tasks or the filters change.
 	let filteredTasks = listRows();
 	let formatRow = taskRowFormatter();
@@ -1769,9 +1763,10 @@ export async function viewTaskEnhanced(
 	// rows (a draft opened in a project without tasks, for example). Otherwise it starts on its
 	// first row.
 	if (startOnFirstRow || filtersActive) {
-		applyFilters();
+		renderFilteredRows();
 	} else {
 		taskList = createTaskList();
+		refreshDetailPane();
 	}
 	options.subscribeUpdates?.((nextTasks, nextStatuses, nextLabels, nextSelectedTask, readinessTasks) => {
 		if (readinessTasks) readinessSnapshot = readinessTasks;
@@ -1792,19 +1787,13 @@ export async function viewTaskEnhanced(
 		}
 		applyFilters();
 	});
-	refreshDetailPane();
 
 	if (options.startWithSearchFocus) {
 		filterHeader.focus("search");
 	} else if (options.startWithDetailFocus) {
-		if (descriptionBox) {
-			focusDetailPane();
-		}
+		focusDetailPane();
 	} else {
-		// Focus the task list initially and highlight it
-		if (taskList) {
-			focusTaskList();
-		}
+		focusTaskList();
 	}
 
 	options.onMounted?.({

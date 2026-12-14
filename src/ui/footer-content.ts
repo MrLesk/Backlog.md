@@ -7,19 +7,26 @@ import { stripBlessedTags, visibleWidth } from "neo-neo-bblessed";
  * The bound key is the lowercase letter (some actions also bind an explicit `S-` variant,
  * which is how Shift+letter is delivered).
  */
-export function getBoardFooterContent(
-	options: { hasRepoSwitcher?: boolean; hasStats?: boolean; tabHint?: string } = {},
-): string {
-	const tabLabel = options.tabHint ?? "View";
-	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
-	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
-	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+interface TaskFooterOptions {
+	hasRepoSwitcher: boolean;
+	hasSelection: boolean;
 }
 
-export function getTaskListFooterContent(options: { hasRepoSwitcher?: boolean; tabHint?: string } = {}): string {
-	const tabLabel = options.tabHint ?? "View";
+export function getBoardFooterContent(options: TaskFooterOptions & { hasStats: boolean }): string {
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
-	return ` {cyan-fg}[Tab]{/}${tabLabel}${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
+	const taskActions = options.hasSelection
+		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
+		: "";
+	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+}
+
+export function getTaskListFooterContent(options: TaskFooterOptions): string {
+	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
+	const taskActions = options.hasSelection
+		? " | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
+		: " | {cyan-fg}[N]{/}New";
+	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export interface FooterHitZone {
