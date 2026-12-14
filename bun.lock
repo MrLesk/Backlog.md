@@ -31,7 +31,7 @@
         "mdast-util-from-markdown": "2.1.0",
         "mdast-util-to-string": "4.0.0",
         "mermaid": "12.3.0",
-        "neo-neo-bblessed": "2.0.0",
+        "neo-neo-bblessed": "2.0.1",
         "picocolors": "1.1.1",
         "proper-lockfile": "4.1.2",
         "react": "19.3.1",
@@ -673,7 +673,7 @@
 
     "ms": ["ms@2.1.3", "", {}, "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=="],
 
-    "neo-neo-bblessed": ["neo-neo-bblessed@2.0.0", "", { "peerDependencies": { "@xterm/headless": "^5.5.0", "node-pty": "^1.0.0" }, "optionalPeers": ["@xterm/headless", "node-pty"] }, "sha512-Z8y2Yesofa6OOMx1De6JV+vNKdrwhqbLLNo3Pcif7yuf08VvNfGDvuMzafXQ/Gbl8MSX4gFqe+/0wNeYdMpBeA=="],
+    "neo-neo-bblessed": ["neo-neo-bblessed@2.0.1", "", { "peerDependencies": { "@xterm/headless": "^5.5.0", "node-pty": "^1.0.0" }, "optionalPeers": ["@xterm/headless", "node-pty"] }, "sha512-qARME/B1fnCzMSuAr102grX8byt2Im2Egk2xA/UlJSFOSmDL2M0pzOZcQHEyUXKkxhkrf6NJhu1e3skl24OLrw=="],
 
     "nth-check": ["nth-check@2.1.1", "", { "dependencies": { "boolbase": "^1.0.0" } }, "sha512-lqjrjmaOoAnWfMmBPL+XNnynZh2+swxiX3WUE0s4yEHI6m+AwrK2UZOimIRl3X/4QctVqS8AiZjFqyOGrMXb/w=="],
 
