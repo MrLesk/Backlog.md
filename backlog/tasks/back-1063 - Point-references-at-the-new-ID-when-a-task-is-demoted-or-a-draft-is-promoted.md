@@ -4,6 +4,9 @@ title: Point references at the new ID when a task is demoted or a draft is promo
 status: To Do
 assignee: []
 created_date: '2026-12-15T22:38:43Z'
+updated_date: '2026-12-15T22:57:33Z'
+field_updated_at:
+  content: '2026-12-15T22:57:33.039Z'
 labels: []
 dependencies:
   - BACK-1059
@@ -40,3 +43,9 @@ Demoting a task or promoting a draft gives it a new ID. Today demote removes eve
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+From the BACK-1021 review (2026-12-15): demoteTask returns a result object while promoteDraft returns the bare Task, and a module-local TaskDemotionResult sits next to TaskEditResult. When references start following the new ID, give demote and promote one result type that names the new record and the records changed.
+<!-- SECTION:NOTES:END -->
