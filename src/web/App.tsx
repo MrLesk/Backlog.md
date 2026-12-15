@@ -54,7 +54,6 @@ import { readActivePanelRecord } from './lib/record-panel';
 import { documentStoreKey } from '../utils/document-id';
 import { reconcileById } from './utils/reconcile';
 import { parseBrowserLoadingState } from '../utils/browser-loading-state';
-import { browserTaskRow } from '../utils/browser-task-list';
 
 export function AppContent({
   overviewTask = false,
@@ -393,7 +392,7 @@ export function AppContent({
   const applyReorderedTasks = useCallback((updatedTasks: Task[], requestTask: Task) => {
     const current = tasksRef.current;
     if (current.find((task) => task.id === requestTask.id) !== requestTask) return;
-    const updatesById = new Map(updatedTasks.map((task) => [task.id, browserTaskRow(task)]));
+    const updatesById = new Map(updatedTasks.map((task) => [task.id, task]));
     let statusChanged = false;
     const next = current.map((task) => {
       const update = updatesById.get(task.id);

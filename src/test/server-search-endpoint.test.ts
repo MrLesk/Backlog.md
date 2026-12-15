@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
+import type { StatisticsSnapshot } from "../core/statistics-model.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Decision, Document, Milestone, SearchResult, Task } from "../types/index.ts";
@@ -75,6 +76,17 @@ const customPriorityTask: Task = {
 	modifiedFiles: ["src/server/index.ts"],
 };
 
+const draftTask: Task = {
+	id: "DRAFT-1",
+	title: "Server search draft",
+	status: "Draft",
+	assignee: [],
+	createdDate: "2025-09-20 12:00",
+	labels: [],
+	dependencies: [],
+	description: "Draft body for the browser",
+};
+
 describe("BacklogServer search endpoint", () => {
 	beforeEach(async () => {
 		TEST_DIR = createUniqueTestDir("server-search");
@@ -141,31 +153,50 @@ describe("BacklogServer search endpoint", () => {
 		expect(finalTypes.has("decision")).toBe(true);
 	});
 
-	it("omits only the raw task body from browser collections and keeps full records available", async () => {
-		const rows = "taskFields=parsed";
-		const search = "/api/search?includeReadiness=true";
-		const results = await fetchJson<SearchResult[]>(`${search}&${rows}`);
-		const full = await fetchJson<SearchResult[]>(search);
-		const match = full.find((result) => result.type === "task" && result.task.id === baseTask.id);
-		if (match?.type !== "task") throw new Error("Missing task in search results");
-		expect(match.task.rawContent).toContain(baseTask.description);
-		expect(results).toEqual(
-			full.map((result) => {
-				if (result.type !== "task") return result;
-				const { rawContent: _, ...task } = result.task;
-				return { ...result, task };
+	it("leaves the Markdown source out of every task and draft collection and keeps it on one-task reads", async () => {
+		await filesystem.saveDraft({ ...draftTask });
+		const search = await fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
+		const tasks = await fetchJson<Task[]>("/api/tasks");
+		const drafts = await fetchJson<Task[]>("/api/drafts");
+		const overview = await fetchJson<{ tasks: Task[]; drafts: Task[] }>("/api/overview?records=true");
+		const statistics = await fetchJson<StatisticsSnapshot>("/api/statistics");
+		const reorder = await fetchJson<{ task: Task; changedTasks: Task[] }>(
+			"/api/tasks/reorder",
+			postJson({
+				taskId: baseTask.id,
+				targetStatus: baseTask.status,
+				orderedTaskIds: [dependentTask.id, baseTask.id, customPriorityTask.id],
 			}),
 		);
+		const move = await fetchJson<{ tasks: Task[]; changedTasks: Task[] }>(
+			"/api/tasks/move",
+			postJson({ taskIds: [customPriorityTask.id], targetStatus: "Done" }),
+		);
 
-		const tasks = await fetchJson<Task[]>(`/api/tasks?${rows}`);
-		const overview = await fetchJson<{ tasks: Task[] }>(`/api/overview?records=true&${rows}`);
-		for (const collection of [tasks, overview.tasks]) {
-			const task = collection.find((item) => item.id === baseTask.id);
-			expect(task?.description).toBe(baseTask.description);
-			expect(task).not.toHaveProperty("rawContent");
-		}
+		const collections: Record<string, Task[]> = {
+			search: search.flatMap((result) => (result.type === "task" ? [result.task] : [])),
+			tasks,
+			drafts,
+			overviewTasks: overview.tasks,
+			overviewDrafts: overview.drafts,
+			// The fixture tasks are old and one waits on another; the workspace statistics test covers recent activity.
+			staleTasks: statistics.projectHealth.staleTasks,
+			blockedTasks: statistics.projectHealth.blockedTasks,
+			reorder: [reorder.task, ...reorder.changedTasks],
+			move: [...move.tasks, ...move.changedTasks],
+		};
+		const namesWhere = (matches: (rows: Task[]) => boolean) =>
+			Object.entries(collections)
+				.filter(([, rows]) => matches(rows))
+				.map(([name]) => name);
+		expect(namesWhere((rows) => rows.length === 0)).toEqual([]);
+		expect(namesWhere((rows) => rows.some((row) => "rawContent" in row))).toEqual([]);
+		expect(tasks.find((task) => task.id === baseTask.id)?.description).toBe(baseTask.description);
+
 		const detail = await fetchJson<Task>(`/api/tasks/${baseTask.id}`);
-		expect(detail.rawContent).toBe(match.task.rawContent);
+		expect(detail.rawContent).toContain(baseTask.description);
+		const draftDetail = await fetchJson<Task>(`/api/tasks/${draftTask.id}`);
+		expect(draftDetail.rawContent).toContain(draftTask.description);
 	});
 
 	it("refreshes task refs only when the requested result types include tasks", async () => {
@@ -890,6 +921,10 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 		throw new Error(`Request failed: ${response.status}`);
 	}
 	return response.json();
+}
+
+function postJson(body: unknown): RequestInit {
+	return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 async function createMilestoneViaApi(title: string): Promise<Milestone> {

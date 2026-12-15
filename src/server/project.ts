@@ -19,7 +19,6 @@ import { isCreateLockError, isTaskLockError, ProjectFileError } from "../file-sy
 import { backgroundRefresh } from "../git/refresh.ts";
 import type { Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
-import { browserTaskRow, requestsParsedTasks } from "../utils/browser-task-list.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
@@ -31,6 +30,7 @@ import { TaskChangedError } from "../utils/task-revision.ts";
 import { projectPageBase } from "../web/lib/workspace.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { duplicateGroupRows, statisticsWithTaskRows, taskRow } from "./task-rows.ts";
 
 // Regex pattern to match any prefix (letters followed by dash)
 const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
@@ -274,8 +274,7 @@ export class BrowserProject {
 					return readWorkspaceProjectCounts(this.core, query.get("draftCount") === "true");
 				}
 				const data = await readWorkspaceProjectData(this.core);
-				if (!requestsParsedTasks(query)) return data;
-				return { ...data, tasks: data.tasks.map(browserTaskRow), drafts: data.drafts.map(browserTaskRow) };
+				return { ...data, tasks: data.tasks.map(taskRow), drafts: data.drafts.map(taskRow) };
 			});
 			return Response.json(overview);
 		} catch (error) {
@@ -283,6 +282,7 @@ export class BrowserProject {
 		}
 	}
 
+	/** A route that answers with several tasks or drafts sends each through `taskRow` (src/server/task-rows.ts). */
 	routes() {
 		return {
 			...new BrowserRecords(
@@ -540,7 +540,7 @@ export class BrowserProject {
 			refreshCrossBranch,
 		});
 
-		return Response.json(requestsParsedTasks(url.searchParams) ? tasks.map(browserTaskRow) : tasks);
+		return Response.json(tasks.map(taskRow));
 	}
 
 	private async handleSearch(req: Request): Promise<Response> {
@@ -598,9 +598,8 @@ export class BrowserProject {
 			}
 
 			const results = await this.core.searchRecords(normalized.request);
-			if (!requestsParsedTasks(url.searchParams)) return Response.json(results);
 			return Response.json(
-				results.map((result) => (result.type === "task" ? { ...result, task: browserTaskRow(result.task) } : result)),
+				results.map((result) => (result.type === "task" ? { ...result, task: taskRow(result.task) } : result)),
 			);
 		} catch (error) {
 			console.error("Error performing search:", error);
@@ -942,7 +941,7 @@ export class BrowserProject {
 			const drafts = archived
 				? await this.core.filesystem.listArchivedDrafts()
 				: await this.core.filesystem.listDrafts();
-			return Response.json(drafts);
+			return Response.json(drafts.map(taskRow));
 		} catch (error) {
 			console.error("Error listing drafts:", error);
 			return Response.json([]);
@@ -1188,7 +1187,7 @@ export class BrowserProject {
 				commitMessage: `Reorder tasks in ${targetStatus}`,
 			});
 
-			return Response.json({ success: true, task: updatedTask, changedTasks });
+			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
@@ -1230,7 +1229,12 @@ export class BrowserProject {
 				commitMessage: `Move ${taskIds.length} tasks to ${targetStatus}`,
 			});
 
-			return Response.json({ success: failures.length === 0, tasks: movedTasks, changedTasks, failures });
+			return Response.json({
+				success: failures.length === 0,
+				tasks: movedTasks.map(taskRow),
+				changedTasks: changedTasks.map(taskRow),
+				failures,
+			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
@@ -1244,7 +1248,8 @@ export class BrowserProject {
 	private async handleGetDuplicateTasks(): Promise<Response> {
 		try {
 			await this.ensureServicesReady();
-			return Response.json(await this.core.previewProjectDuplicateIdRepair());
+			const plan = await this.core.previewProjectDuplicateIdRepair();
+			return Response.json({ ...plan, groups: duplicateGroupRows(plan.groups) });
 		} catch (error) {
 			return Response.json({ error: String(error) }, { status: 500 });
 		}
@@ -1261,7 +1266,7 @@ export class BrowserProject {
 			if ((result.remainingContentGroups?.length ?? 0) === 0 && result.changes.some((change) => Boolean(change.kind))) {
 				this.broadcastDataUpdated();
 			}
-			return Response.json(result);
+			return Response.json({ ...result, remainingGroups: duplicateGroupRows(result.remainingGroups) });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const status = message.includes("changed after the preview") ? 409 : 400;
@@ -1361,7 +1366,7 @@ export class BrowserProject {
 				currentConfig,
 			});
 
-			return Response.json(statistics);
+			return Response.json(statisticsWithTaskRows(statistics));
 		} catch (error) {
 			console.error("Error getting statistics:", error);
 			return Response.json({ error: "Failed to get statistics" }, { status: 500 });

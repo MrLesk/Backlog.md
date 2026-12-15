@@ -35,6 +35,7 @@ import { GROMA_PLUGIN_PREFIX, GROMA_WORK_ROUTE_PREFIX, GromaPluginHost, hasGroma
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
 import { BrowserRecords } from "./record-routes.ts";
+import { statisticsWithTaskRows } from "./task-rows.ts";
 
 const NO_STORE_HEADERS = {
 	"Cache-Control": "no-store, max-age=0, must-revalidate",
@@ -322,6 +323,7 @@ export class BacklogServer {
 		return Response.json({ error: "Workspace project changed. Reload the workspace." }, { status: 409 });
 	}
 
+	/** A route that answers with several tasks or drafts sends each through `taskRow` (src/server/task-rows.ts). */
 	private routes(rejectUntrustedBrowserRequest: (req: Request) => Response | undefined): Routes {
 		const routes: Routes = { "/": spaIndexHtml };
 		// Bun serves these handlers without going through fetch. Only the static shell contains no project data.
@@ -378,7 +380,8 @@ export class BacklogServer {
 							);
 						}
 						const scopeSelector = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
-						return Response.json(await loadWorkspaceStatistics(workspaceTarget, { scopeSelector, windowDays }));
+						const statistics = await loadWorkspaceStatistics(workspaceTarget, { scopeSelector, windowDays });
+						return Response.json(statisticsWithTaskRows(statistics));
 					} catch (error) {
 						console.error("Error getting workspace statistics:", error);
 						return Response.json(
@@ -528,9 +531,11 @@ export class BacklogServer {
 										{ status: 400 },
 									);
 								}
-								return Response.json(
-									await loadWorkspaceStatistics(workspaceTarget, { scopeSelector: scopeId, windowDays }),
-								);
+								const statistics = await loadWorkspaceStatistics(workspaceTarget, {
+									scopeSelector: scopeId,
+									windowDays,
+								});
+								return Response.json(statisticsWithTaskRows(statistics));
 							} catch (error) {
 								console.error("Error getting scoped workspace statistics:", error);
 								return Response.json(

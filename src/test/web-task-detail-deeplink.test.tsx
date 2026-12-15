@@ -775,7 +775,7 @@ describe("task detail routes", () => {
 			dataSocket.deliver(JSON.stringify({ type: "loaded" }));
 			await Promise.resolve();
 		});
-		expect(activeRefresh.calls.filter((call) => call.url === "/api/search?taskFields=parsed&includeReadiness=true")).toHaveLength(1);
+		expect(activeRefresh.calls.filter((call) => call.url === "/api/search?includeReadiness=true")).toHaveLength(1);
 
 		await act(async () => {
 			activeRefresh.respond("active search", json(searchResults));
@@ -801,7 +801,7 @@ describe("task detail routes", () => {
 			await Promise.resolve();
 		});
 		await Promise.all(recovery.calls.map((call) => call.settledSignal));
-		expect(recovery.calls.filter((call) => call.url === "/api/search?taskFields=parsed&includeReadiness=true")).toHaveLength(1);
+		expect(recovery.calls.filter((call) => call.url === "/api/search?includeReadiness=true")).toHaveLength(1);
 		expect(container.querySelector("[aria-label='Loading tasks']")).toBeNull();
 		expect(container.textContent).toContain(tasks[0]?.title ?? "");
 		recovery.finish();

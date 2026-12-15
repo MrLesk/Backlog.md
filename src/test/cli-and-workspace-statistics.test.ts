@@ -7,6 +7,7 @@ import { Core } from "../core/backlog.ts";
 import type { StatisticsSnapshot } from "../core/statistics.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
+import type { Task } from "../types/index.ts";
 
 let tempRoots: string[] = [];
 let activeServers: BacklogServer[] = [];
@@ -233,6 +234,7 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(apiEnvelope.distributions).toBeDefined();
 
 		// 4. Workspace HTTP server routes (/workspace/api/statistics, /projects/platform/api/statistics, /statistics)
+		await apiCore.updateTaskFromInput(createdApiTask.task.id, { description: "Rotate signing keys without downtime." });
 		const server = new BacklogServer({
 			root,
 			file: join(root, "backlog", "config.yml"),
@@ -261,6 +263,19 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(domainStats.scope.kind).toBe("workspace");
 		expect(domainStats.scope.projectCount).toBe(2);
 		expect(domainStats.summary.totalTasks).toBe(4);
+		// The fixture tasks were created and one was edited during this run, so both routes list recent activity.
+		const recentLists: Record<string, Task[]> = {
+			workspaceCreated: rootStats.recentActivity.created,
+			workspaceUpdated: rootStats.recentActivity.updated,
+			platformCreated: domainStats.recentActivity.created,
+			platformUpdated: domainStats.recentActivity.updated,
+		};
+		const namesWhere = (matches: (tasks: Task[]) => boolean) =>
+			Object.entries(recentLists)
+				.filter(([, tasks]) => matches(tasks))
+				.map(([name]) => name);
+		expect(namesWhere((tasks) => tasks.length === 0)).toEqual([]);
+		expect(namesWhere((tasks) => tasks.some((task) => "rawContent" in task))).toEqual([]);
 
 		const spaRes = await fetch(`http://127.0.0.1:${port}/statistics`);
 		expect(spaRes.status).toBe(200);
