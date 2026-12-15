@@ -19,6 +19,15 @@ const MARKERS = {
 	end: "<!-- BACKLOG.MD GUIDELINES END -->",
 } as const;
 
+/**
+ * Backlog.md 1.16.0 to 1.57.4 wrote a block with these markers when a project was set up for its MCP server.
+ * 2.0 has no MCP server, so that block sends agents to tools that no longer exist.
+ */
+const RETIRED_MCP_MARKERS = {
+	start: "<!-- BACKLOG.MD MCP GUIDELINES START -->",
+	end: "<!-- BACKLOG.MD MCP GUIDELINES END -->",
+} as const;
+
 function hasBacklogGuidelines(content: string): boolean {
 	return content.includes(MARKERS.start);
 }
@@ -28,15 +37,62 @@ const managedAgentInstructions = `${MARKERS.start}
 ${CLI_AGENT_NUDGE}
 ${MARKERS.end}`;
 
-const managedBlockPattern = new RegExp(`^${RegExp.escape(MARKERS.start)}$.*?^${RegExp.escape(MARKERS.end)}$`, "gms");
+/**
+ * Finds whole blocks. A block counts only when its start and end markers each stand on their own line, so marker
+ * names quoted in prose stay text. The line break after the end marker is captured, so a removed block takes it along.
+ */
+function wholeBlockPattern(markers: { start: string; end: string }): RegExp {
+	return new RegExp(`^${RegExp.escape(markers.start)}$.*?^${RegExp.escape(markers.end)}$(\\r?\\n)?`, "gms");
+}
 
-function refreshManagedBlock(block: string): string {
+const managedBlockPattern = wholeBlockPattern(MARKERS);
+
+/** Returns `lfText` with CRLF line endings when `sample` uses them, so a file keeps its line endings. */
+function withLineEndingsOf(sample: string, lfText: string): string {
+	return sample.includes("\r\n") ? lfText.replaceAll("\n", "\r\n") : lfText;
+}
+
+/** The current managed block in place of `block`, followed by the line break that ended `block`. */
+function currentBlockReplacing(block: string, lineBreak = ""): string {
+	return `${withLineEndingsOf(block, managedAgentInstructions)}${lineBreak}`;
+}
+
+function refreshManagedBlock(block: string, lineBreak = ""): string {
 	if (block.includes(MARKERS.start, 1)) return block;
 	// Older installations may predate the version marker. Leave malformed markers alone.
 	const version = block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
 	if (!version && block.includes("backlog.md-instructions-version")) return block;
 	if (version && Bun.semver.order(version, CLI_AGENT_NUDGE_VERSION) >= 0) return block;
-	return block.includes("\r\n") ? managedAgentInstructions.replaceAll("\n", "\r\n") : managedAgentInstructions;
+	return currentBlockReplacing(block, lineBreak);
+}
+
+/**
+ * Leaves at most one current Backlog block among the whole blocks with `markers`: the first becomes the current
+ * block in place and later ones are removed. When `fileKeepsBacklogBlock` is true, the file already has the block
+ * that stays, so every one is removed.
+ */
+function keepOneCurrentBlock(
+	content: string,
+	markers: { start: string; end: string },
+	fileKeepsBacklogBlock: boolean,
+): string {
+	let blockKept = fileKeepsBacklogBlock;
+	return content.replace(wholeBlockPattern(markers), (block: string, lineBreak = "") => {
+		// A second start marker means the first one has no end marker of its own. Leave both alone.
+		if (block.includes(markers.start, 1)) return block;
+		if (blockKept) return "";
+		blockKept = true;
+		return currentBlockReplacing(block, lineBreak);
+	});
+}
+
+/**
+ * Turns a 1.x MCP block into the current Backlog block, in the same place. When the file already holds a Backlog
+ * block, that block stays and the MCP block is removed. Both the refresh and init run this first.
+ */
+function replaceRetiredMcpBlocks(content: string): string {
+	const fileHasBacklogBlock = content.match(managedBlockPattern) !== null;
+	return keepOneCurrentBlock(content, RETIRED_MCP_MARKERS, fileHasBacklogBlock);
 }
 
 /** Startup only updates existing registrations. Only init can add a block or create a file. */
@@ -45,7 +101,7 @@ export async function refreshAgentInstructions(projectRoot: string): Promise<voi
 		const file = join(projectRoot, name);
 		try {
 			const content = await readFile(file, "utf8");
-			const updated = content.replace(managedBlockPattern, refreshManagedBlock);
+			const updated = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
 			if (updated !== content) await writeFile(file, updated);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -53,54 +109,6 @@ export async function refreshAgentInstructions(projectRoot: string): Promise<voi
 			}
 		}
 	}
-}
-
-function stripGuidelineSection(content: string): { content: string; removed: boolean; firstIndex?: number } {
-	const { start, end } = MARKERS;
-	let removed = false;
-	let result = content;
-	let firstIndex: number | undefined;
-
-	while (true) {
-		const startIndex = result.indexOf(start);
-		if (startIndex === -1) {
-			break;
-		}
-
-		const endIndex = result.indexOf(end, startIndex);
-		if (endIndex === -1) {
-			break;
-		}
-
-		let removalStart = startIndex;
-		while (removalStart > 0 && (result[removalStart - 1] === " " || result[removalStart - 1] === "\t")) {
-			removalStart -= 1;
-		}
-		if (removalStart > 0 && result[removalStart - 1] === "\n") {
-			removalStart -= 1;
-			if (removalStart > 0 && result[removalStart - 1] === "\r") {
-				removalStart -= 1;
-			}
-		} else if (removalStart > 0 && result[removalStart - 1] === "\r") {
-			removalStart -= 1;
-		}
-
-		let removalEnd = endIndex + end.length;
-		if (removalEnd < result.length && result[removalEnd] === "\r") {
-			removalEnd += 1;
-		}
-		if (removalEnd < result.length && result[removalEnd] === "\n") {
-			removalEnd += 1;
-		}
-
-		if (firstIndex === undefined) {
-			firstIndex = removalStart;
-		}
-		result = result.slice(0, removalStart) + result.slice(removalEnd);
-		removed = true;
-	}
-
-	return { content: result, removed, firstIndex };
 }
 
 /**
@@ -112,20 +120,23 @@ export function resolveInitAgentInstructionFiles(projectRoot: string): AgentInst
 	return existsSync(join(projectRoot, "CLAUDE.md")) ? ["AGENTS.md", "CLAUDE.md"] : ["AGENTS.md"];
 }
 
+/**
+ * Init's merge. Returns the new file text, or null when nothing changes.
+ * - Whole Backlog blocks, by the refresh's own-line rule, become one current block in place. So init never cuts
+ *   from a start marker quoted in prose.
+ * - A start marker without a whole block (quoted in prose, or missing its end marker) leaves the file as it is.
+ * - A file without any start marker gets the block appended.
+ */
 function mergeGuidelineBlock(existingRaw: string, wrappedBlock: string): string | null {
-	const stripped = stripGuidelineSection(existingRaw);
-	if (stripped.removed) {
-		const insertAt = stripped.firstIndex ?? stripped.content.length;
-		const before = stripped.content.slice(0, insertAt);
-		const after = stripped.content.slice(insertAt);
-		const updated = `${before}${wrappedBlock}${after}`;
-		return updated === existingRaw ? null : updated;
+	const existing = replaceRetiredMcpBlocks(existingRaw);
+	let updated: string;
+	if (hasBacklogGuidelines(existing)) {
+		updated = keepOneCurrentBlock(existing, MARKERS, false);
+	} else {
+		const separator = existing && !existing.endsWith("\n") ? "\n" : "";
+		updated = `${existing}${withLineEndingsOf(existing, `${separator}${wrappedBlock}`)}`;
 	}
-	if (hasBacklogGuidelines(existingRaw)) {
-		return null;
-	}
-	const prefix = existingRaw && !existingRaw.endsWith("\n") ? `${existingRaw}\n` : existingRaw;
-	return `${prefix}${wrappedBlock}`;
+	return updated === existingRaw ? null : updated;
 }
 
 export async function addAgentInstructions(
