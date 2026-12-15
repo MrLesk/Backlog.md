@@ -122,6 +122,39 @@ describe("CLI milestone management", () => {
 		expect(task?.milestone).toBe("Legacy Release");
 	});
 
+	it("shows the milestone title with its ID in plain task and draft views", async () => {
+		const core = new Core(TEST_DIR);
+		const plainView = async (...args: string[]) =>
+			(await $`bun ${cliPath} ${args} --plain`.cwd(TEST_DIR).quiet()).stdout.toString();
+
+		await $`bun ${cliPath} milestone add "Release 1.0"`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} milestone add "Beta"`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} task create "Ship it" -m "Release 1.0"`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} task create "Try it" -m Beta`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} task create "Lost milestone" -m m-9`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} task create "Plan it" --draft -m "Release 1.0"`.cwd(TEST_DIR).quiet();
+
+		expect(await plainView("task", "view", "TASK-1")).toContain("Milestone: Release 1.0 (m-0)");
+		expect(await plainView("draft", "view", "DRAFT-1")).toContain("Milestone: Release 1.0 (m-0)");
+		expect(await plainView("task", "view", "TASK-3")).toContain("Milestone: m-9\n");
+
+		// The task stores the ID, so a rename shows up in the view without rewriting the task file.
+		const taskFile = (await core.filesystem.loadTask("task-1"))?.filePath ?? "";
+		const storedTask = await Bun.file(taskFile).text();
+		await $`bun ${cliPath} milestone rename m-0 "Release 2.0"`.cwd(TEST_DIR).quiet();
+		expect(await Bun.file(taskFile).text()).toBe(storedTask);
+		expect(await plainView("task", "view", "TASK-1")).toContain("Milestone: Release 2.0 (m-0)");
+
+		await $`bun ${cliPath} milestone archive Beta`.cwd(TEST_DIR).quiet();
+		expect(await plainView("task", "view", "TASK-2")).toContain("Milestone: Beta (m-1)");
+
+		const viewJson = await $`bun ${cliPath} task view TASK-1 --json`.cwd(TEST_DIR).quiet();
+		expect(viewJson.json().task.milestone).toBe("m-0");
+		const listJson = await $`bun ${cliPath} task list --json`.cwd(TEST_DIR).quiet();
+		const listed = listJson.json().tasks.find((task: { id: string }) => task.id === "TASK-1");
+		expect(listed.milestone).toBe("m-0");
+	});
+
 	it("removes milestones and clears matching task values by default", async () => {
 		const core = new Core(TEST_DIR);
 

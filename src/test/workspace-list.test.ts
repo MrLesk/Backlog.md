@@ -460,8 +460,14 @@ describe("workspace list and recursive discovery", () => {
 		const shopBe = await createProject("commerce/checkout/shop-be", ["To Do", "Done"]);
 		const authB = await createProject("identity/auth-api", ["To Do", "Done"]);
 
+		const launch = await shopFe.filesystem.createMilestone("Storefront launch");
 		const parentFe = (
-			await shopFe.createTaskFromInput({ title: "Checkout container", status: "In Progress", priority: "low" })
+			await shopFe.createTaskFromInput({
+				title: "Checkout container",
+				status: "In Progress",
+				priority: "low",
+				milestone: launch.id,
+			})
 		).task;
 		await shopFe.createTaskFromInput({
 			title: "Apple Pay button",
@@ -523,6 +529,8 @@ describe("workspace list and recursive discovery", () => {
 		const uniqueView = await cli(root, "task", "view", parentFe.id, "--plain");
 		expect(uniqueView.exitCode, uniqueView.stderr.toString()).toBe(0);
 		expect(uniqueView.stdout.toString()).toContain("Checkout container");
+		// The milestone resolves in the task's own project; the workspace root has no milestones.
+		expect(uniqueView.stdout.toString()).toContain("Milestone: Storefront launch (m-0)");
 
 		const collidingView = await cli(root, "task", "view", "WK-1", "--plain");
 		expect(collidingView.exitCode).toBe(1);

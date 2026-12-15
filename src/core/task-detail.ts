@@ -18,6 +18,7 @@ import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { Core } from "./backlog.ts";
 import type { Library } from "./content-reader.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
+import { type MilestoneRef, resolveMilestoneId } from "./milestone-lifecycle.ts";
 import { evaluateTaskGoverningDecisions, resolveTaskDocuments } from "./record-links.ts";
 import {
 	type ResolvedTaskQuestion,
@@ -96,6 +97,8 @@ export type TaskDetail = Task & {
 	resolvedDocuments?: LinkedDocumentSummary[];
 	resolvedDecisions?: LinkedDecisionSummary[];
 	decisionNotices?: TaskDecisionNotice[];
+	/** The milestone file that `milestone` names, active or archived. Absent when no milestone file matches. */
+	resolvedMilestone?: MilestoneRef;
 };
 
 /**
@@ -195,6 +198,18 @@ async function linkedProjects(core: Core, task: Task): Promise<Library> {
 	return records;
 }
 
+/**
+ * The milestone file a task's stored milestone value names. The value is normally the ID, but older
+ * files may hold a title, so it is matched with the same rule that turns `-m` input into the stored ID.
+ * Undefined when no active or archived milestone file matches.
+ */
+async function resolveTaskMilestone(core: Core, milestone: string): Promise<MilestoneRef | undefined> {
+	const [active, archived] = await Promise.all([core.fs.listMilestones(), core.fs.listArchivedMilestones()]);
+	const id = resolveMilestoneId(milestone, active, archived);
+	const record = [...active, ...archived].find((candidate) => candidate.id === id);
+	return record && { id: record.id, title: record.title };
+}
+
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */
 export async function loadTaskDetail(
 	core: Core,
@@ -207,6 +222,8 @@ export async function loadTaskDetail(
 		? { tasks: related.tasks, archivedTasks: related.archivedTasks, statuses: (await core.fs.loadConfig())?.statuses }
 		: await loadTaskCorpus(core, { includeCrossBranch: options.includeCrossBranch, refreshCrossBranch: false });
 	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft });
+	const milestone = task.milestone ? await resolveTaskMilestone(core, task.milestone) : undefined;
+	if (milestone) detail.resolvedMilestone = milestone;
 	const linked = await linkedProjects(core, task);
 	if (task.documentation?.length) {
 		const documents = related?.documents ?? [

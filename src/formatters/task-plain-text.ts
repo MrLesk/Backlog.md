@@ -150,7 +150,10 @@ export function formatTaskPlainText(task: TaskDetail, options: TaskPlainTextOpti
 	}
 
 	if (task.milestone) {
-		lines.push(`Milestone: ${task.milestone}`);
+		// The name says which milestone it is; the ID is the unambiguous value to pass back to commands.
+		const milestone = task.resolvedMilestone;
+		const milestoneLabel = milestone ? `${milestone.title} (${milestone.id})` : task.milestone;
+		lines.push(`Milestone: ${milestoneLabel}`);
 	}
 
 	if (task.parentTaskId) {
