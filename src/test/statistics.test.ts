@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { computeProjectStatistics, computeWorkspaceStatistics, formatDurationHoursOrDays } from "../core/statistics.ts";
 import type { Decision, Document, Milestone, Task } from "../types/index.ts";
+import { formatUtcTimestamp } from "../utils/utc-timestamp.ts";
 import { ApiClient } from "../web/lib/api.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
 
@@ -630,6 +631,34 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 				maxPerWeek: 1,
 			});
 		}
+	});
+
+	test("counts a young project's trailing pace from the calendar week of its first task", () => {
+		// Dates are offsets from Monday 00:00 UTC of the run's current calendar week, so they never age out.
+		const runClock = new Date();
+		const daysSinceMonday = (runClock.getUTCDay() + 6) % 7;
+		const monday = Date.UTC(runClock.getUTCFullYear(), runClock.getUTCMonth(), runClock.getUTCDate() - daysSinceMonday);
+		const at = (days: number, hours = 0) => new Date(monday + (days * 24 + hours) * 60 * 60 * 1000);
+		const trailingPace = (createdAt: Date, completedAt: Date[], viewedAt: Date) =>
+			computeProjectStatistics({
+				tasks: completedAt.map((doneAt, index) =>
+					makeTask({
+						id: `BACK-${index + 1}`,
+						status: "Done",
+						createdDate: formatUtcTimestamp(createdAt),
+						updatedDate: formatUtcTimestamp(doneAt),
+					}),
+				),
+				referenceDate: viewedAt,
+			}).trends.trailingPace;
+
+		// Started on Friday, five tasks done by Sunday, viewed on Monday: last week still counts.
+		const fridayStart = trailingPace(at(-3, 10), [at(-3, 12), at(-2, 9), at(-2, 15), at(-1, 10), at(-1, 18)], at(0, 9));
+		expect(fridayStart).toMatchObject({ weeksAnalyzed: 2, totalCompleted: 5 });
+
+		// Started on Monday, viewed on the following Sunday: no week from before the project counts.
+		const mondayStart = trailingPace(at(0), [at(2, 12)], at(6, 12));
+		expect(mondayStart).toMatchObject({ weeksAnalyzed: 1, totalCompleted: 1 });
 	});
 
 	test("rolls up multi-level recursive workspaces across custom workflows and classifies archetypes", () => {
