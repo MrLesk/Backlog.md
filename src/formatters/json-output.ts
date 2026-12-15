@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative } from "node:path";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
-import type { TaskDetail, TaskListItem } from "../core/task-detail.ts";
+import type { SearchListItem, TaskDetail, TaskListItem } from "../core/task-detail.ts";
 import type {
 	ChecklistItemNumbers,
 	Decision,
@@ -13,7 +13,6 @@ import type {
 	LinkedDocumentSummary,
 	Task,
 	TaskDecisionNotice,
-	TaskSearchResult,
 	WorkflowHistoryEntry,
 } from "../types/index.ts";
 import type { DependencyGraph } from "../utils/dependency-graph.ts";
@@ -170,7 +169,7 @@ function normalizePublicDate(value: string | undefined): string | null {
 	return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function toCompactTaskJson(task: Task): CompactTaskJson {
+export function toCompactTaskJson(task: Task): CompactTaskJson {
 	const acceptanceCriteria = task.acceptanceCriteriaItems ?? [];
 	return {
 		id: task.id,
@@ -196,7 +195,7 @@ function toCompactTaskJson(task: Task): CompactTaskJson {
 	};
 }
 
-function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
+export function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
 	return { ...toCompactTaskJson(task), isReady: task.isReady, needsFeedback: needsFeedback(task) };
 }
 
@@ -356,14 +355,15 @@ export function decisionListJson(decisions: Decision[], page?: ListPage<unknown>
 	};
 }
 
+export function toDecisionSearchResultJson(result: DecisionSearchResult) {
+	return { score: result.score, decision: toDecisionSummaryJson(result.decision) };
+}
+
 export function decisionSearchJson(results: DecisionSearchResult[], page?: ListPage<unknown>) {
 	return {
 		schemaVersion: 1,
 		kind: "decision-search" as const,
-		results: results.map((result) => ({
-			score: result.score,
-			decision: toDecisionSummaryJson(result.decision),
-		})),
+		results: results.map((result) => toDecisionSearchResultJson(result)),
 		...cutListJson(page),
 	};
 }
@@ -396,6 +396,10 @@ export function documentViewJson(detail: DocumentDetail, projectRoot: string, do
 	};
 }
 
+export function toDocumentSearchResultJson(result: DocumentSearchResult, projectRoot: string, docsDir: string) {
+	return { score: result.score, document: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
+}
+
 export function documentSearchJson(
 	results: DocumentSearchResult[],
 	projectRoot: string,
@@ -405,47 +409,27 @@ export function documentSearchJson(
 	return {
 		schemaVersion: 1,
 		kind: "document-search" as const,
-		results: results.map((result) => ({
-			score: result.score,
-			document: toDocumentSummaryJson(result.document, projectRoot, docsDir),
-		})),
+		results: results.map((result) => toDocumentSearchResultJson(result, projectRoot, docsDir)),
 		...cutListJson(page),
 	};
 }
 
-/**
- * A search result set whose task records already carry readiness.
- *
- * The verdict travels on the record inside each result rather than being looked up by ID: two files
- * can claim one ID with different dependencies, and each claimant has to keep its own answer.
- */
-export type SearchResultInput =
-	| DocumentSearchResult
-	| DecisionSearchResult
-	| (Omit<TaskSearchResult, "task"> & {
-			task: TaskListItem;
-	  });
+export function toSearchResultJson(result: SearchListItem, projectRoot: string, docsDir: string): SearchResultJson {
+	if (result.type === "task") return { type: "task", data: toTaskSummaryJson(result.task) };
+	if (result.type === "document") {
+		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
+	}
+	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
+}
 
 /** The search envelope for results the CLI already narrowed to printable ones, without tasks from other branches. */
-export function searchJson(
-	results: SearchResultInput[],
-	projectRoot: string,
-	docsDir: string,
-	page?: ListPage<unknown>,
-) {
-	const publicResults: SearchResultJson[] = [];
-	for (const result of results) {
-		if (result.type === "task") {
-			publicResults.push({ type: "task", data: toTaskSummaryJson(result.task) });
-			continue;
-		}
-		if (result.type === "document") {
-			publicResults.push({ type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) });
-			continue;
-		}
-		publicResults.push({ type: "decision", data: toDecisionSummaryJson(result.decision) });
-	}
-	return { schemaVersion: 1, kind: "search" as const, results: publicResults, ...cutListJson(page) };
+export function searchJson(results: SearchListItem[], projectRoot: string, docsDir: string, page?: ListPage<unknown>) {
+	return {
+		schemaVersion: 1,
+		kind: "search" as const,
+		results: results.map((result) => toSearchResultJson(result, projectRoot, docsDir)),
+		...cutListJson(page),
+	};
 }
 
 export interface StatisticsJsonOptions {

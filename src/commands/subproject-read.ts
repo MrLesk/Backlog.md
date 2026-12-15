@@ -14,8 +14,19 @@ import {
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
 	type ScopedTask,
+	searchResultLabel,
 } from "../core/superproject-queries.ts";
-import { formatJson, printJson, toDecisionSummaryJson, toDocumentSummaryJson } from "../formatters/json-output.ts";
+import {
+	formatJson,
+	printJson,
+	toCompactTaskJson,
+	toDecisionSearchResultJson,
+	toDecisionSummaryJson,
+	toDocumentSearchResultJson,
+	toDocumentSummaryJson,
+	toSearchResultJson,
+	toTaskSummaryJson,
+} from "../formatters/json-output.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
@@ -29,6 +40,11 @@ export interface ListExecutionMode {
 	listWindow: ListWindow;
 }
 
+/** A workspace JSON entry is its project's JSON entry with these fields in front. */
+function projectFieldsJson(entry: { subproject: string; treePath: string; projectName: string }) {
+	return { project: entry.subproject, treePath: entry.treePath, projectName: entry.projectName };
+}
+
 function buildWorkspaceTaskJsonPayload(collected: ScopedTask[], listWindow: ListWindow) {
 	const page = selectListWindow(collected, listWindow);
 	return {
@@ -37,12 +53,7 @@ function buildWorkspaceTaskJsonPayload(collected: ScopedTask[], listWindow: List
 		total: page.total,
 		skip: page.skip,
 		nextSkip: page.nextSkip,
-		tasks: page.items.map((entry) => ({
-			project: entry.subproject,
-			treePath: entry.treePath,
-			projectName: entry.projectName,
-			...entry.task,
-		})),
+		tasks: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toTaskSummaryJson(entry.task) })),
 	};
 }
 
@@ -168,7 +179,10 @@ export async function runSuperprojectSearch(
 			total: page.total,
 			skip: page.skip,
 			nextSkip: page.nextSkip,
-			results: page.items,
+			results: page.items.map((hit) => ({
+				...projectFieldsJson(hit),
+				...toSearchResultJson(hit.result, hit.root, hit.docsDir),
+			})),
 		});
 		return;
 	}
@@ -180,8 +194,9 @@ export async function runSuperprojectSearch(
 		}
 		for (const hit of windowHits) {
 			const prefix = formatScopeTag({ id: hit.subproject, treePath: hit.treePath });
-			const status = hit.status ? ` [${hit.status}]` : "";
-			console.log(`${prefix} (${hit.type}) ${hit.id}${status} - ${hit.title}`);
+			const { id, title, status } = searchResultLabel(hit.result);
+			const statusText = status ? ` [${status}]` : "";
+			console.log(`${prefix} (${hit.result.type}) ${id}${statusText} - ${title}`);
 		}
 	});
 }
@@ -209,12 +224,7 @@ export async function runSuperprojectDraftList(
 			total: page.total,
 			skip: page.skip,
 			nextSkip: page.nextSkip,
-			drafts: page.items.map((entry) => ({
-				project: entry.subproject,
-				treePath: entry.treePath,
-				projectName: entry.projectName,
-				...entry.draft,
-			})),
+			drafts: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toCompactTaskJson(entry.draft) })),
 		});
 		return;
 	}
@@ -252,9 +262,7 @@ export async function runSuperprojectDocumentList(
 			skip: page.skip,
 			nextSkip: page.nextSkip,
 			documents: page.items.map((entry) => ({
-				project: entry.subproject,
-				treePath: entry.treePath,
-				projectName: entry.projectName,
+				...projectFieldsJson(entry),
 				...toDocumentSummaryJson(entry.document, entry.root, entry.docsDir),
 			})),
 		});
@@ -287,12 +295,7 @@ export async function runSuperprojectDecisionList(
 			total: page.total,
 			skip: page.skip,
 			nextSkip: page.nextSkip,
-			decisions: page.items.map((entry) => ({
-				project: entry.subproject,
-				treePath: entry.treePath,
-				projectName: entry.projectName,
-				...toDecisionSummaryJson(entry.decision),
-			})),
+			decisions: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toDecisionSummaryJson(entry.decision) })),
 		});
 		return;
 	}
@@ -327,11 +330,8 @@ export async function runSuperprojectDocumentSearch(
 			skip: page.skip,
 			nextSkip: page.nextSkip,
 			results: page.items.map((entry) => ({
-				project: entry.subproject,
-				treePath: entry.treePath,
-				projectName: entry.projectName,
-				score: entry.result.score,
-				document: toDocumentSummaryJson(entry.result.document, entry.root, entry.docsDir),
+				...projectFieldsJson(entry),
+				...toDocumentSearchResultJson(entry.result, entry.root, entry.docsDir),
 			})),
 		});
 		return;
@@ -370,11 +370,8 @@ export async function runSuperprojectDecisionSearch(
 			skip: page.skip,
 			nextSkip: page.nextSkip,
 			results: page.items.map((entry) => ({
-				project: entry.subproject,
-				treePath: entry.treePath,
-				projectName: entry.projectName,
-				score: entry.result.score,
-				decision: toDecisionSummaryJson(entry.result.decision),
+				...projectFieldsJson(entry),
+				...toDecisionSearchResultJson(entry.result),
 			})),
 		});
 		return;

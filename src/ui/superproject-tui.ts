@@ -7,6 +7,7 @@ import {
 	type ScopedSearchHit,
 	type ScopedTask,
 	type SuperprojectFilterOptions,
+	searchResultLabel,
 } from "../core/superproject-queries.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { watchTerminalWorkspace } from "../core/workspace-watch.ts";
@@ -348,23 +349,34 @@ export async function runSuperprojectTasksTui(
 
 async function formatSearchHitPreview(hit: ScopedSearchHit, workspaceRoot: string): Promise<string> {
 	const core = new Core(hit.root, { workspaceRoot });
-	const header = `Project: ${hit.projectName} (${hit.subproject}) · ${hit.type.toUpperCase()}\n${"-".repeat(52)}\n`;
+	const { type } = hit.result;
+	const { id, title } = searchResultLabel(hit.result);
+	const header = `Project: ${hit.projectName} (${hit.subproject}) · ${type.toUpperCase()}\n${"-".repeat(52)}\n`;
 	try {
-		if (hit.type === "task") {
+		if (type === "task") {
 			const tasks = await core.queryTasks();
-			const task = await core.getTaskWithSubtasks(hit.id, tasks, { refreshCrossBranch: false });
+			const task = await core.getTaskWithSubtasks(id, tasks, { refreshCrossBranch: false });
 			if (task) return header + formatTaskPlainText(await loadTaskDetail(core, task));
-		} else if (hit.type === "document") {
-			const doc = await core.getDocument(hit.id);
+		} else if (type === "document") {
+			const doc = await core.getDocument(id);
 			if (doc) return `${header}${doc.title}\n\n${documentBodyForDisplay(doc)}`;
-		} else if (hit.type === "decision") {
-			const dec = await core.getDecisionForView(hit.id);
+		} else if (type === "decision") {
+			const dec = await core.getDecisionForView(id);
 			if (dec) return header + formatDecisionPlainText(dec);
 		}
 	} catch {
 		// Fall through to compact summary.
 	}
-	return `${header}${hit.id} - ${hit.title}`;
+	return `${header}${id} - ${title}`;
+}
+
+/** Whether two rows show the same record, so a refreshed list can keep the selection. */
+function isSameSearchHit(a: ScopedSearchHit, b: ScopedSearchHit): boolean {
+	return (
+		a.root === b.root &&
+		a.result.type === b.result.type &&
+		searchResultLabel(a.result).id === searchResultLabel(b.result).id
+	);
 }
 
 export async function runSuperprojectSearchTui(
@@ -401,7 +413,8 @@ export async function runSuperprojectSearchTui(
 			leftPane.setLabel?.(` Results (${hits.length}) `);
 			const items = hits.map((hit) => {
 				const tag = formatScopeTag({ id: hit.subproject, treePath: hit.treePath });
-				return ` {cyan-fg}(${hit.type}){/cyan-fg} {bold}${hit.id}{/bold} ${hit.title} {gray-fg}${tag}{/gray-fg}`;
+				const { id, title } = searchResultLabel(hit.result);
+				return ` {cyan-fg}(${hit.result.type}){/cyan-fg} {bold}${id}{/bold} ${title} {gray-fg}${tag}{/gray-fg}`;
 			});
 			hitList.setItems(
 				items.length > 0 ? items : [" {gray-fg}No matching results across workspace projects{/gray-fg}"],
@@ -442,7 +455,7 @@ export async function runSuperprojectSearchTui(
 				hitList.select(
 					Math.max(
 						0,
-						hits.findIndex((hit) => hit.root === selected.root && hit.type === selected.type && hit.id === selected.id),
+						hits.findIndex((hit) => isSameSearchHit(hit, selected)),
 					),
 				);
 			syncPreview();
@@ -487,7 +500,7 @@ export async function runSuperprojectSearchTui(
 		const openSelectedHit = (index?: number) => {
 			if (editing) return;
 			const current = hits[index ?? hitList.selected ?? 0];
-			if (current?.type === "task") finish({ type: "open-task", hit: current });
+			if (current?.result.type === "task") finish({ type: "open-task", hit: current });
 		};
 		hitList.key(["enter", "linefeed"], () => openSelectedHit());
 		hitList.on("select", (...args: unknown[]) => {
@@ -506,7 +519,9 @@ export async function runSuperprojectSearchTui(
 		if (route.type === "open-task") {
 			const core = new Core(route.hit.root);
 			const tasks = await core.queryTasks();
-			const task = await core.getTaskWithSubtasks(route.hit.id, tasks, { refreshCrossBranch: false });
+			const task = await core.getTaskWithSubtasks(searchResultLabel(route.hit.result).id, tasks, {
+				refreshCrossBranch: false,
+			});
 			await openSubprojectUnifiedSession(superprojectRoot, route.hit.subproject, "task-detail", task ?? undefined);
 		}
 	} finally {

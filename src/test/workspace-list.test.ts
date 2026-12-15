@@ -90,6 +90,64 @@ describe("workspace list and recursive discovery", () => {
 		expect(summary.projects.map((p: { openTasks: number }) => p.openTasks)).toEqual([1, 1, 1]);
 	});
 
+	it("prints each workspace list and search JSON entry as its project's entry with the project fields in front", async () => {
+		const api = await createProject("api", ["To Do", "Done"]);
+		const web = await createProject("web", ["To Do", "Done"]);
+		await mkdir(join(root, "backlog"), { recursive: true });
+		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./web\n");
+		await new Core(root).createTaskFromInput({ title: "Plan cart rollout" });
+		const blocker = await api.createTaskFromInput({ title: "Cart pricing" });
+		await api.createTaskFromInput({
+			title: "Cart drawer",
+			description: "Slide-over cart body",
+			dependencies: [blocker.task.id],
+			acceptanceCriteria: [{ text: "Drawer opens", checked: true }, { text: "Drawer closes" }],
+		});
+		const shipped = await api.createTaskFromInput({ title: "Shipped cart", status: "Done" });
+		await api.archiveTask(shipped.task.id);
+		const dropped = await api.createTaskFromInput({ title: "Dropped cart" });
+		await api.archiveTask(dropped.task.id);
+		await api.createTaskFromInput({ title: "Cart experiment", status: "Draft" });
+		const oldDraft = await api.createTaskFromInput({ title: "Old cart idea", status: "Draft" });
+		await api.archiveDraft(oldDraft.task.id);
+		await api.createDocumentFromInput({ title: "Cart guide", content: "How the cart works." });
+		await api.createDecisionFromInput({ title: "Keep the cart client side" });
+		await web.createTaskFromInput({ title: "Cart badge" });
+
+		const projects = [
+			{ project: ".", treePath: ".", projectName: "Platform" },
+			{ project: "api", treePath: "api", projectName: "api" },
+			{ project: "web", treePath: "web", projectName: "web" },
+		];
+		const lists = [
+			{ args: ["task", "list", "--json"], key: "tasks" },
+			{ args: ["task", "list", "--json", "--completed"], key: "tasks" },
+			{ args: ["task", "list", "--json", "--archived"], key: "tasks" },
+			{ args: ["draft", "list", "--json"], key: "drafts" },
+			{ args: ["draft", "list", "--json", "--archived"], key: "drafts" },
+			{ args: ["search", "cart", "--json"], key: "results" },
+			{ args: ["doc", "list", "--json"], key: "documents" },
+			{ args: ["doc", "search", "cart", "--json"], key: "results" },
+			{ args: ["decision", "list", "--json"], key: "decisions" },
+			{ args: ["decision", "search", "cart", "--json"], key: "results" },
+		];
+		// Serialized entries compare key order too; sorting ignores the order of projects in the list.
+		const serialized = (entries: object[]) => entries.map((entry) => JSON.stringify(entry)).sort();
+		for (const { args, key } of lists) {
+			const workspace = await cli(root, ...args);
+			expect(workspace.exitCode, workspace.stderr.toString()).toBe(0);
+			expect(workspace.text()).not.toContain("rawContent");
+			expect(workspace.text()).not.toContain(root);
+			const expected = [];
+			for (const fields of projects) {
+				const own = await cli(root, "--project", fields.project, ...args);
+				expected.push(...own.json()[key].map((entry: object) => ({ ...fields, ...entry })));
+			}
+			expect(expected.length, args.join(" ")).toBeGreaterThan(0);
+			expect(serialized(workspace.json()[key]), args.join(" ")).toEqual(serialized(expected));
+		}
+	});
+
 	it("never resolves an unqualified ID through a duplicate or unavailable project", async () => {
 		const api = await createProject("api", ["To Do", "Done"]);
 		const web = await createProject("web", ["To Do", "Done"]);
