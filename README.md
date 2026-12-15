@@ -116,7 +116,7 @@ with an SSE4.2 minimum and automatic CPU-specific paths. Pre-AVX2 compatibility
 is checked under Ivy Bridge emulation. Intel macOS users can use the npm, Bun,
 or Homebrew installation instead.
 
-`backlog init` writes a short managed workflow block into `AGENTS.md` and updates `CLAUDE.md` if it exists. At startup, Backlog refreshes older or unversioned Backlog blocks in the selected project. The instructions have their own version, so unrelated releases leave your files unchanged. Remove the block to opt out until the next `backlog init`.
+`backlog init` writes a short managed workflow block into `AGENTS.md` and updates `CLAUDE.md` if it exists. Opening the terminal UI (`backlog`, `backlog board`, `backlog overview`) or `backlog browser` refreshes older or unversioned Backlog blocks in the project or workspace root it starts in, and names the files it updated. The instructions have their own version, so unrelated releases leave your files unchanged. Remove the block to opt out until the next `backlog init`.
 
 Agents run `backlog agent-instructions` when working with Backlog tasks, plans, docs, or decisions, while humans can run `backlog instructions` anytime to open the shipped human guides.
 

@@ -343,3 +343,47 @@ describe("1.x MCP instruction blocks", () => {
 		expect(await Bun.file(claudePath).text()).toBe(`${content}\n${currentBlock}\n`);
 	});
 });
+
+describe("refreshAgentInstructions", () => {
+	beforeEach(async () => {
+		TEST_DIR = createUniqueTestDir("test-agent-instructions-refresh");
+		await mkdir(TEST_DIR, { recursive: true });
+	});
+
+	afterEach(async () => {
+		await safeCleanup(TEST_DIR);
+	});
+
+	it("replaces only older or unversioned Backlog sections and returns the files it updated", async () => {
+		const agents = join(TEST_DIR, "AGENTS.md");
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		const block = (version: string) =>
+			`<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: ${version} -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->`;
+		const header =
+			"Keep <!-- BACKLOG.MD GUIDELINES START --> and <!-- BACKLOG.MD GUIDELINES END -->.\n" +
+			"<!-- groma:start -->\nKeep this\n<!-- groma:end -->\n";
+		await Bun.write(agents, `${header}${block("0.0.1")}\nFooter`);
+		await Bun.write(claude, block("999.0.0"));
+
+		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [agents], failed: [] });
+		expect(await Bun.file(agents).text()).toBe(`${header}${currentBlock}\nFooter`);
+		expect(await Bun.file(claude).text()).toBe(block("999.0.0"));
+
+		const current = currentBlock.replace(CLI_AGENT_NUDGE, "Locally edited");
+		await Bun.write(agents, current);
+		await Bun.write(claude, "<!-- BACKLOG.MD GUIDELINES START -->\nLegacy\n<!-- BACKLOG.MD GUIDELINES END -->");
+
+		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [claude], failed: [] });
+		expect(await Bun.file(agents).text()).toBe(current);
+		expect(await Bun.file(claude).text()).toBe(currentBlock);
+	});
+
+	it("never adds a section or creates AGENTS.md, so removing the section opts out", async () => {
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		await Bun.write(claude, "# Claude\n");
+
+		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [], failed: [] });
+		expect(await Bun.file(claude).text()).toBe("# Claude\n");
+		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(false);
+	});
+});

@@ -17,4 +17,4 @@ groma:
 description: Workflow guides that teach agents how to use Backlog.md
 ---
 
-`backlog agent-instructions` lists the features and guides that ship in the executable. Agents use `backlog agent-instructions <guide>` for the current step. Project setup can add a short pointer to these guides in the selected instruction files. Startup refreshes older managed blocks when the embedded instructions change.
+`backlog agent-instructions` lists the features and guides that ship in the executable. Agents use `backlog agent-instructions <guide>` for the current step. Project setup can add a short pointer to these guides in the selected instruction files. Opening the terminal UI or the browser refreshes older managed blocks when the embedded instructions change.

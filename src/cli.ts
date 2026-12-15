@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
@@ -135,7 +135,7 @@ import {
 	hasDraftIdentityFindings,
 } from "./utils/duplicate-detection.ts";
 import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
-import { BACKLOG_FORCE_PROJECT_ROOT_ENV, findBacklogContext } from "./utils/find-backlog-root.ts";
+import { BACKLOG_FORCE_PROJECT_ROOT_ENV, type BacklogContext, findBacklogContext } from "./utils/find-backlog-root.ts";
 import { matchesLabelFilter } from "./utils/label-filter.ts";
 import {
 	addListWindowOptions,
@@ -862,6 +862,22 @@ const hasInteractiveTTY = Boolean(process.stdout.isTTY && process.stdin.isTTY);
 const shouldAutoPlain = !hasInteractiveTTY;
 const plainFlagInArgv = process.argv.includes("--plain");
 
+/**
+ * Brings older Backlog sections in AGENTS.md and CLAUDE.md at `root` up to date and reports it on this
+ * terminal. Only commands that open the terminal UI or the web UI call it, right before the UI opens,
+ * because a person is there to see the change. Commands that print text leave these files alone.
+ */
+async function refreshAgentInstructionsBeforeUi(root: string): Promise<void> {
+	const { updated, failed } = await refreshAgentInstructions(root);
+	const shownPath = (filePath: string) => relative(process.cwd(), filePath);
+	if (updated.length > 0) {
+		console.log(`Updated Backlog instructions: ${updated.map(shownPath).join(", ")}`);
+	}
+	for (const { filePath, reason } of failed) {
+		console.warn(`Could not update Backlog instructions in ${shownPath(filePath)}: ${reason}`);
+	}
+}
+
 function isPlainRequested(options?: { plain?: boolean }): boolean {
 	return Boolean(options?.plain || plainFlagInArgv);
 }
@@ -941,7 +957,6 @@ try {
 			});
 			workspace = context?.kind === "workspace";
 			resolvedRoot = context?.root;
-			if (resolvedRoot) await refreshAgentInstructions(resolvedRoot);
 			if (context?.kind === "project") {
 				const core = new Core(context.root);
 				const cfg = await core.filesystem.loadConfig();
@@ -958,6 +973,7 @@ try {
 		}
 
 		if (hasInteractiveTTY && !wantsPlain && resolvedRoot && (workspace || initialized)) {
+			await refreshAgentInstructionsBeforeUi(resolvedRoot);
 			try {
 				if (workspace) {
 					const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
@@ -1000,11 +1016,10 @@ program
 	.showHelpAfterError("Run with --help to see arguments, options, and examples.");
 
 // The top-level commands that must not look for a project when they start. Both startup hooks below
-// return early for them, before choosing a project, refusing a workspace root or refreshing AGENTS.md
-// and CLAUDE.md. `init` creates the project. `mcp` only prints the MCP removal notice, which must be
-// the same wherever it runs. Other commands that also work outside a project, such as `completion`,
-// do not belong here: they still go through the hooks, which refresh the instructions of the project
-// they start in.
+// return early for them, before choosing a project or refusing a workspace root. `init` creates the
+// project. `mcp` only prints the MCP removal notice, which must be the same wherever it runs. Other
+// commands that also work outside a project, such as `completion`, do not belong here: outside a
+// project the hooks find nothing and let them run.
 function skipsProjectLookup(topLevelCommand: Command): boolean {
 	return ["init", "mcp"].includes(topLevelCommand.name());
 }
@@ -1061,7 +1076,6 @@ program.hook("preAction", async (_program, command) => {
 	if (context?.kind === "workspace" && !workspaceEntry) {
 		throw new Error(PROJECT_SELECTION_REQUIRED);
 	}
-	if (context) await refreshAgentInstructions(context.root);
 });
 
 addHelpSchema(program.command("init [projectName]"), {
@@ -4232,6 +4246,8 @@ function addBoardOptions(cmd: Command) {
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {
 	const initialContext = await findBacklogContext(await requireRuntimeCwd());
+	// Without a terminal the board is printed as text or refused, so no UI opens.
+	if (initialContext && hasInteractiveTTY) await refreshAgentInstructionsBeforeUi(initialContext.root);
 	if (initialContext?.kind === "workspace") {
 		if (!process.stdout.isTTY || !process.stdin.isTTY) {
 			throw new Error(PROJECT_SELECTION_REQUIRED);
@@ -5898,10 +5914,9 @@ addHelpSchema(program.command("cleanup"), {
 		}
 	});
 
-async function resolveBrowserTarget() {
-	const cwd = await requireRuntimeCwd();
+/** Serves the workspace or project the command starts in, or the setup screen in an uninitialized folder. */
+async function resolveBrowserTarget(context: BacklogContext | null) {
 	const targetProject: string | undefined = program.opts().project;
-	const context = await findBacklogContext(cwd);
 	if (context?.kind === "workspace") {
 		return { root: context.root, file: context.file, projects: await readWorkspaceProjects(context.root) };
 	}
@@ -5911,7 +5926,7 @@ async function resolveBrowserTarget() {
 	if (targetProject) {
 		return requireProjectRoot();
 	}
-	return cwd;
+	return requireRuntimeCwd();
 }
 
 const browserCmd = program
@@ -5933,7 +5948,8 @@ const browserCmd = program
 	.addHelpText("after", `\n${"=".repeat(72)}\n${REMOTE_ACCESS_WARNING}\n${"=".repeat(72)}\n`)
 	.action(async (options) => {
 		try {
-			const target = await resolveBrowserTarget();
+			const context = await findBacklogContext(await requireRuntimeCwd());
+			const target = await resolveBrowserTarget(context);
 			const { BacklogServer, findNextAvailablePort, isPortAvailable, resolveBrowserHost } = await import(
 				"./server/index.ts"
 			);
@@ -5980,6 +5996,8 @@ const browserCmd = program
 				}
 			}
 
+			// An uninitialized folder opens the setup screen, where init writes the instructions.
+			if (context) await refreshAgentInstructionsBeforeUi(context.root);
 			await server.start(port, options.open !== false, host);
 
 			// Graceful shutdown on common termination signals.
@@ -6043,6 +6061,8 @@ program
 	.action(async () => {
 		try {
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
+			// Without a terminal the overview is printed as text or refused, so no UI opens.
+			if (initialContext && hasInteractiveTTY) await refreshAgentInstructionsBeforeUi(initialContext.root);
 			if (initialContext?.kind === "workspace") {
 				const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
 				await runSuperprojectOverviewTui(initialContext.root);

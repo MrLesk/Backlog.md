@@ -95,20 +95,37 @@ function replaceRetiredMcpBlocks(content: string): string {
 	return keepOneCurrentBlock(content, RETIRED_MCP_MARKERS, fileHasBacklogBlock);
 }
 
-/** Startup only updates existing registrations. Only init can add a block or create a file. */
-export async function refreshAgentInstructions(projectRoot: string): Promise<void> {
+export interface AgentInstructionRefreshResult {
+	/** Absolute paths of the files whose older Backlog section or 1.x MCP block was replaced. */
+	updated: string[];
+	/** Files that exist but could not be read or written, with the error message. */
+	failed: Array<{ filePath: string; reason: string }>;
+}
+
+/**
+ * Replaces 1.x MCP blocks and older or unversioned Backlog sections in the AGENTS.md and CLAUDE.md of
+ * `projectRoot` (see `replaceRetiredMcpBlocks` and `refreshManagedBlock`). It only updates blocks that exist:
+ * only `backlog init` adds a section or creates a file, so removing the section opts a file out until the
+ * next `backlog init`.
+ * Prints nothing; the caller reports the result.
+ */
+export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
+	const result: AgentInstructionRefreshResult = { updated: [], failed: [] };
 	for (const name of resolveInitAgentInstructionFiles(projectRoot)) {
-		const file = join(projectRoot, name);
+		const filePath = join(projectRoot, name);
 		try {
-			const content = await readFile(file, "utf8");
-			const updated = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
-			if (updated !== content) await writeFile(file, updated);
+			const content = await readFile(filePath, "utf8");
+			const refreshed = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
+			if (refreshed === content) continue;
+			await writeFile(filePath, refreshed);
+			result.updated.push(filePath);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				console.warn(`Could not refresh Backlog instructions in ${file}:`, error);
-			}
+			// A missing AGENTS.md is not a failure: the refresh never creates one.
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			result.failed.push({ filePath, reason: error instanceof Error ? error.message : String(error) });
 		}
 	}
+	return result;
 }
 
 /**
