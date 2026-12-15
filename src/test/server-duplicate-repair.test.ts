@@ -174,6 +174,7 @@ describe("duplicate repair server boundary", () => {
 		const preview = (await previewResponse.json()) as DuplicateRepairPlan;
 		expect(preview.groups).toHaveLength(1);
 		expect(preview.groups[0]?.tasks).toHaveLength(3);
+		expect(preview.groups[0]?.tasks.filter((task) => "rawContent" in task)).toEqual([]);
 		expect(preview.changes).toHaveLength(2);
 		expect(preview.references.length).toBeGreaterThan(0);
 
@@ -192,6 +193,31 @@ describe("duplicate repair server boundary", () => {
 		const activeTasks = (await (await request("/api/tasks")).json()) as Task[];
 		expect(new Set(activeTasks.map((task) => task.id)).size).toBe(activeTasks.length);
 		expect(activeTasks.map((task) => task.title).sort()).toEqual(["Alpha", "Beta"]);
+	});
+
+	it("returns the tasks of remaining duplicate groups without their Markdown source", async () => {
+		// A real repair that leaves duplicates rolls back and fails, so the Core answer is stubbed here.
+		const serverCore = standaloneProjectOf(server).core;
+		const originalRepair = serverCore.repairProjectDuplicateIds;
+		serverCore.repairProjectDuplicateIds = async () => ({
+			repairedFiles: 0,
+			changes: [],
+			references: [],
+			remainingGroups: [{ id: "TASK-1", tasks: [makeTask("TASK-1", "Alpha"), makeTask("TASK-01", "Beta")] }],
+		});
+		try {
+			const response = await request("/api/tasks/duplicates", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fingerprint: "stubbed" }),
+			});
+			expect(response.status).toBe(200);
+			const [group] = ((await response.json()) as DuplicateRepairResult).remainingGroups;
+			expect(group?.tasks.map((task) => task.id)).toEqual(["TASK-1", "TASK-01"]);
+			expect(group?.tasks.filter((task) => "rawContent" in task)).toEqual([]);
+		} finally {
+			serverCore.repairProjectDuplicateIds = originalRepair;
+		}
 	});
 
 	it("returns conflict for a stale preview without renaming files", async () => {

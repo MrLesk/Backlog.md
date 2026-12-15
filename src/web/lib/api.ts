@@ -55,7 +55,6 @@ import type {
 	TaskStatus,
 	TaskUpdateInput,
 } from "../../types/index.ts";
-import { TASK_LIST_PARAMS } from "../../utils/browser-task-list.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
@@ -413,7 +412,7 @@ export class ApiClient {
 		state?: TaskRecordState;
 		crossBranch?: boolean;
 	}): Promise<Task[]> {
-		const params = new URLSearchParams(TASK_LIST_PARAMS);
+		const params = new URLSearchParams();
 		if (options?.state && options.state !== "active") params.append("state", options.state);
 		if (options?.status) params.append("status", options.status);
 		if (options?.excludeStatus) {
@@ -437,7 +436,7 @@ export class ApiClient {
 		// Default to true for cross-branch loading to match TUI behavior
 		if (options?.crossBranch !== false) params.append("crossBranch", "true");
 
-		return this.fetchJson<Task[]>(`${API_BASE}/tasks?${params}`);
+		return this.fetchJson<Task[]>(`${API_BASE}/tasks${params.size ? `?${params}` : ""}`);
 	}
 
 	async search({
@@ -456,7 +455,7 @@ export class ApiClient {
 			});
 		}
 
-		const params = new URLSearchParams(TASK_LIST_PARAMS);
+		const params = new URLSearchParams();
 		if (includeReadiness) params.set("includeReadiness", "true");
 		if (query) params.set("query", query);
 		appendSearchValues(params, "type", types ?? []);
@@ -468,7 +467,7 @@ export class ApiClient {
 		appendSearchValues(params, "modifiedFile", trimmedSearchValues(filters.modifiedFiles));
 		if (limit !== undefined) params.set("limit", String(limit));
 
-		return this.fetchJson<SearchResult[]>(`${API_BASE}/search?${params}`);
+		return this.fetchJson<SearchResult[]>(`${API_BASE}/search${params.size ? `?${params}` : ""}`);
 	}
 
 	/** Reads one task through the detail path, so the response already carries its dependency graph. */
@@ -1093,8 +1092,7 @@ export class ApiClient {
 	}
 
 	async fetchProjectOverview(): Promise<WorkspaceProjectData> {
-		const params = new URLSearchParams({ records: "true", ...TASK_LIST_PARAMS });
-		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?${params}`);
+		return this.fetchJson<WorkspaceProjectData>(`${API_BASE}/overview?records=true`);
 	}
 
 	async initializeProject(options: {
