@@ -13,6 +13,7 @@ import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycl
 import { commentInputError } from "../../utils/task-comment";
 import { isExpandedCombobox } from "./Modal";
 import { ApiError, type BrowserTaskDetail, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { useTheme } from "../contexts/ThemeContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -51,7 +52,7 @@ interface Props extends TaskPropertyOptions {
   onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
   onSubmit?: (taskData: Partial<Task>) => Promise<void>; // For creating new tasks
   onArchive?: () => Promise<void> | void; // For archiving tasks
-  onDependencyCleanup?: (taskId: string, cleanedTaskIds: string[]) => void; // Reports records that lost a reference
+  onDependencyCleanup?: ReportDependencyCleanup; // Reports records that lost a reference, and those that keep one
   availableStatuses?: string[]; // The configured statuses in order, for the Status choices, status marks and subtask progress
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   isDraftMode?: boolean; // Whether creating a draft
@@ -1027,9 +1028,9 @@ export default function TaskDetails({
 		setDemoting(true);
 		setError(null);
 		try {
-			const { cleanedTaskIds } = await apiClient.demoteTask(task.id);
+			const report = await apiClient.demoteTask(task.id);
 			if (!isCurrentRequest()) return;
-			onDependencyCleanup?.(task.id, cleanedTaskIds);
+			onDependencyCleanup?.(task.id, report);
 			try {
 				window.dispatchEvent(new window.Event("drafts-updated"));
 				if (onSaved) await onSaved();
@@ -1125,10 +1126,8 @@ export default function TaskDetails({
         if (isOpenDraft) {
           await apiClient.deleteDraft(task.id);
         } else {
-          const result = await apiClient.deleteTask(task.id, isCompletedRecord ? { force: true } : undefined);
-          if (result.cleanedTaskIds.length > 0) {
-            onDependencyCleanup?.(task.id, result.cleanedTaskIds);
-          }
+          const report = await apiClient.deleteTask(task.id, isCompletedRecord ? { force: true } : undefined);
+          onDependencyCleanup?.(task.id, report);
         }
       } catch (err) {
         if (!readMovedFailureState(err, "deleteState")) {

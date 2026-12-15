@@ -799,16 +799,16 @@ export class BrowserProject {
 					return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 				}
 				this.broadcastDataUpdated();
-				return Response.json({ success: true, cleanedTaskIds: [] });
+				return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
 			}
 
 			const force = req ? new URL(req.url).searchParams.get("force") === "true" : false;
-			const { success, cleanedTaskIds } = await this.core.deleteTask(taskId, undefined, { force });
+			const { success, cleanedTaskIds, notCleaned } = await this.core.deleteTask(taskId, undefined, { force });
 			if (!success) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds });
+			return Response.json({ success: true, cleanedTaskIds, notCleaned });
 		} catch (error) {
 			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
@@ -842,7 +842,7 @@ export class BrowserProject {
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds: demotion.cleanedTaskIds });
+			return Response.json({ success: true, cleanedTaskIds: demotion.cleanedTaskIds, notCleaned: demotion.notCleaned });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);

@@ -3687,7 +3687,7 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 	arguments: [{ name: "taskId", description: "Off-board task ID to delete" }],
 	notes: [
 		"A task must be moved off the board first (backlog task archive). Unfinished tasks in backlog/archive/tasks/ delete without a prompt; completed records in backlog/completed/ require --force.",
-		"Releases the ID once no other branch or worktree still holds the task, removes dependencies and references that other tasks and drafts hold to it (printing changed records), and refuses if subtasks or draft subtasks still exist.",
+		"Releases the ID once no other branch or worktree still holds the task, removes dependencies and references that other tasks and drafts hold to it (printing changed records), and refuses if subtasks or draft subtasks still exist. A task or draft whose ID several files claim, or a draft whose ID does not match its file name, keeps the link and is printed as not cleaned.",
 	],
 	examples: [
 		"backlog task archive {{TASK_ID:1}}",
@@ -3710,7 +3710,7 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 			return;
 		}
 		console.log(`Deleted task ${task.id}`);
-		const cleanupMessage = formatDependencyCleanupMessage(task.id, deletion.cleanedTaskIds);
+		const cleanupMessage = formatDependencyCleanupMessage(task.id, deletion);
 		if (cleanupMessage) {
 			console.log(cleanupMessage);
 		}
@@ -3761,7 +3761,7 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 			const demotion = task ? await core.demoteTask(task.id) : null;
 			if (task && demotion) {
 				console.log(`Demoted task ${task.id} to draft ${demotion.draft.id}`);
-				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion.cleanedTaskIds);
+				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
 				}

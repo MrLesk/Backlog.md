@@ -23,6 +23,7 @@ import {
 } from "../formatters/task-plain-text.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
+import { formatDependencyCleanupMessage } from "../utils/dependency-graph.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
@@ -1547,7 +1548,10 @@ export async function viewTaskEnhanced(
 			}
 			readinessSnapshot = readinessSnapshot?.filter((candidate) => !taskIdsEqual(candidate.id, targetTask.id)) ?? null;
 			removeTaskFromCurrentView(targetTask.id);
-			showTransientHelp(` {green-fg}Demoted ${targetTask.id} to Drafts.{/}`);
+			// The footer puts each " | " segment on its own row when the line does not fit.
+			const cleanup = formatDependencyCleanupMessage(targetTask.id, demotion);
+			const cleanupNotice = cleanup ? ` | ${blessed.helpers.escape(cleanup).split("\n").join(" | ")}` : "";
+			showTransientHelp(` {green-fg}Demoted ${targetTask.id} to Drafts.{/}${cleanupNotice}`);
 		} catch (error) {
 			showTransientHelp(
 				` {red-fg}${blessed.helpers.escape(error instanceof Error ? error.message : String(error))}{/}`,

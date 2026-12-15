@@ -1038,6 +1038,8 @@ export class FileSystem {
 	/**
 	 * The filename for the record's current title and the source file, if any. A task edit
 	 * compares the stored title before moving a file, so other edits preserve legacy paths.
+	 * A record that was read stays in its folder: a completed or archived task, or an archived
+	 * draft, is written back where it is. A new record goes to the tasks or drafts folder.
 	 */
 	private async resolveTaskWriteTarget(
 		task: Task,
@@ -1048,12 +1050,12 @@ export class FileSystem {
 		const id = normalizeId(task.id, prefix);
 		const loadedFromPath = task.filePath?.trim() ? task.filePath : undefined;
 		let directory = isDraft ? await this.getDraftsDir() : await this.getTasksDir();
+		if (loadedFromPath) directory = dirname(loadedFromPath);
 		let nameId = id;
 		if (!isDraft && loadedFromPath) {
 			const filenameId = extractTaskIdFromFilename(basename(loadedFromPath));
 			// A title edit can replace the title portion but cannot repair a mismatched file ID.
 			if (!filenameId || !taskIdsEqual(filenameId, id)) return { id, filePath: loadedFromPath, loadedFromPath };
-			directory = dirname(loadedFromPath);
 			nameId = filenameId;
 		}
 		const filename = `${idForFilename(nameId)} - ${this.sanitizeFilename(task.title)}.md`;
@@ -1502,6 +1504,10 @@ export class FileSystem {
 	}
 
 	// Draft operations
+	/**
+	 * Write a draft. A draft that was read (with `filePath`) is written back into its own folder, so an
+	 * archived draft stays archived; a draft without `filePath` is created in the drafts folder.
+	 */
 	async saveDraft(task: Task, sourceContent?: string): Promise<string> {
 		const { id: draftId, filePath: filepath, loadedFromPath } = await this.resolveTaskWriteTarget(task, true);
 		const originalFile = loadedFromPath ? Bun.file(loadedFromPath) : undefined;
@@ -1645,14 +1651,27 @@ export class FileSystem {
 		return await this.draftReferenceFromPath(filePath);
 	}
 
-	private async resolveDraftFilePathInDirectory(directory: string, draftId: string): Promise<string | null> {
+	/**
+	 * Every draft file in the drafts folder and in the archive whose name claims this draft ID, by
+	 * the matching rules draft commands use. A damaged file still claims the ID in its name.
+	 */
+	async listDraftFilesClaiming(draftId: string): Promise<string[]> {
+		const [active, archived] = await Promise.all([
+			this.draftFilesClaimingIn(await this.getDraftsDir(), draftId),
+			this.draftFilesClaimingIn(await this.getArchiveDraftsDir(), draftId),
+		]);
+		return [...active, ...archived];
+	}
+
+	/** The draft files in one folder whose names claim the ID: exact prefix and loose numeric matches together. */
+	private async draftFilesClaimingIn(directory: string, draftId: string): Promise<string[]> {
 		let files: string[] = [];
 		try {
 			files = await Array.fromAsync(
 				new Bun.Glob(buildGlobPattern("draft")).scan({ cwd: directory, followSymlinks: true }),
 			);
 		} catch {
-			return null;
+			return [];
 		}
 		const normalizedId = normalizeId(draftId, "draft");
 		const candidates = new Set(
@@ -1660,17 +1679,20 @@ export class FileSystem {
 				.filter((f) => filenameMatchesId(f, idForFilename(normalizedId)))
 				.concat(files.filter((f) => draftIdsMatchLoosely(draftId, f))),
 		);
-		const matches = [...candidates].sort();
+		return [...candidates].sort().map((filename) => join(directory, filename));
+	}
+
+	private async resolveDraftFilePathInDirectory(directory: string, draftId: string): Promise<string | null> {
+		const matches = await this.draftFilesClaimingIn(directory, draftId);
 		if (matches.length > 1) {
 			throw new AmbiguousIdError(
 				"Draft",
-				normalizedId,
-				matches,
+				normalizeId(draftId, "draft"),
+				matches.map((match) => basename(match)),
 				"Rename one file to a distinct numeric id, then make its frontmatter agree.",
 			);
 		}
-		const filename = matches.at(0);
-		return filename ? join(directory, filename) : null;
+		return matches.at(0) ?? null;
 	}
 
 	/**

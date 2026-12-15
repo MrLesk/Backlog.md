@@ -56,6 +56,7 @@ import type {
 	TaskUpdateInput,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
+import type { VacatedIdCleanupReport } from "../../utils/dependency-graph.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
@@ -111,10 +112,9 @@ export function readDemotionFailureCause(error: unknown): DemotionFailureCause |
 	return readMutationDemotionCause(error) ?? null;
 }
 
-/** Demoting vacates a task ID: `cleanedTaskIds` names the records that lost a reference to it. */
-export interface TaskVacancyResponse {
+/** Demoting or deleting vacates a task ID: the report names the records that lost a reference to it and those that keep one. */
+export interface TaskVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
-	cleanedTaskIds: string[];
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &

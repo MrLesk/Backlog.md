@@ -375,7 +375,7 @@ describe("Task view status field", () => {
 		const requests: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			if (String(input).includes("/delete")) requests.push(String(input));
-			return Response.json({ success: true, cleanedTaskIds: [] });
+			return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
 		}) as unknown as typeof globalThis.fetch;
 
 		const completed = recordState === "completed";
@@ -413,7 +413,7 @@ describe("Task view status field", () => {
 			if (url.includes("/api/decisions")) {
 				decisionFetches.push(url);
 			}
-			return Response.json({ success: true, cleanedTaskIds: [] });
+			return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
 		}) as unknown as typeof globalThis.fetch;
 
 		const baseTask: Task = {

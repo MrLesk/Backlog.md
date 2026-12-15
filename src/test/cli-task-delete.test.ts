@@ -16,13 +16,21 @@ import {
 let TEST_DIR: string;
 const CLI_PATH = getTestCliPath();
 
-/** Run `backlog task <args>` in the test project and return what a caller of the CLI sees. */
-async function task(...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-	const result = await $`bun ${[CLI_PATH, "task", ...args]}`.cwd(TEST_DIR).nothrow().quiet();
+/** Run `backlog <command> <args>` in the test project and return what a caller of the CLI sees. */
+async function backlog(
+	command: "task" | "draft",
+	...args: string[]
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+	const result = await $`bun ${[CLI_PATH, command, ...args]}`.cwd(TEST_DIR).nothrow().quiet();
 	return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
-async function taskFiles(folder: "tasks" | "archive/tasks" | "completed" | "drafts"): Promise<string[]> {
+const task = (...args: string[]) => backlog("task", ...args);
+const draft = (...args: string[]) => backlog("draft", ...args);
+
+async function taskFiles(
+	folder: "tasks" | "archive/tasks" | "completed" | "drafts" | "archive/drafts",
+): Promise<string[]> {
 	return (await readdir(join(TEST_DIR, "backlog", folder)).catch(() => [])).sort();
 }
 
@@ -141,6 +149,121 @@ describe("backlog task delete", () => {
 		expect((await core.filesystem.loadTask("task-5"))?.dependencies).toEqual(["TASK-2"]);
 	});
 
+	it("removes the links an archived draft holds to the deleted task and leaves the draft archived", async () => {
+		await task("create", "Target");
+		await draft("create", "Archived idea");
+		await draft("edit", "1", "--dep", "task-1", "--add-ref", "TASK-1");
+		await draft("archive", "1");
+		await task("archive", "1");
+
+		const deleted = await task("delete", "1");
+
+		expect(deleted.exitCode).toBe(0);
+		expect(deleted.stdout).toBe("Deleted task TASK-1\nRemoved references to TASK-1 from DRAFT-1\n");
+		expect(await taskFiles("drafts")).toEqual([]);
+		expect(await taskFiles("archive/drafts")).toEqual(["draft-1 - Archived-idea.md"]);
+		const archived = await new Core(TEST_DIR).filesystem.loadArchivedDraft("draft-1");
+		expect(archived?.dependencies).toEqual([]);
+		expect(archived?.references).toEqual([]);
+	});
+
+	describe("when the ID of a record that depends on the task does not name exactly its own file", () => {
+		/** Write a record that depends on TASK-1 straight to disk, as a merge, an older release or a hand edit can leave it. */
+		async function writeDependent(
+			folder: string,
+			id: string,
+			title: string,
+			fileName = `${id.toLowerCase()} - ${title}.md`,
+		): Promise<string> {
+			const path = join(TEST_DIR, "backlog", folder, fileName);
+			await mkdir(join(TEST_DIR, "backlog", folder), { recursive: true });
+			const status = id.startsWith("DRAFT") ? "Draft" : "To Do";
+			const record = {
+				id,
+				title,
+				status,
+				assignee: [],
+				createdDate: "2025-01-01",
+				labels: [],
+				dependencies: ["TASK-1"],
+			};
+			await Bun.write(path, serializeTask(record));
+			return path;
+		}
+
+		async function expectUnchanged(paths: string[], run: () => Promise<void>): Promise<void> {
+			const before = await Promise.all(paths.map((path) => Bun.file(path).text()));
+			await run();
+			expect(await Promise.all(paths.map((path) => Bun.file(path).text()))).toEqual(before);
+		}
+
+		beforeEach(async () => {
+			await task("create", "Target");
+			await task("archive", "1");
+		});
+
+		it("deletes the task, cleans the other drafts and names two archived drafts that claim one ID", async () => {
+			const contested = [
+				await writeDependent("archive/drafts", "DRAFT-7", "First"),
+				await writeDependent("archive/drafts", "DRAFT-7", "Second"),
+			];
+			await writeDependent("archive/drafts", "DRAFT-8", "Only");
+
+			await expectUnchanged(contested, async () => {
+				const deleted = await task("delete", "1");
+
+				expect(deleted.exitCode).toBe(0);
+				expect(deleted.stdout).toBe(
+					"Deleted task TASK-1\nRemoved references to TASK-1 from DRAFT-8\nNot cleaned: DRAFT-7 (2 files claim this ID)\n",
+				);
+			});
+			expect(await taskFiles("archive/tasks")).toEqual([]);
+		});
+
+		it("deletes the task and names an active and an archived draft that claim one ID", async () => {
+			const contested = [
+				await writeDependent("drafts", "DRAFT-2", "Active"),
+				await writeDependent("archive/drafts", "DRAFT-2", "Archived"),
+			];
+
+			await expectUnchanged(contested, async () => {
+				const deleted = await task("delete", "1");
+
+				expect(deleted.exitCode).toBe(0);
+				expect(deleted.stdout).toBe("Deleted task TASK-1\nNot cleaned: DRAFT-2 (2 files claim this ID)\n");
+			});
+			expect(await taskFiles("archive/tasks")).toEqual([]);
+		});
+
+		it("deletes the task and names a board task and an archived task that claim one ID", async () => {
+			const contested = [
+				await writeDependent("tasks", "TASK-2", "On the board"),
+				await writeDependent("archive/tasks", "TASK-2", "In the archive"),
+			];
+
+			await expectUnchanged(contested, async () => {
+				const deleted = await task("delete", "1");
+
+				expect(deleted.exitCode).toBe(0);
+				expect(deleted.stdout).toBe("Deleted task TASK-1\nNot cleaned: TASK-2 (2 files claim this ID)\n");
+			});
+			expect(await taskFiles("archive/tasks")).toEqual(["task-2 - In the archive.md"]);
+		});
+
+		it("deletes the task and names a draft whose stored ID does not match its file name", async () => {
+			const misnamed = await writeDependent("archive/drafts", "DRAFT-9", "Idea", "draft-7 - Idea.md");
+
+			await expectUnchanged([misnamed], async () => {
+				const deleted = await task("delete", "1");
+
+				expect(deleted.exitCode).toBe(0);
+				expect(deleted.stdout).toBe(
+					"Deleted task TASK-1\nNot cleaned: draft-7 - Idea.md (its ID does not match its file name)\n",
+				);
+			});
+		});
+	});
+
 	it("is refused while subtasks of the task exist, on the board or in the archive", async () => {
 		await task("create", "Parent");
 		await task("create", "Child", "-p", "1");
@@ -190,7 +313,7 @@ describe("backlog task delete", () => {
 			expect(await Bun.file(draftPath()).text()).toBe(draftBefore);
 
 			// The draft becomes a task again; once that task is archived and deleted, the parent can go.
-			expect((await $`bun ${[CLI_PATH, "draft", "promote", "1"]}`.cwd(TEST_DIR).nothrow().quiet()).exitCode).toBe(0);
+			expect((await draft("promote", "1")).exitCode).toBe(0);
 			expect(await taskFiles("tasks")).toEqual(["task-1.1 - Child.md"]);
 			expect((await task("delete", "1")).exitCode).toBe(1);
 			await task("archive", "1.1");
@@ -213,6 +336,20 @@ describe("backlog task delete", () => {
 			expect(await taskFiles("archive/tasks")).toEqual(["task-1 - Parent.md"]);
 			expect(await taskFiles("drafts")).toEqual(["draft-1 - Child.md", "draft-2 - Bad.md"]);
 			expect(await Bun.file(draftPath()).text()).toBe(draftBefore);
+		});
+
+		it("is refused while the draft is archived", async () => {
+			expect((await draft("archive", "1")).exitCode).toBe(0);
+			const archivedDraftPath = join(TEST_DIR, "backlog", "archive", "drafts", "draft-1 - Child.md");
+			const draftBefore = await Bun.file(archivedDraftPath).text();
+
+			const refused = await task("delete", "1");
+
+			expect(refused.exitCode).toBe(1);
+			expect(refused.stderr).toContain("Task TASK-1 cannot be deleted while its subtasks exist: DRAFT-1.");
+			expect(refused.stdout).not.toContain("Deleted task");
+			expect(await taskFiles("archive/tasks")).toEqual(["task-1 - Parent.md"]);
+			expect(await Bun.file(archivedDraftPath).text()).toBe(draftBefore);
 		});
 
 		it("succeeds once the draft no longer names the task as its parent", async () => {
@@ -416,7 +553,7 @@ describe("backlog task delete with auto-commit", () => {
 		};
 
 		try {
-			expect(await core.deleteTask(target.id, true)).toEqual({ success: true, cleanedTaskIds: [] });
+			expect(await core.deleteTask(target.id, true)).toEqual({ success: true, cleanedTaskIds: [], notCleaned: [] });
 		} finally {
 			core.gitOps.addFile = originalAdd;
 			core.gitOps.commitFiles = originalCommit;
@@ -456,7 +593,11 @@ describe("backlog task delete with auto-commit", () => {
 		};
 
 		try {
-			expect(await core.deleteTask(target.id, true)).toEqual({ success: true, cleanedTaskIds: ["TASK-2.1"] });
+			expect(await core.deleteTask(target.id, true)).toEqual({
+				success: true,
+				cleanedTaskIds: ["TASK-2.1"],
+				notCleaned: [],
+			});
 		} finally {
 			core.withCreateLock = original;
 		}
@@ -473,6 +614,39 @@ describe("backlog task delete with auto-commit", () => {
 		const late = await core.filesystem.loadTask("TASK-2.1");
 		expect(late?.dependencies ?? []).toEqual([]);
 		expect(late?.references ?? []).toEqual([]);
+	});
+
+	it("cleans a draft archived between its first scan and its locks", async () => {
+		const core = new Core(TEST_DIR);
+		await core.filesystem.saveDraft({
+			...base,
+			id: "draft-1",
+			title: "Moving draft",
+			status: "Draft",
+			dependencies: ["TASK-1"],
+		});
+		const original = core.withCreateLock.bind(core);
+		let archived = false;
+		core.withCreateLock = async (run) => {
+			if (!archived) {
+				archived = true;
+				expect(await core.archiveDraft("DRAFT-1", false)).toBe(true);
+			}
+			return await original(run);
+		};
+
+		try {
+			expect(await core.deleteTask("TASK-1", false)).toEqual({
+				success: true,
+				cleanedTaskIds: ["TASK-2", "DRAFT-1"],
+				notCleaned: [],
+			});
+		} finally {
+			core.withCreateLock = original;
+		}
+
+		expect(await taskFiles("archive/drafts")).toEqual(["draft-1 - Moving-draft.md"]);
+		expect((await core.filesystem.loadArchivedDraft("draft-1"))?.dependencies).toEqual([]);
 	});
 
 	it.each([false, true])("reports deletion when releasing a lock fails, with auto-commit %s", async (autoCommit) => {
@@ -545,6 +719,33 @@ describe("backlog task delete with auto-commit", () => {
 			"A\tbacklog/drafts/draft-1 - Linked-draft.md",
 			"D\tbacklog/archive/tasks/task-1 - Target.md",
 			"D\tbacklog/drafts/draft-1 - Old-title.md",
+			"M\tbacklog/tasks/task-2 - Depends-on-the-target.md",
+		]);
+		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");
+	});
+
+	it("commits an archived draft it cleaned where it is in the archive", async () => {
+		const core = new Core(TEST_DIR);
+		await core.filesystem.saveDraft({
+			...base,
+			id: "draft-1",
+			title: "Archived draft",
+			status: "Draft",
+			dependencies: ["TASK-1"],
+		});
+		await core.filesystem.archiveDraft("draft-1");
+		await $`git add -A`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Add an archived draft"`.cwd(TEST_DIR).quiet();
+
+		const deleted = await task("delete", "1");
+
+		expect(deleted.exitCode).toBe(0);
+		expect(deleted.stdout).toBe("Deleted task TASK-1\nRemoved references to TASK-1 from TASK-2, DRAFT-1\n");
+		expect(await lastCommit()).toBe("backlog: Delete task TASK-1");
+		const committed = (await $`git show --name-status --format= HEAD`.cwd(TEST_DIR).text()).trim().split("\n").sort();
+		expect(committed).toEqual([
+			"D\tbacklog/archive/tasks/task-1 - Target.md",
+			"M\tbacklog/archive/drafts/draft-1 - Archived-draft.md",
 			"M\tbacklog/tasks/task-2 - Depends-on-the-target.md",
 		]);
 		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { formatDependencyCleanupMessage } from "../../utils/dependency-graph";
+import { formatDependencyCleanupMessage, type VacatedIdCleanupReport } from "../../utils/dependency-graph";
 import { SuccessToast } from "../components/SuccessToast";
 
-export type ReportDependencyCleanup = (taskId: string, cleanedTaskIds: string[]) => void;
+export type ReportDependencyCleanup = (taskId: string, report: VacatedIdCleanupReport) => void;
 
 /** The originating page keeps the result visible after the demoted task closes. */
 export function useDependencyCleanupNotice() {
@@ -13,8 +13,8 @@ export function useDependencyCleanupNotice() {
 		return () => clearTimeout(timer);
 	}, [notice]);
 
-	const onDependencyCleanup: ReportDependencyCleanup = (taskId, cleanedTaskIds = []) => {
-		const message = formatDependencyCleanupMessage(taskId, cleanedTaskIds);
+	const onDependencyCleanup: ReportDependencyCleanup = (taskId, report) => {
+		const message = formatDependencyCleanupMessage(taskId, report);
 		if (message) setNotice({ message });
 	};
 	return {

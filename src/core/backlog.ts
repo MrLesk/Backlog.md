@@ -62,6 +62,7 @@ import { normalizeAssignee } from "../utils/assignee.ts";
 import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
 import { decisionMatchesAnswer, formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
+import type { NotCleanedRecord, VacatedIdCleanupReport } from "../utils/dependency-graph.ts";
 import {
 	documentIdKey,
 	documentNotFoundMessage,
@@ -244,13 +245,22 @@ export interface TuiTaskEditResult {
 }
 
 /**
- * Sanitized copies of the records that referenced a task ID being vacated, by corpus. A draft
- * carries the ID its file name gives it, which is the identity its lock and its save use.
+ * Sanitized copies of the records that referenced a task ID being vacated, by corpus. `drafts`
+ * holds active and archived drafts. A draft carries the ID its file name gives it, which is the
+ * identity its lock and its save use. `notCleaned` names the records that also reference the ID
+ * but stay as they are, because the cleanup cannot tell which record they are.
  */
 type VacatedIdCleanup = {
 	active: Task[];
 	archived: Task[];
 	drafts: Array<Task & { filePath: string }>;
+	notCleaned: NotCleanedRecord[];
+};
+
+/** What writing a {@link VacatedIdCleanup} did: its report, and every path it changed, for a commit. */
+type WrittenVacatedIdCleanup = {
+	report: VacatedIdCleanupReport;
+	filePaths: string[];
 };
 
 function vacatedIdCleanupTasks(cleanup: VacatedIdCleanup): Task[] {
@@ -284,22 +294,20 @@ function markRecordAlreadyMoved(
 }
 
 /**
- * Outcome of {@link Core.deleteTask}. `cleanedTaskIds` names the records that lost a stored
- * reference to the deleted task ID, tasks and drafts alike, so every surface can report the change
- * instead of making it silently.
+ * Outcome of {@link Core.deleteTask}. The cleanup report names the records, tasks and drafts alike,
+ * that lost a stored reference to the deleted task ID and those that keep it, so every surface can
+ * report the change instead of making it silently.
  */
-export interface VacatedTaskResult {
+export interface VacatedTaskResult extends VacatedIdCleanupReport {
 	success: boolean;
-	cleanedTaskIds: string[];
 }
 
 /**
- * Outcome of {@link Core.demoteTask}. `draft` is the record under its new draft ID; `cleanedTaskIds`
- * names the records that lost a stored reference to the old task ID.
+ * Outcome of {@link Core.demoteTask}. `draft` is the record under its new draft ID; the cleanup
+ * report names the records that lost a stored reference to the old task ID and those that keep it.
  */
-interface TaskDemotionResult {
+interface TaskDemotionResult extends VacatedIdCleanupReport {
 	draft: Task;
-	cleanedTaskIds: string[];
 }
 
 /** What {@link Core.archiveTerminalStatusTasks} archived, skipped and could not archive. */
@@ -325,9 +333,9 @@ export function formatCleanupResult(
 	};
 }
 
-interface TaskEditResult {
+/** An edited task. An edit that demotes the task also reports the cleanup of its old ID. */
+interface TaskEditResult extends VacatedIdCleanupReport {
 	task: Task;
-	cleanedTaskIds: string[];
 }
 
 function formatAvailableIndexHint(items: AcceptanceCriterion[], emptyMessage: string): string {
@@ -1376,36 +1384,93 @@ export class Core {
 	}
 
 	/**
+	 * Every draft that can be read, active and archived; archived drafts carry `source: "archived"`.
+	 * The vacated-ID cleanup and the subtask guard of task delete both read drafts here, so they
+	 * see the same drafts. A damaged file is skipped and does not hide the others.
+	 */
+	private async listActiveAndArchivedDrafts(): Promise<Task[]> {
+		const [activeDrafts, archivedDrafts] = await Promise.all([
+			this.fs.listHealthyDrafts(),
+			this.fs.listArchivedDrafts(),
+		]);
+		return [...activeDrafts, ...archivedDrafts];
+	}
+
+	/**
 	 * Collect the records that name a task ID which demoting or deleting is about to vacate.
 	 *
 	 * Both free the numeric slot for the allocator, so a reference left behind stops meaning
 	 * what it said: once the ID is handed to the next created task, the stale reference silently
 	 * resolves to an unrelated task instead of failing closed. The scan covers the active working
 	 * copy and the archived corpus, because an archived record is still read by the dependency
-	 * graph, and the drafts, because a draft keeps its links when it is promoted.
+	 * graph, and the active and archived drafts, because a draft keeps its links when it is
+	 * restored or promoted.
 	 *
-	 * A draft is included only when its ID resolves to exactly the file it was read from, which is
-	 * what a draft edit requires too. A draft whose file is damaged, or whose ID another file also
-	 * claims, is left as it is: a draft edit refuses such a draft, and so does this cleanup.
+	 * A record is changed only when the cleanup can tell which record it is:
+	 * - Its own ID names exactly one file of its kind in the folders this scan reads: one task among
+	 *   the board, completed and archived tasks, or one draft among the active and archived drafts.
+	 *   Changing one of several files that claim an ID would mean guessing which record is meant; task
+	 *   edit refuses such a task too. Draft edit reads only the active drafts, so it changes an active
+	 *   draft even when an archived draft claims the same ID. The cleanup counts both folders, which is
+	 *   stricter: if it cleaned only one of the two, a restore could bring back a draft whose link was
+	 *   left behind.
+	 * - A draft's stored ID names its own file, as draft edit requires. A task is found by its stored
+	 *   ID alone and written where it is, as task edit does, so its file name does not matter.
+	 * A record left as it is keeps its link and is named in `notCleaned` with the reason; the demotion or
+	 * deletion still goes ahead.
 	 */
 	private async collectVacatedIdCleanup(vacatedTaskId: string): Promise<VacatedIdCleanup> {
 		const [{ activeTasks, archivedTasks }, drafts] = await Promise.all([
 			this.fs.readWorkingCopyTaskLists(),
-			this.fs.listHealthyDrafts(),
+			this.listActiveAndArchivedDrafts(),
 		]);
-		const others = (tasks: Task[]) => tasks.filter((task) => !taskIdsEqual(task.id, vacatedTaskId));
+		// One entry per contested ID, however many of the files that claim it reference the vacated ID,
+		// and one per draft file whose stored ID does not name it.
+		const notCleaned = new Map<string, NotCleanedRecord>();
+
+		const allTasks = [...activeTasks, ...archivedTasks];
+		const cleanTasks = (tasks: Task[]): Task[] => {
+			const others = tasks.filter((task) => !taskIdsEqual(task.id, vacatedTaskId));
+			const cleaned: Task[] = [];
+			for (const task of sanitizeVacatedTaskLinks(others, vacatedTaskId)) {
+				const claimingFiles = allTasks.filter((other) => taskIdsEqual(other.id, task.id)).length;
+				if (claimingFiles === 1) {
+					cleaned.push(task);
+					continue;
+				}
+				notCleaned.set(`task ${canonicalTaskId(task.id)}`, {
+					reason: "several-files-claim-id",
+					id: task.id,
+					claimingFiles,
+				});
+			}
+			return cleaned;
+		};
+		const active = cleanTasks(activeTasks);
+		const archived = cleanTasks(archivedTasks);
+
 		const cleanedDrafts: VacatedIdCleanup["drafts"] = [];
 		for (const draft of sanitizeVacatedTaskLinks(drafts, vacatedTaskId)) {
-			const reference = await this.fs.resolveDraftReference(draft.id).catch(() => null);
-			if (reference && reference.filePath === draft.filePath) {
-				cleanedDrafts.push({ ...draft, id: reference.canonicalId, filePath: reference.filePath });
+			if (!draft.filePath) continue;
+			const claimingFiles = await this.fs.listDraftFilesClaiming(draft.id);
+			const reference = claimingFiles.includes(draft.filePath)
+				? await this.fs.draftReferenceFromPath(draft.filePath).catch(() => null)
+				: null;
+			if (!reference) {
+				const fileName = basename(draft.filePath);
+				notCleaned.set(`file ${draft.filePath}`, { reason: "id-does-not-match-file-name", fileName });
+			} else if (claimingFiles.length > 1) {
+				notCleaned.set(`draft ${canonicalTaskId(draft.id)}`, {
+					reason: "several-files-claim-id",
+					id: draft.id,
+					claimingFiles: claimingFiles.length,
+				});
+			} else {
+				cleanedDrafts.push({ ...draft, id: reference.canonicalId, filePath: draft.filePath });
 			}
 		}
-		return {
-			active: sanitizeVacatedTaskLinks(others(activeTasks), vacatedTaskId),
-			archived: sanitizeVacatedTaskLinks(others(archivedTasks), vacatedTaskId),
-			drafts: cleanedDrafts,
-		};
+
+		return { active, archived, drafts: cleanedDrafts, notCleaned: [...notCleaned.values()] };
 	}
 
 	/** Acquire the allocation and graph lock before individual records. Recheck
@@ -1436,11 +1501,14 @@ export class Core {
 					this.fs.withTaskLocks([target, ...lockedTasks], () => this.fs.withDraftLocks(drafts, () => recheck(project))),
 				),
 			).catch(async (error: unknown) => {
+				// A task or draft that moved between the scan and its lock, for example by an archive, is
+				// scanned again at its new path. Any other lock failure ends the operation.
 				if (startedCleanup || !isTaskLockError(error)) throw error;
 				const cause = error.cause as NodeJS.ErrnoException | undefined;
-				if (cause?.code !== "ENOENT" || !lockedTasks.some((task) => task.filePath === cause.path)) throw error;
+				const lockedPaths = [...lockedTasks, ...lockedDrafts].map((record) => record.filePath);
+				if (cause?.code !== "ENOENT" || !lockedPaths.includes(cause.path)) throw error;
 				const nextCandidates = await this.collectVacatedIdCleanup(vacatedTaskId);
-				if (vacatedIdCleanupTasks(nextCandidates).some((task) => task.filePath === cause.path)) throw error;
+				if (vacatedIdCleanupTargets(nextCandidates).some((record) => record.filePath === cause.path)) throw error;
 				return { nextCandidates };
 			});
 			if ("value" in outcome) return outcome.value;
@@ -1462,16 +1530,15 @@ export class Core {
 	 * and an archived record must not go through {@link updateTask} anyway - it would not be found
 	 * in the active corpus and the write would look like a brand-new task whose status just changed.
 	 *
-	 * A draft goes through the save every draft update uses, which names the file after the draft's
-	 * ID and title. A draft whose file was named otherwise is therefore saved under the new name.
+	 * A draft goes through the save every draft update uses, which keeps the file in its folder, so an
+	 * archived draft stays archived, and names the file after the draft's ID and title. A draft whose
+	 * file was named otherwise is therefore saved under the new name.
 	 *
-	 * `filePaths` is every path the cleanup changed, for a commit: the files it wrote, and the old
-	 * path of a draft it saved under a new name.
+	 * `report` names the records it changed and those it left as they are. `filePaths` is every path
+	 * the cleanup changed, for a commit: the files it wrote, and the old path of a draft it saved under
+	 * a new name.
 	 */
-	private async writeVacatedIdCleanup(cleanup: VacatedIdCleanup): Promise<{
-		cleanedTaskIds: string[];
-		filePaths: string[];
-	}> {
+	private async writeVacatedIdCleanup(cleanup: VacatedIdCleanup): Promise<WrittenVacatedIdCleanup> {
 		const filePaths: string[] = [];
 		const updatedDate = formatUtcTimestamp();
 		const writeAll = async () => {
@@ -1501,7 +1568,8 @@ export class Core {
 		// One notification for the whole cleanup, as the bulk writer does for a batch of edits.
 		if (this.contentStore) await this.contentStore.batchTaskUpdates(writeAll);
 		else await writeAll();
-		return { cleanedTaskIds: vacatedIdCleanupTargets(cleanup).map((record) => record.id), filePaths };
+		const cleanedTaskIds = vacatedIdCleanupTargets(cleanup).map((record) => record.id);
+		return { report: { cleanedTaskIds, notCleaned: cleanup.notCleaned }, filePaths };
 	}
 
 	/**
@@ -3051,7 +3119,7 @@ export class Core {
 				return this.publishSavedTask(current, snapshot.identityIndex);
 			});
 		const run = () => (shared ? this.fs.withSharedTaskLocks([task.id], edit) : edit(this.fs.backlogDir));
-		return { task: await (changesLinks ? this.fs.withDependencyLock(run) : run()), cleanedTaskIds: [] };
+		return { task: await (changesLinks ? this.fs.withDependencyLock(run) : run()), cleanedTaskIds: [], notCleaned: [] };
 	}
 
 	async updateDraft(task: Task, autoCommit?: boolean): Promise<string> {
@@ -3126,9 +3194,13 @@ export class Core {
 			if (requestedStatus && !wantsDraft) {
 				const task = await this.promoteDraftFile(resolvedDraft, autoCommit, input);
 				if (!task) throw new TaskChangedError(resolvedDraft.canonicalId);
-				return { task, cleanedTaskIds: [] };
+				return { task, cleanedTaskIds: [], notCleaned: [] };
 			}
-			return { task: await this.updateDraftFromInput(resolvedDraft, input, autoCommit), cleanedTaskIds: [] };
+			return {
+				task: await this.updateDraftFromInput(resolvedDraft, input, autoCommit),
+				cleanedTaskIds: [],
+				notCleaned: [],
+			};
 		}
 
 		return this.editActiveTask(taskId, input, autoCommit, options);
@@ -3228,7 +3300,7 @@ export class Core {
 				moved = true;
 				this.contentStore?.transitionTask(original.id);
 
-				let written: { cleanedTaskIds: string[]; filePaths: string[] };
+				let written: WrittenVacatedIdCleanup;
 				try {
 					written = await this.writeVacatedIdCleanup(cleanup);
 				} catch (error) {
@@ -3249,7 +3321,7 @@ export class Core {
 
 				return {
 					task: (await this.fs.loadDraft(draft.id)) ?? { ...draft, filePath: savedPath },
-					cleanedTaskIds: written.cleanedTaskIds,
+					...written.report,
 				};
 			});
 		} catch (error) {
@@ -3834,7 +3906,8 @@ export class Core {
 	 *
 	 * Returns `success: false` when no record claims the ID. Every refusal is a `RecordRefusedError`:
 	 * the task is on the board, it is a completed record without `force`, it exists only on another
-	 * branch, or a task on the board, a task in the archive or a draft names it as its parent.
+	 * branch, or a task on the board, a task in the archive or a draft, active or archived, names it
+	 * as its parent.
 	 */
 	async deleteTask(
 		taskId: string,
@@ -3842,7 +3915,7 @@ export class Core {
 		options: TaskReadOptions & { force?: boolean } = {},
 	): Promise<VacatedTaskResult> {
 		const task = await this.lifecycleTarget(taskId, "delete", options, "preflight");
-		if (!task) return { success: false, cleanedTaskIds: [] };
+		if (!task) return { success: false, cleanedTaskIds: [], notCleaned: [] };
 		if (!options.force && this.fs.isTaskInCompletedDir(task)) {
 			throw new CompletedTaskDeleteProtectedError(task.id);
 		}
@@ -3856,15 +3929,15 @@ export class Core {
 				// cannot reuse the ID and matching board path before the deletion is committed.
 				// Another process may have deleted the record before these locks were held.
 				const current = await this.lifecycleTarget(task.id, "delete", options, "locked");
-				if (!current?.filePath) return { success: false, cleanedTaskIds: [] };
+				if (!current?.filePath) return { success: false, cleanedTaskIds: [], notCleaned: [] };
 				if (!options.force && this.fs.isTaskInCompletedDir(current)) {
 					throw new CompletedTaskDeleteProtectedError(current.id);
 				}
-				// A subtask that was demoted is a draft that still names this task as its parent. Drafts are
-				// read file by file, as the link cleanup reads them: one damaged draft must not hide the rest.
+				// A subtask that was demoted is a draft, maybe archived since, that still names this task as
+				// its parent. Drafts are read as the link cleanup reads them: one damaged draft must not hide the rest.
 				const [{ activeTasks, archivedTasks }, drafts] = await Promise.all([
 					this.fs.readWorkingCopyTaskLists(),
-					this.fs.listHealthyDrafts(),
+					this.listActiveAndArchivedDrafts(),
 				]);
 				const subtasks = findDirectSubtasks(current, [...activeTasks, ...archivedTasks, ...drafts]);
 				if (subtasks.length > 0) {
@@ -3891,7 +3964,7 @@ export class Core {
 					await this.git.commitFiles(`backlog: Delete task ${current.id}`, changedPaths);
 				}
 				failureStep = "releasing deletion locks";
-				return { success: true, cleanedTaskIds: written.cleanedTaskIds };
+				return { success: true, ...written.report };
 			});
 		} catch (error) {
 			if (!deletionApplied) throw error;
@@ -4243,24 +4316,29 @@ export class Core {
 		// Read the config before the move: a config Backlog refuses to read must abort the command
 		// while the draft is still where the user left it, not after it has been half-archived.
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
-		const moved = await this.fs.archiveDraft(draftId);
 
-		if (moved && autoCommitEnabled) {
-			try {
-				await this.commitWrittenFile(
-					`backlog: Archive draft ${normalizeId(draftId, "draft")}`,
-					[moved.sourcePath],
-					moved.targetPath,
-				);
-			} catch (error) {
-				throw markRecordAlreadyMoved(
-					new ChangeNotCommittedError(`Draft ${normalizeId(draftId, "draft")} was archived`, error),
-					"archiveState",
-				);
+		// Like task archive, the move holds the allocator lock, so a vacated-ID scan, which reads the
+		// active and the archived drafts, never runs while a draft is between the two folders.
+		return await this.withCreateLock(async () => {
+			const moved = await this.fs.archiveDraft(draftId);
+
+			if (moved && autoCommitEnabled) {
+				try {
+					await this.commitWrittenFile(
+						`backlog: Archive draft ${normalizeId(draftId, "draft")}`,
+						[moved.sourcePath],
+						moved.targetPath,
+					);
+				} catch (error) {
+					throw markRecordAlreadyMoved(
+						new ChangeNotCommittedError(`Draft ${normalizeId(draftId, "draft")} was archived`, error),
+						"archiveState",
+					);
+				}
 			}
-		}
 
-		return moved !== null;
+			return moved !== null;
+		});
 	}
 
 	async restoreDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
@@ -4356,8 +4434,8 @@ export class Core {
 	): Promise<TaskDemotionResult | null> {
 		const task = await this.lifecycleTarget(taskId, "active", options, "preflight");
 		if (!task) return null;
-		const { task: draft, cleanedTaskIds } = await this.demoteTaskWithUpdates(task, undefined, autoCommit);
-		return { draft, cleanedTaskIds };
+		const { task: draft, ...report } = await this.demoteTaskWithUpdates(task, undefined, autoCommit);
+		return { draft, ...report };
 	}
 
 	/**

@@ -158,7 +158,7 @@ describe("Web task demotion from the task page", () => {
 		const originalDemoteTask = apiClient.demoteTask.bind(apiClient);
 		apiClient.demoteTask = async () => {
 			apiCalls += 1;
-			return { success: true, cleanedTaskIds: [] };
+			return { success: true, cleanedTaskIds: [], notCleaned: [] };
 		};
 		window.confirm = () => false;
 
@@ -177,7 +177,7 @@ describe("Web task demotion from the task page", () => {
 		const originalDemoteTask = apiClient.demoteTask.bind(apiClient);
 		apiClient.demoteTask = async (id) => {
 			events.push(`api:${id}`);
-			return { success: true, cleanedTaskIds: [] };
+			return { success: true, cleanedTaskIds: [], notCleaned: [] };
 		};
 		window.confirm = () => true;
 		window.addEventListener("drafts-updated", () => events.push("drafts"), { once: true });
@@ -265,7 +265,7 @@ describe("Web task demotion from the task page", () => {
 		apiClient.demoteTask = async () => {
 			markStarted?.();
 			await requestRelease;
-			return { success: true, cleanedTaskIds: [] };
+			return { success: true, cleanedTaskIds: [], notCleaned: [] };
 		};
 		window.confirm = () => true;
 		const onDraftsUpdated = () => draftEvents++;
