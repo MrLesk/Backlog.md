@@ -975,10 +975,20 @@ program
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see arguments, options, and examples.");
 
+// The top-level commands that must not look for a project when they start. Both startup hooks below
+// return early for them, before choosing a project, refusing a workspace root or refreshing AGENTS.md
+// and CLAUDE.md. `init` creates the project. `mcp` only prints the MCP removal notice, which must be
+// the same wherever it runs. Other commands that also work outside a project, such as `completion`,
+// do not belong here: they still go through the hooks, which refresh the instructions of the project
+// they start in.
+function skipsProjectLookup(topLevelCommand: Command): boolean {
+	return ["init", "mcp"].includes(topLevelCommand.name());
+}
+
 // Commander renders --help before preAction. Resolve the project before dispatch so
 // help and the command itself read the same task prefix and workflow configuration.
 program.hook("preSubcommand", async (root, top) => {
-	if (top.name() === "init") return;
+	if (skipsProjectLookup(top)) return;
 	const targetProject: string | undefined = root.opts().project;
 	// A move names a child but runs from the workspace that contains it.
 	const subcommand = root.args[1];
@@ -1004,7 +1014,7 @@ program.hook("preSubcommand", async (root, top) => {
 program.hook("preAction", async (_program, command) => {
 	let top = command;
 	while (top.parent && top.parent !== program) top = top.parent;
-	if (top.name() === "init") return;
+	if (skipsProjectLookup(top)) return;
 	const workspaceEntry =
 		top === browserCmd ||
 		[
@@ -6170,6 +6180,25 @@ registerCompletionCommand(program);
 
 // Instructions command group
 registerInstructionsCommand(program);
+
+// A removal notice, not a command: the MCP server was removed and agents now use the CLI. Agent clients
+// set up with Backlog.md 1.x still run `backlog mcp start` at the start of every session, so the entry
+// tells whoever reads the client log what replaced it. It is hidden from help and completion, accepts
+// whatever follows its name, never looks for a project (see skipsProjectLookup) and exits non-zero.
+// It writes to standard error only, because an MCP client reads standard output as protocol messages.
+program
+	.command("mcp [ignored...]", { hidden: true })
+	.allowUnknownOption()
+	.helpOption(false)
+	.action(() => {
+		console.error(
+			[
+				"The Backlog.md MCP server is no longer supported. Agents now use the backlog CLI: run backlog agent-instructions.",
+				"Remove the Backlog.md MCP server entry from your agent client.",
+			].join("\n"),
+		);
+		process.exitCode = 1;
+	});
 
 program
 	.parseAsync(process.argv)
