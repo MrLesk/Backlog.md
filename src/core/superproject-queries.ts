@@ -1,11 +1,19 @@
 import { mapWorkspaceProjects, resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
-import type { Decision, DecisionSearchResult, Document, DocumentSearchResult, Task } from "../types/index.ts";
+import type {
+	Decision,
+	DecisionSearchResult,
+	Document,
+	DocumentSearchResult,
+	SearchResult,
+	Task,
+} from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
 import { taskIdsEqual } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
+import { loadSearchListItems, loadTaskListItems, type SearchListItem, type TaskListItem } from "./task-detail.ts";
 import { readProjectTaskList } from "./workspace.ts";
 
 export interface ReadableSubprojectScope {
@@ -23,7 +31,7 @@ export interface ScopedTask {
 	projectName: string;
 	root: string;
 	statuses: string[];
-	task: Task & { isReady?: boolean; isBlocked?: boolean };
+	task: TaskListItem;
 }
 
 export interface ScopedSearchHit {
@@ -31,10 +39,8 @@ export interface ScopedSearchHit {
 	treePath: string;
 	projectName: string;
 	root: string;
-	type: "task" | "document" | "decision";
-	id: string;
-	title: string;
-	status?: string;
+	docsDir: string;
+	result: SearchListItem;
 }
 
 export interface ScopedDraft {
@@ -131,6 +137,13 @@ export function parseListOption(raw: unknown): string[] {
 export function formatScopeTag(scope: { id: string; treePath?: string }): string {
 	if (scope.id === ".") return "[root]";
 	return `[${scope.treePath || scope.id}]`;
+}
+
+/** The ID, title and status a workspace row shows for a search result. A document is named by the selector `doc view` takes. */
+export function searchResultLabel(result: SearchResult): { id: string; title: string; status?: string } {
+	if (result.type === "document") return { id: documentSelector(result.document), title: result.document.title };
+	const record = result.type === "task" ? result.task : result.decision;
+	return { id: record.id, title: record.title, status: record.status };
 }
 
 export async function loadReadableScopes(
@@ -277,7 +290,7 @@ export async function collectSuperprojectTasks(
 		const tasks =
 			criteria.state === "active"
 				? data.tasks
-				: await core.queryTasks({ state: criteria.state, refreshCrossBranch: false });
+				: await loadTaskListItems(core, await core.queryTasks({ state: criteria.state, refreshCrossBranch: false }));
 		return tasks
 			.filter((task) => taskMatchesCriteria(task, criteria))
 			.map((task) => ({
@@ -342,32 +355,23 @@ export async function collectSuperprojectSearchHits(
 		labels: labelFilter,
 		labelMatch: "all" as const,
 	};
-	const results = await collectRows(scopes, async (scope) => {
+	const collected = await collectRows<ScopedSearchHit>(scopes, async (scope) => {
 		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
 		const config = await core.fs.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
-		const hits = await core.searchRecords({ query, types, filters });
-		return hits.map((hit) => {
-			const record =
-				hit.type === "document"
-					? { id: documentSelector(hit.document), title: hit.document.title }
-					: hit.type === "task"
-						? hit.task
-						: hit.decision;
-			const row: ScopedSearchHit = {
-				subproject: scope.id,
-				treePath: scope.treePath,
-				projectName,
-				root: scope.root,
-				type: hit.type,
-				id: record.id,
-				title: record.title,
-				...("status" in record && { status: record.status }),
-			};
-			return { row, score: hit.score };
-		});
+		// Only `search --json` prints readiness. The search has already read this project's tasks, archived
+		// ones included, so plain rows and the terminal view share these rows without a further read.
+		const results = await loadSearchListItems(core, await core.searchRecords({ query, types, filters }));
+		return results.map((result) => ({
+			subproject: scope.id,
+			treePath: scope.treePath,
+			projectName,
+			root: scope.root,
+			docsDir: core.fs.docsDir,
+			result,
+		}));
 	});
-	const hits = results.sort((a, b) => (a.score ?? 1) - (b.score ?? 1)).map((result) => result.row);
+	const hits = collected.sort((a, b) => (a.result.score ?? 1) - (b.result.score ?? 1));
 
 	const limit = options.limit ? Number.parseInt(String(options.limit), 10) : undefined;
 	return limit && Number.isFinite(limit) && limit > 0 ? hits.slice(0, limit) : hits;

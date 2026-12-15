@@ -1,9 +1,13 @@
 import type {
 	Decision,
+	DecisionSearchResult,
+	DocumentSearchResult,
 	LinkedDecisionSummary,
 	LinkedDocumentSummary,
+	SearchResult,
 	Task,
 	TaskDecisionNotice,
+	TaskSearchResult,
 } from "../types/index.ts";
 import { questionOwner } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
@@ -259,8 +263,9 @@ export function resolveTaskDecisionLinks(
  * Load the corpus and attach readiness to a list, for a surface that renders or filters it.
  *
  * Readiness needs the archived corpus to resolve a dependency that has left the board, which
- * a plain list read does not load. Call this only where the verdict is rendered or filtered on, so
- * output that never mentions readiness keeps reading exactly what it reads today.
+ * a plain list read does not load. Call this only where the verdict is rendered or filtered on, or
+ * after a read that already loaded that corpus, such as a search, so output that never mentions
+ * readiness keeps reading exactly what it reads today.
  */
 export async function loadTaskListItems(
 	core: Core,
@@ -268,6 +273,45 @@ export async function loadTaskListItems(
 	options: { includeCrossBranch?: boolean } = {},
 ): Promise<TaskListItem[]> {
 	return withReadiness(tasks, await loadTaskCorpus(core, { ...options, refreshCrossBranch: false }));
+}
+
+/**
+ * A search result whose task carries its readiness verdict, as `search --json` needs it.
+ *
+ * The verdict travels on the record inside each result rather than being looked up by ID: two files
+ * can claim one ID with different dependencies, and each claimant has to keep its own answer.
+ */
+export type SearchListItem =
+	| DocumentSearchResult
+	| DecisionSearchResult
+	| (Omit<TaskSearchResult, "task"> & {
+			task: TaskListItem;
+	  });
+
+/**
+ * Gives task results the same readiness verdict `task list --json` publishes, derived in one pass
+ * over the corpus for the results being printed. The projected rows are consumed in result order
+ * rather than looked up by ID, so two files claiming one ID keep the verdict derived for their own
+ * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
+ * there is nothing for a verdict to describe.
+ */
+export async function loadSearchListItems(core: Core, results: readonly SearchResult[]): Promise<SearchListItem[]> {
+	const searchedTasks = results.flatMap((result) => (result.type === "task" ? [result.task] : []));
+	const projectedTaskRows = (searchedTasks.length > 0 ? await loadTaskListItems(core, searchedTasks) : [])[
+		Symbol.iterator
+	]();
+	const projectedResults: SearchListItem[] = [];
+	for (const result of results) {
+		if (result.type !== "task") {
+			projectedResults.push(result);
+			continue;
+		}
+		const projected = projectedTaskRows.next();
+		// One row per task result, in order, so this never runs out.
+		if (projected.done) break;
+		projectedResults.push({ ...result, task: projected.value });
+	}
+	return projectedResults;
 }
 
 /**

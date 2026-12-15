@@ -183,6 +183,7 @@ describe("CLI JSON watch", () => {
 			"two",
 			"two",
 		]);
+		expect(watch.snapshots.at(-1)).not.toContain("rawContent");
 		await writeConfig(["one"]);
 		await expectCurrent(watch);
 		expect(JSON.parse(watch.snapshots.at(-1) ?? "").tasks).toEqual([]);

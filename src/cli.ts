@@ -63,7 +63,7 @@ import {
 	type MilestoneRemoveArgs,
 	milestoneKey,
 } from "./core/milestones.ts";
-import { loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
+import { loadSearchListItems, loadTaskDetail, loadTaskListItems } from "./core/task-detail.ts";
 import { TaskAssignmentConflict } from "./core/task-fields.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import {
@@ -86,7 +86,6 @@ import {
 	draftListJson,
 	formatJson,
 	printJson,
-	type SearchResultInput,
 	searchJson,
 	taskListJson,
 	taskViewJson,
@@ -1987,7 +1986,7 @@ addListWindowOptions(searchCommand)
 				return;
 			}
 			const page = selectListWindow(printed, listWindow);
-			printJson(searchJson(await projectSearchTaskRows(core, page.items), cwd, core.filesystem.docsDir, page));
+			printJson(searchJson(await loadSearchListItems(core, page.items), cwd, core.filesystem.docsDir, page));
 			return;
 		}
 
@@ -2067,32 +2066,6 @@ addListWindowOptions(searchCommand)
 		});
 		cleanup();
 	});
-
-/**
- * Gives task results the same readiness verdict `task list --json` publishes, derived in one pass
- * over the corpus for the results being printed. The projected rows are consumed in result order
- * rather than looked up by ID, so two files claiming one ID keep the verdict derived for their own
- * record instead of inheriting the other claimant's. Results that hold no task read no corpus:
- * there is nothing for a verdict to describe.
- */
-async function projectSearchTaskRows(core: Core, results: SearchResult[]): Promise<SearchResultInput[]> {
-	const searchedTasks = results.flatMap((result) => (isTaskSearchResult(result) ? [result.task] : []));
-	const projectedTaskRows = (searchedTasks.length > 0 ? await loadTaskListItems(core, searchedTasks) : [])[
-		Symbol.iterator
-	]();
-	const projectedResults: SearchResultInput[] = [];
-	for (const result of results) {
-		if (!isTaskSearchResult(result)) {
-			projectedResults.push(result);
-			continue;
-		}
-		const projected = projectedTaskRows.next();
-		// One row per task result, in order, so this never runs out.
-		if (projected.done) break;
-		projectedResults.push({ ...result, task: projected.value });
-	}
-	return projectedResults;
-}
 
 function buildSearchFilterDescription(filters: {
 	status?: string | string[];
