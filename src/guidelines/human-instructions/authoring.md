@@ -31,7 +31,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - Link relevant records to the task with `backlog task edit {{TASK_ID:123}} --add-doc doc-1 --add-decision decision-1`.
 - **Subtasks and dependencies:**
   - Create a subtask under an existing parent task ID with `backlog task create -p {{TASK_ID:10}} "Subtask title"`.
-  - Express execution order with `--dep {{TASK_ID:1}},{{TASK_ID:2}}`. Find unblocked tasks ready to start with `backlog task list --ready --plain`.
+  - Express execution order with `--dep {{TASK_ID:1}},{{TASK_ID:2}}` on `task create`. On an existing task, `backlog task edit {{TASK_ID:123}} --add-dep {{TASK_ID:3}}` keeps the other dependencies, while `--dep` replaces them all. Find unblocked tasks ready to start with `backlog task list --ready --plain`.
   - Open Flow on Tasks or a milestone, or run `backlog task flow -m m-1`. Each step waits for all its prerequisites, including those outside the milestone. In the terminal, press `V` in Tasks or Kanban to open Flow, then `Enter` for task details.
 - **Paging and scripting:**
   - Plain lists and searches print 50 items per page by default; use `--max-count <n>`, `--skip <n>`, or `--count` to adjust paging, or `--json` for full structured payloads.

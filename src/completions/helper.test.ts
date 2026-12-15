@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { Core } from "../core/backlog.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "../test/test-utils.ts";
 import { getCompletions, parseCompletionContext } from "./helper.ts";
@@ -124,16 +124,18 @@ describe("parseCompletionContext", () => {
 		expect(completions).toEqual(["pwsh"]);
 	});
 
-	test("offers the commands help lists and never a hidden one", async () => {
+	test("offers the commands and options help lists and never a hidden one", async () => {
 		const program = new Command("backlog");
 		const task = program.command("task");
 		task.command("archive <taskId>");
 		task.command("complete", { hidden: true });
 		program.command("internal", { hidden: true });
+		task.command("create <title>").option("-l, --label <labels>").addOption(new Option("--labels <labels>").hideHelp());
 
 		expect(await getCompletions(program, "backlog ", 8)).toEqual(["task"]);
-		expect(await getCompletions(program, "backlog task ", 13)).toEqual(["archive"]);
+		expect(await getCompletions(program, "backlog task ", 13)).toEqual(["archive", "create"]);
 		expect(await getCompletions(program, "backlog task comp", 17)).toEqual([]);
+		expect(await getCompletions(program, "backlog task create Title --la", 30)).toEqual(["--label"]);
 	});
 });
 

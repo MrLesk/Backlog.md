@@ -62,7 +62,7 @@ Use the document ID for a managed record or the exact path under the configured 
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree. At a workspace root, `doc list`, `doc search`, `decision list`, and `decision search` aggregate across the workspace subtree, while `doc view` and `decision view` resolve unique IDs automatically.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The command prints the saved project-relative path, such as `backlog/docs/guides/New-Guide.md`.
-- Use `backlog doc edit doc-1 --content "Updated markdown"` to update document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
+- Use `backlog doc edit doc-1 --content "Updated markdown"` to replace document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Documents and decisions use the `id` in their YAML header. Filenames may include an old ID or no ID at all. You can rename a file while keeping its ID. Changing its title in Backlog keeps the existing filename.
 - Run `backlog doc exclude ./README.md` or `backlog doc exclude doc-1` to set `exclude-from-backlog: true` in the YAML header. This hides the file from Docs and search and skips automatic ID assignment. Existing IDs stay reserved. Add `--undo` to remove the flag. Any filename works.
 - Use `backlog doc adopt ./guides/README.md` to assign a `doc-N` ID in place. To review a collection, run `backlog doc adopt --all` and repeat it with `--confirm` and the printed revision. A change to the selection or file contents requires a fresh preview.
@@ -110,15 +110,17 @@ Use the document ID for a managed record or the exact path under the configured 
 | View detail | `backlog task 7` (interactive UI, press 'E' to edit in editor) |
 | View (AI mode) | `backlog task 7 --plain`                           |
 | View as JSON | `backlog task 7 --json` |
-| Edit        | `backlog task edit 7 -a @sara -l auth,backend`       |
+| Replace assignees and labels | `backlog task edit 7 -a @sara -l auth,backend` |
 | Replace documentation | `backlog task edit 7 --doc docs/spec.md --doc docs/api.md` |
 | Add documentation | `backlog task edit 7 --add-doc docs/spec.md --add-doc docs/api.md` |
 | Remove documentation | `backlog task edit 7 --remove-doc docs/spec.md` |
 | Clear documentation | `backlog task edit 7 --clear-docs` |
-| Link or edit decisions | `backlog task edit 7 --decision decision-1` / `--add-decision decision-2` / `--remove-decision decision-1` / `--clear-decisions` |
+| Replace, add, remove or clear decisions | `backlog task edit 7 --decision decision-1` / `--add-decision decision-2` / `--remove-decision decision-1` / `--clear-decisions` |
 | Edit references | `backlog task edit 7 --add-ref src/api.ts` / `--remove-ref src/old.ts` / `--clear-refs` |
-| Record modified files | `backlog task edit 7 --modified-file src/api.ts --modified-file src/cli.ts` |
-| Add plan    | `backlog task edit 7 --plan "Implementation approach"`    |
+| Add a modified file | `backlog task edit 7 --add-modified-file src/api.ts` |
+| Replace modified files | `backlog task edit 7 --modified-file src/api.ts --modified-file src/cli.ts` |
+| Replace plan | `backlog task edit 7 --plan "Implementation approach"`    |
+| Append plan | `backlog task edit 7 --append-plan "Verify on staging"` |
 | Add AC      | `backlog task edit 7 --ac "New criterion" --ac "Another one"` |
 | Add DoD     | `backlog task edit 7 --dod "Ship notes"` |
 | Remove AC   | `backlog task edit 7 --remove-ac 2` (removes AC #2)      |
@@ -130,21 +132,24 @@ Use the document ID for a managed record or the exact path under the configured 
 | Uncheck DoD | `backlog task edit 7 --uncheck-dod 3` (marks DoD #3 as not done) |
 | Mixed AC operations | `backlog task edit 7 --check-ac 1 --uncheck-ac 2 --remove-ac 4` |
 | Mixed DoD operations | `backlog task edit 7 --check-dod 1 --uncheck-dod 2 --remove-dod 4` |
-| Add notes   | `backlog task edit 7 --notes "Completed X, working on Y"` (replaces existing) |
+| Replace notes | `backlog task edit 7 --notes "Completed X, working on Y"` |
 | Append notes | `backlog task edit 7 --append-notes "New findings"` |
 | Add comment | `backlog task edit 7 --comment "Reviewed the export sample" --comment-author @sara` |
 | Ask about this task | `backlog task ask 7 "Which columns should this export include?" --author @sam` |
 | Keep the choice in Questions and Answers | `backlog task answer 7 1 "Order ID and total." --author @sara` |
 | Find tasks needing feedback | `backlog task list --needs-feedback --plain` |
-| Add final summary | `backlog task edit 7 --final-summary "Completion summary"` |
+| Replace final summary | `backlog task edit 7 --final-summary "Completion summary"` |
 | Append final summary | `backlog task edit 7 --append-final-summary "More details"` |
 | Clear final summary | `backlog task edit 7 --clear-final-summary` |
-| Add deps    | `backlog task edit 7 --dep task-1 --dep task-2`     |
+| Add deps    | `backlog task edit 7 --add-dep task-3`     |
+| Replace deps | `backlog task edit 7 --dep task-1 --dep task-2` |
 | Set due date | `backlog task edit 7 --due-date 2026-08-10` |
 | Clear due date | `backlog task edit 7 --clear-due-date` |
 | Archive     | `backlog task archive 7` (move finished tasks to `backlog/completed/` and unfinished tasks to `backlog/archive/tasks/`) |
 | Restore     | `backlog task restore 7` (move a completed or archived task back to the board) |
 | Delete      | `backlog task delete 7 [--force]` (permanently remove an archived task, requiring `--force` for `backlog/completed/`, and release its ID once no other branch or worktree still holds the task) |
+
+Lists follow one rule on `task edit`, `draft edit` and `doc edit`. They take comma-separated values or repeated flags. The plain flag (`--label`, `--dep`, `--ref`, `--doc`, `--decision`, `--modified-file`) replaces the whole list, and `""` clears it. `--add-*` and `--remove-*` change single entries and keep the rest, and `--clear-*` empties the list. A replace or clear flag cannot be combined with an add or remove flag for the same list. On `task create`, `draft create`, `doc create` and `doc adopt`, the plain flag sets the list. Checklists, assignees and comments are the exceptions: `--ac` and `--dod` append checklist items, which are addressed by number (`--acceptance-criteria` replaces all criteria), `-a` replaces the whole assignee list, and comments are an append-only log written with `--comment`.
 
 `backlog task edit 7 --title "New title"` updates the Markdown title and renames the file to match. Its ID and creation time stay the same, so dependencies and links by ID keep working. Use `backlog task view 7 --plain` to see the path, or read `.task.path` from `backlog task view 7 --json`.
 
@@ -398,8 +403,10 @@ Manage task dependencies to express execution order:
 
 | Action      | Example                                              |
 |-------------|------------------------------------------------------|
-| Add dependencies | `backlog task edit 7 --dep task-1 --dep task-2`     |
-| Add multiple deps | `backlog task edit 7 --dep task-1,task-5,task-9`    |
+| Add dependencies | `backlog task edit 7 --add-dep task-1 --add-dep task-2` |
+| Remove a dependency | `backlog task edit 7 --remove-dep task-1` |
+| Replace dependencies | `backlog task edit 7 --dep task-1,task-5,task-9` |
+| Clear dependencies | `backlog task edit 7 --clear-deps` |
 | Create with deps | `backlog task create "Feature" --dep task-1,task-2` |
 | View dependencies | `backlog task 7` (shows dependencies in task view)  |
 | Validate dependencies | Use task commands to automatically validate dependencies |
@@ -472,8 +479,8 @@ Use docs for guidance people can reuse across tasks, such as how to add an expor
 | Create doc | `backlog doc create "API Guidelines"` |
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
 | Create with labels | `backlog doc create "Architecture" -l guide,architecture` |
-| Edit content | `backlog doc edit doc-1 --content "Updated markdown"` |
-| Edit metadata/path | `backlog doc edit doc-1 --title "Setup Handbook" -l setup,runbook -p guides` |
+| Replace content | `backlog doc edit doc-1 --content "Updated markdown"` |
+| Set title, replace labels and move | `backlog doc edit doc-1 --title "Setup Handbook" -l setup,runbook -p guides` |
 | Adopt Markdown file | `backlog doc adopt "./guides/Team Handbook.md"` |
 | Hide a document or show it again | `backlog doc exclude ./README.md` or `backlog doc exclude ./README.md --undo` |
 | List docs | `backlog doc list` (add `--labels <labels>` to filter, `--archived` for archived docs, `--json` for structured output) |
@@ -500,7 +507,7 @@ Mark decisions accepted only after approval. If your team already keeps project 
 | Create with content | `backlog decision create "Use PostgreSQL" --context "Need transactions" --decision "Use PostgreSQL" --consequences "Run backups" --alternatives "SQLite"` |
 | Create with status | `backlog decision create "Migrate to TypeScript" -s proposed` |
 | View decision | `backlog decision view decision-1 --plain` (also reads archived decisions); use `--json` for versioned JSON |
-| Edit content or title | `backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""` |
+| Replace sections or title | `backlog decision edit decision-1 -t "Revised choice" --context "New context" --alternatives ""` |
 | Change status | `backlog decision accept decision-1` / `backlog decision reject decision-1` / `backlog decision edit decision-1 -s superseded` |
 | Supersede decision | `backlog decision supersede decision-1 "New approach" --decision "Use SQLite"` or `backlog decision supersede decision-1 --with decision-2` |
 | Search decisions | `backlog decision search "postgres" --limit 5` |

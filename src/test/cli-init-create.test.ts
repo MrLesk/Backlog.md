@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { CLI_AGENT_NUDGE, Core } from "../index.ts";
@@ -503,6 +503,35 @@ describe("CLI Integration", () => {
 			const core = new Core(TEST_DIR);
 			const task = await core.filesystem.loadTask("task-1");
 			expect(task?.labels).toEqual(["ui", "bug", "api"]);
+		});
+
+		it("accepts --label and the older --labels spelling on every create command", async () => {
+			await writeFile(join(TEST_DIR, "backlog", "docs", "notes.md"), "# Notes\n");
+			const create = (command: string[]) =>
+				$`bun ${CLI_PATH} ${command} --label ui --labels bug`.cwd(TEST_DIR).quiet().nothrow();
+
+			for (const command of [
+				["task", "create", "Labelled task"],
+				["draft", "create", "Labelled draft"],
+				["doc", "create", "Labelled doc"],
+				["doc", "adopt", "./notes.md"],
+			]) {
+				const result = await create(command);
+				expect({ command, exitCode: result.exitCode, stderr: result.stderr.toString() }).toEqual({
+					command,
+					exitCode: 0,
+					stderr: "",
+				});
+			}
+
+			const core = new Core(TEST_DIR);
+			expect((await core.filesystem.loadTask("task-1"))?.labels).toEqual(["ui", "bug"]);
+			expect((await core.filesystem.loadDraft("draft-1"))?.labels).toEqual(["ui", "bug"]);
+			const documents = await core.listDocuments();
+			expect(documents.map(({ title, labels }) => ({ title, labels }))).toEqual([
+				{ title: "Labelled doc", labels: ["ui", "bug"] },
+				{ title: "Notes", labels: ["ui", "bug"] },
+			]);
 		});
 
 		it("should apply the configured defaultAssignee when task create has no -a", async () => {

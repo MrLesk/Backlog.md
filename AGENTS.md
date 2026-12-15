@@ -66,6 +66,17 @@ readability or add abstractions for possible future needs.
 - Evaluate compatibility against documented CLI behavior, configuration, help, and shipped instructions. Internal
   TypeScript exports are implementation details unless public docs explicitly promise them; their existence alone does
   not justify compatibility shims.
+- List fields on record commands share one flag rule. On edit, the plain flag (`--label`, `--dep`, `--ref`) replaces
+  the whole list and `""` clears it, `--add-<item>` and `--remove-<item>` change single entries and keep the rest in
+  place, and `--clear-<items>` empties the list; a replace or clear flag fails when combined with an add or remove flag
+  of the same list. On create, the plain flag sets the list. A new list field gets the plain flag on create and all
+  four flags on edit, spelled in the singular like `--label`, and no plain flag may append. The only exceptions are
+  checklists, which append with `--ac` and `--dod` and address items by index; assignees, which `-a` replaces as a
+  whole under the take-over guard; and comments, an append-only log written with `--comment`. Read filters such as
+  `task list --labels` are not mutations and keep their spelling. New task and draft list fields go in
+  `TASK_LIST_FIELDS` in `src/cli.ts` (labels keep their own checks; see its comment). Name a new field in the edit help
+  (`EDIT_LIST_MUTATION_NOTE`), `src/guidelines/cli-instructions/records.md`, and the list paragraph in
+  `CLI-INSTRUCTIONS.md`.
 - Task state remains human-readable Markdown. Use product commands for semantic mutations, preserve supported data
   behavior, and follow the manifesto's identity, review, and recovery rules. Those existing requirements are in scope;
   do not treat them as speculative safeguards.

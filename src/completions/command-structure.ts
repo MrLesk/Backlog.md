@@ -30,6 +30,14 @@ function visibleSubcommands(command: Command): Command[] {
 }
 
 /**
+ * The declared options except hidden ones. A hidden option, such as an older spelling kept for scripts, still
+ * works when typed, but it is never offered.
+ */
+function visibleOptions(command: Command): Option[] {
+	return command.options.filter((option) => !option.hidden);
+}
+
+/**
  * Extract command structure from a Commander.js program
  */
 export function extractCommandStructure(program: Command): CommandInfo {
@@ -38,7 +46,7 @@ export function extractCommandStructure(program: Command): CommandInfo {
 		aliases: program.aliases(),
 		arguments: extractArguments(program),
 		subcommands: visibleSubcommands(program).map((cmd) => extractCommandInfo(cmd)),
-		options: program.options.map((opt) => extractOptionInfo(opt)),
+		options: visibleOptions(program).map((opt) => extractOptionInfo(opt)),
 	};
 }
 
@@ -51,7 +59,7 @@ function extractCommandInfo(command: Command): CommandInfo {
 		aliases: command.aliases(),
 		arguments: extractArguments(command),
 		subcommands: visibleSubcommands(command).map((cmd) => extractCommandInfo(cmd)),
-		options: command.options.map((opt) => extractOptionInfo(opt)),
+		options: visibleOptions(command).map((opt) => extractOptionInfo(opt)),
 	};
 }
 

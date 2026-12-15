@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
-import { Command, type OptionValues } from "commander";
+import { Command, Option, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
 import { refreshAgentInstructions } from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
@@ -196,6 +196,20 @@ function createMultiValueAccumulator() {
 		const soFar = Array.isArray(previous) ? previous : previous ? [previous] : [];
 		return [...soFar, value];
 	};
+}
+
+/**
+ * `--labels`, the older spelling of `-l, --label` on task create, draft create, doc create and doc adopt.
+ * Existing scripts keep working with it, and help hides it so every command shows the `--label` spelling.
+ * Read both spellings with `labelOptionValues`.
+ */
+function olderLabelsSpelling(): Option {
+	return new Option("--labels <labels>").hideHelp().argParser(createMultiValueAccumulator());
+}
+
+/** The raw values a create command received through `-l, --label` and its older spelling `--labels`. */
+function labelOptionValues(options: Record<string, unknown>): string[] {
+	return [...toStringArray(options.label), ...toStringArray(options.labels)];
 }
 
 function printMissingRequiredArgument(argumentName: string): void {
@@ -467,6 +481,7 @@ function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 			options.desc !== undefined ||
 			options.assignee !== undefined ||
 			options.status !== undefined ||
+			options.label !== undefined ||
 			options.labels !== undefined ||
 			options.priority !== undefined ||
 			options.type !== undefined ||
@@ -661,8 +676,8 @@ async function resolveParentFilterId(core: Core, parentId: string, parentDisplay
  * The list fields that task create and task edit check alike. Every list follows one rule: the plain flag
  * sets the whole list (on edit it replaces the list and "" clears it), the add and remove flags change
  * single entries and keep the rest in place, and the clear flag empties the list. The add, remove and clear
- * flags exist on edit only. Labels keep their own checks in performEdit because task create spells that
- * flag --labels.
+ * flags exist on edit only. Labels follow the same rule but keep their own checks in performEdit: moving them
+ * here would change their error messages and make `-l ""` an error on task create.
  */
 const TASK_LIST_FIELDS: ReadonlyArray<{
 	/** Plural name in messages, as in "remove all references". */
@@ -1697,18 +1712,27 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		"add a single-line acceptance criterion (repeatable; no line breaks)",
 		createMultiValueAccumulator(),
 	)
-	.option("--acceptance-criteria <criteria>", "alias for --ac", createMultiValueAccumulator())
+	.option(
+		"--acceptance-criteria <criteria>",
+		"set acceptance criteria (repeatable single lines)",
+		createMultiValueAccumulator(),
+	)
 	.option("--dod <item>", "add a task-specific Definition of Done item (repeatable)", createMultiValueAccumulator())
 	.option("--no-dod-defaults", "skip project Definition of Done defaults")
 	.option("--plan <text>", "record plan (active status only)")
 	.option("--notes <text>", "record implementation notes (active status only)")
 	.option("--final-summary <text>", "record completion summary (terminal status only)")
 	.optionsGroup("Links and relationships:")
-	.option("-l, --labels <labels>", "set task labels (comma-separated or repeatable)", createMultiValueAccumulator())
+	.option("-l, --label <labels>", "set task labels (comma-separated or repeatable)", createMultiValueAccumulator())
+	.addOption(olderLabelsSpelling())
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
 	.option("--dep <taskIds>", "set task dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
 	.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
-	.option("--ref <reference>", "add a URL, path, or Groma element ID (repeatable)", createMultiValueAccumulator())
+	.option(
+		"--ref <reference>",
+		"set references: URL, path, or Groma element ID (repeatable)",
+		createMultiValueAccumulator(),
+	)
 	.option("--doc <documentation>", "link documentation ID, URL, or path (repeatable)", createMultiValueAccumulator())
 	.option(
 		"--decision <decisions>",
@@ -1790,7 +1814,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				status: createAsDraft ? "Draft" : options.status ? String(options.status) : undefined,
 				dueDate: typeof options.dueDate === "string" ? options.dueDate : undefined,
 				assignee: parseClearableStringList(options.assignee),
-				labels: parseDelimitedStringList(options.labels),
+				labels: parseDelimitedStringList(labelOptionValues(options)),
 				dependencies,
 				references: parseDelimitedStringList(options.ref),
 				documentation: parseDelimitedStringList(options.doc),
@@ -3427,8 +3451,9 @@ function configureEditCommand(cmd: Command) {
 		.option("--plain", "print plain text confirmation (default)");
 }
 
+/** The list flag rule as task edit and draft edit help states it. */
 const EDIT_LIST_MUTATION_NOTE =
-	"List flags accept comma-separated values or repeated flags; do not combine full-list replace (--label, --dep, --ref, --doc, --decision, --modified-file) or --clear-* flags with incremental --add-*/--remove-* flags.";
+	'Lists take comma-separated values or repeated flags. The plain flag (--label, --dep, --ref, --doc, --decision, --modified-file) replaces the whole list and "" clears it; --add-* and --remove-* change single entries and keep the rest; --clear-* empties the list. A replace or --clear-* flag cannot be combined with --add-* or --remove-* for the same list. Exceptions: checklists append with --ac and --dod and address items by 1-based index (--acceptance-criteria replaces all criteria), -a replaces the whole assignee list, and comments are an append-only log written with --comment.';
 
 const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 	arguments: [
@@ -3886,7 +3911,8 @@ addHelpSchema(draftCmd.command("create <title>"), {
 		createMultiValueAccumulator(),
 	)
 	.option("-s, --status <status>", 'draft status (only "Draft" is accepted)')
-	.option("-l, --labels <labels>", "add draft labels (comma-separated or repeatable)", createMultiValueAccumulator())
+	.option("-l, --label <labels>", "set draft labels (comma-separated or repeatable)", createMultiValueAccumulator())
+	.addOption(olderLabelsSpelling())
 	.action(async (title: string, options) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
@@ -3897,7 +3923,7 @@ addHelpSchema(draftCmd.command("create <title>"), {
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
 				status: "Draft",
 				assignee: parseClearableStringList(options.assignee),
-				labels: parseDelimitedStringList(options.labels),
+				labels: parseDelimitedStringList(labelOptionValues(options)),
 			});
 			console.log(`Created draft ${task.id}`);
 			console.log(`File: ${filePath}`);
@@ -4597,10 +4623,11 @@ function registerRecordCommands(parent: Command) {
 		.description("write guidance others can reuse across tasks")
 		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths and .. are rejected)")
 		.option(
-			"-l, --labels <labels>",
+			"-l, --label <labels>",
 			"set document labels (comma-separated or repeatable)",
 			createMultiValueAccumulator(),
 		)
+		.addOption(olderLabelsSpelling())
 		.option("-c, --content <content>", "initial Markdown body")
 		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 		.option("--plain", "use plain text output")
@@ -4610,7 +4637,7 @@ function registerRecordCommands(parent: Command) {
 				title: title as string,
 				path: options.path,
 				content: typeof options.content === "string" ? options.content : "",
-				...(options.labels !== undefined && { labels: parseDelimitedStringList(options.labels) ?? [] }),
+				labels: parseClearableStringList(labelOptionValues(options)),
 			});
 			console.log(`Created document ${document.id}`);
 			if (document.path) {
@@ -4716,15 +4743,17 @@ function registerRecordCommands(parent: Command) {
 		.option("--confirm <revision>", "apply the reviewed --all selection and enable automatic IDs")
 		.option("--title <title>", "set adopted document title")
 		.option(
-			"-l, --labels <labels>",
+			"-l, --label <labels>",
 			"set document labels (comma-separated or repeatable)",
 			createMultiValueAccumulator(),
 		)
+		.addOption(olderLabelsSpelling())
 		.option("--plain", "use plain text output")
 		.action(async (filePath: string | undefined, options) => {
 			const core = await getCore();
+			const labels = parseClearableStringList(labelOptionValues(options));
 			if (options.all) {
-				if (filePath || options.title !== undefined || options.labels !== undefined)
+				if (filePath || options.title !== undefined || labels !== undefined)
 					throw new Error("Use --all on its own or with --confirm.");
 				if (options.confirm) {
 					const documents = await core.adoptPendingDocuments(options.confirm);
@@ -4742,10 +4771,7 @@ function registerRecordCommands(parent: Command) {
 			}
 			if (!filePath || options.confirm !== undefined)
 				throw new Error("Provide a file path or use --all to preview documents.");
-			const document = await core.adoptDocument(filePath, {
-				title: options.title,
-				...(options.labels !== undefined && { labels: parseDelimitedStringList(options.labels) ?? [] }),
-			});
+			const document = await core.adoptDocument(filePath, { title: options.title, labels });
 			console.log(`Adopted document ${document.id}`);
 			if (document.path) {
 				console.log(`Path: ${core.filesystem.backlogDirName}/docs/${document.path}`);
