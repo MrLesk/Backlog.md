@@ -51,25 +51,32 @@ function medianFloat(sortedValues: readonly number[]): number {
 	return ((sortedValues[mid - 1] ?? 0) + (sortedValues[mid] ?? 0)) / 2;
 }
 
+/** Calendar weeks in the trailing pace, the current week included. */
+const TRAILING_WEEKS = 8;
+
+/** Completions per calendar week, from the week of the project's first task (at most TRAILING_WEEKS back) to the current week. */
 function trailingWeeklyCompletions(countedTasks: readonly StatisticsTask[], now: Date): number[] {
 	const weekMs = 7 * DAY_MS;
-	const firstMonday = startOfIsoWeekUtc(now).getTime() - 7 * weekMs;
-	const weeklyCounts = Array<number>(8).fill(0);
-	let earliestMs: number | null = null;
+	const currentWeek = TRAILING_WEEKS - 1;
+	const firstMonday = startOfIsoWeekUtc(now).getTime() - currentWeek * weekMs;
+	// 0 is the oldest trailing week and currentWeek the current one; earlier dates are negative.
+	const weekIndexOf = (date: Date) => Math.floor((date.getTime() - firstMonday) / weekMs);
+	const weeklyCounts = Array<number>(TRAILING_WEEKS).fill(0);
+	// Starts at the current week, so a project whose tasks have no created date counts only this week.
+	let projectFirstWeek = currentWeek;
 
-	for (const { createdDate: created, completionDate } of countedTasks) {
-		if (created && created.getTime() <= now.getTime()) {
-			earliestMs = earliestMs === null ? created.getTime() : Math.min(earliestMs, created.getTime());
+	for (const { createdDate, completionDate } of countedTasks) {
+		if (createdDate && createdDate <= now) {
+			projectFirstWeek = Math.min(projectFirstWeek, Math.max(0, weekIndexOf(createdDate)));
 		}
 		if (!completionDate || completionDate > now) continue;
-		const week = Math.floor((completionDate.getTime() - firstMonday) / weekMs);
+		const week = weekIndexOf(completionDate);
 		const count = weeklyCounts[week];
 		if (count !== undefined) weeklyCounts[week] = count + 1;
 	}
 
-	const lifespanWeeks =
-		earliestMs !== null ? Math.min(8, Math.max(1, Math.ceil((now.getTime() - earliestMs + DAY_MS) / (7 * DAY_MS)))) : 1;
-	return weeklyCounts.slice(8 - lifespanWeeks);
+	// Weeks before the project's first task do not count, so a young project is not diluted by empty weeks.
+	return weeklyCounts.slice(projectFirstWeek);
 }
 
 function summarizePace(weeklyCompletions: readonly number[]): TrailingPaceStats {
