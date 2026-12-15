@@ -323,30 +323,25 @@ describe("CLI Integration", () => {
 		});
 	});
 
-	it("refreshes only older managed instructions at startup from a subdirectory", async () => {
+	it("leaves older managed instructions alone in commands that print text", async () => {
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
-		const agents = join(TEST_DIR, "AGENTS.md");
-		const claude = join(TEST_DIR, "CLAUDE.md");
-		const installed = (await Bun.file(agents).text()).trim();
-		const block = (version: string) =>
-			`<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: ${version} -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->`;
-		const header =
-			"Keep <!-- BACKLOG.MD GUIDELINES START --> and <!-- BACKLOG.MD GUIDELINES END -->.\n" +
-			"<!-- groma:start -->\nKeep this\n<!-- groma:end -->\n";
-		await Bun.write(agents, `${header}${block("0.0.1")}\nFooter`);
-		await Bun.write(claude, block("999.0.0"));
+		const olderInstructions =
+			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
+		const instructionFiles = [join(TEST_DIR, "AGENTS.md"), join(TEST_DIR, "CLAUDE.md")];
+		for (const file of instructionFiles) await Bun.write(file, olderInstructions);
 		const nested = join(TEST_DIR, "src");
 		await mkdir(nested);
-		await $`bun ${CLI_PATH} agent-instructions`.cwd(nested).quiet();
-		expect(await Bun.file(agents).text()).toBe(`${header}${installed}\nFooter`);
-		expect(await Bun.file(claude).text()).toBe(block("999.0.0"));
 
-		const current = installed.replace(CLI_AGENT_NUDGE, "Locally edited");
-		await Bun.write(agents, current);
-		await Bun.write(claude, "<!-- BACKLOG.MD GUIDELINES START -->\nLegacy\n<!-- BACKLOG.MD GUIDELINES END -->");
-		await $`bun ${CLI_PATH} --plain`.cwd(TEST_DIR).quiet();
-		expect(await Bun.file(agents).text()).toBe(current);
-		expect(await Bun.file(claude).text()).toBe(installed);
+		const runs: Array<[string, string[]]> = [
+			[nested, ["agent-instructions"]],
+			[TEST_DIR, ["--plain"]],
+			[TEST_DIR, ["task", "list", "--plain"]],
+		];
+		for (const [cwd, args] of runs) {
+			const result = await $`bun ${[CLI_PATH, ...args]}`.cwd(cwd).quiet();
+			expect([args.join(" "), result.stderr.toString()]).toEqual([args.join(" "), ""]);
+		}
+		for (const file of instructionFiles) expect(await Bun.file(file).text()).toBe(olderInstructions);
 	});
 
 	it("answers every backlog mcp call with the MCP removal notice and leaves the project alone", async () => {
@@ -361,7 +356,7 @@ describe("CLI Integration", () => {
 
 		await mkdir(project);
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
-		// Every other command would replace this older managed block when it starts.
+		// An older managed block, which opening a Backlog UI would replace.
 		const agents = join(project, "AGENTS.md");
 		const olderInstructions =
 			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
