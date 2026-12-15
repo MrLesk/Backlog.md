@@ -306,6 +306,23 @@ describe("CLI Integration", () => {
 			]);
 		});
 
+		it("should show decision dates as task view does and keep the stored dates in JSON", async () => {
+			const core = new Core(TEST_DIR);
+			const created = await core.createDecisionFromInput({ title: "Choose Stack" });
+			const decision = await core.updateDecisionFromInput(created.id, { status: "accepted" });
+			const updatedDate = decision.updatedDate ?? "";
+			// task view --plain shows a stored 2026-12-11T07:49:17Z as 2026-12-11 07:49 (UTC).
+			const asShown = (stored: string) => `${stored.slice(0, 10)} ${stored.slice(11, 16)} (UTC)`;
+
+			const plain = await $`bun ${CLI_PATH} decision view ${decision.id} --plain`.cwd(TEST_DIR).quiet();
+			expect(plain.stdout.toString()).toContain(`\nDate: ${asShown(decision.date)}\n`);
+			expect(plain.stdout.toString()).toContain(`\nUpdated: ${asShown(updatedDate)}\n`);
+
+			const json = await $`bun ${CLI_PATH} decision view ${decision.id} --json`.cwd(TEST_DIR).quiet();
+			const viewed = JSON.parse(json.stdout.toString()).decision;
+			expect([viewed.date, viewed.updatedAt]).toEqual([decision.date, updatedDate]);
+		});
+
 		it("should default to text output when stdout is not a TTY", async () => {
 			await $`bun ${CLI_PATH} decision create "Choose Stack"`.cwd(TEST_DIR).quiet();
 

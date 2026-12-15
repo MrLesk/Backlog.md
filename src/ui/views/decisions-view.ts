@@ -4,6 +4,7 @@ import { getAdditionalDecisionMarkdown } from "../../markdown/structured-section
 import type { Decision } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { getDecisionStatusValues } from "../../utils/decision-status.ts";
+import { formatUtcDateForDisplay } from "../../utils/utc-date-display.ts";
 import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
@@ -47,9 +48,13 @@ function appendSection(lines: string[], heading: string, body?: string): void {
 	lines.push(`## ${heading}`, "", trimmed, "");
 }
 
-function formatDecisionMarkdown(decision: Decision, allDecisions: readonly Decision[]): string {
+function formatDecisionMarkdown(decision: Decision, allDecisions: readonly Decision[], dateFormat?: string): string {
 	const lineage = buildDecisionLineage(decision, allDecisions);
-	const meta = [`**${decision.id}**`, `Status: **${decision.status}**`, `Date: ${decision.date}`];
+	const meta = [
+		`**${decision.id}**`,
+		`Status: **${decision.status}**`,
+		`Date: ${formatUtcDateForDisplay(decision.date, { dateFormat })}`,
+	];
 	if (decision.sourceQuestion) {
 		meta.push(`Source Question: ${decision.sourceQuestion.taskId} #${decision.sourceQuestion.index}`);
 	}
@@ -175,6 +180,7 @@ export async function mountDecisionsTab(
 	let allDecisions: Decision[] = [];
 	let visibleDecisions: Decision[] = [];
 	let configuredStatuses: string[] = ["proposed", "accepted", "rejected", "superseded"];
+	let dateFormat: string | undefined;
 
 	const currentDecision = (): Decision | undefined => visibleDecisions[decisionList.selected ?? 0];
 
@@ -259,7 +265,7 @@ export async function mountDecisionsTab(
 		pills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		actionStrip.update(pills);
 
-		reader.setMarkdown(formatDecisionMarkdown(selected, allDecisions));
+		reader.setMarkdown(formatDecisionMarkdown(selected, allDecisions, dateFormat));
 		reader.setScrollPerc?.(0);
 		ctx.screen.render();
 	};
@@ -275,6 +281,7 @@ export async function mountDecisionsTab(
 		if (version !== generation) return;
 		allDecisions = [...activeList, ...archivedList];
 		configuredStatuses = getDecisionStatusValues(config ?? undefined);
+		dateFormat = config?.dateFormat;
 
 		const source = showArchived ? archivedList : activeList;
 		const needle = searchQuery.trim().toLowerCase();

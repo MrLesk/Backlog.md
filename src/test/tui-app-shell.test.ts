@@ -317,6 +317,48 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("shows decision dates in the project's date format and leaves the decision files unchanged", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, dateFormat: "dd/mm/yyyy" });
+		const recent = await core.createDecisionFromInput({ title: "Recent rule", decision: "Recent text." });
+		const [, year, month, day, time] = recent.date.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/) ?? [];
+		if (!time) throw new Error(`Expected a stored timestamp, got ${recent.date}`);
+		const recentFile = join(core.filesystem.decisionsDir, recent.path ?? "");
+		// Decisions written by older releases can carry a date with no time.
+		const legacyFile = join(core.filesystem.decisionsDir, "Legacy-rule.md");
+		await writeFile(
+			legacyFile,
+			[
+				"---",
+				"id: decision-2",
+				"title: Legacy rule",
+				"status: accepted",
+				"date: 2025-06-08",
+				"---",
+				"Legacy text.",
+			].join("\n"),
+		);
+		const readFiles = () => Promise.all([Bun.file(recentFile).text(), Bun.file(legacyFile).text()]);
+		const filesBefore = await readFiles();
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "decisions", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Recent text."));
+			expect(harness.getText()).toContain(`Date: ${day}/${month}/${year} ${time}`);
+			expect(harness.getText()).not.toContain(recent.date);
+			harness.typeText("\x1b[B");
+			await harness.waitFor(() => harness.getText().includes("Legacy text."));
+			expect(harness.getText()).toContain("Date: 08/06/2025");
+			expect(harness.getText()).not.toContain("08/06/2025 00:00");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+		expect(await readFiles()).toEqual(filesBefore);
+	});
+
 	it("fits Overview counts and keeps the selected draft across resizes", async () => {
 		await core.createDecisionFromInput({
 			title: "Keep result history for the last three billing periods",

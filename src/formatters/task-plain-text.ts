@@ -5,14 +5,16 @@ import { transformCodePathsPlain } from "../ui/code-path.ts";
 import { formatStatusWithIcon } from "../ui/status-icon.ts";
 import { formatPriorityLabel } from "../utils/priority-config.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
-import { formatUtcDateForDisplay, type UtcDateDisplayOptions } from "../utils/utc-date-display.ts";
+import {
+	formatUtcDateForDisplay,
+	formatUtcDateForPlainText,
+	type UtcDateDisplayOptions,
+} from "../utils/utc-date-display.ts";
 import { formatDependencyGraphLines } from "./dependency-graph-text.ts";
 
 export type TaskPlainTextOptions = {
 	filePathOverride?: string;
 };
-
-const plainDateDisplayOptions: UtcDateDisplayOptions = { appendUtcLabel: true };
 
 export function formatDateForDisplay(dateStr: string, options: UtcDateDisplayOptions = {}): string {
 	return formatUtcDateForDisplay(dateStr, options);
@@ -64,7 +66,7 @@ function formatSubtaskLines(subtasks: Array<{ id: string; title: string }>): str
 function formatEntryHeader(label: string, entry: { author?: string; createdDate: string }): string {
 	const parts = [label];
 	if (entry.author) parts.push(entry.author);
-	if (entry.createdDate) parts.push(formatDateForDisplay(entry.createdDate, plainDateDisplayOptions));
+	if (entry.createdDate) parts.push(formatUtcDateForPlainText(entry.createdDate));
 	return parts.join(" - ");
 }
 
@@ -121,9 +123,9 @@ function formatPrimaryMetadataLine(task: TaskDetail): string {
 }
 
 function formatDatesLine(task: Task): string {
-	const parts = [`Created: ${formatDateForDisplay(task.createdDate, plainDateDisplayOptions)}`];
+	const parts = [`Created: ${formatUtcDateForPlainText(task.createdDate)}`];
 	if (task.updatedDate) {
-		parts.push(`Updated: ${formatDateForDisplay(task.updatedDate, plainDateDisplayOptions)}`);
+		parts.push(`Updated: ${formatUtcDateForPlainText(task.updatedDate)}`);
 	}
 	if (task.dueDate) {
 		// A due date is a plain day: no time to mark UTC, and no timezone meaning to explain.
@@ -294,5 +296,5 @@ function formatWorkflowHistoryLine(entry: WorkflowHistoryEntry): string {
 	}
 	if (entry.checked) changes.push(formatItemNumbers("Checked", entry.checked));
 	if (entry.unchecked) changes.push(formatItemNumbers("Unchecked", entry.unchecked));
-	return `- ${formatDateForDisplay(entry.at, plainDateDisplayOptions)}: ${changes.join(" | ")}`;
+	return `- ${formatUtcDateForPlainText(entry.at)}: ${changes.join(" | ")}`;
 }

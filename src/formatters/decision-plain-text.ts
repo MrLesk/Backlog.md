@@ -1,6 +1,7 @@
 import { stripDecisionSectionMarkers } from "../markdown/structured-sections.ts";
 import type { Decision, DecisionDetail, RecordBacklinks } from "../types/index.ts";
 import { formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
+import { formatUtcDateForPlainText } from "../utils/utc-date-display.ts";
 
 function formatReferencedByLine(referencedBy: RecordBacklinks): string | null {
 	const items = [
@@ -18,7 +19,7 @@ export function formatDecisionPlainText(input: Decision | DecisionDetail): strin
 	const lines = [
 		`${decision.id} - ${decision.title}`,
 		...(decision.archived ? ["Archived — read-only. Restore before editing."] : []),
-		`Date: ${decision.date}`,
+		`Date: ${formatUtcDateForPlainText(decision.date)}`,
 		`Status: ${decision.status}`,
 	];
 	if (decision.sourceQuestion) {
@@ -38,6 +39,6 @@ export function formatDecisionPlainText(input: Decision | DecisionDetail): strin
 		const referencedLine = formatReferencedByLine(input.referencedBy);
 		if (referencedLine) lines.push(referencedLine);
 	}
-	if (decision.updatedDate) lines.push(`Updated: ${decision.updatedDate}`);
+	if (decision.updatedDate) lines.push(`Updated: ${formatUtcDateForPlainText(decision.updatedDate)}`);
 	return `${lines.join("\n")}\n\n${stripDecisionSectionMarkers(decision.rawContent)}`;
 }
