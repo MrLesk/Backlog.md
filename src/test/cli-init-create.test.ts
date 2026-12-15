@@ -6,7 +6,13 @@ import { CLI_AGENT_NUDGE, Core } from "../index.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
 import { LOCAL_TASK_LOOKUP_HINT } from "../utils/task-path.ts";
 import { getTestCliPath } from "./test-cli.ts";
-import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
+import {
+	createUniqueTestDir,
+	HAS_PSEUDO_TERMINAL,
+	initializeTestProject,
+	runCliInPseudoTerminal,
+	safeCleanup,
+} from "./test-utils.ts";
 
 let TEST_DIR: string;
 const CLI_PATH = getTestCliPath();
@@ -96,6 +102,33 @@ describe("CLI Integration", () => {
 			expect(output).not.toContain("Remote operations:");
 			expect(output).not.toContain("Zero-padded IDs:");
 		});
+
+		it.skipIf(!HAS_PSEUDO_TERMINAL)(
+			"offers the folder name at the name prompt, and the existing name when init runs again",
+			async () => {
+				const projectDir = join(TEST_DIR, "my-shop");
+				await mkdir(projectDir);
+				await $`git init -b main`.cwd(projectDir).quiet();
+
+				const firstRun = await runCliInPseudoTerminal(CLI_PATH, ["init", "--defaults"], projectDir, {
+					question: "Project name (default: my-shop):",
+					keys: "\r",
+				});
+				expect(firstRun.timedOut, firstRun.output).toBe(false);
+				expect(firstRun.exitCode, firstRun.output).toBe(0);
+				expect((await new Core(projectDir).filesystem.loadConfig())?.projectName).toBe("my-shop");
+
+				await $`bun ${CLI_PATH} config set projectName "Corner Shop"`.cwd(projectDir).quiet();
+				const secondRun = await runCliInPseudoTerminal(CLI_PATH, ["init", "--defaults"], projectDir, {
+					question: "Project name (default: Corner Shop):",
+					keys: "\r",
+				});
+				expect(secondRun.timedOut, secondRun.output).toBe(false);
+				expect(secondRun.exitCode, secondRun.output).toBe(0);
+				expect((await new Core(projectDir).filesystem.loadConfig())?.projectName).toBe("Corner Shop");
+			},
+			30_000,
+		);
 
 		it("creates only AGENTS.md by default when neither AGENTS.md nor CLAUDE.md exists", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();

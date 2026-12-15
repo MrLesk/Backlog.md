@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
@@ -1222,17 +1222,14 @@ addHelpSchema(program.command("init [projectName]"), {
 						);
 						return;
 					}
-					const defaultName = existingConfig?.projectName || "";
-					const promptMessage = isReInitialization && defaultName ? `Project name (${defaultName}):` : "Project name:";
+					// Offer the existing name on re-initialization, otherwise the folder name.
+					// basename is empty only at a filesystem root, where a typed name is required.
+					const defaultName = existingConfig?.projectName || basename(cwd);
 					const enteredName = await clack.text({
-						message: promptMessage,
-						defaultValue: isReInitialization && defaultName ? defaultName : undefined,
+						message: defaultName ? `Project name (default: ${defaultName}):` : "Project name:",
+						defaultValue: defaultName || undefined,
 						validate: (value) => {
-							if (!isReInitialization || !defaultName) {
-								if (!String(value ?? "").trim()) {
-									return "Project name is required.";
-								}
-							}
+							if (!defaultName && !String(value ?? "").trim()) return "Project name is required.";
 							return undefined;
 						},
 					});
@@ -1240,15 +1237,7 @@ addHelpSchema(program.command("init [projectName]"), {
 						abortInitialization();
 						return;
 					}
-					name = String(enteredName ?? "").trim();
-					// Use existing name if nothing entered during re-init
-					if (!name && isReInitialization && defaultName) {
-						name = defaultName;
-					}
-					if (!name) {
-						abortInitialization();
-						return;
-					}
+					name = String(enteredName ?? "").trim() || defaultName;
 				}
 
 				if (!isNonInteractive && !hasInteractiveTTY) {
@@ -4437,7 +4426,6 @@ boardCmd
 			loadingScreen?.close();
 
 			// Get project name from config or use directory name
-			const { basename } = await import("node:path");
 			const projectName = config?.projectName || basename(cwd);
 
 			if (options.readme) {

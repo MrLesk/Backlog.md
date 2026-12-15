@@ -13,7 +13,7 @@ All examples use the `backlog` command, available after installing the `backlog.
 | Advanced settings wizard | `backlog config` (no args) — launches the full interactive configuration flow |
 
 `backlog init` keeps first-run setup focused on the essentials:
-- **Project name** – identifier for your backlog (defaults to the current directory on re-run).
+- **Project name** – identifier for your backlog (defaults to the folder name on a first run and to the existing project name when init runs again).
 - **Backlog folder** – choose `backlog/`, `.backlog/`, or a custom project-relative path.
 - **Config location** – for built-in folders, choose folder-local `config.yml` or root `backlog.config.yml`; custom paths use root `backlog.config.yml`.
 - **Agent instructions** - writes or updates the short `backlog agent-instructions` block in `AGENTS.md` (and also updates `CLAUDE.md` if `CLAUDE.md` already exists in the project root), preserving any non-Backlog content.
