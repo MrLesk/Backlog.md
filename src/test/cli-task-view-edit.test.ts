@@ -426,6 +426,100 @@ describe("CLI Integration", () => {
 			expect(updatedTask?.labels).toEqual(["old"]);
 		});
 
+		it("adds and removes single dependencies and modified files, keeping the other entries", async () => {
+			const core = new Core(TEST_DIR);
+			const { task: first } = await core.createTaskFromInput({ title: "First" });
+			const { task: second } = await core.createTaskFromInput({ title: "Second" });
+			const { task } = await core.createTaskFromInput({
+				title: "List patches",
+				dependencies: [first.id],
+				modifiedFiles: ["a.ts", "b.ts"],
+			});
+			const edit = (flags: string[]) =>
+				$`bun ${CLI_PATH} task edit ${task.id} ${flags}`.cwd(TEST_DIR).quiet().nothrow();
+			const savedLists = async () => {
+				const saved = await core.filesystem.loadTask(task.id);
+				return { dependencies: saved?.dependencies, modifiedFiles: saved?.modifiedFiles };
+			};
+
+			const added = await edit(["--add-dep", second.id, "--add-modified-file", "c.ts,a.ts"]);
+			expect(added.exitCode).toBe(0);
+			expect(added.stdout.toString()).toContain(`Updated task ${task.id}`);
+			expect(await savedLists()).toEqual({
+				dependencies: [first.id, second.id],
+				modifiedFiles: ["a.ts", "b.ts", "c.ts"],
+			});
+
+			expect((await edit(["--remove-dep", first.id, "--remove-modified-file", "b.ts"])).exitCode).toBe(0);
+			expect(await savedLists()).toEqual({ dependencies: [second.id], modifiedFiles: ["a.ts", "c.ts"] });
+
+			const unknown = await edit(["--add-dep", "task-99", "--add-modified-file", "d.ts"]);
+			expect(unknown.exitCode).toBe(1);
+			expect(unknown.stderr.toString()).toContain("task-99");
+			expect(await savedLists()).toEqual({ dependencies: [second.id], modifiedFiles: ["a.ts", "c.ts"] });
+
+			expect((await edit(["--modified-file", "only.ts"])).exitCode).toBe(0);
+			expect((await savedLists()).modifiedFiles).toEqual(["only.ts"]);
+		});
+
+		it("clears modified files and labels with an empty value or the clear flag", async () => {
+			const core = new Core(TEST_DIR);
+			const { task } = await core.createTaskFromInput({
+				title: "Clear lists",
+				labels: ["ui"],
+				modifiedFiles: ["a.ts"],
+			});
+
+			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file ${""} -l ${""}`.cwd(TEST_DIR).quiet();
+			const emptied = await core.filesystem.loadTask(task.id);
+			expect(emptied?.modifiedFiles).toEqual([]);
+			expect(emptied?.labels).toEqual([]);
+
+			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file b.ts`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} task edit ${task.id} --clear-modified-files`.cwd(TEST_DIR).quiet();
+			expect((await core.filesystem.loadTask(task.id))?.modifiedFiles).toEqual([]);
+
+			// The empty value is a second spelling of the clear flag, so the two may be combined.
+			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file b.ts -l ui`.cwd(TEST_DIR).quiet();
+			await $`bun ${CLI_PATH} task edit ${task.id} --clear-modified-files --modified-file ${""} --clear-labels -l ${""}`
+				.cwd(TEST_DIR)
+				.quiet();
+			const cleared = await core.filesystem.loadTask(task.id);
+			expect(cleared?.modifiedFiles).toEqual([]);
+			expect(cleared?.labels).toEqual([]);
+		});
+
+		it("rejects a full-list or clear flag combined with an add or remove flag of the same list", async () => {
+			const core = new Core(TEST_DIR);
+			const { task: first } = await core.createTaskFromInput({ title: "First" });
+			const { task } = await core.createTaskFromInput({
+				title: "List conflicts",
+				dependencies: [first.id],
+				modifiedFiles: ["a.ts"],
+			});
+			if (!task.filePath) throw new Error("expected the created task file");
+			const before = await Bun.file(task.filePath).text();
+
+			const cases: Array<{ flags: string[]; message: string }> = [
+				{ flags: ["--dep", first.id, "--add-dep", first.id], message: "Cannot combine --dep with --add-dep" },
+				{ flags: ["--clear-deps", "--remove-dep", first.id], message: "Cannot combine --clear-deps with --remove-dep" },
+				{
+					flags: ["--modified-file", "b.ts", "--remove-modified-file", "a.ts"],
+					message: "Cannot combine --modified-file with --add-modified-file or --remove-modified-file",
+				},
+				{
+					flags: ["--clear-modified-files", "--add-modified-file", "b.ts"],
+					message: "Cannot combine --clear-modified-files with --add-modified-file",
+				},
+			];
+			for (const { flags, message } of cases) {
+				const result = await $`bun ${CLI_PATH} task edit ${task.id} ${flags}`.cwd(TEST_DIR).quiet().nothrow();
+				expect(result.exitCode).toBe(1);
+				expect(result.stderr.toString()).toContain(message);
+			}
+			expect(await Bun.file(task.filePath).text()).toBe(before);
+		});
+
 		it("should replace assignees from repeated CLI assignee flags", async () => {
 			const core = new Core(TEST_DIR);
 

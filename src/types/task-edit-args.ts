@@ -12,6 +12,8 @@ export interface TaskEditArgs {
 	assignee?: string[];
 	ordinal?: number;
 	dependencies?: string[];
+	addDependencies?: string[];
+	removeDependencies?: string[];
 	references?: string[];
 	addReferences?: string[];
 	removeReferences?: string[];
@@ -22,6 +24,8 @@ export interface TaskEditArgs {
 	addDecisions?: string[];
 	removeDecisions?: string[];
 	modifiedFiles?: string[];
+	addModifiedFiles?: string[];
+	removeModifiedFiles?: string[];
 	implementationPlan?: string;
 	planSet?: string;
 	planAppend?: string[];
