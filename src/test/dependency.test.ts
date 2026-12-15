@@ -120,6 +120,24 @@ describe("Task Dependencies", () => {
 		expect(savedTask?.dependencies).toEqual(["TASK-1", "TASK-2"]);
 	});
 
+	test("adding a dependency that is already stored in another spelling keeps one entry", async () => {
+		const { task: predecessor } = await core.createTaskFromInput({ title: "Predecessor" });
+		const storedSpelling = predecessor.id.toLowerCase();
+		const legacy: Task = {
+			id: "task-9",
+			title: "Legacy dependent",
+			status: "To Do",
+			assignee: [],
+			createdDate: "2024-01-01",
+			labels: [],
+			dependencies: [storedSpelling],
+		};
+		await core.createTask(legacy, false);
+
+		await core.updateTaskFromInput(legacy.id, { addDependencies: [predecessor.id] }, false);
+		expect((await core.filesystem.loadTask(legacy.id))?.dependencies).toEqual([storedSpelling]);
+	});
+
 	test("should handle tasks with dependencies in drafts", async () => {
 		// Create a draft task
 		const draftTask: Task = {

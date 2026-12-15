@@ -102,6 +102,16 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.dependencies = dependencies;
 	}
 
+	const addDependencies = sanitizeStringArray(args.addDependencies);
+	if (addDependencies) {
+		updateInput.addDependencies = addDependencies;
+	}
+
+	const removeDependencies = sanitizeStringArray(args.removeDependencies);
+	if (removeDependencies) {
+		updateInput.removeDependencies = removeDependencies;
+	}
+
 	const references = sanitizeClearableStringArray(args.references);
 	if (references) {
 		updateInput.references = references;
@@ -147,9 +157,19 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 		updateInput.removeDecisions = removeDecisions;
 	}
 
-	const modifiedFiles = sanitizeStringArray(args.modifiedFiles);
+	const modifiedFiles = sanitizeClearableStringArray(args.modifiedFiles);
 	if (modifiedFiles) {
 		updateInput.modifiedFiles = modifiedFiles;
+	}
+
+	const addModifiedFiles = sanitizeStringArray(args.addModifiedFiles);
+	if (addModifiedFiles) {
+		updateInput.addModifiedFiles = addModifiedFiles;
+	}
+
+	const removeModifiedFiles = sanitizeStringArray(args.removeModifiedFiles);
+	if (removeModifiedFiles) {
+		updateInput.removeModifiedFiles = removeModifiedFiles;
 	}
 
 	const planSet = args.planSet ?? args.implementationPlan;

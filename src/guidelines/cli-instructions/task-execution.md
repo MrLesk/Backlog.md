@@ -26,7 +26,7 @@ Work in short verified loops:
 1. Implement a focused slice and run relevant checks/tests.
 2. Record meaningful progress, file links, and collaboration comments:
    - `backlog task edit {{TASK_ID:123}} --append-notes "Implemented parser and added unit tests."` (execution progress)
-   - `--modified-file` replaces the complete list. Read the task first, keep existing paths and repeat the flag for each changed file, e.g. `backlog task edit {{TASK_ID:123}} --modified-file src/parser.ts --modified-file src/parser.test.ts`. Groma links these project-relative paths to their saved owners.
+   - Record each changed file with `backlog task edit {{TASK_ID:123}} --add-modified-file src/parser.ts`; paths recorded earlier stay in place. `--modified-file` replaces the complete list. Groma links these project-relative paths to their saved owners.
    - `backlog task edit {{TASK_ID:123}} --comment "Confirmed schema edge case with API team." --comment-author @your-name` (append-only discussion)
 3. Keep choices about this task in its **Questions and Answers**.
    - `backlog task ask {{TASK_ID:123}} "Which columns should this export include?" --author @your-name`

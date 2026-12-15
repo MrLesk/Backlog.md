@@ -254,6 +254,8 @@ export interface TaskUpdateInput {
 	addDecisions?: string[];
 	removeDecisions?: string[];
 	modifiedFiles?: string[];
+	addModifiedFiles?: string[];
+	removeModifiedFiles?: string[];
 	implementationPlan?: string;
 	appendImplementationPlan?: string[];
 	clearImplementationPlan?: boolean;

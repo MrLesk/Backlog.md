@@ -375,6 +375,21 @@ function withLabelEdits(input: TaskUpdateInput, visible: Task): TaskUpdateInput 
 	};
 }
 
+/**
+ * The edit rule shared by the list fields: `replace` sets the whole list, then `add` appends the
+ * entries that are not listed yet (listed entries keep their place), then `remove` drops exact matches.
+ * The replace, add and remove values are trimmed, and blank or repeated values among them are dropped;
+ * the current entries are kept as stored.
+ */
+function editStringList(current: string[], edit: { replace?: string[]; add?: string[]; remove?: string[] }): string[] {
+	const next = edit.replace === undefined ? [...current] : (normalizeStringList(edit.replace) ?? []);
+	for (const entry of normalizeStringList(edit.add) ?? []) {
+		if (!next.includes(entry)) next.push(entry);
+	}
+	const removals = new Set(normalizeStringList(edit.remove));
+	return next.filter((entry) => !removals.has(entry));
+}
+
 /** Dependencies are validated against the working copy on both the create and the edit path. */
 function formatMissingDependenciesError(invalid: string[]): Error {
 	return new Error(
@@ -2590,11 +2605,10 @@ export class Core {
 				if (invalid.length > 0) {
 					throw formatMissingDependenciesError(invalid);
 				}
-				const depSet = new Set(currentDependencies);
+				// Stored dependencies may use another spelling of the same ID (task-2 and TASK-2).
 				for (const dep of valid) {
-					if (!depSet.has(dep)) {
+					if (!currentDependencies.some((existing) => taskIdsEqual(existing, dep))) {
 						currentDependencies.push(dep);
-						depSet.add(dep);
 						mutated = true;
 					}
 				}
@@ -2614,129 +2628,39 @@ export class Core {
 
 		await resolveDependencies();
 
-		const resolveReferences = (): void => {
-			let currentReferences = [...(task.references ?? [])];
-			if (input.references !== undefined) {
-				const sanitizedReferences = normalizeStringList(input.references) ?? [];
-				if (!stringArraysEqual(sanitizedReferences, currentReferences)) {
-					task.references = sanitizedReferences;
-					mutated = true;
-				}
-				currentReferences = sanitizedReferences;
-			}
-
-			const referencesToAdd = normalizeStringList(input.addReferences) ?? [];
-			if (referencesToAdd.length > 0) {
-				const refSet = new Set(currentReferences);
-				for (const ref of referencesToAdd) {
-					if (!refSet.has(ref)) {
-						currentReferences.push(ref);
-						refSet.add(ref);
-						mutated = true;
-					}
-				}
-				task.references = currentReferences;
-			}
-
-			const referencesToRemove = normalizeStringList(input.removeReferences) ?? [];
-			if (referencesToRemove.length > 0) {
-				const removalSet = new Set(referencesToRemove);
-				const filtered = currentReferences.filter((ref) => !removalSet.has(ref));
-				if (!stringArraysEqual(filtered, currentReferences)) {
-					task.references = filtered;
-					mutated = true;
-				}
-			}
-		};
-
-		resolveReferences();
-
-		const resolveDocumentation = (): void => {
-			let currentDocumentation = [...(task.documentation ?? [])];
-			if (input.documentation !== undefined) {
-				const sanitizedDocumentation = normalizeStringList(input.documentation) ?? [];
-				if (!stringArraysEqual(sanitizedDocumentation, currentDocumentation)) {
-					task.documentation = sanitizedDocumentation;
-					mutated = true;
-				}
-				currentDocumentation = sanitizedDocumentation;
-			}
-
-			const documentationToAdd = normalizeStringList(input.addDocumentation) ?? [];
-			if (documentationToAdd.length > 0) {
-				const docSet = new Set(currentDocumentation);
-				for (const doc of documentationToAdd) {
-					if (!docSet.has(doc)) {
-						currentDocumentation.push(doc);
-						docSet.add(doc);
-						mutated = true;
-					}
-				}
-				task.documentation = currentDocumentation;
-			}
-
-			const documentationToRemove = normalizeStringList(input.removeDocumentation) ?? [];
-			if (documentationToRemove.length > 0) {
-				const removalSet = new Set(documentationToRemove);
-				const filtered = currentDocumentation.filter((doc) => !removalSet.has(doc));
-				if (!stringArraysEqual(filtered, currentDocumentation)) {
-					task.documentation = filtered;
-					mutated = true;
-				}
-			}
-		};
-
-		resolveDocumentation();
-
-		const resolveDecisions = (): void => {
-			let currentDecisions = normalizeDecisionReferenceList(task.decisions);
-			if (input.decisions !== undefined) {
-				const sanitizedDecisions = normalizeDecisionReferenceList(normalizeStringList(input.decisions));
-				if (!stringArraysEqual(sanitizedDecisions, currentDecisions)) {
-					task.decisions = sanitizedDecisions;
-					mutated = true;
-				}
-				currentDecisions = sanitizedDecisions;
-			}
-
-			const decisionsToAdd = normalizeDecisionReferenceList(normalizeStringList(input.addDecisions));
-			if (decisionsToAdd.length > 0) {
-				const existingSet = new Set(currentDecisions);
-				for (const decId of decisionsToAdd) {
-					if (!existingSet.has(decId)) {
-						currentDecisions.push(decId);
-						existingSet.add(decId);
-						mutated = true;
-					}
-				}
-				task.decisions = currentDecisions;
-			}
-
-			const decisionsToRemove = normalizeDecisionReferenceList(normalizeStringList(input.removeDecisions));
-			if (decisionsToRemove.length > 0) {
-				const removalSet = new Set(decisionsToRemove);
-				const filtered = currentDecisions.filter((decId) => !removalSet.has(decId));
-				if (!stringArraysEqual(filtered, currentDecisions)) {
-					task.decisions = filtered;
-					mutated = true;
-				}
-			}
-		};
-
-		resolveDecisions();
-
-		const resolveModifiedFiles = (): void => {
-			if (input.modifiedFiles === undefined) {
-				return;
-			}
-			const sanitizedModifiedFiles = normalizeStringList(input.modifiedFiles) ?? [];
-			if (!stringArraysEqual(sanitizedModifiedFiles, task.modifiedFiles ?? [])) {
-				task.modifiedFiles = sanitizedModifiedFiles;
+		const applyListEdit = (
+			field: "references" | "documentation" | "decisions" | "modifiedFiles",
+			current: string[],
+			edit: { replace?: string[]; add?: string[]; remove?: string[] },
+		): void => {
+			const next = editStringList(current, edit);
+			if (!stringArraysEqual(next, current)) {
+				task[field] = next;
 				mutated = true;
 			}
 		};
 
-		resolveModifiedFiles();
+		applyListEdit("references", task.references ?? [], {
+			replace: input.references,
+			add: input.addReferences,
+			remove: input.removeReferences,
+		});
+		applyListEdit("documentation", task.documentation ?? [], {
+			replace: input.documentation,
+			add: input.addDocumentation,
+			remove: input.removeDocumentation,
+		});
+		// Decision IDs are compared in their canonical spelling, so "#1" and "decision-1" are the same entry.
+		applyListEdit("decisions", normalizeDecisionReferenceList(task.decisions), {
+			replace: input.decisions === undefined ? undefined : normalizeDecisionReferenceList(input.decisions),
+			add: normalizeDecisionReferenceList(input.addDecisions),
+			remove: normalizeDecisionReferenceList(input.removeDecisions),
+		});
+		applyListEdit("modifiedFiles", task.modifiedFiles ?? [], {
+			replace: input.modifiedFiles,
+			add: input.addModifiedFiles,
+			remove: input.removeModifiedFiles,
+		});
 
 		const sanitizeAppendInput = (values: string[] | undefined): string[] => {
 			if (!values) return [];

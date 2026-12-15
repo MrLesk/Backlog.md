@@ -18,7 +18,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
 - **Link work to architecture with Groma**
   - Look up the component that owns a file with `groma view src/components/CartDrawer.tsx --plain`. Use the local ID it returns or the exact project-relative file path.
   - For a component called `cartdrawer`, use `backlog task create "Show the cart total" --ref cartdrawer` or `backlog task edit {{TASK_ID:123}} --add-ref cartdrawer` on an existing task.
-  - Record the files you changed with `backlog task edit {{TASK_ID:123}} --modified-file src/App.tsx --modified-file src/components/CartDrawer.tsx`. This replaces the whole list, so include earlier files too.
+  - Record each file you change with `backlog task edit {{TASK_ID:123}} --add-modified-file src/components/CartDrawer.tsx`. Files recorded earlier stay in the list.
   - In a workspace, match paths in `backlog workspace list` and `groma project list`. Use `backlog --project <backlog-key>` and `groma --in <groma-key>` for that child. Save the local ID without the map's `project::` prefix.
 - **Task Questions and Answers**
   - Keep choices about one task here. For example, `backlog task ask {{TASK_ID:123}} "Which columns should this export include?"` and `backlog task answer {{TASK_ID:123}} 1 "Order ID and total."`. Find tasks waiting on answers with `backlog task list --needs-feedback --plain`.
