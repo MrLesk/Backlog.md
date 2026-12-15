@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T21:52:38Z'
-updated_date: '2026-12-15T22:42:24Z'
+updated_date: '2026-12-15T23:23:25Z'
 field_updated_at:
   status: '2026-12-15T22:42:11.268Z'
   assignee: '2026-12-15T22:25:57.017Z'
-  content: '2026-12-15T22:42:24.277Z'
+  content: '2026-12-15T23:23:25.872Z'
 labels: []
 dependencies: []
 references:
@@ -77,7 +77,7 @@ Tests: new CLI flow test "shows the milestone title with its ID in plain task an
 
 Checks: check:types and check pass. Full bun run test: 1889 pass, 4 fail = the 3 known environment-only update-nix failures plus one intermittent ContentStore file-watcher timing test, which also failed alone at random (a different watcher test each time) and does not run the changed code.
 
-Not changed: the terminal UI and web still resolve the title with their own resolvers; moving them onto resolvedMilestone is a possible follow-up.
+Not changed: the terminal UI and web still resolve the title with their own resolvers; moving them onto resolvedMilestone is BACK-1064.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T21:52:40Z'
-updated_date: '2026-12-15T22:58:53Z'
+updated_date: '2026-12-15T23:23:24Z'
 field_updated_at:
   status: '2026-12-15T22:41:25.021Z'
   assignee: '2026-12-15T22:27:20.743Z'
-  content: '2026-12-15T22:58:53.955Z'
+  content: '2026-12-15T23:23:24.010Z'
 labels: []
 dependencies: []
 references:
@@ -82,7 +82,7 @@ Manual verification of plain `backlog init` (expect script, 120x40 PTY, temporar
 - AC5: `init </dev/null` and `init --defaults </dev/null` both print the BACK-698 name message, exit 1, and create nothing.
 - A whitespace-only answer in a fresh folder `blank-answer` stores `project_name: "blank-answer"`.
 
-The default stays in the CLI: the web setup screen derives the folder name inside InitializationScreen.tsx, which this task must not edit. Sharing one default-name rule between CLI and web is planned as its own task after the web work in progress lands.
+The default stays in the CLI: the web setup screen derives the folder name inside InitializationScreen.tsx, which this task must not edit. Sharing one default-name rule between CLI and web is BACK-1065, after the web work in progress lands.
 
 Checks: `bun run check:types` and `bun run check .` pass; src/test/cli-init-create.test.ts 35/35 pass. codehygiene: no flags on the changed lines; the deep-nesting flags left in that block sit on unchanged lines of the init action (7 flags before, 5 after).
 
@@ -98,5 +98,5 @@ The change is confined to the name prompt in src/cli.ts, which also lost its re-
 
 A pseudo-terminal test in src/test/cli-init-create.test.ts accepts the default with Enter on a first run and on a re-run; it fails against the old prompt. Plain `backlog init` was also driven by hand with expect in temporary folders (Enter, typed name, whitespace, re-init), and init with closed stdin still fails with the name message.
 
-Follow-up: the web screen still derives the folder name itself in InitializationScreen.tsx; one shared default-name rule is planned after the web work in progress lands.
+Follow-up: the web screen still derives the folder name itself in InitializationScreen.tsx; BACK-1065 shares one default-name rule after the web work in progress lands.
 <!-- SECTION:FINAL_SUMMARY:END -->

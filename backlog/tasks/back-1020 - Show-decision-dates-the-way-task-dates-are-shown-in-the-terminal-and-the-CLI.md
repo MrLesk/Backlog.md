@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T21:52:36Z'
-updated_date: '2026-12-15T22:58:48Z'
+updated_date: '2026-12-15T23:23:28Z'
 field_updated_at:
   status: '2026-12-15T22:42:58.363Z'
   assignee: '2026-12-15T22:29:34.780Z'
-  content: '2026-12-15T22:58:48.173Z'
+  content: '2026-12-15T23:23:28.111Z'
 labels: []
 dependencies: []
 references:
@@ -75,7 +75,7 @@ A person reading a decision in the terminal Decisions tab sees its date as the s
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Decisions tab: formatDecisionMarkdown in src/ui/views/decisions-view.ts shows the date through formatUtcDateForDisplay with the dateFormat read in reload(), the same helper and option the terminal task details use. Plain decision text: formatDecisionPlainText shows Date and Updated through formatUtcDateForDisplay with appendUtcLabel, the exact call formatTaskPlainText makes, so backlog decision view and the three terminal previews that reuse it (answered-question decision popup, workspace overview decision detail, workspace search preview) print 2026-12-11 07:49 (UTC) instead of the stored T...Z value. JSON is untouched and keeps the stored value.
+Decisions tab: formatDecisionMarkdown in src/ui/views/decisions-view.ts shows the date through formatUtcDateForDisplay with the dateFormat read in reload(), the same helper and option the terminal task details use. Plain decision text: formatDecisionPlainText shows Date and Updated through formatUtcDateForPlainText, the helper formatTaskPlainText also uses, so backlog decision view and the three terminal previews that reuse it (answered-question decision popup, workspace overview decision detail, workspace search preview) print 2026-12-11 07:49 (UTC) instead of the stored T...Z value. JSON is untouched and keeps the stored value.
 
 Plain output does not apply dateFormat, matching task view --plain and the rule in ADVANCED-CONFIG.md and BACK-421 that --plain and --json output stay canonical. The first version of this task said plain output should follow dateFormat because task view did; that premise was wrong (only the terminal task details follow it), the coordinator confirmed the canonical reading, and the description and criterion 5 were reworded to match.
 
