@@ -65,8 +65,13 @@ export function formatEditTaskOutcomeNotice(fallbackTask: Task, result: TuiEditT
 	switch (result.reason) {
 		case "read_only":
 			return formatReadOnlyNotice(result.task ?? fallbackTask);
-		case "unsaved":
-			return ` {red-fg}${result.recoveryPath ? `Edit kept in ${result.recoveryPath}. ` : ""}${result.error}{/}`;
+		case "unsaved": {
+			// Reason first, so it is read before the long path. As a separate footer segment, the path
+			// starts on its own line when the two do not fit on one (see formatFooterContent).
+			const reasonSegment = ` {red-fg}${result.error}{/}`;
+			if (!result.recoveryPath) return reasonSegment;
+			return `${reasonSegment} | {red-fg}Edit kept in ${result.recoveryPath}{/}`;
+		}
 		case "editor_failed":
 			return " {red-fg}Editor exited with an error; task was not modified.{/}";
 		case "not_found":

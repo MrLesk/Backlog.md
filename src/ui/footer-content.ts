@@ -75,14 +75,21 @@ export function parseFooterHitZones(formattedContent: string): FooterHitZone[] {
 	return zones;
 }
 
+/**
+ * Lays footer text out for the terminal width. Segments separated by " | " share a line while
+ * they fit; a segment that does not fit starts a new line. A segment wider than the footer, or one
+ * with line breaks, is wrapped here, so `height` counts every row and the footer box shows all of
+ * it. Left to blessed, the extra rows would fall outside the box.
+ */
 export function formatFooterContent(content: string, terminalWidth: number): { content: string; height: number } {
 	const segments = content.trim().split(/\s+\|\s+/);
 	const indent = content.startsWith(" ") ? " " : "";
+	const maxWidth = terminalWidth - 1;
 	const lines: string[] = [];
 	let line = "";
 	for (const segment of segments) {
 		const candidate = line ? `${line} | ${segment}` : indent + segment;
-		if (line && visibleWidth(candidate) > terminalWidth - 1) {
+		if (line && visibleWidth(candidate) > maxWidth) {
 			lines.push(line);
 			line = indent + segment;
 		} else {
@@ -90,5 +97,51 @@ export function formatFooterContent(content: string, terminalWidth: number): { c
 		}
 	}
 	lines.push(line);
-	return { content: lines.join("\n"), height: lines.length };
+	const rows = lines.flatMap((packed) =>
+		wrapFooterLine(packed.slice(indent.length), maxWidth - indent.length).map((row) => indent + row),
+	);
+	return { content: rows.join("\n"), height: rows.length };
+}
+
+/**
+ * Breaks one footer line into rows no wider than `width`: at its line breaks, then between
+ * words, and inside a word only when the word alone is wider. A part that fits stays as it is,
+ * and so does every part when no column is left for text (a screen only one column wide).
+ */
+function wrapFooterLine(text: string, width: number): string[] {
+	return text.split("\n").flatMap((part) => {
+		if (width < 1 || visibleWidth(part) <= width) return [part];
+		const rows: string[] = [];
+		let row = "";
+		for (const word of part.split(" ")) {
+			const candidate = row ? `${row} ${word}` : word;
+			if (visibleWidth(candidate) <= width) {
+				row = candidate;
+				continue;
+			}
+			if (row) rows.push(row);
+			const pieces = splitWordToWidth(word, width);
+			row = pieces.pop() ?? "";
+			rows.push(...pieces);
+		}
+		rows.push(row);
+		return rows;
+	});
+}
+
+/** A blessed tag such as `{red-fg}` takes no columns, so a word is cut between characters, never inside a tag. */
+const TAG_OR_CHARACTER = /\{[^{}]*\}|[\s\S]/gu;
+
+function splitWordToWidth(word: string, width: number): string[] {
+	const pieces: string[] = [];
+	let piece = "";
+	for (const token of word.match(TAG_OR_CHARACTER) ?? []) {
+		if (piece && visibleWidth(piece + token) > width) {
+			pieces.push(piece);
+			piece = "";
+		}
+		piece += token;
+	}
+	pieces.push(piece);
+	return pieces;
 }
