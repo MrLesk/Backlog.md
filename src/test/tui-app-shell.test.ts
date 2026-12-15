@@ -7,6 +7,7 @@ import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
+import { editTaskQuestions } from "../ui/components/task-questions.ts";
 import { getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
 import { createProgram, createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { initializeFilesystemTestProject } from "./test-utils.ts";
@@ -696,6 +697,65 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			]);
 			harness.typeText("q");
 			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("asks before discarding typed question text and closes an untouched promote prompt at once", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Promo codes" });
+		await core.updateTaskFromInput(task.id, { askQuestion: { body: "Clear codes on quantity change?" } });
+		await core.updateTaskFromInput(task.id, { answerQuestion: { index: 1, body: "Keep them with a warning." } });
+		await core.updateTaskFromInput(task.id, { askQuestion: { body: "Which currency first?" } });
+		const harness = createHeadlessHarness();
+		// Popups take focus, and prompts start reading, on the turn after they open.
+		const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+		/** Opens the W picker on the saved task, picks the row `downPresses` below "Ask a question" and waits for its prompt. */
+		const openPrompt = async (downPresses: number, promptTitle: string) => {
+			const saved = await core.filesystem.loadTask(task.id);
+			if (!saved) throw new Error("Missing saved task");
+			const closed = editTaskQuestions(harness.screen, core, saved);
+			await harness.waitFor(() => harness.getText().includes(`${task.id} · Questions & answers`));
+			await nextTurn();
+			for (let press = 0; press < downPresses; press += 1) harness.typeText("\x1b[B");
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes(promptTitle));
+			await nextTurn();
+			// Wrapped so the caller gets the prompt's pending result instead of waiting for it here.
+			return { closed };
+		};
+		const typeThenEscape = async (text: string) => {
+			harness.typeText(text);
+			await harness.waitFor(() => harness.getText().includes(text));
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("Discard this unsaved text?"));
+		};
+		try {
+			const ask = await openPrompt(0, `Ask a question on ${task.id}`);
+			await typeThenEscape("Ship to Canada?");
+			harness.typeText("n");
+			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
+			await nextTurn();
+			harness.typeText("\x13");
+			expect((await ask.closed)?.questions?.[2]?.body).toBe("Ship to Canada?");
+
+			const answer = await openPrompt(2, `Answer ${task.id} Q2`);
+			await typeThenEscape("Euro");
+			harness.typeText("y");
+			expect(await answer.closed).toBeNull();
+
+			const promote = await openPrompt(1, "Project decision title");
+			harness.press("escape");
+			expect(await promote.closed).toBeNull();
+			expect(harness.getText()).not.toContain("Keep editing");
+
+			const questions = (await core.filesystem.loadTask(task.id))?.questions ?? [];
+			expect(questions.map((question) => [question.body, question.answer?.body])).toEqual([
+				["Clear codes on quantity change?", "Keep them with a warning."],
+				["Which currency first?", undefined],
+				["Ship to Canada?", undefined],
+			]);
+			expect(await core.filesystem.listDecisions()).toHaveLength(0);
 		} finally {
 			harness.destroy();
 		}

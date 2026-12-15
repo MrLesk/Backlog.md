@@ -5,7 +5,7 @@ import { commentInputError } from "../../utils/task-comment.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
 import { bindComposerInput } from "./composer-input.ts";
-import { openConfirmPopup } from "./confirm-popup.ts";
+import { confirmDiscard } from "./confirm-popup.ts";
 import { createPopupChrome } from "./filter-popup.ts";
 
 export function addTaskComment(screen: ScreenInterface, core: Core, task: Task): Promise<Task | null> {
@@ -66,12 +66,10 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 			if (text.getValue().trim() || author.getValue().trim()) {
 				busy = true;
 				current.cancel();
-				const discard = await openConfirmPopup({
+				const discard = await confirmDiscard({
 					screen,
 					title: `Comment · ${task.id}`,
 					message: "Discard this unsaved comment?",
-					confirmLabel: "Discard",
-					cancelLabel: "Keep editing",
 				});
 				busy = false;
 				if (!discard) return focus(current);

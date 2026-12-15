@@ -3,6 +3,7 @@ import type { Core } from "../../core/backlog.ts";
 import type { Task } from "../../types/index.ts";
 import { getTuiTheme, tuiFg } from "../theme.ts";
 import type { ScreenInterface, TextareaInterface } from "../tui.ts";
+import { confirmDiscard } from "./confirm-popup.ts";
 import { createPopupChrome, openSingleSelectFilterPopup } from "./filter-popup.ts";
 import { openQuestionDecision } from "./question-decision.ts";
 
@@ -14,15 +15,7 @@ function promptForText(
 ): Promise<string | null> {
 	return new Promise((resolve) => {
 		const theme = getTuiTheme();
-		let saved: string | null = null;
-		let input: TextareaInterface | null = null;
-		const saveAndClose = () => {
-			const text = input?.getValue().trim() ?? "";
-			if (text) {
-				saved = text;
-				input?.cancel();
-			}
-		};
+		let busy = false;
 		const questionRows = 4;
 		const inputTop = question ? questionRows + 1 : 0;
 		const height = 10 + inputTop;
@@ -33,13 +26,13 @@ function promptForText(
 			helpText,
 			width: "78%",
 			height,
-			onDismiss: () => input?.cancel(),
+			onDismiss: () => void cancel(),
 			onHelpClick: (relX) => {
-				if (relX <= 14) saveAndClose();
-				else if (relX <= 27) input?.cancel();
+				if (relX <= 14) save();
+				else if (relX <= 27) void cancel();
 			},
 		});
-		input = textarea({
+		const input = textarea({
 			parent: popup,
 			top: inputTop,
 			left: 1,
@@ -72,13 +65,47 @@ function promptForText(
 			input.key(["pageup"], () => scrollQuestion(-questionRows));
 			input.key(["pagedown"], () => scrollQuestion(questionRows));
 		}
-		input.key(["C-s"], saveAndClose);
-		input.readInput(() => {
+
+		function readText() {
+			input.focus();
+			input.readInput();
+			screen.render();
+		}
+
+		function finish(result: string | null) {
+			input.cancel();
 			close();
 			screen.render();
-			resolve(saved);
-		});
-		screen.render();
+			resolve(result);
+		}
+
+		function save() {
+			const text = input.getValue().trim();
+			if (!busy && text) finish(text);
+		}
+
+		async function cancel() {
+			if (busy) return;
+			const text = input.getValue().trim();
+			// Empty text, or the text the prompt opened with (the promote prompts open prefilled), loses nothing.
+			if (text && text !== initial.trim()) {
+				busy = true;
+				input.cancel();
+				// A fixed short title: the narrow question popup would cut a prompt title that carries a task ID.
+				const discard = await confirmDiscard({
+					screen,
+					title: "Unsaved text",
+					message: "Discard this unsaved text?",
+				});
+				busy = false;
+				if (!discard) return readText();
+			}
+			finish(null);
+		}
+
+		input.key(["C-s"], save);
+		input.key(["escape"], () => void cancel());
+		readText();
 	});
 }
 

@@ -127,6 +127,20 @@ async function settleComposerFocus(): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
+const DISCARD_QUESTION = "Discard this unsaved task?";
+
+function isAskingToDiscard(screen: { children?: unknown[] }): boolean {
+	return collectWidgets(screen).some((widget) => widget.content === DISCARD_QUESTION);
+}
+
+/** Closes a composer that has entered fields: Esc asks first, then the answer is Discard. */
+async function escapeAndDiscard(screen: { focused?: TestWidget; children?: unknown[] }): Promise<void> {
+	pressKey(screen.focused, "escape", "\x1b");
+	await settleComposerFocus();
+	expect(isAskingToDiscard(screen)).toBe(true);
+	pressKey(screen.focused, "y", "y");
+}
+
 describe("TUI task composer model", () => {
 	it("places the caret from the widget's end-relative cursor", () => {
 		const singleLine = { real: ["abcdef"], rtof: [0], fakeCount: 1 };
@@ -1138,6 +1152,88 @@ describe("TUI task composer interaction", () => {
 		}
 	});
 
+	it("asks before Esc or the Close badge discards a typed title, and Keep editing keeps it for creation", async () => {
+		const screen = createScreen({ smartCSR: false });
+		Object.defineProperty(screen, "width", { configurable: true, value: 100, writable: true });
+		Object.defineProperty(screen, "height", { configurable: true, value: 30, writable: true });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		const persisted: TaskCreateInput[] = [];
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				persist: async (input) => {
+					persisted.push(input);
+					return task({ title: input.title });
+				},
+			});
+			await settleComposerFocus();
+			const widgets = collectWidgets(eventScreen);
+			const title = widgets.find((widget) => widget.options?.label === " Title ");
+			typeText(eventScreen.focused, "Refund partial orders");
+
+			pressKey(eventScreen.focused, "escape", "\x1b");
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(false);
+			expect(eventScreen.focused).toBe(title);
+			expect(title?._reading).toBe(true);
+			expect(title?.getValue?.()).toBe("Refund partial orders");
+
+			clickWidget(widgets.find((widget) => widget.content === " [Esc]Close "));
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(eventScreen.focused).toBe(title);
+
+			pressKey(
+				widgets.find((widget) => widget.content === "Create task"),
+				"enter",
+				"\r",
+			);
+			expect((await withTimeout(resultPromise, "composer creation after Keep editing", 1000))?.title).toBe(
+				"Refund partial orders",
+			);
+			expect(persisted).toEqual([{ title: "Refund partial orders", status: "To Do" }]);
+		} finally {
+			screen.destroy();
+		}
+	});
+
+	it("closes without writing when Cancel is answered with Discard", async () => {
+		const screen = createScreen({ smartCSR: false });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		let writes = 0;
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				persist: async () => {
+					writes += 1;
+					return task();
+				},
+			});
+			await settleComposerFocus();
+			typeText(eventScreen.focused, "Refund partial orders");
+			pressKey(
+				collectWidgets(eventScreen).find((widget) => widget.content === "Cancel"),
+				"enter",
+				"\r",
+			);
+			await settleComposerFocus();
+			expect(isAskingToDiscard(eventScreen)).toBe(true);
+			pressKey(eventScreen.focused, "y", "y");
+
+			expect(await withTimeout(resultPromise, "composer discard", 1000)).toBeNull();
+			expect(writes).toBe(0);
+		} finally {
+			screen.destroy();
+		}
+	});
+
 	it("clicks text fields into exclusive read mode and handles repeated Title clicks", async () => {
 		const screen = createScreen({ smartCSR: false });
 		Object.defineProperty(screen, "width", { configurable: true, value: 100, writable: true });
@@ -1194,7 +1290,7 @@ describe("TUI task composer interaction", () => {
 			typeText(eventScreen.focused, " again");
 			expect(title?.getValue?.()).toBe("First again");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "mouse text-field cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1321,7 +1417,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(description, "delete", "");
 			expect(description?.getValue?.()).toBe("abcd");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer deletion cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1383,7 +1479,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(description, "backspace", "\x7f");
 			expect(description?.getValue?.()).toBe("firstsecond");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "description line join", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1427,7 +1523,7 @@ describe("TUI task composer interaction", () => {
 			// on its final line. The exact offset can vary with the terminal's wrapping geometry.
 			expect(description?.childBase).toBeLessThan((description?._clines?.length ?? 1) - 1);
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "description viewport cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1592,7 +1688,7 @@ describe("TUI task composer interaction", () => {
 			pressKey(eventScreen.focused, "down");
 			expect(eventScreen.focused?.content).toBe("Status: To Do ▼");
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer text navigation cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();
@@ -1627,7 +1723,7 @@ describe("TUI task composer interaction", () => {
 			expect(eventScreen.focused?.content).toBe("Status: Draft ▼");
 			expect(eventScreen.focused?.style).toMatchObject({ inverse: true, bold: true });
 
-			pressKey(eventScreen.focused, "escape", "\x1b");
+			await escapeAndDiscard(eventScreen);
 			expect(await withTimeout(resultPromise, "composer selector cancellation", 1000)).toBeNull();
 		} finally {
 			screen.destroy();

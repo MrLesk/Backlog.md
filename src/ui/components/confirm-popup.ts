@@ -84,3 +84,8 @@ export async function openConfirmPopup(options: {
 		});
 	});
 }
+
+/** Asks before an editor closes with unsaved input. Resolves true for Discard, false for Keep editing. */
+export function confirmDiscard(options: { screen: ScreenInterface; title: string; message: string }): Promise<boolean> {
+	return openConfirmPopup({ ...options, confirmLabel: "Discard", cancelLabel: "Keep editing" });
+}

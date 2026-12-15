@@ -7,6 +7,7 @@ import { getTaskTypeValues } from "../../utils/task-type-config.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
 import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
 import { bindComposerInput, type ComposerInput } from "./composer-input.ts";
+import { confirmDiscard } from "./confirm-popup.ts";
 import {
 	createPopupChrome,
 	createScrollableViewport,
@@ -209,11 +210,20 @@ export function toTaskCreateInput(values: TaskComposerValues): TaskCreateInput {
 
 export class TaskComposerController {
 	readonly values: TaskComposerValues;
+	private readonly openedWith: TaskComposerValues;
 	error = "";
 	submitting = false;
 
 	constructor(statuses: readonly string[], initialStatus?: string) {
 		this.values = createTaskComposerValues(statuses, initialStatus);
+		this.openedWith = { ...this.values };
+	}
+
+	/** Nothing is saved before Create, so any field that differs from how the composer opened would be lost. */
+	hasUnsavedInput(): boolean {
+		return (Object.keys(this.values) as Array<keyof TaskComposerValues>).some(
+			(field) => this.values[field].trim() !== this.openedWith[field].trim(),
+		);
 	}
 
 	async create(persist: (input: TaskCreateInput) => Promise<Task>): Promise<Task | null> {
@@ -258,17 +268,19 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const theme = getTuiTheme();
 		const controller = new TaskComposerController(options.statuses, options.initialStatus);
 		let settled = false;
-		let pickerOpen = false;
+		// A picker or the discard question is open over the composer and owns the keys.
+		let childPopupOpen = false;
 		let activeField: TaskComposerField = "title";
-		let cancel: () => void = () => {};
+		let cancel: () => Promise<void> = async () => {};
 		let layout = getTaskComposerLayout(options.screen.width, options.screen.height, options);
+		const title = options.title ?? "Create Task";
 		const { popup, close, reflow } = createPopupChrome({
 			screen: options.screen,
-			title: options.title ?? "Create Task",
+			title,
 			helpText: getTaskComposerHelpText(options.screen.width, layout.compact),
 			width: layout.popupWidth,
 			height: layout.popupHeight,
-			onDismiss: () => cancel(),
+			onDismiss: () => void cancel(),
 		});
 
 		// Short terminals cannot show every field at once, so the fields live in a viewport
@@ -455,6 +467,11 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const cancelInputIfReading = (input: TextboxInterface) => {
 			if ((input as TextboxInterface & { _reading?: boolean })._reading) input.cancel();
 		};
+		const stopReadingText = () => {
+			cancelInputIfReading(titleInput);
+			cancelInputIfReading(descriptionInput);
+			cancelInputIfReading(dueDateInput);
+		};
 
 		const scrollFieldIntoView = (field: TaskComposerField) => {
 			const visibleHeight = typeof form.height === "number" ? form.height : 12;
@@ -559,8 +576,15 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 		const onResize = () => {
 			syncInputs();
-			if (!pickerOpen) applyLayout();
+			// Applying the layout brings the composer to the front, so it waits until a child popup closes.
+			if (!childPopupOpen) applyLayout();
 			options.screen.render();
+		};
+		/** Gives the keys back to the composer when a picker or the discard question closes. */
+		const returnFromChildPopup = (field: TaskComposerField) => {
+			childPopupOpen = false;
+			applyLayout();
+			focusField(field);
 		};
 		let escapeHandler: () => false;
 
@@ -572,9 +596,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			for (const widget of Object.values(widgets)) {
 				widget.unkey(["escape"], escapeHandler);
 			}
-			cancelInputIfReading(titleInput);
-			cancelInputIfReading(descriptionInput);
-			cancelInputIfReading(dueDateInput);
+			stopReadingText();
 			close();
 			resolve(task);
 		};
@@ -585,7 +607,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 
 		const submit = async () => {
-			if (pickerOpen || controller.submitting) return;
+			if (childPopupOpen || controller.submitting) return;
 			syncInputs();
 			errorBox.setContent(" Creating task...");
 			options.screen.render();
@@ -601,9 +623,9 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 
 		const openPicker = async (field: "status" | "type" | "priority") => {
-			if (pickerOpen || controller.submitting) return;
+			if (childPopupOpen || controller.submitting) return;
 			syncInputs();
-			pickerOpen = true;
+			childPopupOpen = true;
 			const currentValue = controller.values[field];
 			const choices =
 				field === "status"
@@ -624,18 +646,31 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 					widgets[field].setContent(selectorContent(fieldLabel, selected));
 				}
 			} finally {
-				pickerOpen = false;
-				applyLayout();
-				focusField(field);
+				returnFromChildPopup(field);
 			}
 		};
 
-		cancel = () => {
-			if (!pickerOpen && !controller.submitting) finish(null);
+		cancel = async () => {
+			if (childPopupOpen || controller.submitting) return;
+			syncInputs();
+			if (controller.hasUnsavedInput()) {
+				childPopupOpen = true;
+				stopReadingText();
+				const discard = await confirmDiscard({
+					screen: options.screen,
+					title,
+					message: "Discard this unsaved task?",
+				});
+				if (!discard) {
+					returnFromChildPopup(activeField);
+					return;
+				}
+			}
+			finish(null);
 		};
 
 		escapeHandler = () => {
-			cancel();
+			void cancel();
 			return false;
 		};
 		popup.key(["escape"], escapeHandler);
@@ -723,10 +758,10 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		});
 		createAction.on("click", () => void submit());
 		cancelAction.key(["enter", "space"], () => {
-			cancel();
+			void cancel();
 			return false;
 		});
-		cancelAction.on("click", cancel);
+		cancelAction.on("click", () => void cancel());
 
 		options.screen.on("resize", onResize);
 		applyLayout();
