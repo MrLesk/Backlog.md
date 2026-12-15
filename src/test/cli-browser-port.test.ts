@@ -172,7 +172,7 @@ describe("browser command port selection", () => {
 		);
 		// A folder named CLAUDE.md cannot be read as a file on any platform, so this file cannot be updated.
 		await mkdir(join(TEST_DIR, "CLAUDE.md"));
-		// Started in a subdirectory, the lines name the files relative to it.
+		// Started in a subdirectory, the lines name the files by absolute path: `../AGENTS.md` is hard to place.
 		const nested = join(TEST_DIR, "src");
 		await mkdir(nested);
 		const probe = await listenOnEphemeralPort();
@@ -190,7 +190,7 @@ describe("browser command port selection", () => {
 
 		try {
 			const { output } = await waitForBrowser(child, probe.port);
-			expect(output).toContain(`Updated Backlog instructions: ${join("..", "AGENTS.md")}\n`);
+			expect(output).toContain(`Updated Backlog instructions: ${agents}\n`);
 			expect(await readFile(agents, "utf8")).toContain(`backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION}`);
 		} finally {
 			await stopChild(child);
@@ -199,7 +199,7 @@ describe("browser command port selection", () => {
 		// One line with the file and the reason, and no stack trace.
 		const failureLines = stderr.trimEnd().split("\n");
 		expect(failureLines).toHaveLength(1);
-		expect(failureLines[0]).toStartWith(`Could not update Backlog instructions in ${join("..", "CLAUDE.md")}: `);
+		expect(failureLines[0]).toStartWith(`Could not update Backlog instructions in ${join(TEST_DIR, "CLAUDE.md")}: `);
 	});
 
 	it("documents the safe default and the one-run hostname override", async () => {

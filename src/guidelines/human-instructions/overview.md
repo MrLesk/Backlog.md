@@ -10,7 +10,7 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
 
 ## Workflow
 
-1. `backlog init` sets up `backlog/` (or `.backlog/`) and writes a managed Backlog section in `AGENTS.md` and any existing `CLAUDE.md`. Opening the terminal UI (`backlog`, `backlog board`, `backlog overview`) or `backlog browser` refreshes only older or unversioned sections. Remove the section to opt out until the next `backlog init`.
+1. `backlog init` sets up `backlog/` (or `.backlog/`) and writes a managed Backlog section in `AGENTS.md` and any existing `CLAUDE.md`. Opening the terminal UI (`backlog`, `backlog board`, `backlog overview`) or `backlog browser` refreshes only older or unversioned sections. An agent client still set up for the removed 1.x MCP server does the same when it starts `backlog mcp`. Remove the section to opt out until the next `backlog init`.
 2. `backlog browser` opens the local web interface (`127.0.0.1:6420` by default) for Kanban boards, task lists, documents, decisions, milestones, statistics, and multi-repo workspace overviews (`backlog browser export <dir>` exports a read-only static site).
 3. `backlog board` (or `backlog overview`) opens the interactive 9-tab terminal UI, and `backlog statistics` summarizes flow, velocity, and bottlenecks (`--plain` for text, `--json` for scripts, `--days 30` for rolling windows, `--section summary|actions|flow|portfolio` for focused sections).
 4. `backlog search <query>` finds tasks, documents, and decisions across the project or workspace (`-a`, `-l`, `--type`, `--modified-file`; `--plain` for text in a terminal, `--json` for scripts; plain lists page 50 items by default and accept `--max-count`, `--skip`, and `--count`).

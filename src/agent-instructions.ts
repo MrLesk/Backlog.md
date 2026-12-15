@@ -1,3 +1,8 @@
+/**
+ * The managed Backlog block in AGENTS.md and CLAUDE.md. This file alone knows its markers, the 1.x MCP markers it
+ * replaces, and how a block is found, written and refreshed. Other code calls `addAgentInstructions` (backlog init)
+ * or `refreshAgentInstructions` (a UI start and `backlog mcp`) and never matches markers itself.
+ */
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
