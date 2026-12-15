@@ -323,7 +323,7 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 		const docListRes = await runCli(workspaceDir, "doc", "list", "--json");
 		expect(docListRes.exitCode).toBe(0);
 		const docListPayload = JSON.parse(docListRes.stdout.toString());
-		expect(docListPayload.kind).toBe("workspace-document-list");
+		expect(docListPayload.kind).toBe("document-list");
 		expect(docListPayload.documents.map((d: { project: string; id: string }) => `${d.project}:${d.id}`)).toEqual([
 			".:doc-1",
 			"shop-fe:doc-1",
@@ -370,7 +370,7 @@ describe("Backlog 2.0 CLI docs, decisions, task governance, and workspace mobili
 
 		// Aggregated workspace decision list + view resolution
 		const decListPayload = JSON.parse((await runCli(workspaceDir, "decision", "list", "--json")).stdout.toString());
-		expect(decListPayload.kind).toBe("workspace-decision-list");
+		expect(decListPayload.kind).toBe("decision-list");
 		expect(decListPayload.decisions.map((d: { project: string; id: string }) => `${d.project}:${d.id}`)).toEqual([
 			".:decision-1",
 			"shop-fe:decision-1",

@@ -89,6 +89,13 @@ import {
 	searchJson,
 	taskListJson,
 	taskViewJson,
+	toCompactTaskJson,
+	toDecisionSearchResultJson,
+	toDecisionSummaryJson,
+	toDocumentSearchResultJson,
+	toDocumentSummaryJson,
+	toSearchResultJson,
+	toTaskSummaryJson,
 } from "./formatters/json-output.ts";
 import { formatTaskPlainText } from "./formatters/task-plain-text.ts";
 import {
@@ -2038,7 +2045,9 @@ addListWindowOptions(searchCommand)
 				return;
 			}
 			const page = selectListWindow(printed, listWindow);
-			printJson(searchJson(await loadSearchListItems(core, page.items), cwd, core.filesystem.docsDir, page));
+			const pageResults = await loadSearchListItems(core, page.items);
+			const entries = pageResults.map((result) => toSearchResultJson(result, cwd, core.filesystem.docsDir));
+			printJson(searchJson(entries, page));
 			return;
 		}
 
@@ -2465,7 +2474,7 @@ async function runTaskList(options: OptionValues, emitOutput?: (text: string) =>
 		const readyRows = options.ready ? readinessRows.filter((row) => row.isReady) : readinessRows;
 		if (outputMode === "json") {
 			const page = selectListWindow(narrowForDisplay(readyRows), listWindow);
-			const formatted = formatJson(taskListJson(page.items, page));
+			const formatted = formatJson(taskListJson(page.items.map(toTaskSummaryJson), page));
 			if (emitOutput) emitOutput(formatted);
 			else process.stdout.write(formatted);
 			cleanup();
@@ -3870,7 +3879,7 @@ addListWindowOptions(draftListCommand)
 
 		if (outputMode === "json") {
 			const page = selectListWindow(sortedDrafts, listWindow);
-			printJson(draftListJson(page.items, page));
+			printJson(draftListJson(page.items.map(toCompactTaskJson), page));
 			return;
 		}
 
@@ -4897,7 +4906,8 @@ function registerRecordCommands(parent: Command) {
 			if (outputMode === "json") {
 				const page = selectListWindow(docs, listWindow);
 				const docsDir = options.archived ? core.filesystem.archiveDocsDir : core.filesystem.docsDir;
-				printJson(documentListJson(page.items, core.filesystem.rootDir, docsDir, page));
+				const entries = page.items.map((doc) => toDocumentSummaryJson(doc, core.filesystem.rootDir, docsDir));
+				printJson(documentListJson(entries, page));
 				return;
 			}
 
@@ -4969,7 +4979,9 @@ function registerRecordCommands(parent: Command) {
 
 			if (outputMode === "json") {
 				const page = selectListWindow(results, listWindow);
-				printJson(documentSearchJson(page.items, core.filesystem.rootDir, core.filesystem.docsDir, page));
+				const { rootDir, docsDir } = core.filesystem;
+				const entries = page.items.map((result) => toDocumentSearchResultJson(result, rootDir, docsDir));
+				printJson(documentSearchJson(entries, page));
 				return;
 			}
 
@@ -5378,7 +5390,7 @@ function registerRecordCommands(parent: Command) {
 
 			if (outputMode === "json") {
 				const page = selectListWindow(decisions, listWindow);
-				printJson(decisionListJson(page.items, page));
+				printJson(decisionListJson(page.items.map(toDecisionSummaryJson), page));
 				return;
 			}
 
@@ -5464,7 +5476,7 @@ function registerRecordCommands(parent: Command) {
 
 			if (outputMode === "json") {
 				const page = selectListWindow(results, listWindow);
-				printJson(decisionSearchJson(page.items, page));
+				printJson(decisionSearchJson(page.items.map(toDecisionSearchResultJson), page));
 				return;
 			}
 

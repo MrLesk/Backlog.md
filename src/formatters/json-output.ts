@@ -147,6 +147,13 @@ type SearchResultJson =
 	| { type: "document"; data: DocumentSummaryJson }
 	| { type: "decision"; data: DecisionSummaryJson };
 
+type DocumentSearchResultJson = { score: number | null; document: DocumentSummaryJson };
+
+type DecisionSearchResultJson = { score: number | null; decision: DecisionSummaryJson };
+
+/** Names the workspace project an entry belongs to. Only lists printed across a workspace carry it. */
+type WorkspaceProjectJson = { project: string; treePath: string; projectName: string };
+
 function nullable(value: string | undefined): string | null {
 	return value ?? null;
 }
@@ -296,22 +303,73 @@ export function toDecisionSummaryJson(decision: Decision): DecisionSummaryJson {
 	};
 }
 
+export function toDocumentSearchResultJson(
+	result: DocumentSearchResult,
+	projectRoot: string,
+	docsDir: string,
+): DocumentSearchResultJson {
+	return { score: result.score, document: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
+}
+
+export function toDecisionSearchResultJson(result: DecisionSearchResult): DecisionSearchResultJson {
+	return { score: result.score, decision: toDecisionSummaryJson(result.decision) };
+}
+
+export function toSearchResultJson(result: SearchListItem, projectRoot: string, docsDir: string): SearchResultJson {
+	if (result.type === "task") return { type: "task", data: toTaskSummaryJson(result.task) };
+	if (result.type === "document") {
+		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
+	}
+	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
+}
+
+/** A project's list entry with its workspace project in front, for a list printed across a workspace. */
+export function toWorkspaceEntryJson<ProjectEntry extends object>(
+	scope: { subproject: string; treePath: string; projectName: string },
+	entry: ProjectEntry,
+): WorkspaceProjectJson & ProjectEntry {
+	return { project: scope.subproject, treePath: scope.treePath, projectName: scope.projectName, ...entry };
+}
+
+/*
+ * List and search envelopes, one per command. A command prints the same envelope in a project and
+ * across a workspace; only its entries differ. Each signature names the entry a project prints. A
+ * command run across a workspace passes that same entry with `project`, `treePath` and
+ * `projectName` in front, built by `toWorkspaceEntryJson`. The compiler does not check this rule;
+ * src/test/workspace-list.test.ts does. `page` is the window the entries were taken from.
+ */
+
 /** A list cut by `--skip` or `--max-count` reports how many items matched and where the next window starts. */
-function cutListJson(page: ListPage<unknown> | undefined): { total?: number; nextSkip?: number | null } {
-	return page?.cut ? { total: page.total, nextSkip: page.nextSkip } : {};
+function cutListJson(page: ListPage<unknown>): { total?: number; nextSkip?: number | null } {
+	return page.cut ? { total: page.total, nextSkip: page.nextSkip } : {};
 }
 
-export function taskListJson(tasks: TaskListItem[], page?: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "task-list" as const, tasks: tasks.map(toTaskSummaryJson), ...cutListJson(page) };
+export function taskListJson(tasks: TaskSummaryJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "task-list" as const, tasks, ...cutListJson(page) };
 }
 
-export function draftListJson(drafts: Task[], page?: ListPage<unknown>) {
-	return {
-		schemaVersion: 1,
-		kind: "draft-list" as const,
-		drafts: drafts.map(toCompactTaskJson),
-		...cutListJson(page),
-	};
+export function draftListJson(drafts: CompactTaskJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "draft-list" as const, drafts, ...cutListJson(page) };
+}
+
+export function searchJson(results: SearchResultJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "search" as const, results, ...cutListJson(page) };
+}
+
+export function documentListJson(documents: DocumentSummaryJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "document-list" as const, documents, ...cutListJson(page) };
+}
+
+export function documentSearchJson(results: DocumentSearchResultJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "document-search" as const, results, ...cutListJson(page) };
+}
+
+export function decisionListJson(decisions: DecisionSummaryJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "decision-list" as const, decisions, ...cutListJson(page) };
+}
+
+export function decisionSearchJson(results: DecisionSearchResultJson[], page: ListPage<unknown>) {
+	return { schemaVersion: 1, kind: "decision-search" as const, results, ...cutListJson(page) };
 }
 
 export function taskViewJson(task: TaskDetail, projectRoot: string) {
@@ -346,42 +404,6 @@ export function decisionViewJson(input: Decision | DecisionDetail) {
 	};
 }
 
-export function decisionListJson(decisions: Decision[], page?: ListPage<unknown>) {
-	return {
-		schemaVersion: 1,
-		kind: "decision-list" as const,
-		decisions: decisions.map(toDecisionSummaryJson),
-		...cutListJson(page),
-	};
-}
-
-export function toDecisionSearchResultJson(result: DecisionSearchResult) {
-	return { score: result.score, decision: toDecisionSummaryJson(result.decision) };
-}
-
-export function decisionSearchJson(results: DecisionSearchResult[], page?: ListPage<unknown>) {
-	return {
-		schemaVersion: 1,
-		kind: "decision-search" as const,
-		results: results.map((result) => toDecisionSearchResultJson(result)),
-		...cutListJson(page),
-	};
-}
-
-export function documentListJson(
-	documents: Document[],
-	projectRoot: string,
-	docsDir: string,
-	page?: ListPage<unknown>,
-) {
-	return {
-		schemaVersion: 1,
-		kind: "document-list" as const,
-		documents: documents.map((doc) => toDocumentSummaryJson(doc, projectRoot, docsDir)),
-		...cutListJson(page),
-	};
-}
-
 export function documentViewJson(detail: DocumentDetail, projectRoot: string, docsDir: string) {
 	return {
 		schemaVersion: 1,
@@ -393,42 +415,6 @@ export function documentViewJson(detail: DocumentDetail, projectRoot: string, do
 			capabilities: detail.capabilities,
 			referencedBy: detail.referencedBy,
 		},
-	};
-}
-
-export function toDocumentSearchResultJson(result: DocumentSearchResult, projectRoot: string, docsDir: string) {
-	return { score: result.score, document: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
-}
-
-export function documentSearchJson(
-	results: DocumentSearchResult[],
-	projectRoot: string,
-	docsDir: string,
-	page?: ListPage<unknown>,
-) {
-	return {
-		schemaVersion: 1,
-		kind: "document-search" as const,
-		results: results.map((result) => toDocumentSearchResultJson(result, projectRoot, docsDir)),
-		...cutListJson(page),
-	};
-}
-
-export function toSearchResultJson(result: SearchListItem, projectRoot: string, docsDir: string): SearchResultJson {
-	if (result.type === "task") return { type: "task", data: toTaskSummaryJson(result.task) };
-	if (result.type === "document") {
-		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
-	}
-	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
-}
-
-/** The search envelope for results the CLI already narrowed to printable ones, without tasks from other branches. */
-export function searchJson(results: SearchListItem[], projectRoot: string, docsDir: string, page?: ListPage<unknown>) {
-	return {
-		schemaVersion: 1,
-		kind: "search" as const,
-		results: results.map((result) => toSearchResultJson(result, projectRoot, docsDir)),
-		...cutListJson(page),
 	};
 }
 

@@ -17,8 +17,15 @@ import {
 	searchResultLabel,
 } from "../core/superproject-queries.ts";
 import {
+	decisionListJson,
+	decisionSearchJson,
+	documentListJson,
+	documentSearchJson,
+	draftListJson,
 	formatJson,
 	printJson,
+	searchJson,
+	taskListJson,
 	toCompactTaskJson,
 	toDecisionSearchResultJson,
 	toDecisionSummaryJson,
@@ -26,6 +33,7 @@ import {
 	toDocumentSummaryJson,
 	toSearchResultJson,
 	toTaskSummaryJson,
+	toWorkspaceEntryJson,
 } from "../formatters/json-output.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
@@ -40,21 +48,10 @@ export interface ListExecutionMode {
 	listWindow: ListWindow;
 }
 
-/** A workspace JSON entry is its project's JSON entry with these fields in front. */
-function projectFieldsJson(entry: { subproject: string; treePath: string; projectName: string }) {
-	return { project: entry.subproject, treePath: entry.treePath, projectName: entry.projectName };
-}
-
-function buildWorkspaceTaskJsonPayload(collected: ScopedTask[], listWindow: ListWindow) {
+function workspaceTaskListJson(collected: ScopedTask[], listWindow: ListWindow) {
 	const page = selectListWindow(collected, listWindow);
-	return {
-		schemaVersion: 1,
-		kind: "workspace-task-list" as const,
-		total: page.total,
-		skip: page.skip,
-		nextSkip: page.nextSkip,
-		tasks: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toTaskSummaryJson(entry.task) })),
-	};
+	const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toTaskSummaryJson(entry.task)));
+	return taskListJson(entries, page);
 }
 
 function formatWorkspaceTasksPlain(collected: ScopedTask[], listWindow: ListWindow): string {
@@ -86,7 +83,7 @@ async function watchWorkspaceTasks(
 		async () => {
 			const collected = await collectSuperprojectTasks(workspaceRoot, options);
 			if (outputMode === "json") {
-				return formatJson(buildWorkspaceTaskJsonPayload(collected, listWindow));
+				return formatJson(workspaceTaskListJson(collected, listWindow));
 			}
 			return formatWorkspaceTasksPlain(collected, listWindow);
 		},
@@ -136,7 +133,7 @@ export async function runSuperprojectTaskList(
 
 	const collected = await collectSuperprojectTasks(workspaceRoot, options);
 	if (listOutput.outputMode === "json") {
-		printJson(buildWorkspaceTaskJsonPayload(collected, listOutput.listWindow));
+		printJson(workspaceTaskListJson(collected, listOutput.listWindow));
 		return;
 	}
 
@@ -173,17 +170,10 @@ export async function runSuperprojectSearch(
 	const hits = await collectSuperprojectSearchHits(workspaceRoot, query, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(hits, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-search",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			results: page.items.map((hit) => ({
-				...projectFieldsJson(hit),
-				...toSearchResultJson(hit.result, hit.root, hit.docsDir),
-			})),
-		});
+		const entries = page.items.map((hit) =>
+			toWorkspaceEntryJson(hit, toSearchResultJson(hit.result, hit.root, hit.docsDir)),
+		);
+		printJson(searchJson(entries, page));
 		return;
 	}
 
@@ -218,14 +208,8 @@ export async function runSuperprojectDraftList(
 	});
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-draft-list",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			drafts: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toCompactTaskJson(entry.draft) })),
-		});
+		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toCompactTaskJson(entry.draft)));
+		printJson(draftListJson(entries, page));
 		return;
 	}
 
@@ -255,17 +239,10 @@ export async function runSuperprojectDocumentList(
 	const collected = await collectSuperprojectDocuments(workspaceRoot, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-document-list",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			documents: page.items.map((entry) => ({
-				...projectFieldsJson(entry),
-				...toDocumentSummaryJson(entry.document, entry.root, entry.docsDir),
-			})),
-		});
+		const entries = page.items.map((entry) =>
+			toWorkspaceEntryJson(entry, toDocumentSummaryJson(entry.document, entry.root, entry.docsDir)),
+		);
+		printJson(documentListJson(entries, page));
 		return;
 	}
 
@@ -289,14 +266,8 @@ export async function runSuperprojectDecisionList(
 	const collected = await collectSuperprojectDecisions(workspaceRoot, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-decision-list",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			decisions: page.items.map((entry) => ({ ...projectFieldsJson(entry), ...toDecisionSummaryJson(entry.decision) })),
-		});
+		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toDecisionSummaryJson(entry.decision)));
+		printJson(decisionListJson(entries, page));
 		return;
 	}
 
@@ -323,17 +294,10 @@ export async function runSuperprojectDocumentSearch(
 	const collected = await collectSuperprojectDocumentSearch(workspaceRoot, query, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-document-search",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			results: page.items.map((entry) => ({
-				...projectFieldsJson(entry),
-				...toDocumentSearchResultJson(entry.result, entry.root, entry.docsDir),
-			})),
-		});
+		const entries = page.items.map((entry) =>
+			toWorkspaceEntryJson(entry, toDocumentSearchResultJson(entry.result, entry.root, entry.docsDir)),
+		);
+		printJson(documentSearchJson(entries, page));
 		return;
 	}
 
@@ -363,17 +327,8 @@ export async function runSuperprojectDecisionSearch(
 	const collected = await collectSuperprojectDecisionSearch(workspaceRoot, query, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
-		printJson({
-			schemaVersion: 1,
-			kind: "workspace-decision-search",
-			total: page.total,
-			skip: page.skip,
-			nextSkip: page.nextSkip,
-			results: page.items.map((entry) => ({
-				...projectFieldsJson(entry),
-				...toDecisionSearchResultJson(entry.result),
-			})),
-		});
+		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toDecisionSearchResultJson(entry.result)));
+		printJson(decisionSearchJson(entries, page));
 		return;
 	}
 

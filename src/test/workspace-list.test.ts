@@ -90,7 +90,7 @@ describe("workspace list and recursive discovery", () => {
 		expect(summary.projects.map((p: { openTasks: number }) => p.openTasks)).toEqual([1, 1, 1]);
 	});
 
-	it("prints each workspace list and search JSON entry as its project's entry with the project fields in front", async () => {
+	it("prints workspace list and search JSON in a project's envelope, each entry with the project fields in front", async () => {
 		const api = await createProject("api", ["To Do", "Done"]);
 		const web = await createProject("web", ["To Do", "Done"]);
 		await mkdir(join(root, "backlog"), { recursive: true });
@@ -138,13 +138,18 @@ describe("workspace list and recursive discovery", () => {
 			expect(workspace.exitCode, workspace.stderr.toString()).toBe(0);
 			expect(workspace.text()).not.toContain("rawContent");
 			expect(workspace.text()).not.toContain(root);
+			const { [key]: entries, ...envelope } = workspace.json();
 			const expected = [];
 			for (const fields of projects) {
-				const own = await cli(root, "--project", fields.project, ...args);
-				expected.push(...own.json()[key].map((entry: object) => ({ ...fields, ...entry })));
+				const { [key]: ownEntries, ...ownEnvelope } = (await cli(root, "--project", fields.project, ...args)).json();
+				expect(envelope, args.join(" ")).toEqual(ownEnvelope);
+				expected.push(...ownEntries.map((entry: object) => ({ ...fields, ...entry })));
 			}
 			expect(expected.length, args.join(" ")).toBeGreaterThan(0);
-			expect(serialized(workspace.json()[key]), args.join(" ")).toEqual(serialized(expected));
+			expect(serialized(entries), args.join(" ")).toEqual(serialized(expected));
+			// `--skip 1` cuts every non-empty list, so the envelope gains the paging fields a project prints.
+			const { [key]: _cutEntries, ...cutEnvelope } = (await cli(root, ...args, "--skip", "1")).json();
+			expect(cutEnvelope, args.join(" ")).toEqual({ ...envelope, total: expected.length, nextSkip: null });
 		}
 	});
 
