@@ -246,6 +246,9 @@ describe("CLI milestone management", () => {
 			"how to handle matching tasks: clear, keep, or reassign",
 		);
 		expect(helpByCommand.get("remove")?.replace(/\s+/g, " ")).toContain("--reassign-to <milestone>");
+		// Remove archives the milestone, so its help points to the commands that act on the archive.
+		expect(helpByCommand.get("remove")).toContain("backlog milestone restore");
+		expect(helpByCommand.get("remove")).toContain("backlog milestone delete");
 	});
 
 	it("matches core milestone handler output and structured results for shared mutation operations", async () => {

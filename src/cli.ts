@@ -4211,15 +4211,23 @@ addHelpSchema(milestoneCmd.command("rename <from> <to>"), {
 		},
 	);
 
+// Shared by remove and archive, which move the milestone file the same way.
+const MILESTONE_ARCHIVE_NOTE =
+	"Moves the milestone file to the archive. 'backlog milestone restore' brings it back; 'backlog milestone delete' deletes it permanently.";
+
 addHelpSchema(milestoneCmd.command("remove <name>"), {
 	arguments: [{ name: "name", description: "Active milestone ID or title to remove" }],
+	notes: [
+		MILESTONE_ARCHIVE_NOTE,
+		"Changes only tasks on the board. Completed and archived tasks and drafts keep the milestone. Restore does not undo task changes.",
+	],
 	examples: [
 		'backlog milestone remove "Release 1.0"',
 		'backlog milestone remove "Release 1.0" --task-handling keep',
 		'backlog milestone remove "Release 1.0" --task-handling reassign --reassign-to "Release 2.0"',
 	],
 })
-	.description("remove a milestone file and clear, keep, or reassign matching tasks")
+	.description("archive a milestone and clear it from board tasks by default")
 	.option("--task-handling <mode>", "how to handle matching tasks: clear, keep, or reassign", "clear")
 	.option("--reassign-to <milestone>", "target active milestone when --task-handling reassign")
 	.action(async (name: string, options: { taskHandling?: string; reassignTo?: string }) => {
@@ -4241,9 +4249,10 @@ addHelpSchema(milestoneCmd.command("remove <name>"), {
 
 addHelpSchema(milestoneCmd.command("archive <name>"), {
 	arguments: [{ name: "name", description: "Active milestone ID or title to archive" }],
+	notes: [MILESTONE_ARCHIVE_NOTE],
 	examples: ["backlog milestone archive m-1"],
 })
-	.description("archive a milestone by id or title")
+	.description("archive a milestone; its tasks keep it")
 	.action(async (name: string) => {
 		await runMilestoneMutation((handlers) => handlers.archiveMilestone({ name }));
 	});
@@ -4259,6 +4268,10 @@ addHelpSchema(milestoneCmd.command("restore <name>"), {
 
 addHelpSchema(milestoneCmd.command("delete <name>"), {
 	arguments: [{ name: "name", description: "Archived milestone ID or title to delete permanently" }],
+	notes: [
+		"Works only on an archived milestone. Deletes its file without a prompt; it cannot be restored.",
+		"Tasks and drafts that name the milestone keep that value.",
+	],
 	examples: ["backlog milestone delete m-1"],
 })
 	.description("permanently delete an archived milestone")
