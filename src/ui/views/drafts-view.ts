@@ -276,8 +276,8 @@ export async function mountDraftsTab(
 		runModal(async () => {
 			const current = selectedDraft();
 			if (!current || showArchived) return;
-			const ok = await ctx.core.promoteDraft(current.id);
-			if (ok) {
+			const promoted = await ctx.core.promoteDraft(current.id);
+			if (promoted) {
 				ctx.onDataChanged?.();
 				await reload();
 				actionBar.showNotice(` ${tuiFg(`Promoted ${current.id} to active task.`, theme.success)}`);

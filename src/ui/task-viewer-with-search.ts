@@ -1540,8 +1540,8 @@ export async function viewTaskEnhanced(
 		);
 		if (!ok) return;
 		try {
-			const res = await core.demoteTask(targetTask.id);
-			if (!res.success) {
+			const demotion = await core.demoteTask(targetTask.id);
+			if (!demotion) {
 				showTransientHelp(` {red-fg}Could not demote ${targetTask.id}.{/}`);
 				return;
 			}

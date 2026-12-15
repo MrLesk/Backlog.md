@@ -346,7 +346,7 @@ describe("Core", () => {
 
 			try {
 				const demoted = await core.demoteTask("task-1", true);
-				expect(demoted.success).toBe(true);
+				expect(demoted).not.toBeNull();
 
 				const commit = await commitCalled;
 				expect(commit.message).toContain("backlog: Demote task TASK-1");
@@ -1246,7 +1246,7 @@ describe("Core", () => {
 			);
 
 			const promoted = await core.promoteDraft(draft.id, true);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			const lastCommit = await core.gitOps.getLastCommitMessage();
 			expect(lastCommit).toContain(`backlog: Promote draft ${draft.id.toUpperCase()}`);

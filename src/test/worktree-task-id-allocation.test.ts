@@ -116,7 +116,7 @@ describe("task ID allocation across git worktrees", () => {
 		await mainCore.createTaskFromInput({ title: "Draft to promote", status: "Draft" }, false);
 		const promoted = await mainCore.promoteDraft("draft-1", false);
 
-		expect(promoted).toBe(true);
+		expect(promoted).not.toBeNull();
 		const promotedTask = await mainCore.fs.loadTask("task-2");
 		expect(promotedTask?.title).toBe("Draft to promote");
 	});

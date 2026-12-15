@@ -232,8 +232,8 @@ Invalid content`,
 		it("should demote a task to drafts with new draft- ID", async () => {
 			await filesystem.saveTask(sampleTask);
 
-			const { success: demoted } = await new Core(TEST_DIR).demoteTask("task-1", false);
-			expect(demoted).toBe(true);
+			const demoted = await new Core(TEST_DIR).demoteTask("task-1", false);
+			expect(demoted).not.toBeNull();
 
 			// Task should be removed from tasks directory
 			const tasksFiles = await readdir(join(TEST_DIR, "backlog", "tasks"));
@@ -307,7 +307,7 @@ Invalid content`,
 			await filesystem.saveDraft(sampleDraft);
 
 			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			// Draft should be removed from drafts directory
 			const draftsFiles = await readdir(join(TEST_DIR, "backlog", "drafts"));
@@ -336,7 +336,7 @@ Invalid content`,
 			await filesystem.saveDraft(sampleDraft);
 
 			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			const promotedTask = await filesystem.loadTask("task-1");
 			expect(promotedTask?.id).toBe("TASK-1");
@@ -351,14 +351,14 @@ Invalid content`,
 				status: "In Progress",
 			});
 
-			const { success: demoted } = await new Core(TEST_DIR).demoteTask("task-1", false);
-			expect(demoted).toBe(true);
+			const demoted = await new Core(TEST_DIR).demoteTask("task-1", false);
+			expect(demoted).not.toBeNull();
 
 			const draft = await filesystem.loadDraft("draft-1");
 			expect(draft?.status).toBe("In Progress");
 
 			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			const promotedTask = await filesystem.loadTask("task-1");
 			expect(promotedTask?.id).toBe("TASK-1");
@@ -380,7 +380,7 @@ Invalid content`,
 			await filesystem.saveDraft(sampleDraft);
 
 			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			// Draft should be removed
 			const draftsFiles = await readdir(join(TEST_DIR, "backlog", "drafts"));
@@ -415,7 +415,7 @@ Invalid content`,
 			// Create and promote a draft
 			await filesystem.saveDraft(sampleDraft);
 			const promoted = await new Core(TEST_DIR).promoteDraft("draft-1", false);
-			expect(promoted).toBe(true);
+			expect(promoted).not.toBeNull();
 
 			// The archived task still owns TASK-1, so the promoted draft takes the next ID.
 			const promotedTask = await filesystem.loadTask("task-2");

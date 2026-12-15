@@ -3697,6 +3697,7 @@ taskCmd
 
 addHelpSchema(taskCmd.command("demote <taskId>"), {
 	arguments: [{ name: "taskId", description: "Task ID to move back to drafts" }],
+	notes: ["Allocates the next draft ID in backlog/drafts/ and moves the task off the board."],
 	examples: ["backlog task demote {{TASK_ID:1}}"],
 })
 	.description("move a task back to drafts")
@@ -3706,8 +3707,8 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 		try {
 			const task = await core.getTask(taskId);
 			const demotion = task ? await core.demoteTask(task.id) : null;
-			if (task && demotion?.success) {
-				console.log(`Demoted task ${task.id}`);
+			if (task && demotion) {
+				console.log(`Demoted task ${task.id} to draft ${demotion.draft.id}`);
 				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion.cleanedTaskIds);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
@@ -4001,8 +4002,9 @@ addHelpSchema(draftCmd.command("promote <taskId>"), {
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			if (await core.promoteDraft(taskId)) {
-				console.log(`Promoted draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
+			const promoted = await core.promoteDraft(taskId);
+			if (promoted) {
+				console.log(`Promoted draft ${normalizeId(taskId, DRAFT_PREFIX)} to task ${promoted.id}`);
 			} else {
 				console.error(`Draft ${taskId} not found.`);
 				process.exitCode = 1;

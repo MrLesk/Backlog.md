@@ -217,8 +217,8 @@ describe("CLI Integration", () => {
 			);
 
 			// Demote the task
-			const { success } = await core.demoteTask("task-2", false);
-			expect(success).toBe(true);
+			const demotion = await core.demoteTask("task-2", false);
+			expect(demotion).not.toBeNull();
 
 			// Verify task is no longer in tasks directory
 			const task = await core.filesystem.loadTask("task-2");
@@ -249,8 +249,8 @@ describe("CLI Integration", () => {
 			);
 
 			// Promote the draft
-			const success = await core.promoteDraft(draft.id, false);
-			expect(success).toBe(true);
+			const promoted = await core.promoteDraft(draft.id, false);
+			expect(promoted).not.toBeNull();
 
 			// Verify draft is no longer in drafts directory
 			const loadedDraft = await core.filesystem.loadDraft(draft.id);
@@ -264,6 +264,25 @@ describe("CLI Integration", () => {
 			// Verify task can be loaded with task- ID
 			const promotedTask = await core.filesystem.loadTask("task-1");
 			expect(promotedTask?.title).toBe("Promote Test Draft");
+		});
+
+		it("prints the new ID on demote and promote, and view finds the record by it", async () => {
+			const cli = (...args: string[]) => $`bun ${[CLI_PATH, ...args]}`.cwd(TEST_DIR).quiet().nothrow();
+			await cli("task", "create", "Round trip");
+			await cli("task", "create", "Stays on the board");
+
+			const demoted = await cli("task", "demote", "TASK-1");
+			expect(demoted.stdout.toString()).toBe("Demoted task TASK-1 to draft DRAFT-1\n");
+			const draftView = await cli("draft", "view", "DRAFT-1", "--plain");
+			expect(draftView.exitCode).toBe(0);
+			expect(draftView.stdout.toString()).toContain("Round trip");
+
+			// TASK-2 still holds its number, so the record comes back as TASK-3, not TASK-1.
+			const promoted = await cli("draft", "promote", "DRAFT-1");
+			expect(promoted.stdout.toString()).toBe("Promoted draft DRAFT-1 to task TASK-3\n");
+			const taskView = await cli("task", "view", "TASK-3", "--plain");
+			expect(taskView.exitCode).toBe(0);
+			expect(taskView.stdout.toString()).toContain("Round trip");
 		});
 
 		it("should archive a draft", async () => {
@@ -324,8 +343,7 @@ describe("CLI Integration", () => {
 		it("should handle demoting non-existent task", async () => {
 			const core = new Core(TEST_DIR);
 
-			const { success } = await core.demoteTask("task-999", false);
-			expect(success).toBe(false);
+			expect(await core.demoteTask("task-999", false)).toBeNull();
 		});
 
 		it("should commit archive operations automatically", async () => {

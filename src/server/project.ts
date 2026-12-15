@@ -836,13 +836,13 @@ export class BrowserProject {
 
 	private async handleDemoteTask(taskId: string): Promise<Response> {
 		try {
-			const { success, cleanedTaskIds } = await this.core.demoteTask(taskId);
-			if (!success) {
+			const demotion = await this.core.demoteTask(taskId);
+			if (!demotion) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds });
+			return Response.json({ success: true, cleanedTaskIds: demotion.cleanedTaskIds });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);
@@ -950,8 +950,8 @@ export class BrowserProject {
 
 	private async handlePromoteDraft(draftId: string): Promise<Response> {
 		try {
-			const success = await this.core.promoteDraft(draftId);
-			if (!success) {
+			const promoted = await this.core.promoteDraft(draftId);
+			if (!promoted) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
 			return Response.json({ success: true });

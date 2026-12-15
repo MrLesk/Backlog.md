@@ -284,12 +284,21 @@ function markRecordAlreadyMoved(
 }
 
 /**
- * Outcome of an operation that vacates a task ID. `cleanedTaskIds` names the records that lost a
- * stored reference to it, tasks and drafts alike, so every surface can report the change instead
- * of making it silently.
+ * Outcome of {@link Core.deleteTask}. `cleanedTaskIds` names the records that lost a stored
+ * reference to the deleted task ID, tasks and drafts alike, so every surface can report the change
+ * instead of making it silently.
  */
 export interface VacatedTaskResult {
 	success: boolean;
+	cleanedTaskIds: string[];
+}
+
+/**
+ * Outcome of {@link Core.demoteTask}. `draft` is the record under its new draft ID; `cleanedTaskIds`
+ * names the records that lost a stored reference to the old task ID.
+ */
+interface TaskDemotionResult {
+	draft: Task;
 	cleanedTaskIds: string[];
 }
 
@@ -4327,22 +4336,28 @@ export class Core {
 		});
 	}
 
-	async promoteDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
+	/** Moves a draft onto the board under the next task ID. Returns the new task, or null when no draft matches. */
+	async promoteDraft(draftId: string, autoCommit?: boolean): Promise<Task | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
 		const sourcePath = await this.fs.resolveDraftFilePath(draftId);
-		if (!sourcePath) return false;
+		if (!sourcePath) return null;
 		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
-		if (!canonicalId) return false;
+		if (!canonicalId) return null;
 
-		return (await this.promoteDraftFile({ filePath: sourcePath, canonicalId }, autoCommit)) !== null;
+		return this.promoteDraftFile({ filePath: sourcePath, canonicalId }, autoCommit);
 	}
 
-	async demoteTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<VacatedTaskResult> {
+	/** Moves a task back to drafts under the next draft ID. Returns null when no task matches. */
+	async demoteTask(
+		taskId: string,
+		autoCommit?: boolean,
+		options: TaskReadOptions = {},
+	): Promise<TaskDemotionResult | null> {
 		const task = await this.lifecycleTarget(taskId, "active", options, "preflight");
-		if (!task) return { success: false, cleanedTaskIds: [] };
-		const { cleanedTaskIds } = await this.demoteTaskWithUpdates(task, undefined, autoCommit);
-		return { success: true, cleanedTaskIds };
+		if (!task) return null;
+		const { task: draft, cleanedTaskIds } = await this.demoteTaskWithUpdates(task, undefined, autoCommit);
+		return { draft, cleanedTaskIds };
 	}
 
 	/**
