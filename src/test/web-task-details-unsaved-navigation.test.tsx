@@ -146,11 +146,23 @@ const typeInto = async (element: HTMLInputElement | HTMLTextAreaElement, value: 
 	});
 };
 
-const pressKey = async (element: Element, key: string) => {
+const pressKey = async (element: Element, key: string, init: KeyboardEventInit = {}): Promise<KeyboardEvent> => {
+	const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
 	await act(async () => {
-		element.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		element.dispatchEvent(event);
 		await Promise.resolve();
 	});
+	return event;
+};
+
+const pasteInto = async (element: Element, text: string): Promise<Event> => {
+	const event = new window.Event("paste", { bubbles: true, cancelable: true });
+	Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+	await act(async () => {
+		element.dispatchEvent(event);
+		await Promise.resolve();
+	});
+	return event;
 };
 
 const startEditing = async (container: HTMLElement) => {
@@ -416,6 +428,53 @@ describe("Task details navigation with unsaved edits", () => {
 		await typeInto(entry, "");
 		await click(cancel);
 		expect(closes).toBe(1);
+	});
+
+	it("adds a typed acceptance criterion on Enter and keeps the entry ready for the next one", async () => {
+		let closes = 0;
+		const container = await mountCreatePanel(() => (closes += 1));
+		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
+		const criteria = () =>
+			Array.from(container.querySelectorAll<HTMLTextAreaElement>("textarea[aria-label^='Acceptance Criteria item']"));
+		const prompts = declineOnConfirm();
+		await typeInto(entry, "Keyboard focus returns");
+
+		// This Enter confirms a character of an input method, such as a Japanese keyboard, and belongs to it.
+		await pressKey(entry, "Enter", { isComposing: true });
+		expect(criteria()).toHaveLength(0);
+		expect(entry.value).toBe("Keyboard focus returns");
+
+		await pressKey(entry, "Enter");
+		expect(criteria().map((criterion) => criterion.value)).toEqual(["Keyboard focus returns"]);
+		expect(entry.value).toBe("");
+		expect(document.activeElement).toBe(entry);
+
+		await pressKey(entry, "Enter");
+		expect(criteria()).toHaveLength(1);
+		expect(container.querySelector("[role='alert']")).toBeNull();
+		expect(prompts).toHaveLength(0);
+		expect(closes).toBe(0);
+	});
+
+	it("still refuses a line break in an acceptance criterion, typed with Enter or pasted", async () => {
+		const container = await mountCreatePanel(() => {});
+		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
+		const alert = () => container.querySelector("[role='alert']");
+		await typeInto(entry, "Keyboard focus returns");
+		await pressKey(entry, "Enter");
+		const criterion = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Acceptance Criteria item 1']")!;
+
+		const enter = await pressKey(criterion, "Enter");
+		expect(enter.defaultPrevented).toBe(true);
+		expect(alert()?.textContent).toContain("single line");
+		expect(criterion.value).toBe("Keyboard focus returns");
+
+		await typeInto(entry, "Second criterion");
+		expect(alert()).toBeNull();
+		const paste = await pasteInto(entry, "First line\nSecond line");
+		expect(paste.defaultPrevented).toBe(true);
+		expect(alert()?.textContent).toContain("single line");
+		expect(entry.value).toBe("Second criterion");
 	});
 
 	it("protects create-mode metadata entered before any title", async () => {

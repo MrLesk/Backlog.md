@@ -72,13 +72,6 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
     }
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (singleLine && event.key === "Enter" && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      validateText(event.currentTarget.value + "\n");
-    }
-  };
-
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!validateText(event.clipboardData.getData("text"))) event.preventDefault();
   };
@@ -111,6 +104,26 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
     onChange(updated);
   };
 
+  // True for Enter in a one-line list, the acceptance criteria, where Enter never types a line break: the handlers
+  // below give it another meaning. False for an Enter that confirms an input method composition, which belongs to the
+  // input method, and for any Enter in the Definition of Done list (singleLine false), where it types a line break.
+  const isEnterInOneLineList = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
+    singleLine && event.key === "Enter" && !event.nativeEvent.isComposing;
+
+  // Enter in an existing criterion would split it, so it shows the one-line rule's message instead.
+  const showOneLineMessageOnEnter = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!isEnterInOneLineList(event)) return;
+    event.preventDefault();
+    validateText(event.currentTarget.value + "\n");
+  };
+
+  // Enter in the new criterion field adds it like the Add button; an empty field adds nothing.
+  const addCriterionOnEnter = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!isEnterInOneLineList(event)) return;
+    event.preventDefault();
+    handleAdd();
+  };
+
   return (
     // The section around the editor shows its name; `label` names each field for screen readers.
     <div className="space-y-2">
@@ -131,7 +144,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
               aria-label={t("taskDetails.checklistItem", { label: resolvedLabel, index: c.index })}
               value={c.text}
               onChange={(e) => handleTextChange(c.index, e.target.value)}
-              onKeyDown={handleKeyDown}
+              onKeyDown={showOneLineMessageOnEnter}
               onPaste={handlePaste}
               onInput={(e) => autoResize(e.currentTarget)}
               className={ITEM_FIELD}
@@ -155,7 +168,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
             onChange={(e) => {
               if (validateText(e.target.value)) setNewCriterion(e.target.value);
             }}
-            onKeyDown={handleKeyDown}
+            onKeyDown={addCriterionOnEnter}
             onPaste={handlePaste}
             onInput={(e) => autoResize(e.currentTarget)}
             placeholder={t("taskDetails.newCriterion")}
