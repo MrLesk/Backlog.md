@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import type { Task } from "../types/index.ts";
 import Statistics from "../web/components/Statistics.tsx";
+import { BottlenecksTabView } from "../web/components/StatisticsSections.tsx";
 import { apiClient } from "../web/lib/api.ts";
 
 let activeRoot: Root | null = null;
@@ -414,5 +415,48 @@ describe("Web Statistics Studio 2.0", () => {
 		} finally {
 			fetchSpy.mockRestore();
 		}
+	});
+
+	it("lists unblockers in core order and marks only the blocked one as blocked", async () => {
+		const task = (id: string, title: string, dependencies: string[] = [], status = "To Do"): Task => ({
+			id,
+			title,
+			status,
+			assignee: [],
+			labels: [],
+			dependencies,
+			createdDate: "2026-12-01",
+		});
+		const statuses = ["To Do", "In Progress", "Done"];
+		const snapshot = computeProjectStatistics({
+			statuses,
+			tasks: [
+				task("T-1", "Ready root"),
+				task("T-2", "Middle step", ["T-1"]),
+				task("T-3", "Leaf A", ["T-2"]),
+				task("T-4", "Leaf B", ["T-2"]),
+				task("T-5", "Started early", ["T-1"], "In Progress"),
+				task("T-6", "Needs both", ["T-5", "T-2"]),
+			],
+		});
+
+		setupDom();
+		await act(async () => {
+			activeRoot?.render(
+				<MemoryRouter>
+					<BottlenecksTabView snapshot={snapshot} statuses={statuses} workspaceMode={false} />
+				</MemoryRouter>,
+			);
+		});
+
+		const heading = [...document.querySelectorAll("h2")].find((h) => h.textContent === "Highest-leverage unblockers");
+		const rows = [...(heading?.closest("section")?.querySelectorAll("li") ?? [])];
+		const rowTexts = rows.map((row) => row.textContent ?? "");
+		expect(rowTexts.map((text) => text.slice(0, 3))).toEqual(["T-1", "T-5", "T-2"]);
+		expect(rowTexts[0]).toEndWith("Ready now");
+		expect(rowTexts[1]).toEndWith("In Progress");
+		expect(rowTexts[2]).toEndWith("Blocked");
+		const barColors = rows.map((row) => row.querySelector<HTMLElement>("div[style]")?.style.backgroundColor);
+		expect(barColors).toEqual(["var(--color-accent-strong)", "var(--color-accent-strong)", "var(--color-blocked)"]);
 	});
 });

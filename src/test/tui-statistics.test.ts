@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { box, stripBlessedTags } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
+import type { Task } from "../types/index.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { mountStatisticsTab, renderStatisticsTui } from "../ui/statistics-tui.ts";
 import { setTuiColorMode } from "../ui/theme.ts";
@@ -110,6 +111,42 @@ function assertZeroInternalRenderingJargon(text: string): void {
 	expect(lower).not.toContain("bblessed");
 	expect(lower).not.toContain("oklch");
 	expect(lower).not.toContain("sgr");
+}
+
+/**
+ * One unblocker in each state, ranked T-1, T-7, T-5, T-2: T-1 is ready, T-7 waits on an answer, T-5 is in progress
+ * (in the given status) and T-2 is blocked, with twelve leaves that make its counts two digits wide. Long titles and
+ * a long milestone name compete with the count and state for the row's width.
+ */
+function unblockerQueueSnapshot(inProgressStatus = "In Progress") {
+	const task = (id: string, title: string, dependencies: string[] = [], extra: Partial<Task> = {}): Task => ({
+		id,
+		title,
+		status: "To Do",
+		assignee: [],
+		labels: [],
+		dependencies,
+		createdDate: "2026-12-01",
+		...extra,
+	});
+	const longMilestone = "release-2027-winter-launch-readiness";
+	return computeProjectStatistics({
+		projectName: "Unblockers",
+		statuses: ["To Do", inProgressStatus, "Done"],
+		tasks: [
+			task("T-1", "Prepare the shared release pipeline"),
+			task("T-2", "Migrate the billing schema", ["T-1"]),
+			...Array.from({ length: 12 }, (_, index) =>
+				task(`T-${20 + index}`, `Backfill invoices, part ${index + 1}`, ["T-2"], { milestone: longMilestone }),
+			),
+			task("T-5", "Rewrite the importer", ["T-1"], { status: inProgressStatus }),
+			task("T-6", "Remove the old importer", ["T-5", "T-2"]),
+			task("T-7", "Choose the archive format", [], {
+				questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-02" }],
+			}),
+			task("T-8", "Archive old invoices", ["T-7"], { milestone: longMilestone }),
+		],
+	});
 }
 
 describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill-downs", () => {
@@ -407,6 +444,61 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		expect(collectScreenText(harness.screen)).toContain("@alex");
 		harness.input.write("\r");
 		expect(navRequests.at(-1)).toEqual({ tab: "tasks", resetFilters: true, searchQuery: "@alex" });
+
+		harness.input.write("q");
+		expect(await tuiPromise).toBe("quit");
+	});
+
+	/** Renders the Bottlenecks chart at 96 columns, the narrowest full layout, and checks every unblocker row. */
+	async function expectWholeUnblockerRowsAt96Columns(inProgressStatus: string, shownStatus: string) {
+		const harness = makeHeadlessScreen(96, 40);
+		const tuiPromise = renderStatisticsTui(unblockerQueueSnapshot(inProgressStatus), {
+			screenFactory: () => harness.screen,
+		});
+		harness.input.write("2");
+		harness.screen.render();
+
+		const lines = harness.getLines();
+		// A row starts with the whole ID, then a space or the ellipsis of a shortened title.
+		const chartRow = (id: string) => lines.findIndex((line) => new RegExp(`^│${id}[ …]`).test(line));
+		const rowIndexes = ["T-1", "T-7", "T-5", "T-2"].map(chartRow);
+		expect(rowIndexes.every((row) => row > 0)).toBe(true);
+		expect([...rowIndexes].sort((a, b) => a - b)).toEqual(rowIndexes);
+		const [ready, waiting, started, blocked] = rowIndexes.map((row) => lines[row] ?? "");
+		expect(ready).toContain("+1 ready · Ready now");
+		expect(waiting).toContain("+1 ready · Waiting on answer");
+		expect(started).toContain(shownStatus);
+		expect(blocked).toContain("+12 ready · Blocked");
+		for (const row of [ready, waiting, started]) expect(row).not.toContain("Blocked");
+
+		harness.input.write("q");
+		expect(await tuiPromise).toBe("quit");
+	}
+
+	it("shows each unblocker's whole ID, ready count and state in core order at 96 columns", async () => {
+		await expectWholeUnblockerRowsAt96Columns("In Progress", "In Progress");
+	});
+
+	it("shortens only a long custom in-progress status at 96 columns, keeping IDs, counts and other states whole", async () => {
+		await expectWholeUnblockerRowsAt96Columns(
+			"Waiting on customer feedback from legal",
+			"Waiting on customer feedback",
+		);
+	});
+
+	it("names Blocked only on the blocked unblocker row in the compact 80x24 layout", async () => {
+		const harness = makeHeadlessScreen(80, 24);
+		const tuiPromise = renderStatisticsTui(unblockerQueueSnapshot(), { screenFactory: () => harness.screen });
+		harness.input.write("2");
+		harness.screen.render();
+
+		const unblockerRows = harness.getLines().filter((line) => line.includes("UNBLOCK"));
+		const rowFor = (id: string) => unblockerRows.find((line) => line.includes(` ${id} `)) ?? "";
+		expect(rowFor("T-2")).toContain("Blocked +12/13");
+		for (const id of ["T-1", "T-7", "T-5"]) {
+			expect(rowFor(id)).toContain("ready /");
+			expect(rowFor(id)).not.toContain("Blocked");
+		}
 
 		harness.input.write("q");
 		expect(await tuiPromise).toBe("quit");

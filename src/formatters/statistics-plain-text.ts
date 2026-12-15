@@ -3,6 +3,7 @@ import {
 	type StatisticsSection,
 	type StatisticsSnapshot,
 	type StatisticsTaskRef,
+	type UnblockerItem,
 } from "../core/statistics.ts";
 
 export interface FormatStatisticsPlainTextOptions {
@@ -37,6 +38,20 @@ function formatSignedDelta(delta: number): string {
 	return "0 (balanced)";
 }
 
+/** Words for an unblocker's state, shared by the plain report and the terminal. */
+export function formatUnblockerState(unblocker: Pick<UnblockerItem, "state" | "status">): string {
+	switch (unblocker.state) {
+		case "waiting-on-answer":
+			return "Waiting on answer";
+		case "in-progress":
+			return unblocker.status;
+		case "ready":
+			return "Ready now";
+		case "blocked":
+			return "Blocked";
+	}
+}
+
 function slicePlainItems<T>(items: readonly T[], defaultMax: number, options?: FormatStatisticsPlainTextOptions): T[] {
 	const start = options?.skip ?? 0;
 	const limit = options?.maxCount ?? defaultMax;
@@ -59,7 +74,7 @@ function appendActionsSections(
 	} else {
 		lines.push(`  Top Unblockers (${bottlenecks.unblockers.total} total):`);
 		for (const u of slicePlainItems(bottlenecks.unblockers.items, 5, options)) {
-			const state = u.needsFeedback ? "Waiting on answer" : u.isReady ? "Ready now" : u.status;
+			const state = formatUnblockerState(u);
 			const readyImpact = u.immediateReadyCount > 0 ? `${u.immediateReadyCount} ready immediately · ` : "";
 			const milestoneTag = u.gatedMilestones.length > 0 ? ` · gates ${u.gatedMilestones.join(", ")}` : "";
 			lines.push(

@@ -24,6 +24,7 @@ import type {
 	StatisticsTask,
 	StatisticsTaskRef,
 	UnblockerItem,
+	UnblockerState,
 	WaitingDecisionItem,
 	WaitingDraftItem,
 	WaitingQuestionItem,
@@ -59,6 +60,7 @@ export type {
 	StatisticsTaskRef,
 	TaskStatistics,
 	UnblockerItem,
+	UnblockerState,
 	WorkspaceNodeInput,
 	WorkspacePortfolioNode,
 	WorkspaceStatisticsInput,
@@ -103,6 +105,30 @@ export function formatDurationHoursOrDays(hours: number, days: number): string {
 		return `${rounded}h`;
 	}
 	return `${days}d`;
+}
+
+/** An unanswered question, then started work, take precedence over blocked, so neither is ever labelled blocked. */
+function unblockerState(owner: StatisticsTaskRef, started: boolean): UnblockerState {
+	if (owner.needsFeedback) return "waiting-on-answer";
+	if (started) return "in-progress";
+	return owner.isBlocked ? "blocked" : "ready";
+}
+
+/**
+ * Order of the unblocker queue, shared by project and workspace reports. An unblocker that has not started and waits
+ * on another task ranks after every unblocker that can be worked on, whatever its label says. So the first entry can
+ * only be work that cannot start when no unblocker can be worked on. Within each group, unblockers rank by the tasks
+ * they make ready immediately, then whether they can start now, then how many tasks they free in total and directly.
+ */
+function compareUnblockers(a: UnblockerItem, b: UnblockerItem): number {
+	return (
+		Number(a.waitsOnAnotherTask) - Number(b.waitsOnAnotherTask) ||
+		b.immediateReadyCount - a.immediateReadyCount ||
+		Number(b.isReady) - Number(a.isReady) ||
+		b.transitiveDependentsCount - a.transitiveDependentsCount ||
+		b.directDependentsCount - a.directDependentsCount ||
+		compareTaskRefsDeterministically(a, b)
+	);
 }
 
 function computeTransitiveDependents(
@@ -170,8 +196,11 @@ function computeTransitiveDependents(
 			if (depRef.milestone) milestoneSet.add(depRef.milestone);
 		}
 
+		const started = !isInitialStatus(owner.status, statuses);
 		unblockers.push({
 			...owner,
+			state: unblockerState(owner, started),
+			waitsOnAnotherTask: !started && owner.isBlocked,
 			immediateReadyCount: immIds.length,
 			immediateReadyIds: immIds,
 			directDependentsCount: directSet.size,
@@ -181,14 +210,7 @@ function computeTransitiveDependents(
 		});
 	}
 
-	unblockers.sort(
-		(a, b) =>
-			b.immediateReadyCount - a.immediateReadyCount ||
-			Number(b.isReady) - Number(a.isReady) ||
-			b.transitiveDependentsCount - a.transitiveDependentsCount ||
-			b.directDependentsCount - a.directDependentsCount ||
-			compareTaskRefsDeterministically(a, b),
-	);
+	unblockers.sort(compareUnblockers);
 
 	return { unblockers, transitiveMap };
 }
@@ -967,15 +989,7 @@ function workspacePortfolio(
 }
 
 function workspaceBottlenecks(snapshots: readonly StatisticsSnapshot[]): StatisticsSnapshot["bottlenecks"] {
-	const allUnblockers = snapshots
-		.flatMap((s) => s.bottlenecks.unblockers.items)
-		.sort(
-			(a, b) =>
-				b.immediateReadyCount - a.immediateReadyCount ||
-				Number(b.isReady) - Number(a.isReady) ||
-				b.transitiveDependentsCount - a.transitiveDependentsCount ||
-				compareTaskRefsDeterministically(a, b),
-		);
+	const allUnblockers = snapshots.flatMap((s) => s.bottlenecks.unblockers.items).sort(compareUnblockers);
 
 	return {
 		blockedByWorkCount: snapshots.reduce((s, snap) => s + snap.bottlenecks.blockedByWorkCount, 0),

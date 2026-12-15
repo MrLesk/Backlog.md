@@ -70,7 +70,19 @@ export interface AgeDistribution {
 	buckets: AgeBucket[];
 }
 
+/**
+ * What someone can do about an unblocker now. Core derives it once and every interface labels unblockers by it.
+ * - "waiting-on-answer": the task has an unanswered question, whether or not it also waits on another task.
+ * - "in-progress": work on the task has started. Interfaces show its status name.
+ * - "ready": the task can start now.
+ * - "blocked": the task has not started, waits on another task and has no unanswered question.
+ */
+export type UnblockerState = "waiting-on-answer" | "in-progress" | "ready" | "blocked";
+
 export interface UnblockerItem extends StatisticsTaskRef {
+	state: UnblockerState;
+	/** The task has not started and waits on a dependency that is unfinished or cannot be resolved, whatever its state. */
+	waitsOnAnotherTask: boolean;
 	immediateReadyCount: number;
 	immediateReadyIds: string[];
 	directDependentsCount: number;

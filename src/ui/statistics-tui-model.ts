@@ -1,8 +1,10 @@
+import { truncateTaggedText, visibleWidth } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
 import {
 	type AgeDistribution,
 	formatDurationHoursOrDays,
 	type StatisticsSnapshot,
+	type UnblockerItem,
 	type WorkspacePortfolioNode,
 } from "../core/statistics.ts";
 import {
@@ -13,6 +15,7 @@ import {
 } from "../core/statistics-loader.ts";
 import type { PortfolioSortKey } from "../core/statistics-portfolio.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
+import { formatUnblockerState } from "../formatters/statistics-plain-text.ts";
 
 export type StatisticsSubTabId = "portfolio" | "pulse" | "bottlenecks" | "delivery" | "workload";
 export type BottleneckSliceKey = "all" | "questions" | "decisions" | "blocked" | "stale" | "overdue";
@@ -272,6 +275,103 @@ export function getBottleneckSliceChoices(
 	];
 }
 
+/**
+ * A bar-chart row is the label, a space, the bar, a space and the suffix. The chart never draws a bar or a label
+ * narrower than 4 columns, and gives labels at most 38% of the plot (at least 6 columns).
+ */
+const BAR_CHART_MIN_BAR_WIDTH = 4;
+const BAR_CHART_MIN_LABEL_WIDTH = 4;
+const BAR_CHART_SPACES = 2;
+const SUFFIX_SEPARATOR = " · ";
+
+function barChartLabelCap(plotWidth: number): number {
+	return Math.max(6, Math.floor(plotWidth * 0.38));
+}
+
+export interface UnblockerChartRow {
+	unblocker: UnblockerItem;
+	label: string;
+	suffix: string;
+}
+
+function widestText(texts: readonly string[]): number {
+	return Math.max(0, ...texts.map(visibleWidth));
+}
+
+/**
+ * Labels and suffixes for the unblocker bar chart, fitted to its plot width. The chart right-aligns every suffix to
+ * the widest one and cuts whatever overflows a row, so one long suffix would cut every row. This function decides
+ * what to shorten instead, in this order:
+ * - The task ID is always whole: labels are never narrower than the widest ID plus one column.
+ * - The suffix is wide enough for every "+N ready" count and state word, and for milestone names up to two fifths
+ *   of the plot, as far as the ID and the narrowest bar leave room. Milestone names are shortened to fit.
+ * - When the room left is still too narrow, only the in-progress status name is shortened; it is user text, like
+ *   milestone names. This function never shortens the count or the words "Ready now", "Waiting on answer" and
+ *   "Blocked".
+ * - Titles fill what is left, up to the chart's own label cap, and are shortened to fit.
+ */
+export function fitUnblockerChartRows(unblockers: readonly UnblockerItem[], plotWidth: number): UnblockerChartRow[] {
+	const rows = unblockers.map((unblocker) => {
+		const readyCount =
+			unblocker.immediateReadyCount > 0 ? `+${unblocker.immediateReadyCount} ready${SUFFIX_SEPARATOR}` : "";
+		const stateWord = formatUnblockerState(unblocker);
+		const milestones = unblocker.gatedMilestones.join(",");
+		const essential = `${readyCount}${stateWord}`;
+		return {
+			unblocker,
+			label: `${unblocker.id} ${unblocker.title}`,
+			readyCount,
+			stateWord,
+			milestones,
+			essential,
+			fullSuffix: milestones ? `${essential}${SUFFIX_SEPARATOR}${milestones}` : essential,
+		};
+	});
+	const minLabelWidth = Math.max(BAR_CHART_MIN_LABEL_WIDTH, widestText(unblockers.map((u) => u.id)) + 1);
+	const suffixWidth = Math.min(
+		plotWidth - BAR_CHART_MIN_BAR_WIDTH - BAR_CHART_SPACES - minLabelWidth,
+		Math.max(
+			widestText(rows.map((row) => row.essential)),
+			Math.min(widestText(rows.map((row) => row.fullSuffix)), Math.floor((plotWidth * 2) / 5)),
+		),
+	);
+	const labelWidth = Math.max(
+		minLabelWidth,
+		Math.min(
+			barChartLabelCap(plotWidth),
+			widestText(rows.map((row) => row.label)),
+			plotWidth - BAR_CHART_MIN_BAR_WIDTH - BAR_CHART_SPACES - suffixWidth,
+		),
+	);
+
+	return rows.map(({ unblocker, label, readyCount, stateWord, milestones }) => {
+		const fittedStateWord =
+			unblocker.state === "in-progress"
+				? truncateTaggedText(stateWord, suffixWidth - visibleWidth(readyCount))
+				: stateWord;
+		const fittedEssential = `${readyCount}${fittedStateWord}`;
+		const milestoneWidth = suffixWidth - visibleWidth(fittedEssential) - SUFFIX_SEPARATOR.length;
+		const suffix =
+			milestones && milestoneWidth > 1
+				? `${fittedEssential}${SUFFIX_SEPARATOR}${truncateTaggedText(milestones, milestoneWidth)}`
+				: fittedEssential;
+		return { unblocker, label: truncateTaggedText(label, labelWidth), suffix };
+	});
+}
+
+/**
+ * Signal column of an unblocker row in the compact attention grid: the tasks it makes ready immediately and its total
+ * reach. The 15-column Signal column has room for "Blocked" but not for every state word, so only a blocked unblocker
+ * names its state: it is the one that would send someone to work that cannot start. A blocked row leaves out
+ * milestone names so its count stays whole up to two-digit ready counts and three-digit totals ("Blocked +12/345").
+ */
+function formatCompactUnblockerSignal(unblocker: UnblockerItem): string {
+	const { immediateReadyCount, transitiveDependentsCount, gatedMilestones } = unblocker;
+	if (unblocker.state === "blocked") return `Blocked +${immediateReadyCount}/${transitiveDependentsCount}`;
+	const gates = gatedMilestones.length > 0 ? ` · ${gatedMilestones.join(",")}` : "";
+	return `+${immediateReadyCount} ready / ${transitiveDependentsCount}${gates}`;
+}
+
 export function buildBottleneckAttentionRows(
 	snapshot: StatisticsSnapshot,
 	slice: BottleneckSliceKey,
@@ -282,7 +382,6 @@ export function buildBottleneckAttentionRows(
 
 	if (includeCompactUnblockers && slice === "all") {
 		for (const u of bottlenecks.unblockers.items.slice(0, 5)) {
-			const gates = u.gatedMilestones.length > 0 ? ` · ${u.gatedMilestones.join(",")}` : "";
 			rows.push({
 				targetKind: "task",
 				targetId: u.id,
@@ -291,7 +390,7 @@ export function buildBottleneckAttentionRows(
 				project: u.projectName ?? u.projectId ?? "-",
 				status: u.status,
 				title: u.title,
-				signal: `+${u.immediateReadyCount} ready / ${u.transitiveDependentsCount}${gates}`,
+				signal: formatCompactUnblockerSignal(u),
 				age: `${u.ageDays}d`,
 			});
 		}

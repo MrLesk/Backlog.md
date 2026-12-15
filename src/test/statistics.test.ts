@@ -1138,4 +1138,75 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		// Error node remains visible in portfolio
 		expect(wsAll.portfolio?.nodes.find((n) => n.id === "svc-broken")?.error).toContain("unreadable");
 	});
+
+	test("ranks unblockers that can be worked on ahead of blocked ones, the same way for a project and a workspace", () => {
+		const tasks = [
+			// A chain: T-1 is ready, T-2 waits on T-1, and T-3 and T-4 wait only on T-2.
+			makeTask({ id: "T-1", title: "Ready root" }),
+			makeTask({ id: "T-2", title: "Blocked middle", dependencies: ["T-1"] }),
+			makeTask({ id: "T-3", title: "Chain leaf A", dependencies: ["T-2"] }),
+			makeTask({ id: "T-4", title: "Chain leaf B", dependencies: ["T-2"] }),
+			// Ready unblockers that make nothing ready immediately: T-5 reaches four tasks,
+			// T-9 and T-6 reach two each, and T-9 has more direct dependents.
+			makeTask({ id: "T-5", title: "Shared prerequisite" }),
+			makeTask({ id: "T-6", title: "Narrow unblocker" }),
+			makeTask({ id: "T-7", title: "Needs T-5 and T-9", dependencies: ["T-5", "T-9"] }),
+			makeTask({ id: "T-8", title: "Also needs T-5 and T-9", dependencies: ["T-5", "T-9"] }),
+			makeTask({ id: "T-9", title: "Wide unblocker" }),
+			// T-10 is blocked and makes T-11 ready immediately.
+			makeTask({ id: "T-10", title: "Needs T-5 and T-6", dependencies: ["T-5", "T-6"] }),
+			makeTask({ id: "T-11", title: "Needs T-10", dependencies: ["T-10"] }),
+		];
+		const expectedOrder = ["T-1", "T-5", "T-9", "T-6", "T-2", "T-10"];
+
+		const project = computeProjectStatistics({ tasks, referenceDate: refDate });
+		expect(project.bottlenecks.unblockers.items.map((u) => u.id)).toEqual(expectedOrder);
+		expect(project.bottlenecks.unblockers.items.map((u) => u.state)).toEqual([
+			"ready",
+			"ready",
+			"ready",
+			"ready",
+			"blocked",
+			"blocked",
+		]);
+
+		const workspace = computeWorkspaceStatistics({
+			scopeName: "Ranking",
+			scopePath: "/ws",
+			referenceDate: refDate,
+			nodes: [{ id: "app", name: "App", path: "/ws/app", treePath: "app", projectInput: { tasks } }],
+		});
+		expect(workspace.bottlenecks.unblockers.items.map((u) => u.id)).toEqual(expectedOrder);
+
+		// An open question on T-2 changes its label, not its rank: it still cannot start before T-1 is done.
+		const questionOnMiddle = tasks.map((task) =>
+			task.id === "T-2"
+				? { ...task, questions: [{ index: 1, body: "Which schema?", createdDate: "2026-12-01" }] }
+				: task,
+		);
+		const withQuestion = computeProjectStatistics({ tasks: questionOnMiddle, referenceDate: refDate });
+		expect(withQuestion.bottlenecks.unblockers.items.map((u) => u.id)).toEqual(expectedOrder);
+		expect(withQuestion.bottlenecks.unblockers.items.find((u) => u.id === "T-2")?.state).toBe("waiting-on-answer");
+	});
+
+	test("never reports an unblocker that is in progress or waits on an answer as blocked", () => {
+		const snap = computeProjectStatistics({
+			referenceDate: refDate,
+			tasks: [
+				makeTask({ id: "T-1", title: "Open prerequisite" }),
+				makeTask({ id: "T-2", title: "Started before T-1 finished", status: "In Progress", dependencies: ["T-1"] }),
+				makeTask({ id: "T-3", title: "Needs T-2", dependencies: ["T-2"] }),
+				makeTask({
+					id: "T-4",
+					title: "Question while waiting on T-1",
+					dependencies: ["T-1"],
+					questions: [{ index: 1, body: "Which endpoint?", createdDate: "2026-12-01" }],
+				}),
+				makeTask({ id: "T-5", title: "Needs T-4", dependencies: ["T-4"] }),
+			],
+		});
+
+		const stateById = Object.fromEntries(snap.bottlenecks.unblockers.items.map((u) => [u.id, u.state]));
+		expect(stateById).toEqual({ "T-1": "ready", "T-2": "in-progress", "T-4": "waiting-on-answer" });
+	});
 });

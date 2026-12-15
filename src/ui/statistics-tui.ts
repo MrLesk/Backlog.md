@@ -39,6 +39,7 @@ import {
 	buildLiveNowActionCards,
 	createInMemoryTuiWindowLoader,
 	type DeliveryTuiRow,
+	fitUnblockerChartRows,
 	formatActivityCadenceTitle,
 	formatAgingHistogramTitle,
 	formatBlockerAndResponseSummary,
@@ -855,7 +856,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		const compact = currentLayout().compact;
 
 		if (!compact) {
-			barchart({
+			const unblockerChart = barchart({
 				parent: chartParent,
 				top: 0,
 				left: 0,
@@ -865,18 +866,19 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 				label: ` Highest-Leverage Unblockers (${bottlenecks.unblockers.total}) `,
 				style: { bg: "default", border: { fg: theme.danger } },
 				emptyText: "No dependency blockers",
-				data: bottlenecks.unblockers.items.slice(0, 8).map((u) => {
-					const readyTag =
-						u.immediateReadyCount > 0 ? `+${u.immediateReadyCount} ready` : u.isReady ? "ready" : "blocked";
-					const gateTag = u.gatedMilestones.length > 0 ? ` · ${u.gatedMilestones.join(",")}` : "";
-					return {
-						label: `${u.id} ${u.title}`,
-						value: u.transitiveDependentsCount,
-						color: u.isReady ? theme.accent : theme.danger,
-						suffix: `${readyTag}${gateTag}`,
-					};
-				}),
 			});
+			const chartRows = fitUnblockerChartRows(
+				bottlenecks.unblockers.items.slice(0, 8),
+				unblockerChart.getPlotAreaSize().width,
+			);
+			unblockerChart.setData(
+				chartRows.map(({ unblocker, label, suffix }) => ({
+					label,
+					suffix,
+					value: unblocker.transitiveDependentsCount,
+					color: unblocker.state === "blocked" ? theme.danger : theme.accent,
+				})),
+			);
 
 			const dist = agingMode === "lead" ? timings.leadTime : timings.activeWipAge;
 			barchart({

@@ -7,6 +7,7 @@ import {
 	type StatisticsSnapshot,
 	type StatisticsTaskRef,
 	type UnblockerItem,
+	type UnblockerState,
 	type WorkspacePortfolioNode,
 } from "../../core/statistics";
 import {
@@ -478,7 +479,12 @@ function UnblockerRow({
 	const pct = Math.max(4, Math.round((item.transitiveDependentsCount / maxImpact) * 100));
 	const taskObj = refToMinimalTask(item);
 	const overviewProject = workspaceMode ? (item.projectId ?? ".") : undefined;
-	const stateText = item.needsFeedback ? t("stats.waitingOnYou") : item.isReady ? t("stats.readyNow") : item.status;
+	const stateLabels: Record<UnblockerState, string> = {
+		"waiting-on-answer": t("stats.waitingOnYou"),
+		"in-progress": item.status,
+		ready: t("stats.readyNow"),
+		blocked: t("stats.blocked"),
+	};
 	const milestoneSuffix = item.gatedMilestones.length > 0 ? ` · ${item.gatedMilestones.join(", ")}` : "";
 
 	return (
@@ -512,11 +518,11 @@ function UnblockerRow({
 						className="h-full rounded-[3px]"
 						style={{
 							width: `${pct}%`,
-							backgroundColor: item.isReady ? "var(--color-accent-strong)" : "var(--color-blocked)",
+							backgroundColor: item.state === "blocked" ? "var(--color-blocked)" : "var(--color-accent-strong)",
 						}}
 					/>
 				</div>
-				<span className="font-mono text-[11px] text-ink-3">{`${stateText}${milestoneSuffix}`}</span>
+				<span className="font-mono text-[11px] text-ink-3">{`${stateLabels[item.state]}${milestoneSuffix}`}</span>
 			</div>
 		</li>
 	);

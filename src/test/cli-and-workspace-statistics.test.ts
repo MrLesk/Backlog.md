@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runStatisticsCommand } from "../commands/statistics.ts";
 import { Core } from "../core/backlog.ts";
-import type { StatisticsSnapshot } from "../core/statistics.ts";
+import { computeProjectStatistics, type StatisticsSnapshot } from "../core/statistics.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
+import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
 import { BacklogServer } from "../server/index.ts";
 import type { Task } from "../types/index.ts";
 
@@ -362,5 +363,34 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 
 		const crossBranchInput = await readProjectStatisticsInput(new Core(repoDir), { includeCrossBranch: true });
 		expect(crossBranchInput.ambiguousIds?.has("TASK-1")).toBe(true);
+	});
+
+	it("lists a ready unblocker before a blocked one in the plain report and labels the blocked one as blocked", () => {
+		const task = (id: string, title: string, dependencies: string[] = []): Task => ({
+			id,
+			title,
+			status: "To Do",
+			assignee: [],
+			labels: [],
+			dependencies,
+			createdDate: "2026-12-01",
+		});
+		const snapshot = computeProjectStatistics({
+			tasks: [
+				task("T-1", "Ready root"),
+				task("T-2", "Middle step", ["T-1"]),
+				task("T-3", "Leaf A", ["T-2"]),
+				task("T-4", "Leaf B", ["T-2"]),
+			],
+		});
+
+		const unblockerLines = formatStatisticsPlainText(snapshot)
+			.split("\n")
+			.filter((line) => line.includes(" unblocks "));
+		expect(unblockerLines).toHaveLength(2);
+		expect(unblockerLines[0]).toContain("T-1 - Ready root");
+		expect(unblockerLines[0]).toEndWith(" · Ready now)");
+		expect(unblockerLines[1]).toContain("T-2 - Middle step");
+		expect(unblockerLines[1]).toEndWith(" · Blocked)");
 	});
 });
