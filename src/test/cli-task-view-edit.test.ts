@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
@@ -518,6 +518,34 @@ describe("CLI Integration", () => {
 				expect(result.stderr.toString()).toContain(message);
 			}
 			expect(await Bun.file(task.filePath).text()).toBe(before);
+		});
+
+		it("names a linked worktree it cannot read and leaves the task unchanged", async () => {
+			const core = new Core(TEST_DIR);
+			const { task } = await core.createTaskFromInput({ title: "Unreadable worktree" });
+			if (!task.filePath) throw new Error("expected the created task file");
+			const before = await Bun.file(task.filePath).text();
+			const worktree = `${TEST_DIR}-linked`;
+			await $`git worktree add --detach ${worktree}`.cwd(TEST_DIR).quiet();
+			try {
+				// Stands in for a worktree that another Git command is adding or removing, or one that stays
+				// broken: Git cannot open a worktree whose .git file points at a missing directory.
+				await writeFile(join(worktree, ".git"), "gitdir: /nonexistent/gitdir\n");
+
+				const result = await $`bun ${CLI_PATH} task edit ${task.id} --add-modified-file src/a.ts`
+					.cwd(TEST_DIR)
+					.quiet()
+					.nothrow();
+				const stderr = result.stderr.toString();
+				expect(result.exitCode).toBe(1);
+				expect(stderr).toContain(`Cannot read the Git worktree at ${worktree}.`);
+				expect(stderr).toContain("Try again when that command has finished.");
+				expect(stderr).toContain("git worktree repair");
+				expect(stderr).not.toContain("usage:");
+				expect(await Bun.file(task.filePath).text()).toBe(before);
+			} finally {
+				await rm(worktree, { recursive: true, force: true });
+			}
 		});
 
 		it("should replace assignees from repeated CLI assignee flags", async () => {

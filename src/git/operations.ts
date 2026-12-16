@@ -24,6 +24,18 @@ export function getBranchHistoryCutoff(activeBranchDays: number, now = Date.now(
 	return cutoff;
 }
 
+// "scheme://" and the user information after it, up to the last "@" before the host: a password may hold a raw "@".
+// User information never holds whitespace, "/", "?" or "#", so the match stops there.
+const URL_USER_INFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
+
+/**
+ * Git prints a remote's URL as it is configured, so a token or password in it would reach the error message. This
+ * keeps the scheme and host of every URL in `text` and drops the user information.
+ */
+export function withoutUrlCredentials(text: string): string {
+	return text.replace(URL_USER_INFO, "$1");
+}
+
 export interface GitBranchTip {
 	name: string;
 	commit: string;
@@ -1101,7 +1113,9 @@ export class GitOperations {
 		const [exitCode, stdout, stderr] = result;
 
 		if (exitCode !== 0 && !options?.acceptedExitCodes?.includes(exitCode)) {
-			throw new Error(`Git command failed (exit code ${exitCode}): git ${args.join(" ")}\n${stderr}`);
+			throw new Error(
+				withoutUrlCredentials(`Git command failed (exit code ${exitCode}): git ${args.join(" ")}\n${stderr}`),
+			);
 		}
 
 		return { stdout, stderr };

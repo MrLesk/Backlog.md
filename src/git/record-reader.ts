@@ -96,6 +96,19 @@ export class WorktreeChangedError extends Error {
 	}
 }
 
+/**
+ * Another worktree of this repository could not be read, usually because a Git command is changing it. A worktree can
+ * also stay broken, for example after the main folder moved, so the message also says how to check and repair it.
+ */
+export class WorktreeUnreadableError extends Error {
+	constructor(worktreePath: string, cause: unknown) {
+		super(
+			`Cannot read the Git worktree at ${worktreePath}. Another Git command may be adding, removing or committing in it. Try again when that command has finished. If no Git command is running, check the worktree with git worktree list, or run git worktree repair.`,
+			{ cause },
+		);
+	}
+}
+
 async function liveChanges(
 	git: GitOperations,
 	worktree: string,
@@ -274,12 +287,16 @@ export async function captureRecordTips(
 				continue;
 			}
 			tip.worktree = project;
-			tip.changes = await readStableDirectories(
-				join(project, filesystem.backlogDirName),
-				folders.map((folder) => join(project, folder)),
-				() => liveChanges(git, project, tip.commit, folders),
-				await filesystem.getGitCheckout(project),
-			);
+			try {
+				tip.changes = await readStableDirectories(
+					join(project, filesystem.backlogDirName),
+					folders.map((folder) => join(project, folder)),
+					() => liveChanges(git, project, tip.commit, folders),
+					await filesystem.getGitCheckout(project),
+				);
+			} catch (error) {
+				throw new WorktreeUnreadableError(worktree.path, error);
+			}
 		}
 		if (index >= 0) tips[index] = tip;
 		else tips.push(tip);

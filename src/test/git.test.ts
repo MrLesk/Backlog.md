@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitOperations, isGitRepository } from "../git/operations.ts";
+import { GitOperations, isGitRepository, withoutUrlCredentials } from "../git/operations.ts";
 import type { BacklogConfig } from "../types/index.ts";
 
 const TEST_CONFIG = {
@@ -214,6 +214,26 @@ describe("Git Operations", () => {
 			});
 			expect(await git.isRepository()).toBe(false);
 			expect(checks).toBe(1);
+		});
+	});
+
+	describe("withoutUrlCredentials", () => {
+		it("drops a token or a user and password from a URL in Git's output", () => {
+			expect(
+				withoutUrlCredentials(
+					"fatal: could not read Password for 'https://TOKEN@example.com': terminal prompts disabled",
+				),
+			).toBe("fatal: could not read Password for 'https://example.com': terminal prompts disabled");
+			expect(
+				withoutUrlCredentials("fatal: Authentication failed for 'https://user:secret@example.com/org/repo.git/'"),
+			).toBe("fatal: Authentication failed for 'https://example.com/org/repo.git/'");
+			// A password may hold a raw "@", so nothing before the last one may remain.
+			expect(withoutUrlCredentials("https://user:p@ss@example.com/repo.git")).toBe("https://example.com/repo.git");
+		});
+
+		it("leaves a URL without credentials unchanged", () => {
+			const message = "fatal: repository 'https://example.com/org/repo.git/' not found";
+			expect(withoutUrlCredentials(message)).toBe(message);
 		});
 	});
 

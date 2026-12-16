@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -234,5 +234,26 @@ describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 				activeSuccessorTitle: "Use Managed Postgres",
 			},
 		]);
+	});
+
+	it("answers Decision not found only for a missing decision, not for a failure whose reason says not found", async () => {
+		const missing = await jsonRequest("/projects/api/api/decisions/decision-99/supersede", "POST", { title: "Next" });
+		expect(missing.status).toBe(404);
+
+		const decision = await (await jsonRequest("/projects/api/api/decisions", "POST", { title: "Use SQLite" })).json();
+		// Git's reason for a failed fetch can say "not found", as it does for a missing repository.
+		const fetchFailure = new Error("Cannot check origin.\nfatal: repository 'https://example.com/repo.git/' not found");
+		const supersede = spyOn(Core.prototype, "supersedeDecision").mockRejectedValue(fetchFailure);
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const failed = await jsonRequest(`/projects/api/api/decisions/${decision.id}/supersede`, "POST", {
+				title: "Next",
+			});
+			expect(failed.status).toBe(500);
+			expect(await failed.json()).toEqual({ error: "Failed to supersede decision" });
+		} finally {
+			supersede.mockRestore();
+			logged.mockRestore();
+		}
 	});
 });

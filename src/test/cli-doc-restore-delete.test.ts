@@ -552,6 +552,8 @@ describe("backlog doc restore and delete in a Git repository", () => {
 		const offline = await backlog("doc", "create", "Created after the delete");
 		expect(offline.exitCode).toBe(1);
 		expect(offline.stderr).toContain("Cannot check origin");
+		// Git's own reason follows, and it names the remote that could not be read.
+		expect(offline.stderr).toContain(join(OUTSIDE_DIR, "missing-remote"));
 		await core.filesystem.saveConfig({ ...config, remoteOperations: false });
 		expect((await backlog("doc", "create", "Offline")).stdout).toContain("Created document doc-2\n");
 	});

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
@@ -180,5 +180,20 @@ describe("task ID allocation across git worktrees", () => {
 
 		const mainTask = await mainCore.createTaskFromInput({ title: "Main task" }, false);
 		expect(mainTask.task.id).toBe("OPS-2");
+	});
+
+	it("names a sibling worktree it cannot read instead of allocating an ID", async () => {
+		testDir = createUniqueTestDir("worktree-unreadable-id");
+		const mainRepo = await createRepository(testDir, "Worktree Unreadable Test");
+		const sibling = await addWorktree(mainRepo, testDir, "feature-unreadable");
+		// Stands in for a worktree that another Git command is adding or removing:
+		// Git cannot open a worktree whose .git file points at a missing directory.
+		await writeFile(join(sibling, ".git"), "gitdir: /nonexistent/gitdir\n");
+
+		const mainCore = new Core(mainRepo);
+		await expect(mainCore.createTaskFromInput({ title: "Main task" }, false)).rejects.toThrow(
+			`Cannot read the Git worktree at ${sibling}.`,
+		);
+		expect(await mainCore.fs.loadTask("task-1")).toBeNull();
 	});
 });

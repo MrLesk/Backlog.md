@@ -267,6 +267,14 @@ describe("worktree task refresh", () => {
 		expect((await main.createTaskFromInput({ title: "Last task" }, false)).task.ordinal).toBe(4000);
 	});
 
+	it("names a malformed decision in a sibling worktree when it blocks a new decision ID", async () => {
+		const { main, sibling } = await setupPair();
+		await Bun.write(join(sibling.fs.decisionsDir, "decision-7 - Broken.md"), "---\nid: [decision-7\n---\n");
+		await expect(main.createDecisionFromInput({ title: "Next decision" })).rejects.toThrow(
+			`Cannot allocate an ID. Check unreadable records in ${join(WORKTREE_DIR, "backlog")}: decision-7 - Broken.md`,
+		);
+	});
+
 	it("keeps live sessions on one complete checkout while Git replaces several tasks", async () => {
 		const { main } = await setupPair();
 		const store = await main.openLiveSession();

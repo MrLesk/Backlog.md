@@ -478,6 +478,8 @@ export { RecordRefusedError };
 
 export class DocumentNotFoundError extends Error {}
 
+export class DecisionNotFoundError extends Error {}
+
 /** Shared field and marker validation for decision creation and partial updates. */
 function assertDecisionInput(input: DecisionCreateInput | DecisionUpdateInput, operation: "create" | "update"): void {
 	if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -1265,11 +1267,15 @@ export class Core {
 				try {
 					await git.fetch("origin", { force });
 				} catch (error) {
-					if (force)
+					if (force) {
+						// Print the underlying reason too: a network failure and another Git process
+						// holding a ref lock need different fixes. Git's output ends with a newline.
+						const reason = (error instanceof Error ? error.message : String(error)).trim();
 						throw new Error(
-							"Cannot check origin for new IDs or assignments. Check your connection or disable remote operations to use only local data.",
+							`Cannot check origin for new IDs or assignments. Check your connection or disable remote operations to use only local data.\n${reason}`,
 							{ cause: error },
 						);
+					}
 					console.error("Failed to refresh remote refs: showing the last fetched branches.");
 				} finally {
 					if (this.git === git) this.lastRemoteRefRefreshAt = Date.now();
@@ -4656,7 +4662,7 @@ export class Core {
 				requireComplete: true,
 			});
 			const existing = this.selectDecision(library, decisionId, "edit");
-			if (!existing) throw new Error(`Decision ${decisionId} not found`);
+			if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 			if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
 			const fields = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
 			const updated: Decision = {
@@ -4724,7 +4730,7 @@ export class Core {
 	async acceptDecision(decisionId: string, autoCommit?: boolean): Promise<Decision> {
 		const statuses = await this.getDecisionStatuses();
 		const existing = await this.getDecision(decisionId, "edit");
-		if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+		if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 		if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
 		const capabilities = resolveDecisionCapabilities(existing, statuses);
 		if (!capabilities.acceptedStatus) {
@@ -4743,7 +4749,7 @@ export class Core {
 	async rejectDecision(decisionId: string, autoCommit?: boolean): Promise<Decision> {
 		const statuses = await this.getDecisionStatuses();
 		const existing = await this.getDecision(decisionId, "edit");
-		if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+		if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 		if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
 		const capabilities = resolveDecisionCapabilities(existing, statuses);
 		if (!capabilities.rejectedStatus) {
@@ -4778,7 +4784,7 @@ export class Core {
 				throw new RecordRefusedError("Replacement decision ID is required.");
 			}
 			const precheck = await this.getStoredDecision(decisionId);
-			if (!precheck) throw new Error(decisionNotFoundMessage(decisionId));
+			if (!precheck) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 			if (precheck.archived) throw new ContentRecordArchivedError("decision", precheck.id);
 			if (precheck.status.trim().toLowerCase() === "rejected") {
 				throw new RecordRefusedError(`Rejected decision ${precheck.id} cannot be superseded.`);
@@ -4810,7 +4816,7 @@ export class Core {
 		return await this.withCreateLock(() =>
 			this.fs.withContentRecordLock("decision", decisionId, async () => {
 				const existing = await this.getDecision(decisionId, "edit");
-				if (!existing) throw new Error(decisionNotFoundMessage(decisionId));
+				if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 				if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
 				if (existing.status.trim().toLowerCase() === "rejected") {
 					throw new RecordRefusedError(`Rejected decision ${existing.id} cannot be superseded.`);
@@ -5897,7 +5903,9 @@ export class Core {
 			backlogRoot !== filesystem.backlogDir;
 		const retryForCurrentProject = async (nextSnapshot?: ActiveBranchSnapshot) => {
 			if (snapshotAttempt >= 2) {
-				throw new Error("Project root or active branch refs kept changing while tasks were loading");
+				throw new Error(
+					"Branches or worktrees of this repository kept changing while tasks were loading, for example because another Git command was adding or removing a worktree. Try again when it has finished.",
+				);
 			}
 			return await this.loadTasksWithStableBranchSnapshot(options, snapshotAttempt + 1, nextSnapshot, worktreeDeadline);
 		};

@@ -3,7 +3,12 @@ import { basename, join, posix, relative } from "node:path";
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import type { GitBranchTip, GitOperations } from "../git/operations.ts";
-import { changedWorktreeFiles, GitRecordReader, type RecordFile } from "../git/record-reader.ts";
+import {
+	changedWorktreeFiles,
+	GitRecordReader,
+	type RecordFile,
+	WorktreeUnreadableError,
+} from "../git/record-reader.ts";
 import { parseMarkdown } from "../markdown/parser.ts";
 import { type BacklogConfig, EntityType } from "../types/index.ts";
 import { buildGlobPattern, extractIdFromFilename } from "../utils/prefix-config.ts";
@@ -20,9 +25,29 @@ export function recordFolders(type: EntityType, directory: string): string[] {
 
 type BoardOrder = Map<string, number | undefined>;
 
-async function currentIds(fs: FileSystem, type: EntityType, prefix: string, board?: BoardOrder): Promise<string[]> {
+/**
+ * Another worktree can be half added or half removed by a Git command running at the same time, so a failed Git read
+ * there names that worktree. A Git read of this checkout (no `otherWorktree`) keeps its own error.
+ */
+function throwGitReadFailure(otherWorktree: string | undefined, error: unknown): never {
+	throw otherWorktree ? new WorktreeUnreadableError(otherWorktree, error) : error;
+}
+
+/**
+ * The IDs in one checkout's files. Task lists are read through Git. Documents and decisions are plain files, and a
+ * broken one keeps its own error, which names the file.
+ */
+async function currentIds(
+	fs: FileSystem,
+	type: EntityType,
+	prefix: string,
+	board?: BoardOrder,
+	otherWorktree?: string,
+): Promise<string[]> {
 	if (type === EntityType.Task) {
-		const { activeTasks, archivedTasks } = await fs.readWorkingCopyTaskLists();
+		const { activeTasks, archivedTasks } = await fs
+			.readWorkingCopyTaskLists()
+			.catch((error) => throwGitReadFailure(otherWorktree, error));
 		if (board) for (const task of activeTasks) board.set(task.filePath ?? task.id, task.ordinal);
 		const ids = [...activeTasks, ...archivedTasks].map((task) => task.id);
 		// A damaged file still reserves the task number in its filename.
@@ -140,14 +165,18 @@ export class RecordIds {
 		for (const [path, commit] of checkouts) {
 			const local = path === root;
 			const fs = local ? this.fs : new FileSystem(join(path, project), { directory, config });
+			const otherWorktree = local ? undefined : path;
 			// Task folders are flat. The document loader also follows linked
 			// directories, whose contents a Git path comparison cannot see.
 			const changes =
 				type === EntityType.Task && stored && !stored.hasLinks && retained.has(commit)
-					? await changedWorktreeFiles(this.git, fs, commit, folders)
+					? await changedWorktreeFiles(this.git, fs, commit, folders).catch((error) =>
+							throwGitReadFailure(otherWorktree, error),
+						)
 					: undefined;
 			if (!stored || !changes) {
-				for (const id of await currentIds(fs, type, prefix, local ? positions : undefined)) ids.add(id);
+				const checkoutIds = await currentIds(fs, type, prefix, local ? positions : undefined, otherWorktree);
+				for (const id of checkoutIds) ids.add(id);
 				continue;
 			}
 			if (local) {
