@@ -1,10 +1,12 @@
-import { type ReactNode, type Ref, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { type MouseEvent, type ReactNode, type Ref, useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { splitProjectReference } from "../../utils/record-reference";
+import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject } from "../contexts/WorkspaceContext";
 import type { ProjectRecordScope } from "../lib/api";
+import { buildOpenPanelNavigation, type PanelRecordKind } from "../lib/record-panel";
 import { projectPageBase, recordPageBase } from "../lib/workspace";
 import { createRecordUrlPath, type RecordListPath } from "../utils/urlHelpers";
 import { ProjectMark } from "./ProjectMark";
@@ -145,6 +147,7 @@ export function RecordLink({
 	children: ReactNode;
 }) {
 	const overviewProject = useOverviewTaskProject();
+	const openPanel = useRecordPanelLink();
 	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
 	const { project, id } = splitProjectReference(record.id || record.selector || "");
 	if (project && (!canWrite || (!projectId && !workspaceRecords))) {
@@ -155,5 +158,30 @@ export function RecordLink({
 		: `/documentation/file?${new URLSearchParams({ path: id })}`;
 	const owner = project ?? overviewProject;
 	if (owner) return <a href={recordPageBase(owner) + path + suffix} {...props} />;
-	return <Link to={path + suffix} state={{ indexSearch }} {...props} />;
+	return (
+		<Link
+			to={path + suffix}
+			state={{ indexSearch }}
+			{...props}
+			onClick={(event) => {
+				if (record.id && event.currentTarget.closest("[data-panel-scroll-body]")) {
+					openPanel(event, base === "/decisions" ? "decision" : "doc", id);
+				}
+			}}
+		/>
+	);
+}
+
+/** The full-page href remains available for new tabs. A plain click pushes the current record and scroll position. */
+export function useRecordPanelLink() {
+	const location = useAddressBarLocation();
+	const navigate = useNavigate();
+	return (event: MouseEvent<HTMLAnchorElement>, kind: PanelRecordKind, id: string) => {
+		const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+		if (event.defaultPrevented || event.button !== 0 || modified) return;
+		event.preventDefault();
+		const body = event.currentTarget.closest<HTMLElement>("[data-panel-scroll-body]");
+		const nav = buildOpenPanelNavigation(location, { kind, id }, body?.scrollTop);
+		navigate(nav.to, { state: nav.state, replace: nav.replace });
+	};
 }

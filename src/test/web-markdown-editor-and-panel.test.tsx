@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import type { Decision, Document, Task } from "../types/index.ts";
 import MarkdownEditor from "../web/components/MarkdownEditor.tsx";
+import { RecordLink } from "../web/components/RecordProjects";
 import RecordInspectPanel from "../web/components/RecordInspectPanel.tsx";
 import { AddressBarLocationProvider } from "../web/contexts/AddressBarLocationContext.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
@@ -282,6 +283,26 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		const link = Array.from(container.querySelectorAll("article a")).find(a => a.textContent === "decision-2")!;
 		await act(async () => { link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })); });
 		expect(expand()).toBe(base + "/decisions/2/use-codemirror-6-for-markdown-editing");
+	});
+
+	it("stacks a task property link while preserving its full source-question address", async () => {
+		globalThis.fetch = (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch;
+		await mountApp(
+			<>
+				<div data-panel-scroll-body="true">
+					<RecordLink base="/decisions" record={FIXTURE_DECISIONS[0]!} suffix="?fromQuestion=BACK-42%23q1" className="property">
+						Decision
+					</RecordLink>
+				</div>
+				<RecordInspectPanel docs={FIXTURE_DOCS} decisions={FIXTURE_DECISIONS} />
+			</>,
+			"/tasks?task=BACK-42",
+		);
+		const link = container.querySelector("a.property")!;
+		expect(link.getAttribute("href")).toBe("/decisions/2/use-codemirror-6-for-markdown-editing?fromQuestion=BACK-42%23q1");
+		await act(async () => { link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+		expect(container.querySelector("article[aria-label='decision-2']")).toBeTruthy();
+		expect(container.textContent).toContain("Back to BACK-42");
 	});
 
 	it("opens auto-linked doc and decision references in the right panel over an active editor with a Back stack and scroll restoration", async () => {

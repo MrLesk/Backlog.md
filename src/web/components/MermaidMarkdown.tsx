@@ -1,18 +1,18 @@
 import type { fromMarkdown } from "mdast-util-from-markdown";
 import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef } from "react";
-import { Link, useHref, useNavigate } from "react-router-dom";
+import { Link, useHref } from "react-router-dom";
 import MarkdownPreview from "@uiw/react-markdown-preview";
 import { repeatedDocumentTitle } from "../../markdown/document-title.ts";
-import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
-import { buildOpenPanelNavigation, type PanelRecordKind } from "../lib/record-panel";
+import type { PanelRecordKind } from "../lib/record-panel";
 import { taskPageHref } from "../lib/task-links";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
 import { literalHtml, markReadingHeadings } from "../utils/reading-markdown";
+import { useRecordPanelLink } from "./RecordProjects";
 import TaskLink from "./TaskLink";
 
 interface Props {
@@ -81,16 +81,6 @@ function openPublishedHeading(event: MouseEvent<HTMLDivElement>) {
 	document.getElementById(href.slice(1))?.scrollIntoView();
 }
 
-function isPlainLeftClick(event: MouseEvent): boolean {
-	return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-}
-
-function enclosingPanelScrollTop(target: EventTarget | null): number {
-	const element = target instanceof Element ? target : null;
-	const scrollBody = element?.closest<HTMLElement>("[data-panel-scroll-body]");
-	return scrollBody?.scrollTop ?? 0;
-}
-
 /**
  * A link in Markdown. Recognized task, document, and decision IDs open in the right slide-over panel
  * with a Back navigation stack on plain click, while keeping real hrefs so Cmd/Ctrl+Click opens a new tab.
@@ -113,8 +103,7 @@ function MarkdownLink({
 }) {
 	const index = useTaskIdIndex();
 	const { canWrite, projectId, workspaceRecords } = useBrowserAccess();
-	const addressBarLocation = useAddressBarLocation();
-	const navigate = useNavigate();
+	const openPanel = useRecordPanelLink();
 	const routerRoot = useHref("/");
 	// Cross-project links leave the current router. A local panel could open a different record with the same ID.
 	if (recordProject) {
@@ -138,13 +127,7 @@ function MarkdownLink({
 				{...linkProps}
 				onClick={(event) => {
 					onClick?.(event);
-					if (event.defaultPrevented || !isPlainLeftClick(event)) return;
-					if (recordKind && recordId) {
-						event.preventDefault();
-						const scrollTop = enclosingPanelScrollTop(event.currentTarget);
-						const nav = buildOpenPanelNavigation(addressBarLocation, { kind: recordKind, id: recordId }, scrollTop);
-						navigate(nav.to, { state: nav.state, replace: nav.replace });
-					}
+					if (recordKind && recordId) openPanel(event, recordKind, recordId);
 				}}
 			/>
 		);
