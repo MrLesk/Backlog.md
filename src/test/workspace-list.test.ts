@@ -669,3 +669,75 @@ describe("workspace list and recursive discovery", () => {
 		);
 	});
 });
+
+/**
+ * The rows of a plain list, each with the heading above it. A list with headings ("Tasks:") indents
+ * its rows under them; a list without headings prints its rows flat.
+ */
+function plainListRows(output: string): Array<{ heading: string; row: string }> {
+	const rows: Array<{ heading: string; row: string }> = [];
+	let heading = "";
+	for (const line of output.split("\n")) {
+		if (line.startsWith("  ")) rows.push({ heading, row: line.slice(2) });
+		else if (line.endsWith(":")) heading = line;
+		else if (line) rows.push({ heading: "", row: line });
+	}
+	return rows;
+}
+
+describe("workspace plain rows", () => {
+	it("prints each task, draft, search, document and decision row as its project prints it, after the project tag", async () => {
+		const api = await createProject("api", ["To Do", "In Progress", "Done"]);
+		const web = await createProject("shop/web", ["To Do", "Done"]);
+		await mkdir(join(root, "shop", "backlog"), { recursive: true });
+		await writeFile(join(root, "shop", "backlog", "config.yml"), "project_name: Shop\nprojects:\n  - ./web\n");
+		await mkdir(join(root, "backlog"), { recursive: true });
+		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./shop\n");
+		await api.createTaskFromInput({
+			title: "Cart pricing",
+			priority: "high",
+			type: "bug",
+			acceptanceCriteria: [{ text: "Totals add up", checked: true }, { text: "Coupons apply" }],
+		});
+		await api.createTaskFromInput({ title: "Cart drawer", status: "In Progress", type: "feature" });
+		await api.createTaskFromInput({ title: "Cart experiment", status: "Draft", priority: "low" });
+		await api.createDocumentFromInput({ title: "Cart guide", content: "How the cart works.", labels: ["cart"] });
+		const decision = await api.createDecisionFromInput({ title: "Keep the cart client side" });
+		await api.supersedeDecision(decision.id, { title: "Keep the cart on the server" });
+		await web.createDocumentFromInput({ title: "Cart badge notes", content: "Where the badge shows." });
+		await web.createDecisionFromInput({ title: "Show the cart count on the badge" });
+		await web.createTaskFromInput({ title: "Cart badge", status: "Done", priority: "medium" });
+		await web.createTaskFromInput({ title: "Cart idea", status: "Draft" });
+
+		// A workspace list has no status headings, so its task rows are the project's flat rows, which
+		// `--sort priority` prints. Workspace search names the record type that a project prints as a heading.
+		const searchRecordTypes: Record<string, string> = {
+			"Tasks:": "(task) ",
+			"Documents:": "(document) ",
+			"Decisions:": "(decision) ",
+		};
+		const reads = [
+			{ args: ["task", "list", "--plain"], projectArgs: ["--sort", "priority"], namesRecordType: false },
+			{ args: ["draft", "list", "--plain"], projectArgs: [], namesRecordType: false },
+			{ args: ["search", "cart", "--plain"], projectArgs: [], namesRecordType: true },
+			{ args: ["doc", "list", "--plain"], projectArgs: [], namesRecordType: false },
+			{ args: ["doc", "search", "cart", "--plain"], projectArgs: [], namesRecordType: false },
+			{ args: ["decision", "list", "--plain"], projectArgs: [], namesRecordType: false },
+			{ args: ["decision", "search", "cart", "--plain"], projectArgs: [], namesRecordType: false },
+		];
+		for (const { args, projectArgs, namesRecordType } of reads) {
+			const expected: string[] = [];
+			for (const selector of ["api", "shop/web"]) {
+				const own = await cli(root, "--project", selector, ...args, ...projectArgs);
+				for (const { heading, row } of plainListRows(own.text())) {
+					const recordType = namesRecordType ? searchRecordTypes[heading] : "";
+					expected.push(`[${selector}] ${recordType}${row}`);
+				}
+			}
+			const workspace = await cli(root, ...args);
+			expect(workspace.exitCode, workspace.stderr.toString()).toBe(0);
+			const workspaceRows = plainListRows(workspace.text()).map(({ row }) => row);
+			expect(workspaceRows.sort(), args.join(" ")).toEqual(expected.sort());
+		}
+	});
+});

@@ -97,6 +97,15 @@ import {
 	toSearchResultJson,
 	toTaskSummaryJson,
 } from "./formatters/json-output.ts";
+import {
+	formatDecisionListRow,
+	formatDecisionSearchRow,
+	formatDocumentListRow,
+	formatDocumentSearchRow,
+	formatDraftListRow,
+	formatSearchResultRow,
+	formatTaskListRow,
+} from "./formatters/list-row-plain-text.ts";
 import { formatTaskPlainText } from "./formatters/task-plain-text.ts";
 import {
 	Core,
@@ -111,7 +120,6 @@ import type {
 	ContentRecordKind,
 	DecisionSearchResult,
 	DecisionUpdateInput,
-	Document as DocType,
 	DocumentSearchResult,
 	Milestone,
 	SearchPriorityFilter,
@@ -123,7 +131,6 @@ import type {
 	TaskUpdateInput,
 } from "./types/index.ts";
 import type { TaskEditArgs } from "./types/task-edit-args.ts";
-import { formatAcceptanceCriteriaSummarySuffix } from "./ui/acceptance-criteria-progress.ts";
 import { genericSelectList } from "./ui/components/generic-list.ts";
 import { createLoadingScreen } from "./ui/loading.ts";
 import { viewMarkdownDocument } from "./ui/markdown-document.ts";
@@ -256,15 +263,6 @@ function formatTaskEditError(error: unknown, taskId: string, commandKind = "task
 		return `${message}\nRun 'backlog ${commandKind} view ${taskId} --plain' to inspect indexes, or 'backlog ${commandKind} edit ${taskId} --help' for edit options.`;
 	}
 	return message;
-}
-
-function formatPlainTaskListRow(task: Task, options: { includeStatus?: boolean } = {}): string {
-	const priorityIndicator = task.priority ? `[${task.priority.toUpperCase()}] ` : "";
-	const typeIndicator = task.type ? `[${task.type}] ` : "";
-	const statusIndicator = options.includeStatus && task.status ? ` (${task.status})` : "";
-	const acceptanceCriteria = formatAcceptanceCriteriaSummarySuffix(task);
-	const dueDate = task.dueDate ? ` (due ${formatUtcDateForDisplay(task.dueDate)})` : "";
-	return `  ${priorityIndicator}${typeIndicator}${task.id} - ${task.title}${statusIndicator}${acceptanceCriteria}${dueDate}`;
 }
 
 async function normalizeCliStatusList(core: Core, values: string[], optionName: string): Promise<string[] | null> {
@@ -2222,34 +2220,13 @@ function searchResultsInPrintedOrder(results: SearchResult[], outputMode: "plain
 	return SEARCH_RESULT_TYPES.flatMap((type) => results.filter((result) => result.type === type));
 }
 
-function formatSearchResultRow(result: SearchResult): string {
-	const scoreText = formatScore(result.score);
-	if (result.type === "task") {
-		const { task } = result;
-		const statusText = task.status ? ` (${task.status})` : "";
-		const priorityText = task.priority ? ` [${task.priority.toUpperCase()}]` : "";
-		return `  ${task.id} - ${task.title}${statusText}${priorityText}${scoreText}`;
-	}
-	if (result.type === "document") return `  ${documentListRow(result.document)}${scoreText}`;
-	return `  ${result.decision.id} - ${result.decision.title}${scoreText}`;
-}
-
 /** Prints search results given in plain printed order, under one heading per result type. */
 function printSearchResults(results: SearchResult[]): void {
 	const sections = SEARCH_RESULT_TYPES.flatMap((type) => {
-		const group = results.filter((result) => result.type === type);
-		return group.length > 0 ? [[SEARCH_RESULT_HEADINGS[type], ...group.map(formatSearchResultRow)].join("\n")] : [];
+		const rows = results.filter((result) => result.type === type).map((result) => `  ${formatSearchResultRow(result)}`);
+		return rows.length > 0 ? [[SEARCH_RESULT_HEADINGS[type], ...rows].join("\n")] : [];
 	});
 	console.log(sections.length > 0 ? sections.join("\n\n") : "No results found.");
-}
-
-function formatScore(score: number | null): string {
-	if (score === null || score === undefined) {
-		return "";
-	}
-	// Invert score so higher is better (Fuse.js uses 0=perfect match, 1=no match)
-	const invertedScore = 1 - score;
-	return ` [score ${invertedScore.toFixed(3)}]`;
 }
 
 function parseDocumentSearchLimit(value: unknown): number | undefined | null {
@@ -2268,14 +2245,6 @@ function parseDocumentSearchLimit(value: unknown): number | undefined | null {
 	return parsed;
 }
 
-function documentListRow(document: DocType): string {
-	return `${documentSelector(document)} - ${document.title}`;
-}
-
-function formatDocumentSearchLabels(document: DocType): string {
-	return document.labels && document.labels.length > 0 ? document.labels.join(", ") : "(none)";
-}
-
 function printDocumentSearchResults(results: DocumentSearchResult[], query: string): void {
 	if (results.length === 0) {
 		console.log(`No documents found for "${query}".`);
@@ -2284,13 +2253,7 @@ function printDocumentSearchResults(results: DocumentSearchResult[], query: stri
 
 	console.log("Documents:");
 	for (const result of results) {
-		const { document } = result;
-		const scoreText = formatScore(result.score);
-		const metadata =
-			document.kind === "file"
-				? ""
-				: ` (path: ${document.path ?? "(unknown)"}, labels: ${formatDocumentSearchLabels(document)})`;
-		console.log(`  ${documentListRow(document)}${metadata}${scoreText}`);
+		console.log(`  ${formatDocumentSearchRow(result)}`);
 	}
 }
 
@@ -2314,11 +2277,7 @@ function printDecisionSearchResults(results: DecisionSearchResult[], query: stri
 
 	console.log("Decisions:");
 	for (const result of results) {
-		const { decision } = result;
-		const scoreText = formatScore(result.score);
-		const statusText = decision.status ? ` (${decision.status})` : "";
-		const replacementText = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
-		console.log(`  ${decision.id} - ${decision.title}${statusText}${replacementText}${scoreText}`);
+		console.log(`  ${formatDecisionSearchRow(result)}`);
 	}
 }
 
@@ -2332,13 +2291,13 @@ function formatTaskSections(tasks: Task[], sortField: string | undefined, status
 		if (section.status === null) {
 			chunks.push("Tasks (sorted by priority):\n");
 			for (const task of section.tasks) {
-				chunks.push(`${formatPlainTaskListRow(task, { includeStatus: true })}\n`);
+				chunks.push(`  ${formatTaskListRow(task, { includeStatus: true })}\n`);
 			}
 			continue;
 		}
 		chunks.push(`${section.status || "No Status"}:\n`);
 		for (const task of section.tasks) {
-			chunks.push(`${formatPlainTaskListRow(task)}\n`);
+			chunks.push(`  ${formatTaskListRow(task)}\n`);
 		}
 		chunks.push("\n");
 	}
@@ -3933,8 +3892,7 @@ addListWindowOptions(draftListCommand)
 				}
 				console.log(options.archived ? "Archived drafts:" : "Drafts:");
 				for (const draft of windowDrafts) {
-					const priorityIndicator = draft.priority ? `[${draft.priority.toUpperCase()}] ` : "";
-					console.log(`  ${priorityIndicator}${draft.id} - ${draft.title}`);
+					console.log(`  ${formatDraftListRow(draft)}`);
 				}
 			});
 			return;
@@ -4970,7 +4928,7 @@ function registerRecordCommands(parent: Command) {
 				printListWindow(docs, listWindow, (windowDocs) => {
 					if (windowDocs.length === 0) console.log("No docs found.");
 					for (const d of windowDocs) {
-						console.log(documentListRow(d));
+						console.log(formatDocumentListRow(d));
 					}
 				});
 				return;
@@ -4978,7 +4936,7 @@ function registerRecordCommands(parent: Command) {
 
 			// Interactive UI
 			const selected = await genericSelectList("Select a document", docs, {
-				itemRenderer: (doc) => blessed.helpers.escape(documentListRow(doc)),
+				itemRenderer: (doc) => blessed.helpers.escape(formatDocumentListRow(doc)),
 			});
 			if (selected) await showDocument(core, documentSelector(selected), false);
 		});
@@ -5452,9 +5410,7 @@ function registerRecordCommands(parent: Command) {
 			printListWindow(decisions, listWindow, (windowDecisions) => {
 				if (windowDecisions.length === 0) console.log("No decisions found.");
 				for (const decision of windowDecisions) {
-					const status = decision.status ? ` (${decision.status})` : "";
-					const replacement = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
-					console.log(`${decision.id} - ${decision.title}${status}${replacement}`);
+					console.log(formatDecisionListRow(decision));
 				}
 			});
 		});

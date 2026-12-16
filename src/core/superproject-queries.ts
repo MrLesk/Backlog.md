@@ -139,11 +139,11 @@ export function formatScopeTag(scope: { id: string; treePath?: string }): string
 	return `[${scope.treePath || scope.id}]`;
 }
 
-/** The ID, title and status a workspace row shows for a search result. A document is named by the selector `doc view` takes. */
-export function searchResultLabel(result: SearchResult): { id: string; title: string; status?: string } {
+/** The ID and title of a search result in the workspace terminal search. A document is named by the selector `doc view` takes. */
+export function searchResultLabel(result: SearchResult): { id: string; title: string } {
 	if (result.type === "document") return { id: documentSelector(result.document), title: result.document.title };
 	const record = result.type === "task" ? result.task : result.decision;
-	return { id: record.id, title: record.title, status: record.status };
+	return { id: record.id, title: record.title };
 }
 
 export async function loadReadableScopes(

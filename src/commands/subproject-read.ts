@@ -16,7 +16,6 @@ import {
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
 	type ScopedTask,
-	searchResultLabel,
 } from "../core/superproject-queries.ts";
 import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import {
@@ -38,7 +37,15 @@ import {
 	toTaskSummaryJson,
 	toWorkspaceEntryJson,
 } from "../formatters/json-output.ts";
-import { documentSelector } from "../utils/document-id.ts";
+import {
+	formatDecisionListRow,
+	formatDecisionSearchRow,
+	formatDocumentListRow,
+	formatDocumentSearchRow,
+	formatDraftListRow,
+	formatSearchResultRow,
+	formatTaskListRow,
+} from "../formatters/list-row-plain-text.ts";
 import { formatDuplicateTaskIdWarning } from "../utils/duplicate-detection.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
@@ -67,8 +74,8 @@ function formatWorkspaceTasksPlain(collected: ScopedTask[], listWindow: ListWind
 	} else {
 		for (const entry of page.items) {
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			const priority = entry.task.priority ? ` (${entry.task.priority})` : "";
-			lines.push(`${prefix} ${entry.task.id} [${entry.task.status}]${priority} - ${entry.task.title}`);
+			// Workspace lists have no status headings, so every row carries its status.
+			lines.push(`${prefix} ${formatTaskListRow(entry.task, { includeStatus: true })}`);
 		}
 	}
 	const footer = formatListWindowFooter(page, listWindow);
@@ -215,9 +222,7 @@ export async function runSuperprojectSearch(
 		}
 		for (const hit of windowHits) {
 			const prefix = formatScopeTag({ id: hit.subproject, treePath: hit.treePath });
-			const { id, title, status } = searchResultLabel(hit.result);
-			const statusText = status ? ` [${status}]` : "";
-			console.log(`${prefix} (${hit.result.type}) ${id}${statusText} - ${title}`);
+			console.log(`${prefix} (${hit.result.type}) ${formatSearchResultRow(hit.result)}`);
 		}
 	});
 }
@@ -251,15 +256,9 @@ export async function runSuperprojectDraftList(
 		}
 		for (const entry of windowDrafts) {
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			const priority = entry.draft.priority ? ` (${entry.draft.priority})` : "";
-			console.log(`${prefix} ${entry.draft.id}${priority} - ${entry.draft.title}`);
+			console.log(`${prefix} ${formatDraftListRow(entry.draft)}`);
 		}
 	});
-}
-
-function formatScoreSuffix(score: number | null): string {
-	if (score === null || score === undefined) return "";
-	return ` [score ${(1 - score).toFixed(2)}]`;
 }
 
 export async function runSuperprojectDocumentList(
@@ -284,7 +283,7 @@ export async function runSuperprojectDocumentList(
 		}
 		for (const entry of windowDocs) {
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			console.log(`${prefix} ${documentSelector(entry.document)} - ${entry.document.title}`);
+			console.log(`${prefix} ${formatDocumentListRow(entry.document)}`);
 		}
 	});
 }
@@ -309,9 +308,7 @@ export async function runSuperprojectDecisionList(
 		}
 		for (const entry of windowDecisions) {
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			const status = entry.decision.status ? ` (${entry.decision.status})` : "";
-			const replacement = entry.decision.supersededBy ? ` [superseded by ${entry.decision.supersededBy}]` : "";
-			console.log(`${prefix} ${entry.decision.id} - ${entry.decision.title}${status}${replacement}`);
+			console.log(`${prefix} ${formatDecisionListRow(entry.decision)}`);
 		}
 	});
 }
@@ -339,12 +336,8 @@ export async function runSuperprojectDocumentSearch(
 		}
 		console.log("Documents:");
 		for (const entry of windowHits) {
-			const { document } = entry.result;
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			const selector = documentSelector(document);
-			const labels = document.labels?.length ? document.labels.join(", ") : "(none)";
-			const metadata = document.kind === "file" ? "" : ` (path: ${document.path ?? "(unknown)"}, labels: ${labels})`;
-			console.log(`  ${prefix} ${selector} - ${document.title}${metadata}${formatScoreSuffix(entry.result.score)}`);
+			console.log(`  ${prefix} ${formatDocumentSearchRow(entry.result)}`);
 		}
 	});
 }
@@ -370,13 +363,8 @@ export async function runSuperprojectDecisionSearch(
 		}
 		console.log("Decisions:");
 		for (const entry of windowHits) {
-			const { decision } = entry.result;
 			const prefix = formatScopeTag({ id: entry.subproject, treePath: entry.treePath });
-			const status = decision.status ? ` (${decision.status})` : "";
-			const replacement = decision.supersededBy ? ` [superseded by ${decision.supersededBy}]` : "";
-			console.log(
-				`  ${prefix} ${decision.id} - ${decision.title}${status}${replacement}${formatScoreSuffix(entry.result.score)}`,
-			);
+			console.log(`  ${prefix} ${formatDecisionSearchRow(entry.result)}`);
 		}
 	});
 }
