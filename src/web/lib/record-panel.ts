@@ -2,9 +2,8 @@ import type { Decision, Document, Task } from "../../types";
 import { decisionIdKey } from "../../utils/decision-id";
 import { documentIdKey } from "../../utils/document-id";
 import { type RecordLinkIndices, resolveTaskReference } from "../utils/task-id-links";
-import { createRecordUrlPath, createUrlPath } from "../utils/urlHelpers";
-import { type PageAddress, readTaskRouteState, taskRouteOf } from "./task-links";
-import { readRememberedTaskLayout, TASK_LAYOUT_PATHS } from "./task-view";
+import { createRecordUrlPath } from "../utils/urlHelpers";
+import { type PageAddress, readTaskRouteState, taskPageHref, taskRouteOf } from "./task-links";
 import { projectPageBase } from "./workspace";
 
 export type PanelRecordKind = "task" | "doc" | "decision";
@@ -48,13 +47,12 @@ export function resolveRecordFromIndices(
 	const base = projectId ? projectPageBase(projectId) : workspaceRecords ? "/workspace" : "";
 	const task: Task | undefined = resolveTaskReference(indices.tasks, candidate);
 	if (task) {
-		const layoutPath = TASK_LAYOUT_PATHS[readRememberedTaskLayout()];
 		return {
 			kind: "task",
 			id: task.id,
 			title: task.title,
 			status: task.status,
-			href: `${base}${createUrlPath(layoutPath, task.id, task.title)}`,
+			href: taskPageHref(task, projectId, workspaceRecords),
 		};
 	}
 
@@ -93,7 +91,6 @@ export function listAllLinkableRecords(
 ): ResolvedRecordLink[] {
 	const items: ResolvedRecordLink[] = [];
 	const base = projectId ? projectPageBase(projectId) : workspaceRecords ? "/workspace" : "";
-	const layoutPath = TASK_LAYOUT_PATHS[readRememberedTaskLayout()];
 
 	for (const task of indices.tasks.values()) {
 		items.push({
@@ -101,7 +98,7 @@ export function listAllLinkableRecords(
 			id: task.id,
 			title: task.title,
 			status: task.status,
-			href: `${base}${createUrlPath(layoutPath, task.id, task.title)}`,
+			href: taskPageHref(task, projectId, workspaceRecords),
 		});
 	}
 	for (const doc of indices.docs.values()) {

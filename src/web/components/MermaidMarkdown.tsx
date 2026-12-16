@@ -8,6 +8,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices, useTaskIdIndex } from "../contexts/TaskIdIndexContext";
 import { pageLabelOf } from "../lib/app-pages";
 import { buildOpenPanelNavigation, type PanelRecordKind } from "../lib/record-panel";
+import { taskPageHref } from "../lib/task-links";
 import { projectPageBase } from "../lib/workspace";
 import { renderMermaidIn } from "../utils/mermaid";
 import { createTaskIdLinkPlugin, resolveTaskReference } from "../utils/task-id-links";
@@ -122,6 +123,8 @@ function MarkdownLink({
 	const task = taskId ? resolveTaskReference(index, taskId) : undefined;
 	if (task) {
 		const { href: _href, ...linkProps } = props;
+		// The workspace's document and decision pages have no task routes: the link loads the task's own page.
+		if (workspaceRecords) return <a {...linkProps} href={taskPageHref(task, projectId, workspaceRecords)} />;
 		return <TaskLink {...linkProps} task={task} />;
 	}
 	if (recordPath) {

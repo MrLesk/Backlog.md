@@ -142,6 +142,18 @@ export function taskLinkTarget(
 	};
 }
 
+/**
+ * The full address of a task's own page, in the task layout used last: where a new tab opens the task. A project page
+ * puts its project in front. The workspace's document and decision pages have no task routes, so a task ID there
+ * leads to the task's page in the project that owns those records, the parent project or the workspace root
+ * (/projects/@root), the address the Overview's task rows use too.
+ */
+export function taskPageHref(task: Pick<Task, "id" | "title">, projectId?: string, workspaceRecords = false): string {
+	const owner = projectId ?? (workspaceRecords ? "." : undefined);
+	const path = createUrlPath(TASK_LAYOUT_PATHS[readRememberedTaskLayout()], task.id, task.title);
+	return owner ? projectPageBase(owner) + path : path;
+}
+
 /** The accessible name of a link that opens a task, the same wherever the link is. */
 export function taskLinkLabel(task: Pick<Task, "id" | "title">, t?: TranslateFn): string {
 	if (t) {

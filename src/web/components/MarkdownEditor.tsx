@@ -109,7 +109,8 @@ function RecordHoverCard({
 	top: number;
 	left: number;
 	labels: EditorToolbarLabels;
-	onOpenPanel: () => void;
+	/** Absent where no side panel can show the record: the card then offers only the new tab. */
+	onOpenPanel?: () => void;
 	onMouseEnter: () => void;
 	onMouseLeave: () => void;
 }) {
@@ -132,17 +133,19 @@ function RecordHoverCard({
 			</div>
 			<div className="mb-2 line-clamp-2 font-medium text-ink">{record.title}</div>
 			<div className="flex items-center justify-between gap-2 border-t border-line-soft pt-1.5">
-				<a
-					href={record.href}
-					onClick={(event) => {
-						if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-						event.preventDefault();
-						onOpenPanel();
-					}}
-					className="font-medium text-accent-text hover:underline focus-ring"
-				>
-					{labels.openInPanel}
-				</a>
+				{onOpenPanel && (
+					<a
+						href={record.href}
+						onClick={(event) => {
+							if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+							event.preventDefault();
+							onOpenPanel();
+						}}
+						className="font-medium text-accent-text hover:underline focus-ring"
+					>
+						{labels.openInPanel}
+					</a>
+				)}
 				<a
 					href={record.href}
 					target="_blank"
@@ -576,7 +579,8 @@ export default function MarkdownEditor({
 						}
 					}}
 					onMouseLeave={() => setHoverCard(null)}
-					onOpenPanel={() => {
+					// The workspace's document and decision pages have no task panel.
+					onOpenPanel={hoverCard.record.kind === "task" && workspaceRecords ? undefined : () => {
 						const nav = buildOpenPanelNavigation(location, {
 							kind: hoverCard.record.kind,
 							id: hoverCard.record.id,

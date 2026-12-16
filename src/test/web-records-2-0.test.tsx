@@ -16,6 +16,7 @@ import MermaidMarkdown from "../web/components/MermaidMarkdown.tsx";
 import { RecordBacklinksSection } from "../web/components/RecordPage.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import WorkspaceNavigation from "../web/components/WorkspaceNavigation.tsx";
+import WorkspaceRecords from "../web/components/WorkspaceRecords.tsx";
 import { BrowserAccessProvider } from "../web/contexts/BrowserAccessContext.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
@@ -36,6 +37,8 @@ const globals = [
 	"HTMLSelectElement",
 	"Event",
 	"CustomEvent",
+	"EventSource",
+	"WebSocket",
 	"requestAnimationFrame",
 	"cancelAnimationFrame",
 	"IS_REACT_ACT_ENVIRONMENT",
@@ -71,6 +74,9 @@ beforeEach(() => {
 		HTMLSelectElement: window.HTMLSelectElement,
 		Event: window.Event,
 		CustomEvent: window.CustomEvent,
+		// Live updates stay closed: each test supplies its data through fetch.
+		EventSource: class { close() {} },
+		WebSocket: class { close() {} },
 		requestAnimationFrame: (cb: FrameRequestCallback) => window.setTimeout(cb, 0),
 		cancelAnimationFrame: (id: number) => window.clearTimeout(id),
 		IS_REACT_ACT_ENVIRONMENT: true,
@@ -663,6 +669,102 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(findRecord("API Policy")?.getAttribute("href")).toBe("/projects/api/decisions/1/api-policy");
 		expect(findRecord("decision-2")?.getAttribute("href")).toStartWith("/projects/api/decisions/2");
 		expect(headings()).toEqual([expect.stringContaining(own.projectName), expect.stringContaining(api.projectName)]);
+	});
+
+	it("links the owner's task IDs in its own documents to the task's page, from the text and from the editor", async () => {
+		const task = (id: string, title: string) => ({
+			id, title, status: "To Do", assignee: [], labels: [], dependencies: [], createdDate: "2026-12-01",
+		});
+		const tasksByOverview: Record<string, ReturnType<typeof task>[]> = {
+			"/projects/@root/api/overview": [task("ORB-1", "Roll out the cluster")],
+			"/projects/commerce/api/overview": [task("COM-1", "Open the storefront")],
+		};
+		const doc: DocumentWithDetail = {
+			id: "doc-1", title: "Orbit overview", path: "doc-1 - Orbit-overview.md", createdDate: "2026-12-01",
+			rawContent: "Related rollout task: [[ORB-1]], also ORB-1. Storefront: COM-1.",
+		};
+		const requests: string[] = [];
+		globalThis.fetch = (async (input) => {
+			const { pathname, search } = new URL(String(input), "http://localhost");
+			requests.push(pathname + search);
+			if (pathname.endsWith("/api/record-index")) return Response.json({ docs: [doc], decisions: [], statuses: [] });
+			if (pathname.endsWith("/api/docs/doc-1")) return Response.json(doc);
+			// The Overview's read of a project, which the sidebar also makes: its counts and, with its records, its tasks.
+			const tasks = tasksByOverview[pathname];
+			if (tasks) return Response.json({ projectName: "Orbit", openTasks: tasks.length, tasks });
+			return Response.json({}, { status: 404 });
+		}) as typeof fetch;
+		let pageLoads = 0;
+		const openDocument = async ({ projectId, query = "", rootHasBacklog = true }: {
+			projectId?: string;
+			query?: string;
+			rootHasBacklog?: boolean;
+		} = {}) => {
+			const base = projectId ? `/projects/${projectId}` : "/workspace";
+			const page = ++pageLoads;
+			await act(async () => {
+				root?.render(
+					// Each call loads a fresh page: the workspace provider reads its root name only when it mounts.
+					<ThemeProvider key={page}>
+						<WorkspaceProvider
+							rootName={rootHasBacklog ? "Orbit" : undefined}
+							projects={[{ id: "commerce", path: "./commerce", isSuperproject: true }]}
+						>
+							<MemoryRouter basename={base} initialEntries={[`${base}/documentation/1${query}`]}>
+								<BrowserAccessProvider workspaceRecords projectId={projectId}>
+									<WorkspaceRecords />
+								</BrowserAccessProvider>
+							</MemoryRouter>
+						</WorkspaceProvider>
+					</ThemeProvider>,
+				);
+			});
+			// The records, then the document, arrive in turn.
+			for (let step = 0; step < 5; step++) await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		};
+		const taskLinks = (id: string) =>
+			[...container.querySelectorAll<HTMLAnchorElement>(".wmde-markdown a")].filter((link) => link.textContent === id);
+		// Compare addresses, never elements: printing a failed comparison of DOM elements does not finish.
+		const taskHrefs = (id: string) => taskLinks(id).map((link) => link.getAttribute("href"));
+		const rootTaskPage = "/projects/@root/board/ORB-1/roll-out-the-cluster";
+
+		await openDocument();
+		expect(taskHrefs("ORB-1")).toEqual([rootTaskPage, rootTaskPage]);
+		expect(taskHrefs("COM-1")).toEqual([]);
+		// The records router has no task routes, so a plain click is left to the browser, which loads the task's page.
+		let followed: boolean | undefined;
+		document.addEventListener("click", (event) => {
+			followed = !event.defaultPrevented;
+			event.preventDefault();
+		}, { once: true });
+		await act(async () => taskLinks("ORB-1")[0]!.click());
+		expect(followed).toBe(true);
+
+		// A parent project's records link its own tasks only.
+		await openDocument({ projectId: "commerce" });
+		expect(taskHrefs("COM-1")).toEqual(["/projects/commerce/board/COM-1/open-the-storefront"]);
+		expect(taskHrefs("ORB-1")).toEqual([]);
+
+		// A workspace root without its own Backlog project has no tasks to read: its document still opens, unlinked.
+		requests.length = 0;
+		await openDocument({ rootHasBacklog: false });
+		expect(container.querySelector(".wmde-markdown")?.textContent).toContain("Related rollout task");
+		expect(taskHrefs("ORB-1")).toEqual([]);
+		expect(requests.filter((request) => request.startsWith("/projects/@root/api/overview"))).toEqual([]);
+
+		await openDocument({ query: "?edit=true" });
+		const mark = container.querySelector<HTMLElement>('.cm-record-link[data-record-id="ORB-1"]')!;
+		// Cmd or Ctrl click in the editor opens this address in a new tab.
+		expect(mark.dataset.recordHref).toBe(rootTaskPage);
+		await act(async () => mark.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
+		const cardLinks = [...container.querySelectorAll<HTMLAnchorElement>("a")].filter((link) =>
+			link.textContent?.startsWith("Open in"),
+		);
+		expect(cardLinks.map((link) => [link.textContent?.trim(), link.getAttribute("href")])).toEqual([
+			["Open in new tab↗", rootTaskPage],
+		]);
+		// Reading the task list (/api/tasks) would create the owner's missing backlog folders.
+		expect(requests.filter((path) => path.endsWith("/api/tasks"))).toEqual([]);
 	});
 
 	it("opens the owning record from a task, Markdown and the return links after a workspace move", async () => {

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import type { Task } from "../../types";
 import { collectAvailableLabels } from "../../utils/label-filter";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { TaskIdIndexProvider } from "../contexts/TaskIdIndexContext";
-import type { WorkspaceRecordIndex } from "../lib/api";
+import { useWorkspace } from "../contexts/WorkspaceContext";
+import { ApiClient, type WorkspaceRecordIndex } from "../lib/api";
 import { APP_PAGES } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
 import DecisionDetail from "./DecisionDetail";
@@ -14,33 +16,43 @@ import DocumentationIndex from "./DocumentationIndex";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui";
 
+const NO_TASKS: Task[] = [];
+
 /** The same readers and editors as a project, backed by workspace aggregation on index views and own routes on detail views. */
 export default function WorkspaceRecords() {
 	const { apiClient, projectId } = useBrowserAccess();
 	const { t } = useI18n();
 	const { pathname, search } = useLocation();
 	const showingArchived = new URLSearchParams(search).get("archived") === "true";
+	// These records belong to a parent project or to the workspace root ("."). The root has tasks only when it is a
+	// Backlog project itself, and only then is it among the workspace's projects.
+	const owner = projectId ?? ".";
+	const ownerHasTasks = useWorkspace()?.projectsWithRoot.some((project) => project.id === owner) ?? false;
 	const [index, setIndex] = useState<WorkspaceRecordIndex>();
 	const [archivedIndex, setArchivedIndex] = useState<WorkspaceRecordIndex>();
+	const [ownerTasks, setOwnerTasks] = useState(NO_TASKS);
 	const [revision, setRevision] = useState(0);
 	const [error, setError] = useState<Error>();
 	const latestRead = useRef(0);
 	const refresh = useCallback(async () => {
 		const read = ++latestRead.current;
 		try {
-			const [records, archivedRecords] = await Promise.all([
+			const [records, archivedRecords, ownerOverview] = await Promise.all([
 				apiClient.fetchWorkspaceRecordIndex({ scope: "all" }),
 				showingArchived ? apiClient.fetchWorkspaceRecordIndex({ scope: "all", archived: true }) : Promise.resolve(undefined),
+				// The owner's tasks link its task IDs. The Overview's read creates no backlog folders; /api/tasks would.
+				ownerHasTasks ? new ApiClient({ projectId: owner }).fetchProjectOverview() : Promise.resolve(undefined),
 			]);
 			if (latestRead.current !== read) return;
 			setIndex(records);
 			if (archivedRecords) setArchivedIndex(archivedRecords);
+			setOwnerTasks(ownerOverview?.tasks ?? NO_TASKS);
 			setRevision((version) => version + 1);
 			setError(undefined);
 		} catch (cause) {
 			if (latestRead.current === read) setError(cause instanceof Error ? cause : new Error(String(cause)));
 		}
-	}, [apiClient, showingArchived]);
+	}, [apiClient, showingArchived, owner, ownerHasTasks]);
 	useEffect(() => {
 		void refresh();
 		const eventsPath = projectId ? `${projectPageBase(projectId)}/api/record-events` : "/workspace/api/record-events";
@@ -93,7 +105,7 @@ export default function WorkspaceRecords() {
 		);
 	}
 	return (
-		<TaskIdIndexProvider tasks={[]} docs={ownDocs} decisions={ownDecisions}>
+		<TaskIdIndexProvider tasks={ownerTasks} docs={ownDocs} decisions={ownDecisions}>
 			<Routes>
 				<Route
 					path="documentation"
