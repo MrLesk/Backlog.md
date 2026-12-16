@@ -676,8 +676,7 @@ export class BacklogServer {
 					? `📊 Workspace: ${this.workspace.projects.length} projects`
 					: `📊 Project: ${config?.projectName ?? "Untitled Project"}`,
 			);
-			const stopKey = process.platform === "darwin" ? "Cmd+C" : "Ctrl+C";
-			console.log(`⏹️  Press ${stopKey} to stop the server`);
+			console.log("⏹️  Press Ctrl+C to stop the server");
 
 			if (shouldOpenBrowser) {
 				console.log("🌐 Opening browser...");

@@ -5982,9 +5982,7 @@ async function resolveBrowserTarget(context: BacklogContext | null) {
 
 const browserCmd = program
 	.command("browser")
-	.description(
-		"open the web interface with optional Groma architecture (default host 127.0.0.1, Ctrl+C or Cmd+C to stop)",
-	)
+	.description("open the web interface with optional Groma architecture (default host 127.0.0.1, Ctrl+C to stop)")
 	.option("-p, --port <port>", "port to run server on")
 	.option(
 		"--host <hostname>",
