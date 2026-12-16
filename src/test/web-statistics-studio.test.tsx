@@ -616,7 +616,7 @@ describe("Web Statistics Studio 2.0", () => {
 		}
 	});
 
-	it("words the Now tile counts in the singular or plural the number needs, in the chosen language", async () => {
+	it("words the Now block in the chosen language, with counts in the singular or plural the number needs", async () => {
 		const statuses = ["To Do", "In Progress", "Done"];
 		const inProgress = (id: string, extra: Partial<Task> = {}): Task => ({
 			id,
@@ -630,13 +630,25 @@ describe("Web Statistics Studio 2.0", () => {
 			modifiedFiles: ["src/parser.ts"],
 			...extra,
 		});
-		// One collision pair, one open question, no proposed decision.
+		// One collision pair, one open question, no proposed decision, one draft four days old.
 		const snapshot = computeProjectStatistics({
 			statuses,
 			referenceDate: new Date("2026-12-08T12:00:00Z"),
 			tasks: [
 				inProgress("T-1", { questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-07" }] }),
 				inProgress("T-2"),
+			],
+			drafts: [
+				{
+					id: "DRAFT-1",
+					title: "Parked idea",
+					status: "Draft",
+					assignee: [],
+					labels: [],
+					dependencies: [],
+					createdDate: "2026-12-04",
+					rawContent: "",
+				},
 			],
 		});
 		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockResolvedValue(snapshot);
@@ -645,6 +657,21 @@ describe("Web Statistics Studio 2.0", () => {
 				.find((span) => span.textContent === title)
 				?.closest("a, button")
 				?.querySelector("p")?.textContent;
+		// The Now block's own texts around the tiles, with the drafts row opened to show each draft's age.
+		const nowBlockTexts = async (heading: string) => {
+			const caption = [...document.querySelectorAll("h2")].find((h2) => h2.textContent === heading);
+			const draftsToggle = caption?.parentElement?.parentElement?.querySelector("button[aria-expanded]");
+			await act(async () => {
+				(draftsToggle as HTMLButtonElement | null)?.click();
+			});
+			const draftItem = draftsToggle?.parentElement?.parentElement?.querySelector("li");
+			return {
+				caption: caption?.nextElementSibling?.textContent,
+				draftsRow: [...(draftsToggle?.querySelectorAll("span") ?? [])].slice(1).map((span) => span.textContent),
+				openDraftsLink: draftsToggle?.nextElementSibling?.textContent,
+				draftAge: draftItem?.lastElementChild?.textContent,
+			};
+		};
 		const renderIn = async (locale: "en" | "fr") => {
 			await act(async () => {
 				activeRoot?.render(
@@ -662,11 +689,23 @@ describe("Web Statistics Studio 2.0", () => {
 			await renderIn("en");
 			expect(tileMeta("Waiting on you")).toBe("1 question · 0 decisions");
 			expect(tileMeta("Execution risk")).toBe("1 collision · 0 stale WIP · 0 overdue");
+			expect(await nowBlockTexts("Now")).toEqual({
+				caption: "Live board queue",
+				draftsRow: ["Drafts to triage (1)", "oldest 4d"],
+				openDraftsLink: "Open drafts",
+				draftAge: "4d",
+			});
 
 			// French takes the singular for 0 as well.
 			await renderIn("fr");
 			expect(tileMeta("En attente de vous")).toBe("1 question · 0 décision");
 			expect(tileMeta("Risque d'exécution")).toBe("1 collision · 0 inactive en cours · 0 en retard");
+			expect(await nowBlockTexts("Maintenant")).toEqual({
+				caption: "File du tableau en direct",
+				draftsRow: ["Brouillon à trier (1)", "plus ancien 4j"],
+				openDraftsLink: "Ouvrir les brouillons",
+				draftAge: "4j",
+			});
 		} finally {
 			fetchSpy.mockRestore();
 		}

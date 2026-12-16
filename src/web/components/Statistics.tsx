@@ -500,6 +500,7 @@ function CollapsibleDraftsSection({
 	snapshot: StatisticsSnapshot;
 	routeScope: StatisticsRouteScope;
 }) {
+	const { t, tPlural } = useI18n();
 	const [open, setOpen] = useState(false);
 	const { waiting } = snapshot;
 
@@ -513,14 +514,14 @@ function CollapsibleDraftsSection({
 					className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink hover:underline focus-ring"
 				>
 					<span className="font-mono text-ink-3">{open ? "▾" : "▸"}</span>
-					<span>{`Drafts to triage (${waiting.draftCount})`}</span>
-					<span className="font-mono text-ink-3">{`oldest ${waiting.oldestDraftDays}d`}</span>
+					<span>{tPlural(waiting.draftCount, "stats.draftsToTriageOne", "stats.draftsToTriageOther")}</span>
+					<span className="font-mono text-ink-3">{t("stats.oldestDraftAge", { days: waiting.oldestDraftDays })}</span>
 				</button>
 				<Link
 					{...statisticsRecordLink("/drafts", routeScope)}
 					className="font-mono text-[11px] text-accent-text hover:underline focus-ring"
 				>
-					Open drafts
+					{t("stats.openDrafts")}
 				</Link>
 			</div>
 			{open && (
@@ -528,7 +529,7 @@ function CollapsibleDraftsSection({
 					{waiting.drafts.slice(0, 8).map((draft) => (
 						<li key={`${draft.projectId ?? "."}:${draft.id}`} className="flex items-center justify-between gap-2 py-1.5">
 							<span className="min-w-0 truncate text-ink">{`${draft.id}  ${draft.title}`}</span>
-							<span className="shrink-0 font-mono text-ink-3">{`${draft.ageDays}d`}</span>
+							<span className="shrink-0 font-mono text-ink-3">{t("stats.daysShort", { days: draft.ageDays })}</span>
 						</li>
 					))}
 				</ul>
@@ -579,8 +580,8 @@ function LiveActionCards({
 	return (
 		<div className="border-b border-line-soft panel-gutter py-4">
 			<div className="mb-2.5 flex items-center justify-between gap-2">
-				<h2 className="section-caption">Now</h2>
-				<span className="font-mono text-[11px] text-ink-3">Live board queue</span>
+				<h2 className="section-caption">{t("stats.now")}</h2>
+				<span className="font-mono text-[11px] text-ink-3">{t("stats.liveBoardQueue")}</span>
 			</div>
 
 			<div className="grid gap-2.5 sm:grid-cols-2 @3xl:grid-cols-4">
