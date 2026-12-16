@@ -134,13 +134,13 @@ const FIXTURE_DECISIONS: Decision[] = [
 	},
 ];
 
-async function mountApp(node: ReactNode, initialEntry = "/documentation/doc-9") {
+async function mountApp(node: ReactNode, initialEntry = "/documentation/doc-9", basename = "", projectId?: string) {
 	await act(async () => {
 		root?.render(
 			<I18nProvider>
 				<ThemeProvider>
-					<BrowserAccessProvider>
-						<MemoryRouter initialEntries={[initialEntry]}>
+					<BrowserAccessProvider projectId={projectId} workspaceRecords={basename === "/workspace"}>
+						<MemoryRouter basename={basename || "/"} initialEntries={[basename + initialEntry]}>
 							<AddressBarLocationProvider>
 								<TaskIdIndexProvider tasks={FIXTURE_TASKS} docs={FIXTURE_DOCS} decisions={FIXTURE_DECISIONS}>
 									{node}
@@ -269,6 +269,19 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		expect(latest).toContain("**bold**");
 		expect(latest).toContain("[guide](https://backlog.md)");
 		expect(latest).toContain("| Name | State |");
+	});
+
+	it.each(["", "/workspace", "/projects/shop"])("expands linked records once under the page base %s", async (base) => {
+		globalThis.fetch = (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch;
+		await mountApp(
+			<RecordInspectPanel docs={FIXTURE_DOCS} decisions={FIXTURE_DECISIONS} />,
+			"/tasks?doc=doc-1", base, base.startsWith("/projects/") ? "shop" : undefined,
+		);
+		const expand = () => container.querySelector("article header a")?.getAttribute("href");
+		expect(expand()).toBe(base + "/documentation/1/editor-architecture");
+		const link = Array.from(container.querySelectorAll("article a")).find(a => a.textContent === "decision-2")!;
+		await act(async () => { link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+		expect(expand()).toBe(base + "/decisions/2/use-codemirror-6-for-markdown-editing");
 	});
 
 	it("opens auto-linked doc and decision references in the right panel over an active editor with a Back stack and scroll restoration", async () => {

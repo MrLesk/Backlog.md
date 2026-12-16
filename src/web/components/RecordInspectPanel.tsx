@@ -121,7 +121,7 @@ export default function RecordInspectPanel({
 	const navigate = useNavigate();
 	const { theme } = useTheme();
 	const { t, locale } = useI18n();
-	const { apiClient, projectId, workspaceRecords } = useBrowserAccess();
+	const { apiClient } = useBrowserAccess();
 	const indices = useRecordLinkIndices();
 
 	const panel = readActivePanelRecord(addressBarLocation);
@@ -203,7 +203,7 @@ export default function RecordInspectPanel({
 	if (!shown) return null;
 	const { active: shownActive, doc: docRecord, decision: decisionRecord } = shown;
 
-	const resolvedLink = resolveRecordFromIndices(shownActive.id, indices, projectId, workspaceRecords);
+	const resolvedLink = resolveRecordFromIndices(shownActive.id, indices);
 	const toolbarLabels = getEditorToolbarLabels(locale);
 
 	function handleClose() {
