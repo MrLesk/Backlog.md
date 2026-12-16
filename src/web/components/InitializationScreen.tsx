@@ -83,7 +83,6 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 	const handleDirectorySourceChange = (choice: BacklogDirectoryChoice) => {
 		setBacklogDirectorySource(choice);
 		if (choice !== "custom") setBacklogDirectory(choice);
-		if (choice === "custom") setConfigLocation("root");
 	};
 
 	const isCustomDirValid =
@@ -111,7 +110,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 				projectName: projectName.trim(),
 				backlogDirectory: normalizedBacklogDirectory,
 				backlogDirectorySource,
-				configLocation,
+				configLocation: backlogDirectorySource === "custom" ? "root" : configLocation,
 				advancedConfig: isAdvancedCustomized
 					? {
 							...advancedConfig,
@@ -136,6 +135,39 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 	const toggleAdvanced = () => setShowAdvanced((open) => !open);
 
 	const submitLabel = isInitializing ? t("init.initializing") : t("init.initializeProject");
+
+	const projectFields = (
+		<div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,1fr)]">
+			<div className="space-y-1.5">
+				<label htmlFor="initProjectName" className="block text-[13px] font-medium text-ink-2">
+					{t("init.projectNameHeading")}
+				</label>
+				<input
+					id="initProjectName"
+					type="text"
+					value={projectName}
+					onChange={handleProjectNameChange}
+					placeholder={t("init.projectNamePlaceholder")}
+					className={INPUT_FIELD}
+					autoFocus
+				/>
+			</div>
+			<div className="space-y-1">
+				<label htmlFor="initTaskPrefix" className="block text-[13px] font-medium text-ink-2">
+					{t("init.taskPrefix")}
+				</label>
+				<input
+					id="initTaskPrefix"
+					type="text"
+					value={advancedConfig.taskPrefix}
+					onChange={(e) => setAdvancedConfig({ ...advancedConfig, taskPrefix: e.target.value.replace(/[^a-zA-Z]/g, "") })}
+					placeholder="task"
+					className={`${INPUT_FIELD} w-28 font-mono text-xs`}
+				/>
+				<p className="text-[11.5px] text-ink-3">{t("init.taskPrefixDesc")}</p>
+			</div>
+		</div>
+	);
 
 	return (
 		<div className="flex min-h-screen flex-col items-center justify-center bg-paper px-4 py-8 transition-colors duration-200">
@@ -170,20 +202,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 						</div>
 					)}
 
-					<div className="space-y-1.5">
-						<label htmlFor="initProjectName" className="block text-[13px] font-medium text-ink-2">
-							{t("init.projectNameHeading")}
-						</label>
-						<input
-							id="initProjectName"
-							type="text"
-							value={projectName}
-							onChange={handleProjectNameChange}
-							placeholder={t("init.projectNamePlaceholder")}
-							className={INPUT_FIELD}
-							autoFocus
-						/>
-					</div>
+					{projectFields}
 
 					<InitializationAdvancedSettings
 						isOpen={showAdvanced}

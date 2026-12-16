@@ -4,6 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { GromaStatusResponse } from "../types/groma.ts";
+import InitializationScreen from "../web/components/InitializationScreen";
 import ArchitecturePage from "../web/components/ArchitecturePage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
 import TaskFileList from "../web/components/TaskFileList.tsx";
@@ -117,6 +118,19 @@ async function sendMapMessage(data: object) {
 }
 
 describe("Architecture navigation and Groma onboarding states", () => {
+	it("shows the task prefix before Advanced Settings and remembers the config location across Custom", async () => {
+		globalThis.fetch = (async () => Response.json({ initialized: false, defaultProjectName: "Shop", projectPath: "/work/shop" })) as unknown as typeof fetch;
+		await renderWithProviders(<InitializationScreen onInitialized={() => {}} />);
+		const form = document.querySelector("form")!;
+		expect(form.querySelector<HTMLInputElement>("#initProjectName")?.value).toBe("Shop");
+		expect(form.querySelector("#initTaskPrefix")).toBeTruthy();
+		await act(async () => form.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+		const choose = (value: string) => form.querySelector<HTMLInputElement>(`input[name="backlogDirectorySource"][value="${value}"]`)!.click();
+		await act(async () => choose("custom"));
+		await act(async () => choose(".backlog"));
+		expect(form.querySelector<HTMLInputElement>('input[name="configLocation"]:checked')?.value).toBe("folder");
+	});
+
 	it("keeps a child element selected on a nested map after checking for Groma again", async () => {
 		let installed = false;
 		globalThis.fetch = (async () =>

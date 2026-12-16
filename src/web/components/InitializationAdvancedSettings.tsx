@@ -244,20 +244,6 @@ function WorkflowAndIdSections({
 			<div className="grid grid-cols-1 gap-4 border-t border-line-soft pt-3.5 sm:grid-cols-2">
 				<div className="space-y-2.5">
 					<h3 className="section-caption">{t("init.idFormatting")}</h3>
-					<div className="space-y-1">
-						<label htmlFor="initTaskPrefix" className="block text-xs font-medium text-ink-2">
-							{t("init.taskPrefix")}
-						</label>
-						<input
-							id="initTaskPrefix"
-							type="text"
-							value={advancedConfig.taskPrefix}
-							onChange={(e) => update({ taskPrefix: e.target.value.replace(/[^a-zA-Z]/g, "") })}
-							placeholder="task"
-							className={`${INPUT_FIELD} w-28 font-mono text-xs`}
-						/>
-						<p className="text-[11.5px] text-ink-3">{t("init.taskPrefixDesc")}</p>
-					</div>
 					<CheckboxOption
 						checked={advancedConfig.zeroPaddedIds !== null}
 						onChange={(enabled) => update({ zeroPaddedIds: enabled ? 3 : null })}
