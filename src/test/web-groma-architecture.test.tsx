@@ -134,8 +134,12 @@ describe("Architecture navigation and Groma onboarding states", () => {
 				<BrowserAccessProvider projectId="storefront_web">
 					<TaskFileList
 						title="References"
-						items={["wishlist", "src/App.tsx", "https://example.com"]}
-						gromaReferences={[{ id: "wishlist", kind: "component" }]}
+						items={[
+							{ value: "wishlist", kind: "element", element: { id: "wishlist", kind: "component" } },
+							{ value: "src/App.tsx", kind: "path" },
+							{ value: "https://example.com", kind: "url" },
+							{ value: "complete-a-storefront-purchase", kind: "text" },
+						]}
 						emptyText=""
 						entryName="reference"
 						fileViewer={{ viewedFile: null }}
@@ -150,11 +154,15 @@ describe("Architecture navigation and Groma onboarding states", () => {
 			"dark",
 			"/projects/commerce/tasks?project=storefront_web&task=TASK-1",
 		);
-		const [element, file, url] = document.querySelectorAll("a");
+		const [element, file, url, ...rest] = document.querySelectorAll("a");
+		expect(rest).toHaveLength(0);
 		expect(new URL(element!.href).searchParams.get("component")).toBe("storefront_web::wishlist");
 		expect(file?.hash).toBe("#file=src/App.tsx");
+		expect(file?.closest("li")?.querySelector("button")).not.toBeNull();
 		expect(url?.getAttribute("href")).toBe("https://example.com");
 		expect(element?.closest("li")?.querySelector("button")).toBeNull();
+		const text = [...document.querySelectorAll("li")].find((row) => row.textContent === "complete-a-storefront-purchase");
+		expect(text?.querySelector("button")).toBeNull();
 		await act(async () => element?.click());
 		expect(document.querySelector("iframe")).toBeNull();
 		installed = true;

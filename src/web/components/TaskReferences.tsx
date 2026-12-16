@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import { normalizeDecisionReferenceInput } from "../../core/record-links";
+import { classifyTaskReference, type TaskReference } from "../../core/task-references";
 import type { LinkedDecisionSummary, Task } from "../../types";
 import { decisionReferenceKey } from "../../utils/record-reference";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
@@ -24,9 +25,16 @@ export default function TaskReferences({
   onChange?: (changes: Pick<Task, "references" | "modifiedFiles" | "decisions">) => void;
 }) {
   // References use the same property controls when creating, editing or reading a writable task.
-  // Only references can name architecture elements. Modified files always use the file viewer.
   const { t } = useI18n();
   const documentation = task?.documentation ?? [];
+  // The server reads what each saved reference names. A value it has not read yet, such as one just added,
+  // is classified without the checkout until the next read.
+  const resolvedReferences = task && "resolvedReferences" in task ? task.resolvedReferences : undefined;
+  const referenceEntries = references.map(
+    (value) => resolvedReferences?.find((reference) => reference.value === value) ?? classifyTaskReference(value),
+  );
+  // Modified files are always paths, even when a file name looks like an ID.
+  const modifiedFileEntries = modifiedFiles.map((value): TaskReference => ({ value, kind: "path" }));
   function addDecision(rawValue: string) {
     const normalized = normalizeDecisionReferenceInput(rawValue);
     if (!normalized) return;
@@ -40,9 +48,7 @@ export default function TaskReferences({
       {(onChange || references.length > 0) && (
         <TaskFileList
           title={t("taskDetails.references")}
-          items={references}
-          recordReferences
-          gromaReferences={task && "gromaReferences" in task ? task.gromaReferences : undefined}
+          items={referenceEntries}
           emptyText={onChange ? "" : t("taskDetails.noReferences")}
           entryName={t("taskDetails.entryReference")}
           onRemove={onChange ? (index) => onChange({ references: references.filter((_, i) => i !== index) }) : undefined}
@@ -54,7 +60,7 @@ export default function TaskReferences({
       {(onChange || modifiedFiles.length > 0) && (
         <TaskFileList
           title={t("taskDetails.modifiedFiles")}
-          items={modifiedFiles}
+          items={modifiedFileEntries}
           emptyText={onChange ? "" : t("taskDetails.noModifiedFiles")}
           entryName={t("taskDetails.entryModifiedFile")}
           onRemove={onChange ? (index) => onChange({ modifiedFiles: modifiedFiles.filter((_, i) => i !== index) }) : undefined}
@@ -79,8 +85,8 @@ export default function TaskReferences({
       {documentation.length > 0 && (
         <TaskFileList
           title={t("taskDetails.documentation")}
-          items={documentation}
-          recordReferences
+          // Documentation opens no file viewer, so its entries need no read of the checkout.
+          items={documentation.map((value) => classifyTaskReference(value))}
           documents={task && "resolvedDocuments" in task ? task.resolvedDocuments : undefined}
           emptyText=""
           entryName={t("taskDetails.entryDocument")}

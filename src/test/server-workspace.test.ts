@@ -162,11 +162,12 @@ describe("workspace browser server", () => {
 		}
 	});
 
-	it("resolves exact Groma references only in the project that owns the task", async () => {
-		const references = ["wishlist", "src/App.tsx", "https://example.com", "unrelated"];
+	it("reads what each reference names only in the project that owns the task", async () => {
+		const references = ["wishlist", "src/App.tsx", "https://example.com", "unrelated", "Makefile", "decision-1"];
 		for (const project of [app, lib]) {
 			await project.core.updateTaskFromInput("TASK-1", { references });
 		}
+		await Bun.write(join(app.entry.path, "Makefile"), "all:\n");
 		const bundle = join(app.entry.path, ".groma");
 		await Bun.write(join(bundle, "index.md"), "# Contents\n");
 		const components = join(bundle, "systems/shop/containers/web/components");
@@ -177,9 +178,27 @@ describe("workspace browser server", () => {
 		await Bun.write(join(components, "unrelated.md"), "---\ntype: C4 Component\ngroma:\n  id: other\n---\n");
 
 		const storefront = await (await fetch(`${origin}/projects/app/api/task/TASK-1`)).json();
-		expect(storefront.gromaReferences).toEqual([{ id: "wishlist", kind: "component" }]);
+		expect(storefront.resolvedReferences).toEqual([
+			{ value: "wishlist", kind: "element", element: { id: "wishlist", kind: "component" } },
+			{ value: "src/App.tsx", kind: "path" },
+			{ value: "https://example.com", kind: "url" },
+			{ value: "unrelated", kind: "text" },
+			{ value: "Makefile", kind: "path" },
+			{ value: "decision-1", kind: "record" },
+		]);
+		// A save answers with the same detail, so the browser keeps its links after the save.
+		const saved = await (await put("/projects/app/api/tasks/TASK-1", { title: "Save products" })).json();
+		expect(saved.resolvedReferences).toEqual(storefront.resolvedReferences);
+		expect(saved.recordState).toBe("active");
 		const library = await (await fetch(`${origin}/projects/lib/api/task/TASK-1`)).json();
-		expect(library.gromaReferences).toBeUndefined();
+		expect(library.resolvedReferences.map((reference: { kind: string }) => reference.kind)).toEqual([
+			"text",
+			"path",
+			"url",
+			"text",
+			"text",
+			"record",
+		]);
 	});
 
 	it("reads and edits the selected project when both have TASK-1 and the same asset name", async () => {

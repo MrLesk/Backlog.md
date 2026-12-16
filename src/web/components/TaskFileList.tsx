@@ -1,5 +1,6 @@
-import type { FormEvent } from "react";
+import type { ComponentType, FormEvent } from "react";
 import { Link } from "react-router-dom";
+import type { TaskReference } from "../../core/task-references.ts";
 import type { LinkedDocumentSummary } from "../../types";
 import { documentReferenceKey, parseRecordReference } from "../../utils/record-reference";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx";
@@ -18,12 +19,9 @@ import { ArchitectureIcon } from "./ui/icons";
 interface TaskFileListProps {
 	/** The panel's caption: "References", "Modified files" or "Documentation". */
 	title: string;
-	/** Paths, element IDs and URLs, in the order the task lists them. */
-	items: string[];
-	/** Modified files are always paths, even when the file name resembles an ID. */
-	recordReferences?: boolean;
+	/** The entries in the order the task lists them, each with what it names. */
+	items: TaskReference[];
 	documents?: LinkedDocumentSummary[];
-	gromaReferences?: GromaReference[];
 	/** What the panel says while the list is empty. */
 	emptyText: string;
 	/** The singular name of an entry, for the remove buttons: "reference", "modified file". */
@@ -38,8 +36,8 @@ interface TaskFileListProps {
 	/**
 	 * Present while the task is being read on a live server. Each path is then a link that shows the file in the
 	 * viewer in place of the task text, the row of `viewedFile` (the file the viewer shows) is marked, and each path
-	 * has an Open in editor button. Without it, paths are plain text: while editing or creating a task
-	 * and in a static export, which has no server to read files from.
+	 * has an Open in editor button. Each architecture element links to the map. Without it, paths and elements are
+	 * plain text: while editing or creating a task and in a static export, which has no server to read files from.
 	 */
 	fileViewer?: { viewedFile: string | null };
 }
@@ -56,17 +54,14 @@ function linkedRecord(item: string, documents: LinkedDocumentSummary[] = []) {
 	return { base: "/documentation" as const, record: record ?? { id: reference, title: "" }, suffix };
 }
 
-const isUrl = (value: string) => value.startsWith("http://") || value.startsWith("https://");
-
 /**
- * A task reference opens its file, architecture element or URL. Only files can open in an editor.
+ * Each entry is displayed by its kind. A record, a URL and, on a live read, a file or an architecture element are
+ * links; text never is. Only files can open in an editor.
  */
 export default function TaskFileList({
 	title,
 	items,
-	recordReferences,
 	documents,
-	gromaReferences,
 	emptyText,
 	entryName,
 	onRemove,
@@ -84,7 +79,7 @@ export default function TaskFileList({
 		const input = event.currentTarget.elements.namedItem("entry") as HTMLInputElement;
 		const value = input.value.trim();
 		// Only a new entry is a change.
-		if (value && !items.includes(value)) {
+		if (value && !items.some((item) => item.value === value)) {
 			onAdd?.(value);
 			input.value = "";
 		}
@@ -94,11 +89,12 @@ export default function TaskFileList({
 		<TaskSection title={title} detail={items.length > 0 && <span className="section-caption">{items.length}</span>}>
 			{items.length > 0 ? (
 				<ul role="list" className={`-mx-1.5 flex flex-col gap-px ${scrolls ? "max-h-64 overflow-y-auto overscroll-contain" : ""}`}>
-					{items.map((item, index) => {
-						const element = gromaReferences?.find((reference) => reference.id === item);
-						const record = !element && recordReferences ? linkedRecord(item, documents) : undefined;
-						const linked = !record && fileViewer !== undefined && !isUrl(item);
-						const isViewed = linked && !element && fileViewer.viewedFile === item;
+					{items.map((entry, index) => {
+						const item = entry.value;
+						const record = entry.kind === "record" ? linkedRecord(item, documents) : undefined;
+						const file = fileViewer !== undefined && entry.kind === "path";
+						const element = fileViewer !== undefined && entry.kind === "element" ? entry.element : undefined;
+						const isViewed = file && fileViewer.viewedFile === item;
 						return (
 							<li
 								key={`${index}-${item}`}
@@ -112,12 +108,12 @@ export default function TaskFileList({
 										<span className="font-mono text-[11.5px] wrap-anywhere">{item}</span>
 										{record.record.title && <span className="truncate">{record.record.title}</span>}
 									</RecordLink>
-								) : linked ? (
+								) : file || element ? (
 									<ReferenceLink item={item} isViewed={isViewed} element={element} />
 								) : (
-									<EntryText entry={item} />
+									<EntryText entry={entry} />
 								)}
-								{linked && !element && (
+								{file && (
 									<button
 										type="button"
 										onClick={() => void editor.open(() => apiClient.openProjectFileInEditor(item))}
@@ -174,17 +170,28 @@ function ReferenceLink({ item, isViewed, element }: { item: string; isViewed: bo
 	);
 }
 
-/** An entry that does not open in the viewer: a URL, which opens in a new tab, or a path shown as text. */
-function EntryText({ entry }: { entry: string }) {
+const ENTRY_ICONS: Partial<Record<TaskReference["kind"], ComponentType>> = {
+	url: LinkIcon,
+	path: FileIcon,
+	element: ArchitectureIcon,
+};
+
+/** An entry that does not open in place: a URL, which opens in a new tab, or a value shown as text. */
+function EntryText({ entry }: { entry: TaskReference }) {
+	const Icon = ENTRY_ICONS[entry.kind];
 	return (
 		<span className="flex min-w-0 flex-1 items-center gap-[7px] py-[5px] font-mono text-[11.5px] leading-[1.35] text-ink-2 wrap-anywhere">
-			<span className="flex shrink-0 text-ink-3">{isUrl(entry) ? <LinkIcon /> : <FileIcon />}</span>
-			{isUrl(entry) ? (
-				<a href={entry} target="_blank" rel="noopener noreferrer" className="min-w-0 rounded-[4px] text-accent-text hover:underline focus-ring">
-					{entry}
+			{Icon && (
+				<span className="flex shrink-0 text-ink-3">
+					<Icon />
+				</span>
+			)}
+			{entry.kind === "url" ? (
+				<a href={entry.value} target="_blank" rel="noopener noreferrer" className="min-w-0 rounded-[4px] text-accent-text hover:underline focus-ring">
+					{entry.value}
 				</a>
 			) : (
-				<span className="min-w-0">{entry}</span>
+				<span className="min-w-0">{entry.value}</span>
 			)}
 		</span>
 	);

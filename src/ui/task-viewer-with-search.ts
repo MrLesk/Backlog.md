@@ -14,6 +14,7 @@ import {
 	toTaskDetail,
 	withReadiness,
 } from "../core/task-detail.ts";
+import { isUrlReference } from "../core/task-references.ts";
 import { formatDependencyGraphLines, formatDependencyNodeTuiLabel } from "../formatters/dependency-graph-text.ts";
 import {
 	buildAcceptanceCriteriaItems,
@@ -1950,8 +1951,8 @@ export function generateDetailContent(
 	if (task.references?.length) {
 		bodyContent.push(formatHeading("References", 2));
 		const formattedRefs = task.references.map((ref) => {
-			// Color URLs differently from file paths
-			if (ref.startsWith("http://") || ref.startsWith("https://")) {
+			// Color URLs differently from everything else
+			if (isUrlReference(ref)) {
 				return `  {cyan-fg}${ref}{/}`;
 			}
 			return `  {yellow-fg}${ref}{/}`;

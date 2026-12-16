@@ -1,12 +1,13 @@
 import { markdownview } from "neo-neo-bblessed";
 import { directoryHasGroma, readGromaElements } from "../../core/groma-references.ts";
+import { isUrlReference } from "../../core/task-references.ts";
 import type { FileSystem } from "../../file-system/operations.ts";
 import type { Task } from "../../types/index.ts";
 import { addScrollKeys, type MarkdownViewInterface, type ScreenInterface } from "../tui.ts";
 import { createPopupChrome } from "./filter-popup.ts";
 
 function localReferences(task: Task): string[] {
-	return (task.references ?? []).filter((reference) => !reference.includes("://"));
+	return (task.references ?? []).filter((reference) => !isUrlReference(reference));
 }
 
 export function canReadTaskArchitecture(files: FileSystem, task: Task): boolean {

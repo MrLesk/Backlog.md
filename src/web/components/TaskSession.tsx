@@ -86,6 +86,7 @@ export default function TaskSession({ taskId, presentation, sourceTaskId, active
 		return () => { current = false; };
 	}, [apiClient, taskId, dataVersion]);
 
+	/** `updated` is the save response, the same task detail that `fetchTask` reads. */
 	function acknowledge(updated: Task) {
 		// Invalidate outstanding reads before publishing the acknowledged revision.
 		read.current = null;

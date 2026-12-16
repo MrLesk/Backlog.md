@@ -26,8 +26,9 @@ import {
 	toTaskDetail,
 	withReadiness,
 } from "../../core/task-detail.ts";
+import type { TaskReference } from "../../core/task-references.ts";
 import type { WorkspaceProjectCounts, WorkspaceProjectData } from "../../core/workspace.ts";
-import type { GromaInstallResponse, GromaReference, GromaStatusResponse } from "../../types/groma.ts";
+import type { GromaInstallResponse, GromaStatusResponse } from "../../types/groma.ts";
 import type {
 	BacklogConfig,
 	Decision,
@@ -65,7 +66,7 @@ import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
 
-export type BrowserTaskDetail = TaskDetail & { recordState?: TaskRecordState; gromaReferences?: GromaReference[] };
+export type BrowserTaskDetail = TaskDetail & { recordState?: TaskRecordState; resolvedReferences?: TaskReference[] };
 
 function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
 	if (kind === "file") {
@@ -496,13 +497,14 @@ export class ApiClient {
 		});
 	}
 
-	async updateTask(id: string, updates: TaskUpdateRequest): Promise<Task> {
+	/** Answers with the saved task as `fetchTask` reads it, so the fields derived from it stay in place. */
+	async updateTask(id: string, updates: TaskUpdateRequest): Promise<BrowserTaskDetail> {
 		const url = `${API_BASE}/tasks/${encodeURIComponent(id)}`;
 		const request = { method: "PUT", body: JSON.stringify(updates) };
 		// A lost response can follow a successful write. Repeating an ask would create a second question.
 		if (updates.askQuestion || updates.answerQuestion || updates.assignee)
 			return (await this.fetchWithoutRetry(url, request)).json();
-		return this.fetchJson<Task>(url, request);
+		return this.fetchJson<BrowserTaskDetail>(url, request);
 	}
 
 	async reorderTask(payload: ReorderTaskPayload): Promise<{ success: boolean; task: Task; changedTasks: Task[] }> {

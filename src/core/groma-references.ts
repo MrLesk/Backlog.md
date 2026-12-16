@@ -4,6 +4,7 @@ import type { FileSystem } from "../file-system/operations.ts";
 import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import { GROMA_ELEMENT_TYPES, type GromaReference } from "../types/groma.ts";
+import { classifyTaskReference, isBareName, type TaskReference } from "./task-references.ts";
 
 function gromaDirectory(projectDir: string): string | undefined {
 	return ["groma", ".groma"].find(
@@ -56,7 +57,7 @@ export async function readGromaElements(
 	references: readonly string[],
 	sourcePaths: readonly string[] = [],
 ): Promise<SavedElement[]> {
-	const ids = new Set(references.filter((ref) => !ref.includes("/") && !ref.includes(".")));
+	const ids = new Set(references.filter(isBareName));
 	const paths = new Set(sourcePaths);
 	if (!ids.size && !paths.size) return [];
 	const directory = gromaDirectory(files.rootDir);
@@ -95,4 +96,11 @@ export async function readGromaElements(
 		element.files = element.files.filter((file) => paths.has(file));
 	}
 	return elements.filter((element) => ids.has(element.id) || element.files.length);
+}
+
+/** The kind of each of a task's references, after reading what the checkout holds under its bare names. */
+export async function readTaskReferences(files: FileSystem, references: readonly string[]): Promise<TaskReference[]> {
+	const elements = (await readGromaElements(files, references)).map(({ id, kind }) => ({ id, kind }));
+	const rootFiles = references.filter((value) => isBareName(value) && existsSync(join(files.rootDir, value)));
+	return references.map((value) => classifyTaskReference(value, { elements, rootFiles }));
 }

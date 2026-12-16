@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
 import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
 import type { ContentStore } from "../core/content-store.ts";
-import { readGromaElements } from "../core/groma-references.ts";
+import { readTaskReferences } from "../core/groma-references.ts";
 import { initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
@@ -670,23 +670,23 @@ export class BrowserProject {
 	}
 
 	/**
-	 * One task, as a detail read returns it: the record plus the relationships derived at read time,
-	 * so the browser gets the dependency graph in the same response that opens the task.
+	 * One task as the browser shows it: the record plus what is derived from it, such as the dependency graph, the
+	 * record state and the kind of each reference. A read and a save both answer with it, so a saved task keeps
+	 * those fields. Without `isDraft`, the Draft status says whether the task is a draft.
 	 */
+	private async taskDetail(task: Task, isDraft?: boolean) {
+		await this.ensureServicesReady();
+		const [detail, resolvedReferences] = await Promise.all([
+			loadTaskDetail(this.core, task, { includeCrossBranch: true, isDraft }),
+			readTaskReferences(this.core.filesystem, task.references ?? []),
+		]);
+		return { ...detail, recordState: this.core.taskRecordState(task), resolvedReferences };
+	}
+
 	private async handleGetTask(taskId: string): Promise<Response> {
 		const resolved = await this.resolveDetailTask(taskId);
 		if (resolved instanceof Response) return resolved;
-		await this.ensureServicesReady();
-		const [detail, elements] = await Promise.all([
-			loadTaskDetail(this.core, resolved.task, { includeCrossBranch: true, isDraft: resolved.isDraft }),
-			readGromaElements(this.core.filesystem, resolved.task.references ?? []),
-		]);
-		const gromaReferences = elements.map(({ id, kind }) => ({ id, kind }));
-		return Response.json({
-			...detail,
-			recordState: this.core.taskRecordState(resolved.task),
-			...(gromaReferences.length ? { gromaReferences } : {}),
-		});
+		return Response.json(await this.taskDetail(resolved.task, resolved.isDraft));
 	}
 
 	private async handleUpdateTask(req: Request, taskId: string): Promise<Response> {
@@ -700,12 +700,12 @@ export class BrowserProject {
 			updateInput.milestone = await this.resolveMilestoneInput(updateInput.milestone);
 		}
 
+		let updatedTask: Task;
 		try {
 			// editTaskOrDraft keeps a draft a draft, or promotes it when a real status is requested.
-			const updatedTask = isDraftId(taskId)
+			updatedTask = isDraftId(taskId)
 				? (await this.core.editTaskOrDraft(taskId, updateInput)).task
 				: await this.core.updateTaskFromInput(taskId, updateInput);
-			return Response.json(updatedTask);
 		} catch (error) {
 			if (error instanceof TaskAssignmentConflict) {
 				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
@@ -728,6 +728,9 @@ export class BrowserProject {
 			const conflict = isAmbiguousIdError(error) || isAmbiguousTaskIdError(error) || isTaskLockError(error);
 			return Response.json({ error: message }, { status: conflict ? 409 : 400 });
 		}
+		// Built after the save, so a failed read is never reported as a rejected change. Every saved draft has the
+		// Draft status: a draft edit keeps it, promotion replaces it and demotion sets it.
+		return Response.json(await this.taskDetail(updatedTask));
 	}
 
 	private async handleArchiveTask(taskId: string): Promise<Response> {
