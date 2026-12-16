@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T22:23:43Z'
-updated_date: '2026-12-16T07:34:26Z'
+updated_date: '2026-12-16T07:42:58Z'
 field_updated_at:
   status: '2026-12-16T02:35:56.381Z'
   assignee: '2026-12-16T02:28:38.310Z'
-  content: '2026-12-16T07:34:26.315Z'
+  content: '2026-12-16T07:42:58.483Z'
 labels: []
 dependencies:
   - BACK-1048
@@ -93,6 +93,8 @@ Evidence: focused tests pass (non-DOM: server-workspace, tui-app-shell, agent-in
 Rebased onto the BACK-1048 review round (5d337cf8). The save response is now the same task detail as a read, so flow references also stay links after a save: the server references test saves through the browser API and expects the same kinds, the flow included. Rechecked after the rebase: type check, Biome, non-DOM tests (136 pass, 1 environment skip) and DOM tests (105 pass).
 
 Integration review reproduced the terminal cutting off action names on long endpoint links. Display the link labels in the first two cells before table sizing. The realistic regression now passes. The iframe keeps both the flow selection and the Backlog search flag. Verified 58 terminal, workspace and map tests, types and Biome.
+
+Final review simplified label rendering for mixed Markdown and plain-text endpoint cells. Types, Biome, 53 workspace and terminal checks passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

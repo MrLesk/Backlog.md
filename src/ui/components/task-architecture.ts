@@ -27,7 +27,7 @@ async function architectureMarkdown(files: FileSystem, task: Task): Promise<stri
 		// Size the table by the visible endpoint names. Long Markdown paths otherwise crowd out the action.
 		const body = flow.body
 			.replace(/^(#{1,5}) /gm, "#$1 ")
-			.replace(/^(\s*\|\s*)\[([^\n]+?)\]\([^)\n]+\)(\s*\|\s*)\[([^\n]+?)\]\([^)\n]+\)(?=\s*\|)/gm, "$1$2$3$4");
+			.replace(/^\|.*$/gm, (row) => row.replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1"));
 		return [`## ${flow.title}`, `flow · \`${flow.id}\``, flow.description, body].filter(Boolean).join("\n\n");
 	});
 	// Put explicit links before the elements found through files.
