@@ -300,10 +300,10 @@ it("serves standalone /api/overview, navigates to Overview on BrandMark click, t
 		"Overview homescreen to render",
 	);
 
-	// Sidebar Overview link is active and shows the amber count of blocking items (1 open question + 1 proposed decision).
+	// Sidebar Overview link is active and shows the same count as the heading.
 	const sidebarOverview = [...container.querySelectorAll<HTMLAnchorElement>('nav a[href="/"]')][0];
 	expect(sidebarOverview?.getAttribute("aria-current")).toBe("page");
-	expect(sidebarOverview?.textContent?.replace(/\s/g, "")).toBe("Overview2");
+	expect(sidebarOverview?.textContent?.replace(/\s/g, "")).toBe("Overview4");
 
 	// Waiting for you totals 4 items (1 question + 1 decision + 2 drafts).
 	const waitingHeading = [...container.querySelectorAll("section h2")].find((node) =>

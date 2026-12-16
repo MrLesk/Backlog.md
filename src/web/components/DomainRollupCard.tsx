@@ -1,3 +1,4 @@
+import { countWaiting } from "../../core/overview.ts";
 import { type ReactNode, useState } from "react";
 import {
 	countLeafReposInSubtree,
@@ -32,7 +33,7 @@ function computeSubtreeRollupStats(
 		const overview = project.overview;
 		if (!overview) continue;
 		waitingCount +=
-			overview.questionEntries.length + overview.proposed.length + (overview.drafts?.count ?? 0);
+			countWaiting(overview.questionEntries.length, overview.proposed.length, overview.drafts?.count ?? 0);
 
 		if (project.isSuperproject && !project.hasOwnRecords) continue;
 		const first = overview.workflow[0];

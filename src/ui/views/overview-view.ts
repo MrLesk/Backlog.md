@@ -1,5 +1,5 @@
 import { box, list, markdownview, renderHorizontalSmoothBar, visibleWidth } from "neo-neo-bblessed";
-import { computeProjectOverview, firstSummaryLine, type ProjectOverview } from "../../core/overview.ts";
+import { computeProjectOverview, countWaiting, firstSummaryLine, type ProjectOverview } from "../../core/overview.ts";
 import { readWorkspaceProjectData } from "../../core/workspace.ts";
 import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
 import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
@@ -433,7 +433,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		const total = data.tasks.length;
 		const done = data.tasks.filter((t) => isTerminalStatus(t.status, statuses)).length;
 		const ratio = total > 0 ? done / total : 0;
-		const waitingTotal = overview.questionEntries.length + overview.proposed.length;
+		const waitingTotal = countWaiting(overview.questionEntries.length, overview.proposed.length, data.drafts.length);
 		pulse = {
 			ratio,
 			counts: [
@@ -669,8 +669,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	const renderWorkspaceTitle = () => {
 		const count = viewModel.entries.length;
 		const totals = `${count} ${count === 1 ? "project" : "projects"} · ${viewModel.totalOpen} open`;
-		const full = ` Waiting for You · ${totals} `;
-		leftBox.setLabel?.(visibleWidth(full) <= Number(leftBox.width) - 3 ? full : ` ${totals} `);
+		leftBox.setLabel?.(` ${totals} `);
 	};
 
 	const renderRows = (index = -1) => {

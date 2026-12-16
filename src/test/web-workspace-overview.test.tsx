@@ -96,12 +96,13 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 	expect(views.map((view) => view.openTasks)).toEqual([3, 4]);
 	const html = renderToStaticMarkup(
 		<MemoryRouter>
-			<WorkspaceOverview projects={[...views, { id: "missing", path: "/missing", error: "Directory missing" }]} />
+			<WorkspaceOverview scopeEntry={{ ...views[0]!, id: "." }} projects={[...views, { id: "missing", path: "/missing", error: "Directory missing" }]} />
 		</MemoryRouter>,
 	);
 	const dom = new JSDOM(html).window.document;
-	// Each project waits on one question entry, one proposed decision and one drafts entry.
-	expect(dom.querySelector("section h2 span")?.textContent).toBe("6");
+	// The root and two projects each have one task with questions, one proposal and two drafts.
+	expect(dom.querySelector("section h2 span")?.textContent).toBe("12");
+	expect(dom.querySelector('.overview-waiting[href="/projects/@root/drafts"]')).not.toBeNull();
 	for (const name of names) {
 		const card = dom.querySelector(`article[aria-label="${name}"]`)!;
 		expect(card.querySelector("h3 a")?.getAttribute("href")).toBe(`/projects/${name}`);
@@ -133,6 +134,7 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 	expect(
 		[...dom.querySelectorAll(".overview-completed")].map((link) => link.getAttribute("href")),
 	).toEqual([
+		"/projects/@root/board/TASK-4/first-task-4",
 		"/projects/First/board/TASK-4/first-task-4",
 		"/projects/Second/board/TASK-4/second-task-4",
 	]);

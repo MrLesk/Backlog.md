@@ -1,3 +1,4 @@
+import { countWaiting } from "../../core/overview.ts";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
 import type { Decision } from "../../types";
@@ -166,9 +167,9 @@ function buildWaitingRowsForProject(
 	});
 
 	const drafts: ReactNode[] = [];
-	if (overview.drafts && !isRoot) {
+	if (overview.drafts) {
 		const { count, oldest } = overview.drafts;
-		const href = base + APP_PAGES.drafts.path;
+		const href = projectPageBase(project.id) + APP_PAGES.drafts.path;
 		drafts.push(
 			<a key={href} className="overview-waiting focus-ring" href={href}>
 				<WaitingCells
@@ -243,16 +244,15 @@ export default function WorkspaceOverview({
 			tPlural,
 		),
 	);
-	const blockerRows = [
-		...categorized.flatMap((item) => item.questions),
-		...categorized.flatMap((item) => item.decisions),
-	];
+	const questions = categorized.flatMap((item) => item.questions);
+	const decisions = categorized.flatMap((item) => item.decisions);
+	const blockerRows = [...questions, ...decisions];
 	const draftRows = categorized.flatMap((item) => item.drafts);
 	const totalDraftCount = allTriageSources.reduce(
-		(sum, source) => sum + (source.id === "." ? 0 : (source.overview?.drafts?.count ?? 0)),
+		(sum, source) => sum + (source.overview?.drafts?.count ?? 0),
 		0,
 	);
-	const waitingCount = blockerRows.length + draftRows.length;
+	const waitingCount = countWaiting(questions.length, decisions.length, totalDraftCount);
 
 	const visibleProjects = projects.filter(isLeafOrRecordProject);
 	const directChildren = directChildrenOfScope(treeSource, scopeId);

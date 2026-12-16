@@ -1,5 +1,6 @@
 import { box, commandpalette } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
+import { countWaiting } from "../core/overview.ts";
 import type { StatisticsSnapshot } from "../core/statistics.ts";
 import {
 	computeStatisticsFromLoadedInput,
@@ -279,7 +280,7 @@ async function computeShellBadges(
 	try {
 		if (workspaceRoot && !activeProjectId) {
 			const vm = await loadWorkspaceOverviewViewModel(workspaceRoot);
-			const waiting = vm.rows.filter((r) => r.kind === "question").length;
+			const waiting = vm.waitingCount;
 			return waiting > 0 ? { overview: waiting } : {};
 		}
 		const [tasks, drafts, decisions] = await Promise.all([
@@ -291,7 +292,7 @@ async function computeShellBadges(
 		const proposedDecisions = decisions.filter(
 			(d) => !d.archived && d.status.trim().toLowerCase() === "proposed",
 		).length;
-		const waitingCount = openQuestions + proposedDecisions;
+		const waitingCount = countWaiting(openQuestions, proposedDecisions, drafts.length);
 		return {
 			...(waitingCount > 0 ? { overview: waitingCount } : {}),
 			...(drafts.length > 0 ? { drafts: drafts.length } : {}),

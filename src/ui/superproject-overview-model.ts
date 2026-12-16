@@ -273,7 +273,7 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 	}
 
 	const totalRepos = entries.filter((item) => !item.isSuperproject && !item.error).length;
-	return { rootTitle, entries, rows, totalRepos, totalOpen, totalDone, totalTasks };
+	return { rootTitle, entries, rows, waitingCount: waitingRows.length, totalRepos, totalOpen, totalDone, totalTasks };
 }
 
 export function printPlainWorkspaceOverview(

@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
+import { countWaiting } from "../../core/overview.ts";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import SideNavigation from './SideNavigation';
 import { BranchIndexingIndicator } from './BranchIndexingIndicator';
@@ -11,6 +12,8 @@ import { useAddressBarLocation } from '../contexts/AddressBarLocationContext';
 import BrowserFrame from './BrowserFrame';
 import RecordInspectPanel from './RecordInspectPanel';
 import { useLatestDefined, usePresence } from './ui';
+import { useWorkspace } from "../contexts/WorkspaceContext";
+import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { needsFeedback } from '../../utils/task-questions';
 
 interface LayoutProps {
@@ -135,6 +138,29 @@ export default function Layout({
 		if (pageScroll.current) pageScroll.current.scrollTop = 0;
 	}, [pagePath]);
 
+	const workspace = useWorkspace();
+	const { apiClient, canWrite } = useBrowserAccess();
+	const [standaloneDrafts, setStandaloneDrafts] = useState(0);
+	const inWorkspace = workspace !== null;
+	useEffect(() => {
+		if (inWorkspace || !canWrite) return;
+		let request = 0;
+		const refresh = () => {
+			const current = ++request;
+			void apiClient.fetchProjectCounts(true).then(counts => {
+				if (current === request) setStandaloneDrafts(counts.draftCount ?? 0);
+			}).catch(error => console.error("Could not read the draft count", error));
+		};
+		refresh();
+		window.addEventListener("drafts-updated", refresh);
+		return () => {
+			request++;
+			window.removeEventListener("drafts-updated", refresh);
+		};
+	}, [apiClient, canWrite, inWorkspace]);
+	const draftCount = workspace
+		? workspace.projects.find(project => project.id === workspace.selectedId)?.draftCount ?? 0
+		: standaloneDrafts;
 	const waitingTasks = tasks.filter(
 		(task) => !task.branch && task.source !== "archived" && needsFeedback(task),
 	).length;
@@ -145,7 +171,7 @@ export default function Layout({
 	return (
 		<BrowserFrame navigation={drawer => <SideNavigation
 			taskCount={tasks.length}
-			waitingCount={waitingTasks + waitingDecisions}
+			waitingCount={countWaiting(waitingTasks, waitingDecisions, draftCount)}
 			milestoneCount={milestoneCount}
 			hasArchitecture={hasArchitecture}
 			docs={docs}

@@ -1,6 +1,6 @@
 import { type MouseEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { computeProjectOverview, type ProjectOverview as ProjectOverviewModel } from "../../core/overview";
+import { computeProjectOverview, countWaiting, type ProjectOverview as ProjectOverviewModel } from "../../core/overview";
 import type { Decision } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -133,7 +133,7 @@ function ProjectWaitingSection({
 		</TaskLink>
 	));
 
-	const waitingCount = questionRows.length + decisionRows.length + draftCount;
+	const waitingCount = countWaiting(questionRows.length, decisionRows.length, draftCount);
 
 	return (
 		<section className="flex flex-col gap-2">

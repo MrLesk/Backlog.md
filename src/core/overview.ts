@@ -6,6 +6,11 @@ import { sortTasks } from "../utils/task-sorting.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 
+/** Count a task once even if it has several open questions. Each proposal and draft needs a separate review. */
+export function countWaiting(tasksWithQuestions: number, proposals: number, drafts: number): number {
+	return tasksWithQuestions + proposals + drafts;
+}
+
 export type OverviewTask = Task & Pick<TaskReadiness, "isReady" | "isBlocked">;
 
 export interface OverviewQuestionEntry {
