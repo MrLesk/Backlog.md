@@ -460,6 +460,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 	) => {
 		let dispatchedThisTick = false;
 		grid.on("selectRow", (row: DataGridRow, index: number) => {
+			// blessed delivers one Enter as two key events, "enter" then "return". When "enter" closes a shell
+			// popup (such as Switch Project), focus is back on this grid before "return" arrives. Skip rows
+			// while an overlay is open, as createScopedKeyBinder does for the tab's other keys.
+			if (opts.isOverlayOpen?.()) return;
 			if (dispatchedThisTick) return;
 			dispatchedThisTick = true;
 			queueMicrotask(() => {

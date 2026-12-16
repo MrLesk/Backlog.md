@@ -145,6 +145,10 @@ interface TabMountParams {
 	startWithSearchFocus?: boolean;
 }
 
+// The tabs that can show a whole workspace. Every other tab shows one project, so at a workspace
+// scope with no project open the shell asks which project to open (see needsProjectChoice).
+const WORKSPACE_SCOPE_TABS: ReadonlySet<TuiTabId> = new Set(["overview", "statistics"]);
+
 const THEME_MODES: ReadonlyArray<{ mode: TuiColorMode; label: string }> = [
 	{ mode: "auto", label: "Auto (Terminal Polarity)" },
 	{ mode: "dark", label: "Dark (Backlog Teal #00C0C9)" },
@@ -485,18 +489,12 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		return cfg?.projectName || activeProjectId || "Backlog";
 	};
 
-	const ensureWorkspaceProject = async (): Promise<boolean> => {
-		if (!currentScopeRoot || activeProjectId) return true;
-		const entries = await readWorkspaceProjects(currentScopeRoot);
-		const firstHealthy = entries.find((entry) => !entry.error && !entry.isSuperproject);
-		if (!firstHealthy) return false;
-		activeProjectId = firstHealthy.id;
-		selectProject(firstHealthy.path);
-		const cfg = await activeCore.filesystem.loadConfig();
-		const name = firstHealthy.name ?? cfg?.projectName ?? firstHealthy.id;
-		projectBadge = firstHealthy.id === "." ? `${name} (root)` : `${name} (${firstHealthy.id})`;
-		return true;
-	};
+	// The one rule for opening a tab while the workspace itself is open. Like the CLI and the browser, the
+	// shell never guesses a project: a tab that shows one project first asks which one (chooseWorkspaceProject).
+	// Number keys, Tab, clicks and the command palette reach this through switchToTab; drill-downs from
+	// other tabs, such as workspace Statistics, through handleNavigate.
+	const needsProjectChoice = (tab: TuiTabId): boolean =>
+		Boolean(currentScopeRoot && !activeProjectId) && !WORKSPACE_SCOPE_TABS.has(tab);
 
 	const switchWorkspaceSubproject = async (chosenId: string): Promise<TuiTabId> => {
 		if (!currentScopeRoot) return activeTab;
@@ -601,14 +599,9 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		return session;
 	};
 
-	if (activeTab === "kanban" || activeTab === "tasks") {
-		if (currentScopeRoot && !activeProjectId && !(await ensureWorkspaceProject())) {
-			activeTab = "overview";
-		}
-		if (activeTab === "kanban" || activeTab === "tasks") {
-			await ensureTaskSession();
-		}
-	}
+	// The screen does not exist yet, so there is nothing to ask on: start on the workspace Overview instead.
+	if (needsProjectChoice(activeTab)) activeTab = "overview";
+	if (activeTab === "kanban" || activeTab === "tasks") await ensureTaskSession();
 
 	const initialLabel = await resolveProjectLabel();
 	let resolveShell: () => void = () => {};
@@ -769,8 +762,11 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			return options.superprojectSwitcher ? options.superprojectSwitcher.loadChoices() : [];
 		};
 
-		const openProjectSwitcherModal = async () => {
-			if (!hasWorkspaceSwitcher() || shellModalOpen || paletteOpen) return;
+		// Shows the Switch Project list. Returns the chosen ID, or null when the person closes the list
+		// with Esc or picks the project that is already open. "__projects__" (Projects Home) always comes
+		// back, even at the workspace, because it opens the workspace Overview tab.
+		const pickProjectFromSwitcher = async (): Promise<string | null> => {
+			if (!hasWorkspaceSwitcher() || shellModalOpen || paletteOpen) return null;
 			shellModalOpen = true;
 			let chosen: string | null = null;
 			const selectedValue = activeProjectId ?? "__projects__";
@@ -785,13 +781,29 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			} finally {
 				shellModalOpen = false;
 			}
-			if (chosen && chosen !== selectedValue) {
-				const targetTab = await switchWorkspaceSubproject(chosen);
-				await switchToTab(targetTab, {}, true);
-				return;
-			}
+			if (chosen === "__projects__" || (chosen && chosen !== selectedValue)) return chosen;
 			activeController?.focus();
 			screen.render();
+			return null;
+		};
+
+		const openProjectSwitcherModal = async () => {
+			const chosen = await pickProjectFromSwitcher();
+			if (chosen) await switchToTab(await switchWorkspaceSubproject(chosen), {}, true);
+		};
+
+		// Asks with the Switch Project list which project to open and opens it, leaving the tab to the
+		// caller. Returns false when no project was chosen: Esc keeps the current tab, and Projects Home
+		// opens the workspace Overview tab.
+		const chooseWorkspaceProject = async (): Promise<boolean> => {
+			const chosen = await pickProjectFromSwitcher();
+			if (chosen === "__projects__") {
+				await switchToTab("overview", {}, true);
+				return false;
+			}
+			if (!chosen) return false;
+			await switchWorkspaceSubproject(chosen);
+			return activeProjectId === chosen;
 		};
 
 		const openPalette = () => {
@@ -928,6 +940,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			}
 
 			void (async () => {
+				// Ask before applying task filters: they belong to the chosen project's task session.
+				if (needsProjectChoice(req.tab) && !(await chooseWorkspaceProject())) return;
 				const hasTaskFilterMutation =
 					Boolean(req.resetFilters) ||
 					req.milestoneFilter !== undefined ||
@@ -938,7 +952,6 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 					req.searchQuery !== undefined ||
 					Boolean(req.selectedTaskId);
 				if (hasTaskFilterMutation) {
-					if (currentScopeRoot && !activeProjectId) await ensureWorkspaceProject();
 					const session = await ensureTaskSession();
 					if (req.resetFilters) {
 						session.filters = createUnifiedViewFilters(undefined);
@@ -1003,8 +1016,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		});
 
 		const mountTab = async (tab: TuiTabId, params: TabMountParams): Promise<MountedTabController> => {
-			if ((tab === "docs" || tab === "decisions") && (!currentScopeRoot || activeProjectId))
-				await activeCore.openLiveSession();
+			if (tab === "docs" || tab === "decisions") await activeCore.openLiveSession();
 			const ctx = buildTabContext();
 			const switcher = hasWorkspaceSwitcher()
 				? { currentId: activeProjectId ?? "__projects__", loadChoices: loadSwitcherChoices }
@@ -1068,15 +1080,9 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		const switchToTab = async (nextTab: TuiTabId, params: TabMountParams = {}, forceRemount = false) => {
 			if (shellClosed) return;
 			if (!forceRemount && nextTab === activeTab && activeController) return;
-
-			let resolvedTab = nextTab;
-			if (currentScopeRoot && !activeProjectId && resolvedTab !== "overview" && resolvedTab !== "statistics") {
-				const hasRepo = await ensureWorkspaceProject();
-				if (!hasRepo) {
-					resolvedTab = "overview";
-					if (activeTab === "overview" && activeController && !forceRemount) return;
-				}
-			}
+			// Await only when asking: activeTab must change before the first await, so the second key of a
+			// quick burst (Shift+Tab twice) moves on from the tab the first key chose.
+			if (needsProjectChoice(nextTab) && !(await chooseWorkspaceProject())) return;
 
 			const gen = ++mountGeneration;
 			if (taskSession && activeController) {
@@ -1091,19 +1097,19 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			const children = Array.isArray(viewport.children) ? [...(viewport.children as Array<{ destroy(): void }>)] : [];
 			for (const child of children) child.destroy();
 
-			activeTab = resolvedTab;
+			activeTab = nextTab;
 			const label = await resolveProjectLabel();
 			if (shellClosed || gen !== mountGeneration) return;
 
-			const tabTitle = TUI_TABS.find((t) => t.id === resolvedTab)?.label ?? "Backlog";
-			const mounted = await mountTab(resolvedTab, params);
+			const tabTitle = TUI_TABS.find((t) => t.id === nextTab)?.label ?? "Backlog";
+			const mounted = await mountTab(nextTab, params);
 			if (shellClosed || gen !== mountGeneration) {
 				mounted.destroy();
 				return;
 			}
 			activeController = mounted;
 			screen.title = formatTuiTitle(tabTitle, label);
-			topNav.update({ activeTab: resolvedTab, projectLabel: label, hasProjectSwitcher: hasWorkspaceSwitcher() });
+			topNav.update({ activeTab: nextTab, projectLabel: label, hasProjectSwitcher: hasWorkspaceSwitcher() });
 			screen.render();
 			void refreshBadges();
 		};

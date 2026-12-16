@@ -107,7 +107,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 );
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
-	"starts backlog board on Workspace Overview and Tab opens Kanban while Enter drills into nested workspaces",
+	"starts backlog board on Workspace Overview, asks which project Tab opens, and Enter drills into nested workspaces",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-nested-pty");
 		try {
@@ -130,6 +130,9 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 				["board"],
 				root,
 				{ question: "PROJECTS", keys: "\t" },
+				// The list shows Projects Home, the Acme Platform root, then Shop Storefront. Match "Switch" only:
+				// the terminal draws the title's space as a cursor move, so the stripped output reads "SwitchProject".
+				{ question: "Switch", keys: "jj\r" },
 				// The project ID is also in the overview. Wait for the board shortcut before quitting.
 				{ question: "[R]", keys: "q" },
 			);

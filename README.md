@@ -276,7 +276,7 @@ When `backlog browser` opens a workspace, it discovers nested projects recursive
 - **All Tasks**: unified filterable task list across every project with repository lineage badges.
 - **Per-project scope**: switch into any project from the sidebar switcher without restarting the server.
 
-From the workspace root, `backlog board` opens Overview. Press **Tab** to move through the nine tabs or **2** to go straight to Kanban. Use **R** from Kanban or Tasks to switch projects. In task details, press **Ctrl+G** to inspect linked architecture and **Esc** to return.
+From the workspace root, `backlog board` opens Overview. Press **Tab** or a number key to move through the nine tabs. Overview and Statistics show the whole workspace; the other tabs first ask which project to open. Use **R** from Kanban or Tasks to switch projects. In task details, press **Ctrl+G** to inspect linked architecture and **Esc** to return.
 
 Run `backlog workspace list` to find project keys. Use `backlog --project api board` to open a child's board or `backlog --project api task list` to list its tasks. Keep `--project api` on each command for that child. Use `--project .` for the workspace's own tasks.
 

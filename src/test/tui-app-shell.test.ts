@@ -1428,3 +1428,155 @@ describe("Milestones tab row for tasks without a milestone", () => {
 		}
 	});
 });
+
+describe("Project tabs at a workspace root ask which project to open", () => {
+	const DOWN = "\x1b[B";
+	let testDir: string;
+	let core: Core;
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-ask-project-"));
+		core = new Core(testDir);
+		await initializeFilesystemTestProject(core, "Apollo Studio");
+		const shopRoot = join(testDir, "shop");
+		await mkdir(shopRoot);
+		const shop = new Core(shopRoot);
+		await initializeFilesystemTestProject(shop, "Shop Web");
+		const { task } = await shop.createTaskFromInput({ title: "Choose the refund window" });
+		await shop.updateTaskFromInput(
+			task.id,
+			{ askQuestion: { body: "Seven or fourteen days?", author: "@agent" } },
+			false,
+			{ includeCrossBranch: false },
+		);
+		await shop.createTaskFromInput({ title: "Render cart summary" });
+		await addConfiguredSubprojects(testDir, ["./shop"]);
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	// The Switch Project list shows Projects Home, then the workspace root, then Shop Web.
+	const startWorkspaceShell = (initialTab: "overview" | "statistics") => {
+		const harness = createHeadlessHarness(148, 38);
+		const shell = runBacklogTuiShell({
+			core,
+			workspaceRoot: testDir,
+			initialTab,
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		return { harness, shell };
+	};
+
+	it("keeps the workspace Overview when the list opened by a key, Tab, a click or the command palette is closed with Esc", async () => {
+		const { harness, shell } = startWorkspaceShell("overview");
+		const clickTopBar = (label: string) => harness.click(harness.getLine(0).indexOf(label) + 2, 0);
+		const goToSettingsFromPalette = async () => {
+			clickTopBar("[Ctrl+P]");
+			await harness.waitFor(() => harness.getText().includes("Command Palette"));
+			harness.typeText("settings");
+			await harness.waitFor(() => harness.getText().includes("Go to Settings"));
+			harness.press("enter");
+		};
+		try {
+			await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Shop Web"));
+			for (const open of [
+				() => harness.typeText("2"),
+				() => harness.press("tab"),
+				() => clickTopBar("[6]Docs"),
+				goToSettingsFromPalette,
+			]) {
+				await open();
+				await harness.waitFor(() => harness.getText().includes("Switch Project"));
+				harness.press("escape");
+				await harness.waitFor(() => !harness.getText().includes("Switch Project"));
+				expect(harness.isTopTabActive("[1]Overview")).toBe(true);
+				expect(harness.getLine(0)).toContain("Apollo Studio ▾");
+			}
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("opens the requested tab for the project chosen in the list and names it in the top bar", async () => {
+		for (const { key, moves, tab, label, content } of [
+			{ key: "2", moves: 2, tab: "[2]Kanban", label: "Shop Web (shop)", content: "Render cart summary" },
+			{ key: "9", moves: 1, tab: "[9]Settings", label: "Apollo Studio (root)", content: "Apollo Studio" },
+		]) {
+			const { harness, shell } = startWorkspaceShell("overview");
+			try {
+				await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Shop Web"));
+				harness.typeText(key);
+				await harness.waitFor(() => harness.getText().includes("Switch Project"));
+				harness.typeText(DOWN.repeat(moves));
+				harness.press("enter");
+				await harness.waitFor(() => harness.isTopTabActive(tab) && harness.getLine(0).includes(label));
+				// The top bar names the project too, so look for the content below it.
+				const belowTopBar = harness.getLines().slice(1);
+				expect(belowTopBar.join("\n")).toContain(content);
+			} finally {
+				harness.typeText("q");
+				await shell;
+				harness.destroy();
+			}
+		}
+	});
+
+	it("asks for the project before a workspace Statistics drill-down opens its filtered Tasks", async () => {
+		const { harness, shell } = startWorkspaceShell("statistics");
+		const clickWaitingCard = () => {
+			const row = harness.getLines().findIndex((line) => line.includes("Waiting on You: 1"));
+			harness.click(harness.getLine(row).indexOf("Waiting on You: 1") + 2, row);
+		};
+		try {
+			await harness.waitFor(() => harness.getText().includes("Pulse & Flow"));
+			harness.typeText("]");
+			await harness.waitFor(() => harness.getText().includes("Waiting on You: 1"));
+			clickWaitingCard();
+			await harness.waitFor(() => harness.getText().includes("Switch Project"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("Switch Project"));
+			expect(harness.isTopTabActive("[8]Statistics")).toBe(true);
+			expect(harness.getLine(0)).toContain("Apollo Studio ▾");
+
+			clickWaitingCard();
+			await harness.waitFor(() => harness.getText().includes("Switch Project"));
+			harness.typeText(DOWN.repeat(2));
+			harness.press("enter");
+			await harness.waitFor(
+				() =>
+					harness.isTopTabActive("[3]Tasks") &&
+					harness.getLine(0).includes("Shop Web (shop)") &&
+					harness.getText().includes("Choose the refund window"),
+			);
+			expect(harness.getText()).not.toContain("Render cart summary");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("opens the workspace Overview when Projects Home is chosen in the list", async () => {
+		const { harness, shell } = startWorkspaceShell("statistics");
+		try {
+			await harness.waitFor(
+				() => harness.isTopTabActive("[8]Statistics") && harness.getText().includes("Pulse & Flow"),
+			);
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getText().includes("Projects Home"));
+			// Projects Home is the first entry and starts selected at the workspace.
+			harness.press("enter");
+			await harness.waitFor(() => harness.isTopTabActive("[1]Overview"));
+			expect(harness.getLine(0)).toContain("Apollo Studio ▾");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+});
