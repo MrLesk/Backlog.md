@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-15T22:23:18Z'
-updated_date: '2026-12-16T07:50:28Z'
+updated_date: '2026-12-16T07:54:57Z'
 field_updated_at:
   status: '2026-12-16T07:50:28.111Z'
   assignee: '2026-12-16T07:48:19.752Z'
-  content: '2026-12-16T07:50:28.111Z'
+  content: '2026-12-16T07:54:57.416Z'
 labels: []
 dependencies: []
 references:
@@ -26,6 +26,7 @@ modified_files:
   - src/web/components/WorkspaceOverview.tsx
   - src/web/components/Layout.tsx
   - src/test/web-project-overview.test.tsx
+  - src/test/tui-app-shell.test.ts
 type: bug
 ordinal: 612000
 workflow_history:
@@ -72,6 +73,8 @@ Use the shared waiting count across browser and terminal. Include every draft in
 
 <!-- SECTION:NOTES:BEGIN -->
 Reproduced 8 instead of 12 on two projects and the root. Count each task with a question, proposal and individual draft, use the same terminal waiting rows for the badge, and link root drafts to /projects/@root/drafts. Types, Biome, 115 focused checks, 60 affected follow-up checks and hygiene passed.
+
+The 80-column terminal resize check has one proposal and one draft. Verified both contribute to Waiting while Drafts stays at one. All 34 shell checks passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

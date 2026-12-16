@@ -375,7 +375,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		try {
 			await harness.waitFor(() => harness.getText().includes(draft.id));
 			const pulse = harness.getLines().find((line) => line.includes("Active:"));
-			expect(pulse).toContain("Waiting: 1");
+			expect(pulse).toContain("Waiting: 2");
 			expect(pulse).toContain("Drafts: 1");
 			expect(harness.getText()).toContain("… (proposed decision)");
 			expect(harness.getText()).toContain("… (draft)");
