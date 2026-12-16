@@ -462,6 +462,7 @@ export default function TasksPage({
 							) : layout === "list" ? (
 								<TaskList
 									tasks={visibleTasks}
+									recordState={recordState}
 									nesting={nesting}
 									statuses={statuses}
 									priorities={availablePriorities}

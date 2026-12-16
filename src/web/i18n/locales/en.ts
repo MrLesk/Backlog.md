@@ -213,6 +213,8 @@ export const en = {
 	"tasks.loadingTasks": "Loading tasks",
 	"tasks.noTasksMatch": "No tasks match these filters",
 	"tasks.noTasksYet": "No tasks yet",
+	"tasks.noCompletedTasks": "No finished tasks have been moved off the board yet. Use “{cleanup}” to move them here.",
+	"tasks.noArchivedTasks": "No archived tasks",
 	"tasks.filterExcludeStatus": "Exclude status",
 	"tasks.noStatuses": "No statuses",
 	"tasks.clearStatusFilter": "Clear status filter",

@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
-import type { Task } from "../../types";
+import type { Task, TaskRecordState } from "../../types";
 import { sectionTasks, sortTasks } from "../../utils/task-sorting.ts";
 import { newestOpenQuestion } from "../../utils/task-questions.ts";
 import { findTopLevelTasks } from "../../utils/task-subtasks.ts";
 import { getTerminalStatus } from "../../utils/terminal-status.ts";
 import { useI18n } from "../contexts/I18nContext";
+import type { TranslationKey } from "../i18n";
 import {
 	readSubtaskLevel,
 	type SubtaskLevels,
@@ -27,6 +28,8 @@ import TaskTags from "./TaskTags";
 interface TaskListProps {
 	/** The tasks to show, already narrowed by the filters of the page. */
 	tasks: Task[];
+	/** The tab of the page the tasks come from; it decides what an empty list says. */
+	recordState: TaskRecordState;
 	/** Which tasks are subtasks of which, among every task and among the tasks the filters keep. */
 	nesting: TaskNesting;
 	statuses: string[];
@@ -50,6 +53,17 @@ interface TaskListProps {
 }
 
 /**
+ * What an empty list says on each tab. Completed and Archived hold only tasks moved off the board, so an empty one
+ * says what is missing there instead of calling the project empty. The Completed text names the cleanup that moves
+ * finished tasks there through {cleanup}, filled in with the label of the cleanup button.
+ */
+const EMPTY_LIST_TEXT: Record<TaskRecordState, TranslationKey> = {
+	active: "tasks.noTasksYet",
+	completed: "tasks.noCompletedTasks",
+	archived: "tasks.noArchivedTasks",
+};
+
+/**
  * The List layout of the Tasks page: one group per status and one row per task. Groups and their order come from
  * the shared task list functions, so the list matches `backlog task list --plain`: configured statuses in workflow
  * order, then any other status, and inside a group ordinal, then priority, then ID. A subtask whose parent is in the
@@ -57,6 +71,7 @@ interface TaskListProps {
  */
 export default function TaskList({
 	tasks,
+	recordState,
 	nesting,
 	statuses,
 	priorities,
@@ -82,13 +97,17 @@ export default function TaskList({
 		);
 	}
 
-	// The page says when its filters match nothing, so an empty list here means the project has no tasks.
+	// The page says when its filters match nothing, so an empty list here means the open tab has no tasks.
 	const groups = sectionTasks(sortTasks(tasks, undefined, priorities), undefined, statuses).map((group) => ({
 		...group,
 		topLevelTasks: findTopLevelTasks(group.tasks, nesting.visible),
 	}));
 	if (groups.length === 0) {
-		return <p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("tasks.noTasksYet")}</p>;
+		return (
+			<p className="panel-gutter py-10 text-center text-sm text-ink-2">
+				{t(EMPTY_LIST_TEXT[recordState], { cleanup: t("cleanup.buttonLabel") })}
+			</p>
+		);
 	}
 
 	const finalStatus = getTerminalStatus(statuses);

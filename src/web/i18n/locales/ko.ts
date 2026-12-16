@@ -210,6 +210,8 @@ export const ko = {
 	"tasks.loadingTasks": "작업 불러오는 중",
 	"tasks.noTasksMatch": "필터와 일치하는 작업이 없습니다",
 	"tasks.noTasksYet": "아직 작업이 없습니다",
+	"tasks.noCompletedTasks": "보드에서 옮겨진 완료 작업이 아직 없습니다. ‘{cleanup}’을(를) 사용해 이곳으로 옮기세요.",
+	"tasks.noArchivedTasks": "보관된 작업 없음",
 	"tasks.filterExcludeStatus": "상태 제외",
 	"tasks.noStatuses": "상태 없음",
 	"tasks.clearStatusFilter": "상태 필터 초기화",

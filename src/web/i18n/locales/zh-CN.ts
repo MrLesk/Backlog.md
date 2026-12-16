@@ -209,6 +209,8 @@ export const zhCN = {
 	"tasks.loadingTasks": "正在加载任务",
 	"tasks.noTasksMatch": "没有符合当前筛选条件的任务",
 	"tasks.noTasksYet": "暂无任务",
+	"tasks.noCompletedTasks": "还没有已完成的任务移出看板。使用“{cleanup}”将它们移到这里。",
+	"tasks.noArchivedTasks": "无已归档任务",
 	"tasks.filterExcludeStatus": "排除状态",
 	"tasks.noStatuses": "无状态",
 	"tasks.clearStatusFilter": "清除状态筛选",

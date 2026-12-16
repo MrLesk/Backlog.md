@@ -209,6 +209,9 @@ export const fr = {
 	"tasks.loadingTasks": "Chargement des tâches",
 	"tasks.noTasksMatch": "Aucune tâche ne correspond à ces filtres",
 	"tasks.noTasksYet": "Aucune tâche pour le moment",
+	"tasks.noCompletedTasks":
+		"Aucune tâche terminée n'a encore été retirée du tableau. Utilisez « {cleanup} » pour les déplacer ici.",
+	"tasks.noArchivedTasks": "Aucune tâche archivée",
 	"tasks.filterExcludeStatus": "Exclure le statut",
 	"tasks.noStatuses": "Aucun statut",
 	"tasks.clearStatusFilter": "Effacer le filtre de statut",

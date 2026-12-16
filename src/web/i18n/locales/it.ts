@@ -210,6 +210,9 @@ export const it = {
 	"tasks.loadingTasks": "Caricamento attività",
 	"tasks.noTasksMatch": "Nessuna attività corrisponde a questi filtri",
 	"tasks.noTasksYet": "Ancora nessuna attività",
+	"tasks.noCompletedTasks":
+		"Nessuna attività terminata è ancora stata spostata fuori dalla bacheca. Usa «{cleanup}» per spostarle qui.",
+	"tasks.noArchivedTasks": "Nessuna attività archiviata",
 	"tasks.filterExcludeStatus": "Escludi stato",
 	"tasks.noStatuses": "Nessuno stato",
 	"tasks.clearStatusFilter": "Cancella filtro stato",

@@ -210,6 +210,9 @@ export const es = {
 	"tasks.loadingTasks": "Cargando tareas",
 	"tasks.noTasksMatch": "Ninguna tarea coincide con estos filtros",
 	"tasks.noTasksYet": "Aún no hay tareas",
+	"tasks.noCompletedTasks":
+		"Aún no se ha movido ninguna tarea terminada fuera del tablero. Usa «{cleanup}» para moverlas aquí.",
+	"tasks.noArchivedTasks": "No hay tareas archivadas",
 	"tasks.filterExcludeStatus": "Excluir estado",
 	"tasks.noStatuses": "Sin estados",
 	"tasks.clearStatusFilter": "Limpiar filtro de estado",

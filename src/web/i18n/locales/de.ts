@@ -211,6 +211,9 @@ export const de = {
 	"tasks.loadingTasks": "Aufgaben werden geladen",
 	"tasks.noTasksMatch": "Keine Aufgaben entsprechen diesen Filtern",
 	"tasks.noTasksYet": "Noch keine Aufgaben",
+	"tasks.noCompletedTasks":
+		"Noch wurden keine erledigten Aufgaben vom Board verschoben. Mit „{cleanup}“ verschiebst du sie hierher.",
+	"tasks.noArchivedTasks": "Keine archivierten Aufgaben",
 	"tasks.filterExcludeStatus": "Status ausschließen",
 	"tasks.noStatuses": "Keine Status",
 	"tasks.clearStatusFilter": "Statusfilter zurücksetzen",

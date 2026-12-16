@@ -211,6 +211,9 @@ export const ja = {
 	"tasks.loadingTasks": "タスクを読み込み中",
 	"tasks.noTasksMatch": "条件に一致するタスクがありません",
 	"tasks.noTasksYet": "タスクはまだありません",
+	"tasks.noCompletedTasks":
+		"ボードから移された完了済みタスクはまだありません。「{cleanup}」を使うと、ここに移動できます。",
+	"tasks.noArchivedTasks": "アーカイブされたタスクはありません",
 	"tasks.filterExcludeStatus": "除外ステータス",
 	"tasks.noStatuses": "ステータスなし",
 	"tasks.clearStatusFilter": "ステータスフィルターを解除",

@@ -210,6 +210,9 @@ export const ptBR = {
 	"tasks.loadingTasks": "Carregando tarefas",
 	"tasks.noTasksMatch": "Nenhuma tarefa corresponde a estes filtros",
 	"tasks.noTasksYet": "Ainda não há tarefas",
+	"tasks.noCompletedTasks":
+		"Nenhuma tarefa finalizada foi movida para fora do quadro ainda. Use “{cleanup}” para movê-las para cá.",
+	"tasks.noArchivedTasks": "Nenhuma tarefa arquivada",
 	"tasks.filterExcludeStatus": "Excluir status",
 	"tasks.noStatuses": "Sem status",
 	"tasks.clearStatusFilter": "Limpar filtro de status",

@@ -878,4 +878,26 @@ describe("List task links", () => {
 			apiClient.fetchTasks = originalFetchTasks;
 		}
 	});
+
+	it("says what an empty Completed or Archived tab is missing instead of calling the project empty", async () => {
+		const originalFetchTasks = apiClient.fetchTasks;
+		apiClient.fetchTasks = (async () => []) as typeof apiClient.fetchTasks;
+
+		try {
+			const container = renderPage("/tasks", { tasks: [] });
+			expect(container.textContent).toContain("No tasks yet");
+
+			await click(button(container, "Completed"));
+			await waitFor(() => (container.textContent ?? "").includes("off the board"));
+			// The text names the cleanup by its button, the one that moves finished tasks to Completed.
+			expect(container.textContent).toContain("Clean up old tasks");
+			expect(container.textContent).not.toContain("No tasks yet");
+
+			await click(button(container, "Archived"));
+			await waitFor(() => (container.textContent ?? "").includes("No archived tasks"));
+			expect(container.textContent).not.toContain("No tasks yet");
+		} finally {
+			apiClient.fetchTasks = originalFetchTasks;
+		}
+	});
 });
