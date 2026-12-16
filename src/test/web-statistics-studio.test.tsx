@@ -754,7 +754,7 @@ describe("Web Statistics Studio 2.0", () => {
 		try {
 			setupDom();
 			await renderIn("en");
-			expect(tileMeta("Waiting on you")).toBe("1 question · 0 decisions");
+			expect(tileMeta("Waiting on you")).toBe("1 question · 0 decisions · 1 draft");
 			expect(tileMeta("Execution risk")).toBe("1 collision · 0 stale WIP · 0 overdue");
 			expect(await nowBlockTexts("Now")).toEqual({
 				caption: "Live board queue",
@@ -765,7 +765,7 @@ describe("Web Statistics Studio 2.0", () => {
 
 			// French takes the singular for 0 as well.
 			await renderIn("fr");
-			expect(tileMeta("En attente de vous")).toBe("1 question · 0 décision");
+			expect(tileMeta("En attente de vous")).toBe("1 question · 0 décision · 1 brouillon");
 			expect(tileMeta("Risque d'exécution")).toBe("1 collision · 0 inactive en cours · 0 en retard");
 			expect(await nowBlockTexts("Maintenant")).toEqual({
 				caption: "File du tableau en direct",

@@ -175,7 +175,7 @@ export function buildLiveNowActionCards(snapshot: StatisticsSnapshot): LiveTuiAc
 			id: "waiting",
 			title: "Waiting on You",
 			count: summary.waitingOnHumanCount,
-			detail: `${questions} ${questions === 1 ? "question" : "questions"} · ${decisions} ${decisions === 1 ? "decision" : "decisions"}`,
+			detail: `${questions} ${questions === 1 ? "question" : "questions"} · ${decisions} ${decisions === 1 ? "decision" : "decisions"} · ${waiting.draftCount} ${waiting.draftCount === 1 ? "draft" : "drafts"}`,
 			tone: summary.waitingOnHumanCount > 0 ? "waiting" : "muted",
 		},
 		{

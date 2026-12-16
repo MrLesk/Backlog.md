@@ -591,6 +591,7 @@ function LiveActionCards({
 					meta={[
 						tPlural(waiting.openQuestionsCount, "stats.questionCountOne", "stats.questionCountOther"),
 						tPlural(waiting.proposedDecisionsCount, "stats.decisionCountOne", "stats.decisionCountOther"),
+						tPlural(waiting.draftCount, "overview.draftOne", "overview.draftOther"),
 					].join(" · ")}
 					tone={summary.waitingOnHumanCount > 0 ? "you" : "default"}
 					link={needsYouLink}

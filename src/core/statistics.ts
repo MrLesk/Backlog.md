@@ -8,6 +8,7 @@ import { canonicalTaskId } from "../utils/task-id.ts";
 import { unansweredQuestions } from "../utils/task-questions.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 import { isInitialStatus } from "../utils/terminal-status.ts";
+import { countWaiting } from "./overview.ts";
 import {
 	emptyStageBreakdown,
 	projectDistributions,
@@ -564,8 +565,7 @@ function summarizeWaiting({
 	decisions.sort((a, b) => b.waitingDays - a.waitingDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
 	drafts.sort((a, b) => b.ageDays - a.ageDays || a.id.localeCompare(b.id, undefined, { numeric: true }));
 	return {
-		// Count a task once even when it has several questions. Drafts have their own queue.
-		total: questions.length + decisions.length,
+		total: countWaiting(questions.length, decisions.length, drafts.length),
 		openQuestionsCount: questions.reduce((count, row) => count + 1 + row.additionalQuestions, 0),
 		tasksWithQuestionsCount: questions.length,
 		downstreamBlockedByQuestionsCount,

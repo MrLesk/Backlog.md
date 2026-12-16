@@ -490,7 +490,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			stalledWipCount: 1,
 			overdueCount: 1,
 			openBugCount: 1,
-			waitingOnHumanCount: 2,
+			waitingOnHumanCount: 3,
 			draftCount: 1,
 		});
 
@@ -505,9 +505,9 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			dependentIds: ["BACK-2", "BACK-3"],
 		});
 
-		// Human question cascade: BACK-1 has an open question and transitively holds up 2 downstream tasks; drafts stay separate
+		// Human question cascade: BACK-1 has an open question and transitively holds up 2 downstream tasks
 		expect(snap.waiting).toMatchObject({
-			total: 2,
+			total: 3,
 			openQuestionsCount: 1,
 			downstreamBlockedByQuestionsCount: 2,
 			proposedDecisionsCount: 1,
@@ -964,7 +964,7 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 			expect(snap.summary.inProgressCount).toBe(1);
 			expect(snap.summary.readyCount).toBe(1);
 			expect(snap.summary.blockedCount).toBe(1);
-			expect(snap.summary.waitingOnHumanCount).toBe(1); // 1 task with question + 0 decisions (drafts tracked separately)
+			expect(snap.summary.waitingOnHumanCount).toBe(3); // One task with a question and two drafts
 			expect(snap.waiting.draftCount).toBe(2);
 			expect(snap.bottlenecks.unblockers.total).toBe(1);
 			expect(snap.bottlenecks.unblockers.items[0]?.id).toBe("BACK-14");

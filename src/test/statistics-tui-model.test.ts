@@ -124,7 +124,7 @@ describe("Statistics TUI 2.0 responsive layout, analytical builders, and in-memo
 		const cardsNoDrafts = buildLiveNowActionCards(snap);
 		expect(cardsNoDrafts.map((c) => c.id)).toEqual(["waiting", "blocked", "risk", "ready"]);
 		// Each count agrees with its noun: one proposed decision, no questions, no collisions.
-		expect(cardsNoDrafts.find((c) => c.id === "waiting")?.detail).toBe("0 questions · 1 decision");
+		expect(cardsNoDrafts.find((c) => c.id === "waiting")?.detail).toBe("0 questions · 1 decision · 0 drafts");
 		expect(cardsNoDrafts.find((c) => c.id === "risk")?.detail).toBe("0 collisions · 0 stale · 0 overdue");
 		const oneCollision = computeProjectStatistics({
 			referenceDate: new Date("2026-12-08T12:00:00Z"),
