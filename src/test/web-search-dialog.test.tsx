@@ -489,6 +489,35 @@ describe("search dialog in a workspace", () => {
 		return loads;
 	};
 
+	it("selects the workspace task first and opens root records on the workspace pages", async () => {
+		const rootTask = task("ORB-1", "Check billing", "In Progress");
+		const results: SearchResult[] = [
+			{ type: "task", task: rootTask, score: 0.1 },
+			{ type: "document", document: numbering, score: 0.3 },
+			{ type: "decision", decision: inAccount, score: 0.4 },
+		];
+		await render(
+			<WorkspaceProvider projects={PROJECTS} rootName="Orbit">
+				<SideNavigation statuses={STATUSES} />
+			</WorkspaceProvider>,
+			{ path: "/", answer: url => {
+				if (url.pathname === "/projects/@root/api/search") return Response.json(results);
+				if (url.pathname === "/projects/@root/api/statuses") return Response.json(STATUSES);
+				return answerProjects(url);
+			}},
+		);
+		const pageLoads = recordPageLoads();
+		await openSearch();
+		await typeQuery("ORB-1");
+		expect(chosen()?.textContent).toContain("ORB-1");
+		expect(options().slice(1, 3).map(link => link.getAttribute("href"))).toEqual([
+			"/workspace/documentation/2/invoice-numbering-rules",
+			"/workspace/decisions/1/show-invoices-in-the-account",
+		]);
+		await press(field(), "Enter");
+		expect(pageLoads).toEqual(["/projects/@root/board/ORB-1/check-billing"]);
+	});
+
 	it("searches every project the browser can open at once, each with its own search, and lists them together", async () => {
 		// Orchard answers last.
 		const orchardAnswer = Promise.withResolvers<Response>();
