@@ -96,17 +96,17 @@ if (input.isTTY && typeof input.setRawMode === "function") {
 }
 input.resume();
 input.on("data", (chunk) => {
-	if (!keyLogFile) {
-		return;
+	if (keyLogFile) {
+		const bytes = Array.from(chunk.values());
+		appendFileSync(keyLogFile, \`DATA:\${bytes.join(",")}\\n\`);
 	}
-	const bytes = Array.from(chunk.values());
-	appendFileSync(keyLogFile, \`DATA:\${bytes.join(",")}\\n\`);
+	// Quit on "q" like a real editor, not on a timer: a timer races the
+	// script's next key, which must reach Backlog after the editor has closed.
+	if (chunk.includes("q")) {
+		process.exit(0);
+	}
 });
 process.stdout.write("__EDITOR_READY__\\n");
-
-setTimeout(() => {
-	process.exit(0);
-}, 1200);
 `,
 	);
 
@@ -169,6 +169,8 @@ expect {
 if {"${options.scenario}" eq "board"} { close [open .git/index.lock {WRONLY CREAT EXCL}] }
 send -- "\\033\\[A"
 sleep 0.2
+# The first q closes the editor. The second q quits Backlog once its save
+# has finished.
 send -- "q"
 sleep 1.0
 send -- "q"
