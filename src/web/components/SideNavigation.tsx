@@ -221,16 +221,18 @@ const SideNavigation = memo(function SideNavigation({
 				<Icon />
 				{!isCollapsed && (
 					<>
-						<span className="ml-3 text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
-						{count && <span className="ml-auto text-xs text-ink-3">{count}</span>}
+						<span className="ml-3 truncate whitespace-nowrap text-sm lg:ml-[9px] lg:text-[13px]">{label}</span>
+						{count && <span className="ml-auto shrink-0 text-xs text-ink-3">{count}</span>}
 					</>
 				)}
 			</NavLink>
 		</li>
 	));
 
-	const desktopSidebarSize = isCollapsed ? 'w-16' : 'w-56 shrink-0';
-	const sidebarSize = onCloseDrawer ? 'h-full w-full' : `min-h-full transition-all duration-300 ${desktopSidebarSize}`;
+	const desktopSidebarSize = isCollapsed ? 'w-16 shrink-0' : 'w-56 shrink-0';
+	const sidebarSize = onCloseDrawer
+		? 'h-full w-full'
+		: `min-h-full overflow-x-hidden transition-[width] duration-200 ease-[var(--ease-out-expo)] motion-reduce:transition-none ${desktopSidebarSize}`;
 
 	return (
 		<ErrorBoundary>
@@ -372,9 +374,11 @@ const SideNavigation = memo(function SideNavigation({
 			<Tooltip id="sidebar-tooltip" place="right" className="z-20" />
 			{/* The dialog goes into the body: on a narrow screen the sidebar sits inside the drawer's dialog element, which
 			    hides everything in it once it closes. */}
-			{searchOpen &&
+			{canSearch &&
+				typeof document !== 'undefined' &&
 				createPortal(
 					<SearchDialog
+						isOpen={searchOpen}
 						query={searchQuery}
 						onQueryChange={setSearchQuery}
 						statuses={statuses}

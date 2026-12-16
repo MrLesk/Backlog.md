@@ -30,7 +30,8 @@ import TaskQuestions from "./TaskQuestions";
 import TaskReferences from "./TaskReferences";
 import TaskFileViewer from "./TaskFileViewer";
 import { useOpenTask } from "./TaskLink";
-import TaskPageLayout, { PRIMARY_BUTTON, SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
+import TaskPageLayout, { TaskSection } from "./TaskPageLayout";
+import { Button, EditPencilIcon, SpinnerIcon } from "./ui";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
 import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
@@ -1158,12 +1159,17 @@ export default function TaskDetails({
 
   const editActions = (
     <>
-      <button type="button" onClick={handleCancelEdit} disabled={demoting || saving || commentSaving} className={SECONDARY_BUTTON}>
+      <Button variant="secondary" onClick={handleCancelEdit} disabled={demoting || saving || commentSaving}>
         {t("common.cancel")}
-      </button>
-      <button type="button" onClick={() => void handleSave()} disabled={saving || saveBlocked || (isCreateMode && !title.trim())} className={PRIMARY_BUTTON}>
+      </Button>
+      <Button
+        variant="primary"
+        loading={saving}
+        disabled={saveBlocked || (isCreateMode && !title.trim())}
+        onClick={() => void handleSave()}
+      >
         {saving ? t("common.savingEllipsis") : isCreateMode ? t("common.create") : t("common.save")}
-      </button>
+      </Button>
     </>
   );
 
@@ -1345,12 +1351,14 @@ export default function TaskDetails({
   const pageActions = isEditing ? (
     editActions
   ) : canEditPreview ? (
-    <button type="button" onClick={() => setMode("edit")} disabled={demoting} className={SECONDARY_BUTTON}>
-      <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-        <path d="M10.8 2.8 13.2 5.2 5.5 12.9 2.5 13.5l.6-3zM9.5 4.1l2.4 2.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      </svg>
+    <Button
+      variant="secondary"
+      leadingIcon={<EditPencilIcon />}
+      disabled={demoting}
+      onClick={() => setMode("edit")}
+    >
       {t("common.edit")}
-    </button>
+    </Button>
   ) : canRestore || canDelete ? (
     <ArchivedRecordActions
       canRestore={canRestore}
@@ -1399,8 +1407,10 @@ export default function TaskDetails({
             type="button"
             onClick={() => void handleRefreshTask()}
             disabled={refreshing}
-            className="rounded-control border border-you px-3 py-1.5 font-medium transition-opacity duration-200 hover:opacity-80 focus-ring disabled:opacity-50"
+            aria-busy={refreshing || undefined}
+            className="inline-flex items-center gap-1.5 rounded-control border border-you px-3 py-1.5 font-medium transition-opacity duration-200 hover:opacity-80 focus-ring disabled:opacity-50"
           >
+            {refreshing && <SpinnerIcon className="size-3.5 shrink-0" />}
             {refreshing ? t("taskDetails.refreshing") : t("taskDetails.refreshAndDiscard")}
           </button>
         </div>

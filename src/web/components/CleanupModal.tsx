@@ -5,7 +5,7 @@ import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
 import Modal from "./Modal";
 import StoredDate from "./StoredDate";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
+import { Button, SpinnerIcon } from "./ui";
 
 interface CleanupModalProps {
 	isOpen: boolean;
@@ -164,8 +164,9 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 
 				{/* Loading Preview */}
 				{isLoadingPreview && (
-					<div className="text-center py-4">
-						<div className="text-ink-2">{t("cleanup.loadingPreview")}</div>
+					<div className="flex items-center justify-center gap-2 py-4 text-sm text-ink-2">
+						<SpinnerIcon />
+						<span>{t("cleanup.loadingPreview")}</span>
 					</div>
 				)}
 
@@ -225,39 +226,32 @@ const CleanupModal: React.FC<CleanupModalProps> = ({ isOpen, onClose, onSuccess,
 
 				{/* Action Buttons */}
 				<div className="flex justify-end gap-2">
-					<button
-						type="button"
-						onClick={handleClose}
-						disabled={isExecuting}
-						className={SECONDARY_BUTTON}
-					>
+					<Button variant="secondary" onClick={handleClose} disabled={isExecuting}>
 						{t("common.cancel")}
-					</button>
+					</Button>
 
 					{selectedAge !== null && previewCount > 0 && (
 						<>
 							{!showConfirmation ? (
-								<button
-									type="button"
+								<Button
+									variant="primary"
 									onClick={() => {
 										if (selection.phase === "preview") setSelection({ ...selection, phase: "confirm" });
 									}}
 									disabled={isLoadingPreview || isExecuting}
-									className={PRIMARY_BUTTON}
 								>
 									{t("common.continue")}
-								</button>
+								</Button>
 							) : (
-								<button
-									type="button"
+								<Button
+									variant="primary"
+									loading={isExecuting}
 									onClick={handleExecuteCleanup}
-									disabled={isExecuting}
-									className={PRIMARY_BUTTON}
 								>
 									{isExecuting
 										? t("cleanup.archiving")
 										: tPlural(previewCount, "cleanup.archiveOne", "cleanup.archiveOther")}
-								</button>
+								</Button>
 							)}
 						</>
 					)}

@@ -1,0 +1,273 @@
+/* Backlog 2.0 Web UI motion system: enter/exit keyframes, surface state bindings, and reduced-motion rules.
+   Open animations use `backwards` fill mode so resting elements revert to `transform: none` after entrance,
+   preserving viewport positioning for any `position: fixed` descendants. Exit animations use `forwards` fill
+   mode until `usePresence` unmounts the departing DOM node on `animationend`. */
+
+@keyframes ui-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes ui-fade-out {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes ui-sheet-in-right {
+	from {
+		opacity: 0.92;
+		transform: translate3d(100%, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes ui-sheet-out-right {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		opacity: 0.92;
+		transform: translate3d(100%, 0, 0);
+	}
+}
+
+@keyframes ui-sheet-in-left {
+	from {
+		opacity: 0.92;
+		transform: translate3d(-100%, 0, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+@keyframes ui-sheet-out-left {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+	to {
+		opacity: 0.92;
+		transform: translate3d(-100%, 0, 0);
+	}
+}
+
+@keyframes ui-dialog-in {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 6px, 0) scale(0.975);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes ui-dialog-out {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(0, 4px, 0) scale(0.985);
+	}
+}
+
+@keyframes ui-popover-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+
+@keyframes ui-popover-out {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
+
+@keyframes ui-toast-in {
+	from {
+		opacity: 0;
+		transform: translate3d(16px, -4px, 0) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+@keyframes ui-toast-out {
+	from {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: translate3d(16px, 0, 0) scale(0.98);
+	}
+}
+
+@keyframes ui-collapse-in {
+	from {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+	to {
+		grid-template-rows: 1fr;
+		opacity: 1;
+	}
+}
+
+@keyframes ui-collapse-out {
+	from {
+		grid-template-rows: 1fr;
+		opacity: 1;
+	}
+	to {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+}
+
+@keyframes ui-panel-swap-in {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 3px, 0);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+	}
+}
+
+.ui-backdrop[data-state="open"] {
+	animation: ui-fade-in 200ms var(--ease-out-expo) backwards;
+}
+
+.ui-backdrop[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-fade-out 170ms var(--ease-in-quart) forwards;
+}
+
+.ui-sheet-right[data-state="open"] {
+	animation: ui-sheet-in-right 240ms var(--ease-out-expo) backwards;
+}
+
+.ui-sheet-right[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-sheet-out-right 170ms var(--ease-in-quart) forwards;
+}
+
+.ui-sheet-left[data-state="open"] {
+	animation: ui-sheet-in-left 230ms var(--ease-out-expo) backwards;
+}
+
+.ui-sheet-left[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-sheet-out-left 165ms var(--ease-in-quart) forwards;
+}
+
+.ui-dialog[data-state="open"] {
+	animation: ui-dialog-in 185ms var(--ease-out-expo) backwards;
+}
+
+.ui-dialog[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-dialog-out 135ms var(--ease-in-quart) forwards;
+}
+
+.ui-popover[data-state="open"] {
+	animation: ui-popover-in 140ms var(--ease-out-expo) backwards;
+}
+
+.ui-popover[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-popover-out 100ms var(--ease-in-quart) forwards;
+}
+
+.ui-toast[data-state="open"] {
+	animation: ui-toast-in 220ms var(--ease-out-expo) backwards;
+}
+
+.ui-toast[data-state="closed"] {
+	pointer-events: none;
+	animation: ui-toast-out 150ms var(--ease-in-quart) forwards;
+}
+
+.ui-collapsible {
+	display: grid;
+	grid-template-rows: 1fr;
+}
+
+.ui-collapsible[data-state="open"] {
+	animation: ui-collapse-in 180ms var(--ease-out-expo) backwards;
+}
+
+.ui-collapsible[data-state="closed"] {
+	pointer-events: none;
+	grid-template-rows: 0fr;
+	animation: ui-collapse-out 140ms var(--ease-in-quart) forwards;
+}
+
+.ui-collapsible-inner {
+	min-height: 0;
+}
+
+.ui-segmented-thumb[data-animate="true"] {
+	transition:
+		transform 180ms var(--ease-out-expo),
+		width 180ms var(--ease-out-expo),
+		height 180ms var(--ease-out-expo);
+}
+
+.ui-view-enter {
+	animation: ui-fade-in 140ms var(--ease-out-expo) backwards;
+}
+
+.ui-panel-swap {
+	animation: ui-panel-swap-in 130ms var(--ease-out-expo) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ui-backdrop,
+	.ui-sheet-right,
+	.ui-sheet-left,
+	.ui-dialog,
+	.ui-popover,
+	.ui-toast,
+	.ui-collapsible,
+	.ui-view-enter,
+	.ui-panel-swap {
+		animation: none !important;
+	}
+
+	.ui-segmented-thumb,
+	.checkbox,
+	.checkbox::before {
+		transition: none !important;
+	}
+}

@@ -6,7 +6,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { splitProjectReference } from "../../utils/record-reference";
 import { RecordLink } from "./RecordProjects";
-import { INPUT_FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
+import { Button, INPUT_FIELD } from "./ui";
 
 const TEXTAREA_FIELD =
 	"w-full rounded-control border border-line bg-surface px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-3 transition-colors duration-200 focus-ring";
@@ -134,22 +134,23 @@ export function QuestionDecision({
 	if (!canWrite || (resolved && !resolved.canPromote)) return null;
 	if (!edit)
 		return (
-			<button
+			<Button
 				ref={promoteButton}
-				type="button"
-				className={`${SECONDARY_BUTTON} text-accent-text`}
+				variant="secondary"
+				className="text-accent-text"
 				onClick={() => {
 					setEdit({ title: (question.body.split("\n", 1)[0] ?? "").trim(), decision: question.answer?.body ?? "" });
 					setError("");
 				}}
 			>
 				{t("taskDetails.promoteToDecision")}
-			</button>
+			</Button>
 		);
 
 	return (
 		<form
 			aria-label={t("taskDetails.promoteToDecision")}
+			className="ui-panel-swap"
 			onSubmit={async (event) => {
 				event.preventDefault();
 				if (saving || !edit.title.trim() || !edit.decision.trim()) return;
@@ -195,16 +196,17 @@ export function QuestionDecision({
 					</p>
 				)}
 				<div className="flex flex-wrap gap-2">
-					<button
+					<Button
 						type="submit"
+						variant="primary"
+						loading={saving}
 						disabled={!edit.title.trim() || !edit.decision.trim()}
-						className={PRIMARY_BUTTON}
 					>
 						{t("taskDetails.createProjectDecision")}
-					</button>
-					<button type="button" className={SECONDARY_BUTTON} onClick={() => setEdit(null)}>
+					</Button>
+					<Button variant="secondary" disabled={saving} onClick={() => setEdit(null)}>
 						{t("common.cancel")}
-					</button>
+					</Button>
 				</div>
 			</fieldset>
 		</form>

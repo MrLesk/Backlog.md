@@ -28,6 +28,7 @@ import {
 } from "./OverviewPrimitives";
 import { ProjectMark, TaskPrefix } from "./ProjectMark";
 import TaskLink from "./TaskLink";
+import { Collapsible } from "./ui";
 
 function ProjectCard({ project }: { project: WorkspaceProjectView }) {
 	const { t } = useI18n();
@@ -280,7 +281,7 @@ export default function WorkspaceOverview({
 									collapsed={draftsCollapsed}
 									onToggle={toggleDraftsCollapsed}
 								/>
-								{!draftsCollapsed && draftRows}
+								<Collapsible open={!draftsCollapsed}>{draftRows}</Collapsible>
 							</>
 						)}
 					</div>
@@ -327,17 +328,15 @@ export default function WorkspaceOverview({
 				</section>
 			)}
 
-			{reviewTarget && (
-				<DecisionReviewDrawer
-					decision={reviewTarget.decision}
-					project={reviewTarget.project}
-					onClose={() => setReviewTarget(null)}
-					onResolved={() => {
-						setReviewTarget(null);
-						workspace?.refreshAll();
-					}}
-				/>
-			)}
+			<DecisionReviewDrawer
+				decision={reviewTarget?.decision ?? null}
+				project={reviewTarget?.project}
+				onClose={() => setReviewTarget(null)}
+				onResolved={() => {
+					setReviewTarget(null);
+					workspace?.refreshAll();
+				}}
+			/>
 		</div>
 	);
 }

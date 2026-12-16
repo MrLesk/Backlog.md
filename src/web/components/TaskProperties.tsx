@@ -184,6 +184,7 @@ export default function TaskProperties({
           value={typeSelectionValue}
           choices={typeChoices}
           onChange={(value) => onTypeChange(value)}
+          saving={isTypeUpdating}
           disabled={isTypeUpdating}
           describedBy={typeUpdateError ? typeErrorId : undefined}
           invalid={Boolean(typeUpdateError)}

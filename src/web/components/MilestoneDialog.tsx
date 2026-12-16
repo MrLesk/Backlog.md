@@ -1,7 +1,7 @@
 import { type FormEvent, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
 import Modal from "./Modal";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 /** A field of the milestone dialogs: this one, and the remove dialog's choice of milestone (MilestonesPage). */
 export const DIALOG_FIELD = "w-full rounded-control border border-line bg-surface px-3 py-2 text-sm text-ink focus-ring";
@@ -89,12 +89,12 @@ export default function MilestoneDialog({ milestone, onClose, onSave }: Mileston
 					/>
 				</div>
 				<div className="flex justify-end gap-2">
-					<button type="button" onClick={onClose} className={SECONDARY_BUTTON}>
+					<Button variant="secondary" disabled={isSaving} onClick={onClose}>
 						{t("common.cancel")}
-					</button>
-					<button type="submit" disabled={isSaving || !name.trim()} className={PRIMARY_BUTTON}>
+					</Button>
+					<Button type="submit" variant="primary" loading={isSaving} disabled={!name.trim()}>
 						{isSaving ? t("common.saving") : saveLabel}
-					</button>
+					</Button>
 				</div>
 			</form>
 		</Modal>

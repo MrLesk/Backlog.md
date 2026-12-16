@@ -209,7 +209,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 					/>
 
 					<div className="flex items-center justify-end border-t border-line-soft pt-4">
-						<Button type="submit" variant="primary" disabled={!canSubmit}>
+						<Button type="submit" variant="primary" loading={isInitializing} disabled={!canSubmit}>
 							{submitLabel}
 						</Button>
 					</div>

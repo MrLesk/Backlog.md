@@ -8,7 +8,16 @@ import Modal from "../web/components/Modal.tsx";
 import { NewButton, PageHeader } from "../web/components/PageHeader.tsx";
 import { RecordFilterTabs, RecordIndexHeader } from "../web/components/RecordPage.tsx";
 import SideNavigation from "../web/components/SideNavigation.tsx";
-import { ArchiveBoxIcon, Button } from "../web/components/ui/index.ts";
+import {
+	ArchiveBoxIcon,
+	Button,
+	CloseIcon,
+	Collapsible,
+	Drawer,
+	IconButton,
+	SegmentedControl,
+	SelectPopover,
+} from "../web/components/ui/index.ts";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
 
@@ -175,4 +184,245 @@ it("drives RecordFilterTabs through SegmentedControl and renders Modal close via
 		closeModalBtn.click();
 	});
 	expect(container.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("renders animated loading spinners and prevents duplicate activation across Button, IconButton, and SelectPopover", async () => {
+	const container = installDom(false);
+	activeRoot = createRoot(container);
+	let buttonClicks = 0;
+	let iconClicks = 0;
+
+	await act(async () => {
+		activeRoot?.render(
+			<div>
+				<Button
+					variant="primary"
+					loading
+					leadingIcon={<ArchiveBoxIcon />}
+					onClick={() => {
+						buttonClicks += 1;
+					}}
+				>
+					Saving
+				</Button>
+				<IconButton
+					label="Close drawer"
+					loading
+					onClick={() => {
+						iconClicks += 1;
+					}}
+				>
+					<CloseIcon />
+				</IconButton>
+				<SelectPopover
+					label="Task status"
+					value="In Progress"
+					saving
+					showCaret
+					choices={[
+						{ value: "To Do", label: "To Do" },
+						{ value: "In Progress", label: "In Progress" },
+					]}
+					onChange={() => {}}
+				/>
+			</div>,
+		);
+	});
+
+	const saveBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find((btn) =>
+		(btn.textContent ?? "").includes("Saving"),
+	)!;
+	expect(saveBtn.disabled).toBe(true);
+	expect(saveBtn.getAttribute("aria-busy")).toBe("true");
+	expect(saveBtn.getAttribute("data-loading")).toBe("true");
+	expect(saveBtn.querySelector('svg[class~="motion-safe:animate-spin"]')).toBeTruthy();
+
+	const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Close drawer"]')!;
+	expect(closeBtn.disabled).toBe(true);
+	expect(closeBtn.getAttribute("aria-busy")).toBe("true");
+	expect(closeBtn.querySelector('svg[class~="motion-safe:animate-spin"]')).toBeTruthy();
+
+	const selectTrigger = container.querySelector<HTMLButtonElement>('button[role="combobox"]')!;
+	expect(selectTrigger.getAttribute("aria-busy")).toBe("true");
+	expect(selectTrigger.getAttribute("aria-disabled")).toBe("true");
+	expect(selectTrigger.querySelector('svg[class~="motion-safe:animate-spin"]')).toBeTruthy();
+
+	await act(async () => {
+		saveBtn.click();
+		closeBtn.click();
+		selectTrigger.click();
+	});
+	expect(buttonClicks).toBe(0);
+	expect(iconClicks).toBe(0);
+	expect(container.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("keeps Drawer and Collapsible mounted during CSS exit animations and unmounts synchronously under prefers-reduced-motion", async () => {
+	const container = installDom(false);
+	let reducedMotion = false;
+	window.matchMedia = ((query: string) =>
+		({
+			matches: reducedMotion && query.includes("prefers-reduced-motion"),
+			media: query,
+			onchange: null,
+			addListener: () => {},
+			removeListener: () => {},
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			dispatchEvent: () => false,
+		}) as MediaQueryList) as typeof window.matchMedia;
+
+	class FakeAnimationEvent extends window.Event {
+		animationName = "ui-exit";
+	}
+	(window as unknown as { AnimationEvent?: typeof Event }).AnimationEvent = FakeAnimationEvent;
+
+	const baseGetComputedStyle = window.getComputedStyle.bind(window);
+	window.getComputedStyle = ((element: Element) => {
+		const computed = baseGetComputedStyle(element);
+		const animName =
+			element.getAttribute("data-state") === "closed" &&
+			(element.classList.contains("ui-sheet-right") || element.classList.contains("ui-collapsible"))
+				? "ui-exit"
+				: "none";
+		return new Proxy(computed, {
+			get(target, prop) {
+				if (prop === "animationName") return animName;
+				const value = Reflect.get(target, prop);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	}) as typeof window.getComputedStyle;
+
+	activeRoot = createRoot(container);
+
+	function Harness({ open }: { open: boolean }) {
+		return (
+			<div>
+				<Drawer open={open} onClose={() => {}} label="Decision review">
+					<p>Drawer content</p>
+				</Drawer>
+				<Collapsible open={open}>
+					<p>Collapsible draft row</p>
+				</Collapsible>
+			</div>
+		);
+	}
+
+	await act(async () => {
+		activeRoot?.render(<Harness open />);
+	});
+
+	const drawerEl = container.querySelector<HTMLElement>('aside[aria-label="Decision review"]')!;
+	expect(drawerEl.getAttribute("data-state")).toBe("open");
+	expect((container.textContent ?? "").includes("Collapsible draft row")).toBe(true);
+
+	await act(async () => {
+		activeRoot?.render(<Harness open={false} />);
+	});
+
+	const exitingDrawer = container.querySelector<HTMLElement>('aside[aria-label="Decision review"]')!;
+	const exitingCollapsible = container.querySelector<HTMLElement>(".ui-collapsible")!;
+	expect(exitingDrawer).toBeTruthy();
+	expect(exitingDrawer.getAttribute("data-state")).toBe("closed");
+	expect(exitingCollapsible.getAttribute("data-state")).toBe("closed");
+
+	await act(async () => {
+		const cancelled = new FakeAnimationEvent("animationcancel", { bubbles: true });
+		cancelled.animationName = "ui-enter";
+		exitingDrawer.dispatchEvent(cancelled);
+	});
+	expect(exitingDrawer.isConnected).toBe(true);
+	await act(async () => {
+		exitingDrawer.dispatchEvent(new FakeAnimationEvent("animationend", { bubbles: true }));
+		exitingCollapsible.dispatchEvent(new FakeAnimationEvent("animationend", { bubbles: true }));
+	});
+
+	expect(container.querySelector('aside[aria-label="Decision review"]')).toBeNull();
+	expect(container.querySelector(".ui-collapsible")).toBeNull();
+
+	reducedMotion = true;
+	await act(async () => {
+		activeRoot?.render(<Harness open />);
+	});
+	expect(container.querySelector('aside[aria-label="Decision review"]')).toBeTruthy();
+
+	await act(async () => {
+		activeRoot?.render(<Harness open={false} />);
+	});
+	expect(container.querySelector('aside[aria-label="Decision review"]')).toBeNull();
+	expect(container.querySelector(".ui-collapsible")).toBeNull();
+});
+
+it("positions SegmentedControl thumb without animation on mount and enables glide animation when switching options", async () => {
+	const container = installDom(false);
+	class InitialFiringResizeObserver {
+		private readonly callback: ResizeObserverCallback;
+		constructor(callback: ResizeObserverCallback) {
+			this.callback = callback;
+		}
+		observe() {
+			// Real browsers fire ResizeObserver once when observe() is called; that initial tick must not clobber data-animate.
+			this.callback([], this as unknown as ResizeObserver);
+		}
+		unobserve() {}
+		disconnect() {}
+	}
+	const prevResizeObserver = globalThis.ResizeObserver;
+	globalThis.ResizeObserver = InitialFiringResizeObserver as unknown as typeof ResizeObserver;
+
+	Object.defineProperty(window.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 84 });
+	Object.defineProperty(window.HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 28 });
+	Object.defineProperty(window.HTMLElement.prototype, "offsetTop", { configurable: true, get: () => 2 });
+	Object.defineProperty(window.HTMLElement.prototype, "offsetLeft", {
+		configurable: true,
+		get(this: HTMLElement) {
+			return (this.textContent ?? "").includes("List") ? 90 : 2;
+		},
+	});
+
+	activeRoot = createRoot(container);
+
+	function SwitchHarness() {
+		const [mode, setMode] = useState<"board" | "list">("board");
+		return (
+			<SegmentedControl
+				label="View layout"
+				value={mode}
+				onChange={setMode}
+				options={[
+					{ value: "board", label: "Board" },
+					{ value: "list", label: "List" },
+				]}
+			/>
+		);
+	}
+
+	try {
+		await act(async () => {
+			activeRoot?.render(<SwitchHarness />);
+		});
+
+		const thumb = container.querySelector<HTMLElement>('[data-segmented-thumb="true"]')!;
+		expect(thumb).toBeTruthy();
+		expect(thumb.getAttribute("data-animate")).toBe("false");
+		expect(thumb.style.transform).toContain("translate3d(2px, 2px");
+
+		const listBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+			(btn) => btn.textContent === "List",
+		)!;
+		await act(async () => {
+			listBtn.click();
+		});
+
+		const movedThumb = container.querySelector<HTMLElement>('[data-segmented-thumb="true"]')!;
+		expect(movedThumb.getAttribute("data-animate")).toBe("true");
+		expect(movedThumb.style.transform).toContain("translate3d(90px, 2px");
+	} finally {
+		globalThis.ResizeObserver = prevResizeObserver;
+		Reflect.deleteProperty(window.HTMLElement.prototype, "offsetWidth");
+		Reflect.deleteProperty(window.HTMLElement.prototype, "offsetHeight");
+		Reflect.deleteProperty(window.HTMLElement.prototype, "offsetTop");
+		Reflect.deleteProperty(window.HTMLElement.prototype, "offsetLeft");
+	}
 });

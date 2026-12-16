@@ -596,11 +596,11 @@ export function AppContent({
           {...sessionProps}
         />
       </div>
-      {linkedId && (
-        <TaskPageLayer presentation={linkedPresentation}>
+      <TaskPageLayer open={Boolean(linkedId)} presentation={linkedPresentation}>
+        {linkedId && (
           <TaskSession key={linkedId} taskId={linkedId} presentation={linkedPresentation} sourceTaskId={source.taskId} {...sessionProps} />
-        </TaskPageLayer>
-      )}
+        )}
+      </TaskPageLayer>
     </>
   ) : canWrite && creation ? (
     <TaskDetails

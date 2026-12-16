@@ -3,7 +3,7 @@ import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import Modal from "./Modal";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui/controls";
+import { Button } from "./ui";
 
 interface DuplicateIdRepairModalProps {
 	isOpen: boolean;
@@ -141,36 +141,33 @@ export function DuplicateIdRepairModal({ isOpen, plan, onClose, onRepaired }: Du
 				)}
 
 				<div className="flex flex-wrap justify-end gap-2">
-					<button
+					<Button
 						ref={cancelButtonRef}
-						type="button"
+						variant="secondary"
 						onClick={handleClose}
 						disabled={isRepairing}
-						className={SECONDARY_BUTTON}
 					>
 						{t("common.cancel")}
-					</button>
+					</Button>
 					{plan.repairable && !showConfirmation && (
-						<button
-							type="button"
+						<Button
+							variant="primary"
 							onClick={() => setShowConfirmation(true)}
-							className={PRIMARY_BUTTON}
 						>
 							{t("common.continue")}
-						</button>
+						</Button>
 					)}
 					{plan.repairable && showConfirmation && (
-						<button
+						<Button
 							ref={repairButtonRef}
-							type="button"
+							variant="primary"
+							loading={isRepairing}
 							onClick={handleRepair}
-							disabled={isRepairing}
-							className={PRIMARY_BUTTON}
 						>
 							{isRepairing
 								? t("duplicates.repairing")
 								: tPlural(plan.changes.length, "duplicates.repairFilesOne", "duplicates.repairFilesOther")}
-						</button>
+						</Button>
 					)}
 				</div>
 			</div>

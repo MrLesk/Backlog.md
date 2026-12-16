@@ -1,7 +1,7 @@
 import type React from "react";
 import { DEFAULT_FILES } from "../../constants/index.ts";
 import { useI18n } from "../contexts/I18nContext";
-import { choiceCardClass, INPUT_FIELD } from "./ui/controls";
+import { Collapsible, choiceCardClass, INPUT_FIELD } from "./ui";
 
 export type BacklogDirectoryChoice = "backlog" | ".backlog" | "custom";
 export type ConfigLocationChoice = "folder" | "root";
@@ -355,7 +355,7 @@ export default function InitializationAdvancedSettings({
 				</span>
 			</button>
 
-			{isOpen && (
+			<Collapsible open={isOpen}>
 				<div className="space-y-5 border-t border-line-soft px-3.5 py-3.5">
 					<FolderLocationSection
 						backlogDirectorySource={backlogDirectorySource}
@@ -370,7 +370,7 @@ export default function InitializationAdvancedSettings({
 						onAdvancedConfigChange={onAdvancedConfigChange}
 					/>
 				</div>
-			)}
+			</Collapsible>
 		</div>
 	);
 }

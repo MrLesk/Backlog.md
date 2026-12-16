@@ -9,7 +9,7 @@ import { ProgressRing } from "./AcceptanceCriteriaProgress";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
-import { SECONDARY_BUTTON, TaskSection } from "./TaskPageLayout";
+import { TaskSection } from "./TaskPageLayout";
 
 export function TaskEntryForm({ name, entry, placeholder, onSubmit }: {
   name: string;
@@ -244,14 +244,14 @@ export function TaskComments({
           {error && <p id={errorId} role="alert" className="text-sm text-blocked">{error}</p>}
           {(isEditing || hasCommentDraft) && (
             <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void onAdd()}
+              <Button
+                variant="secondary"
+                loading={commentSaving}
                 disabled={busy || !canSubmit}
-                className={SECONDARY_BUTTON}
+                onClick={() => void onAdd()}
               >
                 {commentSaving ? t("taskDetails.addingComment") : t("taskDetails.addComment")}
-              </button>
+              </Button>
             </div>
           )}
         </div>

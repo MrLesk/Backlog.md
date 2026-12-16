@@ -352,7 +352,7 @@ export function DemoteToProjectModal({
 					<Button variant="secondary" disabled={busy} onClick={onClose}>
 						{t("common.cancel")}
 					</Button>
-					<Button variant="primary" disabled={busy || !selected} onClick={() => onConfirm(selected)}>
+					<Button variant="primary" loading={busy} disabled={!selected} onClick={() => onConfirm(selected)}>
 						{t("common.continue")}
 					</Button>
 				</>

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
 import SideNavigation from './SideNavigation';
 import { BranchIndexingIndicator } from './BranchIndexingIndicator';
@@ -10,6 +10,7 @@ import { readActivePanelRecord } from '../lib/record-panel';
 import { useAddressBarLocation } from '../contexts/AddressBarLocationContext';
 import BrowserFrame from './BrowserFrame';
 import RecordInspectPanel from './RecordInspectPanel';
+import { useLatestDefined, usePresence } from './ui';
 import { needsFeedback } from '../../utils/task-questions';
 
 interface LayoutProps {
@@ -35,26 +36,75 @@ interface LayoutProps {
  * The layer that holds the task page over the current page. It returns keyboard focus to whatever opened the task,
  * a row, a card or a link, when the task closes. Focus while the task is open is TaskPageLayout's.
  */
-export function TaskPageLayer({ presentation, children }: { presentation: TaskPresentation; children: ReactNode }) {
-	// Read while the layer first renders, before the page beneath becomes inert and loses its focus.
-	const [returnFocus] = useState(() => {
+export function TaskPageLayer({
+	open = true,
+	presentation,
+	inert = false,
+	children,
+}: {
+	open?: boolean;
+	presentation: TaskPresentation;
+	inert?: boolean;
+	children: ReactNode;
+}) {
+	const returnFocusRef = useRef<{ opener: HTMLElement | null; page: HTMLElement | null } | null>(null);
+	const wasOpenRef = useRef(false);
+
+	// Capture the control that opened the task before the underlying page becomes inert.
+	if (open && !wasOpenRef.current && typeof document !== 'undefined') {
 		const opener = document.activeElement as HTMLElement | null;
-		return { opener, page: opener?.closest<HTMLElement>("main") };
-	});
+		returnFocusRef.current = { opener, page: opener?.closest<HTMLElement>('main') ?? null };
+	}
+	wasOpenRef.current = open;
+
+	useEffect(() => {
+		if (open) return;
+		const saved = returnFocusRef.current;
+		if (!saved) return;
+		returnFocusRef.current = null;
+		if (saved.opener?.isConnected) saved.opener.focus();
+		// Answering the last open question removes the opener from Needs feedback.
+		else if (saved.page?.isConnected) saved.page.focus({ preventScroll: true });
+	}, [open]);
+
 	useEffect(
 		() => () => {
-			if (returnFocus.opener?.isConnected) returnFocus.opener.focus();
-			// Answering the last open question removes the opener from Needs feedback.
-			else if (returnFocus.page?.isConnected) returnFocus.page.focus({ preventScroll: true });
+			const saved = returnFocusRef.current;
+			if (!saved) return;
+			returnFocusRef.current = null;
+			if (saved.opener?.isConnected) saved.opener.focus();
+			else if (saved.page?.isConnected) saved.page.focus({ preventScroll: true });
 		},
-		[returnFocus],
+		[],
 	);
+
+	const shownChildren = useLatestDefined(open ? children : null);
+	const shownPresentation = useLatestDefined(open ? presentation : null) ?? presentation;
+	const isPanel = shownPresentation === 'panel';
+	const { isPresent, state, ref } = usePresence<HTMLDivElement>(open, 250);
+
+	if (!isPresent || !shownChildren) return null;
+
 	return (
 		<div
-			data-task-layer={presentation}
-			className={`absolute inset-0 z-20 isolate ${presentation === 'panel' ? 'bg-black/[0.04] dark:bg-black/35' : 'bg-surface'}`}
+			data-task-layer={shownPresentation}
+			data-state={state}
+			inert={inert || state === 'closed' || undefined}
+			className={`absolute inset-0 z-20 isolate overflow-hidden ${
+				isPanel ? 'ui-backdrop bg-black/[0.04] dark:bg-black/35' : 'ui-view-enter bg-surface'
+			}`}
 		>
-			{children}
+			<div
+				ref={ref}
+				data-state={state}
+				className={
+					isPanel
+						? 'ui-sheet-right ml-auto flex h-full w-full flex-col sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full'
+						: 'flex h-full w-full flex-col'
+				}
+			>
+				{shownChildren}
+			</div>
 		</div>
 	);
 }
@@ -109,13 +159,13 @@ export default function Layout({
 				<DuplicateIdWarning plan={duplicateRepairPlan} onRepaired={onRefreshData} />
 				<main tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col focus-ring">
 					<div ref={pageScroll} inert={Boolean(taskPage || hasOverlayPanel)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-						<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
-					</div>
-					{taskPage && (
-						<div inert={hasOverlayPanel} className="contents">
-							<TaskPageLayer presentation={taskPresentation}>{taskPage}</TaskPageLayer>
+						<div key={pagePath} className="ui-view-enter min-h-full md:h-full">
+							<Outlet context={{ tasks, docs, decisions, isLoading, error, onRefreshData }} />
 						</div>
-					)}
+					</div>
+					<TaskPageLayer open={Boolean(taskPage)} presentation={taskPresentation} inert={hasOverlayPanel}>
+						{taskPage}
+					</TaskPageLayer>
 					<RecordInspectPanel docs={docs} decisions={decisions} />
 					<BranchIndexingIndicator message={loadingMessage} />
 				</main>

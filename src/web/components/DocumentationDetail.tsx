@@ -35,7 +35,8 @@ import {
 import RecordReadActions from "./RecordReadActions";
 import StoredDate from "./StoredDate";
 import { SuccessToast } from "./SuccessToast";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 interface DocumentationDetailProps {
 	refreshVersion: number;
@@ -392,9 +393,8 @@ function DocumentSession({
 
 	const actions = editing ? (
 		<>
-			<button
-				type="button"
-				className={SECONDARY_BUTTON}
+			<Button
+				variant="secondary"
 				disabled={busy}
 				onClick={() => {
 					setSaveError("");
@@ -403,10 +403,10 @@ function DocumentSession({
 				}}
 			>
 				{t("common.cancel")}
-			</button>
-			<button type="button" className={PRIMARY_BUTTON} disabled={busy || !trimmedTitle} onClick={saveText}>
+			</Button>
+			<Button variant="primary" loading={busy} disabled={!trimmedTitle} onClick={saveText}>
 				{creating ? t("common.create") : t("common.save")}
-			</button>
+			</Button>
 		</>
 	) : capabilities && (capabilities.canRestore || capabilities.canDelete) ? (
 		<ArchivedRecordActions
@@ -419,9 +419,9 @@ function DocumentSession({
 	) : writable && record ? (
 		<>
 			{capabilities?.canAdopt && record.kind === "file" && (
-				<button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={() => void adoptCurrentFile()}>
+				<Button variant="secondary" loading={busy} onClick={() => void adoptCurrentFile()}>
 					{t("docs.adoptFile")}
-				</button>
+				</Button>
 			)}
 			<RecordReadActions
 				onEdit={() => setChanges({})}

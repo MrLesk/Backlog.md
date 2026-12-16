@@ -21,7 +21,7 @@ import { DecisionStatusBadge } from "./DecisionStatus";
 import StoredDate from "./StoredDate";
 import MermaidMarkdown from "./MermaidMarkdown";
 import { getEditorToolbarLabels } from "./markdown-editor/labels";
-import { Button, ButtonLink, CloseIcon, ExpandIcon, IconButton } from "./ui";
+import { Button, ButtonLink, CloseIcon, Drawer, ExpandIcon, IconButton, useLatestDefined } from "./ui";
 
 function DocumentPanelContent({ doc, theme }: { doc: Document; theme: "light" | "dark" }) {
 	const labels = doc.kind !== "file" ? (doc.labels ?? []) : [];
@@ -126,7 +126,8 @@ export default function RecordInspectPanel({
 
 	const panel = readActivePanelRecord(addressBarLocation);
 	const active = panel?.kind === "task" ? null : panel;
-	const isOverlay = Boolean(active?.overlay);
+	const activeOverlay = active?.overlay ? active : null;
+	const isOverlay = activeOverlay !== null;
 	const panelNav = readPanelNavigationState(addressBarLocation.state);
 	const previousItem = panelNav.panelStack?.at(-1);
 
@@ -191,11 +192,18 @@ export default function RecordInspectPanel({
 		}
 	}, [active?.id, active?.kind, isOverlay]);
 
-	if (!active || !active.overlay) return null;
+	const shown = useLatestDefined(activeOverlay && {
+		active: activeOverlay,
+		doc: activeOverlay.kind === "doc" && loadedDoc && documentIdKey(loadedDoc.id) === documentIdKey(activeOverlay.id)
+			? loadedDoc : fallbackDoc,
+		decision: activeOverlay.kind === "decision" && loadedDecision && decisionIdKey(loadedDecision.id) === decisionIdKey(activeOverlay.id)
+			? loadedDecision : fallbackDecision,
+		error,
+	});
+	if (!shown) return null;
+	const { active: shownActive, doc: docRecord, decision: decisionRecord } = shown;
 
-	const resolvedLink = resolveRecordFromIndices(active.id, indices, projectId, workspaceRecords);
-	const docRecord = loadedDoc ?? fallbackDoc;
-	const decisionRecord = loadedDecision ?? fallbackDecision;
+	const resolvedLink = resolveRecordFromIndices(shownActive.id, indices, projectId, workspaceRecords);
 	const toolbarLabels = getEditorToolbarLabels(locale);
 
 	function handleClose() {
@@ -209,57 +217,47 @@ export default function RecordInspectPanel({
 		if (popNav) navigate(popNav.to, { state: popNav.state, replace: true });
 	}
 
-	const panelBody = error ? (
+	const panelBody = shown.error ? (
 		<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
-			{error}
+			{shown.error}
 		</p>
-	) : active.kind === "doc" && docRecord ? (
+	) : shownActive.kind === "doc" && docRecord ? (
 		<DocumentPanelContent doc={docRecord} theme={theme} />
-	) : active.kind === "decision" && decisionRecord ? (
+	) : shownActive.kind === "decision" && decisionRecord ? (
 		<DecisionPanelContent decision={decisionRecord} />
 	) : (
 		<p className="text-sm text-ink-3">{t("common.loading")}</p>
 	);
 
 	return (
-		<div className="absolute inset-0 z-30 isolate bg-black/[0.04] dark:bg-black/35">
-			<button
-				type="button"
-				tabIndex={-1}
-				aria-hidden="true"
-				onMouseDown={(event) => event.preventDefault()}
-				onClick={handleClose}
-				className="absolute inset-0"
+		<Drawer
+			open={isOverlay}
+			onClose={handleClose}
+			label={shownActive.id}
+			as="article"
+			position="absolute"
+			panelRef={panelRef}
+			backdropClassName="bg-black/[0.04] dark:bg-black/35"
+			panelClassName="ml-auto w-full bg-surface sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl"
+		>
+			<InspectPanelHeader
+				recordId={shownActive.id}
+				backLabel={previousItem ? toolbarLabels.backTo(previousItem.id) : undefined}
+				expandHref={resolvedLink?.href}
+				expandLabel={t("taskDetails.expand")}
+				closeLabel={t("common.close")}
+				onBack={handleBack}
+				onClose={handleClose}
 			/>
-			<article
-				ref={panelRef}
-				tabIndex={-1}
-				aria-label={active.id}
-				onKeyDown={(event) => {
-					if (event.key !== "Escape" || event.defaultPrevented) return;
-					event.preventDefault();
-					event.stopPropagation();
-					handleClose();
-				}}
-				className="relative ml-auto flex h-full w-full flex-col bg-surface outline-none sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl"
+			<div
+				ref={bodyRef}
+				data-panel-scroll-body="true"
+				className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-10 sm:px-6"
 			>
-				<InspectPanelHeader
-					recordId={active.id}
-					backLabel={previousItem ? toolbarLabels.backTo(previousItem.id) : undefined}
-					expandHref={resolvedLink?.href}
-					expandLabel={t("taskDetails.expand")}
-					closeLabel={t("common.close")}
-					onBack={handleBack}
-					onClose={handleClose}
-				/>
-				<div
-					ref={bodyRef}
-					data-panel-scroll-body="true"
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-10 sm:px-6"
-				>
+				<div key={`${shownActive.kind}:${shownActive.id}`} className="ui-panel-swap">
 					{panelBody}
 				</div>
-			</article>
-		</div>
+			</div>
+		</Drawer>
 	);
 }

@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useI18n } from "../contexts/I18nContext";
 import BrandMark from "./BrandMark";
-import { IconButton, MenuIcon } from "./ui";
+import { IconButton, MenuIcon, onExitAnimation, type PresenceState, supportsCssAnimationExit } from "./ui";
 
 const DRAWER_MEDIA_QUERY = "(width < 64rem)";
 
@@ -23,26 +23,46 @@ export default function BrowserFrame({
 	const { t } = useI18n();
 	const drawer = useRef<HTMLDialogElement>(null);
 	const [useDrawer, setUseDrawer] = useState(() => window.matchMedia?.(DRAWER_MEDIA_QUERY).matches ?? false);
+	const [drawerState, setDrawerState] = useState<PresenceState>("closed");
 
 	const openDrawer = useCallback(() => {
 		const dialog = drawer.current;
-		if (dialog && !dialog.open) dialog.showModal();
+		if (!dialog) return;
+		setDrawerState("open");
+		if (!dialog.open) dialog.showModal();
 	}, []);
 
-	const closeDrawer = useCallback(() => drawer.current?.close(), []);
+	const closeDrawer = useCallback(() => {
+		const dialog = drawer.current;
+		setDrawerState("closed");
+		if (!dialog?.open) return;
+		if (!supportsCssAnimationExit()) {
+			dialog.close();
+		}
+	}, []);
+
+	useEffect(() => {
+		if (drawerState !== "closed") return;
+		const dialog = drawer.current;
+		if (!dialog?.open) return;
+		return onExitAnimation(dialog, () => dialog.close(), 220);
+	}, [drawerState]);
 
 	useEffect(() => {
 		const query = window.matchMedia?.(DRAWER_MEDIA_QUERY);
 		if (!query) return;
 
 		const update = () => {
-			if (!query.matches) closeDrawer();
+			if (!query.matches) {
+				setDrawerState("closed");
+				drawer.current?.close();
+			}
 			setUseDrawer(query.matches);
 		};
 		update();
 		query.addEventListener("change", update);
 		return () => query.removeEventListener("change", update);
-	}, [closeDrawer]);
+	}, []);
 
 	useEffect(() => {
 		closeDrawer();
@@ -56,8 +76,18 @@ export default function BrowserFrame({
 					<dialog
 						ref={drawer}
 						id="backlog-navigation"
+						data-state={drawerState}
 						aria-label={t("nav.menu")}
-						className="fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-hidden border-r border-line bg-paper p-0 text-ink backdrop:bg-black/40"
+						className="ui-sheet-left fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-hidden border-r border-line bg-paper p-0 text-ink backdrop:bg-black/40 backdrop:transition-opacity backdrop:duration-200"
+						onCancel={(event) => {
+							if (supportsCssAnimationExit()) {
+								event.preventDefault();
+								closeDrawer();
+							} else {
+								setDrawerState("closed");
+							}
+						}}
+						onClose={() => setDrawerState("closed")}
 						onClick={(event) => {
 							if (event.target === event.currentTarget) closeDrawer();
 						}}

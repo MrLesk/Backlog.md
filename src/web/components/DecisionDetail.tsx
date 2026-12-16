@@ -26,7 +26,7 @@ import {
 import { DemoteToProjectModal } from "./RecordPage";
 import RecordReadActions from "./RecordReadActions";
 import { SuccessToast } from "./SuccessToast";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button, SegmentedControl } from "./ui";
 
 interface DecisionDetailProps {
 	decisions: DecisionWithDetail[];
@@ -423,35 +423,27 @@ function SupersedeDecisionModal({
 			maxWidthClass="max-w-lg"
 			actions={
 				<>
-					<button type="button" className={SECONDARY_BUTTON} disabled={saving} onClick={onClose}>
+					<Button variant="secondary" disabled={saving} onClick={onClose}>
 						{t("common.cancel")}
-					</button>
-					<button type="submit" form="supersede-decision-form" className={PRIMARY_BUTTON} disabled={!canSubmit}>
+					</Button>
+					<Button type="submit" form="supersede-decision-form" variant="primary" loading={saving} disabled={!canSubmit}>
 						{saving ? t("common.saving") : t("decisions.supersede")}
-					</button>
+					</Button>
 				</>
 			}
 		>
 			<form id="supersede-decision-form" onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-3.5">
 				{candidates.length > 0 && (
-					<div className="inline-flex self-start gap-0.5 rounded-[8px] bg-surface-2 p-0.5">
-						<button
-							type="button"
-							aria-pressed={mode === "create"}
-							onClick={() => setMode("create")}
-							className="rounded-[6px] px-2.5 py-1 text-xs font-medium text-ink-2 hover:text-ink focus-ring aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:ring-1 aria-pressed:ring-line"
-						>
-							{t("decisions.supersedeCreateNew")}
-						</button>
-						<button
-							type="button"
-							aria-pressed={mode === "existing"}
-							onClick={() => setMode("existing")}
-							className="rounded-[6px] px-2.5 py-1 text-xs font-medium text-ink-2 hover:text-ink focus-ring aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:ring-1 aria-pressed:ring-line"
-						>
-							{t("decisions.supersedeUseExisting")}
-						</button>
-					</div>
+					<SegmentedControl
+						size="sm"
+						className="self-start"
+						value={mode}
+						onChange={setMode}
+						options={[
+							{ value: "create", label: t("decisions.supersedeCreateNew") },
+							{ value: "existing", label: t("decisions.supersedeUseExisting") },
+						]}
+					/>
 				)}
 				{error && (
 					<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-2.5 text-xs text-blocked">

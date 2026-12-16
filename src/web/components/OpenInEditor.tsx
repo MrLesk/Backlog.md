@@ -76,7 +76,7 @@ export function EditorFailureNotice({ failure, onDismiss }: { failure: EditorFai
 export function RecordEditorButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
 	const { t } = useI18n();
 	return (
-		<Button variant="secondary" leadingIcon={<EditorIcon />} onClick={onClick} disabled={disabled}>
+		<Button variant="secondary" leadingIcon={<EditorIcon />} loading={disabled} onClick={onClick}>
 			{t("taskDetails.openInEditor")}
 		</Button>
 	);

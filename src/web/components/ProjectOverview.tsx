@@ -23,7 +23,7 @@ import {
 import { NewButton, PageHeader } from "./PageHeader";
 import { SuccessToast } from "./SuccessToast";
 import TaskLink from "./TaskLink";
-import { ArchiveBoxIcon, Button } from "./ui";
+import { ArchiveBoxIcon, Button, Collapsible } from "./ui";
 
 const OVERVIEW_UP_NEXT_LIMIT = 5;
 const OVERVIEW_COMPLETED_LIMIT = 5;
@@ -151,7 +151,7 @@ function ProjectWaitingSection({
 								collapsed={draftsCollapsed}
 								onToggle={toggleDraftsCollapsed}
 							/>
-							{!draftsCollapsed && draftRows}
+							<Collapsible open={!draftsCollapsed}>{draftRows}</Collapsible>
 						</>
 					)}
 				</div>
@@ -364,18 +364,16 @@ export default function ProjectOverview({
 				</div>
 			)}
 
-			{reviewDecision && (
-				<DecisionReviewDrawer
-					decision={reviewDecision}
-					dateFormat={effectiveDateFormat}
-					onClose={() => setReviewDecision(null)}
-					onResolved={() => {
-						setReviewDecision(null);
-						setLocalRevision((n) => n + 1);
-						void onRefreshData();
-					}}
-				/>
-			)}
+			<DecisionReviewDrawer
+				decision={reviewDecision}
+				dateFormat={effectiveDateFormat}
+				onClose={() => setReviewDecision(null)}
+				onResolved={() => {
+					setReviewDecision(null);
+					setLocalRevision((n) => n + 1);
+					void onRefreshData();
+				}}
+			/>
 
 			{canWrite && (
 				<CleanupModal

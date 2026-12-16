@@ -7,6 +7,7 @@ import { QuestionDecision } from "./QuestionDecision";
 import MermaidMarkdown from "./MermaidMarkdown";
 import StoredDate from "./StoredDate";
 import { TaskSection } from "./TaskPageLayout";
+import { SpinnerIcon } from "./ui";
 
 type QuestionCommand = Pick<TaskUpdateInput, "askQuestion" | "answerQuestion">;
 
@@ -47,8 +48,9 @@ function QuestionForm({ index, onSave }: { index?: number; onSave: Props["onSave
 					disabled={saving} aria-label={asking ? t("taskDetails.question") : t("taskDetails.answerQuestion", { index })}
 					placeholder={asking ? t("taskDetails.askPlaceholder") : t("taskDetails.answerPlaceholder")}
 					className="min-h-9 min-w-[8rem] flex-1 resize-y rounded-control border border-line bg-paper px-3 py-1.5 text-sm text-ink placeholder:text-ink-3 focus-ring" />
-				<button type="submit" disabled={!text.trim() || saving}
-					className={`min-h-9 rounded-control border px-3 text-sm font-semibold focus-ring disabled:cursor-not-allowed disabled:opacity-70 ${asking ? "border-line text-accent-text hover:bg-hover" : "border-transparent bg-accent-text text-surface hover:brightness-110"}`}>
+				<button type="submit" disabled={!text.trim() || saving} aria-busy={saving || undefined}
+					className={`inline-flex min-h-9 items-center gap-1.5 rounded-control border px-3 text-sm font-semibold transition-[background-color,border-color,color,opacity,transform] duration-150 motion-safe:active:scale-[0.98] focus-ring disabled:cursor-not-allowed disabled:opacity-70 ${asking ? "border-line text-accent-text hover:bg-hover" : "border-transparent bg-accent-text text-surface hover:brightness-110"}`}>
+					{saving && <SpinnerIcon className="size-3.5 shrink-0" />}
 					{asking ? t("taskDetails.askQuestion") : t("taskDetails.answer")}
 				</button>
 			</div>

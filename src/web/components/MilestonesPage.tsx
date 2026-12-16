@@ -25,9 +25,9 @@ import { RecordIndexHeader } from "./RecordPage";
 import StatusMark from "./StatusMark";
 import StoredDate from "./StoredDate";
 import { SuccessToast } from "./SuccessToast";
-import { DESTRUCTIVE_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { QUIET_CONTROL } from "./TaskPageLayout";
 import { TaskLayoutIcon } from "./TaskToolbar";
-import { CloseIcon, IconButton, SelectPopover } from "./ui";
+import { Button, CloseIcon, IconButton, SelectPopover } from "./ui";
 
 type RemoveTaskHandling = "clear" | "reassign";
 
@@ -679,17 +679,17 @@ export default function MilestonesPage({
 					</div>
 					{removeError && <p className="text-xs text-blocked">{removeError}</p>}
 					<div className="flex justify-end gap-2">
-						<button type="button" onClick={closeRemoveModal} className={SECONDARY_BUTTON}>
+						<Button variant="secondary" disabled={isRemoving} onClick={closeRemoveModal}>
 							{t("common.cancel")}
-						</button>
-						<button
-							type="button"
+						</Button>
+						<Button
+							variant="destructive"
+							loading={isRemoving}
+							disabled={removeTaskHandling === "reassign" && !removeReassignTo}
 							onClick={() => void handleRemoveMilestone()}
-							disabled={isRemoving || (removeTaskHandling === "reassign" && !removeReassignTo)}
-							className={DESTRUCTIVE_BUTTON}
 						>
 							{isRemoving ? t("milestones.removing") : t("milestones.removeMilestone")}
-						</button>
+						</Button>
 					</div>
 				</div>
 			</Modal>

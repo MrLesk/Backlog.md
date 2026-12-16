@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type ButtonVariant, type ControlSize, IconButton, MoreHorizontalIcon, POPOVER_ITEM, POPOVER_MENU } from "./ui";
+import { type ButtonVariant, type ControlSize, IconButton, MoreHorizontalIcon, POPOVER_ITEM, POPOVER_MENU, usePresence } from "./ui";
 
 export interface MenuAction {
 	label: string;
@@ -31,6 +31,7 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 	const wrapperRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
+	const menuPresence = usePresence<HTMLDivElement>(isOpen, 140);
 
 	useEffect(() => {
 		if (!isOpen) return;
@@ -66,8 +67,14 @@ export default function ActionsMenu({ label, actions, menuClassName, disabled = 
 			>
 				<MoreHorizontalIcon className={size === "sm" ? "size-3.5 shrink-0" : "size-4 shrink-0"} />
 			</IconButton>
-			{isOpen && (
-				<div id={menuId} role="menu" className={`${POPOVER_MENU} ${menuClassName}`}>
+			{menuPresence.isPresent && (
+				<div
+					ref={menuPresence.ref}
+					data-state={menuPresence.state}
+					id={menuId}
+					role="menu"
+					className={`origin-top-right ${POPOVER_MENU} ${menuClassName}`}
+				>
 					{actions.map((action) => (
 						<button
 							key={action.label}

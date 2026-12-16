@@ -11,7 +11,8 @@ import { TaskPrefix } from "./ProjectMark";
 import PropertySelect from "./PropertySelect";
 import StatusMark from "./StatusMark";
 import { SuccessToast } from "./SuccessToast";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 const DATE_FORMATS = ["yyyy-mm-dd", "dd/mm/yyyy", "mm/dd/yyyy"];
 
@@ -176,12 +177,12 @@ const Settings = () => {
 				</p>
 			)}
 			<div className="flex gap-1.5">
-				<button type="button" onClick={handleCancel} disabled={!hasUnsavedChanges || saving} className={SECONDARY_BUTTON}>
+				<Button variant="secondary" onClick={handleCancel} disabled={!hasUnsavedChanges || saving}>
 					{t("common.cancel")}
-				</button>
-				<button type="button" onClick={handleSave} disabled={!hasUnsavedChanges || saving} className={PRIMARY_BUTTON}>
+				</Button>
+				<Button variant="primary" loading={saving} disabled={!hasUnsavedChanges} onClick={handleSave}>
 					{saving ? t("common.savingEllipsis") : t("common.save")}
-				</button>
+				</Button>
 			</div>
 		</div>
 	) : undefined;

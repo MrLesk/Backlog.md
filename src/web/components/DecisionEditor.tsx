@@ -8,7 +8,7 @@ import DecisionPageLayout from "./DecisionPageLayout";
 import { configuredDecisionStatus, DecisionStatusSelect, useDecisionStatuses } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
 import { RecordTitleField } from "./RecordPage";
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./TaskPageLayout";
+import { Button } from "./ui";
 
 function decisionFields(record?: Decision) {
 	return {
@@ -96,12 +96,12 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 
 	const actions = (
 		<>
-			<button type="button" className={SECONDARY_BUTTON} onClick={onCancel}>
+			<Button variant="secondary" disabled={saving} onClick={onCancel}>
 				{t("common.cancel")}
-			</button>
-			<button type="submit" className={PRIMARY_BUTTON} disabled={!canSave}>
+			</Button>
+			<Button type="submit" variant="primary" loading={saving} disabled={!canSave}>
 				{saving ? t("common.saving") : record ? t("common.save") : t("common.create")}
-			</button>
+			</Button>
 		</>
 	);
 	const titleField = (

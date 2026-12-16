@@ -10,7 +10,7 @@ export type ButtonVariant = "primary" | "secondary" | "quiet" | "destructive";
 export type ControlSize = "md" | "sm";
 
 const BUTTON_BASE =
-	"inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap border leading-none font-medium focus-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
+	"inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap border leading-none font-medium transition-[background-color,border-color,color,opacity,transform] duration-150 motion-safe:active:scale-[0.98] focus-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
 
 const BUTTON_SIZE: Record<ControlSize, Record<"default" | "quiet", string>> = {
 	md: {
@@ -24,13 +24,11 @@ const BUTTON_SIZE: Record<ControlSize, Record<"default" | "quiet", string>> = {
 };
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-	primary:
-		"border-ink bg-ink text-on-ink transition-opacity duration-200 hover:opacity-90 dark:border-ink/35 dark:bg-clip-padding",
+	primary: "border-ink bg-ink text-on-ink hover:opacity-90 dark:border-ink/35 dark:bg-clip-padding",
 	secondary:
-		"border-ink/20 bg-surface text-ink transition-colors duration-200 hover:border-ink/30 hover:bg-hover dark:border-ink/30 dark:bg-surface-2 dark:hover:border-ink/45 dark:hover:bg-hover",
-	quiet: "border-transparent text-ink-2 transition-colors duration-200 hover:bg-hover hover:text-ink",
-	destructive:
-		"border-blocked bg-blocked text-on-ink transition-opacity duration-200 hover:opacity-90 dark:border-blocked/45 dark:bg-clip-padding",
+		"border-ink/20 bg-surface text-ink hover:border-ink/30 hover:bg-hover dark:border-ink/30 dark:bg-surface-2 dark:hover:border-ink/45 dark:hover:bg-hover",
+	quiet: "border-transparent text-ink-2 hover:bg-hover hover:text-ink",
+	destructive: "border-blocked bg-blocked text-on-ink hover:opacity-90 dark:border-blocked/45 dark:bg-clip-padding",
 };
 
 const BUTTON_ACTIVE_TONE: Partial<Record<ButtonVariant, string>> = {
@@ -95,7 +93,7 @@ export const INPUT_FIELD =
 	"h-8 w-full rounded-control border border-line bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-3 transition-colors duration-200 hover:border-ink-3 focus-ring disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-blocked";
 
 export const POPOVER_MENU =
-	"z-50 overflow-y-auto overscroll-contain rounded-control border border-line bg-surface p-1 shadow-lg";
+	"ui-popover z-50 overflow-y-auto overscroll-contain rounded-control border border-line bg-surface p-1 shadow-lg";
 
 export const POPOVER_ITEM =
 	"flex w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[13px] leading-5 text-ink transition-colors duration-150 hover:bg-hover";

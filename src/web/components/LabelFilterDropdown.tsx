@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { ChevronDownIcon, POPOVER_ITEM, POPOVER_MENU } from "./ui";
+import { ChevronDownIcon, mergeRefs, POPOVER_ITEM, POPOVER_MENU, usePresence } from "./ui";
 import { SELECT_TRIGGER } from "./ui/controls";
 
 interface LabelFilterDropdownProps {
@@ -35,6 +35,7 @@ export default function LabelFilterDropdown({
 	const [isOpen, setIsOpen] = useState(false);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	const menuRef = useRef<HTMLDivElement | null>(null);
+	const menuPresence = usePresence<HTMLDivElement>(isOpen, 140);
 
 	useEffect(() => {
 		if (!isOpen) return;
@@ -88,11 +89,12 @@ export default function LabelFilterDropdown({
 				</span>
 				<ChevronDownIcon className={`size-3.5 shrink-0 text-ink-3 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`} />
 			</button>
-			{isOpen && (
+			{menuPresence.isPresent && (
 				<div
 					id={menuId}
-					ref={menuRef}
-					className={`absolute mt-1 max-h-56 w-[220px] ${POPOVER_MENU}`}
+					ref={mergeRefs(menuPresence.ref, menuRef)}
+					data-state={menuPresence.state}
+					className={`absolute mt-1 max-h-56 w-[220px] origin-top-left ${POPOVER_MENU}`}
 				>
 					{availableLabels.length === 0 ? (
 						<div className="px-2.5 py-1.5 text-[13px] text-ink-3">{effectiveNoOptionsLabel}</div>

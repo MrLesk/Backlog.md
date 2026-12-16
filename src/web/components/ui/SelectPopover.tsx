@@ -9,6 +9,8 @@ import {
 	useState,
 } from "react";
 import { POPOVER_ITEM, POPOVER_MENU, SELECT_TRIGGER } from "./controls";
+import { SpinnerIcon } from "./icons";
+import { usePresence } from "./motion";
 
 export interface SelectChoice {
 	value: string;
@@ -59,6 +61,11 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 	if (typeof ref === "function") ref(value);
 	else (ref as { current: T | null }).current = value;
 }
+
+const POPOVER_ORIGIN: Record<"bottom" | "top", Record<"start" | "end", string>> = {
+	bottom: { start: "origin-top-left", end: "origin-top-right" },
+	top: { start: "origin-bottom-left", end: "origin-bottom-right" },
+};
 
 interface MenuPlacement {
 	side: "bottom" | "top";
@@ -230,6 +237,8 @@ export default function SelectPopover({
 	const placementClasses = `${placement.side === "top" ? "bottom-full mb-1" : "top-full mt-1"} ${
 		align === "end" ? "right-0" : "left-0"
 	}`;
+	const originClass = POPOVER_ORIGIN[placement.side][align];
+	const menuPresence = usePresence<HTMLDivElement>(isOpen, 150);
 	const activeChoice = isOpen ? visibleChoices[activeIndex] : undefined;
 
 	return (
@@ -250,6 +259,7 @@ export default function SelectPopover({
 				aria-controls={isOpen ? listboxId : undefined}
 				aria-activedescendant={activeChoice ? `${listboxId}-opt-${activeIndex}` : undefined}
 				aria-disabled={saving || undefined}
+				aria-busy={saving || undefined}
 				aria-describedby={describedBy}
 				aria-invalid={invalid || undefined}
 				disabled={disabled}
@@ -265,29 +275,35 @@ export default function SelectPopover({
 				) : (
 					<span className="min-w-0 truncate">{selectedChoice?.label ?? value}</span>
 				)}
-				{showCaret && (
-					<svg
-						viewBox="0 0 16 16"
-						className={`size-3.5 shrink-0 text-ink-3 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						aria-hidden="true"
-					>
-						<path d="m4 6 4 4 4-4" />
-					</svg>
+				{saving ? (
+					<SpinnerIcon className="ml-auto size-3 shrink-0 text-ink-3" />
+				) : (
+					showCaret && (
+						<svg
+							viewBox="0 0 16 16"
+							className={`size-3.5 shrink-0 text-ink-3 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="1.5"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							aria-hidden="true"
+						>
+							<path d="m4 6 4 4 4-4" />
+						</svg>
+					)
 				)}
 			</button>
 
-			{isOpen && (
+			{menuPresence.isPresent && (
 				<div
+					ref={menuPresence.ref}
+					data-state={menuPresence.state}
 					id={listboxId}
 					style={{ maxHeight: placement.maxHeight }}
 					role="listbox"
 					aria-label={label}
-					className={`absolute ${placementClasses} ${POPOVER_MENU} ${menuClassName}`}
+					className={`absolute ${placementClasses} ${originClass} ${POPOVER_MENU} ${menuClassName}`}
 				>
 					{visibleChoices.map((choice, index) => {
 						const isSelected = choice.value === value;

@@ -6,6 +6,7 @@ export {
 	type ButtonLinkProps,
 	type ButtonProps,
 } from "./Button";
+export { Collapsible, type CollapsibleProps } from "./Collapsible";
 export {
 	type ButtonVariant,
 	buttonClass,
@@ -24,6 +25,7 @@ export {
 	QUIET_CONTROL,
 	SECONDARY_BUTTON,
 } from "./controls";
+export { Drawer, type DrawerProps } from "./Drawer";
 export {
 	IconButton,
 	IconButtonLink,
@@ -42,7 +44,17 @@ export {
 	MoreHorizontalIcon,
 	PlusIcon,
 	SearchGlyphIcon,
+	SpinnerIcon,
 } from "./icons";
+export {
+	mergeRefs,
+	onExitAnimation,
+	type PresenceState,
+	prefersReducedMotion,
+	supportsCssAnimationExit,
+	useLatestDefined,
+	usePresence,
+} from "./motion";
 export {
 	SegmentedControl,
 	type SegmentedControlProps,

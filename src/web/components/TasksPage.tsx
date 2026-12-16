@@ -34,7 +34,7 @@ import TaskFilterPanel, { MilestoneFilter } from "./TaskFilterPanel";
 import TaskFlowView from "./TaskFlowView";
 import TaskList from "./TaskList";
 import TaskToolbar from "./TaskToolbar";
-import { Button, SelectPopover } from "./ui";
+import { Button, Collapsible, SelectPopover } from "./ui";
 
 interface TasksPageProps {
 	/** The layout named by the current route. */
@@ -406,7 +406,7 @@ export default function TasksPage({
 							)}
 						</div>
 					)}
-					{isFilterPanelOpen && (
+					<Collapsible open={isFilterPanelOpen}>
 						<TaskFilterPanel
 							id={FILTER_PANEL_ID}
 							filters={filters}
@@ -420,12 +420,12 @@ export default function TasksPage({
 							milestones={milestones}
 							milestoneEntities={milestoneEntities}
 						/>
-					)}
+					</Collapsible>
 				</div>
 			</PageHeader>
 
 			{/* Keyed by layout, so each layout starts at the top. */}
-			<div key={layout} className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
+			<div key={layout} className="ui-view-enter flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
 				{effectiveError ? (
 					<div className="panel-gutter py-6">
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">

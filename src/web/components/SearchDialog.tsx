@@ -128,6 +128,8 @@ export function SearchIcon() {
 }
 
 interface SearchDialogProps {
+	/** Controls whether the search dialog is open, enabling smooth enter and exit animations via Modal. */
+	isOpen?: boolean;
 	/** The search text. The sidebar keeps it while the dialog is closed, so search opens again on the last search. */
 	query: string;
 	onQueryChange: (query: string) => void;
@@ -151,7 +153,14 @@ interface SearchDialogProps {
  * every project at once, each with its own search (useProjectSearches): the other projects whose names match come
  * first, then the results grouped by project, the open project first, and last the projects that were not searched.
  */
-export default function SearchDialog({ query, onQueryChange, statuses, tasksPath, onClose }: SearchDialogProps) {
+export default function SearchDialog({
+	isOpen = true,
+	query,
+	onQueryChange,
+	statuses,
+	tasksPath,
+	onClose,
+}: SearchDialogProps) {
 	const { apiClient } = useBrowserAccess();
 	const { t } = useI18n();
 	const workspace = useWorkspace();
@@ -180,12 +189,14 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 
 	// The dialog opens on the last search with its text selected, so typing starts a new search.
 	useEffect(() => {
+		if (!isOpen) return;
+		openingText.current = query.trim();
 		fieldRef.current?.select();
-	}, []);
+	}, [isOpen]);
 
 	// The search runs when typing pauses, and at once for the last search the dialog opens on. Newer text cancels it.
 	useEffect(() => {
-		if (!text) return;
+		if (!isOpen || !text) return;
 		let cancelled = false;
 		const pause = text === openingText.current ? 0 : TYPING_PAUSE_MS;
 		const timer = setTimeout(async () => {
@@ -208,7 +219,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [apiClient, inWorkspace, searchProjects, text]);
+	}, [apiClient, inWorkspace, isOpen, searchProjects, text]);
 
 	// An Enter pressed while the text was being searched opens that text's first choice once its answer lands, and
 	// nothing when the search found nothing.
@@ -283,7 +294,7 @@ export default function SearchDialog({ query, onQueryChange, statuses, tasksPath
 	};
 
 	return (
-		<Modal isOpen onClose={onClose} title={t("search.title")} initialFocusRef={fieldRef} placement="top">
+		<Modal isOpen={isOpen} onClose={onClose} title={t("search.title")} initialFocusRef={fieldRef} placement="top">
 			<label className="flex h-8 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-ink-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong">
 				<SearchIcon />
 				<input

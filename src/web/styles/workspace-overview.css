@@ -48,6 +48,7 @@
 .overview-waiting + .overview-waiting,
 .overview-waiting + .overview-drafts-toggle,
 .overview-drafts-toggle + .overview-waiting,
+.overview-drafts-toggle + .ui-collapsible,
 .overview-columns {
 	border-top: 1px solid var(--color-line-soft);
 }
@@ -109,6 +110,13 @@
 
 .overview-completed + .overview-completed {
 	border-top: 1px solid var(--color-line-soft);
+}
+
+.overview-waiting,
+.overview-drafts-toggle,
+.overview-task,
+.overview-completed {
+	transition: background-color 140ms var(--ease-out-expo);
 }
 
 .overview-waiting:hover,

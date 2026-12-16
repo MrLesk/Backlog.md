@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
+import { PlusIcon, SpinnerIcon } from "./ui";
 
 interface ColumnQuickAddProps {
 	status: string;
@@ -69,16 +70,14 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 				onClick={onOpen}
 				className="flex h-7 w-full items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink focus-ring"
 			>
-				<svg viewBox="0 0 16 16" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-					<path d="M8 3.5v9M3.5 8h9" />
-				</svg>
+				<PlusIcon />
 				<span>{t("board.addTask")}</span>
 			</button>
 		);
 	}
 
 	return (
-		<div className="rounded-[10px] border border-accent-strong bg-surface p-2.5 shadow-xs">
+		<div className="ui-panel-swap rounded-[10px] border border-accent-strong bg-surface p-2.5 shadow-xs">
 			<textarea
 				ref={textareaRef}
 				rows={2}
@@ -107,9 +106,11 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 					<button
 						type="button"
 						disabled={!draftTitle.trim() || isSubmitting}
+						aria-busy={isSubmitting || undefined}
 						onClick={() => void commitDraft()}
-						className="rounded-[5px] bg-ink px-2 py-0.5 text-[11px] font-medium text-on-ink transition-opacity hover:opacity-90 focus-ring disabled:opacity-50"
+						className="inline-flex items-center gap-1 rounded-[5px] bg-ink px-2 py-0.5 text-[11px] font-medium text-on-ink transition-opacity hover:opacity-90 focus-ring disabled:opacity-50"
 					>
+						{isSubmitting && <SpinnerIcon className="size-3 shrink-0" />}
 						{t("board.addTask")}
 					</button>
 				</div>

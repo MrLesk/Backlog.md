@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { CloseIcon, IconButton } from "./ui";
+import { CloseIcon, IconButton, mergeRefs, usePresence } from "./ui";
 
 // The open list handles the first Escape before a dialog or edit session closes.
 export function isExpandedCombobox(target: EventTarget | null): boolean {
@@ -142,17 +142,22 @@ const Modal: React.FC<ModalProps> = ({
 		};
 	}, [isOpen]);
 
-	if (!isOpen) return null;
+	const presence = usePresence<HTMLDivElement>(isOpen, 220);
+
+	if (!presence.isPresent) return null;
 
 	return (
 		<div
-			className={`fixed inset-0 bg-black/40 dark:bg-black/60 flex ${PLACEMENT_CLASSES[placement].overlay} justify-center z-50 p-2 sm:p-4`}
-			onClick={disableEscapeClose ? undefined : onClose}
+			data-state={presence.state}
+			className={`ui-backdrop fixed inset-0 bg-black/40 dark:bg-black/60 flex ${PLACEMENT_CLASSES[placement].overlay} justify-center z-50 p-2 sm:p-4`}
+			onClick={disableEscapeClose || presence.state === "closed" ? undefined : onClose}
 			role="presentation"
 		>
 			<div
-				ref={dialogRef}
-				className={`bg-surface text-ink rounded-panel border border-line shadow-2xl ${maxWidthClass} w-full max-h-[96dvh] ${footer ? "flex flex-col overflow-hidden" : "overflow-y-auto"} overscroll-contain outline-none ${PLACEMENT_CLASSES[placement].dialog} transition-colors duration-200`}
+				ref={mergeRefs(presence.ref, dialogRef)}
+				data-state={presence.state}
+				inert={presence.state === "closed" || undefined}
+				className={`ui-dialog bg-surface text-ink rounded-panel border border-line shadow-2xl ${maxWidthClass} w-full max-h-[96dvh] ${footer ? "flex flex-col overflow-hidden" : "overflow-y-auto"} overscroll-contain outline-none ${PLACEMENT_CLASSES[placement].dialog} transition-colors duration-200`}
 				onClick={(event) => event.stopPropagation()}
 				role="dialog"
 				tabIndex={-1}

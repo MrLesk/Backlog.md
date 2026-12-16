@@ -102,6 +102,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 @import "./task-flow.css";
 @import "./treemap.css";
 @import "./workspace-overview.css";
+@import "./motion.css";
 @import '@uiw/react-markdown-preview/markdown.css';
 
 @source not inline("{rounded-full}");
@@ -163,6 +164,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --radius-control: 8px;          /* buttons, inputs and navigation items */
     --radius-chip: 5px;             /* chips and badges */
     --radius-circle: 9999px;        /* round marks; the build leaves out rounded-full */
+
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-in-quart: cubic-bezier(0.5, 0, 0.75, 0);
+    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
     --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
     --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -290,6 +295,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     border: 1px solid var(--color-ink-3);
     border-radius: 4px;
     background-color: var(--color-surface);
+    transition:
+        background-color 140ms var(--ease-out-expo),
+        border-color 140ms var(--ease-out-expo);
 
     &::before {
         content: "";
@@ -298,6 +306,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         background-color: var(--color-on-ink);
         clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
         transform: scale(0);
+        transition: transform 160ms var(--ease-spring);
     }
 
     &:checked {

@@ -259,7 +259,7 @@ export default function TaskPageLayout({
 					disabled={closeDisabled}
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={onClose}
-					className="absolute inset-0"
+					className="absolute inset-y-0 right-0 -left-[100vw]"
 				/>
 			)}
 			<article
@@ -278,7 +278,7 @@ export default function TaskPageLayout({
 					if (file) file.onClose();
 					else onClose();
 				}}
-				className={`relative flex h-full min-w-0 flex-col bg-surface outline-none ${isPanel ? "ml-auto w-full sm:w-[clamp(32rem,56%,44rem)] sm:max-w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl" : ""}`}
+				className={`relative flex h-full min-w-0 flex-col bg-surface outline-none ${isPanel ? "w-full sm:rounded-tl-panel sm:border-l sm:border-line sm:shadow-xl" : ""}`}
 			>
 				{header}
 				<div ref={bodyRef} data-panel-scroll-body="true" onScroll={() => {
@@ -289,7 +289,7 @@ export default function TaskPageLayout({
 				}} className={`min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] pt-5 pb-10 ${isPanel ? "overscroll-contain px-4 sm:px-6" : "px-4 lg:px-5"}`}>
 					{scrollTitle && !file && heading && <div className="map-task-heading pb-4 font-mono">{heading}</div>}
 					{main !== undefined && (
-						<>
+						<div key={taskId} className={isPanel ? "ui-panel-swap flex flex-col gap-4" : "contents"}>
 							{notices}
 							<TaskColumns
 								presentation={presentation}
@@ -305,7 +305,7 @@ export default function TaskPageLayout({
 								properties={properties}
 								files={files}
 							/>
-						</>
+						</div>
 					)}
 				</div>
 			</article>

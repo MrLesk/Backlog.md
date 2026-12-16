@@ -194,8 +194,12 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 						)}
 					</div>
 				</div>
-				{hasValidOwner && route && (
-					<TaskPageLayer presentation={route.presentation}>
+				<TaskPageLayer
+					open={Boolean(hasValidOwner && route)}
+					presentation={route?.presentation ?? "panel"}
+					inert={hasOverlayPanel}
+				>
+					{hasValidOwner && route && (
 						<BrowserAccessProvider
 							key={selectedId}
 							projectId={selectedId}
@@ -207,8 +211,8 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 								onDependencyCleanup={onDependencyCleanup}
 							/>
 						</BrowserAccessProvider>
-					</TaskPageLayer>
-				)}
+					)}
+				</TaskPageLayer>
 				<RecordInspectPanel />
 			</main>
 			{error && <TaskRouteNotice message={error} onDismiss={dismissNotice} />}
