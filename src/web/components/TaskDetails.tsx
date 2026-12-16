@@ -1,3 +1,4 @@
+import { useLinkExitGuard } from "../hooks/useLinkExitGuard";
 import TaskProperties, { type TaskPropertyOptions, type TaskPropertyUpdate, type TaskPropertyValues } from "./TaskProperties";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -582,28 +583,7 @@ export default function TaskDetails({
     if (mayLeaveEdits()) openTask(relatedTask, contentRef.current?.scrollTop);
   };
 
-  // While there are unsaved edits, a link anywhere in the window that leaves this page (a task link on the page, the
-  // breadcrumb, the sidebar) asks the same question first. It listens on the document, before the link's own handler,
-  // because the page is not modal: the sidebar and the header stay usable while a task is open.
-  useEffect(() => {
-    const askBeforeLeaving = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || contentRef.current?.closest("[inert]")) return;
-      // A link opened in another tab or window leaves nothing behind.
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!link) return;
-      if (link.target && link.target !== "_self") return;
-      const destination = new URL(link.href, window.location.href);
-      if (destination.protocol !== "http:" && destination.protocol !== "https:") return;
-      // Same-page anchors (markdown heading links) do not unload the form.
-      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
-      if (mayLeaveEdits()) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener("click", askBeforeLeaving, true);
-    return () => document.removeEventListener("click", askBeforeLeaving, true);
-  }, [mayLeaveEdits]);
+  useLinkExitGuard(mayLeaveEdits, contentRef);
 
   // The close button: back to where the task was opened from, after the same question.
   const closeTask = () => {

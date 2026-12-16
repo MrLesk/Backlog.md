@@ -1,3 +1,4 @@
+import { useLinkExitGuard } from "../hooks/useLinkExitGuard";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { resolveDocumentCapabilities } from "../../core/record-lifecycle";
@@ -223,6 +224,14 @@ function DocumentSession({
 	const id = record ? documentKey(record) : creating ? t("docs.newDoc") : identity;
 	const editingPath = changes?.path ?? folder;
 
+	const input: DocumentChanges = {};
+	if (changes?.title !== undefined && trimmedTitle !== (record?.title ?? "")) input.title = trimmedTitle;
+	if (changes?.content !== undefined && content !== (record?.rawContent ?? "")) input.content = content;
+	if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
+	const dirty = editing && (Object.keys(input).length > 0 || (creating && newLabels.length > 0));
+	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
+	useLinkExitGuard(mayDiscard);
+
 	async function write(input: DocumentChanges, finishEditing: boolean) {
 		if (!writable || writing.current || (!record && !creating)) return;
 		writing.current = true;
@@ -266,10 +275,6 @@ function DocumentSession({
 			setSaveError(t("docs.titleRequired"));
 			return;
 		}
-		const input: DocumentChanges = {};
-		if (changes?.title !== undefined && trimmedTitle !== record?.title) input.title = trimmedTitle;
-		if (changes?.content !== undefined && content !== record?.rawContent) input.content = content;
-		if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
 		if (!creating && Object.keys(input).length === 0) {
 			setChanges(null);
 			setSaveError("");
@@ -397,6 +402,7 @@ function DocumentSession({
 				variant="secondary"
 				disabled={busy}
 				onClick={() => {
+					if (!mayDiscard()) return;
 					setSaveError("");
 					if (creating) navigate(APP_PAGES.documents.path);
 					else setChanges(null);

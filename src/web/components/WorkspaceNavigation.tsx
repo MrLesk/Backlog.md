@@ -31,7 +31,6 @@ function WorkspaceRecordLink({
 	children: ReactNode;
 }) {
 	const { workspaceRecords, projectId } = useBrowserAccess();
-	const { t } = useI18n();
 	if (!workspaceRecords || projectId !== scopeId) {
 		const base = scopeId ? projectPageBase(scopeId) : "/workspace";
 		return <a href={base + path} title={title} className={className}>{children}</a>;
@@ -42,13 +41,6 @@ function WorkspaceRecordLink({
 			to={path}
 			title={title}
 			className={({ isActive }) => className + (isActive ? activeClassName : "")}
-			onClick={(event) => {
-				// In-page navigation skips the Markdown editor's beforeunload warning.
-				if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-				if (document.querySelector("[data-unsaved-markdown]") && !window.confirm(t("taskDetails.discardUnsaved"))) {
-					event.preventDefault();
-				}
-			}}
 		>
 			{children}
 		</NavLink>

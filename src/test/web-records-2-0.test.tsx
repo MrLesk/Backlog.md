@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { type TaskDetail, toTaskDetail } from "../core/task-detail.ts";
 import type { Decision, Document, Task } from "../types/index.ts";
+import DecisionEditor from "../web/components/DecisionEditor.tsx";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
 import DecisionReviewDrawer from "../web/components/DecisionReviewDrawer.tsx";
 import DecisionLog from "../web/components/DecisionLog.tsx";
@@ -285,6 +286,29 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			expect(create.disabled).toBe(false);
 		});
 	}
+
+	it("keeps a decision title on declined navigation, Cancel and Escape and lets a reverted edit close", async () => {
+		let cancels = 0;
+		let prompts = 0;
+		window.confirm = () => { prompts++; return false; };
+		globalThis.fetch = (async () => Response.json(["Proposed", "Accepted"])) as unknown as typeof fetch;
+		const record: Decision = { id: "decision-1", title: "Use traces", date: "2026-01-01", status: "Proposed", context: "", decision: "", consequences: "", rawContent: "" };
+		await mount(<><a href="/tasks">Tasks</a><DecisionEditor record={record} onCancel={() => { cancels++; }} onSaved={() => {}} /></>, "/decisions/1");
+		const title = container.querySelector<HTMLInputElement>("input[required]")!;
+		await act(async () => setNativeInputValue(title, "Keep this title"));
+		await act(async () => {
+			container.querySelector<HTMLAnchorElement>('a[href="/tasks"]')!.click();
+			findButton("Cancel")!.click();
+			title.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		});
+		expect(prompts).toBe(3);
+		expect(cancels).toBe(0);
+		expect(title.value).toBe("Keep this title");
+		await act(async () => setNativeInputValue(title, record.title));
+		await act(async () => findButton("Cancel")!.click());
+		expect(prompts).toBe(3);
+		expect(cancels).toBe(1);
+	});
 
 	it("switches shared record lists in place and asks before leaving unsaved Markdown", async () => {
 		await act(async () => {

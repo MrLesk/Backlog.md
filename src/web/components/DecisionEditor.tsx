@@ -1,3 +1,4 @@
+import { useLinkExitGuard } from "../hooks/useLinkExitGuard";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { DECISION_SECTION_KEYS } from "../../markdown/structured-sections";
 import type { Decision, DecisionUpdateInput } from "../../types";
@@ -65,7 +66,13 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 	for (const key of DECISION_SECTION_KEYS) {
 		if (fields[key] !== initial[key]) changes[key] = fields[key];
 	}
-	const canSave = Boolean(fields.title.trim()) && Object.keys(changes).length > 0 && !saving;
+	const dirty = Object.keys(changes).length > 0;
+	const canSave = Boolean(fields.title.trim()) && dirty && !saving;
+	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
+	useLinkExitGuard(mayDiscard);
+	function cancel() {
+		if (mayDiscard()) onCancel();
+	}
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -96,7 +103,7 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 
 	const actions = (
 		<>
-			<Button variant="secondary" disabled={saving} onClick={onCancel}>
+			<Button variant="secondary" disabled={saving} onClick={cancel}>
 				{t("common.cancel")}
 			</Button>
 			<Button type="submit" variant="primary" loading={saving} disabled={!canSave}>
@@ -150,9 +157,9 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 			onSubmit={save}
 			onKeyDown={(event) => {
 				// Escape on the Status control belongs to its list of choices, not to the edit.
-				if (record && event.key === "Escape" && !saving && event.target !== statusControl.current) {
+				if (event.key === "Escape" && !saving && event.target !== statusControl.current) {
 					event.preventDefault();
-					onCancel();
+					cancel();
 				} else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 					event.preventDefault();
 					event.currentTarget.requestSubmit();

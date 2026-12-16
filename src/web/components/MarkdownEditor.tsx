@@ -448,7 +448,6 @@ export default function MarkdownEditor({
 	return (
 		<div
 			ref={containerRef}
-			data-unsaved-markdown={hasUnsavedChanges || undefined}
 			onPaste={handleContainerPaste}
 			onDragEnter={handleDragEnter}
 			onDragOver={handleDragOver}
