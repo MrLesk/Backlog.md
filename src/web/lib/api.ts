@@ -390,6 +390,7 @@ export class ApiClient {
 		return response.json();
 	}
 	async fetchTasks(options?: {
+		search?: string;
 		status?: string;
 		excludeStatus?: string | string[];
 		assignee?: string;
@@ -400,6 +401,7 @@ export class ApiClient {
 		crossBranch?: boolean;
 	}): Promise<Task[]> {
 		const params = new URLSearchParams();
+		if (options?.search) params.set("search", options.search);
 		if (options?.state && options.state !== "active") params.append("state", options.state);
 		if (options?.status) params.append("status", options.status);
 		if (options?.excludeStatus) {

@@ -1,7 +1,7 @@
 import { type DragEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Milestone, MilestoneBucket, Task } from "../../types";
-import { createTaskSearchIndex } from "../../utils/task-search";
+import { useTaskTextSearch } from "../lib/use-task-text-search";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -35,6 +35,7 @@ type RemoveTaskHandling = "clear" | "reassign";
 type MilestoneDialogState = { mode: "new" } | { mode: "edit"; bucket: MilestoneBucket };
 
 interface MilestonesPageProps {
+	refreshVersion?: number;
 	tasks: Task[];
 	statuses: string[];
 	/** The configured priorities, highest first, for the priority bars of the rows. */
@@ -66,6 +67,7 @@ const NOTE_ACTION = "rounded-[4px] font-medium text-ink-2 transition-colors dura
  */
 export default function MilestonesPage({
 	tasks,
+	refreshVersion = 0,
 	statuses,
 	priorities,
 	milestoneEntities,
@@ -124,24 +126,18 @@ export default function MilestonesPage({
 	);
 	const searchQueryTrimmed = searchQuery.trim();
 	const isSearchActive = showTasks && searchQueryTrimmed.length > 0;
+	const search = useTaskTextSearch(tasks, isSearchActive ? searchQueryTrimmed : "", "active", refreshVersion);
 	const visibleBuckets = useMemo(() => {
 		if (!isSearchActive) {
 			return buckets;
 		}
 
-		// The shared task index, so a query means here what it means in the CLI, the TUI, and the
-		// rest of the web. The buckets are already loaded, so this filters them in place.
-		const matchedTaskIds = new Set(
-			createTaskSearchIndex(buckets.flatMap((bucket) => bucket.tasks))
-				.search({ query: searchQueryTrimmed })
-				.map((task) => task.id),
-		);
-
+		const matchedTaskIds = new Set(search.matches.map(task => task.id));
 		return buckets.map((bucket) => {
 			const filteredTasks = bucket.tasks.filter((task) => matchedTaskIds.has(task.id));
 			return { ...bucket, tasks: filteredTasks, ...summarizeMilestoneTasks(filteredTasks, statuses) };
 		});
-	}, [buckets, isSearchActive, searchQueryTrimmed, statuses]);
+	}, [buckets, isSearchActive, search.matches, statuses]);
 
 	// Separate buckets into categories and sort by ID ascending
 	const { noMilestoneBucket, activeMilestones, completedMilestones } = useMemo(() => {
@@ -558,7 +554,9 @@ export default function MilestonesPage({
 							</li>
 						))}
 					</ul>
-				) : showsNoMatches ? (
+				) : search.error ? (
+					<p role="alert">{search.error.message}</p>
+				) : search.loading ? null : showsNoMatches ? (
 					<div className="panel-gutter py-10 text-center text-sm text-ink-2">
 						<p>{t("milestones.noTasksMatchSearch", { query: searchQueryTrimmed })}</p>
 						<button type="button" onClick={() => changeSearch("")} className={`${QUIET_CONTROL} mt-2`}>

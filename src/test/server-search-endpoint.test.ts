@@ -153,7 +153,7 @@ describe("BacklogServer search endpoint", () => {
 		expect(finalTypes.has("decision")).toBe(true);
 	});
 
-	it("leaves the Markdown source out of every task and draft collection and keeps it on one-task reads", async () => {
+	it("keeps task bodies and paths on one-record reads while searching the full text", async () => {
 		await filesystem.saveDraft({ ...draftTask });
 		const search = await fetchJson<SearchResult[]>("/api/search?includeReadiness=true");
 		const tasks = await fetchJson<Task[]>("/api/tasks");
@@ -190,8 +190,22 @@ describe("BacklogServer search endpoint", () => {
 				.filter(([, rows]) => matches(rows))
 				.map(([name]) => name);
 		expect(namesWhere((rows) => rows.length === 0)).toEqual([]);
-		expect(namesWhere((rows) => rows.some((row) => "rawContent" in row))).toEqual([]);
-		expect(tasks.find((task) => task.id === baseTask.id)?.description).toBe(baseTask.description);
+		const detailFields = [
+			"rawContent",
+			"filePath",
+			"description",
+			"implementationPlan",
+			"implementationNotes",
+			"finalSummary",
+			"acceptanceCriteriaItems",
+			"definitionOfDoneItems",
+			"comments",
+			"questions",
+			"workflowHistory",
+		];
+		expect(namesWhere((rows) => rows.some((row) => detailFields.some((field) => field in row)))).toEqual([]);
+		const byBody = await fetchJson<Task[]>("/api/tasks?search=Alpha%20token%20appears");
+		expect(byBody.map((row) => row.id)).toContain(baseTask.id);
 
 		const detail = await fetchJson<Task>(`/api/tasks/${baseTask.id}`);
 		expect(detail.rawContent).toContain(baseTask.description);

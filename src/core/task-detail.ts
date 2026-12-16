@@ -355,3 +355,20 @@ export function taskDependencyGraph(task: Task | TaskDetail | null | undefined):
 export function taskReadiness(task: Task | TaskDetail | null | undefined): TaskReadiness | undefined {
 	return (task as Partial<TaskDetail> | null | undefined)?.readiness;
 }
+
+/**
+ * The one rule for showing the ring, in every web placement and every status: a task with
+ * at least one acceptance criterion has counts; a task with none gets null and no ring.
+ */
+export function getAcceptanceCriteriaProgressCounts(
+	task: Pick<Task, "acceptanceCriteriaItems" | "rowSummary">,
+): { checked: number; total: number } | null {
+	if (task.rowSummary) return task.rowSummary.acceptance;
+	const criteria = task.acceptanceCriteriaItems ?? [];
+	if (criteria.length === 0) return null;
+
+	return {
+		checked: criteria.reduce((total, criterion) => total + Number(criterion.checked), 0),
+		total: criteria.length,
+	};
+}

@@ -1,15 +1,45 @@
+import { firstSummaryLine } from "../core/overview.ts";
 import type { StatisticsSnapshot } from "../core/statistics-model.ts";
+import { getAcceptanceCriteriaProgressCounts, type TaskListItem } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import type { DuplicateGroup } from "../utils/duplicate-detection.ts";
+import { newestOpenQuestion } from "../utils/task-questions.ts";
 
-/**
- * A task or draft as the browser server returns it in every response that carries several of them: lists, search,
- * the project overview, board moves, statistics and duplicate groups. A row keeps the parsed fields and leaves out
- * `rawContent`, the Markdown source of the whole file. The full task comes from reading that one task
- * (`GET /api/tasks/:id`).
- */
-export function taskRow<T extends Task>({ rawContent: _rawContent, ...row }: T) {
-	return row;
+/** Send display fields only. GET /api/task/:id owns the full record, including its body and path. */
+export function taskRow(task: Task & Partial<TaskListItem>) {
+	const open = newestOpenQuestion(task);
+	return {
+		id: task.id,
+		title: task.title,
+		status: task.status,
+		assignee: task.assignee,
+		createdDate: task.createdDate,
+		updatedDate: task.updatedDate,
+		dueDate: task.dueDate,
+		labels: task.labels,
+		milestone: task.milestone,
+		dependencies: task.dependencies,
+		parentTaskId: task.parentTaskId,
+		parentTaskTitle: task.parentTaskTitle,
+		subtasks: task.subtasks,
+		priority: task.priority,
+		type: task.type,
+		ordinal: task.ordinal,
+		branch: task.branch,
+		source: task.source,
+		isReady: task.isReady,
+		isBlocked: task.isBlocked,
+		flow: task.flow,
+		rowSummary: {
+			commentCount: task.comments?.length ?? 0,
+			acceptance: getAcceptanceCriteriaProgressCounts(task),
+			openQuestion: open && {
+				question: { index: open.question.index, createdDate: open.question.createdDate, body: open.question.body },
+				more: open.more,
+			},
+			completionLine: firstSummaryLine(task.finalSummary) || undefined,
+		},
+	} satisfies Task & Partial<TaskListItem>;
 }
 
 /** Statistics name a few tasks in their recent-activity and project-health lists. */

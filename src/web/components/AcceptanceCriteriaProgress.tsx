@@ -1,25 +1,10 @@
+import { getAcceptanceCriteriaProgressCounts } from "../../core/task-detail.ts";
 import type { Task } from "../../types";
 import { useI18n } from "../contexts/I18nContext";
 
 interface AcceptanceCriteriaProgressProps {
-	task: Pick<Task, "acceptanceCriteriaItems">;
+	task: Pick<Task, "acceptanceCriteriaItems" | "rowSummary">;
 	density: "card" | "list";
-}
-
-/**
- * The one rule for showing the ring, in every web placement and every status: a task with
- * at least one acceptance criterion has counts; a task with none gets null and no ring.
- */
-export function getAcceptanceCriteriaProgressCounts(
-	task: Pick<Task, "acceptanceCriteriaItems">,
-): { checked: number; total: number } | null {
-	const criteria = task.acceptanceCriteriaItems ?? [];
-	if (criteria.length === 0) return null;
-
-	return {
-		checked: criteria.reduce((total, criterion) => total + Number(criterion.checked), 0),
-		total: criteria.length,
-	};
 }
 
 const RING_RADIUS = 5;

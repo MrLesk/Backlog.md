@@ -107,6 +107,13 @@ export interface SourceDependency {
 }
 
 export interface Task {
+	/** Display values on browser rows. Body sections are available on a single-record read. */
+	rowSummary?: {
+		commentCount: number;
+		acceptance: { checked: number; total: number } | null;
+		openQuestion?: { question: Pick<TaskQuestion, "index" | "createdDate" | "body">; more: number };
+		completionLine?: string;
+	};
 	/** Status in the source that declares the dependency. A null value means missing or ambiguous. */
 	sourceDependencies?: Record<string, SourceDependency | null>;
 	/** Only explicit changes are written to Markdown. Resolved views may also carry inferred times. */

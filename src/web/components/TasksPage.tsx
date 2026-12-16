@@ -1,8 +1,9 @@
+import { useTaskTextSearch } from "../lib/use-task-text-search";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Milestone, Task } from "../../types";
 import { collectAvailableLabels } from "../../utils/label-filter.ts";
-import { applyTaskFilters, createTaskSearchIndex } from "../../utils/task-search.ts";
+import { applyTaskFilters } from "../../utils/task-search.ts";
 import { createTaskHierarchy } from "../../utils/task-subtasks.ts";
 import { needsFeedback } from "../../utils/task-questions.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
@@ -37,6 +38,7 @@ import TaskToolbar from "./TaskToolbar";
 import { Button, Collapsible, SelectPopover } from "./ui";
 
 interface TasksPageProps {
+	refreshVersion?: number;
 	/** The layout named by the current route. */
 	layout: TaskLayout;
 	/** Every task the page can show before its filters. */
@@ -82,6 +84,7 @@ function collectAssignees(tasks: Task[]): string[] {
 export default function TasksPage({
 	layout,
 	tasks,
+	refreshVersion = 0,
 	statuses,
 	availableLabels,
 	milestones,
@@ -215,22 +218,15 @@ export default function TasksPage({
 		);
 	};
 
-	// The shared task search narrows the tasks once, for whichever layout shows them. Its index is built only while
-	// there is text to search for.
-	const hasSearchText = filters.search.trim() !== "";
-	const searchIndex = useMemo(
-		() => (hasSearchText ? createTaskSearchIndex(sourceTasks) : undefined),
-		[hasSearchText, sourceTasks],
-	);
+	const search = useTaskTextSearch(sourceTasks, filters.search, recordState, refreshVersion);
 	const allMilestones = useMemo(
 		() => [...milestoneEntities, ...archivedMilestones],
 		[milestoneEntities, archivedMilestones],
 	);
-	// Valid while the browser holds every task. If it holds a part, filter on the server, which runs the same function.
 	const visibleTasks = useMemo(() => {
-		const matches = applyTaskFilters(sourceTasks, toTaskFilterOptions(filters, allMilestones), searchIndex);
+		const matches = applyTaskFilters(search.matches, { ...toTaskFilterOptions(filters, allMilestones), query: undefined });
 		return filters.ready ? matches.filter((task) => "isReady" in task && task.isReady === true) : matches;
-	}, [sourceTasks, filters, allMilestones, searchIndex]);
+	}, [search.matches, filters, allMilestones]);
 
 	const assignees = useMemo(() => collectAssignees(sourceTasks), [sourceTasks]);
 	const labels = useMemo(() => collectAvailableLabels(sourceTasks, availableLabels), [sourceTasks, availableLabels]);
@@ -426,11 +422,11 @@ export default function TasksPage({
 
 			{/* Keyed by layout, so each layout starts at the top. */}
 			<div key={layout} className="ui-view-enter flex flex-1 flex-col md:min-h-0 md:overflow-y-auto">
-				{effectiveError ? (
+				{effectiveError || search.error ? (
 					<div className="panel-gutter py-6">
 						<div className="rounded-control border border-line bg-blocked-bg px-6 py-10 text-center" role="alert">
 							<p className="font-medium text-blocked">{t("tasks.failedToLoad")}</p>
-							<p className="mt-1 text-sm text-blocked">{effectiveError.message}</p>
+							<p className="mt-1 text-sm text-blocked">{(effectiveError ?? search.error)?.message}</p>
 							<Button
 								variant="destructive"
 								className="mt-4"
@@ -443,7 +439,7 @@ export default function TasksPage({
 				) : (
 					<>
 						{showsEmptyOnboarding && <EmptyProjectBanner onCreateTask={canWrite ? onNewTask : undefined} />}
-						{showsNoMatches && (
+						{showsNoMatches && !search.loading && (
 							<p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("tasks.noTasksMatch")}</p>
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}

@@ -481,6 +481,7 @@ export function AppContent({
 
   const tasksPage = (layout: TaskLayout) => (
     <TasksPage
+      refreshVersion={dataVersion}
       layout={layout}
       tasks={tasksPageTasks}
       statuses={statuses}
@@ -530,6 +531,7 @@ export function AppContent({
           path="milestones"
           element={
             <MilestonesPage
+              refreshVersion={dataVersion}
               tasks={tasks}
               statuses={statuses}
               priorities={config?.priorities}

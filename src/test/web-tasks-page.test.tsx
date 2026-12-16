@@ -1,3 +1,4 @@
+import { taskRow } from "../server/task-rows.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -426,8 +427,13 @@ describe("Tasks page layouts", () => {
 		expect(comboboxValue(assignee)).toBe("@Alex");
 	});
 
-	it("searches task descriptions through the shared task search in both layouts", async () => {
-		const container = renderPage("/tasks", { tasks: ORDER_FIXTURE_TASKS, priorities: ORDER_FIXTURE_PRIORITIES });
+	it.each(["published", "live"])("searches %s descriptions in both layouts", async (mode) => {
+		const fetchTasks = apiClient.fetchTasks;
+		const tasks = mode === "live" ? ORDER_FIXTURE_TASKS.map(taskRow) : ORDER_FIXTURE_TASKS;
+		apiClient.fetchTasks = async (options) =>
+			ORDER_FIXTURE_TASKS.filter(task => options?.search && task.description?.includes(options.search)).map(taskRow);
+		try {
+		const container = renderPage("/tasks", { tasks, priorities: ORDER_FIXTURE_PRIORITIES });
 		const field = container.querySelector("input[aria-label='Search tasks']") as HTMLInputElement;
 
 		// Only the descriptions of the To Do tasks say "orchard"; a search of titles alone would find nothing.
@@ -437,6 +443,9 @@ describe("Tasks page layouts", () => {
 
 		await click(layoutLink(container, "Board"));
 		expect(boardTaskIds(container).sort()).toEqual(["TASK-1", "TASK-3", "TASK-5", "TASK-6"]);
+		} finally {
+			apiClient.fetchTasks = fetchTasks;
+		}
 	});
 
 	it("writes the configured spelling of filter values once the configuration is known", async () => {

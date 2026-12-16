@@ -269,7 +269,7 @@ export function CompletedTaskRow({
 	attribution?: string;
 	projectId?: string;
 }) {
-	const summaryLine = firstSummaryLine(task.finalSummary);
+	const summaryLine = task.rowSummary?.completionLine ?? firstSummaryLine(task.finalSummary);
 	const stamp = task.updatedDate ?? task.createdDate;
 	return (
 		<TaskLink task={task} overviewProject={overviewProject} className="overview-completed focus-ring">
