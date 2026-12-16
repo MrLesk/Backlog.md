@@ -6,9 +6,12 @@ import { runStatisticsCommand } from "../commands/statistics.ts";
 import { Core } from "../core/backlog.ts";
 import { computeProjectStatistics, type StatisticsSnapshot } from "../core/statistics.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
-import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
+import {
+	type FormatStatisticsPlainTextOptions,
+	formatStatisticsPlainText,
+} from "../formatters/statistics-plain-text.ts";
 import { BacklogServer } from "../server/index.ts";
-import type { Task } from "../types/index.ts";
+import type { Decision, Task } from "../types/index.ts";
 
 let tempRoots: string[] = [];
 let activeServers: BacklogServer[] = [];
@@ -392,5 +395,78 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 		expect(unblockerLines[0]).toEndWith(" · Ready now)");
 		expect(unblockerLines[1]).toContain("T-2 - Middle step");
 		expect(unblockerLines[1]).toEndWith(" · Blocked)");
+	});
+
+	it("says how many more items follow a shortened list in the plain report", () => {
+		const now = new Date();
+		const today = now.toISOString().slice(0, 10);
+		const proposedDecision = (n: number): Decision => ({
+			id: `decision-${n}`,
+			title: `Choice ${n}`,
+			date: today,
+			status: "proposed",
+			context: "",
+			decision: "",
+			consequences: "",
+			rawContent: "",
+		});
+		const assignedTask = (n: number): Task => ({
+			id: `T-${n}`,
+			title: `Task ${n}`,
+			status: "To Do",
+			assignee: [`@person-${n}`],
+			labels: [],
+			dependencies: [],
+			createdDate: today,
+		});
+		const tasks = [1, 2, 3, 4, 5, 6, 7].map(assignedTask);
+		tasks[0] = {
+			...assignedTask(1),
+			questions: [
+				{ index: 1, body: "Which format?", createdDate: today },
+				{ index: 2, body: "Which folder?", createdDate: today },
+			],
+		};
+		const snapshot = computeProjectStatistics({
+			tasks,
+			decisions: [1, 2, 3, 4, 5].map(proposedDecision),
+			referenceDate: now,
+		});
+		// The decision rows and the line after them, up to the next heading.
+		const decisionList = (options?: FormatStatisticsPlainTextOptions): string[] => {
+			const lines = formatStatisticsPlainText(snapshot, options).split("\n");
+			const rows = lines.slice(lines.indexOf("  Proposed Decisions: 5") + 1);
+			const end = rows.findIndex((line) => !line.startsWith("    "));
+			return rows.slice(0, end).map((line) => line.trim());
+		};
+
+		expect(decisionList()).toEqual([
+			"* decision-1: Choice 1 (0d)",
+			"* decision-2: Choice 2 (0d)",
+			"* decision-3: Choice 3 (0d)",
+			"+2 more",
+		]);
+		expect(decisionList({ maxCount: 5 })).toHaveLength(5);
+		expect(decisionList({ maxCount: 5 }).some((line) => line.endsWith(" more"))).toBe(false);
+		expect(decisionList({ skip: 1 })).toEqual([
+			"* decision-2: Choice 2 (0d)",
+			"* decision-3: Choice 3 (0d)",
+			"* decision-4: Choice 4 (0d)",
+			"+1 more",
+		]);
+		expect(decisionList({ skip: 2 })).toHaveLength(3);
+		expect(decisionList({ skip: 2 }).some((line) => line.endsWith(" more"))).toBe(false);
+
+		// A question row names its unit, so it does not read like the list's "+N more".
+		const report = formatStatisticsPlainText(snapshot);
+		expect(report).toContain("? (+1 more question) (0d)");
+
+		// An inline list ends with the same entry: six of the seven assignees are named, and --max-count shows all.
+		const assigneeLine = (options?: FormatStatisticsPlainTextOptions) =>
+			formatStatisticsPlainText(snapshot, options)
+				.split("\n")
+				.find((line) => line.startsWith("Assignees: ")) ?? "";
+		expect(assigneeLine()).toEndWith(" · +1 more");
+		expect(assigneeLine({ maxCount: 7 })).not.toContain(" more");
 	});
 });

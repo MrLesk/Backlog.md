@@ -6172,7 +6172,10 @@ addHelpSchema(
 			"narrow text or JSON output to summary, actions, flow, or portfolio (repeatable or comma-separated)",
 			createMultiValueAccumulator(),
 		)
-		.option("--max-count <n>", "limit ranked task/item lists in plain or JSON output to at most n items")
+		.option(
+			"--max-count <n>",
+			"limit ranked task/item lists in plain or JSON output to at most n items (plain text shows a few per list by default; raise n to see more)",
+		)
 		.option("--skip <n>", "skip the first n items of ranked lists in plain or JSON output"),
 	{
 		notes: ["In a workspace, use --project <key> for one project or --project . for root tasks."],

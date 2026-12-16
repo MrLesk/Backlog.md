@@ -52,10 +52,48 @@ export function formatUnblockerState(unblocker: Pick<UnblockerItem, "state" | "s
 	}
 }
 
-function slicePlainItems<T>(items: readonly T[], defaultMax: number, options?: FormatStatisticsPlainTextOptions): T[] {
-	const start = options?.skip ?? 0;
-	const limit = options?.maxCount ?? defaultMax;
-	return items.slice(start, start + limit);
+type PlainListWindowOptions = Pick<FormatStatisticsPlainTextOptions, "maxCount" | "skip">;
+
+/**
+ * The entries of a list as the report prints it: `--skip` and `--max-count` when given, otherwise the first
+ * `defaultMaxCount` items, then "+N more" when items follow the printed ones. Every list is printed through
+ * `appendPlainList` or `joinPlainList`, which use this, so a shortened list always says how much is left.
+ */
+function plainListEntries<T>(
+	items: readonly T[],
+	defaultMaxCount: number,
+	window: PlainListWindowOptions | undefined,
+	formatItem: (item: T) => string,
+): string[] {
+	const start = window?.skip ?? 0;
+	const shown = items.slice(start, start + (window?.maxCount ?? defaultMaxCount));
+	const entries = shown.map((item) => formatItem(item));
+	const moreCount = items.length - start - shown.length;
+	if (moreCount > 0) entries.push(`+${moreCount} more`);
+	return entries;
+}
+
+/** One line per printed item, then a "+N more" line when items follow. */
+function appendPlainList<T>(
+	lines: string[],
+	items: readonly T[],
+	defaultMaxCount: number,
+	window: PlainListWindowOptions | undefined,
+	indent: string,
+	formatItem: (item: T) => string,
+): void {
+	for (const entry of plainListEntries(items, defaultMaxCount, window, formatItem)) lines.push(`${indent}${entry}`);
+}
+
+/** The printed items on one line, ending with a "+N more" entry when items follow. */
+function joinPlainList<T>(
+	items: readonly T[],
+	defaultMaxCount: number,
+	window: PlainListWindowOptions | undefined,
+	separator: string,
+	formatItem: (item: T) => string,
+): string {
+	return plainListEntries(items, defaultMaxCount, window, formatItem).join(separator);
 }
 
 function appendActionsSections(
@@ -73,17 +111,15 @@ function appendActionsSections(
 		lines.push("  No dependency blockers");
 	} else {
 		lines.push(`  Top Unblockers (${bottlenecks.unblockers.total} total):`);
-		for (const u of slicePlainItems(bottlenecks.unblockers.items, 5, options)) {
+		appendPlainList(lines, bottlenecks.unblockers.items, 5, options, "    ", (u) => {
 			const state = formatUnblockerState(u);
 			const readyImpact = u.immediateReadyCount > 0 ? `${u.immediateReadyCount} ready immediately · ` : "";
 			const milestoneTag = u.gatedMilestones.length > 0 ? ` · gates ${u.gatedMilestones.join(", ")}` : "";
-			lines.push(
-				`    ${formatTaskAttribution(u)} - ${u.title} (${readyImpact}unblocks ${u.transitiveDependentsCount} · ${state}${milestoneTag})`,
-			);
-		}
+			return `${formatTaskAttribution(u)} - ${u.title} (${readyImpact}unblocks ${u.transitiveDependentsCount} · ${state}${milestoneTag})`;
+		});
 	}
 	if (rigor.readyToCloseParents.length > 0) {
-		const parents = slicePlainItems(rigor.readyToCloseParents, 5, options).map(formatTaskAttribution).join(", ");
+		const parents = joinPlainList(rigor.readyToCloseParents, 5, options, ", ", formatTaskAttribution);
 		lines.push(`  Parents Ready to Close (${rigor.readyToCloseParents.length} with all subtasks done): ${parents}`);
 	}
 
@@ -99,20 +135,21 @@ function appendActionsSections(
 			lines.push(
 				`  Open Questions: ${waiting.openQuestionsCount} across ${waiting.tasksWithQuestionsCount} ${waiting.tasksWithQuestionsCount === 1 ? "task" : "tasks"} · oldest ${waiting.oldestQuestionDays}d${cascadeNote}`,
 			);
-			for (const q of slicePlainItems(waiting.questions, 5, options)) {
-				const extra = q.additionalQuestions > 0 ? ` (+${q.additionalQuestions} more)` : "";
+			appendPlainList(lines, waiting.questions, 5, options, "    ", (q) => {
+				const extra =
+					q.additionalQuestions > 0
+						? ` (+${q.additionalQuestions} more ${q.additionalQuestions === 1 ? "question" : "questions"})`
+						: "";
 				const downstream = q.downstreamBlockedCount > 0 ? ` [blocks ${q.downstreamBlockedCount}]` : "";
-				lines.push(
-					`    ? ${formatTaskAttribution(q.task)}: ${q.questionBody}${extra} (${q.waitingDays}d)${downstream}`,
-				);
-			}
+				return `? ${formatTaskAttribution(q.task)}: ${q.questionBody}${extra} (${q.waitingDays}d)${downstream}`;
+			});
 		}
 		if (waiting.proposedDecisionsCount > 0) {
 			lines.push(`  Proposed Decisions: ${waiting.proposedDecisionsCount}`);
-			for (const dec of slicePlainItems(waiting.decisions, 3, options)) {
+			appendPlainList(lines, waiting.decisions, 3, options, "    ", (dec) => {
 				const prefix = dec.projectId && dec.projectId !== "." ? `[${dec.projectId}] ` : "";
-				lines.push(`    * ${prefix}${dec.id}: ${dec.title} (${dec.waitingDays}d)`);
-			}
+				return `* ${prefix}${dec.id}: ${dec.title} (${dec.waitingDays}d)`;
+			});
 		}
 	}
 	if (waiting.humanResponseTime.answeredCount > 0) {
@@ -132,10 +169,10 @@ function appendActionsSections(
 	if (waiting.draftCount > 0) {
 		lines.push("", `Drafts to Triage (${waiting.draftCount}):`);
 		lines.push(`  Oldest draft: ${waiting.oldestDraftDays}d · promote ready drafts or archive discarded ideas`);
-		for (const draft of slicePlainItems(waiting.drafts, 5, options)) {
+		appendPlainList(lines, waiting.drafts, 5, options, "    ", (draft) => {
 			const prefix = draft.projectId && draft.projectId !== "." ? `[${draft.projectId}] ` : "";
-			lines.push(`    - ${prefix}${draft.id}: ${draft.title} (${draft.ageDays}d)`);
-		}
+			return `- ${prefix}${draft.id}: ${draft.title} (${draft.ageDays}d)`;
+		});
 	}
 
 	lines.push("", "Stuck & Risk:");
@@ -156,7 +193,7 @@ function appendActionsSections(
 		if (bottlenecks.blockedByAbandonedCount > 0)
 			parts.push(`${bottlenecks.blockedByAbandonedCount} archived unfinished`);
 		lines.push(`  Blocked Tasks (${bottlenecks.blockedTasks.total} total): ${parts.join(" · ")}`);
-		for (const b of slicePlainItems(bottlenecks.blockedTasks.items, 5, options)) {
+		appendPlainList(lines, bottlenecks.blockedTasks.items, 5, options, "    ", (b) => {
 			const openOnly = b.blockingDependencies.filter((dep) => !b.abandonedDependencies.includes(dep));
 			const allDeps = [...openOnly, ...b.abandonedDependencies, ...b.missingDependencies];
 			const waitingTag = allDeps.length > 0 ? ` (waiting on ${allDeps.join(", ")})` : "";
@@ -168,37 +205,51 @@ function appendActionsSections(
 				qualifiers.push(`unknown ID: ${b.missingDependencies.join(", ")}`);
 			}
 			const qualifierTag = qualifiers.length > 0 ? ` [${qualifiers.join(" · ")}]` : "";
-			lines.push(`    ${formatTaskAttribution(b)} - ${b.title}${waitingTag}${qualifierTag}`);
-		}
+			return `${formatTaskAttribution(b)} - ${b.title}${waitingTag}${qualifierTag}`;
+		});
 	}
 	if (rigor.collisionPairs.length > 0) {
 		lines.push(
 			`  Active File Collisions (${rigor.collisionPairs.length} ${rigor.collisionPairs.length === 1 ? "pair" : "pairs"}):`,
 		);
-		for (const pair of slicePlainItems(rigor.collisionPairs, 4, options)) {
+		appendPlainList(lines, rigor.collisionPairs, 4, options, "    ", (pair) => {
 			const prefix = pair.projectId && pair.projectId !== "." ? `[${pair.projectId}] ` : "";
-			lines.push(`    ! ${prefix}${pair.taskA} <-> ${pair.taskB}: ${pair.sharedFiles.join(", ")}`);
-		}
+			return `! ${prefix}${pair.taskA} <-> ${pair.taskB}: ${pair.sharedFiles.join(", ")}`;
+		});
 	}
 	if (rigor.predictedCollisions.length > 0) {
 		lines.push(`  Predicted File Overlaps (${rigor.predictedCollisions.length} ready vs active):`);
-		for (const pred of slicePlainItems(rigor.predictedCollisions, 3, options)) {
-			lines.push(
-				`    ~ ${formatTaskAttribution(pred.readyTask)} touches ${pred.overlappingFiles.join(", ")} (active in ${pred.activeTaskIds.join(", ")})`,
-			);
-		}
+		appendPlainList(
+			lines,
+			rigor.predictedCollisions,
+			3,
+			options,
+			"    ",
+			(pred) =>
+				`~ ${formatTaskAttribution(pred.readyTask)} touches ${pred.overlappingFiles.join(", ")} (active in ${pred.activeTaskIds.join(", ")})`,
+		);
 	}
 	if (bottlenecks.stalledWipTasks.total > 0) {
 		lines.push(`  Stale Claims (${bottlenecks.stalledWipTasks.total} in-progress >14d without update):`);
-		for (const s of slicePlainItems(bottlenecks.stalledWipTasks.items, 5, options)) {
-			lines.push(`    ${formatTaskAttribution(s)} - ${s.title} (${s.daysSinceUpdate}d idle)`);
-		}
+		appendPlainList(
+			lines,
+			bottlenecks.stalledWipTasks.items,
+			5,
+			options,
+			"    ",
+			(s) => `${formatTaskAttribution(s)} - ${s.title} (${s.daysSinceUpdate}d idle)`,
+		);
 	}
 	if (bottlenecks.overdueTasks.total > 0) {
 		lines.push(`  Overdue Tasks (${bottlenecks.overdueTasks.total}):`);
-		for (const o of slicePlainItems(bottlenecks.overdueTasks.items, 5, options)) {
-			lines.push(`    ${formatTaskAttribution(o)} - ${o.title} (due ${o.dueDate})`);
-		}
+		appendPlainList(
+			lines,
+			bottlenecks.overdueTasks.items,
+			5,
+			options,
+			"    ",
+			(o) => `${formatTaskAttribution(o)} - ${o.title} (due ${o.dueDate})`,
+		);
 	}
 }
 
@@ -224,7 +275,11 @@ function appendSummarySection(lines: string[], snapshot: StatisticsSnapshot): vo
 	);
 }
 
-function appendFlowSection(lines: string[], snapshot: StatisticsSnapshot): void {
+function appendFlowSection(
+	lines: string[],
+	snapshot: StatisticsSnapshot,
+	options?: FormatStatisticsPlainTextOptions,
+): void {
 	const { summary, trends, timings, distributions, delivery, rigor } = snapshot;
 	if (lines.length > 3) lines.push("");
 
@@ -277,9 +332,17 @@ function appendFlowSection(lines: string[], snapshot: StatisticsSnapshot): void 
 			);
 		}
 	}
+	// The type and assignee breakdowns follow --max-count but not --skip: each starts with its largest rows.
+	const breakdownWindow = { maxCount: options?.maxCount };
 	if (distributions.types.length > 0) {
-		const typeParts = distributions.types.slice(0, 6).map((t) => `${t.type}: ${t.open} open / ${t.total} total`);
-		lines.push(`  By Type: ${typeParts.join(" · ")}`);
+		const types = joinPlainList(
+			distributions.types,
+			6,
+			breakdownWindow,
+			" · ",
+			(t) => `${t.type}: ${t.open} open / ${t.total} total`,
+		);
+		lines.push(`  By Type: ${types}`);
 	}
 
 	if (delivery.milestones.length > 0) {
@@ -299,10 +362,14 @@ function appendFlowSection(lines: string[], snapshot: StatisticsSnapshot): void 
 	}
 
 	if (distributions.assignees.length > 0) {
-		const topAssignees = distributions.assignees
-			.slice(0, 6)
-			.map((a) => `${a.assignee} (${a.inProgress} active, ${a.ready} ready, ${a.done} done)`);
-		lines.push("", `Assignees: ${topAssignees.join(" · ")}`);
+		const topAssignees = joinPlainList(
+			distributions.assignees,
+			6,
+			breakdownWindow,
+			" · ",
+			(a) => `${a.assignee} (${a.inProgress} active, ${a.ready} ready, ${a.done} done)`,
+		);
+		lines.push("", `Assignees: ${topAssignees}`);
 	}
 
 	lines.push("", "Core Loop Quality:");
@@ -327,20 +394,18 @@ function appendPortfolioSection(
 	if (!portfolio || portfolio.nodes.length === 0) return;
 	if (lines.length > 3) lines.push("");
 	lines.push("Workspace Portfolio:");
-	for (const node of slicePlainItems(portfolio.nodes, portfolio.nodes.length, options)) {
+	// The whole tree by default; --max-count and --skip page it like the other lists.
+	appendPlainList(lines, portfolio.nodes, portfolio.nodes.length, options, "  ", (node) => {
 		const depth = node.treePath ? node.treePath.split("/").length - 1 : 0;
-		const indent = "  ".repeat(depth + 1);
+		const nesting = "  ".repeat(depth);
 		if (node.error) {
-			lines.push(`${indent}${node.name} (${node.id}) [ERROR] - ${node.error}`);
-			continue;
+			return `${nesting}${node.name} (${node.id}) [ERROR] - ${node.error}`;
 		}
 		const kindTag = node.isSuperproject ? `domain · ${node.repoCount} repos` : node.archetype;
 		const reasonTag = !node.isSuperproject && node.archetypeReason ? ` (${node.archetypeReason})` : "";
 		const spark = miniSparkline(node.weeklyCompletedSeries);
-		lines.push(
-			`${indent}${node.name} (${node.id}) [${kindTag}]${reasonTag} - ${node.openTasks} open / ${node.totalTasks} total (${node.completionPercentage}%) · ${node.stages.ready} ready · ${node.stages.inProgress} active · ${node.stages.blocked} blocked · ${node.waitingCount} waiting${spark ? ` · ${spark}` : ""}`,
-		);
-	}
+		return `${nesting}${node.name} (${node.id}) [${kindTag}]${reasonTag} - ${node.openTasks} open / ${node.totalTasks} total (${node.completionPercentage}%) · ${node.stages.ready} ready · ${node.stages.inProgress} active · ${node.stages.blocked} blocked · ${node.waitingCount} waiting${spark ? ` · ${spark}` : ""}`;
+	});
 }
 
 export function formatStatisticsPlainText(
@@ -374,7 +439,7 @@ export function formatStatisticsPlainText(
 		appendSummarySection(lines, snapshot);
 	}
 	if (includeSection("flow")) {
-		appendFlowSection(lines, snapshot);
+		appendFlowSection(lines, snapshot, options);
 	}
 	if (includeSection("portfolio")) {
 		appendPortfolioSection(lines, snapshot, options);
