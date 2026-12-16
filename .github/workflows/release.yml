@@ -161,6 +161,9 @@ jobs:
   build:
     needs: verify-source
     name: build-${{ matrix.target }}
+    environment:
+      name: ${{ startsWith(matrix.target, 'bun-darwin-') && 'macos-signing' || '' }}
+      deployment: false
     strategy:
       fail-fast: false
       matrix:
@@ -169,7 +172,7 @@ jobs:
             target: bun-linux-x64
           - os: ubuntu-latest
             target: bun-linux-arm64
-          - os: macos-latest
+          - os: macos-26-intel
             target: bun-darwin-x64
           - os: macos-latest
             target: bun-darwin-arm64
@@ -213,6 +216,20 @@ jobs:
       - name: Make binary executable (non-Windows)
         if: ${{ !contains(matrix.target,'windows') }}
         run: chmod +x "dist/${{ env.BIN }}"
+      - name: Sign and notarize the macOS CLI
+        if: startsWith(matrix.target, 'bun-darwin-')
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: bash scripts/sign-macos.sh "dist/$BIN"
+        shell: bash
+      - name: Test the signed macOS CLI
+        if: startsWith(matrix.target, 'bun-darwin-')
+        run: bun scripts/smoke-compiled-build.ts "dist/$BIN" "${GITHUB_REF#refs/tags/v}"
+        shell: bash
       - name: Check build output and move binary
         shell: bash
         run: |
