@@ -775,7 +775,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 						>
 							<MemoryRouter basename={base} initialEntries={[`${base}/documentation/1${query}`]}>
 								<BrowserAccessProvider workspaceRecords projectId={projectId}>
-									<WorkspaceRecords />
+									<WorkspaceRecords onDependencyCleanup={() => {}} />
 								</BrowserAccessProvider>
 							</MemoryRouter>
 						</WorkspaceProvider>

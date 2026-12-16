@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T22:38:38Z'
-updated_date: '2026-12-16T02:43:00Z'
+updated_date: '2026-12-16T08:12:11Z'
 field_updated_at:
   status: '2026-12-16T02:43:00.542Z'
   assignee: '2026-12-16T02:43:00.542Z'
-  content: '2026-12-16T02:43:00.542Z'
+  content: '2026-12-16T08:12:11.812Z'
 labels: []
 dependencies:
   - BACK-1060
@@ -106,6 +106,8 @@ Deleting a document or decision frees its ID, but tasks, drafts and other decisi
 - Browser: useArchivedRecordActions takes the reporter as its last, required parameter, and onRestored is now required too. With an optional onRestored before it, the existing callers would still compile while passing their restore callback as the reporter. App passes the reporter to the document and decision pages and WorkspacePage passes it to the workspace records page.
 - Verified the terminal UI in a pseudo-terminal (decision delete: "Removed references to decision-1 from TASK-1, decision-2"; doc delete: "Removed references to doc-1 from TASK-1, TASK-2") and the browser on a scratch server (the toast read "Removed references to doc-1 from TASK-1, TASK-2" after the page returned to the list; the files on disk lost the links and decision-2 kept its status).
 - Follow-up BACK-1071: a delete that fails partway does not yet name the records it already changed.
+
+Integrated the workspace cleanup notice with the parent project record navigation check. Types, Biome and 237 focused tests passed, including workspace records and the browser.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
