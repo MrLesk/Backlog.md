@@ -1,4 +1,6 @@
 import type { OptionValues } from "commander";
+import { Core } from "../core/backlog.ts";
+import { findLocalDuplicateTaskIds } from "../core/duplicate-task-repair.ts";
 import {
 	collectSuperprojectDecisionSearch,
 	collectSuperprojectDecisions,
@@ -16,6 +18,7 @@ import {
 	type ScopedTask,
 	searchResultLabel,
 } from "../core/superproject-queries.ts";
+import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import {
 	decisionListJson,
 	decisionSearchJson,
@@ -36,6 +39,7 @@ import {
 	toWorkspaceEntryJson,
 } from "../formatters/json-output.ts";
 import { documentSelector } from "../utils/document-id.ts";
+import { formatDuplicateTaskIdWarning } from "../utils/duplicate-detection.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
 import { TASK_SORT_FIELDS } from "../utils/task-sorting.ts";
@@ -91,6 +95,28 @@ async function watchWorkspaceTasks(
 	if (process.exitCode === 130 || process.exitCode === 143) process.exit(process.exitCode);
 }
 
+/**
+ * Prints the duplicate task ID warning that `task list` and `search` print inside a project, once for each workspace
+ * project with duplicate task IDs, after the tag that project's rows carry and with a `doctor` command that works
+ * from the root. Sets exit code 1 as the project does and returns whether any project has duplicates. The root
+ * counts as a project. Projects the workspace cannot read are skipped without a message, because the list or search
+ * that follows already reports them.
+ */
+async function printDuplicateTaskIdWarnings(workspaceRoot: string): Promise<boolean> {
+	const readableProjects = (await resolveSubprojectTree(workspaceRoot)).filter((project) => !project.error);
+	const projects: WorkspaceProject[] = [{ id: ".", path: workspaceRoot }, ...readableProjects];
+	let hasDuplicateIds = false;
+	for (const project of projects) {
+		const groups = await findLocalDuplicateTaskIds(new Core(project.path, { workspaceRoot }));
+		if (groups.length === 0) continue;
+		const doctorCommand = `backlog --project ${project.treePath ?? project.id} doctor`;
+		console.error(`${formatScopeTag(project)} ${formatDuplicateTaskIdWarning(groups, doctorCommand)}`);
+		process.exitCode = 1;
+		hasDuplicateIds = true;
+	}
+	return hasDuplicateIds;
+}
+
 export async function runSuperprojectTaskList(
 	workspaceRoot: string,
 	options: OptionValues,
@@ -114,6 +140,8 @@ export async function runSuperprojectTaskList(
 			return;
 		}
 	}
+	const hasDuplicateIds = await printDuplicateTaskIdWarnings(workspaceRoot);
+	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (options.watch) {
 		if (!options.json && !options.plain) {
 			console.error("--watch requires --plain or --json.");
@@ -161,6 +189,9 @@ export async function runSuperprojectSearch(
 			return;
 		}
 	}
+	const searchesTasks = rawTypes.length === 0 || rawTypes.includes("task");
+	const hasDuplicateIds = searchesTasks && (await printDuplicateTaskIdWarnings(workspaceRoot));
+	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectSearchTui } = await import("../ui/superproject-tui.ts");
 		await runSuperprojectSearchTui(workspaceRoot, query, options);

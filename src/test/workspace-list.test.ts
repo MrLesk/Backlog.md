@@ -177,6 +177,62 @@ describe("workspace list and recursive discovery", () => {
 		expect(qualified.stdout.toString()).toContain("Unrelated copy");
 	});
 
+	it("prints each project's duplicate task ID warning in task list and search at the workspace root", async () => {
+		// `web` sits in the intermediate workspace `shop`, so its project selector is the tree path `shop/web`.
+		const projects = [
+			await createProject("api", ["To Do", "Done"]),
+			await createProject("shop/web", ["To Do", "Done"]),
+		];
+		await mkdir(join(root, "shop", "backlog"), { recursive: true });
+		await writeFile(join(root, "shop", "backlog", "config.yml"), "project_name: Shop\nprojects:\n  - ./web\n");
+		await mkdir(join(root, "backlog"), { recursive: true });
+		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./shop\n");
+		for (const project of projects) await project.createTaskFromInput({ title: "Cart" });
+		const reads = [
+			["task", "list", "--plain"],
+			["task", "list", "--json"],
+			["search", "cart", "--plain"],
+			["search", "cart", "--json"],
+		];
+		for (const args of reads) {
+			const clean = await cli(root, ...args);
+			expect(clean.exitCode, args.join(" ")).toBe(0);
+			expect(clean.stderr.toString(), args.join(" ")).toBe("");
+		}
+
+		for (const project of projects) {
+			const task = await project.fs.loadTask("WK-1");
+			if (!task?.filePath) throw new Error("Missing task");
+			await writeFile(join(project.fs.tasksDir, "wk-1 - Second-claim.md"), await Bun.file(task.filePath).text());
+		}
+		const warnings = [];
+		for (const selector of ["api", "shop/web"]) {
+			const own = await cli(root, "--project", selector, "task", "list", "--plain");
+			expect(own.exitCode).toBe(1);
+			expect(own.stderr.toString()).toContain("Run 'backlog doctor'");
+			// At the root `backlog doctor` asks for a project, so the root's warning names the command for this one.
+			const doctorCommand = `backlog --project ${selector} doctor`;
+			warnings.push(`[${selector}] ${own.stderr.toString().replace("Run 'backlog doctor'", `Run '${doctorCommand}'`)}`);
+			const doctor = await cli(root, "--project", selector, "doctor");
+			expect(doctor.stdout.toString(), doctorCommand).toContain("Repair preview");
+		}
+		for (const args of reads) {
+			const workspace = await cli(root, ...args);
+			expect(workspace.exitCode, args.join(" ")).toBe(1);
+			expect(workspace.stderr.toString(), args.join(" ")).toBe(warnings.join(""));
+			// As in a project, plain output still lists the rows and JSON output leaves stdout empty.
+			if (args.includes("--json")) {
+				expect(workspace.stdout.toString(), args.join(" ")).toBe("");
+			} else {
+				expect(workspace.stdout.toString()).toContain("[api] ");
+				expect(workspace.stdout.toString()).toContain("[shop/web] ");
+			}
+		}
+		const documentsOnly = await cli(root, "search", "cart", "--type", "document", "--plain");
+		expect(documentsOnly.exitCode).toBe(0);
+		expect(documentsOnly.stderr.toString()).toBe("");
+	});
+
 	it("counts active tasks separately across nested workspaces while leaving checkouts untouched", async () => {
 		const web = await createProject("commerce/shop-fe", ["Queued", "Review", "Shipped"], "tracker");
 		const api = await createProject("commerce/shop-be", ["2", "1"]);

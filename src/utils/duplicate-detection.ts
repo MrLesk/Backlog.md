@@ -83,10 +83,11 @@ export function detectDuplicateTaskIds(tasks: Task[]): DuplicateGroup[] {
 }
 
 /**
- * The one duplicate-ID warning shown by the CLI and MCP. Its second and third lines describe what the CLI does
- * while duplicates exist, so update them whenever that behavior changes.
+ * The one duplicate-ID warning shown by the CLI. Its second and third lines describe what the CLI does
+ * while duplicates exist, so update them whenever that behavior changes. The last line suggests `doctorCommand`,
+ * which must run where the warning is printed: a workspace root passes `backlog --project <project> doctor`.
  */
-export function formatDuplicateTaskIdWarning(groups: DuplicateGroup[]): string {
+export function formatDuplicateTaskIdWarning(groups: DuplicateGroup[], doctorCommand = "backlog doctor"): string {
 	const duplicateCount = groups.reduce((total, group) => total + group.tasks.length, 0);
 	const lines = [
 		`WARNING: ${groups.length} duplicate task ID ${groups.length === 1 ? "group affects" : "groups affect"} ${duplicateCount} files.`,
@@ -99,7 +100,7 @@ export function formatDuplicateTaskIdWarning(groups: DuplicateGroup[]): string {
 			lines.push(`    - ${task.filePath ?? task.title}`);
 		}
 	}
-	lines.push("Run 'backlog doctor' to preview a safe, human-readable repair.");
+	lines.push(`Run '${doctorCommand}' to preview a safe, human-readable repair.`);
 	return lines.join("\n");
 }
 
