@@ -130,6 +130,7 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 					<section key={key} className="flex flex-col gap-3.5">
 						<h2 className="record-section-heading">{sectionTitle}</h2>
 						<MarkdownEditor
+							compact
 							value={fields[key]}
 							onChange={(value) => change(key, value)}
 							height={220}

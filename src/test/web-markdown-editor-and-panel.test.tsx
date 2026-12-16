@@ -4,6 +4,7 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import type { Decision, Document, Task } from "../types/index.ts";
+import DecisionEditor from "../web/components/DecisionEditor";
 import MarkdownEditor from "../web/components/MarkdownEditor.tsx";
 import { RecordLink } from "../web/components/RecordProjects";
 import RecordInspectPanel from "../web/components/RecordInspectPanel.tsx";
@@ -283,6 +284,13 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		const link = Array.from(container.querySelectorAll("article a")).find(a => a.textContent === "decision-2")!;
 		await act(async () => { link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })); });
 		expect(expand()).toBe(base + "/decisions/2/use-codemirror-6-for-markdown-editing");
+	});
+
+	it.each([undefined, FIXTURE_DECISIONS[0]])("offers formatting and attachments on all compact decision sections", async (record) => {
+		globalThis.fetch = (async () => Response.json(["proposed", "accepted"])) as unknown as typeof fetch;
+		await mountApp(<DecisionEditor record={record} onSaved={() => {}} onCancel={() => {}} />, "/decisions/new");
+		expect(container.querySelectorAll('button[aria-label^="Aa ·"]')).toHaveLength(4);
+		expect(container.querySelectorAll('button[aria-label="Attach image or PDF"]')).toHaveLength(4);
 	});
 
 	it("stacks a task property link while preserving its full source-question address", async () => {
