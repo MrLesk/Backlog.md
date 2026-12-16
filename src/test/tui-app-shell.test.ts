@@ -762,6 +762,28 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("releases destroyed input targets when a live edit replaces the task list", async () => {
+		const { task } = await core.createTaskFromInput({ title: "First title" });
+		const editor = new Core(testDir);
+		const harness = createHeadlessHarness();
+		const screen = harness.screen as ScreenInterface & {
+			clickable: Array<{ destroyed?: boolean }>;
+			keyable: Array<{ destroyed?: boolean }>;
+		};
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("First title"));
+			await editor.editTask(task.id, { title: "New title" }, false);
+			await harness.waitFor(() => harness.getText().includes("New title"));
+			expect(screen.clickable.some((target) => target.destroyed)).toBe(false);
+			expect(screen.keyable.some((target) => target.destroyed)).toBe(false);
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
 	it("counts every task and respects manual sibling order at each level of a board column", async () => {
 		const { task: parent } = await core.createTaskFromInput({ title: "Checkout" });
 		const { task: later } = await core.createTaskFromInput({
