@@ -6,7 +6,8 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import type { Task } from "../types/index.ts";
 import Statistics from "../web/components/Statistics.tsx";
-import { BottlenecksTabView } from "../web/components/StatisticsSections.tsx";
+import { BottlenecksTabView, WorkloadAndHotspotsTabView } from "../web/components/StatisticsSections.tsx";
+import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { apiClient } from "../web/lib/api.ts";
 
 let activeRoot: Root | null = null;
@@ -177,7 +178,7 @@ describe("Web Statistics Studio 2.0", () => {
 			await act(async () => {
 				workloadTab?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 			});
-			expect(document.body.textContent).toContain("Concurrent file collisions");
+			expect(document.body.textContent).toContain("File collisions");
 			expect(document.body.textContent).toContain("src/core");
 
 			// Switch window to 90d
@@ -522,5 +523,81 @@ describe("Web Statistics Studio 2.0", () => {
 		expect(rowTexts[2]).toEndWith("Blocked");
 		const barColors = rows.map((row) => row.querySelector<HTMLElement>("div[style]")?.style.backgroundColor);
 		expect(barColors).toEqual(["var(--color-accent-strong)", "var(--color-accent-strong)", "var(--color-blocked)"]);
+	});
+
+	it("counts active collisions and predicted overlaps separately, with the active count matching Execution risk", async () => {
+		const statuses = ["To Do", "In Progress", "Done"];
+		const snapshot = computeProjectStatistics({
+			statuses,
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			tasks: [
+				{
+					id: "T-1",
+					title: "Active work on the parser",
+					status: "In Progress",
+					assignee: ["@alice"],
+					labels: [],
+					dependencies: [],
+					createdDate: "2026-12-07",
+					updatedDate: "2026-12-08",
+					modifiedFiles: ["src/parser.ts"],
+				},
+				{
+					id: "T-2",
+					title: "Ready work on the same file",
+					status: "To Do",
+					assignee: [],
+					labels: [],
+					dependencies: [],
+					createdDate: "2026-12-07",
+					references: ["src/parser.ts"],
+				},
+			],
+		});
+		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockResolvedValue(snapshot);
+		// The texts of the count chips beside the collision panel's title.
+		const panelCounts = (title: string) => {
+			const heading = [...document.querySelectorAll("h2")].find((h2) => h2.textContent === title);
+			return [...(heading?.parentElement?.querySelectorAll("span") ?? [])]
+				.filter((span) => span.children.length === 0)
+				.map((span) => span.textContent);
+		};
+
+		try {
+			setupDom();
+			await act(async () => {
+				activeRoot?.render(
+					<MemoryRouter initialEntries={["/statistics"]}>
+						<Statistics statuses={statuses} priorities={["high", "medium", "low"]} />
+					</MemoryRouter>,
+				);
+			});
+
+			const riskTitle = [...document.querySelectorAll("span")].find((span) => span.textContent === "Execution risk");
+			expect(riskTitle?.closest("a")?.querySelector("p")?.textContent).toStartWith("0 collisions");
+
+			const workloadTab = [...document.querySelectorAll("button[role='tab']")].find((btn) =>
+				btn.textContent?.includes("Workload"),
+			);
+			await act(async () => {
+				workloadTab?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+
+			expect(panelCounts("File collisions")).toEqual(["0 active", "1 predicted"]);
+
+			// Languages that inflect the words take the singular for one: Spanish says "1 prevista", "0 activas".
+			await act(async () => {
+				activeRoot?.render(
+					<I18nProvider initialPreference="es">
+						<MemoryRouter>
+							<WorkloadAndHotspotsTabView snapshot={snapshot} />
+						</MemoryRouter>
+					</I18nProvider>,
+				);
+			});
+			expect(panelCounts("Colisiones de archivos")).toEqual(["0 activas", "1 prevista"]);
+		} finally {
+			fetchSpy.mockRestore();
+		}
 	});
 });

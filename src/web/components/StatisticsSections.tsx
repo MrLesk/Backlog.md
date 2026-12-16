@@ -1036,7 +1036,7 @@ export function WorkloadAndHotspotsTabView({
 	workspaceMode?: boolean;
 	scopeId?: string;
 }) {
-	const { t } = useI18n();
+	const { t, tPlural } = useI18n();
 	const navigate = useNavigate();
 	const { distributions, rigor, summary } = snapshot;
 	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
@@ -1113,10 +1113,27 @@ export function WorkloadAndHotspotsTabView({
 
 			{(rigor.collisionPairs.length > 0 || rigor.predictedCollisions.length > 0) && (
 				<Section
-					title={t("stats.activeCollisions")}
+					title={t("stats.fileCollisions")}
 					badge={
-						<span className="rounded-chip bg-blocked-bg px-2 py-0.5 font-mono text-xs text-blocked">
-							{rigor.collisionPairs.length + rigor.predictedCollisions.length}
+						<span className="flex items-center gap-1.5 font-mono text-xs">
+							<span
+								className={`rounded-chip px-2 py-0.5 ${rigor.collisionPairs.length > 0 ? "bg-blocked-bg text-blocked" : "bg-surface-2 text-ink-2"}`}
+							>
+								{tPlural(
+									rigor.collisionPairs.length,
+									"stats.activeCollisionCountOne",
+									"stats.activeCollisionCountOther",
+								)}
+							</span>
+							<span
+								className={`rounded-chip px-2 py-0.5 ${rigor.predictedCollisions.length > 0 ? "bg-you-bg text-you" : "bg-surface-2 text-ink-2"}`}
+							>
+								{tPlural(
+									rigor.predictedCollisions.length,
+									"stats.predictedOverlapCountOne",
+									"stats.predictedOverlapCountOther",
+								)}
+							</span>
 						</span>
 					}
 				>
