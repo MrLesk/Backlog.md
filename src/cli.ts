@@ -1727,7 +1727,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
 	.option(
 		"--ref <reference>",
-		"set references: URL, path, or Groma element ID (repeatable)",
+		"set references: URL, path, Groma element ID or Groma flow ID (repeatable)",
 		createMultiValueAccumulator(),
 	)
 	.option("--doc <documentation>", "link documentation ID, URL, or path (repeatable)", createMultiValueAccumulator())
@@ -3174,7 +3174,11 @@ function configureEditCommand(cmd: Command) {
 		.option("--remove-dep <taskIds>", "remove specific dependencies", createMultiValueAccumulator())
 		.option("--clear-deps", "remove all dependencies")
 		.option("--ref <reference>", 'replace all references ("" clears)', createMultiValueAccumulator())
-		.option("--add-ref <reference>", "add a URL, path, or Groma element ID", createMultiValueAccumulator())
+		.option(
+			"--add-ref <reference>",
+			"add a URL, path, Groma element ID or Groma flow ID",
+			createMultiValueAccumulator(),
+		)
 		.option("--remove-ref <reference>", "remove specific references", createMultiValueAccumulator())
 		.option("--clear-refs", "remove all references")
 		.option("--doc <documentation>", 'replace all documentation links ("" clears)', createMultiValueAccumulator())

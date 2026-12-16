@@ -946,11 +946,16 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			join(components, "shell.md"),
 			"---\ntype: C4 Component\ntitle: Storefront shell\ngroma:\n  id: shell\n  code:\n    - file: src/App.tsx\n    - file: src/App.tsx\n---\n",
 		);
+		await mkdir(join(directory, "flows"));
+		await writeFile(
+			join(directory, "flows/save-for-later.md"),
+			'---\ntype: Groma Flow\ntitle: Save for later\ngroma:\n  id: save-for-later\n---\n\n## Steps\n\n| From | To | Action |\n| --- | --- | --- |\n| [Shopper](../../commerce/storefront-web/groma/actors/shopper.md "shopper") | [Wish list drawer](../systems/web/containers/site/components/wishlist.md "wishlist") | Keep a product |\n',
+		);
 		await core.createTaskFromInput({
 			title: "Save products",
 			description: "Keep the basket open",
 			status: "To Do",
-			references: ["wishlist", "src/App.tsx", "https://example.com"],
+			references: ["wishlist", "src/App.tsx", "https://example.com", "save-for-later"],
 		});
 		const harness = createHeadlessHarness();
 		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
@@ -961,6 +966,12 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("Saves items across visits"));
 			expect(harness.getText()).toContain("Wish list drawer");
 			expect(harness.getText().match(/Storefront shell/g)).toHaveLength(1);
+			expect(harness.getText()).toContain("▍ Save for later");
+			expect(harness.getText()).toMatch(/flow · +save-for-later/);
+			expect(harness.getText()).toContain("Keep a product");
+			expect(harness.getText()).not.toContain("[Shopper](");
+			// The flow's own Steps heading sits under its title, not beside it.
+			expect(harness.getText()).toMatch(/\n\s*│ Steps/);
 			harness.press("escape");
 			await harness.waitFor(() => harness.getText().includes("https://example.com"));
 			harness.typeText("2");

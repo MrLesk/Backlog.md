@@ -188,6 +188,69 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		expect(map.searchParams.get("component")).toBe("storefront-web::wishlist");
 	});
 
+	it("opens a referenced flow on the map of the project that owns the task", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const { pathname, searchParams } = new URL(String(input), window.location.origin);
+			if (pathname !== "/api/groma/status") return Response.json([]);
+			const project = searchParams.get("project");
+			return Response.json({ cliInstalled: true, architectureInitialized: true, ...(project ? { mountKey: project } : {}) });
+		}) as typeof fetch;
+		const flowReference = (value: string, projectId: string) => (
+			<BrowserAccessProvider projectId={projectId}>
+				<TaskFileList
+					title="References"
+					items={[{ value, kind: "flow" }]}
+					emptyText=""
+					entryName="reference"
+					fileViewer={{ viewedFile: null }}
+				/>
+			</BrowserAccessProvider>
+		);
+		function WorkspaceOverview() {
+			const { pathname } = useLocation();
+			if (pathname === "/architecture") return <ArchitecturePage />;
+			return (
+				<>
+					{flowReference("complete-checkout", ".")}
+					{flowReference("place-an-order", "storefront")}
+				</>
+			);
+		}
+		const storefront = { id: "storefront", path: "./storefront" };
+		await renderWithProviders(
+			<WorkspaceProvider rootName="Company" projects={[storefront]}>
+				<WorkspaceOverview />
+			</WorkspaceProvider>,
+			"dark",
+			"/tasks?project=.&task=ORB-1",
+		);
+		const [rootFlow, childFlow] = document.querySelectorAll("a");
+		// The workspace map can leave out a child project's flows, so the child's own map page loads.
+		expect(childFlow?.getAttribute("href")).toBe("/projects/storefront/architecture?flow=place-an-order");
+		let loadsPage: boolean | undefined;
+		document.addEventListener("click", (event) => {
+			loadsPage = !event.defaultPrevented;
+			event.preventDefault();
+		}, { once: true });
+		await act(async () => childFlow?.click());
+		expect(loadsPage).toBe(true);
+		expect(rootFlow?.getAttribute("href")).toBe("/architecture?flow=complete-checkout");
+		await act(async () => rootFlow?.click());
+		expect(new URL(document.querySelector("iframe")?.src ?? "").searchParams.get("flow")).toBe("complete-checkout");
+
+		act(() => root?.unmount());
+		await renderWithProviders(
+			<WorkspaceProvider selectedId="storefront" projects={[storefront]}>
+				<ArchitecturePage projectId="storefront" />
+			</WorkspaceProvider>,
+			"dark",
+			"/architecture?flow=place-an-order",
+		);
+		const map = new URL(document.querySelector("iframe")?.src ?? "");
+		expect(map.pathname).toBe("/plugins/groma/projects/storefront/");
+		expect(map.searchParams.get("flow")).toBe("place-an-order");
+	});
+
 	it("keeps the live map on Back or Close but focuses an explicit element link", async () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) =>
 			String(input).startsWith("/api/groma/status")

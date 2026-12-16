@@ -1,5 +1,5 @@
 import type { ComponentType, FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, type LinkProps } from "react-router-dom";
 import type { TaskReference } from "../../core/task-references.ts";
 import type { LinkedDocumentSummary } from "../../types";
 import { documentReferenceKey, parseRecordReference } from "../../utils/record-reference";
@@ -7,8 +7,7 @@ import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useOverviewTaskProject, useWorkspace } from "../contexts/WorkspaceContext";
-import type { GromaReference } from "../../types/groma.ts";
-import { architectureLink } from "../lib/groma-links.ts";
+import { architectureLink, flowLink } from "../lib/groma-links.ts";
 import { taskFileLinkTarget } from "../lib/task-links.ts";
 import { EditorFailureNotice, EditorIcon, useOpenInEditor } from "./OpenInEditor";
 import { RecordLink } from "./RecordProjects";
@@ -36,8 +35,9 @@ interface TaskFileListProps {
 	/**
 	 * Present while the task is being read on a live server. Each path is then a link that shows the file in the
 	 * viewer in place of the task text, the row of `viewedFile` (the file the viewer shows) is marked, and each path
-	 * has an Open in editor button. Each architecture element links to the map. Without it, paths and elements are
-	 * plain text: while editing or creating a task and in a static export, which has no server to read files from.
+	 * has an Open in editor button. Each architecture element and flow links to the map. Without it, paths, elements
+	 * and flows are plain text: while editing or creating a task and in a static export, which has no server to read
+	 * files from.
 	 */
 	fileViewer?: { viewedFile: string | null };
 }
@@ -55,8 +55,8 @@ function linkedRecord(item: string, documents: LinkedDocumentSummary[] = []) {
 }
 
 /**
- * Each entry is displayed by its kind. A record, a URL and, on a live read, a file or an architecture element are
- * links; text never is. Only files can open in an editor.
+ * Each entry is displayed by its kind. A record, a URL and, on a live read, a file or an architecture element or flow
+ * are links; text never is. Only files can open in an editor.
  */
 export default function TaskFileList({
 	title,
@@ -93,7 +93,7 @@ export default function TaskFileList({
 						const item = entry.value;
 						const record = entry.kind === "record" ? linkedRecord(item, documents) : undefined;
 						const file = fileViewer !== undefined && entry.kind === "path";
-						const element = fileViewer !== undefined && entry.kind === "element" ? entry.element : undefined;
+						const onMap = fileViewer !== undefined && (entry.kind === "element" || entry.kind === "flow");
 						const isViewed = file && fileViewer.viewedFile === item;
 						return (
 							<li
@@ -108,8 +108,8 @@ export default function TaskFileList({
 										<span className="font-mono text-[11.5px] wrap-anywhere">{item}</span>
 										{record.record.title && <span className="truncate">{record.record.title}</span>}
 									</RecordLink>
-								) : file || element ? (
-									<ReferenceLink item={item} isViewed={isViewed} element={element} />
+								) : file || onMap ? (
+									<ReferenceLink entry={entry} isViewed={isViewed} />
 								) : (
 									<EntryText entry={entry} />
 								)}
@@ -151,21 +151,28 @@ export default function TaskFileList({
 	);
 }
 
-function ReferenceLink({ item, isViewed, element }: { item: string; isViewed: boolean; element?: GromaReference }) {
+/** A file opens in the viewer; an architecture element or flow opens on the map. */
+function ReferenceLink({ entry, isViewed }: { entry: TaskReference; isViewed: boolean }) {
 	const location = useAddressBarLocation();
 	const project = useOverviewTaskProject();
 	const scopeId = useWorkspace()?.scopeId;
 	const { t } = useI18n();
-	const target = element ? { to: architectureLink(element, project, scopeId) } : taskFileLinkTarget(item, location);
+	let target: Pick<LinkProps, "to" | "state" | "reloadDocument">;
+	if (entry.kind === "element") target = { to: architectureLink(entry.element, project, scopeId) };
+	else if (entry.kind === "flow") target = flowLink(entry.value, project, scopeId);
+	else target = taskFileLinkTarget(entry.value, location);
+	const Icon = ENTRY_ICONS[entry.kind] ?? FileIcon;
 	return (
 		<Link
 			{...target}
-			title={element ? t("nav.architectureMap") : undefined}
+			title={entry.kind === "path" ? undefined : t("nav.architectureMap")}
 			aria-current={isViewed ? "true" : undefined}
 			className={`flex min-w-0 flex-1 items-center gap-[7px] rounded-[4px] py-[5px] font-mono text-[11.5px] leading-[1.35] wrap-anywhere transition-colors duration-200 hover:text-ink focus-ring ${isViewed ? "text-ink" : "text-ink-2"}`}
 		>
-			<span className="flex shrink-0 text-ink-3">{element ? <ArchitectureIcon /> : <FileIcon />}</span>
-			<span className="min-w-0">{item}</span>
+			<span className="flex shrink-0 text-ink-3">
+				<Icon />
+			</span>
+			<span className="min-w-0">{entry.value}</span>
 		</Link>
 	);
 }
@@ -174,6 +181,7 @@ const ENTRY_ICONS: Partial<Record<TaskReference["kind"], ComponentType>> = {
 	url: LinkIcon,
 	path: FileIcon,
 	element: ArchitectureIcon,
+	flow: ArchitectureIcon,
 };
 
 /** An entry that does not open in place: a URL, which opens in a new tab, or a value shown as text. */

@@ -163,7 +163,15 @@ describe("workspace browser server", () => {
 	});
 
 	it("reads what each reference names only in the project that owns the task", async () => {
-		const references = ["wishlist", "src/App.tsx", "https://example.com", "unrelated", "Makefile", "decision-1"];
+		const references = [
+			"wishlist",
+			"src/App.tsx",
+			"https://example.com",
+			"unrelated",
+			"Makefile",
+			"decision-1",
+			"checkout",
+		];
 		for (const project of [app, lib]) {
 			await project.core.updateTaskFromInput("TASK-1", { references });
 		}
@@ -176,6 +184,10 @@ describe("workspace browser server", () => {
 			"---\ntype: C4 Component\ntitle: Wishlist\nstatus: draft\ngroma:\n  id: wishlist\n  parent: web\n---\n",
 		);
 		await Bun.write(join(components, "unrelated.md"), "---\ntype: C4 Component\ngroma:\n  id: other\n---\n");
+		await Bun.write(
+			join(bundle, "flows/checkout.md"),
+			"---\ntype: Groma Flow\ntitle: Check out\ngroma:\n  id: checkout\n---\n",
+		);
 
 		const storefront = await (await fetch(`${origin}/projects/app/api/task/TASK-1`)).json();
 		expect(storefront.resolvedReferences).toEqual([
@@ -185,6 +197,7 @@ describe("workspace browser server", () => {
 			{ value: "unrelated", kind: "text" },
 			{ value: "Makefile", kind: "path" },
 			{ value: "decision-1", kind: "record" },
+			{ value: "checkout", kind: "flow" },
 		]);
 		// A save answers with the same detail, so the browser keeps its links after the save.
 		const saved = await (await put("/projects/app/api/tasks/TASK-1", { title: "Save products" })).json();
@@ -198,6 +211,7 @@ describe("workspace browser server", () => {
 			"text",
 			"text",
 			"record",
+			"text",
 		]);
 	});
 

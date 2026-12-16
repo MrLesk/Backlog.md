@@ -8,7 +8,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { fetchGromaStatus, installGromaGlobal } from "../lib/api";
-import { gromaElementSearch } from "../lib/groma-links";
+import { gromaMapSelection } from "../lib/groma-links";
 import { overviewTaskProject, pageBeneath, readTaskRouteState, taskRouteOf } from "../lib/task-links";
 import { useCloseTaskRoute } from "./TaskLink";
 import { PRIMARY_BUTTON, QUIET_CONTROL, SECONDARY_BUTTON } from "./ui/controls";
@@ -273,10 +273,10 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 
 	const mountKey = status?.mountKey;
 	const projectLinks = status?.projectLinks;
-	const elementSearch = gromaElementSearch(mapPage.search, projectLinks);
+	const mapSelection = gromaMapSelection(mapPage.search, projectLinks);
 	const loading = loadingStatus && status === null;
 	const needsInstall = status && (!status.cliInstalled || status.needsUpgrade);
-	const missingProject = (workspace && projectId && projectId !== "." && !mountKey) || elementSearch === undefined;
+	const missingProject = (workspace && projectId && projectId !== "." && !mountKey) || mapSelection === undefined;
 	const needsSetup = status && !status.architectureInitialized && !setupStarted;
 	const shouldShowIframe = !loading && !needsInstall && !missingProject && !needsSetup;
 
@@ -289,8 +289,8 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 			...(canSearch && { search: "backlog" }),
 			theme: gromaThemeId(initialThemeRef.current),
 		});
-		return `${path}?${params}${elementSearch ? `&${elementSearch}` : ""}`;
-	}, [mountKey, setupStarted, elementSearch, canSearch]);
+		return `${path}?${params}${mapSelection ? `&${mapSelection}` : ""}`;
+	}, [mountKey, setupStarted, mapSelection, canSearch]);
 
 	// Safari paints the iframe white before its styles arrive. Keep the themed panel visible and the map sized.
 	const frameReady = loadedFrame?.src === iframeSrc;
@@ -311,12 +311,12 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	useEffect(() => {
 		if (openTask) return;
 		// The frame already has the initial view, even when a shared link starts with a task open.
-		// Back returns to the same entry. An explicit element link creates a new one even for the same URL.
+		// Back returns to the same entry. An explicit element or flow link creates a new one even for the same URL.
 		const newEntry = mapEntry.current !== null && location.key !== mapEntry.current;
 		mapEntry.current = location.key;
-		const message = elementSearch && newEntry ? { gromaView: `?${elementSearch}` } : { gromaClearTask: true };
+		const message = mapSelection && newEntry ? { gromaView: `?${mapSelection}` } : { gromaClearTask: true };
 		iframeRef.current?.contentWindow?.postMessage(message, window.location.origin);
-	}, [openTask, elementSearch, location.key]);
+	}, [openTask, mapSelection, location.key]);
 
 	useEffect(() => {
 		const handleMessage = (event: MessageEvent<GromaOpenTaskMessage>) => {

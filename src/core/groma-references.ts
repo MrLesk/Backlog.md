@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
 import { GitOperations } from "../git/operations.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
-import { GROMA_ELEMENT_TYPES, type GromaReference } from "../types/groma.ts";
+import { GROMA_ELEMENT_TYPES, GROMA_FLOW_TYPE, type GromaReference } from "../types/groma.ts";
 import { classifyTaskReference, isBareName, type TaskReference } from "./task-references.ts";
 
 function gromaDirectory(projectDir: string): string | undefined {
@@ -98,9 +98,50 @@ export async function readGromaElements(
 	return elements.filter((element) => ids.has(element.id) || element.files.length);
 }
 
+interface SavedFlow {
+	id: string;
+	title: string;
+	description: string;
+	/** The flow's Markdown: its overview and its table of steps. */
+	body: string;
+}
+
+/** The saved flows a task's references name. Groma stores each flow at flows/<id>.md, so no scan is needed. */
+export async function readGromaFlows(files: FileSystem, references: readonly string[]): Promise<SavedFlow[]> {
+	const directory = gromaDirectory(files.rootDir);
+	if (!directory) return [];
+	const flows: SavedFlow[] = [];
+	// A bare name has no "/" or ".", so its file name cannot lead out of the flows folder.
+	for (const id of new Set(references.filter(isBareName))) {
+		const path = join(directory, "flows", `${id}.md`);
+		if (!existsSync(join(files.rootDir, path))) continue;
+		try {
+			const { data, content } = parseFrontmatter(await files.readProjectFileText(path));
+			const meta = data.groma;
+			if (data.type !== GROMA_FLOW_TYPE || !meta || typeof meta !== "object" || !("id" in meta) || meta.id !== id) {
+				continue;
+			}
+			flows.push({
+				id,
+				title: typeof data.title === "string" ? data.title : id,
+				description: typeof data.description === "string" ? data.description : "",
+				body: content.trim(),
+			});
+		} catch {
+			// A missing or unreadable architecture record must not prevent opening the task.
+		}
+	}
+	return flows;
+}
+
 /** The kind of each of a task's references, after reading what the checkout holds under its bare names. */
 export async function readTaskReferences(files: FileSystem, references: readonly string[]): Promise<TaskReference[]> {
-	const elements = (await readGromaElements(files, references)).map(({ id, kind }) => ({ id, kind }));
+	const [savedElements, savedFlows] = await Promise.all([
+		readGromaElements(files, references),
+		readGromaFlows(files, references),
+	]);
+	const elements = savedElements.map(({ id, kind }) => ({ id, kind }));
+	const flows = savedFlows.map((flow) => flow.id);
 	const rootFiles = references.filter((value) => isBareName(value) && existsSync(join(files.rootDir, value)));
-	return references.map((value) => classifyTaskReference(value, { elements, rootFiles }));
+	return references.map((value) => classifyTaskReference(value, { elements, flows, rootFiles }));
 }
