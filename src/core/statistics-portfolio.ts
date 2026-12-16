@@ -7,7 +7,10 @@ export type PortfolioSortKey = "tree" | "open" | "blocked" | "waiting" | "fricti
 export function portfolioFilters(snapshot: StatisticsSnapshot, selected: PortfolioFilterKey) {
 	const portfolio = snapshot.portfolio;
 	if (!portfolio) return [];
-	const choices: Array<{ key: PortfolioFilterKey; count: number }> = [{ key: "all", count: portfolio.nodes.length }];
+	// All lists every row, parent rows included, but counts projects like the Statistics header does.
+	const choices: Array<{ key: PortfolioFilterKey; count: number }> = [
+		{ key: "all", count: snapshot.scope.projectCount },
+	];
 	for (const key of HEALTH_FILTERS) {
 		const count = portfolio.archetypeCounts[key];
 		if (count > 0 || key === selected) choices.push({ key, count });

@@ -286,7 +286,9 @@ describe("Web Statistics Studio 2.0", () => {
 			expect(document.body.textContent).not.toContain("Support group");
 			expect(document.body.textContent).not.toContain("API Service");
 
-			const all = [...document.querySelectorAll("button")].find((item) => item.textContent === "All 4");
+			// All counts projects like the header ("3 projects") but still lists the parent row.
+			const all = [...document.querySelectorAll("button")].find((item) => item.textContent === "All 3");
+			expect(all).toBeDefined();
 			await act(async () => all?.click());
 			expect(document.body.textContent).toContain("Support group");
 
