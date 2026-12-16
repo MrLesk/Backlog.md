@@ -1054,7 +1054,7 @@ export async function viewTaskEnhanced(
 		const selected = currentSelectedTask;
 		if (!selected.fieldSources?.content) {
 			branchDetails = undefined;
-			return toTaskDetail(selected, resolveDependencyCorpus());
+			return toTaskDetail(selected, resolveDependencyCorpus(), { milestones: milestoneEntities, archivedMilestones });
 		}
 		if (branchDetails?.task === selected) return branchDetails.detail ?? selected;
 		branchDetails = { task: selected };
@@ -1194,7 +1194,6 @@ export async function viewTaskEnhanced(
 		screen.title = formatTuiTitle(`Task ${currentSelectedTask.id} - ${currentSelectedTask.title}`, projectName);
 
 		const detailContent = generateDetailContent(selectedTaskDetail(), {
-			resolveMilestoneLabel,
 			dateFormat,
 			configuredPriorities: priorityOrder,
 			configuredStatuses: statuses,
@@ -1648,11 +1647,10 @@ export async function viewTaskEnhanced(
 			// Outside blockers have no matching list row. Keep shortcuts on the original selection.
 			await runWithModalGuard(async () => {
 				const dismissed = Promise.withResolvers<void>();
-				const popup = await createTaskPopup(screen, chosen, {
+				const popup = await createTaskPopup(screen, await loadTaskDetail(core, chosen), {
 					configuredPriorities: priorityOrder,
 					configuredStatuses: statuses,
 					dateFormat,
-					resolveMilestoneLabel,
 					onDismiss: dismissed.resolve,
 				});
 				if (!popup) return;
@@ -1834,7 +1832,6 @@ export async function viewTaskEnhanced(
 
 export interface TaskDetailContentOptions {
 	configuredStatuses?: readonly string[];
-	resolveMilestoneLabel?: (milestone: string) => string;
 	dateFormat?: string;
 	/** The configured priorities, highest first. The priority marker takes its direction from them. */
 	configuredPriorities?: readonly string[];
@@ -1845,7 +1842,7 @@ export function generateDetailContent(
 	task: Task | TaskDetail,
 	options: TaskDetailContentOptions = {},
 ): { headerContent: string[]; bodyContent: string[] } {
-	const { resolveMilestoneLabel, dateFormat, configuredPriorities } = options;
+	const { dateFormat, configuredPriorities } = options;
 	const headerContent = [
 		` ${formatColoredStatus(task.status, isTerminalStatus(task.status, options.configuredStatuses ?? DEFAULT_STATUSES))} {bold}{blue-fg}${task.id}{/blue-fg}{/bold} - ${task.title}`,
 	];
@@ -1894,7 +1891,7 @@ export function generateDetailContent(
 		metadata.push(`{bold}Reporter:{/bold} {cyan-fg}${reporterText}{/}`);
 	}
 	if (task.milestone) {
-		const milestoneLabel = resolveMilestoneLabel ? resolveMilestoneLabel(task.milestone) : task.milestone;
+		const milestoneLabel = ("resolvedMilestone" in task && task.resolvedMilestone?.title) || task.milestone;
 		metadata.push(`{bold}Milestone:{/bold} {magenta-fg}${milestoneLabel}{/}`);
 	}
 	if (task.parentTaskId) {

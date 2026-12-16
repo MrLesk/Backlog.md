@@ -6,6 +6,7 @@ import {
 	generateMilestoneGroupedBoard,
 } from "../board.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { loadTaskDetail } from "../core/task-detail.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
@@ -1483,12 +1484,12 @@ export async function renderBoardTui(
 			};
 
 			const files = options?.core?.filesystem;
-			const popup = await createTaskPopup(screen, task, {
+			const detail = options?.core && task.milestone ? await loadTaskDetail(options.core, task) : task;
+			const popup = await createTaskPopup(screen, detail, {
 				onArchitecture:
 					files && canReadTaskArchitecture(files, task)
 						? () => runWithModalGuard(() => openTaskArchitecture(screen, files, task))
 						: undefined,
-				resolveMilestoneLabel,
 				dateFormat: options?.dateFormat,
 				configuredPriorities: options?.priorities,
 				configuredStatuses: configuredWorkflowStatuses,

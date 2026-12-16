@@ -301,7 +301,7 @@ function publishedTaskCorpus(snapshot: BrowserSnapshot): TaskCorpus {
 }
 
 function toPublishedTaskDetail(task: Task, corpus: TaskCorpus, snapshot: BrowserSnapshot): TaskDetail {
-	const detail = toTaskDetail(task, corpus, { readOnly: true });
+	const detail = toTaskDetail(task, corpus, { readOnly: true, milestones: snapshot.milestones });
 	const links =
 		snapshot.taskLinks?.[task.id] ?? resolveTaskDecisionLinks(task, detail.capabilities, snapshot.decisions ?? [], []);
 	return { ...detail, ...links };

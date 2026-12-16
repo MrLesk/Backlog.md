@@ -110,10 +110,18 @@ export type TaskDetail = Task & {
 export function toTaskDetail(
 	task: Task,
 	corpus: TaskCorpus,
-	options: { readOnly?: boolean; isDraft?: boolean } = {},
+	options: {
+		readOnly?: boolean;
+		isDraft?: boolean;
+		milestones?: MilestoneRef[];
+		archivedMilestones?: MilestoneRef[];
+	} = {},
 ): TaskDetail {
 	const capabilities = resolveTaskCapabilities(task, options);
+	const milestone =
+		task.milestone && resolveTaskMilestone(task.milestone, options.milestones ?? [], options.archivedMilestones ?? []);
 	return {
+		...(milestone && { resolvedMilestone: milestone }),
 		...task,
 		dependencyGraph: buildDependencyGraph(task, { ...corpus, checkoutOnly: !task.fieldSources?.content }),
 		readiness: getTaskReadiness(task, createReadinessGraph(corpus)),
@@ -203,8 +211,11 @@ async function linkedProjects(core: Core, task: Task): Promise<Library> {
  * files may hold a title, so it is matched with the same rule that turns `-m` input into the stored ID.
  * Undefined when no active or archived milestone file matches.
  */
-async function resolveTaskMilestone(core: Core, milestone: string): Promise<MilestoneRef | undefined> {
-	const [active, archived] = await Promise.all([core.fs.listMilestones(), core.fs.listArchivedMilestones()]);
+function resolveTaskMilestone(
+	milestone: string,
+	active: MilestoneRef[],
+	archived: MilestoneRef[],
+): MilestoneRef | undefined {
 	const id = resolveMilestoneId(milestone, active, archived);
 	const record = [...active, ...archived].find((candidate) => candidate.id === id);
 	return record && { id: record.id, title: record.title };
@@ -221,9 +232,10 @@ export async function loadTaskDetail(
 	const corpus = related
 		? { tasks: related.tasks, archivedTasks: related.archivedTasks, statuses: (await core.fs.loadConfig())?.statuses }
 		: await loadTaskCorpus(core, { includeCrossBranch: options.includeCrossBranch, refreshCrossBranch: false });
-	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft });
-	const milestone = task.milestone ? await resolveTaskMilestone(core, task.milestone) : undefined;
-	if (milestone) detail.resolvedMilestone = milestone;
+	const [milestones, archivedMilestones] = task.milestone
+		? await Promise.all([core.fs.listMilestones(), core.fs.listArchivedMilestones()])
+		: [[], []];
+	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft, milestones, archivedMilestones });
 	const linked = await linkedProjects(core, task);
 	if (task.documentation?.length) {
 		const documents = related?.documents ?? [

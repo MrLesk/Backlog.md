@@ -27,7 +27,7 @@ import { DEFAULT_STATUSES } from "../../constants/index.ts";
 import { formatPriorityLabel, getPriorityOptions } from "../../utils/priority-config";
 import { getTaskTypeValues, resolveTaskTypeValue } from "../../utils/task-type-config";
 import { buildTaskIdIndex, resolveTaskReference } from "../utils/task-id-links";
-import { resolveMilestoneId, resolveMilestoneLabel as formatMilestoneLabel } from "../utils/milestones";
+import type { TaskDetail } from "../../core/task-detail";
 
 export interface TaskPropertyOptions {
   availableLabels?: string[];
@@ -52,7 +52,7 @@ export interface TaskPropertyValues {
 export type TaskPropertyUpdate = Omit<Partial<Task>, "milestone"> & { milestone?: string | null };
 
 interface Props extends TaskPropertyOptions {
-  task?: Task;
+  task?: Task | TaskDetail;
   parentTask?: Task | null;
   values: TaskPropertyValues;
   availableStatuses: string[];
@@ -71,7 +71,7 @@ interface Props extends TaskPropertyOptions {
 
 export default function TaskProperties({
   task, parentTask, values, availableLabels = [], availableStatuses, availableTasks,
-  availablePriorities, availableTypes, milestoneEntities = [], archivedMilestoneEntities = [], dateFormat,
+  availablePriorities, availableTypes, milestoneEntities = [], dateFormat,
   presentation, canChangeProperties, isOpenDraft, isEditing, demoting, onChange,
   onDueDateChange, onTypeChange, typeUpdateError, isTypeUpdating,
 }: Props) {
@@ -82,8 +82,12 @@ export default function TaskProperties({
   const typeOptions = useMemo(() => getTaskTypeValues(availableTypes), [availableTypes]);
   const canonicalTypeSelection = resolveTaskTypeValue(taskType, typeOptions);
   const typeSelectionValue = canonicalTypeSelection ?? taskType;
-  const milestoneSelectionValue = resolveMilestoneId(milestone, milestoneEntities, archivedMilestoneEntities);
-  const milestoneLabel = formatMilestoneLabel(milestoneSelectionValue, milestoneEntities, archivedMilestoneEntities);
+  const savedMilestone = task && "resolvedMilestone" in task ? task.resolvedMilestone : undefined;
+  const selectedMilestone = milestone === task?.milestone
+    ? savedMilestone
+    : milestoneEntities.find(item => item.id === milestone);
+  const milestoneSelectionValue = selectedMilestone?.id ?? milestone;
+  const milestoneLabel = selectedMilestone?.title ?? milestone;
   const hasMilestoneSelection = milestoneEntities.some((milestoneEntity) => milestoneEntity.id === milestoneSelectionValue);
 
   const readiness = taskReadiness(task);
