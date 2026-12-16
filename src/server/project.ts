@@ -702,12 +702,12 @@ export class BrowserProject {
 	private async handleDeleteTask(taskId: string, req?: Request): Promise<Response> {
 		try {
 			if (isDraftId(taskId)) {
-				const deleted = await this.core.deleteDraft(taskId);
-				if (!deleted) {
+				const { success, cleanedTaskIds, notCleaned } = await this.core.deleteDraft(taskId);
+				if (!success) {
 					return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 				}
 				this.broadcastDataUpdated();
-				return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
+				return Response.json({ success: true, cleanedTaskIds, notCleaned });
 			}
 
 			const force = req ? new URL(req.url).searchParams.get("force") === "true" : false;

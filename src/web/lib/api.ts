@@ -113,7 +113,7 @@ export function readDemotionFailureCause(error: unknown): DemotionFailureCause |
 	return readMutationDemotionCause(error) ?? null;
 }
 
-/** Demoting or deleting vacates a task ID: the report names the records that lost a reference to it and those that keep one. */
+/** Demoting or deleting vacates a task or draft ID: the report names the records that lost a reference to it and those that keep one. */
 export interface TaskVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
 }
@@ -565,10 +565,11 @@ export class ApiClient {
 		});
 	}
 
-	async deleteDraft(id: string): Promise<void> {
-		await this.fetchWithoutRetry(`${API_BASE}/drafts/${encodeURIComponent(id)}/delete`, {
+	async deleteDraft(id: string): Promise<TaskVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/drafts/${encodeURIComponent(id)}/delete`, {
 			method: "POST",
 		});
+		return response.json();
 	}
 
 	async getCleanupPreview(age: number): Promise<{

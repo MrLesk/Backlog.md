@@ -243,15 +243,24 @@ export interface TuiTaskEditResult {
 
 /**
  * The record a delete or demote takes away. The vacated-ID cleanup removes it from every task and
- * draft that names it: a task from their dependencies and references, a milestone from their
- * milestone. The task variant carries the task's file, because the operation locks the task itself.
+ * draft that names it: a task or draft from their dependencies and references, a milestone from
+ * their milestone. The task and draft variants carry the record's file, because the operation locks
+ * the record itself.
  */
 type VacatedRecord =
 	| { kind: "task"; task: Pick<Task, "id" | "filePath"> }
+	| { kind: "draft"; draft: DraftFileReference }
 	| { kind: "milestone"; milestone: Milestone };
 
 function vacatedRecordId(vacated: VacatedRecord): string {
-	return vacated.kind === "task" ? vacated.task.id : vacated.milestone.id;
+	switch (vacated.kind) {
+		case "task":
+			return vacated.task.id;
+		case "draft":
+			return vacated.draft.canonicalId;
+		case "milestone":
+			return vacated.milestone.id;
+	}
 }
 
 /**
@@ -321,12 +330,20 @@ function appliedDeletionError(record: string, failureStep: DeletionFailureStep, 
 
 /**
  * Outcome of {@link Core.deleteTask}. The cleanup report names the records, tasks and drafts alike,
- * that lost a stored reference to the deleted task ID and those that keep it, so every surface can
- * report the change instead of making it silently.
+ * that lost a stored reference to the deleted ID and those that keep it, so every surface can report
+ * the change instead of making it silently.
  */
 export interface VacatedTaskResult extends VacatedIdCleanupReport {
 	success: boolean;
 }
+
+/**
+ * Outcome of {@link Core.deleteDraft}, with the same cleanup report as task delete. A deleted draft
+ * also carries `id`, the ID its file name gave it, which the CLI and the terminal UI print instead of
+ * the spelling the draft was asked for by. The server returns only the report, and the browser names
+ * the draft it showed.
+ */
+export type DraftDeletionResult = VacatedIdCleanupReport & ({ success: true; id: string } | { success: false });
 
 /**
  * Outcome of {@link Core.deleteArchivedMilestone}. `isActive` says the milestone was found but not
@@ -1455,20 +1472,20 @@ export class Core {
 	 * them again.
 	 */
 	private async readVacatedLinkRemover(vacated: VacatedRecord): Promise<(record: Task) => Task | null> {
-		if (vacated.kind === "task") {
-			const { id } = vacated.task;
-			// The vacated task is the operation's own record, which the operation moves or deletes itself.
-			return (record) => (taskIdsEqual(record.id, id) ? null : withoutVacatedTaskLinks(record, id));
+		if (vacated.kind === "milestone") {
+			const [activeMilestones, archivedMilestones] = await Promise.all([
+				this.fs.listMilestones(),
+				this.fs.listArchivedMilestones(),
+			]);
+			return deletedMilestoneRemover(vacated.milestone, activeMilestones, archivedMilestones);
 		}
-		const [activeMilestones, archivedMilestones] = await Promise.all([
-			this.fs.listMilestones(),
-			this.fs.listArchivedMilestones(),
-		]);
-		return deletedMilestoneRemover(vacated.milestone, activeMilestones, archivedMilestones);
+		const id = vacatedRecordId(vacated);
+		// The vacated task or draft is the operation's own record, which the operation moves or deletes itself.
+		return (record) => (taskIdsEqual(record.id, id) ? null : withoutVacatedTaskLinks(record, id));
 	}
 
 	/**
-	 * Collect the records that name a task or milestone which deleting or demoting is about to vacate.
+	 * Collect the records that name a task, draft or milestone which deleting or demoting is about to vacate.
 	 *
 	 * Both free the numeric slot for the allocator, so a reference left behind stops meaning
 	 * what it said: once the ID is handed to the next created record, the stale reference silently
@@ -1548,13 +1565,14 @@ export class Core {
 
 	/** Acquire the allocation and graph lock before individual records. Recheck
 	 * the dependent set under their locks and release everything before widening.
-	 * A vacated task is locked with the records; a milestone has no record lock, and the
+	 * A vacated task or draft is locked with the records; a milestone has no record lock, and the
 	 * allocation lock keeps a create from taking its ID before the delete is committed. */
 	private async withVacatedIdCleanup<T>(
 		vacated: VacatedRecord,
 		run: (cleanup: VacatedIdCleanup, project: string) => Promise<T>,
 	): Promise<T> {
 		const ownTasks = vacated.kind === "task" ? [vacated.task] : [];
+		const ownDrafts = vacated.kind === "draft" ? [vacated.draft] : [];
 		let candidates = await this.collectVacatedIdCleanup(vacated);
 		for (let attempt = 0; attempt < VACATED_ID_CLEANUP_LOCK_ATTEMPTS; attempt++) {
 			const lockedTasks = vacatedIdCleanupTasks(candidates);
@@ -1570,7 +1588,10 @@ export class Core {
 				startedCleanup = true;
 				return { value: await run(cleanup, project) };
 			};
-			const drafts = lockedDrafts.map((draft) => ({ filePath: draft.filePath, canonicalId: draft.id }));
+			const drafts = [
+				...ownDrafts,
+				...lockedDrafts.map((draft) => ({ filePath: draft.filePath, canonicalId: draft.id })),
+			];
 			const outcome = await this.withCreateLock(() =>
 				this.fs.withSharedTaskLocks(
 					ownTasks.map((task) => task.id),
@@ -4468,40 +4489,55 @@ export class Core {
 		});
 	}
 
-	async deleteDraft(draftId: string, autoCommit?: boolean): Promise<boolean> {
+	/**
+	 * Delete an archived draft and remove the dependencies and references other tasks and drafts hold
+	 * to it, so a draft created later with the same ID is nobody's dependency. The cleanup is the one
+	 * task delete uses: it holds the allocator lock until the change is committed, and a record it
+	 * cannot identify keeps its link and is named in `notCleaned`.
+	 */
+	async deleteDraft(draftId: string, autoCommit?: boolean): Promise<DraftDeletionResult> {
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
-		const normalizedId = normalizeId(draftId, "draft");
-
-		return await this.withCreateLock(async () => {
-			const archivedPath = await this.fs.resolveArchivedDraftFilePath(draftId);
-			if (!archivedPath) {
-				if (await this.fs.resolveDraftFilePath(draftId)) {
-					throw new RecordRefusedError(`Draft ${normalizedId} is active; archive it before deleting.`);
-				}
-				return false;
+		const notFound: DraftDeletionResult = { success: false, cleanedTaskIds: [], notCleaned: [] };
+		const archivedPath = await this.fs.resolveArchivedDraftFilePath(draftId);
+		if (!archivedPath) {
+			if (await this.fs.resolveDraftFilePath(draftId)) {
+				throw new RecordRefusedError(`Draft ${normalizeId(draftId, "draft")} is active; archive it before deleting.`);
 			}
+			return notFound;
+		}
+		// The file name gives the draft its ID, as for every whole-file draft operation.
+		const canonicalId = extractDraftIdFromFilename(basename(archivedPath));
+		if (!canonicalId) return notFound;
+		let deletionApplied = false;
+		let failureStep: DeletionFailureStep = "finishing the deletion";
 
-			const deleted = await this.fs.deleteArchivedDraft(draftId);
-			if (!deleted) return false;
+		try {
+			const draft = { filePath: archivedPath, canonicalId };
+			return await this.withVacatedIdCleanup({ kind: "draft", draft }, async (cleanup) => {
+				// Another process may have deleted or restored the draft before these locks were held.
+				if ((await this.fs.resolveArchivedDraftFilePath(canonicalId)) !== archivedPath) return notFound;
 
-			if (autoCommitEnabled) {
-				try {
-					const activePath = join(await this.fs.getDraftsDir(), basename(deleted.filePath));
-					const changedPaths = [deleted.filePath, activePath];
-					for (const path of changedPaths) {
-						await this.stageChangedPath(path);
-					}
-					await this.git.commitFiles(`backlog: Delete draft ${normalizedId}`, changedPaths);
-				} catch (error) {
-					throw markRecordAlreadyMoved(
-						new ChangeNotCommittedError(`Draft ${normalizedId} was deleted`, error),
-						"deleteState",
-					);
+				const written = await this.writeVacatedIdCleanup(cleanup);
+				await unlink(archivedPath);
+				// Record the mutation before the commit or any lock release can fail.
+				deletionApplied = true;
+
+				if (autoCommitEnabled) {
+					failureStep = "committing the change";
+					// A draft file keeps its name through the archive. If the archive was never committed,
+					// Git still tracks the file in the drafts folder, so its removal is committed too.
+					const activePath = join(await this.fs.getDraftsDir(), basename(archivedPath));
+					const changedPaths = [archivedPath, activePath, ...written.filePaths];
+					for (const path of changedPaths) await this.stageChangedPath(path);
+					await this.git.commitFiles(`backlog: Delete draft ${canonicalId}`, changedPaths);
 				}
-			}
-
-			return true;
-		});
+				failureStep = "releasing deletion locks";
+				return { success: true, id: canonicalId, ...written.report };
+			});
+		} catch (error) {
+			if (!deletionApplied) throw error;
+			throw appliedDeletionError(`Draft ${canonicalId}`, failureStep, error);
+		}
 	}
 
 	/** Moves a draft onto the board under the next task ID. Returns the new task, or null when no draft matches. */

@@ -3750,6 +3750,7 @@ addHelpSchema(draftCmd.command("delete <taskId>"), {
 	arguments: [{ name: "taskId", description: "Archived draft ID to delete permanently" }],
 	notes: [
 		"Archive the draft first with 'backlog draft archive <id>'. Permanently removes the archived draft file without a prompt.",
+		"Removes dependencies and references that other tasks and drafts hold to it (printing changed records). A task or draft whose ID several files claim, or a draft whose ID does not match its file name, keeps the link and is printed as not cleaned.",
 	],
 	examples: ["backlog draft archive DRAFT-1", "backlog draft delete DRAFT-1"],
 })
@@ -3758,8 +3759,11 @@ addHelpSchema(draftCmd.command("delete <taskId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			if (await core.deleteDraft(taskId)) {
-				console.log(`Deleted draft ${normalizeId(taskId, DRAFT_PREFIX)}`);
+			const deletion = await core.deleteDraft(taskId);
+			if (deletion.success) {
+				console.log(`Deleted draft ${deletion.id}`);
+				const cleanupMessage = formatVacatedIdCleanupMessage(deletion.id, deletion);
+				if (cleanupMessage) console.log(cleanupMessage);
 			} else {
 				console.error(`Draft ${taskId} not found.`);
 				process.exitCode = 1;

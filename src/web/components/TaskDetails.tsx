@@ -1104,12 +1104,10 @@ export default function TaskDetails({
     setError(null);
     try {
       try {
-        if (isOpenDraft) {
-          await apiClient.deleteDraft(task.id);
-        } else {
-          const report = await apiClient.deleteTask(task.id, isCompletedRecord ? { force: true } : undefined);
-          onDependencyCleanup?.(task.id, report);
-        }
+        const report = isOpenDraft
+          ? await apiClient.deleteDraft(task.id)
+          : await apiClient.deleteTask(task.id, isCompletedRecord ? { force: true } : undefined);
+        onDependencyCleanup?.(task.id, report);
       } catch (err) {
         if (!readMovedFailureState(err, "deleteState")) {
           setError(err instanceof Error ? err.message : String(err));

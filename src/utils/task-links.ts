@@ -1,5 +1,5 @@
 import type { Task } from "../types/index.ts";
-import { extractAnyPrefix } from "./prefix-config.ts";
+import { DRAFT_PREFIX, extractAnyPrefix } from "./prefix-config.ts";
 import { taskIdsEqual } from "./task-id.ts";
 
 /**
@@ -54,19 +54,28 @@ export function formatDocumentationReferencesMessage(recordIds: readonly string[
 }
 
 /**
- * The task with every dependency and reference naming `vacatedTaskId` removed, or `null` when it
- * named the ID nowhere.
- *
- * Demoting or deleting a task hands its ID back to the allocator, so a reference kept anywhere -
- * on another task, or on a demoted record itself, which keeps its old links under a new identity -
- * rebinds to whatever task is created next.
+ * True when a stored dependency names `vacatedId`. A dependency written as a bare number, such as
+ * `3`, names a task, which is how the dependency views read it, so it never names a draft.
  */
-export function withoutVacatedTaskLinks(task: Task, vacatedTaskId: string): Task | null {
+function dependencyNamesId(dependency: string, vacatedId: string): boolean {
+	if (extractAnyPrefix(dependency) === null && extractAnyPrefix(vacatedId) === DRAFT_PREFIX) return false;
+	return taskIdsEqual(dependency, vacatedId);
+}
+
+/**
+ * The task or draft with every dependency and reference naming the task or draft `vacatedId`
+ * removed, or `null` when it named the ID nowhere.
+ *
+ * Demoting or deleting a task, or deleting a draft, hands its ID back to the allocator, so a
+ * reference kept anywhere - on another record, or on a demoted record itself, which keeps its old
+ * links under a new identity - rebinds to whatever record is created next with that ID.
+ */
+export function withoutVacatedTaskLinks(task: Task, vacatedId: string): Task | null {
 	const dependencies = task.dependencies ?? [];
 	const references = task.references ?? [];
 
-	const sanitizedDependencies = dependencies.filter((dependency) => !taskIdsEqual(dependency, vacatedTaskId));
-	const sanitizedReferences = references.filter((reference) => !isExactTaskReference(reference, vacatedTaskId));
+	const sanitizedDependencies = dependencies.filter((dependency) => !dependencyNamesId(dependency, vacatedId));
+	const sanitizedReferences = references.filter((reference) => !isExactTaskReference(reference, vacatedId));
 
 	if (sanitizedDependencies.length === dependencies.length && sanitizedReferences.length === references.length) {
 		return null;

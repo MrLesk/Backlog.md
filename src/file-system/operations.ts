@@ -1444,18 +1444,6 @@ export class FileSystem {
 		});
 	}
 
-	async deleteArchivedDraft(draftId: string): Promise<{ filePath: string } | null> {
-		const sourcePath = await this.resolveArchivedDraftFilePath(draftId);
-		if (!sourcePath) return null;
-		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
-		if (!canonicalId) return null;
-
-		return await this.withDraftLock({ filePath: sourcePath, canonicalId }, async () => {
-			await unlink(sourcePath);
-			return { filePath: sourcePath };
-		});
-	}
-
 	/**
 	 * Parses one exact draft file path without identity validation; whole-file operations
 	 * (archive/promote) are bound by filename and must tolerate frontmatter drift.

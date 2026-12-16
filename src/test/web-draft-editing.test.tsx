@@ -6,10 +6,12 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import type { TaskDetail } from "../core/task-detail.ts";
 import { toTaskDetail } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
+import type { VacatedIdCleanupReport } from "../utils/task-links.ts";
 import DraftsList from "../web/components/DraftsList.tsx";
 import TaskDetails from "../web/components/TaskDetails.tsx";
 import { TaskIdIndexProvider } from "../web/contexts/TaskIdIndexContext.tsx";
 import { ThemeProvider } from "../web/contexts/ThemeContext.tsx";
+import type { ReportDependencyCleanup } from "../web/hooks/useDependencyCleanupNotice.tsx";
 import { taskRouteOf } from "../web/lib/task-links.ts";
 import { comboboxValue, findCombobox, readComboboxChoices } from "./react-dom-input.ts";
 
@@ -77,7 +79,10 @@ function LocationProbe() {
 	return null;
 }
 
-async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void } = {}): Promise<HTMLElement> {
+async function renderDrafts({
+	onNewDraft = () => {},
+	onDependencyCleanup = () => {},
+}: { onNewDraft?: () => void; onDependencyCleanup?: ReportDependencyCleanup } = {}): Promise<HTMLElement> {
 	const container = setupDom();
 	activeRoot = createRoot(container);
 	await act(async () => {
@@ -85,7 +90,7 @@ async function renderDrafts({ onNewDraft = () => {} }: { onNewDraft?: () => void
 			<MemoryRouter initialEntries={["/drafts"]}>
 				<LocationProbe />
 				<ThemeProvider>
-					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} />
+					<DraftsList onNewDraft={onNewDraft} statuses={STATUSES} onDependencyCleanup={onDependencyCleanup} />
 				</ThemeProvider>
 			</MemoryRouter>,
 		);
@@ -291,12 +296,13 @@ describe("Web drafts list", () => {
 			}
 			if (url === "/api/drafts/DRAFT-3/delete" && init?.method === "POST") {
 				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-3");
-				return Response.json({ success: true });
+				return Response.json({ success: true, cleanedTaskIds: ["TASK-1"], notCleaned: [] });
 			}
 			return Response.json([]);
 		}) as unknown as typeof globalThis.fetch;
+		const cleanups: Array<{ id: string; report: VacatedIdCleanupReport }> = [];
 
-		const container = await renderDrafts();
+		const container = await renderDrafts({ onDependencyCleanup: (id, report) => cleanups.push({ id, report }) });
 		window.confirm = () => true;
 		expect(container.textContent).toContain("Active draft");
 
@@ -312,6 +318,8 @@ describe("Web drafts list", () => {
 
 		expect(calls).toContain("POST /api/drafts/DRAFT-2/restore");
 		expect(calls).toContain("POST /api/drafts/DRAFT-3/delete");
+		// The page hands the delete's cleanup report to the app's notice, which names the changed records.
+		expect(cleanups).toEqual([{ id: "DRAFT-3", report: expect.objectContaining({ cleanedTaskIds: ["TASK-1"] }) }]);
 	});
 });
 

@@ -1,6 +1,7 @@
 import { box, list, markdownview } from "neo-neo-bblessed";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
+import { formatVacatedIdCleanupMessage } from "../../utils/task-links.ts";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
@@ -330,10 +331,16 @@ export async function mountDraftsTab(
 				message: `Permanently delete "${current.id}"?`,
 			});
 			if (!ok) return;
-			await ctx.core.deleteDraft(current.id);
+			const deletion = await ctx.core.deleteDraft(current.id);
 			ctx.onDataChanged?.();
 			await reload();
-			actionBar.showNotice(` ${tuiFg(`Deleted ${current.id}.`, theme.success)}`);
+			if (!deletion.success) {
+				actionBar.showNotice(` ${tuiFg(`Draft ${current.id} not found.`, theme.danger)}`);
+				return;
+			}
+			const cleanup = formatVacatedIdCleanupMessage(deletion.id, deletion);
+			const message = cleanup ? `Deleted ${deletion.id}.\n${cleanup}` : `Deleted ${deletion.id}.`;
+			actionBar.showNotice(` ${tuiFg(message, theme.success)}`);
 		});
 
 	const handleYank = async () => {

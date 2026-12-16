@@ -413,7 +413,7 @@ Find tasks, documents, and decisions across your entire backlog with fuzzy searc
 | Demote task to draft | `backlog task demote <id>` |
 | Archive draft | `backlog draft archive DRAFT-1` |
 | Restore archived draft | `backlog draft restore DRAFT-1` |
-| Delete archived draft | `backlog draft delete DRAFT-1` |
+| Delete archived draft | `backlog draft delete DRAFT-1` (removes the dependencies and references other tasks and drafts hold to it, and prints them) |
 
 ## Dependency Management
 

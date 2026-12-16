@@ -805,3 +805,130 @@ describe("backlog task delete with auto-commit", () => {
 		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");
 	});
 });
+
+/** The dependencies and references of every task and draft, active or not, by record ID. */
+async function storedLinks(): Promise<Record<string, { dependencies: string[]; references: string[] }>> {
+	const filesystem = new Core(TEST_DIR).filesystem;
+	const { activeTasks, archivedTasks } = await filesystem.readWorkingCopyTaskLists();
+	const drafts = [...(await filesystem.listDrafts()), ...(await filesystem.listArchivedDrafts())];
+	return Object.fromEntries(
+		[...activeTasks, ...archivedTasks, ...drafts].map((record) => [
+			record.id,
+			{ dependencies: record.dependencies ?? [], references: record.references ?? [] },
+		]),
+	);
+}
+
+const noLinks = { dependencies: [], references: [] };
+
+describe("backlog draft delete", () => {
+	beforeEach(async () => {
+		TEST_DIR = await createTestDirOutsideRepository("test-cli-draft-delete");
+		await initializeFilesystemTestProject(new Core(TEST_DIR), "Draft Delete Project");
+	});
+
+	afterEach(async () => {
+		await safeCleanup(TEST_DIR);
+	});
+
+	it("removes the links tasks and drafts hold to the deleted draft, so a new draft with its ID is nobody's dependency", async () => {
+		await draft("create", "Other idea");
+		await draft("create", "Shelved idea");
+		await draft("create", "Idea");
+		await draft("edit", "DRAFT-1", "--dep", "DRAFT-3", "--add-ref", "DRAFT-3");
+		await draft("edit", "DRAFT-2", "--dep", "DRAFT-3");
+		await draft("archive", "DRAFT-2");
+		await task("create", "On the board", "--dep", "DRAFT-3", "--ref", "DRAFT-3");
+		await task("create", "Finished", "--dep", "DRAFT-3", "-s", "Done");
+		await task("archive", "2");
+		await task("create", "Parked", "--dep", "DRAFT-3");
+		await task("archive", "3");
+		// A dependency written by hand as the bare number 3 names TASK-3, as the dependency views read it.
+		await task("create", "Waits on Parked");
+		const filesystem = new Core(TEST_DIR).filesystem;
+		const waiter = await filesystem.loadTask("task-4");
+		if (!waiter) throw new Error("Expected TASK-4 to exist");
+		await filesystem.saveTask({ ...waiter, dependencies: ["3"] });
+		await draft("archive", "DRAFT-3");
+
+		// Asked for by another spelling of its ID, the draft is printed by its own ID.
+		const deleted = await draft("delete", "Draft-03");
+
+		expect(deleted.exitCode).toBe(0);
+		expect(deleted.stdout).toBe(
+			"Deleted draft DRAFT-3\nRemoved references to DRAFT-3 from TASK-1, TASK-2, TASK-3, DRAFT-1, DRAFT-2\n",
+		);
+		expect((await draft("create", "Unrelated idea")).stdout).toContain("Created draft DRAFT-3");
+		expect(await storedLinks()).toEqual({
+			"TASK-1": noLinks,
+			"TASK-2": noLinks,
+			"TASK-3": noLinks,
+			"TASK-4": { dependencies: ["3"], references: [] },
+			"DRAFT-1": noLinks,
+			"DRAFT-2": noLinks,
+			"DRAFT-3": noLinks,
+		});
+	});
+});
+
+describe("backlog draft delete with auto-commit", () => {
+	const base = { status: "Draft", assignee: [], createdDate: "2025-01-01", labels: [] };
+	const lastCommit = async () => (await $`git log -1 --format=%s`.cwd(TEST_DIR).text()).trim();
+
+	beforeEach(async () => {
+		TEST_DIR = await createTestDirOutsideRepository("test-cli-draft-delete-commit");
+		await $`git init -b main`.cwd(TEST_DIR).quiet();
+		await $`git config user.name "Test User"`.cwd(TEST_DIR).quiet();
+		await $`git config user.email test@example.com`.cwd(TEST_DIR).quiet();
+		const core = new Core(TEST_DIR);
+		await initializeTestProject(core, "Draft Delete Commit Project", true);
+		const config = await core.filesystem.loadConfig();
+		if (!config) throw new Error("Expected the project config");
+		await core.filesystem.saveConfig({ ...config, autoCommit: true });
+
+		// The project as one commit: an archived draft, a board task and an archived draft that depend on it.
+		await core.filesystem.saveDraft({ ...base, id: "draft-1", title: "Idea", dependencies: [] });
+		await core.filesystem.saveDraft({ ...base, id: "draft-2", title: "Shelved idea", dependencies: ["DRAFT-1"] });
+		await core.filesystem.archiveDraft("draft-1");
+		await core.filesystem.archiveDraft("draft-2");
+		await core.createTask(
+			{ ...base, id: "task-1", title: "Waits on the idea", status: "To Do", dependencies: ["DRAFT-1"] },
+			false,
+		);
+		await $`git add -A`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Set up the project"`.cwd(TEST_DIR).quiet();
+	});
+
+	afterEach(async () => {
+		await safeCleanup(TEST_DIR);
+	});
+
+	it("commits the removed draft together with the records it cleaned", async () => {
+		const deleted = await draft("delete", "DRAFT-1");
+
+		expect(deleted.exitCode).toBe(0);
+		expect(deleted.stdout).toBe("Deleted draft DRAFT-1\nRemoved references to DRAFT-1 from TASK-1, DRAFT-2\n");
+		expect(await lastCommit()).toBe("backlog: Delete draft DRAFT-1");
+		const committed = (await $`git show --name-status --format= HEAD`.cwd(TEST_DIR).text()).trim().split("\n").sort();
+		expect(committed).toEqual([
+			"D\tbacklog/archive/drafts/draft-1 - Idea.md",
+			"M\tbacklog/archive/drafts/draft-2 - Shelved-idea.md",
+			"M\tbacklog/tasks/task-1 - Waits-on-the-idea.md",
+		]);
+		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");
+	});
+
+	it("says the draft was deleted when the commit fails, and keeps the cleaned records", async () => {
+		// Refuse staging the removal of the draft file, after the delete has already happened.
+		const name = "backlog/archive/drafts/draft-1 - Idea.md";
+		await $`git update-index --skip-worktree -- ${name}`.cwd(TEST_DIR).quiet();
+
+		const deleted = await draft("delete", "DRAFT-1");
+
+		expect(deleted.exitCode).toBe(1);
+		expect(deleted.stderr).toContain("Draft DRAFT-1 was deleted, but committing the change failed");
+		expect(await taskFiles("archive/drafts")).toEqual(["draft-2 - Shelved-idea.md"]);
+		expect(await storedLinks()).toEqual({ "TASK-1": noLinks, "DRAFT-2": noLinks });
+		expect(await lastCommit()).toBe("Set up the project");
+	});
+});

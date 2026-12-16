@@ -4,6 +4,7 @@ import type { Task } from "../../types";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { readMovedFailureState } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { taskLinkLabel } from "../lib/task-links.ts";
@@ -25,13 +26,21 @@ interface DraftsListProps {
 	/** The configured priorities, highest first. */
 	priorities?: string[];
 	dateFormat?: string;
+	/** Reports the records that lost a link to a deleted draft, and those that keep one. */
+	onDependencyCleanup: ReportDependencyCleanup;
 }
 
 /**
  * The Drafts page: active and archived drafts in the look of Tasks list rows, in the order `backlog draft list` prints
  * them (priority, then ID). Active drafts offer Promote to task; archived drafts offer Restore and Delete.
  */
-export default function DraftsList({ onNewDraft, statuses, priorities, dateFormat }: DraftsListProps) {
+export default function DraftsList({
+	onNewDraft,
+	statuses,
+	priorities,
+	dateFormat,
+	onDependencyCleanup,
+}: DraftsListProps) {
 	const { apiClient, canWrite } = useBrowserAccess();
 	const { t } = useI18n();
 	const openDraft = useOpenTask();
@@ -130,7 +139,7 @@ export default function DraftsList({ onNewDraft, statuses, priorities, dateForma
 		setMutationError(null);
 		try {
 			try {
-				await apiClient.deleteDraft(draft.id);
+				onDependencyCleanup(draft.id, await apiClient.deleteDraft(draft.id));
 			} catch (error) {
 				if (!readMovedFailureState(error, "deleteState")) {
 					setMutationError(error instanceof Error ? error.message : String(error));

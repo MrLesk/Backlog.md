@@ -379,8 +379,14 @@ describe("BacklogServer draft task endpoints", () => {
 		expect((await request(`/api/drafts/${createdDraft.id}/restore`, { method: "POST" })).status).toBe(200);
 		expect((await (await request("/api/drafts")).json()) as Task[]).toHaveLength(1);
 
+		await core.updateTaskFromInput(dependent.id, { addDependencies: [createdDraft.id] });
 		expect((await request(`/api/tasks/${createdDraft.id}/archive`, { method: "POST" })).status).toBe(200);
-		expect((await request(`/api/drafts/${createdDraft.id}/delete`, { method: "POST" })).status).toBe(200);
+		const deleteDraftResponse = await request(`/api/drafts/${createdDraft.id}/delete`, { method: "POST" });
+		expect(deleteDraftResponse.status).toBe(200);
+		expect((await deleteDraftResponse.json()) as { cleanedTaskIds: string[] }).toMatchObject({
+			cleanedTaskIds: [dependent.id],
+		});
 		expect((await (await request("/api/drafts?archived=true")).json()) as Task[]).toHaveLength(0);
+		expect((await core.filesystem.loadTask(dependent.id))?.dependencies).toEqual([]);
 	});
 });
