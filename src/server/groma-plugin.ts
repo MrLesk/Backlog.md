@@ -98,17 +98,17 @@ export function resolveGromaCommand(): string[] | null {
 	return null;
 }
 
-async function readGromaOutput(args: string[], cwd?: string): Promise<string> {
-	const proc = Bun.spawn(args, { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+async function readGromaOutput(args: string[], signal: AbortSignal, cwd?: string): Promise<string> {
+	const proc = Bun.spawn(args, { cwd, signal, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 	const [exitCode, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
 	return exitCode === 0 ? output : "";
 }
 
-async function inspectGromaCli() {
+async function inspectGromaCli(signal: AbortSignal) {
 	const command = resolveGromaCommand();
 	if (!command) return null;
 	try {
-		const helpText = await readGromaOutput([...command, "web", "--help"]);
+		const helpText = await readGromaOutput([...command, "web", "--help"], signal);
 		const options = helpText.split(/\s+/);
 		return {
 			command,
@@ -127,9 +127,9 @@ interface GromaMount {
 	found: boolean;
 }
 
-async function listGromaProjects(command: string[], cwd: string): Promise<GromaMount[]> {
+async function listGromaProjects(command: string[], cwd: string, signal: AbortSignal): Promise<GromaMount[]> {
 	try {
-		const output = await readGromaOutput([...command, "project", "list", "--json"], cwd);
+		const output = await readGromaOutput([...command, "project", "list", "--json"], signal, cwd);
 		const { projects } = JSON.parse(output) as { projects: GromaMount[] };
 		return projects.filter((project) => project.found);
 	} catch {
@@ -153,7 +153,8 @@ function rewriteGromaHtmlForProxy(html: string): string {
 
 export class GromaPluginHost {
 	private readonly workToken = randomUUID();
-	private child: Subprocess<"ignore", "pipe", "pipe"> | null = null;
+	private session = new AbortController();
+	private child: Subprocess<"pipe", "pipe", "pipe"> | null = null;
 	private gromaOrigin: string | null = null;
 	private starting: Promise<string> | null = null;
 	private installing: Promise<Omit<GromaInstallResponse, "status">> | null = null;
@@ -185,6 +186,7 @@ export class GromaPluginHost {
 	}
 
 	private async resolveMapProjects(command: string[], projectId?: string) {
+		const { signal } = this.session;
 		const idsByRoot = new Map<string, string>();
 		for (const project of this.getProjects()) {
 			if (!project.id || project.id === ".") continue;
@@ -193,7 +195,7 @@ export class GromaPluginHost {
 		}
 		if (!idsByRoot.size) return {};
 
-		const workspace = await listGromaProjects(command, this.rootDir);
+		const workspace = await listGromaProjects(command, this.rootDir, signal);
 		let mountKey: string | undefined;
 		let onMap = workspace;
 		if (projectId && projectId !== ".") {
@@ -202,7 +204,7 @@ export class GromaPluginHost {
 			mountKey = mount.key;
 			// A nested map assigns keys again, without collisions from other branches.
 			const hasChildren = workspace.some((item) => item.treePath.startsWith(`${mount.treePath}/`));
-			onMap = hasChildren ? await listGromaProjects(command, mount.root) : [];
+			onMap = hasChildren ? await listGromaProjects(command, mount.root, signal) : [];
 		}
 
 		const projectLinks: GromaProjectLink[] = [];
@@ -215,7 +217,7 @@ export class GromaPluginHost {
 
 	async getStatus(options: { projectId?: string; canInstall?: boolean } = {}): Promise<GromaStatusResponse> {
 		const running = this.isRunning();
-		const cli = running ? null : await inspectGromaCli();
+		const cli = running ? null : await inspectGromaCli(this.session.signal);
 		const command = running ? resolveGromaCommand() : cli?.command;
 		const projects = command && !cli?.needsUpgrade ? await this.resolveMapProjects(command, options.projectId) : {};
 		const installer = await detectGromaInstaller();
@@ -394,7 +396,9 @@ export class GromaPluginHost {
 		if (this.starting) return await this.starting;
 
 		this.starting = (async () => {
-			const cli = await inspectGromaCli();
+			const { signal } = this.session;
+			const cli = await inspectGromaCli(signal);
+			signal.throwIfAborted();
 			if (!cli) {
 				throw new Error("Groma CLI was not found on PATH (set GROMA_BIN or install groma.md).");
 			}
@@ -406,6 +410,7 @@ export class GromaPluginHost {
 			const env: Record<string, string | undefined> = {
 				...process.env,
 				PATH: augmentedBinaryPath(),
+				GROMA_WORK_STDIN: "1",
 				...(backlogPort
 					? {
 							GROMA_WORK_URL: `http://127.0.0.1:${backlogPort}${GROMA_WORK_ROUTE_PREFIX}`,
@@ -414,8 +419,13 @@ export class GromaPluginHost {
 						}
 					: {}),
 			};
+			// A stop can race the CLI probe, theme writes or version lookup.
+			signal.throwIfAborted();
 			const proc = Bun.spawn([...cli.command, "web", "--port", "0", "--no-scan", ...themeArgs], {
 				cwd: this.rootDir,
+				signal,
+				// Groma sees EOF even if Backlog is killed before it can shut down.
+				stdin: "pipe",
 				stdout: "pipe",
 				stderr: "pipe",
 				env,
@@ -431,29 +441,25 @@ export class GromaPluginHost {
 		return await this.starting;
 	}
 
-	private async waitForListeningOrigin(proc: Subprocess<"ignore", "pipe", "pipe">): Promise<string> {
+	private async waitForListeningOrigin(proc: Subprocess<"pipe", "pipe", "pipe">): Promise<string> {
 		const reader = proc.stdout.getReader();
 		const decoder = new TextDecoder();
 		let buffered = "";
-		const deadline = Date.now() + 15_000;
-
-		while (Date.now() < deadline) {
-			const result = await Promise.race([
-				reader.read(),
-				new Promise<{ timeout: true }>((resolveTimeout) => setTimeout(() => resolveTimeout({ timeout: true }), 15_000)),
-			]);
-			if ("timeout" in result) break;
-			if (result.done) break;
-			buffered += decoder.decode(result.value, { stream: true });
-			const match = /https?:\/\/127\.0\.0\.1:\d+/.exec(buffered);
-			if (match) {
-				reader.releaseLock();
-				return match[0];
+		const timeout = setTimeout(() => proc.kill(), 15_000);
+		try {
+			while (true) {
+				const result = await reader.read();
+				if (result.done) break;
+				buffered += decoder.decode(result.value, { stream: true });
+				const match = /https?:\/\/127\.0\.0\.1:\d+/.exec(buffered);
+				if (match) return match[0];
 			}
+		} finally {
+			clearTimeout(timeout);
+			reader.releaseLock();
 		}
-		reader.releaseLock();
-		const stderrText = await new Response(proc.stderr).text().catch(() => "");
 		proc.kill();
+		const stderrText = await new Response(proc.stderr).text().catch(() => "");
 		throw new Error(`Failed to start Groma web server${stderrText ? `: ${stderrText.trim()}` : "."}`);
 	}
 
@@ -514,19 +520,14 @@ export class GromaPluginHost {
 		});
 	}
 
-	stop(): void {
-		if (this.child) {
-			try {
-				this.child.kill();
-			} catch {
-				// Ignore termination errors on already exited processes.
-			}
-			this.child = null;
-		}
+	async stop(): Promise<void> {
+		this.session.abort();
+		// The pending request handles its own startup error. Wait for it before removing its themes.
+		await Promise.allSettled([this.starting, this.child?.exited]);
+		this.child = null;
 		this.gromaOrigin = null;
-		if (this.ephemeralThemes) {
-			void this.ephemeralThemes.cleanup();
-			this.ephemeralThemes = null;
-		}
+		await this.ephemeralThemes?.cleanup();
+		this.ephemeralThemes = null;
+		this.session = new AbortController();
 	}
 }

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { GROMA_PLUGIN_PREFIX, GromaPluginHost } from "../server/groma-plugin.ts";
-import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
+import { createTestDirOutsideRepository, safeCleanup, waitUntil } from "./test-utils.ts";
 
 const pluginUrl = `http://localhost:6420${GROMA_PLUGIN_PREFIX}`;
 const viewerOrigin = "http://127.0.0.1:4123";
@@ -46,6 +47,48 @@ describe("embedded Groma requests", () => {
 			await Bun.write(cli, 'console.log("  --no-scan  Open without scanning");');
 			expect(await host.getStatus()).toMatchObject({ cliInstalled: true, needsUpgrade: false });
 		} finally {
+			if (originalBin === undefined) delete process.env.GROMA_BIN;
+			else process.env.GROMA_BIN = originalBin;
+			await safeCleanup(root);
+		}
+	});
+
+	it.each(["discovery", "startup"])("stops the viewer and removes its themes during Groma %s", async (phase) => {
+		const root = await createTestDirOutsideRepository("groma-stop");
+		const originalBin = process.env.GROMA_BIN;
+		const host = new GromaPluginHost(
+			root,
+			() => 6420,
+			() => [],
+		);
+		try {
+			const cli = join(root, "groma.js");
+			const started = join(root, "started");
+			await Bun.write(
+				cli,
+				`if (process.argv.includes("--help")) {
+	console.log("--no-scan --theme-file");
+} else {
+	await Bun.write("started", process.argv[process.argv.indexOf("--theme-file") + 1]);
+	process.stdin.resume();
+}`,
+			);
+			process.env.GROMA_BIN = `bun ${cli}`;
+			expect(await host.getStatus()).toMatchObject({ cliInstalled: true, needsUpgrade: false });
+			const request = host.proxyRequest(new Request(`${pluginUrl}/`));
+			let themeDirectory: string | undefined;
+			if (phase === "startup") {
+				await waitUntil(() => Bun.file(started).size > 0, "Groma to receive its theme files");
+				const theme = await Bun.file(started).text();
+				expect(existsSync(theme)).toBe(true);
+				themeDirectory = dirname(theme);
+			}
+			await host.stop();
+			expect((await request).status).toBe(503);
+			if (themeDirectory) expect(existsSync(themeDirectory)).toBe(false);
+			else expect(existsSync(started)).toBe(false);
+		} finally {
+			await host.stop();
 			if (originalBin === undefined) delete process.env.GROMA_BIN;
 			else process.env.GROMA_BIN = originalBin;
 			await safeCleanup(root);

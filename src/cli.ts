@@ -155,6 +155,7 @@ import { scrollableViewer } from "./ui/tui.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
+import { onBrowserInterrupt, onLauncherExit } from "./utils/cli-parent.ts";
 import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
@@ -5814,14 +5815,14 @@ const browserCmd = program
 
 			// An uninitialized folder opens the setup screen, where init writes the instructions.
 			if (context) await refreshAgentInstructionsAndReport(context.root, console.log);
-			await server.start(port, options.open !== false, host);
 
-			// Graceful shutdown on common termination signals.
+			// The server can already be serving requests while start() waits for the browser opener.
 			let shuttingDown = false;
-			const shutdown = async (signal: string) => {
+			const shutdown = async (signal?: string) => {
 				if (shuttingDown) return;
 				shuttingDown = true;
-				console.log(`\nReceived ${signal}. Shutting down server...`);
+				const reason = signal ? `Received ${signal}` : "Launcher exited";
+				console.log(`\n${reason}. Shutting down server...`);
 				try {
 					const stopPromise = server.stop();
 					const timeout = new Promise<void>((resolve) => setTimeout(resolve, 1500));
@@ -5831,9 +5832,13 @@ const browserCmd = program
 				}
 			};
 
-			process.once("SIGINT", () => void shutdown("SIGINT"));
+			onBrowserInterrupt(() => void shutdown("SIGINT"));
 			process.on("SIGTERM", () => void shutdown("SIGTERM"));
 			process.on("SIGQUIT", () => void shutdown("SIGQUIT"));
+			process.on("SIGHUP", () => void shutdown("SIGHUP"));
+			onLauncherExit(() => void shutdown());
+
+			await server.start(port, options.open !== false, host);
 		} catch (err) {
 			reportCommandFailure("Failed to start browser interface", err);
 		}

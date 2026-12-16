@@ -726,11 +726,11 @@ export class BacklogServer {
 		this.recordConnections.abort();
 		this.recordConnections = new AbortController();
 		const drained = this.server?.stop();
-		this.gromaPlugin.stop();
+		const gromaStopped = this.gromaPlugin.stop();
 		const projects = this.standaloneProject ? [this.standaloneProject] : [...this.projects.values()];
 		for (const project of projects) project.closeSockets();
 		try {
-			await drained;
+			await Promise.all([drained, gromaStopped]);
 		} finally {
 			await Promise.all(projects.map((project) => project.stop()));
 			this.projects.clear();

@@ -6,28 +6,7 @@ import { Core } from "../core/backlog.ts";
 import { mapWorkspaceProjects } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
-
-// The process that started this one: the parent, and also the launcher's parent when the npm launcher is the parent.
-// Captured when the CLI loads, before parsing and project lookup, so a starter that exits during setup still counts.
-const parent = process.ppid;
-const [launcher, launcherParent] = (process.env.BACKLOG_LAUNCHER ?? "").split(":").map(Number);
-const starters = launcher === parent ? [parent, launcherParent] : [parent];
-
-/** POSIX reparents orphans; Windows does not, so the PIDs are probed as well. */
-function starterExited(): boolean {
-	return process.ppid !== parent || !starters.every(isRunning);
-}
-
-/** Only a process that no longer exists counts as ended; unknown PIDs and other errors never end the watch. */
-function isRunning(pid: number | undefined): boolean {
-	if (!pid || pid < 1) return true;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code !== "ESRCH";
-	}
-}
+import { watchStarterExited } from "../utils/cli-parent.ts";
 
 /**
  * Sizes and change times of what the read loads: the given files, and the entries of the given
@@ -161,7 +140,7 @@ export async function watchJson(
 	try {
 		// Check the starter even when a write blocks on an unread pipe.
 		timer = setInterval(() => {
-			if (starterExited()) onTerminate();
+			if (watchStarterExited()) onTerminate();
 			else wake?.();
 		}, 1000);
 		while (!signal.aborted) {
