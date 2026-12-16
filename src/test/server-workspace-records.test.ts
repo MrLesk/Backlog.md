@@ -78,6 +78,26 @@ it("updates project routes and removes stale write targets when workspace member
 	}
 });
 
+it("serves a parent project's workspace page when the browser reloads it", async () => {
+	const servicePath = join(root, "api", "service");
+	await mkdir(servicePath);
+	const service = new Core(servicePath);
+	await initializeFilesystemTestProject(service, "Service");
+	try {
+		const config = await project.filesystem.loadConfig();
+		if (!config) throw new Error("Expected the fixture config");
+		await project.filesystem.saveConfig({ ...config, projects: ["./service"] });
+		const workspace = await (await fetch(`${origin}/api/workspace`)).json();
+		expect(workspace.projects.find((entry: { id: string }) => entry.id === "api")?.isSuperproject).toBe(true);
+
+		const page = await fetch(`${origin}${projectPageBase("api")}/decisions/decision-1`, { redirect: "manual" });
+		expect(page.status).toBe(200);
+		expect(page.headers.get("content-type")).toContain("text/html");
+	} finally {
+		service.disposeContentStore();
+	}
+});
+
 it("opens a root task without confusing it with the same task ID in a child", async () => {
 	const workspace = new Core(workspaceDir);
 	const { task } = await workspace.createTaskFromInput({ title: "Coordinate launch" });

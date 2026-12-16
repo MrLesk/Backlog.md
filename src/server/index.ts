@@ -30,7 +30,7 @@ import { launchBrowser } from "../utils/browser-launch.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { getVersion } from "../utils/version.ts";
 import indexHtml from "../web/index.html";
-import { type BrowserWorkspace, projectIdFromPath } from "../web/lib/workspace.ts";
+import { type BrowserWorkspace, projectIdFromPath, workspacePageAddresses } from "../web/lib/workspace.ts";
 import { GROMA_PLUGIN_PREFIX, GROMA_WORK_ROUTE_PREFIX, GromaPluginHost, hasGromaArchitecture } from "./groma-plugin.ts";
 import { BrowserProject, type ProjectSocketData } from "./project.ts";
 import { workspaceRecordEvents } from "./record-events.ts";
@@ -162,6 +162,11 @@ async function readOptionalProjectId(req: Request): Promise<string | undefined> 
 	if (!text.trim()) return undefined;
 	const parsed = JSON.parse(text) as { projectId?: unknown };
 	return typeof parsed?.projectId === "string" && parsed.projectId.trim() ? parsed.projectId.trim() : undefined;
+}
+
+/** Addresses the browser app reads data from, as opposed to the pages a person opens. */
+function isApiAddress(path: string): boolean {
+	return path.startsWith("/api/") || path.startsWith("/workspace/api/");
 }
 
 async function readProjectName(project: BrowserProject): Promise<string> {
@@ -341,6 +346,13 @@ export class BacklogServer {
 			}
 			routes[path] = methods;
 		};
+		// The workspace pages of a scope, the workspace root or a parent project (WORKSPACE_PAGE_ROUTERS).
+		const addWorkspacePages = (scopeId?: string) => {
+			for (const { address, router } of workspacePageAddresses(scopeId)) {
+				routes[address] = spaIndexHtml;
+				if (router === "records") routes[`${address}/*`] = spaIndexHtml;
+			}
+		};
 
 		addHandlers("/api/workspace", { GET: async () => Response.json(await this.describeWorkspace()) });
 		addHandlers("/api/version", { GET: async () => Response.json({ version: await getVersion() }) });
@@ -365,9 +377,7 @@ export class BacklogServer {
 		});
 		const workspaceTarget = this.workspace?.root ?? this.workspace?.file;
 		if (workspaceTarget) {
-			routes["/tasks"] = spaIndexHtml;
-			routes["/architecture"] = spaIndexHtml;
-			routes["/statistics"] = spaIndexHtml;
+			addWorkspacePages();
 			addHandlers("/workspace/api/statistics", {
 				GET: async (req) => {
 					try {
@@ -398,9 +408,6 @@ export class BacklogServer {
 					return workspaceRecordEvents(workspaceTarget, AbortSignal.any([req.signal, this.recordConnections.signal]));
 				},
 			});
-			for (const path of ["/documentation", "/documentation/*", "/decisions", "/decisions/*"]) {
-				routes[`/workspace${path}`] = spaIndexHtml;
-			}
 			for (const [path, methods] of Object.entries(new BrowserRecords(getCore, undefined, "/workspace").routes()))
 				addHandlers(`/workspace${path}`, methods);
 			addHandlers("/workspace/api/record-index", {
@@ -446,6 +453,7 @@ export class BacklogServer {
 				addHandlers(`${base}/api/open`, { POST: () => project.open() }, project);
 			}
 			if (base && project.id && entryById.get(project.id)?.isSuperproject) {
+				addWorkspacePages(project.id);
 				const subTarget = project.core.filesystem.rootDir;
 				addHandlers(
 					`${base}/api/record-events`,
@@ -744,21 +752,24 @@ export class BacklogServer {
 	private handleRequest(req: Request, server: Server<ProjectSocketData>): Response | undefined {
 		const url = new URL(req.url);
 		const path = url.pathname;
+		const opensSocket = req.headers.get("upgrade")?.toLowerCase() === "websocket";
 		let project = this.standaloneProject;
 		if (this.workspace) {
 			const id = projectIdFromPath(path);
-			if (!id) return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
+			if (!id) {
+				// The workspace root has only the pages in WORKSPACE_PAGE_ROUTERS (src/web/lib/workspace.ts), served by
+				// `routes`. Any other page address there opens the Overview. API calls and sockets need a project.
+				const readsPage = (req.method === "GET" || req.method === "HEAD") && !opensSocket && !isApiAddress(path);
+				if (readsPage) return Response.redirect("/", 302);
+				return Response.json({ error: "A workspace project is required for this address." }, { status: 400 });
+			}
 			project = this.projects.get(id);
 			if (!project) {
 				const entry = this.workspace.projects.find((item) => item.id === id);
 				return Response.json({ error: entry?.error ?? `Unknown workspace project: ${id}` }, { status: 404 });
 			}
 		}
-		if (
-			project &&
-			req.headers.get("upgrade")?.toLowerCase() === "websocket" &&
-			(!this.workspace || path === `${project.basePath}/ws`)
-		) {
+		if (project && opensSocket && (!this.workspace || path === `${project.basePath}/ws`)) {
 			const conflict = directoryConflict(project);
 			if (conflict) return conflict;
 			const overview = Boolean(this.workspace) && url.searchParams.get("view") === "overview";

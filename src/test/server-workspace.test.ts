@@ -235,6 +235,25 @@ describe("workspace browser server", () => {
 		expect(await Promise.all([app, lib].map(({ filePath }) => Bun.file(filePath).text()))).toEqual(before);
 	});
 
+	it("sends a page address without a project to the Overview and keeps JSON errors for API addresses", async () => {
+		for (const address of ["/docs", "/milestones", "/settings", "/workspace/settings", "/workspace/drafts"]) {
+			const response = await fetch(origin + address, { redirect: "manual" });
+			expect(response.status).toBe(302);
+			expect(response.headers.get("location")).toBe("/");
+		}
+		expect((await fetch(`${origin}/docs`, { method: "HEAD", redirect: "manual" })).status).toBe(302);
+		for (const address of ["/statistics", "/workspace/decisions/decision-1"]) {
+			const page = await fetch(origin + address, { redirect: "manual" });
+			expect(page.status).toBe(200);
+			expect(page.headers.get("content-type")).toContain("text/html");
+		}
+		for (const address of ["/api/tasks", "/workspace/api/tasks"]) {
+			const response = await fetch(origin + address, { redirect: "manual" });
+			expect(response.status).toBe(400);
+			expect((await response.json()).error).toMatch(/project/i);
+		}
+	});
+
 	it("opens a workspace project page without rewriting config files on disk", async () => {
 		const untouchedApp = await Bun.file(app.core.filesystem.configFilePath).text();
 		const untouchedLib = await Bun.file(lib.core.filesystem.configFilePath).text();

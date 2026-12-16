@@ -7,7 +7,7 @@ import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { ApiClient } from "./lib/api";
 import { browserSnapshot } from "./lib/browser-snapshot";
 import { readTaskRouteState } from "./lib/task-links";
-import { fetchBrowserWorkspace, projectIdFromPath, projectPageBase } from "./lib/workspace";
+import { fetchBrowserWorkspace, projectIdFromPath, projectPageBase, workspaceRouterOf } from "./lib/workspace";
 
 interface WorkspaceRouteSelection {
 	overview: boolean;
@@ -16,27 +16,14 @@ interface WorkspaceRouteSelection {
 	selectedId?: string;
 }
 
+/** A parent project has the workspace pages of its scope. Its other addresses are its own project pages. */
 function resolveSuperprojectSubPath(path: string, projectId: string): WorkspaceRouteSelection | null {
 	const base = projectPageBase(projectId);
-	const subPath = path === base ? "/" : path.startsWith(`${base}/`) ? path.slice(base.length) : "/";
-	if (
-		subPath === "/" ||
-		subPath === "/tasks" ||
-		subPath.startsWith("/tasks/") ||
-		subPath === "/architecture" ||
-		subPath === "/statistics"
-	) {
-		return { overview: true, workspaceRecords: false, scopeId: projectId };
-	}
-	if (
-		subPath === "/documentation" ||
-		subPath.startsWith("/documentation/") ||
-		subPath === "/decisions" ||
-		subPath.startsWith("/decisions/")
-	) {
-		return { overview: true, workspaceRecords: true, scopeId: projectId };
-	}
-	return null;
+	// The server also serves the parent's Overview at `${base}/`. The parent's own task page opens over its workspace pages.
+	const router =
+		path === `${base}/` || path.startsWith(`${base}/tasks/`) ? "overview" : workspaceRouterOf(path, projectId);
+	if (!router) return null;
+	return { overview: true, workspaceRecords: router === "records", scopeId: projectId };
 }
 
 function resolveWorkspaceRoute(
@@ -44,9 +31,8 @@ function resolveWorkspaceRoute(
 	projects: readonly WorkspaceProject[],
 	historyState: unknown,
 ): WorkspaceRouteSelection {
-	if (path.startsWith("/workspace/")) {
-		return { overview: true, workspaceRecords: true };
-	}
+	const rootRouter = workspaceRouterOf(path);
+	if (rootRouter) return { overview: true, workspaceRecords: rootRouter === "records" };
 	const selectedId = projectIdFromPath(path);
 	if (!selectedId) {
 		return { overview: true, workspaceRecords: false };
@@ -66,10 +52,7 @@ const root = createRoot(document.getElementById("root") as HTMLElement);
 async function openPage() {
 	const path = window.location.pathname;
 	const selectedId = projectIdFromPath(path);
-	const workspaceRecords = path.startsWith("/workspace/");
-	const workspaceTopLevel =
-		path === "/" || path === "/tasks" || path === "/architecture" || path === "/statistics";
-	if (!browserSnapshot && (workspaceTopLevel || selectedId || workspaceRecords)) {
+	if (!browserSnapshot && (workspaceRouterOf(path) || selectedId)) {
 		const workspace = await fetchBrowserWorkspace();
 		if (workspace.mode === "workspace") {
 			const route = resolveWorkspaceRoute(path, workspace.projects, window.history.state?.usr);

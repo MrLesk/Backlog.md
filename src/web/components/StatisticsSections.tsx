@@ -21,7 +21,7 @@ import { formatPriorityLabel } from "../../utils/priority-config";
 import { useAddressBarLocation } from "../contexts/AddressBarLocationContext";
 import { useI18n } from "../contexts/I18nContext";
 import { taskLinkTarget } from "../lib/task-links";
-import { projectPageBase } from "../lib/workspace";
+import { projectPageBase, WORKSPACE_PAGE_ROUTERS, workspacePageAddress } from "../lib/workspace";
 import {
 	DonutChart,
 	type DonutSliceItem,
@@ -56,7 +56,7 @@ export function statisticsTasksHref(
 	params: Record<string, string | readonly string[] | undefined>,
 	scope?: StatisticsRouteScope,
 ): string {
-	const base = scope?.workspaceMode && scope.scopeId ? `${projectPageBase(scope.scopeId)}/tasks` : "/tasks";
+	const base = scope?.workspaceMode ? workspacePageAddress("/tasks", scope.scopeId) : "/tasks";
 	const search = new URLSearchParams();
 	for (const [key, raw] of Object.entries(params)) {
 		if (raw === undefined || raw === "") continue;
@@ -72,13 +72,31 @@ export function statisticsTasksHref(
 	return query ? `${base}?${query}` : base;
 }
 
-export function statisticsRecordHref(
-	recordPage: "/drafts" | "/decisions" | "/documentation" | "/milestones",
+/** Where a Statistics link leads, as the props of a router `Link`. */
+export interface StatisticsLinkTarget {
+	to: string;
+	/** The browser loads the page, because another router shows it. */
+	reloadDocument?: boolean;
+}
+
+/**
+ * A link to the drafts, documents or decisions of the project or workspace scope. In a workspace, Statistics is a page
+ * of the Overview router, and the records router shows documents and decisions (WORKSPACE_PAGE_ROUTERS). A workspace
+ * has no drafts page: its Overview lists the drafts waiting in each project.
+ */
+export function statisticsRecordLink(
+	recordPage: "/drafts" | "/decisions" | "/documentation",
 	scope?: StatisticsRouteScope,
-): string {
-	if (!scope?.workspaceMode) return recordPage;
-	const prefix = scope.scopeId ? projectPageBase(scope.scopeId) : "/workspace";
-	return `${prefix}${recordPage}`;
+): StatisticsLinkTarget {
+	if (!scope?.workspaceMode) return { to: recordPage };
+	const page = recordPage === "/drafts" ? "/" : recordPage;
+	return { to: workspacePageAddress(page, scope.scopeId), reloadDocument: WORKSPACE_PAGE_ROUTERS[page] !== "overview" };
+}
+
+/** A link to the decisions that wait for a review: the decision list filtered by status (`DecisionLog` reads it). */
+export function statisticsProposedDecisionsLink(scope?: StatisticsRouteScope): StatisticsLinkTarget {
+	const decisions = statisticsRecordLink("/decisions", scope);
+	return { ...decisions, to: `${decisions.to}?status=proposed` };
 }
 
 export function matchesStatisticsCrossFilter(
@@ -617,7 +635,7 @@ export function BottlenecksTabView({
 								)}
 							</Link>
 							<Link
-								to={statisticsRecordHref("/decisions", routeScope)}
+								{...statisticsProposedDecisionsLink(routeScope)}
 								className="rounded-control border border-line bg-surface p-2.5 transition-colors hover:bg-hover focus-ring"
 							>
 								<p className="font-mono text-base font-semibold text-ink">{waiting.proposedDecisionsCount}</p>
@@ -937,7 +955,7 @@ export function DeliveryAndRigorTabView({
 						<div>
 							<div className="flex items-center justify-between text-xs">
 								<Link
-									to={statisticsRecordHref("/documentation", routeScope)}
+									{...statisticsRecordLink("/documentation", routeScope)}
 									className="font-medium text-ink hover:underline focus-ring"
 								>
 									{t("nav.docs")}
@@ -952,7 +970,7 @@ export function DeliveryAndRigorTabView({
 						<div>
 							<div className="flex items-center justify-between text-xs">
 								<Link
-									to={statisticsRecordHref("/decisions", routeScope)}
+									{...statisticsRecordLink("/decisions", routeScope)}
 									className="font-medium text-ink hover:underline focus-ring"
 								>
 									{t("nav.decisions")}

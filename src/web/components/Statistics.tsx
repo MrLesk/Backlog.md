@@ -31,8 +31,10 @@ import {
 	SECTION_PAIR,
 	Section,
 	type StatisticsCrossFilter,
+	type StatisticsLinkTarget,
 	type StatisticsRouteScope,
-	statisticsRecordHref,
+	statisticsProposedDecisionsLink,
+	statisticsRecordLink,
 	statisticsTasksHref,
 	WorkloadAndHotspotsTabView,
 } from "./StatisticsSections";
@@ -447,14 +449,14 @@ function LiveCard({
 	count,
 	meta,
 	tone = "default",
-	href,
+	link,
 	onClick,
 }: {
 	title: string;
 	count: number;
 	meta: string;
 	tone?: "default" | "accent" | "blocked" | "you";
-	href?: string;
+	link?: StatisticsLinkTarget;
 	onClick?: () => void;
 }) {
 	const countColor =
@@ -477,9 +479,9 @@ function LiveCard({
 	const cardClass =
 		"flex flex-col justify-between rounded-control border border-line bg-surface p-3 text-left transition-colors hover:bg-hover focus-ring";
 
-	if (href) {
+	if (link) {
 		return (
-			<Link to={href} className={cardClass}>
+			<Link {...link} className={cardClass}>
 				{inner}
 			</Link>
 		);
@@ -515,7 +517,7 @@ function CollapsibleDraftsSection({
 					<span className="font-mono text-ink-3">{`oldest ${waiting.oldestDraftDays}d`}</span>
 				</button>
 				<Link
-					to={statisticsRecordHref("/drafts", routeScope)}
+					{...statisticsRecordLink("/drafts", routeScope)}
 					className="font-mono text-[11px] text-accent-text hover:underline focus-ring"
 				>
 					Open drafts
@@ -551,10 +553,10 @@ function LiveActionCards({
 	const activeStatuses = statuses.filter((s) => !isInitialStatus(s, statuses) && !isTerminalStatus(s, statuses));
 
 	const riskTotal = rigor.collisionPairs.length + bottlenecks.stalledWipTasks.total + summary.overdueCount;
-	const needsYouHref =
+	const needsYouLink =
 		waiting.openQuestionsCount === 0 && waiting.proposedDecisionsCount > 0
-			? statisticsRecordHref("/decisions", routeScope)
-			: statisticsTasksHref({ needsFeedback: "true" }, routeScope);
+			? statisticsProposedDecisionsLink(routeScope)
+			: { to: statisticsTasksHref({ needsFeedback: "true" }, routeScope) };
 
 	const blockedParts = [`${bottlenecks.blockedByWorkCount} open work`];
 	if (bottlenecks.blockedByUnknownCount > 0) blockedParts.push(`${bottlenecks.blockedByUnknownCount} unknown`);
@@ -573,7 +575,7 @@ function LiveActionCards({
 					count={summary.waitingOnHumanCount}
 					meta={`${waiting.openQuestionsCount} questions · ${waiting.proposedDecisionsCount} decisions`}
 					tone={summary.waitingOnHumanCount > 0 ? "you" : "default"}
-					href={needsYouHref}
+					link={needsYouLink}
 				/>
 				<LiveCard
 					title={t("stats.blocked")}
@@ -587,14 +589,16 @@ function LiveActionCards({
 					count={riskTotal}
 					meta={`${rigor.collisionPairs.length} collisions · ${bottlenecks.stalledWipTasks.total} stale WIP · ${summary.overdueCount} overdue`}
 					tone={riskTotal > 0 ? "blocked" : "default"}
-					href={statisticsTasksHref(activeStatuses.length > 0 ? { status: activeStatuses } : { type: "bug" }, routeScope)}
+					link={{
+						to: statisticsTasksHref(activeStatuses.length > 0 ? { status: activeStatuses } : { type: "bug" }, routeScope),
+					}}
 				/>
 				<LiveCard
 					title={t("stats.readyNow")}
 					count={summary.readyCount}
 					meta={`${summary.unassignedReadyCount} unassigned · ${summary.inProgressCount} active`}
 					tone={summary.readyCount > 0 ? "accent" : "default"}
-					href={statisticsTasksHref({ ready: "true" }, routeScope)}
+					link={{ to: statisticsTasksHref({ ready: "true" }, routeScope) }}
 				/>
 			</div>
 

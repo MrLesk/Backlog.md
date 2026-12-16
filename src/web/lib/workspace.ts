@@ -29,6 +29,52 @@ export function projectTasksPage(projectId: string, tasksPath: string): string {
 	return projectPageBase(projectId) + tasksPath;
 }
 
+/**
+ * The pages a workspace scope has, and the browser router that shows each. A scope is the workspace root or a parent
+ * project (a project with projects of its own). This list is the rule for which workspace pages exist in a scope:
+ * - the server serves these addresses in every scope and sends any other page address at the workspace root to the
+ *   Overview (src/server/index.ts). A parent project also keeps its own project pages, such as its board;
+ * - main.tsx picks the router for an address with `workspaceRouterOf`;
+ * - links take the address of a page from `workspacePageAddress`.
+ * The Overview router switches between its pages in `OverviewScreen` (components/WorkspacePage.tsx).
+ */
+export const WORKSPACE_PAGE_ROUTERS = {
+	"/": "overview",
+	"/tasks": "overview",
+	"/architecture": "overview",
+	"/statistics": "overview",
+	"/documentation": "records",
+	"/decisions": "records",
+} as const;
+
+type WorkspacePage = keyof typeof WORKSPACE_PAGE_ROUTERS;
+type WorkspaceRouter = (typeof WORKSPACE_PAGE_ROUTERS)[WorkspacePage];
+
+/**
+ * The address of a page in the workspace root (no `scopeId`) or in a parent project. At the root, record pages sit
+ * under /workspace; a parent project has all of its workspace pages under its own base.
+ */
+export function workspacePageAddress(page: WorkspacePage, scopeId?: string): string {
+	if (WORKSPACE_PAGE_ROUTERS[page] === "records") return recordPageBase(scopeId ?? ".") + page;
+	const base = scopeId ? projectPageBase(scopeId) : "";
+	return page === "/" ? base || "/" : base + page;
+}
+
+/** Each page address of the scope with its router. A record page also covers the records beneath it. */
+export function workspacePageAddresses(scopeId?: string): Array<{ address: string; router: WorkspaceRouter }> {
+	return (Object.keys(WORKSPACE_PAGE_ROUTERS) as WorkspacePage[]).map((page) => ({
+		address: workspacePageAddress(page, scopeId),
+		router: WORKSPACE_PAGE_ROUTERS[page],
+	}));
+}
+
+/** The router that shows `pathname` in the scope, or undefined when the scope has no page there. */
+export function workspaceRouterOf(pathname: string, scopeId?: string): WorkspaceRouter | undefined {
+	return workspacePageAddresses(scopeId).find(
+		({ address, router }) => pathname === address || (router === "records" && pathname.startsWith(`${address}/`)),
+	)?.router;
+}
+
 export function projectIdFromPath(pathname: string): string | undefined {
 	const segment = /^\/projects\/([^/]+)(?:\/|$)/.exec(pathname)?.[1];
 	if (!segment) return undefined;

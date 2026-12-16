@@ -314,6 +314,68 @@ describe("Web Statistics Studio 2.0", () => {
 		}
 	});
 
+	it("loads the workspace's record pages and leads Open drafts to the Overview", async () => {
+		const today = new Date().toISOString().slice(0, 10);
+		const draft: Task = {
+			id: "DRAFT-1",
+			title: "Parked idea",
+			status: "Draft",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: today,
+		};
+		const wsSnapshot = computeWorkspaceStatistics({
+			scopeName: "Workspace",
+			scopePath: "/ws",
+			nodes: [
+				{
+					id: "api",
+					name: "API Service",
+					path: "/ws/api",
+					projectInput: { projectId: "api", projectName: "API Service", tasks: [], drafts: [draft] },
+				},
+			],
+		});
+		const wsFetchSpy = spyOn(apiClient, "fetchWorkspaceStatistics").mockResolvedValue(wsSnapshot);
+
+		try {
+			setupDom();
+			await act(async () => {
+				activeRoot?.render(
+					<MemoryRouter initialEntries={["/statistics?tab=pulse"]}>
+						<Statistics workspaceMode statuses={["To Do", "In Progress", "Done"]} />
+					</MemoryRouter>,
+				);
+			});
+			const openDrafts = [...document.querySelectorAll("a")].find((a) => a.textContent === "Open drafts");
+			expect(openDrafts?.getAttribute("href")).toBe("/");
+
+			const openTab = async (name: string) => {
+				const tab = [...document.querySelectorAll("button[role='tab']")].find((item) => item.textContent?.includes(name));
+				await act(async () => tab?.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+			};
+			await openTab("Bottlenecks");
+			const proposed = [...document.querySelectorAll("a")].find((a) => a.textContent?.endsWith("Proposed decisions"));
+			expect(proposed?.getAttribute("href")).toBe("/workspace/decisions?status=proposed");
+
+			await openTab("Delivery");
+			const decisions = [...document.querySelectorAll("a")].find((a) => a.textContent === "Decisions");
+			expect(decisions?.getAttribute("href")).toBe("/workspace/decisions");
+
+			// Workspace decisions have their own router, so the browser must load the page.
+			let loadedByBrowser = false;
+			document.addEventListener("click", (event) => {
+				loadedByBrowser = !event.defaultPrevented;
+				event.preventDefault();
+			});
+			await act(async () => decisions?.click());
+			expect(loadedByBrowser).toBe(true);
+		} finally {
+			wsFetchSpy.mockRestore();
+		}
+	});
+
 	it("separates Now live cards from Selected period, auto-hides/collapses Drafts, syncs URL params, shows error banner on failed window switch, and toggles tabular chart data", async () => {
 		let failThirtyDay = true;
 		const drafts = [
