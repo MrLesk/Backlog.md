@@ -810,6 +810,7 @@ export const ptBR = {
 		"A decisão foi excluída, mas o commit falhou. Verifique o repositório antes de tentar novamente.",
 
 	"docs.adoptFile": "Adotar como documento",
+	"docs.confirmClearContent": "Apagar todo o conteúdo do documento?",
 	"docs.confirmAdopt": 'Adotar "{title}" como um documento gerenciado por ID?',
 	"docs.moveToWorkspace": "Mover para o workspace",
 	"docs.confirmMoveToWorkspace": 'Mover "{title}" para o workspace? Ele sairá deste projeto.',

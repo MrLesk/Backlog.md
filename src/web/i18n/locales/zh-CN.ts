@@ -789,6 +789,7 @@ export const zhCN = {
 	"recordArchive.commitFailedDeleteDecision": "决策已删除，但提交更改失败。请在重试前检查代码库。",
 
 	"docs.adoptFile": "纳管为文档",
+	"docs.confirmClearContent": "确定清空文档的全部正文吗？",
 	"docs.confirmAdopt": '将"{title}"纳管为带 ID 的文档？',
 	"docs.moveToWorkspace": "移动到工作区",
 	"docs.confirmMoveToWorkspace": '将"{title}"移动到工作区？它将离开当前项目。',

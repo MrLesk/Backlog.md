@@ -814,6 +814,7 @@ export const de = {
 		"Die Entscheidung wurde gelöscht, aber der Commit schlug fehl. Prüfe das Repository vor einem neuen Versuch.",
 
 	"docs.adoptFile": "Als Dokument übernehmen",
+	"docs.confirmClearContent": "Den gesamten Dokumentinhalt löschen?",
 	"docs.confirmAdopt": '"{title}" als ID-verwaltetes Dokument übernehmen?',
 	"docs.moveToWorkspace": "In den Workspace verschieben",
 	"docs.confirmMoveToWorkspace": '"{title}" in den Workspace verschieben? Es verlässt dieses Projekt.',

@@ -810,6 +810,7 @@ export const fr = {
 		"La décision a été supprimée, mais la validation Git a échoué. Vérifiez le dépôt avant de réessayer.",
 
 	"docs.adoptFile": "Adopter comme document",
+	"docs.confirmClearContent": "Effacer tout le contenu du document ?",
 	"docs.confirmAdopt": 'Adopter "{title}" comme document géré par ID ?',
 	"docs.moveToWorkspace": "Déplacer vers l'espace de travail",
 	"docs.confirmMoveToWorkspace": 'Déplacer "{title}" vers l\'espace de travail ? Il quittera ce projet.',

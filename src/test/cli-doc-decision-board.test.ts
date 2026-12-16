@@ -202,6 +202,26 @@ describe("CLI Integration", () => {
 			expect((await core.getDocument("doc-1"))?.labels).toBeUndefined();
 		});
 
+		it("requires an explicit clear instead of saving a blank document replacement", async () => {
+			const core = new Core(TEST_DIR);
+			const doc = await core.createDocumentFromInput({ title: "Guide", content: "Keep this" });
+			for (const flags of [
+				["--content", ""],
+				["--content", "  \n"],
+				["--clear-content", "--content", "Other"],
+			]) {
+				const result = await $`bun ${CLI_PATH} doc edit ${doc.id} --title "Changed" ${flags}`
+					.cwd(TEST_DIR)
+					.quiet()
+					.nothrow();
+				expect(result.exitCode).not.toBe(0);
+				expect(result.stderr.toString()).toContain("--clear-content");
+				expect(await core.getDocument(doc.id)).toMatchObject({ title: "Guide", rawContent: "Keep this" });
+			}
+			await $`bun ${CLI_PATH} doc edit ${doc.id} --clear-content`.cwd(TEST_DIR).quiet();
+			expect((await core.getDocument(doc.id))?.rawContent).toBe("");
+		});
+
 		it("should preserve omitted document fields when updating", async () => {
 			const core = new Core(TEST_DIR);
 			await core.createDocument(

@@ -62,7 +62,7 @@ Use the document ID for a managed record or the exact path under the configured 
 
 - Document IDs are global across all subdirectories under `backlog/docs`. You can organize files in nested folders (e.g., `backlog/docs/guides/`), and `backlog doc list` and `backlog doc view <id>` work across the entire tree. At a workspace root, `doc list`, `doc search`, `decision list`, and `decision search` aggregate across the workspace subtree, while `doc view` and `decision view` resolve unique IDs automatically.
 - Use `backlog doc create "New Guide" -p guides` to create a document in a docs subdirectory. The command prints the saved project-relative path, such as `backlog/docs/guides/New-Guide.md`.
-- Use `backlog doc edit doc-1 --content "Updated markdown"` to replace document content. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
+- Use `backlog doc edit doc-1 --content "Updated markdown"` to replace document content. Blank replacements are refused. To erase the whole body, use `backlog doc edit doc-1 --clear-content` without `--content`. Add `--title`, `-l/--label`, `--add-label`, `--remove-label`, `--clear-labels`, or `-p/--path` to update metadata or move the document while preserving omitted fields.
 - Documents and decisions use the `id` in their YAML header. Filenames may include an old ID or no ID at all. You can rename a file while keeping its ID. Changing its title in Backlog keeps the existing filename.
 - Run `backlog doc exclude ./README.md` or `backlog doc exclude doc-1` to set `exclude-from-backlog: true` in the YAML header. This hides the file from Docs and search and skips automatic ID assignment. Existing IDs stay reserved. Add `--undo` to remove the flag. Any filename works.
 - Use `backlog doc adopt ./guides/README.md` to assign a `doc-N` ID in place. To review a collection, run `backlog doc adopt --all` and repeat it with `--confirm` and the printed revision. A change to the selection or file contents requires a fresh preview.
@@ -498,6 +498,7 @@ Use docs for guidance people can reuse across tasks, such as how to add an expor
 | Create with path | `backlog doc create "Setup Guide" -p guides/setup` |
 | Create with labels | `backlog doc create "Architecture" -l guide,architecture` |
 | Replace content | `backlog doc edit doc-1 --content "Updated markdown"` |
+| Erase the entire body | `backlog doc edit doc-1 --clear-content` |
 | Set title, replace labels and move | `backlog doc edit doc-1 --title "Setup Handbook" -l setup,runbook -p guides` |
 | Adopt Markdown file | `backlog doc adopt "./guides/Team Handbook.md"` |
 | Hide a document or show it again | `backlog doc exclude ./README.md` or `backlog doc exclude ./README.md --undo` |

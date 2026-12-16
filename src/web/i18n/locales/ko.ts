@@ -806,6 +806,7 @@ export const ko = {
 		"결정 사항은 삭제되었지만 변경 사항 커밋에 실패했습니다. 다시 시도하기 전에 저장소를 확인하세요.",
 
 	"docs.adoptFile": "관리 문서로 전환",
+	"docs.confirmClearContent": "문서 본문을 모두 삭제하시겠습니까?",
 	"docs.confirmAdopt": '"{title}" 파일을 ID 관리 문서로 전환하시겠습니까?',
 	"docs.moveToWorkspace": "워크스페이스로 이동",
 	"docs.confirmMoveToWorkspace": '"{title}" 문서를 워크스페이스로 이동하시겠습니까? 이 프로젝트에서 제외됩니다.',

@@ -229,7 +229,10 @@ function DocumentSession({
 
 	const input: DocumentChanges = {};
 	if (changes?.title !== undefined && trimmedTitle !== (record?.title ?? "")) input.title = trimmedTitle;
-	if (changes?.content !== undefined && content !== (record?.rawContent ?? "")) input.content = content;
+	if (changes?.content !== undefined && content !== (record?.rawContent ?? "")) {
+		if (!creating && !content.trim()) input.clearContent = true;
+		else input.content = content;
+	}
 	if (changes?.path !== undefined && editingPath.trim() !== folder) input.path = editingPath.trim();
 	const dirty = editing && (Object.keys(input).length > 0 || (creating && newLabels.length > 0));
 	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
@@ -283,6 +286,7 @@ function DocumentSession({
 			setSaveError("");
 			return;
 		}
+		if (input.clearContent && !window.confirm(t("docs.confirmClearContent"))) return;
 		void write(input, true);
 	}
 

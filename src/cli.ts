@@ -4451,7 +4451,8 @@ function registerRecordCommands(parent: Command) {
 	})
 		.description("edit a document")
 		.option("--title <title>", "update document title")
-		.option("--content <content>", "replace document markdown content")
+		.option("--content <content>", "replace the body with nonblank Markdown")
+		.option("--clear-content", "erase the document body, cannot be combined with --content")
 		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
 		.option("-l, --label <labels>", 'replace all labels ("" clears)', createMultiValueAccumulator())
 		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
@@ -4481,6 +4482,7 @@ function registerRecordCommands(parent: Command) {
 				id: docId,
 				title: options.title,
 				content: options.content,
+				clearContent: options.clearContent,
 				path: options.path,
 				...(options.clearLabels
 					? { labels: [] }

@@ -813,6 +813,7 @@ export const ja = {
 		"決定事項は削除されましたが、コミットに失敗しました。再試行する前にリポジトリを確認してください。",
 
 	"docs.adoptFile": "ドキュメントとして採用",
+	"docs.confirmClearContent": "ドキュメントの本文をすべて削除しますか？",
 	"docs.confirmAdopt": "「{title}」を ID 管理ドキュメントとして採用しますか？",
 	"docs.moveToWorkspace": "ワークスペースへ移動",
 	"docs.confirmMoveToWorkspace": "「{title}」をワークスペースへ移動しますか？このプロジェクトからは離れます。",

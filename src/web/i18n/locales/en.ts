@@ -804,6 +804,7 @@ export const en = {
 		"The decision was deleted, but committing the change failed. Check the repository before retrying.",
 
 	"docs.adoptFile": "Adopt as doc",
+	"docs.confirmClearContent": "Erase the entire document body?",
 	"docs.confirmAdopt": 'Adopt "{title}" as an ID-managed document?',
 	"docs.moveToWorkspace": "Move to workspace",
 	"docs.confirmMoveToWorkspace": 'Move "{title}" to the workspace? It will leave this project.',

@@ -89,6 +89,15 @@ describe("BacklogServer document endpoints", () => {
 		expect(await refused.json()).toEqual({ error: "Only the title and body of a Markdown file can be edited." });
 		expect(await readFile(first, "utf8")).toBe(beforeRefusal);
 
+		const cleared = await fetchJson<Document>(endpoint, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ clearContent: true }),
+		});
+		expect(cleared.rawContent).toBe("");
+		expect(await readFile(first, "utf8")).toContain("owner: support");
+		expect((await fetchJson<Document>(endpoint)).rawContent).toBe("");
+
 		const wrongKind = await fetch(`http://127.0.0.1:${serverPort}/api/document-files?path=doc-1`);
 		expect(wrongKind.status).toBe(400);
 	});
@@ -242,7 +251,12 @@ describe("BacklogServer document endpoints", () => {
 		});
 		expect(conflictingLabels.status).toBe(400);
 
-		for (const body of [{ labels: ["changed"], content: null }, {}]) {
+		for (const body of [
+			{ labels: ["changed"], content: null },
+			{ labels: ["changed"], content: "  " },
+			{ labels: ["changed"], clearContent: "true" },
+			{},
+		]) {
 			const response = await fetch(`http://127.0.0.1:${serverPort}/api/docs/${created.id}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },

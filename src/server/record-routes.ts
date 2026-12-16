@@ -291,9 +291,9 @@ export class BrowserRecords {
 			if (!body || typeof body !== "object" || Array.isArray(body)) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
 			}
-			const hasChanges = ["content", "title", "path", "labels", "addLabels", "removeLabels"].some(
-				(key) => body[key] !== undefined,
-			);
+			const hasChanges =
+				body.clearContent === true ||
+				["content", "title", "path", "labels", "addLabels", "removeLabels"].some((key) => body[key] !== undefined);
 			if (!hasChanges) {
 				return Response.json({ error: "Provide at least one document field to update." }, { status: 400 });
 			}
@@ -301,6 +301,7 @@ export class BrowserRecords {
 				id: docId,
 				selectorKind,
 				content: body.content,
+				clearContent: body.clearContent,
 				title: body.title,
 				path: body.path,
 				labels: body.labels,

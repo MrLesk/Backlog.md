@@ -811,6 +811,7 @@ export const it = {
 		"La decisione è stata eliminata, ma il commit non è riuscito. Controlla il repository prima di riprovare.",
 
 	"docs.adoptFile": "Adotta come documento",
+	"docs.confirmClearContent": "Cancellare tutto il contenuto del documento?",
 	"docs.confirmAdopt": 'Adottare "{title}" come documento gestito con ID?',
 	"docs.moveToWorkspace": "Sposta nel workspace",
 	"docs.confirmMoveToWorkspace": 'Spostare "{title}" nel workspace? Lascerà questo progetto.',

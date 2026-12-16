@@ -437,6 +437,7 @@ export interface DocumentUpdateInput {
 	id: string;
 	selectorKind?: DocumentSelectorKind;
 	content?: string;
+	clearContent?: boolean;
 	title?: string;
 	path?: string | null;
 	labels?: string[];

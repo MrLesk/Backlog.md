@@ -291,6 +291,22 @@ export function normalizeValidatedDocumentCreateInput(input: DocumentCreateInput
 	};
 }
 
+function documentReplacement({ content, clearContent }: Pick<DocumentUpdateInput, "content" | "clearContent">) {
+	if (clearContent !== undefined && typeof clearContent !== "boolean") {
+		throw new RecordRefusedError("Document clearContent must be a boolean.");
+	}
+	if (clearContent) {
+		if (content !== undefined) throw new RecordRefusedError("Cannot combine --content with --clear-content.");
+		return "";
+	}
+	if (content === undefined) return undefined;
+	if (typeof content !== "string") throw new RecordRefusedError("Document content must be a string.");
+	if (!content.trim()) {
+		throw new RecordRefusedError("Document content cannot be blank. Use --clear-content to erase the body.");
+	}
+	return content;
+}
+
 export function normalizeValidatedDocumentUpdateChanges(input: Omit<DocumentUpdateInput, "id" | "selectorKind">): {
 	title?: string;
 	content?: string;
@@ -309,9 +325,7 @@ export function normalizeValidatedDocumentUpdateChanges(input: Omit<DocumentUpda
 		}
 		title = input.title.trim();
 	}
-	if (input.content !== undefined && typeof input.content !== "string") {
-		throw new RecordRefusedError("Document content must be a string.");
-	}
+	const content = documentReplacement(input);
 	const path = normalizeValidatedDocumentPath(input.path, true);
 	const labels = normalizeValidatedDocumentLabels(input.labels);
 	const addLabels = normalizeValidatedDocumentLabels(input.addLabels, "Document addLabels");
@@ -322,7 +336,7 @@ export function normalizeValidatedDocumentUpdateChanges(input: Omit<DocumentUpda
 
 	return {
 		...(title !== undefined && { title }),
-		...(input.content !== undefined && { content: input.content }),
+		...(content !== undefined && { content }),
 		...(path !== undefined && { path }),
 		...(labels !== undefined && { labels }),
 		...(addLabels !== undefined && { addLabels }),

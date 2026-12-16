@@ -810,6 +810,7 @@ export const es = {
 		"La decisión se eliminó, pero falló la confirmación en Git. Revisa el repositorio antes de reintentar.",
 
 	"docs.adoptFile": "Adoptar como documento",
+	"docs.confirmClearContent": "¿Borrar todo el contenido del documento?",
 	"docs.confirmAdopt": '¿Adoptar "{title}" como documento con ID?',
 	"docs.moveToWorkspace": "Mover al espacio de trabajo",
 	"docs.confirmMoveToWorkspace": '¿Mover "{title}" al espacio de trabajo? Saldrá de este proyecto.',
