@@ -1,4 +1,4 @@
-import type { StatisticsSnapshot, WorkspacePortfolioNode } from "./statistics.ts";
+import type { PortfolioOwnOpenTasks, StatisticsSnapshot, WorkspacePortfolioNode } from "./statistics.ts";
 
 const HEALTH_FILTERS = ["healthy", "jammed", "starved", "dormant", "complete"] as const;
 export type PortfolioFilterKey = "all" | (typeof HEALTH_FILTERS)[number];
@@ -36,4 +36,18 @@ export function filterAndSortPortfolioNodes(
 		if (sortKey === "waiting") return b.waitingCount - a.waitingCount || b.openTasks - a.openTasks;
 		return b.frictionScore - a.frictionScore || b.openTasks - a.openTasks;
 	});
+}
+
+/**
+ * The open task chart's tiles for the selected filter. All shows every project's own open tasks, so the tiles add up
+ * to the open count; a health filter shows the tiles of the projects the rows list.
+ */
+export function portfolioOpenTaskTiles(
+	snapshot: StatisticsSnapshot,
+	filter: PortfolioFilterKey,
+): PortfolioOwnOpenTasks[] {
+	const entries = snapshot.portfolio?.openTasksByProject ?? [];
+	if (filter === "all") return entries;
+	const listed = new Set(filterAndSortPortfolioNodes(snapshot, filter, "tree").map((node) => node.id));
+	return entries.filter((entry) => listed.has(entry.id));
 }

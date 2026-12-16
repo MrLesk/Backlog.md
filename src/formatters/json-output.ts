@@ -487,6 +487,7 @@ export function statisticsJson(snapshot: StatisticsSnapshot, options?: Statistic
 		? hasSlice
 			? {
 					...snapshot.portfolio,
+					// openTasksByProject stays whole: its entries must keep adding up to the open count of the summary.
 					nodes: sliceStatisticsArray(snapshot.portfolio.nodes, skip, maxCount),
 				}
 			: snapshot.portfolio

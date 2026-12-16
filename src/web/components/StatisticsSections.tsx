@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import {
 	formatDurationHoursOrDays,
 	type MilestoneStatisticsRow,
+	type PortfolioOwnOpenTasks,
 	type ProjectArchetype,
 	type StatisticsSnapshot,
 	type StatisticsTaskRef,
@@ -14,6 +15,7 @@ import {
 	filterAndSortPortfolioNodes,
 	type PortfolioFilterKey,
 	portfolioFilters,
+	portfolioOpenTaskTiles,
 	type PortfolioSortKey,
 } from "../../core/statistics-portfolio";
 import type { Task } from "../../types";
@@ -294,8 +296,9 @@ function archetypeMeta(
 }
 
 // main.tsx mounts a router for one project at a time. Portfolio links use native anchors to switch projects.
+// The workspace root's own project (id ".") lives under /projects/@root, like every other project.
 function portfolioProjectHref(id: string, page: "statistics" | "tasks") {
-	return (id === "." ? "" : projectPageBase(id)) + "/" + page;
+	return `${projectPageBase(id)}/${page}`;
 }
 
 function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey: PortfolioSortKey }) {
@@ -383,31 +386,28 @@ function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey
 	);
 }
 
-function PortfolioTreemap({ nodes }: { nodes: readonly WorkspacePortfolioNode[] }) {
+function PortfolioTreemap({ tiles }: { tiles: readonly PortfolioOwnOpenTasks[] }) {
 	const { t, tPlural } = useI18n();
 	const label = t("stats.portfolioTreemap");
-	const projects = nodes.filter((node) => !node.error);
-	const leaves = projects.filter((node) => !node.isSuperproject);
-	const openProjects = (leaves.length ? leaves : projects).filter((node) => node.openTasks > 0);
-	const items: TreemapTileItem[] = openProjects.map((node) => {
-		const meta = archetypeMeta(node.archetype, t);
-		const openLabel = tPlural(node.openTasks, "stats.openOne", "stats.openOther");
-		const ready = tPlural(node.stages.ready, "stats.readyCountOne", "stats.readyCountOther");
+	const items: TreemapTileItem[] = tiles.map((tile) => {
+		const meta = archetypeMeta(tile.archetype, t);
+		const openLabel = tPlural(tile.openTasks, "stats.openOne", "stats.openOther");
+		const ready = tPlural(tile.stages.ready, "stats.readyCountOne", "stats.readyCountOther");
 		const completed = t("common.percentCompleted", {
-			percent: node.completionPercentage,
-			done: node.completedTasks,
-			total: node.totalTasks,
+			percent: tile.completionPercentage,
+			done: tile.completedTasks,
+			total: tile.totalTasks,
 		});
 		return {
-			id: node.id,
-			value: node.openTasks,
-			title: node.name,
+			id: tile.id,
+			value: tile.openTasks,
+			title: tile.name,
 			valueLabel: openLabel,
 			subtitle: ready,
 			status: meta.label,
 			color: meta.tileColor,
-			description: [node.lineage, `${node.openTasks} ${openLabel}`, ready, meta.label, completed].join(" · "),
-			href: portfolioProjectHref(node.id, "statistics"),
+			description: [tile.lineage, `${tile.openTasks} ${openLabel}`, ready, meta.label, completed].join(" · "),
+			href: portfolioProjectHref(tile.id, "statistics"),
 		};
 	});
 
@@ -487,7 +487,7 @@ export function PortfolioTabView({ snapshot }: { snapshot: StatisticsSnapshot })
 				</ul>
 			</Section>
 
-			<PortfolioTreemap nodes={visibleNodes} />
+			<PortfolioTreemap tiles={portfolioOpenTaskTiles(snapshot, archetypeFilter)} />
 		</div>
 	);
 }

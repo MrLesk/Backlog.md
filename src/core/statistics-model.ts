@@ -325,6 +325,26 @@ export interface WorkspacePortfolioNode {
 	error?: string;
 }
 
+/**
+ * The open tasks one project owns itself, without those of its child projects: the workspace root (id "."), a parent
+ * project with its own tasks, or a project without children. Every open task of the view is in exactly one entry.
+ */
+export interface PortfolioOwnOpenTasks {
+	id: string;
+	name: string;
+	lineage: string;
+	openTasks: number;
+	/**
+	 * The ready count of the reporting period, under the name the Portfolio rows give it. summary.readyCount is the
+	 * live count, which can differ.
+	 */
+	stages: Pick<StageBreakdown, "ready">;
+	completedTasks: number;
+	totalTasks: number;
+	completionPercentage: number;
+	archetype: ProjectArchetype;
+}
+
 export interface RankedTaskGroup<T = StatisticsTaskRef> {
 	total: number;
 	items: T[];
@@ -467,6 +487,8 @@ export interface StatisticsSnapshot {
 	portfolio?: {
 		archetypeCounts: Record<ProjectArchetype, number>;
 		nodes: WorkspacePortfolioNode[];
+		/** One entry per project with open tasks of its own; the entries add up to summary.openTasks. */
+		openTasksByProject: PortfolioOwnOpenTasks[];
 	};
 	recentRefs: {
 		created: StatisticsTaskRef[];

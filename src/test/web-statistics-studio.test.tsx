@@ -6,7 +6,11 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { computeProjectStatistics, computeWorkspaceStatistics } from "../core/statistics.ts";
 import type { Task } from "../types/index.ts";
 import Statistics from "../web/components/Statistics.tsx";
-import { BottlenecksTabView, WorkloadAndHotspotsTabView } from "../web/components/StatisticsSections.tsx";
+import {
+	BottlenecksTabView,
+	PortfolioTabView,
+	WorkloadAndHotspotsTabView,
+} from "../web/components/StatisticsSections.tsx";
 import { I18nProvider } from "../web/contexts/I18nContext.tsx";
 import { apiClient } from "../web/lib/api.ts";
 
@@ -330,6 +334,69 @@ describe("Web Statistics Studio 2.0", () => {
 		} finally {
 			wsFetchSpy.mockRestore();
 		}
+	});
+
+	it("gives the workspace's and a parent's own open tasks a tile, so the tiles add up to the open count", async () => {
+		const openTask = (id: string): Task => ({
+			id,
+			title: `Open ${id}`,
+			status: "To Do",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-12-01",
+		});
+		const snapshot = computeWorkspaceStatistics({
+			scopeName: "Orbit",
+			scopePath: "/ws",
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			rootInput: { tasks: [openTask("ORB-1")] },
+			nodes: [
+				{
+					id: "commerce",
+					name: "Commerce",
+					path: "/ws/commerce",
+					treePath: "commerce",
+					isSuperproject: true,
+					hasOwnRecords: true,
+					children: ["shop"],
+					projectInput: { tasks: [openTask("COM-1")] },
+				},
+				{
+					id: "shop",
+					name: "Shop",
+					parentId: "commerce",
+					ancestors: [{ id: "commerce", name: "Commerce" }],
+					path: "/ws/commerce/shop",
+					treePath: "commerce/shop",
+					projectInput: { tasks: [openTask("SHOP-1"), openTask("SHOP-2")] },
+				},
+			],
+		});
+
+		setupDom();
+		await act(async () => {
+			activeRoot?.render(
+				<MemoryRouter>
+					<PortfolioTabView snapshot={snapshot} />
+				</MemoryRouter>,
+			);
+		});
+
+		// A tile's label, also its tooltip, starts with "<project lineage> · <count> open".
+		const tiles = [...document.querySelectorAll('ul[aria-label="Open tasks by project"] a')]
+			.map((tile) => {
+				const [lineage = "", open = ""] = (tile.getAttribute("aria-label") ?? "").split(" · ");
+				return { lineage, open: Number.parseInt(open, 10), href: tile.getAttribute("href") };
+			})
+			.sort((a, b) => a.lineage.localeCompare(b.lineage));
+		// The root's tile opens the root's own Statistics, not the workspace's.
+		expect(tiles).toEqual([
+			{ lineage: "Commerce", open: 1, href: "/projects/commerce/statistics" },
+			{ lineage: "Commerce / Shop", open: 2, href: "/projects/shop/statistics" },
+			{ lineage: "Orbit", open: 1, href: "/projects/@root/statistics" },
+		]);
+		expect(tiles.reduce((sum, tile) => sum + tile.open, 0)).toBe(snapshot.summary.openTasks);
 	});
 
 	it("loads the workspace's record pages and leads Open drafts to the Overview", async () => {

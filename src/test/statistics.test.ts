@@ -745,6 +745,86 @@ describe("computeProjectStatistics & computeWorkspaceStatistics (Backlog 2.0)", 
 		expect(webNode?.archetype).toBe("starved");
 	});
 
+	test("lists each project's own open tasks once, the workspace's and a parent's own tasks included", () => {
+		const done = { status: "Done", updatedDate: "2026-12-05" };
+		const nodes = [
+			{
+				id: "commerce",
+				name: "Commerce",
+				path: "/ws/commerce",
+				treePath: "commerce",
+				isSuperproject: true,
+				hasOwnRecords: true,
+				children: ["shop"],
+				projectInput: { tasks: [makeTask({ id: "COM-1" }), makeTask({ id: "COM-2", ...done })] },
+			},
+			{
+				id: "shop",
+				name: "Shop",
+				parentId: "commerce",
+				ancestors: [{ id: "commerce", name: "Commerce" }],
+				path: "/ws/commerce/shop",
+				treePath: "commerce/shop",
+				projectInput: { tasks: [makeTask({ id: "SHOP-1" }), makeTask({ id: "SHOP-2", status: "In Progress" })] },
+			},
+			{
+				id: "api",
+				name: "API",
+				path: "/ws/api",
+				treePath: "api",
+				projectInput: { tasks: [makeTask({ id: "API-1", ...done })] },
+			},
+		];
+		const ownOpen = (snapshot: ReturnType<typeof computeWorkspaceStatistics>) =>
+			snapshot.portfolio?.openTasksByProject ?? [];
+		const sumOpen = (entries: Array<{ openTasks: number }>) => entries.reduce((sum, entry) => sum + entry.openTasks, 0);
+
+		const workspace = computeWorkspaceStatistics({
+			scopeName: "Orbit",
+			scopePath: "/ws",
+			referenceDate: refDate,
+			rootInput: { tasks: [makeTask({ id: "ORB-1" })] },
+			nodes,
+		});
+		// The root is named after the workspace. API has no open task, so it has no entry.
+		expect(ownOpen(workspace).map((entry) => [entry.id, entry.name, entry.openTasks])).toEqual([
+			[".", "Orbit", 1],
+			["commerce", "Commerce", 1],
+			["shop", "Shop", 2],
+		]);
+		expect(sumOpen(ownOpen(workspace))).toBe(workspace.summary.openTasks);
+		// The parent row still covers its subtree, and a project without children reads the same as its row.
+		const rows = workspace.portfolio?.nodes ?? [];
+		expect(rows.find((row) => row.id === "commerce")?.openTasks).toBe(3);
+		const shopRow = rows.find((row) => row.id === "shop");
+		if (!shopRow) throw new Error("The shop row is missing");
+		expect(ownOpen(workspace).find((entry) => entry.id === "shop")).toEqual({
+			id: "shop",
+			name: "Shop",
+			lineage: shopRow.lineage,
+			openTasks: shopRow.openTasks,
+			stages: { ready: shopRow.stages.ready },
+			completedTasks: shopRow.completedTasks,
+			totalTasks: shopRow.totalTasks,
+			completionPercentage: shopRow.completionPercentage,
+			archetype: shopRow.archetype,
+		});
+
+		// Scoped to the parent, its own open task has an entry and the entries add up to the view.
+		const scoped = computeWorkspaceStatistics({
+			scopeId: "commerce",
+			scopeName: "Commerce",
+			scopePath: "/ws/commerce",
+			referenceDate: refDate,
+			nodes,
+		});
+		expect(ownOpen(scoped).map((entry) => [entry.id, entry.openTasks])).toEqual([
+			["commerce", 1],
+			["shop", 2],
+		]);
+		expect(sumOpen(ownOpen(scoped))).toBe(scoped.summary.openTasks);
+	});
+
 	test("scopes overview totals, weekly pace, trend granularity, lead time, and breakdowns across All, 90d, 30d, and 14d while preserving live queue truth", () => {
 		const multiEraTasks: Task[] = [
 			// 180 days ago (only in All), 10-day lead time
