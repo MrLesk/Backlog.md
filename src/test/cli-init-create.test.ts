@@ -760,7 +760,7 @@ describe("CLI Integration", () => {
 			const output = `${result.stdout.toString()}${result.stderr.toString()}`;
 
 			expect(result.exitCode).toBe(1);
-			expect(output).toContain("The following dependencies do not exist: task-1");
+			expect(output).toContain("task-1");
 			expect(output).toContain(LOCAL_TASK_LOOKUP_HINT);
 			expect(await core.filesystem.loadTask("task-2")).toBeNull();
 		});

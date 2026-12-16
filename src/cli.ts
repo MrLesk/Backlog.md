@@ -1772,7 +1772,11 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("-l, --label <labels>", "set task labels (comma-separated or repeatable)", createMultiValueAccumulator())
 	.addOption(olderLabelsSpelling())
 	.option("-p, --parent <taskId>", "specify existing parent task ID, not a milestone ID")
-	.option("--dep <taskIds>", "set task dependencies (comma-separated or repeatable)", createMultiValueAccumulator())
+	.option(
+		"--dep <taskIds>",
+		"set dependencies on tasks in the same project (comma-separated or repeatable)",
+		createMultiValueAccumulator(),
+	)
 	.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
 	.option(
 		"--ref <reference>",
@@ -3435,7 +3439,11 @@ function configureEditCommand(cmd: Command) {
 		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
 		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())
 		.option("--clear-labels", "remove all labels")
-		.option("--dep <taskIds>", 'replace dependencies ("" clears)', createMultiValueAccumulator())
+		.option(
+			"--dep <taskIds>",
+			'replace dependencies with tasks in the same project ("" clears)',
+			createMultiValueAccumulator(),
+		)
 		.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
 		.option("--add-dep <taskIds>", "add dependencies without replacing others", createMultiValueAccumulator())
 		.option("--remove-dep <taskIds>", "remove specific dependencies", createMultiValueAccumulator())

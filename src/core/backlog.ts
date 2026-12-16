@@ -407,10 +407,13 @@ function editStringList(current: string[], edit: { replace?: string[]; add?: str
 	return next.filter((entry) => !removals.has(entry));
 }
 
-/** Dependencies are validated against the working copy on both the create and the edit path. */
+/**
+ * Dependencies are validated against this project's working copy on both the create and the edit
+ * path. Each project keeps its own task IDs, so a task in another workspace project is never found.
+ */
 function formatMissingDependenciesError(invalid: string[]): Error {
 	return new Error(
-		`The following dependencies do not exist: ${invalid.join(", ")}. Please create these tasks first or verify the IDs. ${LOCAL_TASK_LOOKUP_HINT}`,
+		`Dependencies not found in this project: ${invalid.join(", ")}. A task can only depend on tasks in its own project. ${LOCAL_TASK_LOOKUP_HINT}`,
 	);
 }
 

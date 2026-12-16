@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import type { Task } from "../types/index.ts";
 import { taskIdsEqual } from "../utils/task-path.ts";
+import { getTestCliPath } from "./test-cli.ts";
 
 describe("Task Dependencies", () => {
 	let tempDir: string;
@@ -365,9 +367,7 @@ describe("Task Dependencies", () => {
 		await core.updateTaskFromInput(task.id, { dependencies: [draft.id] }, false);
 		expect((await core.filesystem.loadTask(task.id))?.dependencies).toEqual([draft.id]);
 
-		await expect(core.updateTaskFromInput(task.id, { dependencies: ["task-999"] }, false)).rejects.toThrow(
-			"The following dependencies do not exist: task-999",
-		);
+		await expect(core.updateTaskFromInput(task.id, { dependencies: ["task-999"] }, false)).rejects.toThrow("task-999");
 	});
 
 	test("fails closed when a completed task and an active file claim the same identity", async () => {
@@ -428,7 +428,12 @@ describe("Task Dependencies", () => {
 	});
 });
 
-import { initializeTestProject } from "./test-utils.ts";
+import {
+	createTestDirOutsideRepository,
+	initializeFilesystemTestProject,
+	initializeTestProject,
+	safeCleanup,
+} from "./test-utils.ts";
 
 describe("Self-referential and cyclic dependencies", () => {
 	let tempDir: string;
@@ -674,5 +679,68 @@ describe("Self-referential and cyclic dependencies", () => {
 
 		await core.updateTaskFromInput(legacy.id, { addDependencies: [other.id] }, false);
 		expect((await core.filesystem.loadTask(legacy.id))?.dependencies).toEqual(["task-9", other.id]);
+	});
+});
+
+describe("Dependencies in a workspace", () => {
+	let root: string;
+
+	beforeEach(async () => {
+		root = await realpath(await createTestDirOutsideRepository("dependency-workspace"));
+	});
+
+	afterEach(async () => {
+		await safeCleanup(root);
+	});
+
+	async function createProject(name: string, prefix: string): Promise<Core> {
+		const project = new Core(join(root, name));
+		await initializeFilesystemTestProject(project, name);
+		const config = await project.filesystem.loadConfig();
+		if (!config) throw new Error(`Expected ${name} config`);
+		await project.filesystem.saveConfig({ ...config, prefixes: { task: prefix } });
+		return project;
+	}
+
+	async function cliFromRoot(...args: string[]) {
+		return await $`bun ${getTestCliPath()} ${args}`
+			.cwd(root)
+			.env({ ...process.env, BACKLOG_CWD: root })
+			.quiet()
+			.nothrow();
+	}
+
+	async function readWorkspaceFiles(): Promise<Map<string, string>> {
+		const files = new Map<string, string>();
+		for await (const path of new Bun.Glob("**/*").scan({ cwd: root, dot: true })) {
+			files.set(path, await Bun.file(join(root, path)).text());
+		}
+		return files;
+	}
+
+	test("refuses a dependency on another project's task without changing a file and keeps same-project dependencies", async () => {
+		const api = await createProject("api", "api");
+		const web = await createProject("web", "web");
+		await writeFile(join(root, "backlog.config.yml"), "projects:\n  - ./api\n  - ./web\n");
+		const { task: blocker } = await api.createTaskFromInput({ title: "Cart pricing" });
+		const { task: dependent } = await api.createTaskFromInput({ title: "Cart drawer" });
+		const { task: otherProjectTask } = await web.createTaskFromInput({ title: "Cart badge" });
+
+		const before = await readWorkspaceFiles();
+		const refusals = [
+			["task", "edit", dependent.id, "--dep", otherProjectTask.id],
+			["task", "edit", dependent.id, "--add-dep", otherProjectTask.id],
+			["task", "create", "Cart totals", "--dep", otherProjectTask.id],
+		];
+		for (const args of refusals) {
+			const refused = await cliFromRoot("--project", "api", ...args);
+			expect(refused.exitCode, args.join(" ")).toBe(1);
+			expect(refused.stderr.toString(), args.join(" ")).toContain(otherProjectTask.id);
+		}
+		expect(await readWorkspaceFiles()).toEqual(before);
+
+		const accepted = await cliFromRoot("--project", "api", "task", "edit", dependent.id, "--dep", blocker.id);
+		expect(accepted.exitCode, accepted.stderr.toString()).toBe(0);
+		expect((await api.filesystem.loadTask(dependent.id))?.dependencies).toEqual([blocker.id]);
 	});
 });

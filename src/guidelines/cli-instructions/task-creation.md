@@ -20,7 +20,7 @@ Keep each task small enough for one focused, reviewable pull request:
 
 - **Single task:** One coherent change in one reviewable unit.
 - **Subtasks (`-p`):** Shared goal inside one subsystem. Pass an existing parent task ID (`backlog task create -p {{TASK_ID:10}} "Wire IPC"`). Do not pass milestone IDs such as `m-0` to `--parent`; assign milestones with `--milestone` (`-m`).
-- **Dependencies (`--dep`):** Ordered work across separate components (`backlog task create "Add bulk update UI" --dep {{TASK_ID:21}}`).
+- **Dependencies (`--dep`):** Work that waits for another task in the same project (`backlog task create "Add bulk update UI" --dep {{TASK_ID:21}}`).
 
 ### 3. Write Self-Contained Tasks
 

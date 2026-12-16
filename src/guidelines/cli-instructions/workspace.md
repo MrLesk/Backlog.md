@@ -18,4 +18,4 @@ This folder mounts nested Backlog projects recursively via `projects` in `backlo
 
 Keep task-specific choices in the task's **Questions and Answers**. Use `backlog doc` for reusable guidance and `backlog decision` only for project choices that guide future work. If the user or project has chosen another system for either, use it for that purpose.
 
-Keep records in the project they apply to. Use the workspace root for guidance and decisions shared across projects. See `backlog agent-instructions records` for `promote` and `demote`.
+Keep records in the project they apply to. A task can only depend on tasks in its own project. Use the workspace root for guidance and decisions shared across projects. See `backlog agent-instructions records` for `promote` and `demote`.
