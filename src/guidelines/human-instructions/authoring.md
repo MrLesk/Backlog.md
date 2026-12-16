@@ -2,7 +2,7 @@
 
 Write tasks so a teammate or future agent can understand why the work matters and verify when it is done without prior conversation context.
 
-- **Task purpose vs implementation:** Put *why* the work exists and its scope in `--description` (`-d`). Put single-line testable outcomes in `--ac` (repeatable). Record `--plan` right before implementation so it matches the current codebase, `--append-notes` during execution, and `--final-summary` when finishing.
+- **Task purpose vs implementation:** Put *why* the work exists and its scope in `--description` (`-d`). Put single-line testable outcomes in `--ac` (repeatable). Use one line per Definition of Done item and repeat `--dod` for each item. Record `--plan` right before implementation so it matches the current codebase, `--append-notes` during execution, and `--final-summary` when finishing.
 - **Create and update tasks:**
   - `backlog task create "Title" -d "Why this matters" --ac "First outcome" --ac "Second outcome" -l backend --priority high`
   - `backlog task view {{TASK_ID:123}} --plain` (or `--json` for structured output; piped commands default to plain text automatically)

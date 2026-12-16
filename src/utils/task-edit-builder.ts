@@ -249,10 +249,7 @@ export function buildTaskUpdateInput(args: TaskEditArgs): TaskUpdateInput {
 	}
 
 	if (Array.isArray(args.definitionOfDoneAdd) && args.definitionOfDoneAdd.length > 0) {
-		const additions = args.definitionOfDoneAdd
-			.map((text) => String(text).trim())
-			.filter((text) => text.length > 0)
-			.map((text) => ({ text, checked: false }));
+		const additions = args.definitionOfDoneAdd.map((text) => ({ text, checked: false }));
 		if (additions.length > 0) {
 			updateInput.addDefinitionOfDone = additions;
 		}

@@ -67,7 +67,7 @@ export function TaskChecklistSection({
           criteria={items}
           onChange={onChange}
           label={definition ? title : undefined}
-          singleLine={definition ? false : undefined}
+          definition={definition}
           preserveIndices={definition}
           disableToggle={disableToggle}
         />

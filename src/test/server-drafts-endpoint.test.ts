@@ -122,6 +122,19 @@ describe("BacklogServer draft task endpoints", () => {
 		}
 	});
 
+	it("rejects multiline Definition of Done edits before removing checked items or changing notes", async () => {
+		await core.createTaskFromInput({ title: "Keep me", status: "Draft", definitionOfDoneAdd: ["Checked"] });
+		const url = "/api/tasks/DRAFT-1";
+		expect((await put(url, { definitionOfDoneCheck: [1], implementationNotes: "Keep these notes" })).status).toBe(200);
+		const before = await core.filesystem.loadDraft("DRAFT-1");
+		expect(before?.definitionOfDoneItems?.[0]?.checked).toBe(true);
+		for (const change of [{ definitionOfDoneAdd: ["a\nb"] }, { addDefinitionOfDone: [{ text: "invalid\r" }] }]) {
+			const result = await put(url, { ...change, definitionOfDoneRemove: [1], implementationNotes: "Lost" });
+			expect(result.status).toBe(400);
+			expect(await core.filesystem.loadDraft("DRAFT-1")).toEqual(before);
+		}
+	});
+
 	// Reporter flow from issue #915: create a draft, then edit it from the web Drafts page.
 	it("saves an edit to the second draft instead of reporting it as a missing task", async () => {
 		await core.createTaskFromInput({ title: "First draft", status: "Draft" });

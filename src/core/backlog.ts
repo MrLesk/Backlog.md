@@ -57,7 +57,7 @@ import {
 	type TaskRecordState,
 	type TaskUpdateInput,
 } from "../types/index.ts";
-import { normalizeAcceptanceCriterionText } from "../utils/acceptance-criteria.ts";
+import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
 import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
 import { decisionMatchesAnswer, formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
@@ -2999,7 +2999,12 @@ export class Core {
 
 		if (input.addDefinitionOfDone && input.addDefinitionOfDone.length > 0) {
 			const additions = input.addDefinitionOfDone
-				.map((criterion) => (typeof criterion === "string" ? criterion.trim() : String(criterion.text ?? "").trim()))
+				.map((criterion) =>
+					normalizeChecklistText(
+						typeof criterion === "string" ? criterion : String(criterion.text ?? ""),
+						"Definition of Done items",
+					),
+				)
 				.filter((text) => text.length > 0);
 			let index =
 				definitionOfDone.length > 0 ? Math.max(...definitionOfDone.map((criterion) => criterion.index)) + 1 : 1;

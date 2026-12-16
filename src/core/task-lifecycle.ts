@@ -193,9 +193,9 @@ function normalizeChecklistItems(raw: unknown): Array<{ text: string; checked: b
 		.filter((item) => item.text.length > 0);
 }
 
-function normalizeTrimmedStrings(raw: unknown): string[] {
+function definitionOfDoneStrings(raw: unknown): string[] {
 	if (!Array.isArray(raw)) return [];
-	return raw.map((item) => String(item ?? "").trim()).filter((item) => item.length > 0);
+	return raw.map((item) => String(item ?? ""));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -248,7 +248,7 @@ export function normalizeTaskCreatePayload(
 			implementationNotes: readOptionalString(payload, "implementationNotes"),
 			finalSummary: readOptionalString(payload, "finalSummary"),
 			acceptanceCriteria: normalizeChecklistItems(rawCriteria),
-			definitionOfDoneAdd: normalizeTrimmedStrings(payload.definitionOfDoneAdd),
+			definitionOfDoneAdd: definitionOfDoneStrings(payload.definitionOfDoneAdd),
 			disableDefinitionOfDoneDefaults: Boolean(payload.disableDefinitionOfDoneDefaults),
 		},
 	};
@@ -388,12 +388,9 @@ export function normalizeTaskUpdatePayload(
 	}
 
 	if ("addDefinitionOfDone" in payload && Array.isArray(payload.addDefinitionOfDone)) {
-		updateInput.addDefinitionOfDone = normalizeChecklistItems(payload.addDefinitionOfDone).map((item) => ({
-			text: item.text.trim(),
-			checked: item.checked,
-		}));
+		updateInput.addDefinitionOfDone = normalizeChecklistItems(payload.addDefinitionOfDone);
 	} else if ("definitionOfDoneAdd" in payload && Array.isArray(payload.definitionOfDoneAdd)) {
-		updateInput.addDefinitionOfDone = normalizeTrimmedStrings(payload.definitionOfDoneAdd).map((text) => ({
+		updateInput.addDefinitionOfDone = definitionOfDoneStrings(payload.definitionOfDoneAdd).map((text) => ({
 			text,
 			checked: false,
 		}));

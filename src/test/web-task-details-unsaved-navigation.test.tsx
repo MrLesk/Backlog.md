@@ -456,13 +456,13 @@ describe("Task details navigation with unsaved edits", () => {
 		expect(closes).toBe(0);
 	});
 
-	it("still refuses a line break in an acceptance criterion, typed with Enter or pasted", async () => {
+	it.each(["Acceptance Criteria", "Definition of Done"])("rejects line breaks typed or pasted in %s", async (label) => {
 		const container = await mountCreatePanel(() => {});
-		const entry = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='New Acceptance Criteria item']")!;
+		const entry = container.querySelector<HTMLTextAreaElement>(`textarea[aria-label='New ${label} item']`)!;
 		const alert = () => container.querySelector("[role='alert']");
 		await typeInto(entry, "Keyboard focus returns");
 		await pressKey(entry, "Enter");
-		const criterion = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Acceptance Criteria item 1']")!;
+		const criterion = container.querySelector<HTMLTextAreaElement>(`textarea[aria-label='${label} item 1']`)!;
 
 		const enter = await pressKey(criterion, "Enter");
 		expect(enter.defaultPrevented).toBe(true);

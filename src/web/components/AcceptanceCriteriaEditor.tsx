@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { type AcceptanceCriterion } from "../../types";
-import { normalizeAcceptanceCriterionText } from "../../utils/acceptance-criteria.ts";
+import { normalizeChecklistText } from "../../utils/acceptance-criteria.ts";
 import { useI18n } from "../contexts/I18nContext";
 import { Button, INPUT_FIELD } from "./ui";
 
@@ -12,7 +12,7 @@ interface Props {
   label?: string;
   preserveIndices?: boolean;
   disableToggle?: boolean;
-  singleLine?: boolean;
+  definition?: boolean;
 }
 
 const AcceptanceCriteriaEditor: React.FC<Props> = ({
@@ -21,7 +21,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
   label,
   preserveIndices = false,
   disableToggle = false,
-  singleLine = true,
+  definition = false,
 }) => {
   const { t } = useI18n();
   const resolvedLabel = label ?? t("taskDetails.acceptanceCriteriaTitle");
@@ -63,7 +63,7 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
 
   const validateText = (text: string) => {
     try {
-      if (singleLine) normalizeAcceptanceCriterionText(text);
+      normalizeChecklistText(text, definition ? "Definition of Done items" : "Acceptance criteria");
       setError(null);
       return true;
     } catch (error) {
@@ -104,11 +104,9 @@ const AcceptanceCriteriaEditor: React.FC<Props> = ({
     onChange(updated);
   };
 
-  // True for Enter in a one-line list, the acceptance criteria, where Enter never types a line break: the handlers
-  // below give it another meaning. False for an Enter that confirms an input method composition, which belongs to the
-  // input method, and for any Enter in the Definition of Done list (singleLine false), where it types a line break.
+  // Let the input method handle Enter while it is composing text.
   const isEnterInOneLineList = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
-    singleLine && event.key === "Enter" && !event.nativeEvent.isComposing;
+    event.key === "Enter" && !event.nativeEvent.isComposing;
 
   // Enter in an existing criterion would split it, so it shows the one-line rule's message instead.
   const showOneLineMessageOnEnter = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {

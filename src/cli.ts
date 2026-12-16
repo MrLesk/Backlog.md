@@ -1711,7 +1711,11 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		"set acceptance criteria (repeatable single lines)",
 		createMultiValueAccumulator(),
 	)
-	.option("--dod <item>", "add a task-specific Definition of Done item (repeatable)", createMultiValueAccumulator())
+	.option(
+		"--dod <item>",
+		"add one single-line Definition of Done item (repeat --dod for each item)",
+		createMultiValueAccumulator(),
+	)
 	.option("--no-dod-defaults", "skip project Definition of Done defaults")
 	.option("--plan <text>", "record plan (active status only)")
 	.option("--notes <text>", "record implementation notes (active status only)")
@@ -2846,9 +2850,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	const acceptanceReplacement = processAcceptanceCriteriaOptions({
 		acceptanceCriteria: options.acceptanceCriteria,
 	});
-	const definitionOfDoneAdditions = toStringArray(options.dod)
-		.map((value) => String(value).trim())
-		.filter((value) => value.length > 0);
+	const definitionOfDoneAdditions = toStringArray(options.dod);
 
 	const clearableListError = validateTaskListFlags(options, { supportsClearFlags: true });
 	if (clearableListError) {
@@ -3118,7 +3120,11 @@ function configureEditCommand(cmd: Command) {
 			createMultiValueAccumulator(),
 		)
 		.option("--clear-ac", "remove all acceptance criteria")
-		.option("--dod <item>", "append a Definition of Done item (repeatable)", createMultiValueAccumulator())
+		.option(
+			"--dod <item>",
+			"append one single-line Definition of Done item (repeat --dod for each item)",
+			createMultiValueAccumulator(),
+		)
 		.option(
 			"--check-dod <index>",
 			"check Definition of Done item by 1-based index (repeatable)",

@@ -1,7 +1,7 @@
 import type { Core } from "../core/backlog.ts";
 import type { TaskCorpusSnapshot } from "../core/content-store.ts";
 import type { AcceptanceCriterion, Task } from "../types/index.ts";
-import { normalizeAcceptanceCriterionText } from "./acceptance-criteria.ts";
+import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "./acceptance-criteria.ts";
 import { buildDependencyGraph, findCycleThroughRoot } from "./dependency-graph.ts";
 import { AmbiguousIdError } from "./entity-id.ts";
 import { AmbiguousTaskIdError, canonicalTaskId, taskIdsEqual } from "./task-path.ts";
@@ -309,7 +309,9 @@ export function buildDefinitionOfDoneItems(options: {
 }): AcceptanceCriterion[] | undefined {
 	const defaults = options.disableDefaults ? [] : (options.defaults ?? []);
 	const additions = options.add ?? [];
-	const combined = [...defaults, ...additions].map((value) => String(value).trim()).filter((value) => value.length > 0);
+	const combined = [...defaults, ...additions]
+		.map((value) => normalizeChecklistText(String(value), "Definition of Done items"))
+		.filter((value) => value.length > 0);
 	if (combined.length === 0) {
 		return undefined;
 	}

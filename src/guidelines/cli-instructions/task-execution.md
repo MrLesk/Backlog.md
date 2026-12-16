@@ -34,6 +34,7 @@ Work in short verified loops:
    - Leave that answer on the task. Use `backlog task promote-answer` only if an answer sets a rule for future work across the project.
 4. Keep scope aligned:
    - If new work falls outside acceptance criteria, stop and ask whether to expand the task or create follow-up work.
+   - Each Definition of Done item must be one line. Repeat `--dod` for separate items.
    - `--ac` appends a single-line criterion; `--acceptance-criteria` replaces the full list while preserving check state on matching trimmed lines. Edit check states separately via `--check-ac` / `--uncheck-ac`.
    - Editing `--title` renames the Markdown file while preserving the task ID.
    - For subtasks, complete one subtask at a time with its own plan, notes, checked criteria, and summary; if assigned a single subtask, ask before starting the next.
