@@ -116,7 +116,7 @@ with an SSE4.2 minimum and automatic CPU-specific paths. Pre-AVX2 compatibility
 is checked under Ivy Bridge emulation. Intel macOS users can use the npm, Bun,
 or Homebrew installation instead.
 
-`backlog init` writes a short managed workflow block into `AGENTS.md` and updates `CLAUDE.md` if it exists. Opening the terminal UI (`backlog`, `backlog board`, `backlog overview`) or `backlog browser` refreshes older or unversioned Backlog blocks in the project or workspace root it starts in, and names the files it updated. An agent client still set up for the removed 1.x MCP server does the same when it starts `backlog mcp`. The instructions have their own version, so unrelated releases leave your files unchanged. Remove the block to opt out until the next `backlog init`.
+`backlog init` writes a short managed workflow block into `AGENTS.md` and updates `CLAUDE.md` if it exists. It also updates a block that Backlog.md 1.x wrote into `GEMINI.md` or `.github/copilot-instructions.md`, but never adds one there. Opening the terminal UI (`backlog`, `backlog board`, `backlog overview`) or `backlog browser` refreshes older or unversioned Backlog blocks in these files, in the project or workspace root it starts in, and names the files it updated. An agent client still set up for the removed 1.x MCP server does the same when it starts `backlog mcp`. The instructions have their own version, so unrelated releases leave your files unchanged. Remove the block to opt out until the next `backlog init` (for good in `GEMINI.md` and the Copilot file).
 
 Agents run `backlog agent-instructions` when working with Backlog tasks, plans, docs, or decisions, while humans can run `backlog instructions` anytime to open the shipped human guides.
 

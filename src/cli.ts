@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, Option, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
-import { refreshAgentInstructions } from "./agent-instructions.ts";
+import { refreshAgentInstructions, refreshFailureWarning } from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
@@ -885,10 +885,10 @@ const shouldAutoPlain = !hasInteractiveTTY;
 const plainFlagInArgv = process.argv.includes("--plain");
 
 /**
- * Brings older Backlog sections and 1.x MCP blocks in AGENTS.md and CLAUDE.md at `root` up to date (see
- * refreshAgentInstructions) and reports it: one line naming the updated files, printed by `printUpdated`, and
- * one line on standard error for each file that could not be updated. Commands that print text leave these
- * files alone. Only two moments call this:
+ * Brings older Backlog sections and 1.x MCP blocks in the instruction files at `root` up to date (see
+ * refreshAgentInstructions for which files) and reports it: one line naming the updated files, printed by
+ * `printUpdated`, and one line on standard error for each file that could not be updated. Commands that print
+ * text leave these files alone. Only two moments call this (`backlog init` updates the same files itself):
  * - right before the terminal UI or the web UI opens, because a person is there to see the change
  *   (`printUpdated` is console.log);
  * - when an MCP client set up by Backlog.md 1.x starts `backlog mcp`, because where only agents run Backlog
@@ -910,7 +910,7 @@ async function refreshAgentInstructionsAndReport(root: string, printUpdated: (li
 		printUpdated(`Updated Backlog instructions: ${updated.map(shownPath).join(", ")}`);
 	}
 	for (const { filePath, reason } of failed) {
-		console.warn(`Could not update Backlog instructions in ${shownPath(filePath)}: ${reason}`);
+		console.warn(refreshFailureWarning(shownPath(filePath), reason));
 	}
 }
 
@@ -1140,7 +1140,10 @@ program.hook("preAction", async (root, command) => {
 
 addHelpSchema(program.command("init [projectName]"), {
 	arguments: [{ name: "projectName", description: "Project name (prompted in interactive terminals when omitted)" }],
-	notes: ["Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present)."],
+	notes: [
+		"Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present).",
+		"Also keeps a Backlog block that Backlog.md 1.x wrote in GEMINI.md or .github/copilot-instructions.md current, without adding one.",
+	],
 	examples: [
 		'backlog init "My Project" --defaults',
 		'backlog init "My Project" --defaults --no-git',
@@ -6307,7 +6310,7 @@ async function findProjectStartedByMcpClient(cwdOption: string | undefined): Pro
 // A removal notice, not a command: the MCP server was removed and agents now use the CLI. Agent clients
 // set up with Backlog.md 1.x still run `backlog mcp start` at the start of every session, so the entry
 // tells whoever reads the client log what replaced it. Then it runs the instruction refresh that a UI
-// start runs, in the project the client started it for, so a 1.x MCP block in AGENTS.md or CLAUDE.md
+// start runs, in the project the client started it for, so a 1.x MCP block in an instruction file
 // becomes the current Backlog block. The running agent session keeps the text it has already read; the
 // next session reads the CLI instructions.
 // It is hidden from help and completion, accepts whatever follows its name except `--cwd` without a folder

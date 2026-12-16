@@ -16,7 +16,7 @@ All examples use the `backlog` command, available after installing the `backlog.
 - **Project name** – identifier for your backlog (defaults to the folder name on a first run and to the existing project name when init runs again).
 - **Backlog folder** – choose `backlog/`, `.backlog/`, or a custom project-relative path.
 - **Config location** – for built-in folders, choose folder-local `config.yml` or root `backlog.config.yml`; custom paths use root `backlog.config.yml`.
-- **Agent instructions** - writes or updates the short `backlog agent-instructions` block in `AGENTS.md` (and also updates `CLAUDE.md` if `CLAUDE.md` already exists in the project root), preserving any non-Backlog content.
+- **Agent instructions** - writes or updates the short `backlog agent-instructions` block in `AGENTS.md` (and also updates `CLAUDE.md` if `CLAUDE.md` already exists in the project root), preserving any non-Backlog content. A block that Backlog.md 1.x wrote into `GEMINI.md` or `.github/copilot-instructions.md` is updated too; init never adds one there.
 - **Advanced settings prompt** - default answer "No" finishes init immediately; choosing "Yes" jumps straight into the advanced wizard documented in [ADVANCED-CONFIG.md](ADVANCED-CONFIG.md).
 
 The advanced wizard includes interactive Definition of Done defaults editing (add/remove/reorder/clear), so project checklist defaults can be managed without manual YAML edits.

@@ -1,21 +1,34 @@
 /**
- * The managed Backlog block in AGENTS.md and CLAUDE.md. This file alone knows its markers, the 1.x MCP markers it
- * replaces, and how a block is found, written and refreshed. Other code calls `addAgentInstructions` (backlog init)
- * or `refreshAgentInstructions` (a UI start and `backlog mcp`) and never matches markers itself.
+ * The managed Backlog block in agent instruction files. This file alone knows its markers, the 1.x MCP markers it
+ * replaces, which files hold the block, and how a block is found, written and refreshed. Other code calls
+ * `addAgentInstructions` (backlog init) or `refreshAgentInstructions` (a UI start and `backlog mcp`) and never
+ * matches markers itself.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { GitOperations } from "./git/operations.ts";
 import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "./guidelines/index.ts";
 
+/** The files `backlog init` writes the Backlog block into (see `resolveInitAgentInstructionFiles`). */
 export type AgentInstructionFile = "AGENTS.md" | "CLAUDE.md";
+
+/**
+ * Backlog.md 1.x could also write its block into these files. Every moment that refreshes the block in AGENTS.md and
+ * CLAUDE.md refreshes these files too, `backlog init` included, and always with the refresh's rules:
+ * - a missing file is not created, and a file without a block gets none;
+ * - a file that cannot be read or written is a warning, never an error;
+ * - `backlog init` never commits them, because people often keep these files out of git or link them from elsewhere.
+ * This list is the only place to add such a file.
+ */
+const UPDATE_ONLY_INSTRUCTION_FILES = ["GEMINI.md", ".github/copilot-instructions.md"];
 
 export type AgentInstructionWriteAction = "created" | "updated" | "unchanged";
 
 export interface AgentInstructionWriteResult {
 	action: AgentInstructionWriteAction;
-	fileName: AgentInstructionFile;
+	/** The file's path relative to the project root, as the init summary names it. */
+	fileName: string;
 	filePath: string;
 }
 
@@ -100,6 +113,27 @@ function replaceRetiredMcpBlocks(content: string): string {
 	return keepOneCurrentBlock(content, RETIRED_MCP_MARKERS, fileHasBacklogBlock);
 }
 
+/**
+ * Replaces 1.x MCP blocks and older or unversioned Backlog sections in one file (see `replaceRetiredMcpBlocks`
+ * and `refreshManagedBlock`), and returns whether the file changed. It only updates blocks that exist: it never
+ * adds a block, and a missing file stays missing. Any other read or write error is thrown.
+ */
+async function refreshBlocksInFile(filePath: string): Promise<boolean> {
+	let content: string;
+	try {
+		content = await readFile(filePath, "utf8");
+	} catch (error) {
+		// ENOTDIR: a folder on the path is a file, as when `.github` is a file, so this file cannot exist either.
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return false;
+		throw error;
+	}
+	const refreshed = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
+	if (refreshed === content) return false;
+	await writeFile(filePath, refreshed);
+	return true;
+}
+
 export interface AgentInstructionRefreshResult {
 	/** Absolute paths of the files whose older Backlog section or 1.x MCP block was replaced. */
 	updated: string[];
@@ -107,26 +141,22 @@ export interface AgentInstructionRefreshResult {
 	failed: Array<{ filePath: string; reason: string }>;
 }
 
+/** The warning for a file the refresh could not update. Every moment that refreshes prints its failures with it. */
+export function refreshFailureWarning(shownPath: string, reason: string): string {
+	return `Could not update Backlog instructions in ${shownPath}: ${reason}`;
+}
+
 /**
- * Replaces 1.x MCP blocks and older or unversioned Backlog sections in the AGENTS.md and CLAUDE.md of
- * `projectRoot` (see `replaceRetiredMcpBlocks` and `refreshManagedBlock`). It only updates blocks that exist:
- * only `backlog init` adds a section or creates a file, so removing the section opts a file out until the
- * next `backlog init`.
- * Prints nothing; the caller reports the result.
+ * Refreshes the blocks in the files `fileNames` of `projectRoot` (see `refreshBlocksInFile`). A file that cannot be
+ * read or written goes to `failed` and the other files are still refreshed.
  */
-export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
+async function refreshFiles(projectRoot: string, fileNames: string[]): Promise<AgentInstructionRefreshResult> {
 	const result: AgentInstructionRefreshResult = { updated: [], failed: [] };
-	for (const name of resolveInitAgentInstructionFiles(projectRoot)) {
+	for (const name of fileNames) {
 		const filePath = join(projectRoot, name);
 		try {
-			const content = await readFile(filePath, "utf8");
-			const refreshed = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
-			if (refreshed === content) continue;
-			await writeFile(filePath, refreshed);
-			result.updated.push(filePath);
+			if (await refreshBlocksInFile(filePath)) result.updated.push(filePath);
 		} catch (error) {
-			// A missing AGENTS.md is not a failure: the refresh never creates one.
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
 			result.failed.push({ filePath, reason: error instanceof Error ? error.message : String(error) });
 		}
 	}
@@ -134,9 +164,22 @@ export async function refreshAgentInstructions(projectRoot: string): Promise<Age
 }
 
 /**
- * Resolves which agent instruction files Backlog.md manages in `projectRoot`:
- * - Always writes or updates `AGENTS.md` (creating it if absent).
- * - When `CLAUDE.md` exists, also updates `CLAUDE.md` because Claude Code prioritizes `CLAUDE.md` over `AGENTS.md`.
+ * Refreshes the blocks in every instruction file of `projectRoot`: the files `backlog init` writes and the
+ * update-only files. Only `backlog init` adds a section or creates a file, so removing the section opts a file out
+ * until the next `backlog init`, and for good in an update-only file.
+ * Prints nothing; the caller reports the result.
+ */
+export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
+	return refreshFiles(projectRoot, [
+		...resolveInitAgentInstructionFiles(projectRoot),
+		...UPDATE_ONLY_INSTRUCTION_FILES,
+	]);
+}
+
+/**
+ * The files `backlog init` writes the Backlog block into in `projectRoot`:
+ * - Always `AGENTS.md`, created if absent.
+ * - `CLAUDE.md` too when it exists, because Claude Code prioritizes `CLAUDE.md` over `AGENTS.md`.
  */
 export function resolveInitAgentInstructionFiles(projectRoot: string): AgentInstructionFile[] {
 	return existsSync(join(projectRoot, "CLAUDE.md")) ? ["AGENTS.md", "CLAUDE.md"] : ["AGENTS.md"];
@@ -161,6 +204,13 @@ function mergeGuidelineBlock(existingRaw: string, wrappedBlock: string): string 
 	return updated === existingRaw ? null : updated;
 }
 
+/**
+ * `backlog init`'s instruction step, shared by the CLI and the web setup screen. Writes the current block into
+ * `files`, creating AGENTS.md when it is missing (see `mergeGuidelineBlock`), and with `autoCommit` commits the
+ * ones it changed. Then it refreshes the update-only files as a UI start does: they are never committed, and a
+ * file it cannot update is printed as a warning (see UPDATE_ONLY_INSTRUCTION_FILES).
+ * Returns one result per file in `files`, plus one per update-only file it changed.
+ */
 export async function addAgentInstructions(
 	projectRoot: string,
 	git?: GitOperations,
@@ -201,6 +251,15 @@ export async function addAgentInstructions(
 	if (git && paths.length > 0 && autoCommit) {
 		await git.addFiles(paths);
 		await git.commitFiles("Add AI agent instructions", paths);
+	}
+
+	// After the commit, so the update-only files are never part of it.
+	const updateOnly = await refreshFiles(projectRoot, UPDATE_ONLY_INSTRUCTION_FILES);
+	for (const filePath of updateOnly.updated) {
+		results.push({ action: "updated", fileName: relative(projectRoot, filePath), filePath });
+	}
+	for (const { filePath, reason } of updateOnly.failed) {
+		console.warn(refreshFailureWarning(relative(projectRoot, filePath), reason));
 	}
 
 	return results;
