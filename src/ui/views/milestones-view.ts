@@ -14,6 +14,7 @@ import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../co
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatShellKeyHints } from "../footer-content.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import type { BoxInterface, ElementInterface, ListInterface } from "../tui.ts";
@@ -118,7 +119,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Done/Arch | ${tuiFg("[←→]", theme.accentText)}Pane | ${tuiFg("[N]", theme.accentText)}New | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[M]", theme.accentText)}Reassign Task | ${tuiFg("[K]", theme.accentText)}Board | ${tuiFg("[T]", theme.accentText)}Tasks | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[q]", theme.accentText)}Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Done/Arch | ${tuiFg("[←→]", theme.accentText)}Pane | ${tuiFg("[N]", theme.accentText)}New | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[M]", theme.accentText)}Reassign Task | ${tuiFg("[K]", theme.accentText)}Board | ${tuiFg("[T]", theme.accentText)}Tasks | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${formatShellKeyHints(theme)}`,
 	);
 
 	let entries: DisplayMilestoneEntry[] = [];

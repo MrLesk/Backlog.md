@@ -9,6 +9,7 @@ import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../co
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatShellKeyHints } from "../footer-content.ts";
 import { type BacklogTuiTheme, getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import { addScrollKeys, type BoxInterface, type ListInterface, type MarkdownViewInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
@@ -173,7 +174,7 @@ export async function mountDecisionsTab(
 		`${tuiFg("[C/D]", theme.accentText)}Accept/Reject`,
 		`${tuiFg("[A/R/X]", theme.accentText)}Lifecycle`,
 		`${tuiFg("[Y]", theme.accentText)}Yank`,
-		`${tuiFg("[q]", theme.accentText)}Quit`,
+		formatShellKeyHints(theme),
 	];
 	actionBar.setContent(` ${footerParts.join(" | ")}`);
 

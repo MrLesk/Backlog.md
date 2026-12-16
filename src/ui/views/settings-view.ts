@@ -10,6 +10,7 @@ import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../co
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatShellKeyHints } from "../footer-content.ts";
 import {
 	type BacklogTuiTheme,
 	cycleTuiColorMode,
@@ -283,7 +284,7 @@ export async function mountSettingsTab(ctx: ShellTabContext): Promise<MountedTab
 			`${tuiFg("[+]", theme.accentText)}Add DoD`,
 			`${tuiFg("[X]", theme.accentText)}Remove DoD`,
 			`${tuiFg("[E]", theme.accentText)}Open config.yml`,
-			`${tuiFg("[q]", theme.accentText)}Quit`,
+			formatShellKeyHints(theme),
 		];
 		actionBar.setContent(` ${parts.join(" | ")}`);
 	};

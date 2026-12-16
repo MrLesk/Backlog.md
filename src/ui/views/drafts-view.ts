@@ -6,6 +6,7 @@ import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts"
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatShellKeyHints } from "../footer-content.ts";
 import { formatPriorityMarker } from "../priority-marker.ts";
 import { formatEditTaskOutcomeNotice } from "../task-lifecycle.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
@@ -119,7 +120,7 @@ export async function mountDraftsTab(
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Arch | ${tuiFg("[/]", theme.accentText)}Search | ${tuiFg("[N]", theme.accentText)}New Draft | ${tuiFg("[P]", theme.accentText)}Promote | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[Y]", theme.accentText)}Yank | ${tuiFg("[q]", theme.accentText)}Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[V]", theme.accentText)}Active/Arch | ${tuiFg("[/]", theme.accentText)}Search | ${tuiFg("[N]", theme.accentText)}New Draft | ${tuiFg("[P]", theme.accentText)}Promote | ${tuiFg("[E]", theme.accentText)}Edit | ${tuiFg("[A/R/X]", theme.accentText)}Lifecycle | ${tuiFg("[Y]", theme.accentText)}Yank | ${formatShellKeyHints(theme)}`,
 	);
 
 	let visibleDrafts: Task[] = [];

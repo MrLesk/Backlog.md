@@ -1,7 +1,8 @@
 import { stripBlessedTags, visibleWidth } from "neo-neo-bblessed";
+import { type BacklogTuiTheme, tuiFg } from "./theme.ts";
 
 /**
- * Footer shortcut hints for the two task views.
+ * Footer shortcut hints for the terminal tabs.
  *
  * Letters are uppercase key indicators, not Shift chords: `[T]` means "press the T key".
  * The bound key is the lowercase letter (some actions also bind an explicit `S-` variant,
@@ -27,6 +28,14 @@ export function getTaskListFooterContent(options: TaskFooterOptions): string {
 		? " | {cyan-fg}[W]{/}Questions | {cyan-fg}[↑↓]{/}Nav | {cyan-fg}[E]{/}Edit | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
 		: " | {cyan-fg}[N]{/}New";
 	return ` {cyan-fg}[Tab]{/}View${repoPart} | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[S/T/P/I/L]{/}Filter | {cyan-fg}[U]{/}Needs feedback${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+}
+
+/**
+ * The two hints that end the footer of every tab whose ? and q keys the app shell handles (app-shell.ts): every tab
+ * except Kanban and Tasks. Those two bind the keys themselves, and their footers above end with the same two hints.
+ */
+export function formatShellKeyHints(theme: BacklogTuiTheme): string {
+	return `${tuiFg("[?]", theme.accentText)}Help | ${tuiFg("[q]", theme.accentText)}Quit`;
 }
 
 export interface FooterHitZone {

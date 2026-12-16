@@ -8,6 +8,7 @@ import { Core } from "../core/backlog.ts";
 import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { editTaskQuestions } from "../ui/components/task-questions.ts";
+import { TUI_TABS } from "../ui/components/top-nav.ts";
 import { getTuiTheme, setTuiColorMode, tuiFg } from "../ui/theme.ts";
 import { createProgram, createScreen, type ScreenInterface } from "../ui/tui.ts";
 import { initializeFilesystemTestProject } from "./test-utils.ts";
@@ -838,6 +839,30 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		},
 	);
 
+	// Below 123 columns the top bar has no [?], so the footer is where an 80-column terminal shows the help key.
+	it("lists [?]Help in every tab's footer at 80x24 and opens the keyboard shortcuts with ?", async () => {
+		await core.createTaskFromInput({ title: "Find the shortcuts", status: "To Do" });
+		const harness = createHeadlessHarness(80, 24);
+		const shell = runBacklogTuiShell({ core, initialTab: "overview", screen: harness.screen, exitOnQuit: false });
+		try {
+			for (const [index, tab] of TUI_TABS.entries()) {
+				harness.typeText(String(index + 1));
+				await harness.waitFor(
+					() => harness.isTopTabActive(`[${index + 1}]${tab.shortLabel}`) && harness.getText().includes("[?]Help"),
+					10000,
+				);
+				harness.typeText("?");
+				await harness.waitFor(() => harness.getText().includes("Keyboard Shortcuts"));
+				harness.press("escape");
+				await harness.waitFor(() => !harness.getText().includes("Keyboard Shortcuts"));
+			}
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
 	it("follows Git moves in task architecture without changing the saved task", async () => {
 		const config = await core.fs.loadConfig();
 		if (!config) throw new Error("Missing test config");
@@ -1554,6 +1579,34 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 					harness.getText().includes("Choose the refund window"),
 			);
 			expect(harness.getText()).not.toContain("Render cart summary");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("lists [?]Help on the workspace Overview and Statistics at 80x24 and opens the keyboard shortcuts with ?", async () => {
+		const harness = createHeadlessHarness(80, 24);
+		const shell = runBacklogTuiShell({
+			core,
+			workspaceRoot: testDir,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			for (const [key, tab] of [
+				["1", "[1]Overview"],
+				["8", "[8]Stats"],
+			] as const) {
+				harness.typeText(key);
+				await harness.waitFor(() => harness.isTopTabActive(tab) && harness.getText().includes("[?]Help"), 10000);
+				harness.typeText("?");
+				await harness.waitFor(() => harness.getText().includes("Keyboard Shortcuts"));
+				harness.press("escape");
+				await harness.waitFor(() => !harness.getText().includes("Keyboard Shortcuts"));
+			}
 		} finally {
 			harness.typeText("q");
 			await shell;

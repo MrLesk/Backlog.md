@@ -12,6 +12,7 @@ import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { buildOverviewWelcomeMarkdown } from "../components/splash-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
+import { formatShellKeyHints } from "../footer-content.ts";
 import { formatOverviewLabel, type OverviewLabel } from "../overview-row.ts";
 import { getStatusIcon } from "../status-icon.ts";
 import { loadWorkspaceOverviewViewModel } from "../superproject-overview-model.ts";
@@ -24,8 +25,9 @@ type SingleOverviewRow =
 	| { kind: "question" | "decision" | "draft" | "task"; id: string; label: OverviewLabel; detail: string };
 
 function overviewLabels(navList: ListInterface, rows: { label: OverviewLabel }[]) {
-	// A style reset at the last column can wrap the last word off the single-line item.
-	const width = Number(navList.width) - 1;
+	// Both Overview lists keep their last column for the scrollbar. A style reset at the item's last column can wrap the
+	// last word off the single-line item, so the label also leaves that column free.
+	const width = Number(navList.width) - 2;
 	return rows.map((row) => formatOverviewLabel(row.label, width));
 }
 
@@ -309,7 +311,8 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		parent: leftPane,
 		top: 0,
 		left: 1,
-		width: "100%-4",
+		// The scrollbar takes the column that would otherwise pad the list from the right border.
+		width: "100%-3",
 		height: "100%-2",
 		items: [],
 		keys: true,
@@ -317,7 +320,8 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		mouse: true,
 		tags: true,
 		scrollable: true,
-		style: { bg: "default", selected: { inverse: true, bold: true } },
+		scrollbar: { ch: " ", inverse: true },
+		style: { bg: "default", selected: { inverse: true, bold: true }, scrollbar: { bg: theme.borderMuted } },
 	}) as ListInterface;
 
 	const actionStrip = createInlineActionStrip({
@@ -347,7 +351,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 		},
 	});
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[N]", theme.accentText)}New Task | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats | ${tuiFg("[?]", theme.accentText)}Help | ${tuiFg("[q]", theme.accentText)}Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[N]", theme.accentText)}New Task | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats | ${formatShellKeyHints(theme)}`,
 	);
 
 	let rows: SingleOverviewRow[] = [];
@@ -561,7 +565,8 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		parent: leftBox,
 		top: 0,
 		left: 1,
-		width: "100%-4",
+		// The scrollbar takes the column that would otherwise pad the list from the right border.
+		width: "100%-3",
 		height: "100%-2",
 		items: [],
 		keys: true,
@@ -569,7 +574,8 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 		mouse: true,
 		tags: true,
 		scrollable: true,
-		style: { bg: "default", selected: { inverse: true, bold: true } },
+		scrollbar: { ch: " ", inverse: true },
+		style: { bg: "default", selected: { inverse: true, bold: true }, scrollbar: { bg: theme.borderMuted } },
 	}) as ListInterface;
 
 	const actionStrip = createInlineActionStrip({
@@ -604,7 +610,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	});
 	const backHint = ctx.parentWorkspaceRoot ? ` | ${tuiFg("[Bksp]", theme.accentText)}Parent` : "";
 	actionBar.setContent(
-		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[A]", theme.accentText)}Add | ${tuiFg("[X]", theme.accentText)}Remove | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats${backHint} | ${tuiFg("[q]", theme.accentText)}Quit`,
+		` ${tuiFg("[Tab]", theme.accentText)}Next Tab | ${tuiFg("[Enter/Click]", theme.accentText)}Open | ${tuiFg("[A]", theme.accentText)}Add | ${tuiFg("[X]", theme.accentText)}Remove | ${tuiFg("[0]", theme.accentText)}Intro | ${tuiFg("[S]", theme.accentText)}Stats${backHint} | ${formatShellKeyHints(theme)}`,
 	);
 
 	const formatWorkspaceWelcomeText = () =>

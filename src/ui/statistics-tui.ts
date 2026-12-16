@@ -24,8 +24,8 @@ import {
 } from "../core/statistics-portfolio.ts";
 import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
 import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
-import { bindClickableFooterBox, createInlineActionStrip, type InlineActionPill } from "./components/action-bar.ts";
-import { parseFooterHitZones } from "./footer-content.ts";
+import { ActionBar, createInlineActionStrip, type InlineActionPill } from "./components/action-bar.ts";
+import { formatShellKeyHints } from "./footer-content.ts";
 import {
 	type AgingChartMode,
 	type AttentionTuiRow,
@@ -246,7 +246,6 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 	let current = opts.initialSnapshot;
 	let loadingWindow = false;
 	let headerZones: HeaderHitZone[] = [];
-	let footerText = "";
 	let focusedWidget: { focus(): void } | null = null;
 
 	// Sub-tab interactive filter/sort state
@@ -276,21 +275,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		top: 1,
 		left: 0,
 		width: "100%",
-		height: opts.embedded ? "100%-2" : "100%-3",
+		height: "100%-2",
 		style: { bg: "default" },
 	}) as BoxInterface;
 	const chartParent = bodyBox as unknown as ChartParent;
-
-	const footerBox = box({
-		parent: opts.parent,
-		bottom: 0,
-		left: 0,
-		width: "100%",
-		height: opts.embedded ? 1 : 2,
-		tags: true,
-		mouse: true,
-		style: { bg: "default" },
-	}) as BoxInterface;
 
 	const selectWindow = async (nextDays: number | null) => {
 		if (!opts.reloadSnapshot || loadingWindow) return;
@@ -471,8 +459,11 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		}
 		const ctxPart = contextHints.length > 0 ? ` | ${contextHints.join(" | ")}` : "";
 		const backHint = !opts.embedded && opts.canGoBack ? ` | ${tuiFg("[Bksp]", theme.accentText)}Back` : "";
-		footerText = ` ${switchHint}${winHint}${ctxPart} | ${tuiFg("[↑↓]", theme.accentText)}Scroll${backHint} | ${tuiFg("[q]", theme.accentText)}Quit`;
-		footerBox.setContent(footerText);
+		// Only the app shell opens help, so standalone statistics ends with quit alone.
+		const exitHints = opts.embedded ? formatShellKeyHints(theme) : `${tuiFg("[q]", theme.accentText)}Quit`;
+		actionBar.setContent(
+			` ${switchHint}${winHint}${ctxPart} | ${tuiFg("[↑↓]", theme.accentText)}Scroll${backHint} | ${exitHints}`,
+		);
 	};
 
 	headerBox.on("click", (mouse: MouseEventData) => {
@@ -485,11 +476,14 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		}
 	});
 
-	bindClickableFooterBox(
-		footerBox,
-		opts.screen,
-		() => parseFooterHitZones(footerText),
-		(token) => {
+	const actionBar = new ActionBar({
+		parent: opts.parent,
+		screen: opts.screen,
+		// The body fills the rows between the header row and the footer, which wraps onto more rows when narrow.
+		onLayoutChange: (footerHeight) => {
+			bodyBox.height = `100%-${1 + footerHeight}`;
+		},
+		onTriggerToken: (token) => {
 			const lower = token.toLowerCase();
 			if (lower === "w") {
 				void cycleWindow();
@@ -513,7 +507,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			}
 			return false;
 		},
-	);
+	});
 
 	const clearBody = () => {
 		focusedWidget = null;
@@ -1471,7 +1465,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			clearBody();
 			headerBox.destroy();
 			bodyBox.destroy();
-			footerBox.destroy();
+			actionBar.destroy();
 		},
 	};
 }
