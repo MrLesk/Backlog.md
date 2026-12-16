@@ -151,6 +151,12 @@ export function QuestionDecision({
 		<form
 			aria-label={t("taskDetails.promoteToDecision")}
 			className="ui-panel-swap"
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (!saving) setEdit(null);
+			}}
 			onSubmit={async (event) => {
 				event.preventDefault();
 				if (saving || !edit.title.trim() || !edit.decision.trim()) return;

@@ -81,6 +81,8 @@ const originalEvent = globalThis.Event;
 const originalCustomEvent = globalThis.CustomEvent;
 const originalElement = globalThis.Element;
 const originalHTMLElement = globalThis.HTMLElement;
+const originalFrame = globalThis.requestAnimationFrame;
+const originalCancelFrame = globalThis.cancelAnimationFrame;
 const originalNode = globalThis.Node;
 
 const emptyDuplicatePlan = (): DuplicateRepairPlan => ({
@@ -433,6 +435,8 @@ const setupDom = (path: string) => {
 	globalThis.CustomEvent = activeDom.window.CustomEvent;
 	globalThis.Element = activeDom.window.Element;
 	globalThis.HTMLElement = activeDom.window.HTMLElement;
+	globalThis.requestAnimationFrame = activeDom.window.requestAnimationFrame.bind(activeDom.window);
+	globalThis.cancelAnimationFrame = activeDom.window.cancelAnimationFrame.bind(activeDom.window);
 	globalThis.Node = activeDom.window.Node;
 	(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -676,6 +680,8 @@ afterEach(async () => {
 	globalThis.CustomEvent = originalCustomEvent;
 	globalThis.Element = originalElement;
 	globalThis.HTMLElement = originalHTMLElement;
+	globalThis.requestAnimationFrame = originalFrame;
+	globalThis.cancelAnimationFrame = originalCancelFrame;
 	globalThis.Node = originalNode;
 	FakeWebSocket.instances = [];
 	if (fetchErrors.length > 0) throw new AggregateError(fetchErrors, "Fetch mock lifecycle verification failed");
@@ -1407,6 +1413,24 @@ describe("task detail routes", () => {
 		expect(window.location.pathname).toBe("/tasks");
 		expect(new URLSearchParams(window.location.search).getAll("status")).toEqual(["To Do"]);
 		expect(new URLSearchParams(window.location.search).getAll("label")).toEqual(["web", "docs"]);
+	});
+
+	it("cancels only the promote form on Escape and returns to the answer", async () => {
+		const task = tasks[0]!;
+		task.questions = [{ index: 1, body: "Which date?", createdDate: "2026-03-01", answer: { body: "Today", createdDate: "2026-03-02" } }];
+		try {
+			const container = await renderApp("/tasks?task=BACK-101");
+			const promote = () => Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Promote to project decision");
+			await click(promote()!);
+			const title = container.querySelector<HTMLInputElement>("form[aria-label='Promote to project decision'] input")!;
+			expect(document.activeElement).toBe(title);
+			await press(title, "Escape");
+			expect(title.isConnected).toBe(false);
+			expect(taskPageOf(container)).toBeTruthy();
+			expect(document.activeElement).toBe(promote()!);
+		} finally {
+			delete task.questions;
+		}
 	});
 
 	it("returns focus to Needs feedback when a live answer removes the row that opened the task", async () => {
