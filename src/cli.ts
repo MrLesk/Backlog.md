@@ -1087,11 +1087,19 @@ program.hook("preSubcommand", async (root, top) => {
 	}
 });
 
-program.hook("preAction", async (_program, command) => {
-	let top = command;
-	while (top.parent && top.parent !== program) top = top.parent;
-	if (skipsProjectLookup(top)) return;
-	const workspaceEntry =
+/**
+ * The commands that run at a workspace root and handle the workspace themselves, such as lists, search and
+ * statistics, which read every project in it. With `--project <key>` naming a parent project, one that mounts
+ * other projects, they see the parent as a workspace, so their lists include the projects it mounts.
+ * Every handler in this group, including any new subcommand of a command listed here, must handle a workspace
+ * context itself: calling requireProjectRoot() would answer "Choose a project" even under `--project <parent>`.
+ * Every other command works on one project's own records; the preAction hook below gives it that project.
+ * For both kinds, `--project .` means the workspace root's own records (set in the preSubcommand hook above).
+ */
+function handlesWorkspace(top: Command, command: Command, projectSelected: boolean): boolean {
+	// The board opens Workspace Overview at a workspace root, and the selected project's own Kanban board with --project.
+	if (top.name() === "board" && command.name() !== "export") return !projectSelected;
+	return (
 		top === browserCmd ||
 		[
 			"workspace",
@@ -1105,12 +1113,27 @@ program.hook("preAction", async (_program, command) => {
 			"overview",
 			"statistics",
 		].includes(top.name()) ||
-		(top.name() === "board" && command.name() !== "export") ||
 		(top.name() === "task" && (["list", "view", "flow"].includes(command.name()) || command === taskCmd)) ||
-		(top.name() === "draft" && command.name() === "list");
+		(top.name() === "draft" && command.name() === "list")
+	);
+}
+
+// Gives a command that works on one project's own records exactly one project. With --project it opens the
+// selected project alone, even when that project mounts other projects. At a workspace root without --project
+// it is refused, because the command cannot guess the project.
+program.hook("preAction", async (root, command) => {
+	let top = command;
+	while (top.parent && top.parent !== program) top = top.parent;
+	if (skipsProjectLookup(top)) return;
+	const projectSelected = root.opts().project !== undefined;
+	if (handlesWorkspace(top, command, projectSelected)) return;
+	if (projectSelected) {
+		process.env[BACKLOG_FORCE_PROJECT_ROOT_ENV] = "1";
+		return;
+	}
 	const { cwd } = await resolveRuntimeCwd();
 	const context = await findBacklogContext(cwd);
-	if (context?.kind === "workspace" && !workspaceEntry) {
+	if (context?.kind === "workspace") {
 		throw new Error(PROJECT_SELECTION_REQUIRED);
 	}
 });

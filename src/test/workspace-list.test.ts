@@ -4,6 +4,7 @@ import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -613,5 +614,58 @@ describe("workspace list and recursive discovery", () => {
 		expect(overview.exitCode, overview.stderr.toString()).toBe(0);
 		expect(overview.stdout.toString()).toContain("Acme Platform");
 		expect(overview.stdout.toString()).toContain("Commerce");
+	});
+
+	it("runs one-project commands on a parent named with --project and keeps its mounted projects in workspace reads", async () => {
+		// Commerce and the shop it mounts both own a WK-1, so a command that reached the shop would change it.
+		const shop = await createProject("commerce/shop", ["To Do", "Done"]);
+		const commerce = await createProject("commerce", ["To Do", "Done"]);
+		await shop.createTaskFromInput({ title: "Checkout cart drawer" });
+		await commerce.createTaskFromInput({ title: "Checkout price rules" });
+		await addConfiguredSubprojects(join(root, "commerce"), ["./shop"]);
+		await mkdir(join(root, "backlog"), { recursive: true });
+		await writeFile(join(root, "backlog", "config.yml"), "project_name: Acme\nprojects:\n  - ./commerce\n");
+		const shopFiles = async () =>
+			[...(await snapshotWorkspace())].filter(([path]) => path.startsWith(join("commerce", "shop")));
+		const shopBefore = await shopFiles();
+		const inCommerce = (...args: string[]) => cli(root, "--project", "commerce", ...args);
+		const exportPath = join(root, "commerce-board.md");
+
+		for (const args of [
+			["task", "create", "Checkout tax table"],
+			["task", "edit", "WK-1", "--notes", "Agreed with finance"],
+			["milestone", "add", "Spring sale"],
+			["draft", "create", "Gift cards"],
+			["doctor"],
+			["board", "export", exportPath],
+		]) {
+			const result = await inCommerce(...args);
+			expect(result.exitCode, `${args.join(" ")}: ${result.stderr.toString()}`).toBe(0);
+		}
+		expect((await commerce.filesystem.loadTask("WK-1"))?.implementationNotes).toBe("Agreed with finance");
+		expect((await commerce.filesystem.loadTask("WK-2"))?.title).toBe("Checkout tax table");
+		expect((await commerce.filesystem.listDrafts()).map((draft) => draft.title)).toEqual(["Gift cards"]);
+		expect((await inCommerce("milestone", "list", "--plain")).text()).toContain("Spring sale");
+		const exported = await Bun.file(exportPath).text();
+		expect(exported).toContain("Checkout price rules");
+		expect(exported).not.toContain("Checkout cart drawer");
+		expect(await shopFiles()).toEqual(shopBefore);
+		// Without a terminal these stop with their own message, after the project was chosen.
+		for (const args of [["cleanup"], ["board"]]) {
+			expect((await inCommerce(...args)).stderr.toString()).not.toContain("Choose a project");
+		}
+
+		// Lists, search, statistics and task flow still read the parent together with the shop it mounts.
+		const titles = ["Checkout cart drawer", "Checkout price rules", "Checkout tax table"];
+		const listed = (await inCommerce("task", "list", "--json")).json();
+		expect(listed.tasks.map((task: { title: string }) => task.title).sort()).toEqual(titles);
+		const found = (await inCommerce("search", "checkout", "--json")).json();
+		expect(found.results.map((result: { data: { title: string } }) => result.data.title).sort()).toEqual(titles);
+		const statistics = (await inCommerce("statistics", "--json")).json();
+		expect(statistics.summary.totalTasks).toBe(titles.length);
+		const flow = (await inCommerce("task", "flow", "--json")).json();
+		expect(flow.projects).toContainEqual(
+			expect.objectContaining({ project: "shop", nodes: [expect.objectContaining({ id: "WK-1" })] }),
+		);
 	});
 });

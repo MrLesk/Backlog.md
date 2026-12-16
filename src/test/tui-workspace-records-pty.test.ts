@@ -64,7 +64,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 );
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
-	"switches from a leaf board to the parent or root project's own tasks",
+	"opens a parent project's own board with --project and switches from a leaf board to the parent or root project's own tasks",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-switch-pty");
 		try {
@@ -82,6 +82,15 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 			}
 			await addConfiguredSubprojects(commerce, ["./shop"]);
 			await addConfiguredSubprojects(root, ["./commerce"]);
+
+			const parentBoard = await runCliInPseudoTerminal(getTestCliPath(), ["board", "--project", "commerce"], root, {
+				question: "[R]",
+				keys: "q",
+			});
+			expect(parentBoard.timedOut, parentBoard.output).toBe(false);
+			expect(parentBoard.exitCode, parentBoard.output).toBe(0);
+			expect(parentBoard.output).toContain("Pricing");
+			expect(parentBoard.output).not.toContain("Storefront");
 
 			for (const [keys, title] of [
 				["k", "Pricing"],

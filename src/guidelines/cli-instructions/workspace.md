@@ -5,7 +5,7 @@ This folder mounts nested Backlog projects recursively via `projects` in `backlo
 ### Choose where to work
 
 - Select a child with `backlog --project <key> agent-instructions` and keep that selector on each command. For example, `backlog --project <key> task list` shows the IDs to use with `backlog --project <key> task view <task-id>`.
-- Use `backlog --project .` for the workspace's own records. If a child also mounts projects, reads include its descendants. To edit that child's own tasks, run `backlog --project .` from its directory.
+- Use `backlog --project .` for the workspace's own records. If a child also mounts projects, these include its descendants with `--project <key>`: task, draft, doc and decision lists, `search`, `statistics`, `task flow`, and task, doc and decision `view`. Every other command works on that child's own records.
 - For Groma, match checkout paths in `backlog workspace list` and `groma project list`. The keys can differ. Use `groma --in <groma-key> view <element-id> --plain` for a child and omit `--in` for the root. See `groma agent-instructions backlog` for linking work.
 - Aggregate reads across all mounted projects from the workspace root:
   - `backlog statistics` (`--section summary|actions|flow|portfolio`, `--days 30`, `--max-count 5`, or `--json`) aggregates pipeline flow, velocity, unblockers, and portfolio health
