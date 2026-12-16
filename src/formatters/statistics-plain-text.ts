@@ -27,11 +27,6 @@ function miniSparkline(values: readonly number[]): string {
 		.join("");
 }
 
-function formatTaskAttribution(ref: Pick<StatisticsTaskRef, "id" | "projectId" | "treePath">): string {
-	if (!ref.projectId || ref.projectId === ".") return ref.id;
-	return `[${ref.treePath || ref.projectId}] ${ref.id}`;
-}
-
 function formatSignedDelta(delta: number): string {
 	if (delta > 0) return `+${delta} (scope expanding)`;
 	if (delta < 0) return `${delta} (burning down)`;
@@ -102,6 +97,14 @@ function appendActionsSections(
 	options?: FormatStatisticsPlainTextOptions,
 ): void {
 	const { summary, waiting, bottlenecks, rigor } = snapshot;
+	const paths = new Map(snapshot.portfolio?.nodes.map((node) => [node.id, node.treePath]));
+	function projectTag(projectId?: string): string {
+		if (snapshot.scope.kind !== "workspace" || !projectId) return "";
+		return `[${paths.get(projectId) ?? projectId}] `;
+	}
+	function formatTaskAttribution(ref: Pick<StatisticsTaskRef, "id" | "projectId">): string {
+		return projectTag(ref.projectId) + ref.id;
+	}
 
 	lines.push("Next (Live Action Queue):");
 	lines.push(
@@ -147,7 +150,7 @@ function appendActionsSections(
 		if (waiting.proposedDecisionsCount > 0) {
 			lines.push(`  Proposed Decisions: ${waiting.proposedDecisionsCount}`);
 			appendPlainList(lines, waiting.decisions, 3, options, "    ", (dec) => {
-				const prefix = dec.projectId && dec.projectId !== "." ? `[${dec.projectId}] ` : "";
+				const prefix = projectTag(dec.projectId);
 				return `* ${prefix}${dec.id}: ${dec.title} (${dec.waitingDays}d)`;
 			});
 		}
@@ -170,7 +173,7 @@ function appendActionsSections(
 		lines.push("", `Drafts to Triage (${waiting.draftCount}):`);
 		lines.push(`  Oldest draft: ${waiting.oldestDraftDays}d · promote ready drafts or archive discarded ideas`);
 		appendPlainList(lines, waiting.drafts, 5, options, "    ", (draft) => {
-			const prefix = draft.projectId && draft.projectId !== "." ? `[${draft.projectId}] ` : "";
+			const prefix = projectTag(draft.projectId);
 			return `- ${prefix}${draft.id}: ${draft.title} (${draft.ageDays}d)`;
 		});
 	}
@@ -213,7 +216,7 @@ function appendActionsSections(
 			`  Active File Collisions (${rigor.collisionPairs.length} ${rigor.collisionPairs.length === 1 ? "pair" : "pairs"}):`,
 		);
 		appendPlainList(lines, rigor.collisionPairs, 4, options, "    ", (pair) => {
-			const prefix = pair.projectId && pair.projectId !== "." ? `[${pair.projectId}] ` : "";
+			const prefix = projectTag(pair.projectId);
 			return `! ${prefix}${pair.taskA} <-> ${pair.taskB}: ${pair.sharedFiles.join(", ")}`;
 		});
 	}

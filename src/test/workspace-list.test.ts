@@ -865,6 +865,20 @@ describe("lists scoped to a parent project with --project", () => {
 			expect(selected.text().trim()).toBe(entry.projectName);
 		}
 
+		const stats = (await cli(root, "--project", "commerce", "statistics", "--json")).json();
+		expect(stats.scope.id).toBe("commerce");
+		const scopedReport = (await cli(root, "--project", "commerce", "statistics", "--plain")).text();
+		const fullReport = (await cli(root, "statistics", "--plain")).text();
+		for (const tag of ["[commerce]", "[commerce/shop]"]) {
+			for (const report of [scopedReport, fullReport]) {
+				expect(report).toContain(`${tag} decision-1`);
+				expect(report).toContain(`${tag} DRAFT-1`);
+			}
+		}
+		expect(fullReport).toContain("[.] decision-1");
+		const single = (await cli(root, "--project", ".", "statistics", "--plain")).text();
+		expect(single).not.toContain("[.]");
+
 		const flow = (await cli(root, "--project", "commerce", "task", "flow", "--json")).json();
 		expect(flow.projects.map((project: { project: string }) => project.project)).toEqual(["commerce", "shop"]);
 		// Inside the parent's own folder, the parent is the workspace, so its own records stay ".".
