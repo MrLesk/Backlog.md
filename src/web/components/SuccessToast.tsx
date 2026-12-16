@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../contexts/I18nContext";
-import { CloseIcon, IconButton, supportsCssAnimationExit } from "./ui";
+import { CloseIcon, IconButton, onExitAnimation, supportsCssAnimationExit } from "./ui";
 
 interface SuccessToastProps {
 	message: string;
@@ -11,6 +11,7 @@ interface SuccessToastProps {
 
 export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
 	const { t } = useI18n();
+	const toast = useRef<HTMLDivElement>(null);
 	const [closing, setClosing] = useState(false);
 	const onDismissRef = useRef(onDismiss);
 	onDismissRef.current = onDismiss;
@@ -20,9 +21,8 @@ export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
 	}, [message]);
 
 	useEffect(() => {
-		if (!closing) return;
-		const timer = window.setTimeout(() => onDismissRef.current(), 180);
-		return () => window.clearTimeout(timer);
+		if (!closing || !toast.current) return;
+		return onExitAnimation(toast.current, () => onDismissRef.current(), 180);
 	}, [closing]);
 
 	const handleDismiss = () => {
@@ -36,11 +36,7 @@ export function SuccessToast({ message, onDismiss, icon }: SuccessToastProps) {
 	return (
 		<div
 			data-state={closing ? "closed" : "open"}
-			onAnimationEnd={(event) => {
-				if (closing && event.target === event.currentTarget) {
-					onDismissRef.current();
-				}
-			}}
+			ref={toast}
 			className="ui-toast fixed top-4 right-4 z-50 flex items-center gap-2.5 rounded-control border border-ink bg-ink px-3.5 py-2.5 text-[13px] text-on-ink shadow-lg transition-colors duration-200"
 		>
 			{icon || <span className="size-1.5 shrink-0 rounded-circle bg-on-ink" />}

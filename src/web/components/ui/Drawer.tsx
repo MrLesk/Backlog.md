@@ -21,8 +21,14 @@ export interface DrawerProps {
  * Shared animated side-panel / drawer primitive with backdrop fade, GPU `translate3d` slide-in/out,
  * backdrop click dismissal, and Escape-to-close handling.
  */
-export function Drawer({
-	open,
+export function Drawer(props: DrawerProps) {
+	const presence = usePresence(props.open, 250);
+	return <DrawerSurface {...props} presence={presence} />;
+}
+
+/** Use when the caller must also release its own state after the panel exits. */
+export function DrawerSurface({
+	presence: { isPresent, state, ref },
 	onClose,
 	label,
 	side = "right",
@@ -35,8 +41,7 @@ export function Drawer({
 	tabIndex = -1,
 	onKeyDown,
 	children,
-}: DrawerProps) {
-	const { isPresent, state, ref } = usePresence<HTMLElement>(open, 250);
+}: Omit<DrawerProps, "open"> & { presence: ReturnType<typeof usePresence> }) {
 	if (!isPresent) return null;
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {

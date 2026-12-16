@@ -93,15 +93,20 @@ export function onExitAnimation(node: HTMLElement, finish: () => void, timeout: 
 		return;
 	}
 
+	const complete = () => {
+		cleanup();
+		finish();
+	};
 	const handleEnd = (event: AnimationEvent) => {
-		if (event.target === node && event.animationName === animationName) finish();
+		if (event.target === node && event.animationName === animationName) complete();
 	};
 	node.addEventListener("animationend", handleEnd);
 	node.addEventListener("animationcancel", handleEnd);
-	const timer = window.setTimeout(finish, timeout);
-	return () => {
+	const timer = window.setTimeout(complete, timeout);
+	function cleanup() {
 		node.removeEventListener("animationend", handleEnd);
 		node.removeEventListener("animationcancel", handleEnd);
 		window.clearTimeout(timer);
-	};
+	}
+	return cleanup;
 }

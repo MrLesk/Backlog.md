@@ -12,7 +12,8 @@ import { DecisionReviewActions, useDecisionReview } from "./DecisionReview";
 import { DecisionStatusBadge } from "./DecisionStatus";
 import { ProjectMark } from "./ProjectMark";
 import StoredDate from "./StoredDate";
-import { ButtonAnchor, ButtonLink, CloseIcon, ExpandIcon, IconButton, Drawer, useLatestDefined } from "./ui";
+import { ButtonAnchor, ButtonLink, CloseIcon, ExpandIcon, IconButton, useLatestDefined, usePresence } from "./ui";
+import { DrawerSurface } from "./ui/Drawer";
 
 interface DecisionReviewDrawerProps {
 	decision: Decision | null;
@@ -24,21 +25,23 @@ interface DecisionReviewDrawerProps {
 
 /** An overview row can belong to a different project from the surrounding page. Scope reads and writes together. */
 export default function DecisionReviewDrawer(props: DecisionReviewDrawerProps) {
-	const decision = useLatestDefined(props.decision);
-	const project = useLatestDefined(props.decision ? (props.project ?? null) : null) ?? props.project;
+	const presence = usePresence(props.decision !== null, 250);
+	const shown = useLatestDefined(props.decision ? { decision: props.decision, project: props.project } : null);
 	const { canWrite } = useBrowserAccess();
-	if (!decision) return null;
-	const open = props.decision !== null;
-	if (!project || !canWrite) return <ReviewPanel {...props} open={open} project={project} decision={decision} />;
+	if (!presence.isPresent || !shown) return null;
+	const { project, decision } = shown;
+	const panel = <ReviewPanel key={decision.id} {...props} {...shown} presence={presence} />;
+	if (!project || !canWrite) return panel;
 	const shared = project.id === ".";
 	return (
 		<BrowserAccessProvider key={project.id} projectId={shared ? undefined : project.id} workspaceRecords={shared}>
-			<ReviewPanel {...props} open={open} project={project} decision={decision} />
+			{panel}
 		</BrowserAccessProvider>
 	);
 }
 
-function ReviewPanel({ open, decision, project, dateFormat, onClose, onResolved }: DecisionReviewDrawerProps & { open: boolean; decision: Decision }) {
+function ReviewPanel({ presence, decision, project, dateFormat, onClose, onResolved }: DecisionReviewDrawerProps & { presence: ReturnType<typeof usePresence>; decision: Decision }) {
+	const open = presence.state === "open";
 	const { projectId } = useBrowserAccess();
 	const { t } = useI18n();
 	const owner = usePageOwner();
@@ -70,7 +73,7 @@ function ReviewPanel({ open, decision, project, dateFormat, onClose, onResolved 
 	}, [open]);
 
 	return (
-		<Drawer open={open} onClose={onClose} closeDisabled={saving} panelRef={panel} label={`${decision.id}: ${decision.title}`}>
+		<DrawerSurface presence={presence} onClose={onClose} closeDisabled={saving} panelRef={panel} label={`${decision.id}: ${decision.title}`}>
 			<header className="flex min-h-13 shrink-0 items-center gap-3 border-b border-line-soft px-4 py-2 sm:px-6">
 				<div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
 					{name && (
@@ -99,6 +102,6 @@ function ReviewPanel({ open, decision, project, dateFormat, onClose, onResolved 
 				<StoredDate className="text-xs text-ink-3" value={decision.date} dateFormat={dateFormat ?? project?.overview?.dateFormat} compact />
 				<DecisionReviewActions review={review} />
 			</footer>
-		</Drawer>
+		</DrawerSurface>
 	);
 }

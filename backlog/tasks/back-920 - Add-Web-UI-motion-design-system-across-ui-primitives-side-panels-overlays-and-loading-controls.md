@@ -7,9 +7,9 @@ status: Done
 assignee:
   - '@antigravity'
 created_date: '2026-12-11T07:05:11Z'
-updated_date: '2026-12-16T07:20:27Z'
+updated_date: '2026-12-16T07:25:25Z'
 field_updated_at:
-  content: '2026-12-16T07:20:27.075Z'
+  content: '2026-12-16T07:25:25.162Z'
 labels: []
 dependencies: []
 references:
@@ -112,6 +112,8 @@ Build a cohesive motion and animation system into src/web/components/ui/ and src
 Test plan: (1) Presence/Drawer/Collapsible exit lifecycle and reduced-motion rules: without animation support or under prefers-reduced-motion overlays unmount synchronously, while with CSS animations enabled data-state transitions from open to closed and unmounts on animationend. (2) Button/IconButton/SelectPopover loading contract: loading sets aria-busy, disables duplicate clicks, and renders SpinnerIcon. (3) SegmentedControl gliding thumb: preserves button semantics while rendering an aria-hidden sliding indicator.
 
 Resumed on current main. Fixed the interrupted entrance case, kept linked task panels mounted for exit, prevented stale record content while loading, and kept spinners running. Types, Biome and 72 focused browser tests passed, including an entrance cancellation regression that failed before the fix.
+
+Final review paired closing decisions with their project, released review state after exit and shared one-shot animation completion with toasts. Types, Biome and 57 affected tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
