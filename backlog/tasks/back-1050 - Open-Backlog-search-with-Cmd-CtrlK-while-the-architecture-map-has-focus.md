@@ -4,6 +4,9 @@ title: Open Backlog search with Cmd/Ctrl+K while the architecture map has focus
 status: To Do
 assignee: []
 created_date: '2026-12-15T22:23:45Z'
+updated_date: '2026-12-16T02:06:51Z'
+field_updated_at:
+  content: '2026-12-16T02:06:51.675Z'
 labels: []
 dependencies: []
 references:
@@ -27,6 +30,7 @@ On the architecture page the map runs in a frame. After a person clicks the map,
 - [ ] #2 The same request from another origin is ignored.
 - [ ] #3 Search does not open from the map when the browser cannot search.
 - [ ] #4 Cmd/Ctrl+K and the search button work as before on every other page.
+- [ ] #5 The architecture page's frame address adds search=backlog next to embed and theme, so a Groma map hands Cmd/Ctrl+K to Backlog only when this Backlog listens for it; a map without that parameter keeps its own search.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -35,3 +39,9 @@ On the architecture page the map runs in a frame. After a person clicks the map,
 - [ ] #2 bun run check . passes when formatting/linting touched
 - [ ] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Groma side: TASK-743 (MrLesk/groma.md). The map sends { gromaOpenSearch: true } to Backlog's origin on Cmd+K or Ctrl+K, only when its address has both embed=backlog and search=backlog. The contract is documented in Groma's docs/viewers/web/index.md under 'Backlog's search'. Backlog builds the frame address in src/web/components/ArchitecturePage.tsx.
+<!-- SECTION:NOTES:END -->
