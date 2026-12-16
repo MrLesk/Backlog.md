@@ -762,6 +762,29 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it("counts every task and respects manual sibling order at each level of a board column", async () => {
+		const { task: parent } = await core.createTaskFromInput({ title: "Checkout" });
+		const { task: later } = await core.createTaskFromInput({
+			title: "Receipt",
+			parentTaskId: parent.id,
+			ordinal: 2000,
+		});
+		await core.createTaskFromInput({ title: "Payment", parentTaskId: parent.id, ordinal: 1000 });
+		await core.createTaskFromInput({ title: "Email", parentTaskId: later.id });
+		const harness = createHeadlessHarness();
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Receipt"));
+			const board = harness.getText();
+			expect(board.match(/Checkout|Payment|Receipt|Email/g)).toEqual(["Checkout", "Payment", "Receipt", "Email"]);
+			expect(board).toContain("To Do (4)");
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
 	it("keeps subtask IDs and titles visible in the list and on the board at 80 columns", async () => {
 		const parent = await core.createTaskFromInput({
 			title: "Totals",

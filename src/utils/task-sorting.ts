@@ -97,27 +97,17 @@ export function sortByPriority<T extends { id: string; priority?: string }>(
 /**
  * Sort an array of tasks by their ordinal property, then by task ID.
  * Tasks with ordinal values come before tasks without.
- * Tasks with the same ordinal (or both undefined) are sorted by task ID.
+ * Equal ordinals fall back to task ID. The terminal board lists completed roots newest ID first.
  */
-export function sortByOrdinal<T extends { id: string; ordinal?: number }>(items: T[]): T[] {
+export function sortByOrdinal<T extends { id: string; ordinal?: number }>(
+	items: readonly T[],
+	idOrder: "ascending" | "descending" = "ascending",
+): T[] {
 	return [...items].sort((a, b) => {
-		// Tasks with ordinal come before tasks without
-		if (a.ordinal !== undefined && b.ordinal === undefined) {
-			return -1;
-		}
-		if (a.ordinal === undefined && b.ordinal !== undefined) {
-			return 1;
-		}
-
-		// Both have ordinals - sort by ordinal value
-		if (a.ordinal !== undefined && b.ordinal !== undefined) {
-			if (a.ordinal !== b.ordinal) {
-				return a.ordinal - b.ordinal;
-			}
-		}
-
-		// Same ordinal (or both undefined) - sort by task ID
-		return compareTaskIds(a.id, b.id);
+		const left = a.ordinal ?? Number.POSITIVE_INFINITY;
+		const right = b.ordinal ?? Number.POSITIVE_INFINITY;
+		if (left !== right) return left - right;
+		return idOrder === "descending" ? compareTaskIds(b.id, a.id) : compareTaskIds(a.id, b.id);
 	});
 }
 
@@ -168,7 +158,7 @@ type TaskSorter = <T extends SortableTask>(items: T[], priorityOrder?: readonly 
 const TASK_SORTERS = new Map<string, TaskSorter>([
 	["priority", sortByPriority],
 	["id", sortByTaskId],
-	["ordinal", sortByOrdinal],
+	["ordinal", (items) => sortByOrdinal(items)],
 ]);
 
 export const TASK_SORT_FIELDS = [...TASK_SORTERS.keys()];

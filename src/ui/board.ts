@@ -13,7 +13,8 @@ import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
-import { compareTaskIds, sortTasks } from "../utils/task-sorting.ts";
+import { sortByOrdinal, sortTasks } from "../utils/task-sorting.ts";
+import { createTaskHierarchy, findTopLevelTasks } from "../utils/task-subtasks.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 import { taskContentSignature } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
@@ -126,51 +127,20 @@ type ColumnView = {
 	highlightedIndex?: number;
 };
 
-function buildColumnTasks(items: Task[], byId: Map<string, Task>, completed: boolean): Task[] {
-	const topLevel: Task[] = [];
-	const childrenByParent = new Map<string, Task[]>();
-	const sorted = items.slice().sort((a, b) => {
-		// Use ordinal for custom sorting if available
-		const aOrd = a.ordinal;
-		const bOrd = b.ordinal;
-
-		// If both have ordinals, compare them
-		if (typeof aOrd === "number" && typeof bOrd === "number") {
-			if (aOrd !== bOrd) return aOrd - bOrd;
-		} else if (typeof aOrd === "number") {
-			// Only A has ordinal -> A comes first
-			return -1;
-		} else if (typeof bOrd === "number") {
-			// Only B has ordinal -> B comes first
-			return 1;
-		}
-
-		if (completed) {
-			return compareTaskIds(b.id, a.id);
-		}
-
-		return compareTaskIds(a.id, b.id);
-	});
-
-	for (const task of sorted) {
-		const parent = task.parentTaskId ? byId.get(task.parentTaskId) : undefined;
-		if (parent && parent.status === task.status) {
-			const existing = childrenByParent.get(parent.id) ?? [];
-			existing.push(task);
-			childrenByParent.set(parent.id, existing);
-			continue;
-		}
-		topLevel.push(task);
-	}
-
+function buildColumnTasks(items: Task[], completed: boolean): Task[] {
+	const hierarchy = createTaskHierarchy(items);
+	const roots = findTopLevelTasks(items, hierarchy);
+	const pending = sortByOrdinal(roots, completed ? "descending" : "ascending").reverse();
 	const ordered: Task[] = [];
-	for (const task of topLevel) {
-		ordered.push(task);
-		const subs = childrenByParent.get(task.id) ?? [];
-		subs.sort((a, b) => compareTaskIds(a.id, b.id));
-		ordered.push(...subs);
-	}
+	const shown = new Set<Task>();
 
+	// Visit each parent before its children, even when hand-edited links form a cycle.
+	for (let task = pending.pop(); task; task = pending.pop()) {
+		if (shown.has(task)) continue;
+		shown.add(task);
+		ordered.push(task);
+		pending.push(...sortByOrdinal(hierarchy.subtasksOf(task)).reverse());
+	}
 	return ordered;
 }
 
@@ -180,11 +150,10 @@ export function prepareBoardColumns(
 	columnOrder = configuredStatuses,
 ): ColumnData[] {
 	const { orderedStatuses, groupedTasks } = buildKanbanStatusGroups(tasks, columnOrder);
-	const byId = new Map<string, Task>(tasks.map((task) => [task.id, task]));
 
 	return orderedStatuses.map((status) => {
 		const items = groupedTasks.get(status) ?? [];
-		const orderedTasks = buildColumnTasks(items, byId, isTerminalStatus(status, configuredStatuses));
+		const orderedTasks = buildColumnTasks(items, isTerminalStatus(status, configuredStatuses));
 		return { status, tasks: orderedTasks };
 	});
 }
