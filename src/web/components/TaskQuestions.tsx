@@ -45,6 +45,12 @@ function QuestionForm({ index, onSave }: { index?: number; onSave: Props["onSave
 		<form onSubmit={submit} className="flex flex-col gap-1">
 			<div className="flex flex-wrap items-start gap-2">
 				<textarea rows={1} value={text} onChange={(e) => setText(e.target.value)}
+					onKeyDown={(event) => {
+						if (!asking && text && event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+						}
+					}}
 					disabled={saving} aria-label={asking ? t("taskDetails.question") : t("taskDetails.answerQuestion", { index })}
 					placeholder={asking ? t("taskDetails.askPlaceholder") : t("taskDetails.answerPlaceholder")}
 					className="min-h-9 min-w-[8rem] flex-1 resize-y rounded-control border border-line bg-paper px-3 py-1.5 text-sm text-ink placeholder:text-ink-3 focus-ring" />

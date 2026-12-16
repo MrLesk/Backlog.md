@@ -1433,6 +1433,24 @@ describe("task detail routes", () => {
 		}
 	});
 
+	it("keeps a typed answer on Escape until the answer is empty", async () => {
+		const task = tasks[0]!;
+		task.questions = [{ index: 1, body: "Which date?", createdDate: "2026-03-01" }];
+		try {
+			const container = await renderApp("/tasks?task=BACK-101");
+			const answer = container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Answer Q1']")!;
+			await act(async () => setNativeInputValue(answer, "Today"));
+			await press(answer, "Escape");
+			expect(answer.isConnected).toBe(true);
+			expect(answer.value).toBe("Today");
+			await act(async () => setNativeInputValue(answer, ""));
+			await press(answer, "Escape");
+			expect(taskPageOf(container)).toBeNull();
+		} finally {
+			delete task.questions;
+		}
+	});
+
 	it("returns focus to Needs feedback when a live answer removes the row that opened the task", async () => {
 		const task = tasks[0];
 		const savedResult = searchResults[0];
