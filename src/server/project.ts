@@ -4,7 +4,7 @@ import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError 
 import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
 import type { ContentStore } from "../core/content-store.ts";
 import { readTaskReferences } from "../core/groma-references.ts";
-import { initializeProject } from "../core/init.ts";
+import { defaultProjectName, initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
 import { normalizeSearchRequest } from "../core/search-filters.ts";
@@ -1382,6 +1382,7 @@ export class BrowserProject {
 			const backlogResolution = this.core.filesystem.resolveBacklogDirectoryInfo();
 			return Response.json({
 				initialized: !!config,
+				defaultProjectName: defaultProjectName(this.core.filesystem.rootDir, config),
 				projectPath: this.core.filesystem.rootDir,
 				backlogDirectory: backlogResolution.backlogDir,
 				backlogDirectorySource: backlogResolution.source,
@@ -1392,6 +1393,7 @@ export class BrowserProject {
 			console.error("Error getting status:", error);
 			return Response.json({
 				initialized: false,
+				defaultProjectName: defaultProjectName(this.core.filesystem.rootDir),
 				projectPath: this.core.filesystem.rootDir,
 				backlogDirectory: null,
 				backlogDirectorySource: null,

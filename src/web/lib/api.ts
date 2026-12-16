@@ -128,6 +128,7 @@ export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
 	};
 
 export interface InitializationStatus {
+	defaultProjectName: string;
 	initialized: boolean;
 	projectPath: string;
 	backlogDirectory?: string | null;

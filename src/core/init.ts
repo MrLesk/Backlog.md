@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import {
 	type AgentInstructionWriteResult,
 	addAgentInstructions,
@@ -10,6 +11,11 @@ import { normalizeBrowserHostname } from "../utils/browser-host.ts";
 import { getTaskPrefixError } from "../utils/prefix-config.ts";
 import type { Core } from "./backlog.ts";
 import { applyFilesystemOnlyCascade } from "./config-schema.ts";
+
+/** At a filesystem root the folder name is empty, so the user must supply one. */
+export function defaultProjectName(folder: string, config?: BacklogConfig | null): string {
+	return config?.projectName || basename(folder);
+}
 
 export function formatAgentInstructionResults(results: AgentInstructionWriteResult[]): string {
 	const labels: Array<[AgentInstructionWriteResult["action"], string]> = [

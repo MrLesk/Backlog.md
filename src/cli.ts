@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
@@ -56,7 +56,7 @@ import {
 	type DuplicateRepairPlan,
 	findLocalDuplicateTaskIds,
 } from "./core/duplicate-task-repair.ts";
-import { initializeProject } from "./core/init.ts";
+import { defaultProjectName, initializeProject } from "./core/init.ts";
 import {
 	buildMilestoneBuckets,
 	collectArchivedMilestoneKeys,
@@ -1246,8 +1246,7 @@ addHelpSchema(program.command("init [projectName]"), {
 						return;
 					}
 					// Offer the existing name on re-initialization, otherwise the folder name.
-					// basename is empty only at a filesystem root, where a typed name is required.
-					const defaultName = existingConfig?.projectName || basename(cwd);
+					const defaultName = defaultProjectName(cwd, existingConfig);
 					const enteredName = await clack.text({
 						message: defaultName ? `Project name (default: ${defaultName}):` : "Project name:",
 						defaultValue: defaultName || undefined,
@@ -4219,7 +4218,7 @@ boardCmd
 			loadingScreen?.close();
 
 			// Get project name from config or use directory name
-			const projectName = config?.projectName || basename(cwd);
+			const projectName = defaultProjectName(cwd, config);
 
 			if (options.readme) {
 				const exportVersion = options.exportVersion || version;

@@ -29,13 +29,6 @@ const INITIAL_ADVANCED_CONFIG: AdvancedInitConfig = {
 	autoOpenBrowser: DEFAULT_INIT_CONFIG.autoOpenBrowser,
 };
 
-function inferProjectNameFromPath(projectPath?: string | null): string {
-	if (!projectPath) return "";
-	const cleaned = projectPath.replace(/[\\/]+$/g, "");
-	const segments = cleaned.split(/[\\/]/).filter(Boolean);
-	return segments[segments.length - 1] ?? "";
-}
-
 function normalizeRelativeBacklogDirectory(value: string): string | null {
 	const trimmed = value.trim();
 	if (!trimmed) return null;
@@ -71,10 +64,7 @@ const InitializationScreen: React.FC<InitializationScreenProps> = ({ onInitializ
 				const status = await apiClient.checkStatus();
 				if (!active || status.initialized) return;
 				setProjectPath(status.projectPath || null);
-				if (!userEditedProjectName.current) {
-					const suggestedName = inferProjectNameFromPath(status.projectPath);
-					if (suggestedName) setProjectName(suggestedName);
-				}
+				if (!userEditedProjectName.current) setProjectName(status.defaultProjectName);
 				const suggestedSource = status.backlogDirectorySource ?? "backlog";
 				const suggestedDirectory = status.backlogDirectory ?? "backlog";
 				setBacklogDirectorySource(suggestedSource);
