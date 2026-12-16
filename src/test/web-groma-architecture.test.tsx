@@ -105,11 +105,11 @@ function renderWithProviders(ui: ReactNode, initialTheme: "light" | "dark" = "da
 	});
 }
 
-async function sendMapMessage(data: object) {
+async function sendMapMessage(data: object, origin = window.location.origin) {
 	await act(async () => {
 		window.dispatchEvent(
 			new window.MessageEvent("message", {
-				origin: window.location.origin,
+				origin,
 				source: document.querySelector("iframe")?.contentWindow,
 				data,
 			}),
@@ -418,7 +418,7 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		});
 		const iframe = document.querySelector("iframe");
 		expect(iframe).not.toBeNull();
-		expect(iframe?.getAttribute("src")).toBe("/plugins/groma/?embed=backlog&theme=backlog-dark");
+		expect(iframe?.getAttribute("src")).toBe("/plugins/groma/?embed=backlog&search=backlog&theme=backlog-dark");
 	});
 
 	it("offers only manual recovery when the server does not allow global upgrades", async () => {
@@ -496,9 +496,13 @@ describe("Architecture navigation and Groma onboarding states", () => {
 		};
 		globalThis.fetch = (async () => new Response(JSON.stringify(readyStatus))) as unknown as typeof fetch;
 
-		await renderWithProviders(<ArchitecturePage />, "light");
+		await renderWithProviders(<><SideNavigation /><ArchitecturePage /></>, "light");
 		const iframe = document.querySelector("iframe");
 		expect(iframe).not.toBeNull();
-		expect(iframe?.getAttribute("src")).toBe("/plugins/groma/?embed=backlog&theme=backlog-light");
+		expect(iframe?.getAttribute("src")).toBe("/plugins/groma/?embed=backlog&search=backlog&theme=backlog-light");
+		await sendMapMessage({ gromaOpenSearch: true }, "https://another.example");
+		expect(document.querySelector('input[type="search"]')).toBeNull();
+		await sendMapMessage({ gromaOpenSearch: true });
+		expect(document.querySelector('input[type="search"]')).toBeTruthy();
 	});
 });

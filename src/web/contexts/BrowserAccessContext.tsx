@@ -42,6 +42,8 @@ export function BrowserAccessProvider({
 }
 
 export function useBrowserAccess() {
-	return useContext(BrowserAccessContext);
+	const access = useContext(BrowserAccessContext);
+	const { tasks, docs, decisions } = access.sections;
+	return { ...access, canSearch: tasks || docs || decisions };
 }
 

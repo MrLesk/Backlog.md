@@ -131,9 +131,8 @@ const SideNavigation = memo(function SideNavigation({
 	const workspace = useWorkspace();
 	const inWorkspace = workspace !== null;
 	const selectedProject = workspace?.projects.find(project => project.id === workspace.selectedId);
-	const { canWrite, sections } = useBrowserAccess();
+	const { canWrite, sections, canSearch } = useBrowserAccess();
 	const { t } = useI18n();
-	const canSearch = sections.tasks || sections.docs || sections.decisions;
 	const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
 		const saved = localStorage.getItem('sideNavCollapsed');
 		return saved ? JSON.parse(saved) : false;
@@ -170,8 +169,17 @@ const SideNavigation = memo(function SideNavigation({
 			openSearch();
 		};
 
+		const handleMapShortcut = (event: MessageEvent) => {
+			if (event.origin !== window.location.origin || event.data?.gromaOpenSearch !== true) return;
+			const map = document.querySelector<HTMLIFrameElement>('iframe[data-groma-map]');
+			if (event.source && event.source === map?.contentWindow) openSearch();
+		};
 		document.addEventListener('keydown', handleKeyDown);
-		return () => document.removeEventListener('keydown', handleKeyDown);
+		window.addEventListener('message', handleMapShortcut);
+		return () => {
+			document.removeEventListener('keydown', handleKeyDown);
+			window.removeEventListener('message', handleMapShortcut);
+		};
 	}, [canSearch, openSearch]);
 
 	const toggleCollapse = useCallback(() => setDesktopCollapsed(!isCollapsed), [isCollapsed]);

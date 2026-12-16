@@ -207,7 +207,7 @@ function useGromaTaskDock(iframeRef: RefObject<HTMLIFrameElement | null>, dock: 
 export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	const { theme } = useTheme();
 	const { t } = useI18n();
-	const { canWrite } = useBrowserAccess();
+	const { canWrite, canSearch } = useBrowserAccess();
 	const workspace = useWorkspace();
 	const location = useAddressBarLocation();
 	const navigate = useNavigate();
@@ -286,10 +286,11 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 			: `${GROMA_PLUGIN_PREFIX}/`;
 		const params = new URLSearchParams({
 			embed: "backlog",
+			...(canSearch && { search: "backlog" }),
 			theme: gromaThemeId(initialThemeRef.current),
 		});
 		return `${path}?${params}${elementSearch ? `&${elementSearch}` : ""}`;
-	}, [mountKey, setupStarted, elementSearch]);
+	}, [mountKey, setupStarted, elementSearch, canSearch]);
 
 	// Safari paints the iframe white before its styles arrive. Keep the themed panel visible and the map sized.
 	const frameReady = loadedFrame?.src === iframeSrc;
@@ -389,6 +390,7 @@ export default function ArchitecturePage({ projectId }: ArchitecturePageProps) {
 	return (
 		<iframe
 			ref={iframeRef}
+			data-groma-map
 			title={t("nav.architectureMap")}
 			src={iframeSrc}
 			style={{ visibility: frameReady ? "visible" : "hidden" }}
