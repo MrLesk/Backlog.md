@@ -1,12 +1,12 @@
 import { box, list } from "neo-neo-bblessed";
 import { Core } from "../core/backlog.ts";
+import type { SearchCommandOptions, TaskListOptions } from "../core/project-list-queries.ts";
 import {
 	collectSuperprojectSearchHits,
 	collectSuperprojectTasks,
 	formatScopeTag,
 	type ScopedSearchHit,
 	type ScopedTask,
-	type SuperprojectFilterOptions,
 	searchResultLabel,
 } from "../core/superproject-queries.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
@@ -16,6 +16,7 @@ import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import { formatTaskPlainText } from "../formatters/task-plain-text.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
 import { documentBodyForDisplay } from "../markdown/document-title.ts";
+import type { SearchResultType } from "../types/index.ts";
 import { relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
@@ -138,7 +139,7 @@ function createWorkspaceSplitChrome(
 
 export async function runSuperprojectTasksTui(
 	superprojectRoot: string,
-	initialOptions: SuperprojectFilterOptions = {},
+	initialOptions: TaskListOptions = {},
 ): Promise<void> {
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
@@ -382,13 +383,14 @@ function isSameSearchHit(a: ScopedSearchHit, b: ScopedSearchHit): boolean {
 export async function runSuperprojectSearchTui(
 	superprojectRoot: string,
 	initialQuery: string | undefined,
-	options: { type?: unknown; status?: unknown; excludeStatus?: unknown; limit?: unknown } = {},
+	options: SearchCommandOptions,
+	types: SearchResultType[],
 ): Promise<void> {
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
 	let queryText = (initialQuery ?? "").trim();
 	let hits = await backgroundRefresh.run(true, () =>
-		collectSuperprojectSearchHits(superprojectRoot, queryText, options),
+		collectSuperprojectSearchHits(superprojectRoot, queryText, options, types),
 	);
 
 	type SearchRoute = { type: "quit" } | { type: "overview" } | { type: "open-task"; hit: ScopedSearchHit };
@@ -446,7 +448,7 @@ export async function runSuperprojectSearchTui(
 		let settled = false;
 		const stopWatching = watchTerminalWorkspace(superprojectRoot, async () => {
 			const text = queryText;
-			const next = await collectSuperprojectSearchHits(superprojectRoot, text, options);
+			const next = await collectSuperprojectSearchHits(superprojectRoot, text, options, types);
 			if (settled || text !== queryText) return;
 			const selected = hits[hitList.selected ?? 0];
 			hits = next;
@@ -490,7 +492,7 @@ export async function runSuperprojectSearchTui(
 			editing = false;
 			if (next !== null) {
 				queryText = next;
-				hits = await collectSuperprojectSearchHits(superprojectRoot, queryText, options);
+				hits = await collectSuperprojectSearchHits(superprojectRoot, queryText, options, types);
 				renderAll();
 				syncPreview();
 			}

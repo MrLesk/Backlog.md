@@ -5,16 +5,26 @@ import type {
 	Document,
 	DocumentSearchResult,
 	SearchResult,
+	SearchResultType,
 	Task,
 } from "../types/index.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import { matchesLabelFilter } from "../utils/label-filter.ts";
 import { collectDescendantIds } from "../utils/subproject-tree.ts";
-import { taskIdsEqual } from "../utils/task-path.ts";
 import { sortTasks } from "../utils/task-sorting.ts";
 import { Core, RecordRefusedError } from "./backlog.ts";
-import { loadSearchListItems, loadTaskListItems, type SearchListItem, type TaskListItem } from "./task-detail.ts";
-import { readProjectTaskList } from "./workspace.ts";
+import {
+	findParentTask,
+	parentNotFoundMessage,
+	parseSearchQuery,
+	parseTaskListQuery,
+	readDraftList,
+	readTaskListItems,
+	runSearchQuery,
+	type SearchCommandOptions,
+	type TaskListOptions,
+} from "./project-list-queries.ts";
+import { loadSearchListItems, type SearchListItem, type TaskListItem } from "./task-detail.ts";
 
 export interface ReadableSubprojectScope {
 	id: string;
@@ -84,48 +94,17 @@ export interface ScopedDecisionSearchHit {
 	result: DecisionSearchResult;
 }
 
-export interface SuperprojectFilterOptions {
-	status?: unknown;
-	excludeStatus?: unknown;
-	labels?: unknown;
-	type?: unknown;
-	milestone?: unknown;
-	parent?: unknown;
-	search?: unknown;
-	priority?: unknown;
-	assignee?: unknown;
-	unassigned?: unknown;
-	needsFeedback?: unknown;
-	ready?: unknown;
-	completed?: unknown;
-	archived?: unknown;
-	sort?: unknown;
-	limit?: unknown;
-}
-
-interface ParsedTaskFilterCriteria {
-	statuses: string[];
-	excludedStatuses: string[];
-	labels: string[];
-	types: string[];
-	milestone: string;
-	parent: string;
-	search: string;
-	priority: string;
-	assignee: string;
-	unassigned: boolean;
-	needsFeedback: boolean;
-	ready: boolean;
-	state: "active" | "completed" | "archived";
-}
-
 function matchesCaseInsensitiveList(value: string | undefined, candidates: string[]): boolean {
 	if (!candidates.length) return true;
 	const lower = (value ?? "").trim().toLowerCase();
 	return candidates.some((item) => item.trim().toLowerCase() === lower);
 }
 
-export function parseListOption(raw: unknown): string[] {
+function cleanTextOption(raw: unknown): string {
+	return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+function parseListOption(raw: unknown): string[] {
 	if (!raw) return [];
 	const values = Array.isArray(raw) ? raw : [raw];
 	return values
@@ -137,6 +116,14 @@ export function parseListOption(raw: unknown): string[] {
 export function formatScopeTag(scope: { id: string; treePath?: string }): string {
 	if (scope.id === ".") return "[root]";
 	return `[${scope.treePath || scope.id}]`;
+}
+
+/**
+ * The answer when an unqualified ID names records in several workspace projects, such as "Task 2".
+ * `projects` are the keys `--project` takes.
+ */
+export function multipleProjectsMessage(record: string, projects: string[]): string {
+	return `${record} exists in multiple projects (${projects.join(", ")}). Pass --project <project> to choose one.`;
 }
 
 /** The ID and title of a search result in the workspace terminal search. A document is named by the selector `doc view` takes. */
@@ -189,118 +176,126 @@ export async function loadReadableScopes(
 	return scopes;
 }
 
+function warnUnreadable(scope: ReadableSubprojectScope, error: unknown): void {
+	console.warn(`Cannot read project ${scope.treePath}. ${error instanceof Error ? error.message : String(error)}`);
+}
+
 /** Overviews can show available projects with a warning. A single-record
  * lookup needs to establish uniqueness in every selected project. */
-async function collectRows<T>(
-	scopes: ReadableSubprojectScope[],
-	read: (scope: ReadableSubprojectScope) => Promise<T[]>,
+async function collectRows<T, S extends ReadableSubprojectScope = ReadableSubprojectScope>(
+	scopes: S[],
+	read: (scope: S) => Promise<T[]>,
 ): Promise<T[]> {
 	return (
 		await mapWorkspaceProjects(scopes, async (scope) => {
 			try {
 				return await read(scope);
 			} catch (error) {
-				console.warn(
-					`Cannot read project ${scope.treePath}. ${error instanceof Error ? error.message : String(error)}`,
-				);
+				warnUnreadable(scope, error);
 				return [];
 			}
 		})
 	).flat();
 }
 
-function cleanTextOption(raw: unknown, lowercase = true): string {
-	if (typeof raw !== "string") return "";
-	const trimmed = raw.trim();
-	return lowercase ? trimmed.toLowerCase() : trimmed;
+/** A project whose command options passed its own checks, ready to be read. */
+type PreparedProject<P> = ReadableSubprojectScope & { core: Core; prepared: P };
+
+type ProjectRefusal = { scope: ReadableSubprojectScope; message: string };
+
+/**
+ * How a workspace reports refusals from its projects. A refusal every project gives alike is printed
+ * as a project prints it. A refusal only some projects give names the first of them with its tag,
+ * because the value is valid in the others.
+ */
+function workspaceRefusal(refusals: ProjectRefusal[], projectCount: number): RecordRefusedError {
+	const [first, ...others] = refusals;
+	if (!first) throw new Error("workspaceRefusal needs at least one refusal.");
+	const sameEverywhere = refusals.length === projectCount && others.every((other) => other.message === first.message);
+	return new RecordRefusedError(sameEverywhere ? first.message : `${formatScopeTag(first.scope)} ${first.message}`);
 }
 
-function parseFilterCriteria(options: SuperprojectFilterOptions): ParsedTaskFilterCriteria {
-	return {
-		statuses: parseListOption(options.status),
-		excludedStatuses: parseListOption(options.excludeStatus),
-		labels: parseListOption(options.labels),
-		types: parseListOption(options.type),
-		milestone: cleanTextOption(options.milestone),
-		parent: cleanTextOption(options.parent, false),
-		search: cleanTextOption(options.search),
-		priority: cleanTextOption(options.priority),
-		assignee: cleanTextOption(options.assignee),
-		unassigned: Boolean(options.unassigned),
-		needsFeedback: Boolean(options.needsFeedback),
-		ready: Boolean(options.ready),
-		state: options.completed ? "completed" : options.archived ? "archived" : "active",
-	};
+/**
+ * Runs each project's own checks of the command options before anything is read, so a refusal is
+ * reported on its own, as in a project. Projects the workspace cannot read are skipped with a warning.
+ */
+async function prepareEachProject<P>(
+	superprojectRoot: string,
+	scopes: ReadableSubprojectScope[],
+	prepare: (core: Core) => Promise<P>,
+): Promise<PreparedProject<P>[]> {
+	const outcomes = await mapWorkspaceProjects(
+		scopes,
+		async (scope): Promise<PreparedProject<P> | ProjectRefusal | null> => {
+			const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+			try {
+				return { ...scope, core, prepared: await prepare(core) };
+			} catch (error) {
+				if (error instanceof RecordRefusedError) return { scope, message: error.message };
+				warnUnreadable(scope, error);
+				return null;
+			}
+		},
+	);
+	const readable = outcomes.filter((outcome) => outcome !== null);
+	const refusals = readable.filter((outcome): outcome is ProjectRefusal => "message" in outcome);
+	if (refusals.length > 0) throw workspaceRefusal(refusals, readable.length);
+	return readable.filter((outcome): outcome is PreparedProject<P> => "prepared" in outcome);
 }
 
-function parentMatches(parentTaskId: string | undefined, wantedParent: string): boolean {
-	if (!parentTaskId) return false;
-	if (taskIdsEqual(parentTaskId, wantedParent)) return true;
-	return parentTaskId.trim().toLowerCase() === wantedParent.toLowerCase();
-}
-
-function taskMatchesBaseFilters(task: Task & { isReady?: boolean }, filter: ParsedTaskFilterCriteria): boolean {
-	if (filter.statuses.length && !matchesCaseInsensitiveList(task.status, filter.statuses)) return false;
-	if (filter.excludedStatuses.length && matchesCaseInsensitiveList(task.status, filter.excludedStatuses)) return false;
-	if (filter.types.length && !matchesCaseInsensitiveList(task.type, filter.types)) return false;
-	if (filter.priority && (task.priority ?? "").toLowerCase() !== filter.priority) return false;
-	if (filter.milestone && !(task.milestone ?? "").toLowerCase().includes(filter.milestone)) return false;
-	if (filter.parent && !parentMatches(task.parentTaskId, filter.parent)) return false;
-	if (filter.needsFeedback && !(task.questions ?? []).some((q) => !q.answer)) return false;
-	if (filter.ready && !task.isReady) return false;
-	return true;
-}
-
-function taskMatchesCriteria(task: Task & { isReady?: boolean }, filter: ParsedTaskFilterCriteria): boolean {
-	if (!taskMatchesBaseFilters(task, filter)) return false;
-	if (filter.unassigned && (task.assignee?.length ?? 0) > 0) return false;
-	if (filter.assignee) {
-		const matched = (task.assignee ?? []).some((person) => person.toLowerCase().includes(filter.assignee));
-		if (!matched) return false;
-	}
-	if (filter.labels.length) {
-		const lowerLabels = (task.labels ?? []).map((item) => item.toLowerCase());
-		if (!filter.labels.every((wanted) => lowerLabels.includes(wanted.toLowerCase()))) return false;
-	}
-	if (filter.search) {
-		const haystack = [
-			task.id,
-			task.title,
-			task.description ?? "",
-			task.implementationNotes ?? "",
-			...(task.labels ?? []),
-		]
-			.join(" ")
-			.toLowerCase();
-		if (!haystack.includes(filter.search)) return false;
-	}
-	return true;
-}
-
+/**
+ * The tasks `task list` lists at a workspace root: each project runs its own query
+ * (src/core/project-list-queries.ts) and the rows are merged in project order, then sorted and
+ * limited across projects. Throws RecordRefusedError when the options are refused, as a project does.
+ */
 export async function collectSuperprojectTasks(
 	superprojectRoot: string,
-	options: SuperprojectFilterOptions = {},
+	options: TaskListOptions = {},
 	subprojectFilter?: string,
 ): Promise<ScopedTask[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const criteria = parseFilterCriteria(options);
-	const collected = await collectRows<ScopedTask>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
-		const data = await readProjectTaskList(core);
-		const tasks =
-			criteria.state === "active"
-				? data.tasks
-				: await loadTaskListItems(core, await core.queryTasks({ state: criteria.state, refreshCrossBranch: false }));
-		return tasks
-			.filter((task) => taskMatchesCriteria(task, criteria))
-			.map((task) => ({
-				subproject: scope.id,
-				treePath: scope.treePath,
-				projectName: scope.name ?? data.config.projectName ?? scope.id,
-				root: scope.root,
-				statuses: data.config.statuses,
-				task,
+	const projects = await prepareEachProject(superprojectRoot, scopes, async (core) => {
+		const query = await parseTaskListQuery(core, options);
+		const parentTaskId = query.parent ? await findParentTask(core, query.parent) : undefined;
+		return { query, parentTaskId };
+	});
+	const parent = projects[0]?.prepared.query.parent;
+	// `--parent` names one task, so only the project that has it lists children. It is refused when no
+	// project has it, and when several do, as `task view` refuses an ID several projects share. The
+	// terminal view's project filter (`subprojectFilter`) only narrows rows the command already
+	// accepted, so these checks run on the command's own read.
+	if (parent && !subprojectFilter) {
+		const withParent = projects.filter((project) => project.prepared.parentTaskId);
+		if (withParent.length === 0) {
+			// Each project names the parent under its own task prefix.
+			const refusals = projects.map((project) => ({
+				scope: project,
+				message: parentNotFoundMessage(project.prepared.query.parent ?? parent),
 			}));
+			throw workspaceRefusal(refusals, projects.length);
+		}
+		if (withParent.length > 1) {
+			throw new RecordRefusedError(
+				multipleProjectsMessage(
+					`Task ${parent.id}`,
+					withParent.map((project) => project.id),
+				),
+			);
+		}
+	}
+	const collected = await collectRows(projects, async (project): Promise<ScopedTask[]> => {
+		const { query, parentTaskId } = project.prepared;
+		if (query.parent && !parentTaskId) return [];
+		const config = await project.core.filesystem.loadConfig();
+		const tasks = await readTaskListItems(project.core, query, parentTaskId);
+		return tasks.map((task) => ({
+			subproject: project.id,
+			treePath: project.treePath,
+			projectName: project.name ?? config?.projectName ?? project.id,
+			root: project.root,
+			statuses: config?.statuses ?? [],
+			task,
+		}));
 	});
 
 	const rawSort = typeof options.sort === "string" ? options.sort.trim().toLowerCase() : "";
@@ -319,89 +314,68 @@ export async function collectSuperprojectTasks(
 			.filter((entry): entry is ScopedTask => entry !== undefined);
 	}
 
-	const limit = options.limit ? Number.parseInt(String(options.limit), 10) : undefined;
-	return limit && Number.isFinite(limit) && limit > 0 ? ordered.slice(0, limit) : ordered;
+	// Every project parsed the same --limit.
+	const limit = projects[0]?.prepared.query.limit;
+	return limit !== undefined ? ordered.slice(0, limit) : ordered;
 }
 
+/**
+ * The records `search` finds at a workspace root: each project checks the filters and searches on its
+ * own (src/core/project-list-queries.ts), and the hits are merged best match first. `types` comes from
+ * `parseSearchTypes`, which the command runs once. Throws RecordRefusedError when a filter is refused.
+ */
 export async function collectSuperprojectSearchHits(
 	superprojectRoot: string,
 	query: string | undefined,
-	options: {
-		type?: unknown;
-		status?: unknown;
-		excludeStatus?: unknown;
-		assignee?: unknown;
-		labels?: unknown;
-		limit?: unknown;
-	} = {},
+	options: SearchCommandOptions,
+	types: SearchResultType[],
 	subprojectFilter?: string,
 ): Promise<ScopedSearchHit[]> {
 	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const rawTypes = parseListOption(options.type).map((item) => item.toLowerCase());
-	const assigneeFilter = parseListOption(options.assignee);
-	const labelFilter = parseListOption(options.labels);
-	const defaultTypes = assigneeFilter.length
-		? ["task"]
-		: labelFilter.length
-			? ["task", "document"]
-			: ["task", "document", "decision"];
-	const allowed = new Set(rawTypes.length ? rawTypes : defaultTypes);
-	const types = (["task", "document", "decision"] as const).filter((type) => allowed.has(type));
-	if (!types.length) return [];
-	const filters = {
-		status: parseListOption(options.status),
-		excludeStatus: parseListOption(options.excludeStatus),
-		assignee: assigneeFilter,
-		labels: labelFilter,
-		labelMatch: "all" as const,
-	};
-	const collected = await collectRows<ScopedSearchHit>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
-		const config = await core.fs.loadConfig();
-		const projectName = scope.name ?? config?.projectName ?? scope.id;
+	const projects = await prepareEachProject(superprojectRoot, scopes, (core) => parseSearchQuery(core, options, types));
+	const collected = await collectRows(projects, async (project) => {
+		const config = await project.core.fs.loadConfig();
+		const projectName = project.name ?? config?.projectName ?? project.id;
 		// Only `search --json` prints readiness. The search has already read this project's tasks, archived
 		// ones included, so plain rows and the terminal view share these rows without a further read.
-		const results = await loadSearchListItems(core, await core.searchRecords({ query, types, filters }));
+		const results = await loadSearchListItems(
+			project.core,
+			await runSearchQuery(project.core, query, project.prepared),
+		);
 		return results.map((result) => ({
-			subproject: scope.id,
-			treePath: scope.treePath,
+			subproject: project.id,
+			treePath: project.treePath,
 			projectName,
-			root: scope.root,
-			docsDir: core.fs.docsDir,
+			root: project.root,
+			docsDir: project.core.fs.docsDir,
 			result,
 		}));
 	});
 	const hits = collected.sort((a, b) => (a.result.score ?? 1) - (b.result.score ?? 1));
 
-	const limit = options.limit ? Number.parseInt(String(options.limit), 10) : undefined;
-	return limit && Number.isFinite(limit) && limit > 0 ? hits.slice(0, limit) : hits;
+	// Every project parsed the same --limit.
+	const limit = projects[0]?.prepared.limit;
+	return limit !== undefined ? hits.slice(0, limit) : hits;
 }
 
+/** The drafts `draft list` lists at a workspace root: each project's drafts as the project lists them, in project order. */
 export async function collectSuperprojectDrafts(
 	superprojectRoot: string,
-	sortField = "priority",
-	options: { archived?: boolean } = {},
+	sortField: string,
+	archived: boolean,
 ): Promise<ScopedDraft[]> {
 	const scopes = await loadReadableScopes(superprojectRoot);
-	const collected: ScopedDraft[] = [];
-	for (const scope of scopes) {
-		try {
-			const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
-			const config = await core.filesystem.loadConfig({ useCache: false });
-			const drafts = options.archived ? await core.filesystem.listArchivedDrafts() : await core.filesystem.listDrafts();
-			for (const draft of sortTasks(drafts, sortField, config?.priorities)) {
-				collected.push({
-					subproject: scope.id,
-					treePath: scope.treePath,
-					projectName: scope.name ?? config?.projectName ?? scope.id,
-					draft,
-				});
-			}
-		} catch {
-			// Skip unreadable scopes.
-		}
-	}
-	return collected;
+	return collectRows(scopes, async (scope) => {
+		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const config = await core.filesystem.loadConfig();
+		const drafts = await readDraftList(core, archived, sortField);
+		return drafts.map((draft) => ({
+			subproject: scope.id,
+			treePath: scope.treePath,
+			projectName: scope.name ?? config?.projectName ?? scope.id,
+			draft,
+		}));
+	});
 }
 
 export type ResolvedSuperprojectTask =

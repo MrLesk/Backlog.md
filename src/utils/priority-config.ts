@@ -1,4 +1,5 @@
 import type { BacklogConfig } from "../types/index.ts";
+import { RecordRefusedError } from "./entity-id.ts";
 
 export const DEFAULT_PRIORITY_OPTIONS = [
 	{ label: "High", value: "high" },
@@ -102,4 +103,21 @@ export function formatValidPriorityValues(
 	configOrPriorities?: Pick<BacklogConfig, "priorities"> | readonly string[] | null,
 ): string {
 	return getPriorityLabels(configOrPriorities).join(", ");
+}
+
+/**
+ * The configured priority `value` names, in its configured spelling, for a filter or an edit. Throws
+ * RecordRefusedError listing the valid values when the configuration has no such priority.
+ */
+export function canonicalPriority(
+	value: string,
+	configOrPriorities?: Pick<BacklogConfig, "priorities"> | readonly string[] | null,
+): string {
+	const priority = resolvePriorityValue(value, configOrPriorities);
+	if (!priority) {
+		throw new RecordRefusedError(
+			`Invalid priority: ${value}. Valid values are: ${formatValidPriorityValues(configOrPriorities)}`,
+		);
+	}
+	return priority;
 }

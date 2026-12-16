@@ -29,8 +29,9 @@ export function isAmbiguousIdError(error: unknown): error is AmbiguousIdError {
 }
 
 /**
- * Core refused an operation because of the state the record is in: a task, a document, or a
- * decision. The message is the answer for the caller, so every interface reports it as it is.
+ * Core refused an operation, for example because of the state a record is in or a value the
+ * project's configuration does not accept. The message is the answer for the caller, so every
+ * interface reports it as it is. The CLI prints it with reportRefusal (src/commands/report-refusal.ts).
  */
 export class RecordRefusedError extends Error {}
 

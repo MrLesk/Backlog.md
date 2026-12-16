@@ -1,6 +1,7 @@
 import type { OptionValues } from "commander";
 import { Core } from "../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../core/duplicate-task-repair.ts";
+import { parseDraftSort, parseSearchTypes } from "../core/project-list-queries.ts";
 import {
 	collectSuperprojectDecisionSearch,
 	collectSuperprojectDecisions,
@@ -11,7 +12,6 @@ import {
 	collectSuperprojectTasks,
 	formatScopeTag,
 	loadReadableScopes,
-	parseListOption,
 	resolveSuperprojectDecisionForView,
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
@@ -49,7 +49,7 @@ import {
 import { formatDuplicateTaskIdWarning } from "../utils/duplicate-detection.ts";
 import { formatListWindowFooter, type ListWindow, printListWindow, selectListWindow } from "../utils/list-window.ts";
 import type { ReadOutputMode } from "../utils/read-output-mode.ts";
-import { TASK_SORT_FIELDS } from "../utils/task-sorting.ts";
+import { reportRefusal } from "./report-refusal.ts";
 import { watchTaskLists } from "./watch-json.ts";
 
 export { resolveSuperprojectDecisionForView, resolveSuperprojectDocumentForView, resolveSuperprojectTaskForView };
@@ -92,7 +92,9 @@ async function watchWorkspaceTasks(
 	await watchTaskLists(
 		async () => (await loadReadableScopes(workspaceRoot)).map((scope) => scope.root),
 		async () => {
-			const collected = await collectSuperprojectTasks(workspaceRoot, options);
+			// A refused option prints its message instead of a list, as in a project.
+			const collected = await reportRefusal(() => collectSuperprojectTasks(workspaceRoot, options));
+			if (!collected) return undefined;
 			if (outputMode === "json") {
 				return formatJson(workspaceTaskListJson(collected, listWindow));
 			}
@@ -129,24 +131,8 @@ export async function runSuperprojectTaskList(
 	options: OptionValues,
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	if (options.assignee && options.unassigned) {
-		console.error("--unassigned cannot be combined with --assignee.");
-		process.exitCode = 1;
-		return;
-	}
-	if (options.completed && options.archived) {
-		console.error("--completed cannot be combined with --archived.");
-		process.exitCode = 1;
-		return;
-	}
-	if (options.sort) {
-		const normalizedSort = String(options.sort).trim().toLowerCase();
-		if (!TASK_SORT_FIELDS.includes(normalizedSort)) {
-			console.error(`Invalid sort field: ${options.sort}. Valid values are: ${TASK_SORT_FIELDS.join(", ")}`);
-			process.exitCode = 1;
-			return;
-		}
-	}
+	// The duplicate warning comes first, as in a project. The options are checked by every project's
+	// own query when the tasks are collected below.
 	const hasDuplicateIds = await printDuplicateTaskIdWarnings(workspaceRoot);
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (options.watch) {
@@ -162,11 +148,13 @@ export async function runSuperprojectTaskList(
 
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectTasksTui } = await import("../ui/superproject-tui.ts");
-		await runSuperprojectTasksTui(workspaceRoot, options);
+		// The view reads its first list before it opens, so a refused option is reported without a screen.
+		await reportRefusal(() => runSuperprojectTasksTui(workspaceRoot, options));
 		return;
 	}
 
-	const collected = await collectSuperprojectTasks(workspaceRoot, options);
+	const collected = await reportRefusal(() => collectSuperprojectTasks(workspaceRoot, options));
+	if (!collected) return;
 	if (listOutput.outputMode === "json") {
 		printJson(workspaceTaskListJson(collected, listOutput.listWindow));
 		return;
@@ -181,31 +169,21 @@ export async function runSuperprojectSearch(
 	options: OptionValues,
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const rawTypes = parseListOption(options.type).map((item) => item.toLowerCase());
-	if (rawTypes.length > 0) {
-		if (parseListOption(options.assignee).length > 0 && !rawTypes.includes("task")) {
-			console.error("--assignee filters task results. Include --type task or omit --type.");
-			process.exitCode = 1;
-			return;
-		}
-		if (parseListOption(options.labels).length > 0 && !rawTypes.includes("task") && !rawTypes.includes("document")) {
-			console.error(
-				"--labels filters task and document results. Include --type task or --type document, or omit --type.",
-			);
-			process.exitCode = 1;
-			return;
-		}
-	}
-	const searchesTasks = rawTypes.length === 0 || rawTypes.includes("task");
-	const hasDuplicateIds = searchesTasks && (await printDuplicateTaskIdWarnings(workspaceRoot));
+	// The type checks do not depend on a project, so they run once. Each project checks the other
+	// filters in its own search when the hits are collected below.
+	const types = await reportRefusal(async () => parseSearchTypes(options));
+	if (!types) return;
+	const hasDuplicateIds = types.includes("task") && (await printDuplicateTaskIdWarnings(workspaceRoot));
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectSearchTui } = await import("../ui/superproject-tui.ts");
-		await runSuperprojectSearchTui(workspaceRoot, query, options);
+		// The view reads its first hits before it opens, so a refused filter is reported without a screen.
+		await reportRefusal(() => runSuperprojectSearchTui(workspaceRoot, query, options, types));
 		return;
 	}
 
-	const hits = await collectSuperprojectSearchHits(workspaceRoot, query, options);
+	const hits = await reportRefusal(() => collectSuperprojectSearchHits(workspaceRoot, query, options, types));
+	if (!hits) return;
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(hits, listOutput.listWindow);
 		const entries = page.items.map((hit) =>
@@ -232,16 +210,9 @@ export async function runSuperprojectDraftList(
 	options: OptionValues,
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const sortField = typeof options.sort === "string" ? options.sort.toLowerCase() : "priority";
-	if (!TASK_SORT_FIELDS.includes(sortField)) {
-		console.error(`Invalid sort field: ${options.sort}. Valid values are: ${TASK_SORT_FIELDS.join(", ")}`);
-		process.exitCode = 1;
-		return;
-	}
-
-	const collected = await collectSuperprojectDrafts(workspaceRoot, sortField, {
-		archived: Boolean(options.archived),
-	});
+	const sortField = await reportRefusal(async () => parseDraftSort(options.sort));
+	if (!sortField) return;
+	const collected = await collectSuperprojectDrafts(workspaceRoot, sortField, Boolean(options.archived));
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toCompactTaskJson(entry.draft)));

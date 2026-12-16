@@ -4,6 +4,7 @@ import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
 import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
@@ -739,5 +740,175 @@ describe("workspace plain rows", () => {
 			const workspaceRows = plainListRows(workspace.text()).map(({ row }) => row);
 			expect(workspaceRows.sort(), args.join(" ")).toEqual(expected.sort());
 		}
+	});
+});
+
+describe("workspace filters", () => {
+	/**
+	 * A workspace root with two projects, api and web, that both number their tasks WK-1, WK-2, ... and
+	 * differ in statuses: only api (and the root) has "In Review".
+	 */
+	async function createFilterWorkspace() {
+		const platform = new Core(root);
+		await initializeFilesystemTestProject(platform, "Platform");
+		const platformConfig = await platform.filesystem.loadConfig();
+		if (!platformConfig) throw new Error("Expected initialized workspace");
+		await platform.filesystem.saveConfig({ ...platformConfig, statuses: ["To Do", "In Review", "Done"] });
+		const api = await createProject("api", ["To Do", "In Review", "Done"]);
+		const web = await createProject("web", ["To Do", "Done"]);
+		await addConfiguredSubprojects(root, ["./api", "./web"]);
+
+		const apiSpring = await api.filesystem.createMilestone("Spring refresh");
+		const { task: pricing } = await api.createTaskFromInput({
+			title: "Cart pricing",
+			priority: "high",
+			type: "bug",
+			assignee: ["@sam"],
+			labels: ["cart", "backend"],
+			milestone: apiSpring.id,
+			description: "Totals and coupons.",
+		});
+		const { task: drawer } = await api.createTaskFromInput({
+			title: "Cart drawer",
+			status: "In Review",
+			type: "feature",
+			assignee: ["@samantha"],
+			labels: ["cart"],
+			dependencies: [pricing.id],
+		});
+		await api.createTaskFromInput({ title: "Drawer animation", parentTaskId: drawer.id, priority: "low" });
+		const { task: oldCart } = await api.createTaskFromInput({ title: "Old cart", assignee: ["@sam"] });
+		await api.archiveTask(oldCart.id);
+		// web has no task with this ID, so only api has children of it.
+		const { task: rollout } = await api.createTaskFromInput({ title: "Cart rollout" });
+		await api.createTaskFromInput({ title: "Rollout checklist", parentTaskId: rollout.id });
+
+		const webSpring = await web.filesystem.createMilestone("Spring refresh");
+		await web.createTaskFromInput({
+			title: "Cart badge",
+			priority: "medium",
+			assignee: ["@sam"],
+			milestone: webSpring.id,
+		});
+		await web.createTaskFromInput({ title: "Badge count", status: "Done", type: "bug", labels: ["cart", "backend"] });
+		const asked = await cli(root, "--project", "api", "task", "ask", pricing.id, "Which coupon wins?");
+		expect(asked.exitCode, asked.stderr.toString()).toBe(0);
+		return { apiOnlyParentId: rollout.id };
+	}
+
+	type JsonEntry = Record<string, unknown>;
+
+	/** The entries a JSON list holds for one project, without the workspace's project fields, in a stable order. */
+	function entriesOf(entries: JsonEntry[], project?: string): string[] {
+		return entries
+			.filter((entry) => project === undefined || entry.project === project)
+			.map((entry) => {
+				const { project: _project, treePath: _treePath, projectName: _projectName, ...projectEntry } = entry;
+				return JSON.stringify(projectEntry);
+			})
+			.sort();
+	}
+
+	/** Runs the read at the root and in each project, and checks that the root holds exactly each project's entries. */
+	async function expectRootMatchesProjects(args: string[], listKey: "tasks" | "results") {
+		const workspace = await cli(root, ...args, "--json");
+		expect(workspace.exitCode, `${args.join(" ")}: ${workspace.stderr.toString()}`).toBe(0);
+		const workspaceEntries = workspace.json()[listKey] as JsonEntry[];
+		for (const project of ["api", "web"]) {
+			const own = await cli(root, "--project", project, ...args, "--json");
+			expect(own.exitCode, `${project} ${args.join(" ")}: ${own.stderr.toString()}`).toBe(0);
+			expect(entriesOf(workspaceEntries, project), `${project} ${args.join(" ")}`).toEqual(
+				entriesOf(own.json()[listKey] as JsonEntry[]),
+			);
+		}
+	}
+
+	it("lists for each project exactly the tasks the same task list filter lists in that project", async () => {
+		await createFilterWorkspace();
+		for (const filter of [
+			["--assignee", "@sam"],
+			["--assignee", "sam"],
+			["--unassigned"],
+			["-m", "spring"],
+			["--priority", "high"],
+			["--type", "bug"],
+			["-s", "In Review"],
+		]) {
+			await expectRootMatchesProjects(["task", "list", ...filter], "tasks");
+		}
+	});
+
+	it("applies the remaining task list filters and the search filters as each project does", async () => {
+		await createFilterWorkspace();
+		for (const filter of [
+			["--exclude-status", "Done"],
+			["--labels", "cart,backend"],
+			["--search", "coupons"],
+			["--needs-feedback"],
+			["--ready"],
+			["--archived"],
+		]) {
+			await expectRootMatchesProjects(["task", "list", ...filter], "tasks");
+		}
+		for (const filter of [
+			["--priority", "high"],
+			["--task-type", "bug"],
+			["--assignee", "@sam"],
+			["--status", "In Review"],
+		]) {
+			await expectRootMatchesProjects(["search", "cart", ...filter], "results");
+		}
+	});
+
+	it("refuses an invalid filter value with the project's message and exit code", async () => {
+		await createFilterWorkspace();
+		for (const args of [
+			["task", "list", "--plain", "--priority", "bogus"],
+			["task", "list", "--plain", "--limit", "0"],
+			["task", "list", "--plain", "--parent", "WK-99"],
+			["search", "cart", "--plain", "--priority", "bogus"],
+			["search", "cart", "--plain", "--task-type", "epic"],
+		]) {
+			const own = await cli(root, "--project", "api", ...args);
+			const workspace = await cli(root, ...args);
+			expect(own.exitCode, args.join(" ")).toBe(1);
+			expect({ exitCode: workspace.exitCode, stderr: workspace.stderr.toString(), stdout: workspace.text() }).toEqual({
+				exitCode: 1,
+				stderr: own.stderr.toString(),
+				stdout: "",
+			});
+		}
+
+		// A value only some projects accept names the first project that refuses it, so the reader knows where.
+		const web = await cli(root, "--project", "web", "task", "list", "--plain", "--exclude-status", "In Review");
+		const workspace = await cli(root, "task", "list", "--plain", "--exclude-status", "In Review");
+		expect(web.exitCode).toBe(1);
+		expect(workspace.exitCode).toBe(1);
+		expect(workspace.stderr.toString()).toBe(`[web] ${web.stderr.toString()}`);
+		expect(workspace.text()).toBe("");
+	});
+
+	it("lists a --parent task's children from the one project that has it and refuses an ID several projects share", async () => {
+		const { apiOnlyParentId } = await createFilterWorkspace();
+		const own = await cli(root, "--project", "api", "task", "list", "--parent", apiOnlyParentId, "--json");
+		const workspace = await cli(root, "task", "list", "--parent", apiOnlyParentId, "--json");
+		expect(own.exitCode, own.stderr.toString()).toBe(0);
+		expect(workspace.exitCode, workspace.stderr.toString()).toBe(0);
+		const workspaceEntries = workspace.json().tasks as JsonEntry[];
+		expect(workspaceEntries).toHaveLength(1);
+		expect(entriesOf(workspaceEntries)).toEqual(entriesOf(own.json().tasks as JsonEntry[]));
+
+		// api and web both have WK-2, so the root refuses it the way `task view` refuses an ID several projects share.
+		const view = await cli(root, "task", "view", "WK-2", "--plain");
+		const shared = await cli(root, "task", "list", "--plain", "--parent", "WK-2");
+		expect(view.exitCode).toBe(1);
+		expect({ exitCode: shared.exitCode, stderr: shared.stderr.toString(), stdout: shared.text() }).toEqual({
+			exitCode: 1,
+			stderr: view.stderr.toString(),
+			stdout: "",
+		});
+
+		// The terminal view's project filter narrows the rows. A parent outside the chosen projects lists nothing.
+		expect(await collectSuperprojectTasks(root, { parent: apiOnlyParentId }, "web")).toEqual([]);
 	});
 });
