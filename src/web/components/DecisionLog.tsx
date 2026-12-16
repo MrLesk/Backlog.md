@@ -13,7 +13,7 @@ import {
 	ReplacementDecisionLink,
 } from "./DecisionStatus";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
-import { RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
+import { indexLinkTarget, RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
 import StoredDate from "./StoredDate";
 
 interface DecisionLogProps {
@@ -139,7 +139,7 @@ export default function DecisionLog({ decisions, archivedDecisions, statuses, da
 					</div>
 				}
 				search={{ label: t("decisions.searchDecisions"), value: search, onChange: (value) => changeFilter("q", value) }}
-				create={canWrite ? { to: "/decisions/new", label: t("decisions.newDecision") } : undefined}
+				create={canWrite ? { label: t("decisions.newDecision"), ...indexLinkTarget(projectFilter, "/decisions/new") } : undefined}
 			/>
 			{visible.length === 0 || effectiveError ? (
 				<p role={effectiveError ? "alert" : "status"} className="panel-gutter py-6 text-sm text-ink-2">

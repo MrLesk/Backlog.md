@@ -102,7 +102,14 @@ export function RecordProjects<T extends ScopedRecord>({
 	});
 }
 
-/** "." uses the current router's base. A child project has its own router and must be opened by its full path. */
+/**
+ * Where a link in a record index leads, for its rows and its New button: a page of "." or of a local project opens in
+ * the current router (`to`). A child project has its own router, so its page must be opened by its full path (`href`).
+ */
+export function indexLinkTarget(projectId: string | undefined, path: string): { to: string } | { href: string } {
+	return projectId && projectId !== "." ? { href: projectPageBase(projectId) + path } : { to: path };
+}
+
 export function RecordIndexLink({
 	project,
 	path,
@@ -116,8 +123,9 @@ export function RecordIndexLink({
 	"aria-label"?: string;
 	children: ReactNode;
 }) {
-	if (project && project.id !== ".") return <a href={projectPageBase(project.id) + path} {...props} />;
-	return <Link to={path} state={{ indexSearch }} {...props} />;
+	const target = indexLinkTarget(project?.id, path);
+	if ("href" in target) return <a href={target.href} {...props} />;
+	return <Link to={target.to} state={{ indexSearch }} {...props} />;
 }
 
 /** A reference stored in Markdown names an absolute workspace owner, unlike the relative "." of an index row. */

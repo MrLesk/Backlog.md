@@ -12,6 +12,7 @@ import { Breadcrumb, PageHeader } from "./PageHeader";
 import TaskLink from "./TaskLink";
 import {
 	Button,
+	ButtonAnchor,
 	ButtonLink,
 	CloseIcon,
 	IconButtonLink,
@@ -45,8 +46,8 @@ interface RecordIndexHeaderProps {
 	/** Tabs that narrow the list, such as active vs archived records. */
 	filter?: ReactNode;
 	search: { label: string; value: string; onChange: (value: string) => void };
-	/** New: a link to the page that creates a record, or a button that opens the dialog that creates one. */
-	create?: { label: string; to: string } | { label: string; onClick: () => void };
+	/** New: a link to the page that creates a record (`href` when it is in another project's pages), or a button that opens the dialog that creates one. */
+	create?: { label: string; to: string } | { label: string; href: string } | { label: string; onClick: () => void };
 }
 
 /** The header of a record index: PageHeader with the index's toolbar, its filter, its search field and New. */
@@ -71,6 +72,10 @@ export function RecordIndexHeader({ title, count, filter, search, create }: Reco
 						<ButtonLink to={create.to} variant="primary" leadingIcon={<PlusIcon />}>
 							{create.label}
 						</ButtonLink>
+					) : "href" in create ? (
+						<ButtonAnchor href={create.href} variant="primary" leadingIcon={<PlusIcon />}>
+							{create.label}
+						</ButtonAnchor>
 					) : (
 						<Button variant="primary" leadingIcon={<PlusIcon />} onClick={create.onClick}>
 							{create.label}

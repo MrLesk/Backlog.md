@@ -10,7 +10,7 @@ import type { DocumentWithDetail } from "../lib/api";
 import { documentUrlPath } from "../utils/urlHelpers";
 import LabelFilterDropdown from "./LabelFilterDropdown";
 import { RecordFilterTabs, RecordIndexHeader } from "./RecordPage";
-import { RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
+import { indexLinkTarget, RecordIndexLink, RecordProjectFilter, RecordProjects, useRecordProjects } from "./RecordProjects";
 import StoredDate from "./StoredDate";
 import { Button, ChevronDownIcon } from "./ui";
 
@@ -361,7 +361,7 @@ export default function DocumentationIndex({
 				}
 				filter={filterControls}
 				search={{ label: t("docs.searchDocs"), value: search, onChange: (value) => changeFilter("search", value) }}
-				create={canWrite ? { to: "/documentation/new", label: t("docs.newDoc") } : undefined}
+				create={canWrite ? { label: t("docs.newDoc"), ...indexLinkTarget(projectFilter, "/documentation/new") } : undefined}
 			/>
 			<div className="@container min-h-0 flex-1 overflow-auto">
 				{effectiveError ? (

@@ -610,7 +610,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(container.querySelector("h1")?.textContent).toBe("Use Postgres");
 	});
 
-	it("keeps the owner's records first and keeps matching IDs and folder names in their own project", async () => {
+	it("keeps the owner's records first and keeps matching IDs, folder names and new records in their own project", async () => {
 		const own = { id: ".", treePath: ".", projectName: "Commerce" };
 		const api = { id: "api", treePath: "api", projectName: "API Service" };
 		const docs: DocumentWithDetail[] = [
@@ -641,6 +641,16 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		const headings = () => [...container.querySelectorAll("h2")].map((heading) => heading.textContent);
 		const findRecord = (title: string) =>
 			[...container.querySelectorAll("a")].find((item) => item.textContent?.includes(title));
+		const chooseProject = async (value: string) => {
+			const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Project scope"]')!;
+			await act(async () => {
+				filter.value = value;
+				filter.dispatchEvent(new window.Event("change", { bubbles: true }));
+			});
+		};
+		// New creates the record in the project the list is filtered to, so it opens that project's own new-record page.
+		const newRecordHref = (label: string) =>
+			[...container.querySelectorAll("a")].find((link) => link.textContent === label)?.getAttribute("href");
 		await renderIndex("documentation", <DocumentationIndex docs={docs} isLoading={false} onRetry={() => {}} />);
 		expect(findRecord("Team Charter")?.getAttribute("href")).toBe("/projects/commerce/documentation/1/team-charter");
 		expect(findRecord("API Guide")?.getAttribute("href")).toBe("/projects/api/documentation/1/api-guide");
@@ -652,14 +662,12 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		await act(async () => folders[0]!.click());
 		expect(findRecord("Team Charter")?.closest("[hidden]")).toBeTruthy();
 		expect(findRecord("API Guide")?.closest("[hidden]")).toBeNull();
-		const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Project scope"]')!;
-		expect(filter).toBeTruthy();
-		await act(async () => {
-			filter.value = "api";
-			filter.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
+		expect(container.querySelector('select[aria-label="Project scope"]')).toBeTruthy();
+		expect(newRecordHref("New doc")).toBe("/projects/commerce/documentation/new");
+		await chooseProject("api");
 		expect(findRecord("Handbook")).toBeUndefined();
 		expect(findRecord("API Guide")).toBeTruthy();
+		expect(newRecordHref("New doc")).toBe("/projects/api/documentation/new");
 		await renderIndex(
 			"decisions",
 			<DecisionLog decisions={decisions} statuses={["proposed", "accepted", "superseded"]} />,
@@ -669,6 +677,11 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(findRecord("API Policy")?.getAttribute("href")).toBe("/projects/api/decisions/1/api-policy");
 		expect(findRecord("decision-2")?.getAttribute("href")).toStartWith("/projects/api/decisions/2");
 		expect(headings()).toEqual([expect.stringContaining(own.projectName), expect.stringContaining(api.projectName)]);
+		expect(newRecordHref("New decision")).toBe("/projects/commerce/decisions/new");
+		await chooseProject("api");
+		expect(newRecordHref("New decision")).toBe("/projects/api/decisions/new");
+		await chooseProject(".");
+		expect(newRecordHref("New decision")).toBe("/projects/commerce/decisions/new");
 	});
 
 	it("links the owner's task IDs in its own documents to the task's page, from the text and from the editor", async () => {
