@@ -41,7 +41,16 @@ export function onBrowserInterrupt(stop: () => void): void {
 
 /** A browser service can outlive its shell. Follow only the launcher that runs the CLI. */
 export function onLauncherExit(stop: () => void): void {
-	if (launcher !== parent && !bunScript) return;
+	// On macOS, launchd (PID 1) can adopt a script or npm binary before this module loads.
+	// A service started directly by launchd has neither launcher marker.
+	const adoptedByLaunchd = process.platform === "darwin" && parent === 1;
+	const npmLauncher = launcher && (launcher === parent || adoptedByLaunchd);
+	if (!bunScript && !npmLauncher) return;
+	if (adoptedByLaunchd || parentExited()) {
+		stop();
+		return;
+	}
+
 	const timer = setInterval(() => {
 		if (!parentExited()) return;
 		clearInterval(timer);

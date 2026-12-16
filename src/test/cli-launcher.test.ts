@@ -220,6 +220,19 @@ describe.skipIf(isWindows)("launcher signal handling", () => {
 		expect(isRunning(fixture.binaryPid)).toBe(false);
 	});
 
+	it.skipIf(process.platform !== "darwin")("skips browser startup if launchd already adopted the child", async () => {
+		const dir = await createLauncherDir();
+		await createLauncherInstall(dir, (path) => copyFile(process.execPath, path));
+		const preload = join(dir, "wait-for-launcher.ts");
+		await writeFile(preload, 'console.log("ready " + process.pid); while (process.ppid !== 1) await Bun.sleep(10);');
+		const cli = join(import.meta.dir, "..", "cli.ts");
+		const fixture = await startLauncher(dir, ["--preload", preload, cli, "browser", "--no-open", "--non-interactive"]);
+		fixture.launcher.kill("SIGKILL");
+		await fixture.closed();
+		expect(fixture.output()).toContain("Launcher exited");
+		expect(fixture.output()).not.toContain("browser interface running");
+	});
+
 	it("stops the browser if the launcher dies while the browser opener is still running", async () => {
 		const fixture = await startShutdownOwner("pending");
 		fixture.launcher.kill("SIGKILL");

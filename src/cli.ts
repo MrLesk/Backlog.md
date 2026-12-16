@@ -5838,7 +5838,7 @@ const browserCmd = program
 			process.on("SIGHUP", () => void shutdown("SIGHUP"));
 			onLauncherExit(() => void shutdown());
 
-			await server.start(port, options.open !== false, host);
+			if (!shuttingDown) await server.start(port, options.open !== false, host);
 		} catch (err) {
 			reportCommandFailure("Failed to start browser interface", err);
 		}

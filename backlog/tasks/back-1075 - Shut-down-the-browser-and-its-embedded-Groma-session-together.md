@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-16T19:04:22Z'
-updated_date: '2026-12-16T19:27:01Z'
+updated_date: '2026-12-16T19:33:11Z'
 field_updated_at:
-  content: '2026-12-16T19:27:01.311Z'
-  status: '2026-12-16T19:27:01.311Z'
+  status: '2026-12-16T19:33:11.097Z'
+  content: '2026-12-16T19:33:11.097Z'
 labels: []
 dependencies: []
 references:
@@ -32,6 +32,14 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2, 3], dod: [1, 2, 3]}
+  - at: '2026-12-16T19:30:01Z'
+    from: Done
+    status: In Progress
+    unchecked: {ac: [2], dod: [3]}
+  - at: '2026-12-16T19:33:11Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [2], dod: [3]}
 ---
 
 ## Description
@@ -72,10 +80,16 @@ A terminal interrupt reached the Bun script twice in 24 of 25 trials. Waiting on
 With Groma TASK-746, macOS checks covered direct and wrapped commands, startup, connected and closed tabs, slow browser opening, background services, terminal hangup and SIGKILL. Every tested port was reusable. One workspace closed 16 record watches, eight architecture watches and eight task feeds. Real task changes reached Chromium, and five reopenings reused one viewer. Sixty start/stop cycles kept the same descriptor count. A SIGKILL of Backlog itself can leave the two temporary theme files because the host cannot run its cleanup.
 
 bun run check:types, bun run check and bun run build passed. The focused run passed 230 tests in 20 files. The affected launcher, watch and browser tests and the expanded Groma proxy cases passed after the later changes. Code review found no remaining shutdown failure in the tested flows.
+
+An additional early startup check killed bun run cli just after it spawned its script and before the browser had opened. On macOS the script could already have been reparented to launchd before importing the CLI. This bypassed the check for a change of parent. Verify that path without tying a service to its launching shell.
+
+Killing the npm or Bun launcher immediately after it spawned the CLI left a server running in three of three macOS trials for each command. The new launcher test timed out before the fix. The browser now checks the launch marker and parent before listening. Neither command started a server in the six matching trials after the fix. Independent native and direct Bun services whose parent was already launchd both served the map and stopped cleanly on request. The 56 affected tests, type check, Biome and build passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The browser stops its embedded viewer and releases its listeners during startup or while the map is open. It also handles terminal hangup and the loss of a Bun or npm launcher. The companion Groma change lets the viewer close when the browser is force-killed. Verified with the real commands, live task changes and repeat shutdown tests.
+
+On macOS this also covers a launcher that disappears before the CLI imports finish.
 <!-- SECTION:FINAL_SUMMARY:END -->
