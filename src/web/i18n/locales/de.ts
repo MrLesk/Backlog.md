@@ -166,7 +166,7 @@ export const de = {
 	"superproject.questionBadge": "Frage",
 	"superproject.stageInProgress": "In Arbeit",
 	"superproject.stageReady": "Bereit als Nächstes",
-	"superproject.stageBacklog": "Backlog",
+	"superproject.stageBlocked": "Blockiert",
 	"superproject.stageCompleted": "Abgeschlossen",
 	"superproject.noMatchingTasks": "Keine passenden Aufgaben in den Teilprojekten gefunden.",
 

@@ -165,7 +165,7 @@ export const ko = {
 	"superproject.questionBadge": "질문",
 	"superproject.stageInProgress": "진행 중",
 	"superproject.stageReady": "시작 가능",
-	"superproject.stageBacklog": "백로그",
+	"superproject.stageBlocked": "차단됨",
 	"superproject.stageCompleted": "완료됨",
 	"superproject.noMatchingTasks": "하위 프로젝트에서 일치하는 작업을 찾을 수 없습니다.",
 

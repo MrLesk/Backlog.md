@@ -164,7 +164,7 @@ export const zhCN = {
 	"superproject.questionBadge": "问题",
 	"superproject.stageInProgress": "进行中",
 	"superproject.stageReady": "就绪待办",
-	"superproject.stageBacklog": "待办积压",
+	"superproject.stageBlocked": "受阻",
 	"superproject.stageCompleted": "已完成",
 	"superproject.noMatchingTasks": "在各子项目中未找到匹配的任务。",
 

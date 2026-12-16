@@ -18,7 +18,7 @@ import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 interface AggregatedTaskRow {
 	project: WorkspaceProjectView;
 	task: WorkspaceOverviewTask;
-	stage: "in_progress" | "ready" | "backlog" | "completed";
+	stage: "in_progress" | "ready" | "blocked" | "completed";
 }
 
 function SuperprojectFilterToolbar({
@@ -203,7 +203,7 @@ export default function SuperprojectTasksView({
 						? "in_progress"
 						: task.isReady
 							? "ready"
-							: "backlog";
+							: "blocked";
 				list.push({ project, task, stage });
 			}
 		}
@@ -227,7 +227,7 @@ export default function SuperprojectTasksView({
 	const rawGroups: Array<{ key: AggregatedTaskRow["stage"]; label: string; rows: AggregatedTaskRow[] }> = [
 		{ key: "in_progress", label: t("superproject.stageInProgress"), rows: filtered.filter((r) => r.stage === "in_progress") },
 		{ key: "ready", label: t("superproject.stageReady"), rows: filtered.filter((r) => r.stage === "ready") },
-		{ key: "backlog", label: t("superproject.stageBacklog"), rows: filtered.filter((r) => r.stage === "backlog") },
+		{ key: "blocked", label: t("superproject.stageBlocked"), rows: filtered.filter((r) => r.stage === "blocked") },
 		{ key: "completed", label: t("superproject.stageCompleted"), rows: filtered.filter((r) => r.stage === "completed") },
 	];
 	const groups = rawGroups.filter((group) => group.rows.length > 0);

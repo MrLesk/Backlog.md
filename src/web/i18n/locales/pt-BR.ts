@@ -165,7 +165,7 @@ export const ptBR = {
 	"superproject.questionBadge": "Pergunta",
 	"superproject.stageInProgress": "Em andamento",
 	"superproject.stageReady": "Prontas a seguir",
-	"superproject.stageBacklog": "Backlog",
+	"superproject.stageBlocked": "Bloqueadas",
 	"superproject.stageCompleted": "Concluídas",
 	"superproject.noMatchingTasks": "Nenhuma tarefa correspondente encontrada nos subprojetos.",
 

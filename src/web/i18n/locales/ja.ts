@@ -165,7 +165,7 @@ export const ja = {
 	"superproject.questionBadge": "質問",
 	"superproject.stageInProgress": "進行中",
 	"superproject.stageReady": "着手可能",
-	"superproject.stageBacklog": "バックログ",
+	"superproject.stageBlocked": "ブロック中",
 	"superproject.stageCompleted": "完了",
 	"superproject.noMatchingTasks": "サブプロジェクト内に一致するタスクが見つかりません。",
 

@@ -165,7 +165,7 @@ export const it = {
 	"superproject.questionBadge": "Domanda",
 	"superproject.stageInProgress": "In corso",
 	"superproject.stageReady": "Pronte a seguire",
-	"superproject.stageBacklog": "Backlog",
+	"superproject.stageBlocked": "Bloccate",
 	"superproject.stageCompleted": "Completate",
 	"superproject.noMatchingTasks": "Nessuna attività corrispondente trovata nei sottoprogetti.",
 
