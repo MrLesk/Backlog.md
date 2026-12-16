@@ -237,7 +237,7 @@ export class ContentStore {
 				const targetRoot = this.currentRoot();
 				const generation = this.nextContentRefreshGeneration("tasks");
 				const versionsBeforeLoad = new Map(this.contentItemVersions.tasks);
-				const { activeTasks, archivedTasks } = await this.filesystem.readWorkingCopyTaskLists();
+				const loaded = await this.filesystem.readWorkingCopyTaskLists();
 				if (
 					!this.isRootWatcherCurrent(epoch) ||
 					targetRoot !== this.currentRoot() ||
@@ -245,33 +245,25 @@ export class ContentStore {
 				) {
 					return;
 				}
-				const mergedActiveTasks = this.mergeConcurrentTaskCorpus(
-					activeTasks,
-					this.activeTasks,
+				const { activeTasks, archivedTasks } = this.mergeConcurrentWorkingCopyTasks(
+					loaded.activeTasks,
+					loaded.archivedTasks,
 					versionsBeforeLoad,
 					targetRoot,
 				);
-				const mergedArchivedTasks = this.mergeConcurrentTaskCorpus(
-					archivedTasks,
-					this.archivedTasks,
-					versionsBeforeLoad,
-					targetRoot,
-				);
-				const previousFingerprint = this.taskIdentityIndex?.getFingerprint();
-				this.activeTasks = mergedActiveTasks;
-				this.archivedTasks = mergedArchivedTasks;
-				if (this.taskIdentityIndex) {
-					this.taskIdentityIndex = this.taskIdentityIndex.withWorkingCopyCorpus(mergedActiveTasks, mergedArchivedTasks);
-					const tasks = this.taskIdentityIndex.getTasks(false);
-					const changed = this.hasTaskCollectionChanged(tasks);
-					const identityChanged = previousFingerprint !== this.taskIdentityIndex.getFingerprint();
-					this.replaceVisibleTasks(tasks);
-					if (changed || identityChanged) this.publishTaskChange();
-				} else {
-					const changed = this.hasTaskCollectionChanged(mergedActiveTasks);
-					this.replaceVisibleTasks(mergedActiveTasks);
-					if (changed) this.publishTaskChange();
-				}
+				const nextIndex = this.taskIdentityIndex?.withWorkingCopyCorpus(activeTasks, archivedTasks);
+				// Compare every identity on both sides. The visible cache keeps only one row per ID.
+				const previousTasks = this.taskIdentityIndex?.getTasks(false) ?? this.activeTasks;
+				const nextTasks = nextIndex?.getTasks(false) ?? activeTasks;
+				const changed =
+					this.hasTaskListChanged(previousTasks, nextTasks) ||
+					this.taskIdentityIndex?.getFingerprint() !== nextIndex?.getFingerprint();
+
+				this.activeTasks = activeTasks;
+				this.archivedTasks = archivedTasks;
+				this.taskIdentityIndex = nextIndex;
+				this.replaceVisibleTasks(nextTasks);
+				if (changed) this.publishTaskChange();
 			});
 			this.localTaskRefreshPromise = refresh;
 			const clearRefreshPromise = () => {
@@ -1622,7 +1614,7 @@ export class ContentStore {
 				this.contentItemPublicationRoots.tasks,
 				targetRoot,
 			);
-			const visibleChanged = this.hasTaskCollectionChanged(merged);
+			const visibleChanged = this.hasTaskListChanged(this.cachedTasks, merged);
 			const identityChanged =
 				this.taskIdentityIndex?.getFingerprint() !== reconciledCorpus.identityIndex?.getFingerprint();
 			const corpusChanged =
@@ -1808,10 +1800,6 @@ export class ContentStore {
 		}
 
 		return [...merged.values()];
-	}
-
-	private hasTaskCollectionChanged(nextTasks: Task[]): boolean {
-		return this.hasTaskListChanged(this.cachedTasks, nextTasks);
 	}
 
 	private hasTaskListChanged(currentTasks: Task[], nextTasks: Task[]): boolean {
