@@ -1524,8 +1524,9 @@ export class Core {
 			return (record) => withoutContentRecordLinks(record, owner, vacated.record);
 		}
 		const id = vacatedRecordId(vacated);
-		// The vacated task or draft is the operation's own record, which the operation moves or deletes itself.
-		return (record) => (taskIdsEqual(record.id, id) ? null : withoutTaskOrDraftLinks(record, id));
+		// Skip only the selected file. A different draft can claim the same ID in its frontmatter.
+		const ownPath = vacated.kind === "draft" ? vacated.draft.filePath : vacated.task.filePath;
+		return (record) => (record.filePath === ownPath ? null : withoutTaskOrDraftLinks(record, id));
 	}
 
 	/** This project's key in its workspace, as `project::id` references write it: "." outside a workspace. */

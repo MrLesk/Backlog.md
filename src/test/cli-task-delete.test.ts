@@ -831,6 +831,26 @@ describe("backlog draft delete", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
+	it("reports a different draft whose stored ID wrongly claims the deleted draft's ID", async () => {
+		await draft("create", "Idea");
+		await draft("archive", "DRAFT-1");
+		const path = join(TEST_DIR, "backlog", "drafts", "draft-2 - Drifted.md");
+		const markdown = serializeTask({
+			id: "DRAFT-1",
+			title: "Drifted",
+			status: "Draft",
+			assignee: [],
+			labels: [],
+			createdDate: "2025-01-01",
+			dependencies: ["DRAFT-1"],
+		});
+		await Bun.write(path, markdown);
+		const deleted = await draft("delete", "DRAFT-1");
+		expect(deleted.exitCode).toBe(0);
+		expect(deleted.stdout).toContain("Not cleaned: draft-2 - Drifted.md");
+		expect(await Bun.file(path).text()).toBe(markdown);
+	});
+
 	it("removes the links tasks and drafts hold to the deleted draft, so a new draft with its ID is nobody's dependency", async () => {
 		await draft("create", "Other idea");
 		await draft("create", "Shelved idea");

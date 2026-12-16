@@ -7,11 +7,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T22:38:34Z'
-updated_date: '2026-12-16T02:18:46Z'
+updated_date: '2026-12-16T08:15:29Z'
 field_updated_at:
   status: '2026-12-16T01:54:24.148Z'
   assignee: '2026-12-16T01:54:24.148Z'
-  content: '2026-12-16T02:18:46.151Z'
+  content: '2026-12-16T08:15:29.242Z'
 labels: []
 dependencies:
   - BACK-1060
@@ -86,6 +86,8 @@ A task or draft can depend on or reference a draft. Deleting that draft leaves t
 - The TaskDetails.tsx change is one small hunk in handleDelete, about 35 lines from the nearest hunk of the open web redesign in the main checkout.
 - Verified the terminal UI in a pseudo-terminal (notice on two rows: Deleted DRAFT-1. / Removed references to DRAFT-1 from TASK-1, DRAFT-2; the footer breaks rows at line breaks) and the browser on a scratch server, from the Drafts page and from the draft detail view.
 - Follow-up, not in scope: in the terminal drafts view, pressing y to confirm a delete also runs the y (copy ID) binding, which copies the draft ID to the clipboard; handleYank does not check for an open dialog.
+
+Reproduced a silent skip when a second draft stored the vacated ID under a different filename. The scan now skips only the selected file. The drifting draft is reported and left unchanged. Types, Biome and 60 focused tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
