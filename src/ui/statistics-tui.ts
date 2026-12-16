@@ -159,6 +159,75 @@ function buildHeatmapMatrix(days: readonly DailyActivityPoint[]): {
 	return { matrix, rowLabels, columnLabels };
 }
 
+type ChartParent = NonNullable<Parameters<typeof linechart>[0]>["parent"];
+
+interface PanelPosition {
+	top: number | string;
+	left: number | string;
+	width: number | string;
+	height: number | string;
+}
+
+/**
+ * The Pulse tab's Throughput panel, in the wide and the compact layout: tasks created and completed per bucket,
+ * under a key with the selected period's totals and its label, the figures and order of the Flow line above it
+ * (+created / -completed). The chart's own legend stays off because it shows each line's newest bucket (this week,
+ * or today in a short period), which is often 0.
+ */
+function drawThroughputPanel(
+	parent: ChartParent,
+	position: PanelPosition,
+	trends: StatisticsSnapshot["trends"],
+	theme: BacklogTuiTheme,
+): void {
+	// Each entry feeds both its key swatch and its chart line, so the two always share a colour.
+	const chartLines = [
+		{
+			label: "Created",
+			color: theme.waiting,
+			periodTotal: trends.createdInWindow,
+			data: trends.weeklySeries.map((w) => w.created),
+		},
+		{
+			label: "Completed",
+			color: theme.success,
+			periodTotal: trends.completedInWindow,
+			data: trends.weeklySeries.map((w) => w.completed),
+		},
+	];
+	const panel = box({
+		parent,
+		...position,
+		border: ROUNDED_BORDER,
+		label: THROUGHPUT_PANEL_TITLE,
+		style: { bg: "default", border: { fg: theme.borderFocus } },
+	});
+	box({
+		parent: panel,
+		top: 0,
+		left: 0,
+		right: 0,
+		height: 1,
+		tags: true,
+		style: { bg: "default" },
+		content: [
+			...chartLines.map((line) => `${tuiFg("━", line.color)} ${line.label} ${line.periodTotal}`),
+			`(${formatWindowPillLabel(trends.windowDays)})`,
+		].join("   "),
+	});
+	linechart({
+		parent: panel as unknown as ChartParent,
+		top: 1,
+		left: 0,
+		right: 0,
+		bottom: 0,
+		style: { bg: "default" },
+		showLegend: false,
+		labels: trends.weeklySeries.map((w) => w.label),
+		series: chartLines.map(({ label, color, data }) => ({ label, color, data })),
+	});
+}
+
 interface InternalStatsMountOptions {
 	screen: ScreenInterface;
 	parent: ScreenInterface | BoxInterface;
@@ -210,7 +279,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		height: opts.embedded ? "100%-2" : "100%-3",
 		style: { bg: "default" },
 	}) as BoxInterface;
-	const chartParent = bodyBox as unknown as NonNullable<Parameters<typeof barchart>[0]>["parent"];
+	const chartParent = bodyBox as unknown as ChartParent;
 
 	const footerBox = box({
 		parent: opts.parent,
@@ -701,22 +770,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 					` {bold}Window Pace:{/bold} ${trends.avgCompletedPerWeek}/wk · {bold}Lead Time:{/bold} ${leadMed} · {bold}Active Age:{/bold} ${wipMed}`,
 			});
 
-			linechart({
-				parent: chartParent,
-				top: 6,
-				left: 0,
-				width: "100%",
-				height: "100%-6",
-				border: ROUNDED_BORDER,
-				label: THROUGHPUT_PANEL_TITLE,
-				style: { bg: "default", border: { fg: theme.borderFocus } },
-				showLegend: true,
-				labels: trends.weeklySeries.map((w) => w.label),
-				series: [
-					{ label: "Completed", data: trends.weeklySeries.map((w) => w.completed), color: theme.success },
-					{ label: "Created", data: trends.weeklySeries.map((w) => w.created), color: theme.waiting },
-				],
-			});
+			drawThroughputPanel(chartParent, { top: 6, left: 0, width: "100%", height: "100%-6" }, trends, theme);
 			return;
 		}
 
@@ -747,22 +801,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		});
 
 		// Panel 1 (single Y-axis): Discrete Created vs Completed throughput
-		linechart({
-			parent: chartParent,
-			top: 6,
-			left: 0,
-			width: "58%",
-			height: "34%-2",
-			border: ROUNDED_BORDER,
-			label: THROUGHPUT_PANEL_TITLE,
-			style: { bg: "default", border: { fg: theme.borderFocus } },
-			showLegend: true,
-			labels: trends.weeklySeries.map((w) => w.label),
-			series: [
-				{ label: "Completed", data: trends.weeklySeries.map((w) => w.completed), color: theme.success },
-				{ label: "Created", data: trends.weeklySeries.map((w) => w.created), color: theme.waiting },
-			],
-		});
+		drawThroughputPanel(chartParent, { top: 6, left: 0, width: "58%", height: "34%-2" }, trends, theme);
 
 		// Panel 2 (single Y-axis): Open Scope inventory area curve
 		linechart({
@@ -804,19 +843,8 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			showLegend: true,
 		});
 
-		const statusRows: StackedBarRow[] = distributions.statusOrder.map((st, idx) => ({
-			label: st,
-			suffix: `${current.statusCounts[st] ?? 0}`,
-			segments: [
-				{
-					label: st,
-					value: current.statusCounts[st] ?? 0,
-					color: statusThemeColor(st, current.scope.statuses, idx, theme),
-				},
-			],
-		}));
-
-		stackedbar({
+		// One scale for every status: the largest count fills the track, so bar lengths compare across rows.
+		barchart({
 			parent: chartParent,
 			top: 6,
 			left: "58%",
@@ -825,8 +853,15 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			border: ROUNDED_BORDER,
 			label: " Workflow Status Breakdown ",
 			style: { bg: "default", border: { fg: theme.borderMuted } },
-			showLegend: false,
-			rows: statusRows,
+			data: distributions.statusOrder.map((st, idx) => {
+				const count = current.statusCounts[st] ?? 0;
+				return {
+					label: st,
+					value: count,
+					suffix: `${count}`,
+					color: statusThemeColor(st, current.scope.statuses, idx, theme),
+				};
+			}),
 		});
 
 		const prioRows: StackedBarRow[] = distributions.statusByPriority.map((row) => ({
@@ -840,6 +875,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			],
 		}));
 
+		// Unlike the status bars, each row fills the width on its own: neo-neo-bblessed's stackedbar has no shared scale.
 		stackedbar({
 			parent: chartParent,
 			top: "48%+3",

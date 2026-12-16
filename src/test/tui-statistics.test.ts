@@ -584,6 +584,61 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		expect(await tuiPromise).toBe("quit");
 	});
 
+	it("draws status bars on one scale and keys Throughput with the period totals in both layouts", async () => {
+		const task = (id: string, status: string, createdDate: string, updatedDate?: string): Task => ({
+			id,
+			title: `Task ${id}`,
+			status,
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate,
+			...(updatedDate ? { updatedDate } : {}),
+		});
+		// Five created and one completed in the period, none in the current week (from Monday 2026-12-07).
+		const snapshot = computeProjectStatistics({
+			projectName: "Pulse Scale",
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			statuses: ["To Do", "In Progress", "Review", "Done"],
+			tasks: [
+				task("T-1", "To Do", "2026-11-25"),
+				task("T-2", "To Do", "2026-11-26"),
+				task("T-3", "To Do", "2026-12-01"),
+				task("T-4", "In Progress", "2026-12-01"),
+				task("T-5", "Done", "2026-12-02", "2026-12-03"),
+			],
+		});
+		expect(snapshot.trends.createdInWindow).toBe(5);
+		expect(snapshot.trends.completedInWindow).toBe(1);
+
+		const renderPulse = async (cols: number, rows: number) => {
+			const harness = makeHeadlessScreen(cols, rows);
+			const tuiPromise = renderStatisticsTui(snapshot, { screenFactory: () => harness.screen });
+			harness.screen.render();
+			const lines = harness.getLines();
+			harness.input.write("q");
+			expect(await tuiPromise).toBe("quit");
+			return lines;
+		};
+
+		const wide = await renderPulse(148, 40);
+		// Filled cells of a status row in Workflow Status Breakdown; the empty track is "░".
+		const barLength = (status: string): number => {
+			const row = wide.map((line) => line.match(new RegExp(`│${status} +([█▉▊▋▌▍▎▏░]+) \\d+│`))).find(Boolean);
+			expect(row).toBeTruthy();
+			return (row?.[1] ?? "").replaceAll("░", "").length;
+		};
+		expect(barLength("To Do")).toBeGreaterThan(barLength("In Progress"));
+		expect(barLength("In Progress")).toBeGreaterThan(0);
+		expect(barLength("In Progress")).toBe(barLength("Done"));
+		expect(barLength("Review")).toBe(0);
+
+		// The key reads like the Flow line, +created / -completed, and names the period.
+		for (const lines of [wide, await renderPulse(80, 24)]) {
+			expect(lines.find((line) => line.includes("━ Created"))).toContain("━ Created 5   ━ Completed 1   (All)");
+		}
+	});
+
 	it("supports Portfolio archetype filtering, sort cycling, archetypeReason readout, subproject drill-down, and embedded non-conflicting sub-tab keys", async () => {
 		const wsSnapshot = computeWorkspaceStatistics({
 			scopeName: "TUI Workspace",
