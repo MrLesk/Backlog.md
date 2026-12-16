@@ -223,6 +223,28 @@ describe("CLI Integration", () => {
 			await initializeTestProject(core, "Edit Test Project", true);
 		});
 
+		it("refuses a first-line marker that would become active when saving the description", async () => {
+			const core = new Core(TEST_DIR);
+			const marker = "<!-- SECTION:DESCRIPTION:END -->";
+			const original = `Mention ${marker} inline.`;
+			const { task } = await core.createTaskFromInput({ title: "Markers", description: original });
+			const edit = { description: `\r\n  ${marker}\r\nImportant` };
+			await expect(core.updateTaskFromInput(task.id, edit, false)).rejects.toThrow(marker);
+			expect((await core.filesystem.loadTask(task.id))?.description).toBe(original);
+		});
+
+		it("keeps comments visible when the description quotes an unfinished Comments block", async () => {
+			const core = new Core(TEST_DIR);
+			const { task } = await core.createTaskFromInput({ title: "Example" });
+			const description = "## Comments\n<!-- COMMENTS:BEGIN -->\nExample";
+			await core.updateTaskFromInput(task.id, { appendComments: ["First"] }, false);
+			await core.updateTaskFromInput(task.id, { description }, false);
+			await core.updateTaskFromInput(task.id, { appendComments: ["Next"] }, false);
+			const saved = await core.filesystem.loadTask(task.id);
+			expect(saved?.description).toBe(description);
+			expect(saved?.comments?.map(({ body }) => body)).toEqual(["First", "Next"]);
+		});
+
 		it("rejects incomplete comments without partially updating the task", async () => {
 			const core = new Core(TEST_DIR);
 			const { task } = await core.createTaskFromInput({ title: "Comments" });
