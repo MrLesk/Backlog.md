@@ -6,13 +6,16 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-16T01:23:34Z'
+updated_date: '2026-12-16T01:24:15Z'
+field_updated_at:
+  content: '2026-12-16T01:24:15.528Z'
 labels: []
 dependencies:
   - BACK-1013
 references:
   - src/web/components/Statistics.tsx
-  - src/core/statistics-tui-model.ts
   - src/ui/statistics-tui.ts
+  - src/ui/statistics-tui-model.ts
 type: bug
 ordinal: 647000
 workflow_history:
