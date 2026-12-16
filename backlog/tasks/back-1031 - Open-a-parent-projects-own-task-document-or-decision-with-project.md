@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-15T22:23:14Z'
-updated_date: '2026-12-16T07:38:40Z'
+updated_date: '2026-12-16T07:42:57Z'
 field_updated_at:
   status: '2026-12-16T07:38:40.506Z'
   assignee: '2026-12-16T07:37:14.053Z'
-  content: '2026-12-16T07:38:40.506Z'
+  content: '2026-12-16T07:42:57.587Z'
 labels: []
 dependencies:
   - BACK-1009
@@ -64,6 +64,8 @@ Use one workspace record lookup for tasks, documents and decisions. Check an exp
 
 <!-- SECTION:NOTES:BEGIN -->
 The selected parent wins for its own record. With no parent match the shared lookup still requires a unique descendant. Verified an edit followed by both task reads, document and decision reads, two child matches, and unqualified refusal. The regression failed before the change. All 31 focused tests, types and Biome pass.
+
+Final review simplified the selected parent lookup to one tree walk and kept the unqualified ambiguity check when both roots coincide. Types, Biome, 53 workspace and terminal checks passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

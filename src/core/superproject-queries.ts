@@ -193,7 +193,7 @@ export async function loadReadableScopes(
 	}: { subprojectFilter?: string; unreadable?: "warn" | "skip" | "refuse" } = {},
 ): Promise<ReadableSubprojectScope[]> {
 	const entries: WorkspaceProject[] = await resolveSubprojectTree(workspace.root);
-	const nameOf = await projectNamer(workspace.namedFrom === workspace.root ? undefined : workspace.namedFrom);
+	const nameOf = await projectNamer(workspace.namedFrom);
 	let allowedIds: Set<string> | null = null;
 	if (subprojectFilter && subprojectFilter !== ".") {
 		const target = entries.find((item) => item.id === subprojectFilter || item.treePath === subprojectFilter);
@@ -452,13 +452,15 @@ async function resolveWorkspaceRecord<T extends { scope: ReadableSubprojectScope
 ): Promise<({ kind: "found" } & T) | { kind: "not-found" } | { kind: "ambiguous"; subprojects: string[] }> {
 	const lookup = (scope: ReadableSubprojectScope) =>
 		read(scope, new Core(scope.root, { workspaceRoot: workspace.root }));
-	if (workspace.namedFrom) {
-		const [selected] = await loadReadableScopes(workspace, { subprojectFilter: "." });
-		const own = selected && (await lookup(selected));
-		if (own) return { kind: "found", ...own };
-	}
 	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
-	const rows = await mapWorkspaceProjects(workspace.namedFrom ? scopes.slice(1) : scopes, lookup);
+	if (workspace.namedFrom && workspace.namedFrom !== workspace.root) {
+		const selected = scopes.shift();
+		if (selected) {
+			const own = await lookup(selected);
+			if (own) return { kind: "found", ...own };
+		}
+	}
+	const rows = await mapWorkspaceProjects(scopes, lookup);
 	const matches = rows.filter((row) => row !== null);
 	if (matches.length > 1) return { kind: "ambiguous", subprojects: matches.map(({ scope }) => scope.id) };
 	const single = matches[0];
