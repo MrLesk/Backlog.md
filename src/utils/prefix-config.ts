@@ -274,6 +274,11 @@ export function extractAnyPrefix(id: string): string | null {
 	return match?.[1] ? match[1].toLowerCase() : null;
 }
 
+/** Where tasks and drafts share a command, bare numbers always mean tasks. */
+export function isDraftId(id: string): boolean {
+	return extractAnyPrefix(id) === DRAFT_PREFIX;
+}
+
 /**
  * Compares two IDs for equality, ignoring case in the prefix.
  *

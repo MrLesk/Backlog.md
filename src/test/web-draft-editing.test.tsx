@@ -186,11 +186,12 @@ describe("Web drafts list", () => {
 					answerPromotion = resolve;
 				});
 				drafts = drafts.filter((item) => item.id !== "DRAFT-2");
-				return Response.json({ success: true });
+				return Response.json({ success: true, newId: "TASK-3", cleanedRecordIds: ["TASK-1"], notCleaned: [] });
 			}
 			return Response.json(drafts);
 		}) as unknown as typeof globalThis.fetch;
-		const container = await renderDrafts();
+		const cleanups: Array<{ id: string; report: VacatedIdCleanupReport }> = [];
+		const container = await renderDrafts({ onDependencyCleanup: (id, report) => cleanups.push({ id, report }) });
 
 		// Screen readers hear the label, then the ID of the draft it promotes.
 		await click(buttonNamed(draftRow(container, "DRAFT-2"), "Promote to task DRAFT-2"));
@@ -204,6 +205,7 @@ describe("Web drafts list", () => {
 
 		expect(container.textContent).not.toContain("Second draft");
 		expect(container.textContent).toContain("First draft");
+		expect(cleanups).toEqual([{ id: "DRAFT-2", report: expect.objectContaining({ newId: "TASK-3", cleanedRecordIds: ["TASK-1"] }) }]);
 		// The promoted row was the last, so keyboard focus moves to the row before it.
 		expect(document.activeElement).toBe(buttonNamed(draftRow(container, "DRAFT-1"), "Promote to task DRAFT-1") ?? null);
 	});

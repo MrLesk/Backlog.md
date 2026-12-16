@@ -39,6 +39,7 @@ import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from ".
 import { watchTaskLists } from "./commands/watch-json.ts";
 import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES } from "./constants/index.ts";
+import type { TaskEditResult } from "./core/backlog.ts";
 import {
 	CONTENT_RECORD_WORDS,
 	describeContentRecordChange,
@@ -184,6 +185,7 @@ import {
 	DRAFT_PREFIX,
 	getTaskPrefixError,
 	hasAnyPrefix,
+	isDraftId,
 	isReservedTaskPrefix,
 	normalizeId,
 } from "./utils/prefix-config.ts";
@@ -2473,25 +2475,31 @@ addListWindowOptions(taskListCommand)
 		if (process.exitCode === 130 || process.exitCode === 143) process.exit(process.exitCode);
 	});
 
+function printTaskUpdate(label: string, previousId: string, result: TaskEditResult) {
+	console.log(`Updated ${label.toLowerCase()} ${result.task.id}`);
+	const message = formatVacatedIdCleanupMessage(previousId, result);
+	if (message) console.log(message);
+}
+
 type EditCommandTarget = {
 	label: string;
 	pluralLabel: string;
 	statuses: (core: Core) => Promise<string[]>;
-	resolve: (core: Core, idOrSelectedPath: string) => Promise<Task | null>;
+	resolve: (core: Core, idOrSelectedPath: string, status?: string) => Promise<Task | null>;
 	listCandidates: (core: Core) => Promise<Task[]>;
 	selectionValue: (candidate: Task) => string;
-	update: (core: Core, existing: Task, input: TaskUpdateInput) => Promise<Task>;
+	update: (core: Core, existing: Task, input: TaskUpdateInput) => Promise<TaskEditResult>;
 	notFoundMessage: (id: string) => string;
 };
 
 const taskEditTarget: EditCommandTarget = {
 	label: "Task",
 	pluralLabel: "tasks",
-	statuses: (core) => getValidStatuses(core),
-	resolve: (core, id) => core.getTask(id),
+	statuses: async (core) => [...(await getValidStatuses(core)), "Draft"],
+	resolve: (core, id, status) => (status && isDraftId(id) ? draftEditTarget.resolve(core, id) : core.getTask(id)),
 	listCandidates: (core) => core.queryTasks(),
 	selectionValue: (candidate) => candidate.id,
-	update: (core, existing, input) => core.editTask(existing.id, input),
+	update: (core, existing, input) => core.editTaskOrDraft(existing.id, input),
 	notFoundMessage: (id) => `Task ${id} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
 };
 
@@ -2528,11 +2536,12 @@ const draftEditTarget: EditCommandTarget = {
 	},
 	listCandidates: (core) => core.filesystem.listHealthyDrafts(),
 	selectionValue: (candidate) => candidate.filePath ?? candidate.id,
-	update: (core, existing, input) => {
+	update: async (core, existing, input) => {
 		if (!existing.filePath) {
 			throw new Error(`Cannot update draft ${existing.id} without its file path.`);
 		}
-		return core.updateDraftFromInput({ filePath: existing.filePath, canonicalId: existing.id }, input);
+		const task = await core.updateDraftFromInput({ filePath: existing.filePath, canonicalId: existing.id }, input);
+		return { task, cleanedRecordIds: [], notCleaned: [] };
 	},
 	notFoundMessage: (id) => `Draft ${id} not found.`,
 };
@@ -2665,7 +2674,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		}
 
 		try {
-			let updatedTask: Task;
+			let updatedTask: TaskEditResult;
 			try {
 				updatedTask = await target.update(core, existingTaskForWizard, wizardInput);
 			} catch (error) {
@@ -2677,7 +2686,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 				}
 				updatedTask = await target.update(core, existingTaskForWizard, { ...wizardInput, takeOver: error.revision });
 			}
-			console.log(`Updated ${target.label.toLowerCase()} ${updatedTask.id}`);
+			printTaskUpdate(target.label, existingTaskForWizard.id, updatedTask);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTaskForWizard.id, target.label.toLowerCase()));
 			process.exitCode = 1;
@@ -2691,7 +2700,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	const editFailures: Array<{ taskId: string; message: string }> = [];
 	for (const requestedId of taskIds) {
 		try {
-			const loaded = await target.resolve(core, requestedId);
+			const loaded = await target.resolve(core, requestedId, options.status);
 			// Under a custom prefix, a bare number is an alias the pre-resolution dedup cannot see
 			// ("7" and "BACK-7"), so the resolved identity is the last line of defense against
 			// editing the same task twice.
@@ -3043,7 +3052,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 
 	if (taskIds.length === 1) {
-		let updatedTask: Task;
+		let updatedTask: TaskEditResult;
 		try {
 			const input = buildTaskUpdateInput(editArgs);
 			if (options.takeOver !== undefined) input.takeOver = options.takeOver;
@@ -3054,7 +3063,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 			return;
 		}
 
-		console.log(`Updated ${target.label.toLowerCase()} ${updatedTask.id}`);
+		printTaskUpdate(target.label, existingTask.id, updatedTask);
 		return;
 	}
 
@@ -3064,7 +3073,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	for (const task of resolvedTasks) {
 		try {
 			const updated = await target.update(core, task, buildTaskUpdateInput(editArgs));
-			console.log(`Updated ${target.label.toLowerCase()} ${updated.id}`);
+			printTaskUpdate(target.label, task.id, updated);
 		} catch (error) {
 			editFailures.push({ taskId: task.id, message: formatTaskEditError(error, task.id, target.label.toLowerCase()) });
 		}
@@ -3219,7 +3228,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		},
 	],
 	options: [
-		{ flag: "--status", description: () => `set status: ${statusType()}` },
+		{ flag: "--status", description: () => `set status: ${statusType({ includeDraft: true })}` },
 		{ flag: "--priority", description: () => `set priority: ${priorityType()}` },
 		{ flag: "--type", description: () => `set task type: ${taskType()} (pass "" to clear)` },
 	],
@@ -3483,7 +3492,10 @@ taskCmd
 
 addHelpSchema(taskCmd.command("demote <taskId>"), {
 	arguments: [{ name: "taskId", description: "Task ID to move back to drafts" }],
-	notes: ["Allocates the next draft ID in backlog/drafts/ and moves the task off the board."],
+	notes: [
+		"Allocates the next draft ID in backlog/drafts/ and moves the task off the board.",
+		"Dependencies and references follow the record to its new ID. The command lists the records it updates.",
+	],
 	examples: ["backlog task demote {{TASK_ID:1}}"],
 })
 	.description("move a task back to drafts")
@@ -3494,7 +3506,7 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 			const task = await core.getTask(taskId);
 			const demotion = task ? await core.demoteTask(task.id) : null;
 			if (task && demotion) {
-				console.log(`Demoted task ${task.id} to draft ${demotion.draft.id}`);
+				console.log(`Demoted task ${task.id} to draft ${demotion.task.id}`);
 				const cleanupMessage = formatVacatedIdCleanupMessage(task.id, demotion);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
@@ -3777,7 +3789,10 @@ addHelpSchema(draftCmd.command("delete <taskId>"), {
 
 addHelpSchema(draftCmd.command("promote <taskId>"), {
 	arguments: [{ name: "taskId", description: "Active draft ID to promote into a board task" }],
-	notes: ["Allocates the next task ID in backlog/tasks/ and moves the draft onto the board."],
+	notes: [
+		"Allocates the next task ID in backlog/tasks/ and moves the draft onto the board.",
+		"Dependencies and references follow the record to its new ID. The command lists the records it updates.",
+	],
 	examples: ["backlog draft promote DRAFT-1"],
 })
 	.description("promote draft to task")
@@ -3788,7 +3803,10 @@ addHelpSchema(draftCmd.command("promote <taskId>"), {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
 			const promoted = await core.promoteDraft(taskId);
 			if (promoted) {
-				console.log(`Promoted draft ${normalizeId(taskId, DRAFT_PREFIX)} to task ${promoted.id}`);
+				const id = normalizeId(taskId, DRAFT_PREFIX);
+				console.log(`Promoted draft ${id} to task ${promoted.task.id}`);
+				const message = formatVacatedIdCleanupMessage(id, promoted);
+				if (message) console.log(message);
 			} else {
 				console.error(`Draft ${taskId} not found.`);
 				process.exitCode = 1;

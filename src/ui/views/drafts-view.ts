@@ -1,6 +1,7 @@
 import { box, list, markdownview } from "neo-neo-bblessed";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
+import { formatVacatedIdCleanupMessage } from "../../utils/task-links.ts";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
@@ -281,7 +282,9 @@ export async function mountDraftsTab(
 			if (promoted) {
 				ctx.onDataChanged?.();
 				await reload();
-				actionBar.showNotice(` ${tuiFg(`Promoted ${current.id} to active task.`, theme.success)}`);
+				const summary = `Promoted ${current.id} to ${promoted.task.id}.`;
+				const notice = formatVacatedIdCleanupMessage(current.id, promoted);
+				actionBar.showNotice(` ${tuiFg(notice ? `${summary}\n${notice}` : summary, theme.success)}`);
 			}
 		});
 

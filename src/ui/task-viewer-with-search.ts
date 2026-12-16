@@ -31,7 +31,7 @@ import {
 	NO_MILESTONE_FILTER_LABEL,
 	NO_MILESTONE_FILTER_VALUE,
 } from "../utils/milestone-filter.ts";
-import { hasAnyPrefix } from "../utils/prefix-config.ts";
+import { hasAnyPrefix, isDraftId } from "../utils/prefix-config.ts";
 import { formatPriorityLabel, getPriorityOptions, normalizePriorityValue } from "../utils/priority-config.ts";
 import { formatReadinessBlockers } from "../utils/readiness.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
@@ -1047,21 +1047,21 @@ export async function viewTaskEnhanced(
 		}
 	}
 
-	// A branch row may depend on a different revision of a task with the
-	// same ID. Don't display the merged graph while loading the selected tree.
-	let branchDetails: { task: Task; detail?: TaskDetail } | undefined;
+	// The board snapshot does not contain drafts or the selected branch's own revisions.
+	// Wait for those records before displaying their dependency graph.
+	let loadedDetails: { task: Task; detail?: TaskDetail } | undefined;
 	function selectedTaskDetail(): Task | TaskDetail {
 		const selected = currentSelectedTask;
-		if (!selected.fieldSources?.content) {
-			branchDetails = undefined;
+		if (!selected.fieldSources?.content && !selected.dependencies.some(isDraftId)) {
+			loadedDetails = undefined;
 			return toTaskDetail(selected, resolveDependencyCorpus(), { milestones: milestoneEntities, archivedMilestones });
 		}
-		if (branchDetails?.task === selected) return branchDetails.detail ?? selected;
-		branchDetails = { task: selected };
+		if (loadedDetails?.task === selected) return loadedDetails.detail ?? selected;
+		loadedDetails = { task: selected };
 		void loadTaskDetail(core, selected).then(
 			(detail) => {
-				if (viewerClosed || currentSelectedTask !== selected || branchDetails?.task !== selected) return;
-				branchDetails.detail = detail;
+				if (viewerClosed || currentSelectedTask !== selected || loadedDetails?.task !== selected) return;
+				loadedDetails.detail = detail;
 				refreshDetailPane();
 				screen.render();
 			},

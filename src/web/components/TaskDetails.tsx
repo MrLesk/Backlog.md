@@ -54,7 +54,7 @@ interface Props extends TaskPropertyOptions {
   onTaskUpdated?: (task: Task) => void; // Acknowledges a write before older parent reads can arrive
   onSubmit?: (taskData: Partial<Task>) => Promise<void>; // For creating new tasks
   onArchive?: () => Promise<void> | void; // For archiving tasks
-  onDependencyCleanup?: ReportDependencyCleanup; // Reports records that lost a reference, and those that keep one
+  onDependencyCleanup?: ReportDependencyCleanup; // Reports changed and skipped links
   availableStatuses?: string[]; // The configured statuses in order, for the Status choices, status marks and subtask progress
   availableTasks?: Task[]; // Shared task corpus for dependency selection
   isDraftMode?: boolean; // Whether creating a draft
@@ -319,7 +319,7 @@ export default function TaskDetails({
         throw new Error("The task editing session ended before this change could be saved.");
       }
       const request = { ...updates, expectedRevision: formRevisionRef.current };
-      let updated: Task;
+      let updated: BrowserTaskDetail;
       try {
         updated = await apiClient.updateTask(task.id, request);
       } catch (error) {
@@ -332,6 +332,7 @@ export default function TaskDetails({
         updated = await apiClient.updateTask(task.id, { ...request, takeOver: data.revision });
       }
       if (recordIdentityRef.current === identity && editSessionRef.current === session) {
+        if (updated.linkChanges) onDependencyCleanup?.(task.id, updated.linkChanges);
         formRevisionRef.current = updated.revision;
         formBaselineRef.current = buildTaskDetailsFormState({
           task: updated, isCreateMode: false, isDraftMode, availableStatuses,
@@ -1028,15 +1029,15 @@ export default function TaskDetails({
 			const demotionFailureState = readMovedFailureState(err, "demotionState");
 			if (demotionFailureState) {
 				const demotionFailureCause = readDemotionFailureCause(err);
-				const message =
-					demotionFailureState === "moved"
-						? demotionFailureCause === "cleanup"
-							? "The task was moved to drafts, but removing references from dependent tasks failed. Some dependent tasks may still reference it. The view was refreshed; check those tasks before retrying."
-							: demotionFailureCause === "commit"
-								? "The task was moved to drafts, but recording the Git commit failed. The view was refreshed; verify the draft before retrying."
-								: "The task was moved to drafts, but a later step failed. The view was refreshed; verify the draft and dependent tasks before retrying."
-						: "The demotion encountered a filesystem failure and may have left both task and draft copies. The view was refreshed; inspect them before retrying.";
-				await finishWithRefreshWarning(message);
+				if (demotionFailureState === "partial") {
+					await finishWithRefreshWarning("The demotion may have left both a task and a draft. Check both records before retrying.");
+				} else if (demotionFailureCause === "cleanup") {
+					await finishWithRefreshWarning("The task moved to drafts, but some dependent tasks may still reference its old ID. Check their links in the refreshed view.");
+				} else if (demotionFailureCause === "commit") {
+					await finishWithRefreshWarning("The task moved to drafts, but the Git commit failed. Check the draft before retrying.");
+				} else {
+					await finishWithRefreshWarning("The task moved to drafts, but a later step failed. Check the draft and its dependent tasks before retrying.");
+				}
 				return;
 			}
 			if (err instanceof NetworkError) {

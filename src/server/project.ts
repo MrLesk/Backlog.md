@@ -1,6 +1,12 @@
 import { isAbsolute } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { ChangeNotCommittedError, Core, formatCleanupResult, RecordRefusedError } from "../core/backlog.ts";
+import {
+	ChangeNotCommittedError,
+	Core,
+	formatCleanupResult,
+	RecordRefusedError,
+	type TaskEditResult,
+} from "../core/backlog.ts";
 import { applyBrowserConfigUpdates } from "../core/config-schema.ts";
 import type { ContentStore } from "../core/content-store.ts";
 import { readTaskReferences } from "../core/groma-references.ts";
@@ -29,7 +35,7 @@ import type { Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
-import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
+import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
@@ -38,15 +44,6 @@ import { projectPageBase } from "../web/lib/workspace.ts";
 import { openInEditor, projectFileErrorResponse, readMovedState } from "./record-responses.ts";
 import { BrowserRecords } from "./record-routes.ts";
 import { duplicateGroupRows, statisticsWithTaskRows, taskRow } from "./task-rows.ts";
-
-// Regex pattern to match any prefix (letters followed by dash)
-/**
- * The task routes serve drafts too, so only an explicit DRAFT- id addresses a draft.
- * A prefix-less id such as "2" keeps naming a task, which is what the task store resolves it to.
- */
-function isDraftId(taskId: string): boolean {
-	return extractAnyPrefix(taskId) === DRAFT_PREFIX;
-}
 
 /**
  * Lookups stay local on every surface, but the CLI's hint ends by telling the reader to open
@@ -605,12 +602,9 @@ export class BrowserProject {
 			updateInput.milestone = await this.resolveMilestoneInput(updateInput.milestone);
 		}
 
-		let updatedTask: Task;
+		let result: TaskEditResult;
 		try {
-			// editTaskOrDraft keeps a draft a draft, or promotes it when a real status is requested.
-			updatedTask = isDraftId(taskId)
-				? (await this.core.editTaskOrDraft(taskId, updateInput)).task
-				: await this.core.updateTaskFromInput(taskId, updateInput);
+			result = await this.core.editTaskOrDraft(taskId, updateInput);
 		} catch (error) {
 			if (error instanceof TaskAssignmentConflict) {
 				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
@@ -635,7 +629,9 @@ export class BrowserProject {
 		}
 		// Built after the save, so a failed read is never reported as a rejected change. Every saved draft has the
 		// Draft status: a draft edit keeps it, promotion replaces it and demotion sets it.
-		return Response.json(await this.taskDetail(updatedTask));
+		const { task, ...report } = result;
+		if (report.newId) this.broadcastDataUpdated();
+		return Response.json({ ...(await this.taskDetail(task)), ...(report.newId ? { linkChanges: report } : {}) });
 	}
 
 	private async handleArchiveTask(taskId: string): Promise<Response> {
@@ -750,11 +746,8 @@ export class BrowserProject {
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({
-				success: true,
-				cleanedRecordIds: demotion.cleanedRecordIds,
-				notCleaned: demotion.notCleaned,
-			});
+			const { task: _draft, ...report } = demotion;
+			return Response.json({ success: true, ...report });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);
@@ -866,7 +859,9 @@ export class BrowserProject {
 			if (!promoted) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
-			return Response.json({ success: true });
+			this.broadcastDataUpdated();
+			const { task: _task, ...report } = promoted;
+			return Response.json({ success: true, ...report });
 		} catch (error) {
 			console.error("Error promoting draft:", error);
 			if (isCreateLockError(error) || isAmbiguousIdError(error) || isTaskLockError(error)) {

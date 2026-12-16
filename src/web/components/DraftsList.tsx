@@ -92,7 +92,7 @@ export default function DraftsList({
 		setIsMutating(true);
 		setMutationError(null);
 		try {
-			await apiClient.promoteDraft(draft.id);
+			onDependencyCleanup(draft.id, await apiClient.promoteDraft(draft.id));
 			await loadDrafts();
 			focusNeighborAfterRemoval(draft.id);
 		} catch (error) {

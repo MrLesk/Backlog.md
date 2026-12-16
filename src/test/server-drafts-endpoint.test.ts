@@ -180,6 +180,22 @@ describe("BacklogServer draft task endpoints", () => {
 		expect((await request("/api/tasks/TASK-1")).status).toBe(200);
 	});
 
+	it("reports the changed records for both move buttons and status edits", async () => {
+		await core.createTaskFromInput({ title: "Work" });
+		await core.createTaskFromInput({ title: "Waiter", dependencies: ["TASK-1"] });
+		const post = async (path: string) => (await request(path, { method: "POST" })).json();
+		const report = (newId: string) => ({ newId, cleanedRecordIds: ["TASK-2"], notCleaned: [] });
+		expect(await post("/api/tasks/TASK-1/demote")).toMatchObject(report("DRAFT-1"));
+		expect(await post("/api/drafts/DRAFT-1/promote")).toMatchObject(report("TASK-3"));
+		expect(await (await put("/api/tasks/TASK-3", { status: "Draft" })).json()).toMatchObject({
+			linkChanges: report("DRAFT-1"),
+		});
+		expect(await (await put("/api/tasks/DRAFT-1", { status: "To Do" })).json()).toMatchObject({
+			linkChanges: report("TASK-3"),
+		});
+		expect((await core.filesystem.loadTask("TASK-2"))?.dependencies).toEqual(["TASK-3"]);
+	});
+
 	it("reports 409 when promotion contends with a held draft lock", async () => {
 		await core.createTaskFromInput({ title: "Contended promotion", status: "Draft" });
 		const reference = await core.filesystem.resolveDraftReference("DRAFT-1");

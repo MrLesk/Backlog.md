@@ -134,26 +134,29 @@ function dependencyNamesId(dependency: string, vacatedId: string): boolean {
 	return taskIdsEqual(dependency, vacatedId);
 }
 
-/**
- * The task or draft with every dependency and reference naming the task or draft `vacatedId`
- * removed, or `null` when it named the ID nowhere.
- *
- * Demoting or deleting a task, or deleting a draft, hands its ID back to the allocator, so a
- * reference kept anywhere - on another record, or on a demoted record itself, which keeps its old
- * links under a new identity - rebinds to whatever record is created next with that ID.
- */
-export function withoutTaskOrDraftLinks(task: Task, vacatedId: string): Task | null {
+/** Delete drops links to the old ID. A move points the same entries at the new ID.
+ * Return null when neither list names the record, so the caller can skip its lock and write. */
+export function updateTaskOrDraftLinks(task: Task, oldId: string, newId?: string): Task | null {
 	const dependencies = task.dependencies ?? [];
 	const references = task.references ?? [];
+	const namesDependency = (value: string) => dependencyNamesId(value, oldId);
+	const namesReference = (value: string) => isExactTaskReference(value, oldId);
+	if (!dependencies.some(namesDependency) && !references.some(namesReference)) return null;
 
-	const sanitizedDependencies = dependencies.filter((dependency) => !dependencyNamesId(dependency, vacatedId));
-	const sanitizedReferences = references.filter((reference) => !isExactTaskReference(reference, vacatedId));
-
-	if (sanitizedDependencies.length === dependencies.length && sanitizedReferences.length === references.length) {
-		return null;
-	}
-
-	return { ...task, dependencies: sanitizedDependencies, references: sanitizedReferences };
+	const update = (entries: string[], matches: (value: string) => boolean) => {
+		const result: string[] = [];
+		for (const entry of entries) {
+			const value = matches(entry) ? newId : entry;
+			if (value === undefined || (value === newId && result.includes(value))) continue;
+			result.push(value);
+		}
+		return result;
+	};
+	return {
+		...task,
+		dependencies: update(dependencies, namesDependency),
+		references: update(references, namesReference),
+	};
 }
 
 /**
@@ -166,12 +169,14 @@ export type NotCleanedRecord =
 	| { reason: "id-does-not-match-file-name"; fileName: string };
 
 /**
- * What deleting or demoting a record did to the records that linked to it. `cleanedRecordIds` names
- * the records that lost the link: tasks and drafts, and for a deleted decision the decisions that
+ * What deleting or moving a record did to the records that linked to it. `cleanedRecordIds` names
+ * the records whose links changed: tasks and drafts, and for a deleted decision the decisions that
  * named it as their replacement. A record of another workspace project carries its project, as in
  * `store::TASK-3`. `notCleaned` names the records that keep the link, with the reason.
  */
 export interface VacatedIdCleanupReport {
+	/** A move replaces the old ID with this one. Deletion removes the links. */
+	newId?: string;
 	cleanedRecordIds: string[];
 	notCleaned: NotCleanedRecord[];
 }
@@ -181,15 +186,14 @@ function describeNotCleaned(record: NotCleanedRecord): string {
 	return `${record.fileName} (its ID does not match its file name)`;
 }
 
-/**
- * The lines naming the records a vacated ID, such as TASK-3, m-2 or decision-2, was removed from, and the records
- * it could not be removed from. Every surface says it in the same words, and says nothing when no
- * other record linked to the ID.
- */
+/** One notice across the CLI, terminal and browser. Say nothing when no other record linked to the ID. */
 export function formatVacatedIdCleanupMessage(vacatedId: string, report: VacatedIdCleanupReport): string | null {
 	const lines: string[] = [];
 	if (report.cleanedRecordIds.length > 0) {
-		lines.push(`Removed references to ${vacatedId} from ${report.cleanedRecordIds.join(", ")}`);
+		const action = report.newId
+			? `Updated references from ${vacatedId} to ${report.newId} in`
+			: `Removed references to ${vacatedId} from`;
+		lines.push(`${action} ${report.cleanedRecordIds.join(", ")}`);
 	}
 	if (report.notCleaned.length > 0) {
 		lines.push(`Not cleaned: ${report.notCleaned.map(describeNotCleaned).join(", ")}`);

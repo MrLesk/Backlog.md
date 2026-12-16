@@ -66,7 +66,11 @@ import { projectPageBase } from "./workspace.ts";
 
 const API_BASE = "/api";
 
-export type BrowserTaskDetail = TaskDetail & { recordState?: TaskRecordState; resolvedReferences?: TaskReference[] };
+export type BrowserTaskDetail = TaskDetail & {
+	recordState?: TaskRecordState;
+	resolvedReferences?: TaskReference[];
+	linkChanges?: VacatedIdCleanupReport;
+};
 
 function documentEndpoint(selector: string, kind: DocumentSelectorKind, action = ""): string {
 	if (kind === "file") {
@@ -113,7 +117,7 @@ export function readDemotionFailureCause(error: unknown): DemotionFailureCause |
 	return readMutationDemotionCause(error) ?? null;
 }
 
-/** Demoting a task, or deleting a task, draft, document or decision, vacates its ID: the report names the records that lost a reference to it and those that keep one. */
+/** Links changed by a move or deletion, including any records that could not be updated. */
 export interface RecordVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
 }
@@ -554,9 +558,10 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async promoteDraft(id: string): Promise<void> {
+	async promoteDraft(id: string): Promise<RecordVacancyResponse> {
 		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, { method: "POST" });
 		if (!response.ok) throw new Error(`Failed to promote draft: ${response.statusText}`);
+		return response.json();
 	}
 
 	async restoreDraft(id: string): Promise<void> {

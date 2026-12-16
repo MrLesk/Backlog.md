@@ -11,8 +11,10 @@ import type {
 } from "../types/index.ts";
 import { questionOwner } from "../utils/decision-source-question.ts";
 import { buildDependencyGraph, type DependencyGraph } from "../utils/dependency-graph.ts";
+import { isDraftId } from "../utils/prefix-config.ts";
 import { createReadinessGraph, getTaskReadiness, type ReadinessGraph, type TaskReadiness } from "../utils/readiness.ts";
 import { projectReference, splitProjectReference } from "../utils/record-reference.ts";
+import { canonicalTaskId } from "../utils/task-id.ts";
 import type { TaskDependencyRecord } from "../utils/task-record-index.ts";
 import { isInitialStatus, isTerminalStatus } from "../utils/terminal-status.ts";
 import type { Core } from "./backlog.ts";
@@ -221,6 +223,21 @@ function resolveTaskMilestone(
 	return record && { id: record.id, title: record.title };
 }
 
+/** Local drafts can block a task. They are absent from board rows, and their saved
+ * status can be the status they will resume on promotion, even Done. */
+async function includeDraftDependencies(core: Core, task: Task, corpus: TaskCorpus): Promise<TaskCorpus> {
+	const ids = new Set(task.dependencies.filter(isDraftId).map((id) => canonicalTaskId(id)));
+	if (!ids.size) return corpus;
+	const tasks = [...corpus.tasks];
+	const ambiguousIds = new Set(corpus.ambiguousIds);
+	for (const id of ids) {
+		const draft = await core.readDraftDependency(id);
+		if (draft === "ambiguous") ambiguousIds.add(id);
+		else if (draft) tasks.push(draft);
+	}
+	return { ...corpus, tasks, ambiguousIds };
+}
+
 /** Load the corpus and attach the derived relationships, for a surface that reads per detail view. */
 export async function loadTaskDetail(
 	core: Core,
@@ -235,7 +252,8 @@ export async function loadTaskDetail(
 	const [milestones, archivedMilestones] = task.milestone
 		? await Promise.all([core.fs.listMilestones(), core.fs.listArchivedMilestones()])
 		: [[], []];
-	const detail = toTaskDetail(task, corpus, { isDraft: options.isDraft, milestones, archivedMilestones });
+	const dependencies = source ? corpus : await includeDraftDependencies(core, task, corpus);
+	const detail = toTaskDetail(task, dependencies, { isDraft: options.isDraft, milestones, archivedMilestones });
 	const linked = await linkedProjects(core, task);
 	if (task.documentation?.length) {
 		const documents = related?.documents ?? [
