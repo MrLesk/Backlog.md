@@ -7,11 +7,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-16T02:00:48Z'
-updated_date: '2026-12-16T07:24:56Z'
+updated_date: '2026-12-16T07:31:16Z'
 field_updated_at:
   status: '2026-12-16T02:15:54.584Z'
   assignee: '2026-12-16T02:02:50.241Z'
-  content: '2026-12-16T07:24:56.682Z'
+  content: '2026-12-16T07:31:16.237Z'
 labels: []
 dependencies: []
 references:
@@ -105,6 +105,8 @@ Evidence, second round:
 - bun run check:types, bun run check . and 211 tests in 11 focused files pass. The full suite was not run here.
 
 Final review confirmed that shared worktree reads retry a concurrent edit. Preserve that signal while identifying unreadable sibling worktrees.
+
+Windows CI job 153237940054 reported Git using forward slashes where Windows uses backslashes. Format the checkout path with the native path separator and keep the exact message assertion.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

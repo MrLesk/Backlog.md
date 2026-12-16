@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, normalize, relative, resolve } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
 import { type GitCheckout, readStableDirectories, stableCheckoutVersion } from "../file-system/stable-read.ts";
 import type { GitBranchTip, GitDiskChange, GitOperations } from "./operations.ts";
@@ -103,7 +103,7 @@ export class WorktreeChangedError extends Error {
 export class WorktreeUnreadableError extends Error {
 	constructor(worktreePath: string, cause: unknown) {
 		super(
-			`Cannot read the Git worktree at ${worktreePath}. Another Git command may be adding, removing or committing in it. Try again when that command has finished. If no Git command is running, check the worktree with git worktree list, or run git worktree repair.`,
+			`Cannot read the Git worktree at ${normalize(worktreePath)}. Another Git command may be adding, removing or committing in it. Try again when that command has finished. If no Git command is running, check the worktree with git worktree list, or run git worktree repair.`,
 			{ cause },
 		);
 	}
