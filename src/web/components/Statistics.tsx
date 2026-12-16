@@ -548,7 +548,7 @@ function LiveActionCards({
 	routeScope: StatisticsRouteScope;
 	onOpenBottlenecks: () => void;
 }) {
-	const { t } = useI18n();
+	const { t, tPlural } = useI18n();
 	const { summary, waiting, bottlenecks, rigor } = snapshot;
 	const activeStatuses = statuses.filter((s) => !isInitialStatus(s, statuses) && !isTerminalStatus(s, statuses));
 
@@ -558,9 +558,23 @@ function LiveActionCards({
 			? statisticsProposedDecisionsLink(routeScope)
 			: { to: statisticsTasksHref({ needsFeedback: "true" }, routeScope) };
 
-	const blockedParts = [`${bottlenecks.blockedByWorkCount} open work`];
-	if (bottlenecks.blockedByUnknownCount > 0) blockedParts.push(`${bottlenecks.blockedByUnknownCount} unknown`);
-	if (bottlenecks.blockedByAbandonedCount > 0) blockedParts.push(`${bottlenecks.blockedByAbandonedCount} archived`);
+	const blockedParts = [
+		tPlural(bottlenecks.blockedByWorkCount, "stats.blockedByWorkCountOne", "stats.blockedByWorkCountOther"),
+	];
+	if (bottlenecks.blockedByUnknownCount > 0) {
+		blockedParts.push(
+			tPlural(bottlenecks.blockedByUnknownCount, "stats.blockedByUnknownCountOne", "stats.blockedByUnknownCountOther"),
+		);
+	}
+	if (bottlenecks.blockedByAbandonedCount > 0) {
+		blockedParts.push(
+			tPlural(
+				bottlenecks.blockedByAbandonedCount,
+				"stats.blockedByAbandonedCountOne",
+				"stats.blockedByAbandonedCountOther",
+			),
+		);
+	}
 
 	return (
 		<div className="border-b border-line-soft panel-gutter py-4">
@@ -573,7 +587,10 @@ function LiveActionCards({
 				<LiveCard
 					title={t("stats.waitingOnYou")}
 					count={summary.waitingOnHumanCount}
-					meta={`${waiting.openQuestionsCount} questions · ${waiting.proposedDecisionsCount} decisions`}
+					meta={[
+						tPlural(waiting.openQuestionsCount, "stats.questionCountOne", "stats.questionCountOther"),
+						tPlural(waiting.proposedDecisionsCount, "stats.decisionCountOne", "stats.decisionCountOther"),
+					].join(" · ")}
 					tone={summary.waitingOnHumanCount > 0 ? "you" : "default"}
 					link={needsYouLink}
 				/>
@@ -585,9 +602,13 @@ function LiveActionCards({
 					onClick={onOpenBottlenecks}
 				/>
 				<LiveCard
-					title="Execution risk"
+					title={t("stats.executionRisk")}
 					count={riskTotal}
-					meta={`${rigor.collisionPairs.length} collisions · ${bottlenecks.stalledWipTasks.total} stale WIP · ${summary.overdueCount} overdue`}
+					meta={[
+						tPlural(rigor.collisionPairs.length, "stats.collisionCountOne", "stats.collisionCountOther"),
+						tPlural(bottlenecks.stalledWipTasks.total, "stats.staleWipCountOne", "stats.staleWipCountOther"),
+						tPlural(summary.overdueCount, "stats.overdueCountOne", "stats.overdueCountOther"),
+					].join(" · ")}
 					tone={riskTotal > 0 ? "blocked" : "default"}
 					link={{
 						to: statisticsTasksHref(activeStatuses.length > 0 ? { status: activeStatuses } : { type: "bug" }, routeScope),
@@ -596,7 +617,10 @@ function LiveActionCards({
 				<LiveCard
 					title={t("stats.readyNow")}
 					count={summary.readyCount}
-					meta={`${summary.unassignedReadyCount} unassigned · ${summary.inProgressCount} active`}
+					meta={[
+						tPlural(summary.unassignedReadyCount, "stats.unassignedCountOne", "stats.unassignedCountOther"),
+						tPlural(summary.inProgressCount, "stats.inProgressCountOne", "stats.inProgressCountOther"),
+					].join(" · ")}
 					tone={summary.readyCount > 0 ? "accent" : "default"}
 					link={{ to: statisticsTasksHref({ ready: "true" }, routeScope) }}
 				/>

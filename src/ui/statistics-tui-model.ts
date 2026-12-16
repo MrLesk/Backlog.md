@@ -162,7 +162,10 @@ export function formatAgingHistogramTitle(mode: AgingChartMode, snapshot: Statis
 
 export function buildLiveNowActionCards(snapshot: StatisticsSnapshot): LiveTuiActionCard[] {
 	const { summary, waiting, bottlenecks, rigor } = snapshot;
-	const riskCount = rigor.collisionPairs.length + bottlenecks.stalledWipTasks.total + summary.overdueCount;
+	const questions = waiting.openQuestionsCount;
+	const decisions = waiting.proposedDecisionsCount;
+	const collisions = rigor.collisionPairs.length;
+	const riskCount = collisions + bottlenecks.stalledWipTasks.total + summary.overdueCount;
 	const blockedParts = [`${bottlenecks.blockedByWorkCount} open work`];
 	if (bottlenecks.blockedByUnknownCount > 0) blockedParts.push(`${bottlenecks.blockedByUnknownCount} unknown`);
 	if (bottlenecks.blockedByAbandonedCount > 0) blockedParts.push(`${bottlenecks.blockedByAbandonedCount} archived`);
@@ -172,7 +175,7 @@ export function buildLiveNowActionCards(snapshot: StatisticsSnapshot): LiveTuiAc
 			id: "waiting",
 			title: "Waiting on You",
 			count: summary.waitingOnHumanCount,
-			detail: `${waiting.openQuestionsCount} questions · ${waiting.proposedDecisionsCount} decisions`,
+			detail: `${questions} ${questions === 1 ? "question" : "questions"} · ${decisions} ${decisions === 1 ? "decision" : "decisions"}`,
 			tone: summary.waitingOnHumanCount > 0 ? "waiting" : "muted",
 		},
 		{
@@ -186,7 +189,7 @@ export function buildLiveNowActionCards(snapshot: StatisticsSnapshot): LiveTuiAc
 			id: "risk",
 			title: "Execution Risk",
 			count: riskCount,
-			detail: `${rigor.collisionPairs.length} collisions · ${bottlenecks.stalledWipTasks.total} stale · ${summary.overdueCount} overdue`,
+			detail: `${collisions} ${collisions === 1 ? "collision" : "collisions"} · ${bottlenecks.stalledWipTasks.total} stale · ${summary.overdueCount} overdue`,
 			tone: riskCount > 0 ? "danger" : "muted",
 		},
 		{

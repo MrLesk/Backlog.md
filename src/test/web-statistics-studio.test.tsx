@@ -615,4 +615,60 @@ describe("Web Statistics Studio 2.0", () => {
 			fetchSpy.mockRestore();
 		}
 	});
+
+	it("words the Now tile counts in the singular or plural the number needs, in the chosen language", async () => {
+		const statuses = ["To Do", "In Progress", "Done"];
+		const inProgress = (id: string, extra: Partial<Task> = {}): Task => ({
+			id,
+			title: `Parser work ${id}`,
+			status: "In Progress",
+			assignee: ["@alice"],
+			labels: [],
+			dependencies: [],
+			createdDate: "2026-12-07",
+			updatedDate: "2026-12-08",
+			modifiedFiles: ["src/parser.ts"],
+			...extra,
+		});
+		// One collision pair, one open question, no proposed decision.
+		const snapshot = computeProjectStatistics({
+			statuses,
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			tasks: [
+				inProgress("T-1", { questions: [{ index: 1, body: "Which format?", createdDate: "2026-12-07" }] }),
+				inProgress("T-2"),
+			],
+		});
+		const fetchSpy = spyOn(apiClient, "fetchStatistics").mockResolvedValue(snapshot);
+		const tileMeta = (title: string) =>
+			[...document.querySelectorAll("span")]
+				.find((span) => span.textContent === title)
+				?.closest("a, button")
+				?.querySelector("p")?.textContent;
+		const renderIn = async (locale: "en" | "fr") => {
+			await act(async () => {
+				activeRoot?.render(
+					<I18nProvider key={locale} initialPreference={locale}>
+						<MemoryRouter initialEntries={["/statistics"]}>
+							<Statistics statuses={statuses} priorities={["high", "medium", "low"]} />
+						</MemoryRouter>
+					</I18nProvider>,
+				);
+			});
+		};
+
+		try {
+			setupDom();
+			await renderIn("en");
+			expect(tileMeta("Waiting on you")).toBe("1 question · 0 decisions");
+			expect(tileMeta("Execution risk")).toBe("1 collision · 0 stale WIP · 0 overdue");
+
+			// French takes the singular for 0 as well.
+			await renderIn("fr");
+			expect(tileMeta("En attente de vous")).toBe("1 question · 0 décision");
+			expect(tileMeta("Risque d'exécution")).toBe("1 collision · 0 inactive en cours · 0 en retard");
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
 });

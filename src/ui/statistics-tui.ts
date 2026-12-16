@@ -1321,7 +1321,8 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			activeTasks: item.tasks,
 		}));
 
-		const totalRisks = rigor.collisionPairs.length + rigor.predictedCollisions.length;
+		const activePairs = rigor.collisionPairs.length;
+		const totalRisks = activePairs + rigor.predictedCollisions.length;
 		const grid = datagrid({
 			parent: chartParent,
 			top: "46%",
@@ -1329,7 +1330,7 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			width: "100%",
 			height: "54%",
 			border: ROUNDED_BORDER,
-			label: ` Codebase Hotspots & File Collisions (${rigor.collisionPairs.length} active pairs · ${rigor.predictedCollisions.length} predicted) `,
+			label: ` Codebase Hotspots & File Collisions (${activePairs} active ${activePairs === 1 ? "pair" : "pairs"} · ${rigor.predictedCollisions.length} predicted) `,
 			style: { bg: "default", border: { fg: totalRisks > 0 ? theme.danger : theme.borderFocus } },
 			interactive: true,
 			keys: true,

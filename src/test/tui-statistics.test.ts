@@ -639,6 +639,32 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		}
 	});
 
+	it("names one active collision pair in the singular on the Workload tab", async () => {
+		const snapshot = computeProjectStatistics({
+			projectName: "One Pair",
+			referenceDate: new Date("2026-12-08T12:00:00Z"),
+			tasks: ["C-1", "C-2"].map((id) => ({
+				id,
+				title: `Parser work ${id}`,
+				status: "In Progress",
+				assignee: [],
+				labels: [],
+				dependencies: [],
+				modifiedFiles: ["src/parser.ts"],
+				createdDate: "2026-12-07",
+				updatedDate: "2026-12-08",
+			})),
+		});
+		const harness = makeHeadlessScreen();
+		const tuiPromise = renderStatisticsTui(snapshot, { screenFactory: () => harness.screen });
+		harness.input.write("4");
+		expect(collectScreenText(harness.screen)).toContain(
+			"Codebase Hotspots & File Collisions (1 active pair · 0 predicted)",
+		);
+		harness.input.write("q");
+		expect(await tuiPromise).toBe("quit");
+	});
+
 	it("supports Portfolio archetype filtering, sort cycling, archetypeReason readout, subproject drill-down, and embedded non-conflicting sub-tab keys", async () => {
 		const wsSnapshot = computeWorkspaceStatistics({
 			scopeName: "TUI Workspace",

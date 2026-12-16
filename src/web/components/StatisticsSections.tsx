@@ -1091,7 +1091,7 @@ export function WorkloadAndHotspotsTabView({
 								to={statisticsTasksHref({ assignee: "__unassigned__", ready: "true" }, routeScope)}
 								className="rounded-chip bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink-2 hover:text-ink hover:underline focus-ring"
 							>
-								{t("stats.unassignedCount", { count: summary.unassignedReadyCount })}
+								{tPlural(summary.unassignedReadyCount, "stats.unassignedCountOne", "stats.unassignedCountOther")}
 							</Link>
 						) : undefined
 					}
