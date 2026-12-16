@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { needsCompletionOverride } from '../../core/task-completion';
 import { type Milestone, type Task } from '../../types';
 import { type ReorderTaskPayload } from '../lib/api';
 import {
@@ -167,6 +168,8 @@ const Board: React.FC<BoardProps> = ({
       );
     if (landsWhereItAlreadyIs) return;
 
+    const force = selectedTasks.some((task) => needsCompletionOverride(task, targetStatus, statuses, task.status));
+    if (force && !window.confirm(t('taskDetails.confirmIncomplete'))) return;
     const requestTask = selectedTasks[0];
     clearSelection();
     setBatchMoveStatus('');
@@ -174,6 +177,7 @@ const Board: React.FC<BoardProps> = ({
       const result = await apiClient.moveTasks({
         taskIds,
         targetStatus,
+        ...(force && { force }),
         ...(targetMilestone !== undefined ? { targetMilestone } : {}),
       });
       setUpdateError(
@@ -198,7 +202,9 @@ const Board: React.FC<BoardProps> = ({
     try {
       const requestResolution = resolveTaskById(tasks, payload.taskId);
       const requestTask = requestResolution.status === 'found' ? requestResolution.task : undefined;
-      const result = await apiClient.reorderTask(payload);
+      const force = requestTask && needsCompletionOverride(requestTask, payload.targetStatus, statuses, requestTask.status);
+      if (force && !window.confirm(t('taskDetails.confirmIncomplete'))) return;
+      const result = await apiClient.reorderTask(force ? { ...payload, force } : payload);
       if (requestTask && onTasksUpdated) {
         onTasksUpdated(result.changedTasks ?? [result.task], requestTask);
       } else if (onRefreshData) await onRefreshData();

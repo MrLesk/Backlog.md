@@ -82,6 +82,7 @@ function documentEndpoint(selector: string, kind: DocumentSelectorKind, action =
 export interface ReorderTaskPayload {
 	taskId: string;
 	targetStatus: string;
+	force?: boolean;
 	orderedTaskIds: string[];
 	targetMilestone?: string | null;
 }
@@ -89,6 +90,7 @@ export interface ReorderTaskPayload {
 export interface MoveTasksPayload {
 	taskIds: string[];
 	targetStatus: string;
+	force?: boolean;
 	targetMilestone?: string | null;
 }
 
@@ -130,7 +132,7 @@ export interface MilestoneDeleteResponse extends VacatedIdCleanupReport {
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
-	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver"> & {
+	Pick<TaskUpdateInput, "askQuestion" | "answerQuestion" | "takeOver" | "force"> & {
 		expectedRevision?: string;
 		milestone?: string | null;
 		dueDate?: string | null;
@@ -169,6 +171,17 @@ export class ApiError extends Error {
 				: `HTTP ${response.status}: ${response.statusText}`;
 		return new ApiError(message, response.status, response.statusText, data);
 	}
+}
+
+export function isCompletionConflict(error: unknown): boolean {
+	return (
+		error instanceof ApiError &&
+		error.status === 409 &&
+		!!error.data &&
+		typeof error.data === "object" &&
+		"code" in error.data &&
+		error.data.code === "UNCHECKED_CRITERIA"
+	);
 }
 
 export class NetworkError extends Error {
@@ -558,9 +571,15 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async promoteDraft(id: string): Promise<RecordVacancyResponse> {
-		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote`, { method: "POST" });
-		if (!response.ok) throw new Error(`Failed to promote draft: ${response.statusText}`);
+	async promoteDraft(id: string, force = false): Promise<RecordVacancyResponse> {
+		const query = force ? "?force=true" : "";
+		const response = await this.fetchLive(`${API_BASE}/drafts/${encodeURIComponent(id)}/promote${query}`, {
+			method: "POST",
+		});
+		if (!response.ok) {
+			const data = await response.json().catch(() => undefined);
+			throw new ApiError(`Failed to promote draft: ${response.statusText}`, response.status, response.statusText, data);
+		}
 		return response.json();
 	}
 

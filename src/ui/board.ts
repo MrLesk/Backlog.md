@@ -6,6 +6,7 @@ import {
 	generateMilestoneGroupedBoard,
 } from "../board.ts";
 import { type Core, createRuntimeCore } from "../core/backlog.ts";
+import { needsCompletionOverride, TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
@@ -1394,7 +1395,7 @@ export async function renderBoardTui(
 				const core = await getCore();
 				const result = await runWithModalGuard(() =>
 					core.editTaskInTui(task.id, screen, task, (message) =>
-						openConfirmPopup({ screen, title: "Confirm assignment", message: blessed.helpers.escape(message) }),
+						openConfirmPopup({ screen, title: "Confirm task change", message: blessed.helpers.escape(message) }),
 					),
 				);
 				const notice = formatEditTaskOutcomeNotice(task, result);
@@ -1568,6 +1569,27 @@ export async function renderBoardTui(
 			return settle;
 		};
 
+		// Ask once for the selection, before a batch can move any of the cards.
+		const confirmCompletion = async (ids: string[], targetStatus: string): Promise<boolean | null> => {
+			const moving = new Set(ids);
+			const needsConfirmation = currentTasks.some(
+				(task) =>
+					moving.has(task.id) && needsCompletionOverride(task, targetStatus, configuredWorkflowStatuses, task.status),
+			);
+			if (!needsConfirmation) return false;
+			const confirmed = await runWithModalGuard(() =>
+				openConfirmPopup({
+					screen,
+					title: "Confirm completion",
+					message: "Some acceptance criteria are unchecked. Finish anyway?",
+				}),
+			);
+			if (confirmed) return true;
+			moveOp = null;
+			renderView();
+			return null;
+		};
+
 		/** Confirm a move with recruited tasks: the whole set lands as one block at the preview position. */
 		const performSetMove = async () => {
 			if (!moveOp || movePending) return;
@@ -1600,6 +1622,8 @@ export async function renderBoardTui(
 
 			const settleMoveWrite = beginMoveWrite();
 			try {
+				const force = await confirmCompletion(taskIds, targetStatus);
+				if (force === null) return;
 				const core = await getCore();
 				const config = await core.fs.loadConfig();
 
@@ -1607,6 +1631,7 @@ export async function renderBoardTui(
 					taskIds,
 					targetStatus,
 					orderedTaskIds,
+					force,
 					autoCommit: config?.autoCommit ?? false,
 				});
 
@@ -1624,9 +1649,8 @@ export async function renderBoardTui(
 				}
 			} catch (error) {
 				// On error, cancel the move and restore original positions
-				if (process.env.DEBUG) {
-					console.error("Move failed:", error);
-				}
+				if (error instanceof TaskCompletionConflict) showTransientFooter(blessed.helpers.escape(error.message));
+				else if (process.env.DEBUG) console.error("Move failed:", error);
 				moveOp = null;
 				renderView();
 			} finally {
@@ -1679,6 +1703,8 @@ export async function renderBoardTui(
 
 			const settleMoveWrite = beginMoveWrite();
 			try {
+				const force = await confirmCompletion([taskId], targetStatus);
+				if (force === null) return;
 				const core = await getCore();
 				const config = await core.fs.loadConfig();
 
@@ -1687,6 +1713,7 @@ export async function renderBoardTui(
 					taskId,
 					targetStatus,
 					orderedTaskIds,
+					force,
 					autoCommit: config?.autoCommit ?? false,
 				});
 
@@ -1702,9 +1729,8 @@ export async function renderBoardTui(
 				renderView();
 			} catch (error) {
 				// On error, cancel the move and restore original position
-				if (process.env.DEBUG) {
-					console.error("Move failed:", error);
-				}
+				if (error instanceof TaskCompletionConflict) showTransientFooter(blessed.helpers.escape(error.message));
+				else if (process.env.DEBUG) console.error("Move failed:", error);
 				moveOp = null;
 				renderView();
 			} finally {

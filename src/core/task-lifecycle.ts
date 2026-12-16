@@ -233,6 +233,7 @@ export function normalizeTaskCreatePayload(
 			dueDate: dueDate.value ?? undefined,
 			description: readOptionalString(payload, "description"),
 			status: readOptionalString(payload, "status"),
+			force: payload.force === true,
 			priority: readOptionalString(payload, "priority"),
 			type: readOptionalString(payload, "type"),
 			milestone: readOptionalString(payload, "milestone"),
@@ -331,6 +332,7 @@ export function normalizeTaskUpdatePayload(
 	if (!dueDate.ok) return dueDate;
 
 	const updateInput: TaskUpdateInput = {};
+	if (payload.force === true) updateInput.force = true;
 	if ("takeOver" in payload) {
 		if (typeof payload.takeOver !== "string" || !payload.takeOver || !Array.isArray(payload.assignee)) {
 			return { ok: false, error: "takeOver requires a revision and an assignee list." };

@@ -320,6 +320,7 @@ export const it = {
 	"taskDetails.confirmDeleteCompleted":
 		"Eliminare definitivamente l’attività completata «{title}» dalla cronologia del progetto? Questa azione è irreversibile.",
 	"taskDetails.demoteToDraft": "Retrocedi a bozza",
+	"taskDetails.confirmIncomplete": "Alcuni criteri di accettazione non sono spuntati. Completare comunque?",
 	"taskDetails.confirmDemote": 'Retrocedere "{title}" a bozza? Verrà spostata nella cartella delle bozze.',
 	"taskDetails.confirmArchive":
 		'Archiviare "{title}"? Uscirà dalla bacheca. ID, record, dipendenze e riferimenti verranno conservati.',

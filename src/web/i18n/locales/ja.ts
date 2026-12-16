@@ -321,6 +321,7 @@ export const ja = {
 	"taskDetails.confirmDeleteCompleted":
 		"完了済みのタスク「{title}」をプロジェクトの履歴から完全に削除しますか？この操作は元に戻せません。",
 	"taskDetails.demoteToDraft": "下書きに戻す",
+	"taskDetails.confirmIncomplete": "未チェックの受け入れ基準があります。このまま完了しますか？",
 	"taskDetails.confirmDemote": "「{title}」を下書きに戻しますか？ 下書きフォルダに移動されます。",
 	"taskDetails.confirmArchive":
 		"「{title}」をアーカイブしますか？ ボードから外れますが、ID・記録・依存関係・参照は保持されます。",

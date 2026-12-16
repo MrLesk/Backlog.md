@@ -322,6 +322,7 @@ export const en = {
 	"taskDetails.confirmDeleteCompleted":
 		"Permanently delete the completed task “{title}” from project history? This cannot be undone.",
 	"taskDetails.demoteToDraft": "Demote to draft",
+	"taskDetails.confirmIncomplete": "Some acceptance criteria are unchecked. Finish anyway?",
 	"taskDetails.confirmDemote": 'Demote "{title}" to draft? It will be moved to the drafts folder.',
 	"taskDetails.confirmArchive":
 		'Archive "{title}"? It moves off the board. Its ID, record, dependencies, and references are kept.',

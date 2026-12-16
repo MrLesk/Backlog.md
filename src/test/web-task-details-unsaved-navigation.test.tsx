@@ -214,6 +214,33 @@ afterEach(() => {
 	activeDom = null;
 });
 
+it("restores the displayed status when completion is declined and forces only a confirmed change", async () => {
+	const container = await renderTask({ ...task, revision: "initial" });
+	const status = findCombobox(container, "Task status");
+	const originalFetch = globalThis.fetch;
+	const requests: { status: string; expectedRevision: string; force?: boolean }[] = [];
+	globalThis.fetch = (async (_input, options) => {
+		const request = JSON.parse(String(options?.body));
+		requests.push(request);
+		if (request.force) return Response.json({ ...task, status: "Done", revision: "saved" });
+		return Response.json({ code: "UNCHECKED_CRITERIA" }, { status: 409 });
+	}) as typeof fetch;
+	try {
+		const prompts = declineOnConfirm();
+		await selectComboboxOption(status, "Done");
+		expect(prompts).toHaveLength(1);
+		expect(status.textContent).toContain(task.status);
+		expect(requests).toEqual([{ status: "Done", expectedRevision: "initial" }]);
+
+		window.confirm = () => true;
+		await selectComboboxOption(status, "Done");
+		expect(requests.at(-1)).toEqual({ status: "Done", expectedRevision: "initial", force: true });
+		expect(status.textContent).toContain("Done");
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
 it("restores the current assignee when cancelled and confirms only the reviewed assignment", async () => {
 	const container = await renderTask({ ...task, assignee: ["@alex"], revision: "initial" });
 	const remove = () => container.querySelector("button[aria-label='Remove @alex']");

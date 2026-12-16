@@ -172,6 +172,7 @@ import {
 	resolveOrdinalConflicts,
 } from "./reorder.ts";
 import { SearchIndex, SearchService, withSearchReadiness } from "./search-service.ts";
+import { needsCompletionOverride, TaskCompletionConflict } from "./task-completion.ts";
 import {
 	advanceFieldTime,
 	changesVisibleField,
@@ -2578,6 +2579,7 @@ export class Core {
 				...(definitionOfDoneItems && definitionOfDoneItems.length > 0 && { definitionOfDoneItems }),
 			};
 
+			if (!isDraft) this.checkTaskCompletion(task, config?.statuses ?? DEFAULT_STATUSES, input.force);
 			const targetPath = await this.fs.getTaskWritePath(task, isDraft);
 			const previousIndexEntries = autoCommitEnabled ? await this.git.getIndexEntries(targetPath) : undefined;
 			const filePath = await this.writePreparedTask(task, isDraft);
@@ -2659,6 +2661,22 @@ export class Core {
 				throw new RecordRefusedError("Use task edit to change an assignment.");
 			return this.saveLockedTask(task, autoCommit, { original });
 		});
+	}
+
+	private checkTaskCompletion(
+		task: Task,
+		statuses: readonly string[],
+		force?: boolean,
+		edit?: { original: Task; visible: Task },
+	): void {
+		if (force === true) return;
+		// A status-only edit keeps the displayed checklist, even when it comes from another
+		// checkout. An editor that changes the text publishes its own resulting checklist.
+		const checklist =
+			edit?.visible.fieldSources?.content && sameField(task, edit.original, "content") ? edit.visible : task;
+		if (needsCompletionOverride(checklist, task.status, statuses, edit?.visible.status)) {
+			throw new TaskCompletionConflict(checklist, task.status);
+		}
 	}
 
 	private checkContentEdit(next: Task, original: Task, visible?: Task): void {
@@ -3329,6 +3347,12 @@ export class Core {
 					(status) => this.requireCanonicalStatus(status),
 					{ visible, snapshot },
 				);
+				if (effective.status !== undefined) {
+					this.checkTaskCompletion(current, config?.statuses ?? DEFAULT_STATUSES, effective.force, {
+						original,
+						visible,
+					});
+				}
 				if (!mutated && !input.takeOver && !changesVisibleField(current, visible, effective)) return visible;
 				await verifyCheckout();
 				await this.saveLockedTask(current, autoCommit, { original, visible, input: effective });
@@ -3424,7 +3448,7 @@ export class Core {
 			const requestedStatus = input.status?.trim();
 			const wantsDraft = requestedStatus?.toLowerCase() === "draft";
 			if (requestedStatus && !wantsDraft) {
-				const promoted = await this.promoteDraftFile(resolvedDraft, autoCommit, input);
+				const promoted = await this.promoteDraftFile(resolvedDraft, autoCommit, { edits: input, force: input.force });
 				if (!promoted) throw new TaskChangedError(resolvedDraft.canonicalId);
 				return promoted;
 			}
@@ -3440,8 +3464,8 @@ export class Core {
 
 	private async promoteDraftFile(
 		reference: DraftFileReference,
-		autoCommit?: boolean,
-		edits?: TaskUpdateInput,
+		autoCommit: boolean | undefined,
+		{ edits, force }: { edits?: TaskUpdateInput; force?: boolean },
 	): Promise<TaskEditResult | null> {
 		const requested = edits?.status ? await this.requireCanonicalStatus(edits.status.trim()) : undefined;
 		await this.prepareAllocation(EntityType.Task);
@@ -3455,10 +3479,11 @@ export class Core {
 			if (edits) {
 				await this.applyTaskUpdateInput(draft, { ...edits, status: undefined }, async () => "Draft");
 			}
+			const config = await this.fs.loadConfig();
 			const status =
 				requested ??
 				(!draft.status || draft.status.trim().toLowerCase() === "draft"
-					? (await this.fs.loadConfig())?.defaultStatus || FALLBACK_STATUS
+					? config?.defaultStatus || FALLBACK_STATUS
 					: draft.status);
 			const task: Task = {
 				...(updateTaskOrDraftLinks(draft, draft.id) ?? draft),
@@ -3467,6 +3492,7 @@ export class Core {
 				filePath: undefined,
 				...(edits ? { updatedDate: formatUtcTimestamp() } : {}),
 			};
+			this.checkTaskCompletion(task, config?.statuses ?? DEFAULT_STATUSES, force);
 			// Validate against the allocated identity, including dangling references that now resolve.
 			await validateDependencies(task.dependencies ?? [], this, task);
 			normalizeAssignee(task);
@@ -3632,12 +3658,14 @@ export class Core {
 		tasks: Task[],
 		movedIds: Set<string>,
 		setMilestone: boolean,
+		force: boolean | undefined,
 		commitMessage: string,
 		autoCommit?: boolean,
 	): Promise<void> {
 		await this.fs.withSharedTaskLocks([...movedIds], () =>
 			this.fs.withTaskLocks(tasks, async () => {
 				const { identityIndex } = await this.loadTasksWithStableBranchSnapshot({ forMutation: true });
+				const statuses = await resolveValidStatuses(this);
 				// Recheck all targets before writing any. A board move owns position,
 				// status and the requested lane. It cannot replace other fields.
 				const edits = tasks.map((row) => {
@@ -3646,6 +3674,7 @@ export class Core {
 					const input: TaskUpdateInput = {};
 					if (movedIds.has(row.id)) {
 						input.status = fresh.status = row.status;
+						this.checkTaskCompletion(fresh, statuses, force, { original, visible });
 						if (setMilestone) fresh.milestone = row.milestone;
 					}
 					return { row, fresh, original, visible, input };
@@ -3718,6 +3747,7 @@ export class Core {
 	async reorderTask(params: {
 		taskId: string;
 		targetStatus: string;
+		force?: boolean;
 		orderedTaskIds: string[];
 		targetMilestone?: string | null;
 		commitMessage?: string;
@@ -3824,6 +3854,7 @@ export class Core {
 				changedTasks,
 				new Set([movedTask.id]),
 				hasTargetMilestone,
+				params.force,
 				params.commitMessage ?? `Reorder tasks in ${targetStatus}`,
 				params.autoCommit,
 			);
@@ -3842,6 +3873,7 @@ export class Core {
 	async moveTasksToStatus(params: {
 		taskIds: string[];
 		targetStatus: string;
+		force?: boolean;
 		orderedTaskIds?: string[];
 		targetMilestone?: string | null;
 		commitMessage?: string;
@@ -3857,6 +3889,7 @@ export class Core {
 
 		const failures: Array<{ taskId: string; reason: string }> = [];
 		const tasksToMove: Task[] = [];
+		const statuses = await resolveValidStatuses(this);
 		for (const { taskId, task, ambiguity } of resolutions) {
 			if (ambiguity) {
 				failures.push({ taskId, reason: ambiguity.message });
@@ -3869,6 +3902,10 @@ export class Core {
 			const crossBranchReason = crossBranchMoveReason(task, "moved");
 			if (crossBranchReason) {
 				failures.push({ taskId, reason: crossBranchReason });
+				continue;
+			}
+			if (params.force !== true && needsCompletionOverride(task, targetStatus, statuses, task.status)) {
+				failures.push({ taskId, reason: new TaskCompletionConflict(task, targetStatus).message });
 				continue;
 			}
 			tasksToMove.push(task);
@@ -4048,6 +4085,7 @@ export class Core {
 				changedTasks,
 				movedIds,
 				hasTargetMilestone,
+				params.force,
 				params.commitMessage ?? `Move ${changedTasks.length} tasks to ${targetStatus}`,
 				params.autoCommit,
 			);
@@ -4668,7 +4706,11 @@ export class Core {
 	}
 
 	/** Moves a draft onto the board under the next task ID. Returns the task and changed links, or null when no draft matches. */
-	async promoteDraft(draftId: string, autoCommit?: boolean): Promise<TaskEditResult | null> {
+	async promoteDraft(
+		draftId: string,
+		autoCommit?: boolean,
+		options: { force?: boolean } = {},
+	): Promise<TaskEditResult | null> {
 		// Whole-file operation: filename binding decides which file is promoted, so resolution
 		// goes through the file resolver and frontmatter equivalence is not required.
 		const sourcePath = await this.fs.resolveDraftFilePath(draftId);
@@ -4676,7 +4718,7 @@ export class Core {
 		const canonicalId = extractDraftIdFromFilename(basename(sourcePath));
 		if (!canonicalId) return null;
 
-		return this.promoteDraftFile({ filePath: sourcePath, canonicalId }, autoCommit);
+		return this.promoteDraftFile({ filePath: sourcePath, canonicalId }, autoCommit, options);
 	}
 
 	/** Moves a task back to drafts under the next draft ID. Returns null when no task matches. */
@@ -5976,7 +6018,8 @@ export class Core {
 				if (!sameField(previous, next, "labels")) input.labels = next.labels;
 				const dependenciesChanged = JSON.stringify(previous.dependencies) !== JSON.stringify(next.dependencies);
 				const save = async () => {
-					await this.refreshRemoteRefsForTaskRead(await this.fs.loadConfig(), this.git, { force: !!input.assignee });
+					const config = await this.fs.loadConfig();
+					await this.refreshRemoteRefsForTaskRead(config, this.git, { force: !!input.assignee });
 					const apply = () =>
 						this.fs.withSharedTaskLocks([next.id], (project) =>
 							this.fs.withTaskLock(editableTask, async () => {
@@ -5987,6 +6030,14 @@ export class Core {
 								const { original, visible } = this.editTarget(snapshot.identityIndex, editableTask);
 								assertTaskRevision(original, previous.revision);
 								checkAssignment(project, visible, input);
+								if (input.status !== undefined) {
+									this.checkTaskCompletion(
+										{ ...next, status: input.status },
+										config?.statuses ?? DEFAULT_STATUSES,
+										input.force,
+										{ original, visible },
+									);
+								}
 								if (dependenciesChanged) await validateDependencies(next.dependencies ?? [], this, next);
 								const bases = await this.taskWriteBases([original]);
 								recordFieldChanges(bases.get(original) ?? original, next, visible, input);
@@ -6004,15 +6055,20 @@ export class Core {
 						);
 					return dependenciesChanged ? this.fs.withDependencyLock(apply) : apply();
 				};
-				try {
-					saved = await save();
-				} catch (error) {
-					if (!(error instanceof TaskAssignmentConflict) || !confirm) throw error;
-					// Locks have been released while waiting for the person.
-					terminal?.restore();
-					if (!(await confirm(error.prompt))) throw new Error("Assignment cancelled.");
-					input.takeOver = error.revision;
-					saved = await save();
+				while (true) {
+					try {
+						saved = await save();
+						break;
+					} catch (error) {
+						if (!confirm || !(error instanceof TaskAssignmentConflict || error instanceof TaskCompletionConflict)) {
+							throw error;
+						}
+						// No locks are held while the user confirms each change.
+						terminal?.restore();
+						if (!(await confirm(error.prompt))) throw new Error("Task edit cancelled.");
+						if (error instanceof TaskAssignmentConflict) input.takeOver = error.revision;
+						else input.force = true;
+					}
 				}
 			}
 			keepCopy = false;

@@ -208,6 +208,7 @@ export function isReadOnlyTask(task: Task): boolean {
 }
 
 export interface TaskCreateInput {
+	force?: boolean;
 	title: string;
 	dueDate?: string;
 	description?: string;
@@ -234,6 +235,7 @@ export interface TaskCreateInput {
 }
 
 export interface TaskUpdateInput {
+	force?: boolean;
 	takeOver?: string;
 	expectedRevision?: string;
 	title?: string;

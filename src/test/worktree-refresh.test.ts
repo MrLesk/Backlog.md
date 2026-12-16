@@ -373,6 +373,29 @@ describe("worktree task refresh", () => {
 		expect(await main.getTask("1")).toMatchObject({ status: "In Progress", labels: ["urgent"] });
 	});
 
+	it("checks the displayed criteria for status moves and newly edited criteria in the terminal editor", async () => {
+		const { main, sibling } = await setupPair();
+		await sibling.updateTaskFromInput("1", { acceptanceCriteria: [{ text: "Sibling check" }] }, false);
+		await expect(main.updateTaskFromInput("1", { status: "Done" }, false)).rejects.toThrow("--force");
+		expect((await main.fs.loadTask("1"))?.status).toBe("To Do");
+
+		main.openEditor = async (path) => {
+			await sibling.updateTaskFromInput("2", { description: "Sibling text" }, false);
+			expect((await main.getTask("2"))?.description).toBe("Sibling text");
+			const content = (await readFile(path, "utf8")).replace("status: To Do", "status: Done");
+			await writeFile(path, `${content}\n## Acceptance Criteria\n- [ ] #1 Local check\n`);
+			return true;
+		};
+		const prompts: string[] = [];
+		const result = await main.editTaskInTui("2", undefined, undefined, async (prompt) => {
+			prompts.push(prompt);
+			return true;
+		});
+		expect(result.changed, result.reason ?? result.error).toBe(true);
+		expect(prompts).toHaveLength(1);
+		expect((await main.fs.loadTask("2"))?.acceptanceCriteriaItems?.[0]?.checked).toBe(false);
+	});
+
 	it("refuses to replace a different local body using a sibling's latest description", async () => {
 		const { main, sibling } = await setupPair();
 		await sibling.updateTaskFromInput("1", { description: "Owned by secondary" }, false);

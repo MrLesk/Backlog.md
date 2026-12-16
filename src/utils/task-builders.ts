@@ -239,8 +239,9 @@ export function processAcceptanceCriteriaOptions(options: {
 export function parsePositiveIndexList(value: unknown): number[] {
 	const entries = Array.isArray(value) ? value : value !== undefined && value !== null ? [value] : [];
 	return entries.map((entry) => {
-		const parsed = Number.parseInt(String(entry), 10);
-		if (!Number.isFinite(parsed) || Number.isNaN(parsed) || parsed < 1) {
+		const text = String(entry).trim();
+		const parsed = Number(text);
+		if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed) || parsed < 1) {
 			throw new Error(`Invalid index: ${String(entry)}. Index must be a positive number (1-based).`);
 		}
 		return parsed;

@@ -321,6 +321,7 @@ export const de = {
 	"taskDetails.confirmDeleteCompleted":
 		"Die abgeschlossene Aufgabe „{title}“ dauerhaft aus dem Projektverlauf löschen? Das lässt sich nicht rückgängig machen.",
 	"taskDetails.demoteToDraft": "Zu Entwurf zurückstufen",
+	"taskDetails.confirmIncomplete": "Einige Akzeptanzkriterien sind noch offen. Trotzdem abschließen?",
 	"taskDetails.confirmDemote": "„{title}“ zu einem Entwurf zurückstufen? Sie wird in den Entwürfe-Ordner verschoben.",
 	"taskDetails.confirmArchive":
 		"„{title}“ archivieren? Sie wird vom Board entfernt. ID, Datensatz, Abhängigkeiten und Referenzen bleiben erhalten.",

@@ -320,6 +320,7 @@ export const ptBR = {
 	"taskDetails.confirmDeleteCompleted":
 		"Excluir permanentemente a tarefa concluída “{title}” do histórico do projeto? Esta ação não pode ser desfeita.",
 	"taskDetails.demoteToDraft": "Rebaixar para rascunho",
+	"taskDetails.confirmIncomplete": "Alguns critérios de aceitação não foram marcados. Concluir mesmo assim?",
 	"taskDetails.confirmDemote": 'Converter "{title}" em rascunho? Ela será movida para a pasta de rascunhos.',
 	"taskDetails.confirmArchive":
 		'Arquivar "{title}"? Ela sairá do quadro. Seu ID, registro, dependências e referências serão mantidos.',

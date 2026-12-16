@@ -304,6 +304,30 @@ describe("BacklogServer task SPA fallback", () => {
 		expect(createResponse.headers.get("content-type")).toContain("application/json");
 	});
 
+	it("requires an explicit override before the browser can save or move an unfinished task as done", async () => {
+		const write = (route: string, body: object) =>
+			request(`/api/tasks${route}`, {
+				method: route === `/${routedTask.id}` ? "PUT" : "POST",
+				body: JSON.stringify(body),
+				headers: { "Content-Type": "application/json" },
+			});
+		const checklist = { acceptanceCriteriaItems: [{ text: "Verify", checked: false }] };
+		const task = { ...checklist, title: "Test", status: "Done" };
+		expect((await write("", task)).status).toBe(409);
+		expect((await write("", { ...task, force: true })).status).toBe(201);
+
+		const route = `/${routedTask.id}`;
+		expect((await write(route, checklist)).status).toBe(200);
+		const move = { taskId: routedTask.id, orderedTaskIds: [routedTask.id], targetStatus: "Done" };
+		expect((await write("/reorder", move)).status).toBe(409);
+		const refused = await write(route, { status: "Done", force: "true" });
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({ code: "UNCHECKED_CRITERIA" });
+		expect((await filesystem.loadTask(routedTask.id))?.status).toBe(routedTask.status);
+		expect((await write(route, { status: "Done", force: true })).status).toBe(200);
+		expect((await filesystem.loadTask(routedTask.id))?.acceptanceCriteriaItems?.[0]?.checked).toBe(false);
+	});
+
 	it("requires the holder's revision before a combined reassignment and rejects its reuse", async () => {
 		const edit = (assignee: string, takeOver?: string) =>
 			request(`/api/tasks/${routedTask.id}`, {

@@ -79,6 +79,7 @@ import {
 	runSearchQuery,
 } from "./core/project-list-queries.ts";
 import { multipleProjectsMessage } from "./core/superproject-queries.ts";
+import { TaskCompletionConflict } from "./core/task-completion.ts";
 import { loadSearchListItems, loadTaskDetail } from "./core/task-detail.ts";
 import { TaskAssignmentConflict } from "./core/task-fields.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
@@ -458,6 +459,7 @@ function hasCreateFieldFlags(options: Record<string, unknown>): boolean {
 			options.desc !== undefined ||
 			options.assignee !== undefined ||
 			options.status !== undefined ||
+			options.force !== undefined ||
 			options.label !== undefined ||
 			options.labels !== undefined ||
 			options.priority !== undefined ||
@@ -491,6 +493,7 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.desc !== undefined ||
 			options.assignee !== undefined ||
 			options.status !== undefined ||
+			options.force !== undefined ||
 			options.label !== undefined ||
 			options.priority !== undefined ||
 			options.type !== undefined ||
@@ -1666,6 +1669,21 @@ taskCmd.hook("preSubcommand", (command, subcommand) => {
 	}
 });
 
+const FORCE_COMPLETION_HELP = "allow the final status with unchecked acceptance criteria, leaving them unchecked";
+
+async function saveTaskWizard<T>(save: (force: boolean) => Promise<T>): Promise<T | undefined> {
+	try {
+		return await save(false);
+	} catch (error) {
+		if (!(error instanceof TaskCompletionConflict)) throw error;
+		if ((await clack.confirm({ message: error.prompt, initialValue: false })) !== true) {
+			clack.cancel(NO_CHANGES_APPLIED);
+			return;
+		}
+		return save(true);
+	}
+}
+
 addHelpSchema(taskCmd.command("create [title]"), {
 	arguments: [{ name: "title", description: "Task title (prompted in interactive terminals when omitted)" }],
 	options: [
@@ -1691,6 +1709,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 	.option("-d, --description <text>", "why the task exists and non-obvious context")
 	.option("--desc <text>", "alias for --description")
 	.option("-s, --status <status>", "set task status")
+	.option("--force", FORCE_COMPLETION_HELP)
 	.option("--priority <priority>", "set task priority")
 	.option("--type <type>", "set task type")
 	.option(
@@ -1774,7 +1793,9 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				return;
 			}
 			try {
-				const { task, filePath } = await core.createTaskFromInput(wizardInput);
+				const created = await saveTaskWizard((force) => core.createTaskFromInput({ ...wizardInput, force }));
+				if (!created) return;
+				const { task, filePath } = created;
 				console.log(`Created task ${task.id}`);
 				if (filePath) {
 					console.log(`File: ${filePath}`);
@@ -1816,6 +1837,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				title: title ?? "",
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
 				status: createAsDraft ? "Draft" : options.status ? String(options.status) : undefined,
+				force: options.force,
 				dueDate: typeof options.dueDate === "string" ? options.dueDate : undefined,
 				assignee: parseClearableStringList(options.assignee),
 				labels: parseDelimitedStringList(labelOptionValues(options)),
@@ -2675,9 +2697,10 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		}
 
 		try {
-			let updatedTask: TaskEditResult;
+			const save = (force: boolean) => target.update(core, existingTaskForWizard, { ...wizardInput, force });
+			let updatedTask: TaskEditResult | undefined;
 			try {
-				updatedTask = await target.update(core, existingTaskForWizard, wizardInput);
+				updatedTask = await saveTaskWizard(save);
 			} catch (error) {
 				if (!(error instanceof TaskAssignmentConflict)) throw error;
 				const answer = await clack.confirm({ message: error.prompt, initialValue: false });
@@ -2685,9 +2708,10 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 					clack.cancel(NO_CHANGES_APPLIED);
 					return;
 				}
-				updatedTask = await target.update(core, existingTaskForWizard, { ...wizardInput, takeOver: error.revision });
+				wizardInput.takeOver = error.revision;
+				updatedTask = await saveTaskWizard(save);
 			}
-			printTaskUpdate(target.label, existingTaskForWizard.id, updatedTask);
+			if (updatedTask) printTaskUpdate(target.label, existingTaskForWizard.id, updatedTask);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTaskForWizard.id, target.label.toLowerCase()));
 			process.exitCode = 1;
@@ -2789,7 +2813,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		if (removes.length > 0) {
 			removeCriteria = removes;
 		}
-		const checks = parsePositiveIndexList(options.checkAc);
+		const checks = parsePositiveIndexList(toStringArray(options.checkAc).flatMap((value) => value.split(",")));
 		if (checks.length > 0) {
 			checkCriteria = checks;
 		}
@@ -3052,12 +3076,16 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		editArgs.definitionOfDoneUncheck = uncheckDod;
 	}
 
+	const edit = (task: Task) =>
+		target.update(core, task, {
+			...buildTaskUpdateInput(editArgs),
+			force: options.force,
+			takeOver: options.takeOver,
+		});
 	if (taskIds.length === 1) {
 		let updatedTask: TaskEditResult;
 		try {
-			const input = buildTaskUpdateInput(editArgs);
-			if (options.takeOver !== undefined) input.takeOver = options.takeOver;
-			updatedTask = await target.update(core, existingTask, input);
+			updatedTask = await edit(existingTask);
 		} catch (error) {
 			console.error(formatTaskEditError(error, existingTask.id, target.label.toLowerCase()));
 			process.exitCode = 1;
@@ -3073,7 +3101,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	// rather than repeating a full task body for every ID.
 	for (const task of resolvedTasks) {
 		try {
-			const updated = await target.update(core, task, buildTaskUpdateInput(editArgs));
+			const updated = await edit(task);
 			printTaskUpdate(target.label, task.id, updated);
 		} catch (error) {
 			editFailures.push({ taskId: task.id, message: formatTaskEditError(error, task.id, target.label.toLowerCase()) });
@@ -3119,7 +3147,7 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option(
 			"--check-ac <index>",
-			"check acceptance criterion by 1-based index (repeatable)",
+			"check acceptance criteria by 1-based index (repeatable or comma-separated)",
 			createMultiValueAccumulator(),
 		)
 		.option(
@@ -3248,6 +3276,7 @@ const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 		'backlog task edit {{TASK_ID:1}} {{TASK_ID:2}} -s "{{STATUS_ACTIVE}}"',
 	],
 }).description("edit an existing task");
+taskEditCommand.option("--force", FORCE_COMPLETION_HELP);
 taskEditCommand.option(
 	"--take-over <revision>",
 	"confirm replacing or clearing the assignment shown by the previous edit",
@@ -3797,12 +3826,13 @@ addHelpSchema(draftCmd.command("promote <taskId>"), {
 	examples: ["backlog draft promote DRAFT-1"],
 })
 	.description("promote draft to task")
-	.action(async (taskId: string) => {
+	.option("--force", FORCE_COMPLETION_HELP)
+	.action(async (taskId: string, options: { force?: boolean }) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
 			// Same as archive: the argument selects the file, so it must not be re-resolved by ID.
-			const promoted = await core.promoteDraft(taskId);
+			const promoted = await core.promoteDraft(taskId, undefined, { force: options.force });
 			if (promoted) {
 				const id = normalizeId(taskId, DRAFT_PREFIX);
 				console.log(`Promoted draft ${id} to task ${promoted.task.id}`);

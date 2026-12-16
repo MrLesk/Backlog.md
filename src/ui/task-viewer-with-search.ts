@@ -1348,7 +1348,7 @@ export async function viewTaskEnhanced(
 		try {
 			const result = await runWithModalGuard(() =>
 				core.editTaskInTui(selectedTask.id, screen, selectedTask, (message) =>
-					openConfirmPopup({ screen, title: "Confirm assignment", message: blessed.helpers.escape(message) }),
+					openConfirmPopup({ screen, title: "Confirm task change", message: blessed.helpers.escape(message) }),
 				),
 			);
 			const notice = formatEditTaskOutcomeNotice(selectedTask, result);

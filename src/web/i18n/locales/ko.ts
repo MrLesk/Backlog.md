@@ -319,6 +319,7 @@ export const ko = {
 	"taskDetails.confirmDeleteCompleted":
 		"프로젝트 기록에서 완료된 작업 “{title}”을 영구적으로 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.",
 	"taskDetails.demoteToDraft": "초안으로 전환",
+	"taskDetails.confirmIncomplete": "확인하지 않은 수락 기준이 있습니다. 그래도 완료할까요?",
 	"taskDetails.confirmDemote": '"{title}"을(를) 초안으로 전환하시겠습니까? 초안 폴더로 이동됩니다.',
 	"taskDetails.confirmArchive":
 		'"{title}"을(를) 보관하시겠습니까? 보드에서 제외되지만 ID, 기록, 의존성 및 참조는 그대로 유지됩니다.',

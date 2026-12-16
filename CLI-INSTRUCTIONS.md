@@ -127,7 +127,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | Remove multiple ACs | `backlog task edit 7 --remove-ac 2 --remove-ac 4` (removes AC #2 and #4) |
 | Check AC    | `backlog task edit 7 --check-ac 1` (marks AC #1 as done) |
 | Check DoD   | `backlog task edit 7 --check-dod 1` (marks DoD #1 as done) |
-| Check multiple ACs | `backlog task edit 7 --check-ac 1 --check-ac 3` (marks AC #1 and #3 as done) |
+| Check multiple ACs | `backlog task edit 7 --check-ac 1,3` or `backlog task edit 7 --check-ac 1 --check-ac 3` |
 | Uncheck AC  | `backlog task edit 7 --uncheck-ac 3` (marks AC #3 as not done) |
 | Uncheck DoD | `backlog task edit 7 --uncheck-dod 3` (marks DoD #3 as not done) |
 | Mixed AC operations | `backlog task edit 7 --check-ac 1 --uncheck-ac 2 --remove-ac 4` |
@@ -155,7 +155,11 @@ Lists follow one rule on `task edit`, `draft edit` and `doc edit`. They take com
 
 Backlog checks shared history and creation evidence when branches use different paths for the same task. Two independent creations or two files claiming one ID in one checkout can make a lookup ambiguous. Use `backlog doctor` to locate the files. Check each branch before choosing what to repair.
 
-Mark finished work Done (or the configured final status). During periodic cleanup, Archive moves finished tasks to `backlog/completed/` (`backlog task list --completed`); Archive also moves unfinished canceled, parked, or invalid work to `backlog/archive/tasks/` (`backlog task list --archived`) at any time. Both keep the task ID, its record, and every dependency and reference to it. Off-board tasks stay readable with `backlog task view`, where the status line ends in `(archived)`, and they are read-only. A dependency on an off-board task counts as satisfied only when that task is in the final status.
+The last configured status marks a task as finished. Backlog checks acceptance criteria after applying the other changes in the same command. For example, `backlog task edit 7 --check-ac 1,3 -s Done` succeeds if those are the last open criteria and Done is the final status. A refused edit leaves that task unchanged. A batch still applies to eligible tasks.
+
+To finish deliberately with open criteria, add `--force` to `task edit`, `task create`, or `draft promote`. The open criteria stay unchecked. Interactive editors and boards ask for confirmation.
+
+During periodic cleanup, Archive moves finished tasks to `backlog/completed/` (`backlog task list --completed`); Archive also moves unfinished canceled, parked, or invalid work to `backlog/archive/tasks/` (`backlog task list --archived`) at any time. Both keep the task ID, its record, and every dependency and reference to it. Off-board tasks stay readable with `backlog task view`, where the status line ends in `(archived)`, and they are read-only. A dependency on an off-board task counts as satisfied only when that task is in the final status.
 
 `backlog task restore` moves a task from `backlog/completed/` or `backlog/archive/tasks/` back to the board with the same ID and the status it had. Off-board tasks cannot be edited: `backlog task edit` on one fails and names the restore command, so restore the task first.
 

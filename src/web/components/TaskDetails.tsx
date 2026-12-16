@@ -1,3 +1,4 @@
+import { needsCompletionOverride } from "../../core/task-completion";
 import { useLinkExitGuard } from "../hooks/useLinkExitGuard";
 import TaskProperties, { type TaskPropertyOptions, type TaskPropertyUpdate, type TaskPropertyValues } from "./TaskProperties";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { type TaskDetail, taskDependencyGraph } from "../../core/task-detail";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { commentInputError } from "../../utils/task-comment";
 import { isExpandedCombobox } from "./Modal";
-import { ApiError, type BrowserTaskDetail, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, type BrowserTaskDetail, isCompletionConflict, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { useTheme } from "../contexts/ThemeContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -323,13 +324,18 @@ export default function TaskDetails({
       try {
         updated = await apiClient.updateTask(task.id, request);
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 409) throw error;
-        const { data } = error;
-        if (!data || typeof data !== "object" || !("code" in data) || data.code !== "TASK_ASSIGNED") throw error;
-        if (!("revision" in data) || typeof data.revision !== "string") throw error;
         if (recordIdentityRef.current !== identity || editSessionRef.current !== session) throw error;
-        if (!window.confirm(error.message)) throw new DOMException("", "AbortError");
-        updated = await apiClient.updateTask(task.id, { ...request, takeOver: data.revision });
+        if (isCompletionConflict(error)) {
+          if (!window.confirm(t("taskDetails.confirmIncomplete"))) throw new DOMException("", "AbortError");
+          updated = await apiClient.updateTask(task.id, { ...request, force: true });
+        } else {
+          if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          const { data } = error;
+          if (!data || typeof data !== "object" || !("code" in data) || data.code !== "TASK_ASSIGNED") throw error;
+          if (!("revision" in data) || typeof data.revision !== "string") throw error;
+          if (!window.confirm(error.message)) throw new DOMException("", "AbortError");
+          updated = await apiClient.updateTask(task.id, { ...request, takeOver: data.revision });
+        }
       }
       if (recordIdentityRef.current === identity && editSessionRef.current === session) {
         if (updated.linkChanges) onDependencyCleanup?.(task.id, updated.linkChanges);
@@ -804,6 +810,10 @@ export default function TaskDetails({
       }
 
       if (isCreateMode && onSubmit) {
+        if (!isDraftMode && needsCompletionOverride(taskData, status, availableStatuses)) {
+          if (!window.confirm(t("taskDetails.confirmIncomplete"))) return;
+          taskData.force = true;
+        }
         Object.assign(taskData, buildDefinitionOfDoneCreatePayload());
         // Create new task
         await onSubmit({ ...taskData, dueDate: taskData.dueDate ?? undefined } as Partial<Task>);
@@ -922,6 +932,7 @@ export default function TaskDetails({
         await persistTaskUpdates(updates);
         if (onSaved) await onSaved();
       } catch (err) {
+        if (updates.status !== undefined) setStatus(formBaselineRef.current?.status ?? task.status);
         if (updates.assignee !== undefined) setAssignee(formBaselineRef.current?.assignee ?? task.assignee);
         if (err instanceof DOMException && err.name === "AbortError") return;
         console.error("Failed to update task metadata", err);

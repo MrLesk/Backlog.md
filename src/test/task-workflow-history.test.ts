@@ -78,6 +78,34 @@ describe("task workflow history", () => {
 		]);
 	});
 
+	it("checks the resulting criteria before recording completion in a custom workflow", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await core.fs.saveConfig({ ...config, statuses: ["To Do", "Done", "Shipped"] });
+		const id = await createChecklistTask("Release", ["One", "Two", "Three"], ["Tests"]);
+		await runCli("task", "edit", id, "-s", "Done");
+
+		await expect(runCli("task", "edit", id, "--check-ac", "1,2", "-s", "Shipped")).rejects.toThrow("--force");
+		expect(changes(await savedHistory(id))).toEqual([{ status: "To Do" }, { from: "To Do", status: "Done" }]);
+
+		await runCli("task", "edit", id, "--check-ac", "1,2", "--check-ac", "3", "-s", "Shipped");
+		expect(changes(await savedHistory(id)).at(-1)).toEqual({
+			from: "Done",
+			status: "Shipped",
+			checked: { ac: [1, 2, 3] },
+		});
+	});
+
+	it("rejects malformed index lists and keeps unfinished work visible after a forced completion", async () => {
+		const id = await createChecklistTask("Release", ["One", "Two"], []);
+		await expect(runCli("task", "edit", id, "--check-ac", "1,2x")).rejects.toThrow("Invalid index");
+		await runCli("task", "edit", id, "-s", "Done", "--force");
+		await runCli("task", "edit", id, "--append-notes", "Pending review");
+		const task = await core.fs.loadTask(id);
+		expect(task?.acceptanceCriteriaItems?.map((item) => item.checked)).toEqual([false, false]);
+		expect(changes(task?.workflowHistory)).toEqual([{ status: "To Do" }, { from: "To Do", status: "Done" }]);
+	});
+
 	it("records the same history for the same changes made from the CLI and from the browser", async () => {
 		const cliTask = await createChecklistTask("From the CLI", ["One", "Two"], ["Tests pass"]);
 		const browserTask = await createChecklistTask("From the browser", ["One", "Two"], ["Tests pass"]);
@@ -230,8 +258,14 @@ describe("task workflow history", () => {
 			return true;
 		};
 
-		const result = await core.editTaskInTui(id, undefined);
+		const confirmations: string[] = [];
+		const result = await core.editTaskInTui(id, undefined, undefined, async (prompt) => {
+			confirmations.push(prompt);
+			return true;
+		});
 
+		expect(confirmations).toHaveLength(1);
+		expect(confirmations[0]).toContain("2");
 		expect(result.changed).toBe(true);
 		expect(changes(await savedHistory(id))).toEqual([
 			{ status: "To Do" },

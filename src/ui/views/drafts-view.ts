@@ -1,4 +1,6 @@
-import { box, list, markdownview } from "neo-neo-bblessed";
+import blessed, { box, list, markdownview } from "neo-neo-bblessed";
+import type { TaskEditResult } from "../../core/backlog.ts";
+import { TaskCompletionConflict } from "../../core/task-completion.ts";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { formatVacatedIdCleanupMessage } from "../../utils/task-links.ts";
@@ -278,7 +280,19 @@ export async function mountDraftsTab(
 		runModal(async () => {
 			const current = selectedDraft();
 			if (!current || showArchived) return;
-			const promoted = await ctx.core.promoteDraft(current.id);
+			let promoted: TaskEditResult | null;
+			try {
+				promoted = await ctx.core.promoteDraft(current.id);
+			} catch (error) {
+				if (!(error instanceof TaskCompletionConflict)) throw error;
+				const confirmed = await openConfirmPopup({
+					screen: ctx.screen,
+					title: "Confirm completion",
+					message: blessed.helpers.escape(error.prompt),
+				});
+				if (!confirmed) return;
+				promoted = await ctx.core.promoteDraft(current.id, undefined, { force: true });
+			}
 			if (promoted) {
 				ctx.onDataChanged?.();
 				await reload();

@@ -24,6 +24,7 @@ import {
 } from "../core/project-list-queries.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { TaskAssignmentConflict } from "../core/task-fields.ts";
 import { normalizeTaskCreatePayload, normalizeTaskUpdatePayload, parseDueDatePayload } from "../core/task-lifecycle.ts";
@@ -58,6 +59,10 @@ function formatErrorForWeb(message: string): string {
 }
 
 /** HTTP spellings only. Core parses the values and checks the project configuration. */
+function completionConflict(error: TaskCompletionConflict): Response {
+	return Response.json({ error: error.prompt, code: "UNCHECKED_CRITERIA" }, { status: 409 });
+}
+
 function listOptions(params: URLSearchParams) {
 	const entries = (...names: string[]) => names.flatMap((name) => params.getAll(name)).filter(Boolean);
 	return {
@@ -321,7 +326,7 @@ export class BrowserProject {
 				GET: async (req: Request) => await this.handleListDrafts(req),
 			},
 			"/api/drafts/:id/promote": {
-				POST: async (req: Request & { params: { id: string } }) => await this.handlePromoteDraft(req.params.id),
+				POST: async (req: Request & { params: { id: string } }) => await this.handlePromoteDraft(req.params.id, req),
 			},
 			"/api/drafts/:id/restore": {
 				POST: async (req: Request & { params: { id: string } }) => await this.handleRestoreTask(req.params.id),
@@ -525,6 +530,7 @@ export class BrowserProject {
 			const { task: createdTask } = await this.core.createTaskFromInput(createInput);
 			return Response.json(createdTask, { status: 201 });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			if (isCreateLockError(error)) {
 				const message = error instanceof Error ? error.message : "Failed to create task";
 				return Response.json({ error: message }, { status: 409 });
@@ -606,6 +612,7 @@ export class BrowserProject {
 		try {
 			result = await this.core.editTaskOrDraft(taskId, updateInput);
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			if (error instanceof TaskAssignmentConflict) {
 				return Response.json({ error: error.prompt, code: "TASK_ASSIGNED", revision: error.revision }, { status: 409 });
 			}
@@ -853,9 +860,10 @@ export class BrowserProject {
 		}
 	}
 
-	private async handlePromoteDraft(draftId: string): Promise<Response> {
+	private async handlePromoteDraft(draftId: string, req: Request): Promise<Response> {
 		try {
-			const promoted = await this.core.promoteDraft(draftId);
+			const force = new URL(req.url).searchParams.get("force") === "true";
+			const promoted = await this.core.promoteDraft(draftId, undefined, { force });
 			if (!promoted) {
 				return Response.json({ error: "Draft not found" }, { status: 404 });
 			}
@@ -863,6 +871,7 @@ export class BrowserProject {
 			const { task: _task, ...report } = promoted;
 			return Response.json({ success: true, ...report });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			console.error("Error promoting draft:", error);
 			if (isCreateLockError(error) || isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -1095,6 +1104,7 @@ export class BrowserProject {
 			const { updatedTask, changedTasks } = await this.core.reorderTask({
 				taskId,
 				targetStatus,
+				force: body.force === true,
 				orderedTaskIds,
 				targetMilestone,
 				commitMessage: `Reorder tasks in ${targetStatus}`,
@@ -1102,6 +1112,7 @@ export class BrowserProject {
 
 			return Response.json({ success: true, task: taskRow(updatedTask), changedTasks: changedTasks.map(taskRow) });
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			const message = error instanceof Error ? error.message : "Failed to reorder task";
 			if (isAmbiguousTaskIdError(error)) {
 				return Response.json({ error: message }, { status: 409 });
@@ -1138,6 +1149,7 @@ export class BrowserProject {
 			const { movedTasks, changedTasks, failures } = await this.core.moveTasksToStatus({
 				taskIds,
 				targetStatus,
+				force: body.force === true,
 				targetMilestone,
 				commitMessage: `Move ${taskIds.length} tasks to ${targetStatus}`,
 			});
@@ -1149,6 +1161,7 @@ export class BrowserProject {
 				failures,
 			});
 		} catch (error) {
+			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			const message = error instanceof Error ? error.message : "Failed to move tasks";
 			const isValidationError = message.includes("required");
 			if (!isValidationError) {

@@ -43,6 +43,25 @@ afterEach(async () => {
 });
 
 describe("Core.moveTasksToStatus", () => {
+	it("refuses an unfinished card on reorder and moves only eligible cards in a batch", async () => {
+		const { task: open } = await core.createTaskFromInput({ title: "Open", acceptanceCriteria: [{ text: "Review" }] });
+		const { task: ready } = await core.createTaskFromInput({ title: "Ready" });
+		const move = { taskId: open.id, targetStatus: "Done", orderedTaskIds: [open.id], autoCommit: false };
+		await expect(core.reorderTask(move)).rejects.toThrow("--force");
+
+		const result = await core.moveTasksToStatus({
+			taskIds: [open.id, ready.id],
+			targetStatus: "Done",
+			orderedTaskIds: [open.id, ready.id],
+			autoCommit: false,
+		});
+		expect(result.failures.map((failure) => failure.taskId)).toEqual([open.id]);
+		expect(result.movedTasks.map((task) => task.id)).toEqual([ready.id]);
+		expect((await core.fs.loadTask(open.id))?.status).toBe("To Do");
+		await core.reorderTask({ ...move, orderedTaskIds: [open.id, ready.id], force: true });
+		expect((await core.fs.loadTask(open.id))?.status).toBe("Done");
+	});
+
 	it("moves every task to the target status", async () => {
 		await createTasks([
 			["task-1", "To Do", 1000],
