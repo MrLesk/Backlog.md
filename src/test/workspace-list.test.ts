@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
 import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
-import { addConfiguredSubprojects } from "../file-system/workspace.ts";
+import { addConfiguredSubprojects, type WorkspaceProject } from "../file-system/workspace.ts";
+import { isLeafOrRecordProject } from "../utils/subproject-tree.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -89,7 +90,7 @@ describe("workspace list and recursive discovery", () => {
 		const selected = await cli(root, "--project", "api", "task", "view", "1", "--plain");
 		expect(selected.stdout.toString()).toContain("Work in project 2");
 		const summary = (await list(root, "--json")).json();
-		expect(summary.projects.map((p: { openTasks: number }) => p.openTasks)).toEqual([1, 1, 1]);
+		expect(summary.projects.map((p: { openTasks: number }) => p.openTasks)).toEqual([1, 1, 1, 1]);
 	});
 
 	it("prints workspace list and search JSON in a project's envelope, each entry with the project fields in front", async () => {
@@ -271,15 +272,38 @@ describe("workspace list and recursive discovery", () => {
 		const result = await list(root, "--json");
 		expect(result.exitCode).toBe(0);
 		const ids = result.json().projects.map((p: { id: string }) => p.id);
-		expect(ids).toEqual(["commerce", "shop-fe", "shop-be", "identity", "auth-api"]);
-		expect(result.json().projects[1]).toMatchObject({
+		expect(ids).toEqual([".", "commerce", "shop-fe", "shop-be", "identity", "auth-api"]);
+		// The workspace's own project comes first, under the key --project accepts for it.
+		expect(result.json().projects[0]).toMatchObject({
+			id: ".",
+			name: "Acme Platform",
+			relativePath: ".",
+			treePath: ".",
+			taskPrefix: "task",
+			statusCounts: { "To Do": 1, "In Progress": 0, Done: 0 },
+			subtreeRepositories: 3,
+			subtreeOpenTasks: 5,
+		});
+		// Like the browser's root entry, the root owns records and lists no children. Expanding children
+		// from the entries without a parent therefore reaches every project once.
+		const listedProjects = result.json().projects as WorkspaceProject[];
+		expect(listedProjects.filter(isLeafOrRecordProject).map((p) => p.id)).toContain(".");
+		const byId = new Map(listedProjects.map((p) => [p.id, p]));
+		const reached: string[] = [];
+		const expand = (id: string) => {
+			reached.push(id);
+			for (const childId of byId.get(id)?.children ?? []) expand(childId);
+		};
+		for (const project of listedProjects.filter((p) => !p.parentId)) expand(project.id);
+		expect(reached.toSorted()).toEqual(ids.toSorted());
+		expect(result.json().projects[2]).toMatchObject({
 			id: "shop-fe",
 			parentId: "commerce",
 			domainName: "Commerce",
 			relativePath: "./commerce/shop-fe",
 			statusCounts: { Queued: 0, Review: 1, Shipped: 0 },
 		});
-		expect(result.json().projects[2]).toMatchObject({
+		expect(result.json().projects[3]).toMatchObject({
 			id: "shop-be",
 			parentId: "commerce",
 			statusCounts: { "2": 1, "1": 0 },
@@ -297,7 +321,14 @@ describe("workspace list and recursive discovery", () => {
 
 		const plain = await cli(root, "workspace", "list", "--plain");
 		expect(plain.exitCode).toBe(0);
-		expect(plain.text()).toContain("Commerce (commerce) - ./commerce");
+		// A parent row says which count includes its mounted projects and which covers only its own tasks.
+		const plainLines = plain.text().split("\n");
+		expect(plainLines[0]).toBe("Acme Platform (.) - .");
+		expect(plainLines[1]).toStartWith("  With mounted projects: ");
+		expect(plainLines[2]).toStartWith("  Own tasks: Prefix: task ");
+		expect(plainLines[3]).toBe("Commerce (commerce) - ./commerce");
+		expect(plainLines[4]).toStartWith("  With mounted projects: ");
+		expect(plainLines[5]).toStartWith("  Own tasks: Prefix: task ");
 		expect(plain.text()).toContain("  commerce/shop-fe (shop-fe) - ./commerce/shop-fe");
 		const overview = await cli(root, "overview");
 		expect(overview.text()).toContain("3 repositories · 5 open · 17% completed (1/6)");
@@ -320,18 +351,19 @@ describe("workspace list and recursive discovery", () => {
 		expect(result.exitCode).toBe(0);
 		const { projects } = result.json();
 		expect(projects.map((project: { id: string }) => project.id)).toEqual([
+			".",
 			"missing",
 			"empty",
 			"duplicate",
 			"alias",
 			"healthy",
 		]);
-		expect(projects[0].error).toBeTruthy();
 		expect(projects[1].error).toBeTruthy();
-		for (const duplicate of projects.slice(2, 4)) {
+		expect(projects[2].error).toBeTruthy();
+		for (const duplicate of projects.slice(3, 5)) {
 			expect(duplicate.error).toMatch(/same project data directory/i);
 		}
-		expect(projects[4].statusCounts).toEqual({ Open: 0 });
+		expect(projects[5].statusCounts).toEqual({ Open: 0 });
 	});
 
 	it("enforces unique project IDs and project names across nested workspaces without silent suffixing", async () => {
@@ -442,7 +474,7 @@ describe("workspace list and recursive discovery", () => {
 		const removed = await cli(root, "workspace", "remove", "web");
 		expect(removed.exitCode).toBe(0);
 		const afterRemove = await list(root, "--json");
-		expect(afterRemove.json().projects.map((p: { id: string }) => p.id)).toEqual(["api"]);
+		expect(afterRemove.json().projects.map((p: { id: string }) => p.id)).toEqual([".", "api"]);
 	});
 
 	it("preserves 3-level downward lineage and rolls up intermediate workspaces without leaking parents to children", async () => {
@@ -499,6 +531,11 @@ describe("workspace list and recursive discovery", () => {
 
 		const plainFromRoot = await list(root, "--plain");
 		expect(plainFromRoot.text()).toContain("2 repositories · 2 open tasks");
+		// A workspace that owns no tasks is still listed, without a line for its own tasks.
+		const rootLines = plainFromRoot.text().split("\n");
+		expect(rootLines[0]).toBe("Acme Platform (.) - .");
+		expect(rootLines[1]).toStartWith("  With mounted projects: ");
+		expect(rootLines[2]).toBe("Commerce (commerce) - ./commerce");
 
 		// Running directly inside the intermediate child workspace never sees the parent above it.
 		const fromCommerce = await list(join(root, "commerce"), "--json");
@@ -507,7 +544,7 @@ describe("workspace list and recursive discovery", () => {
 			id: string;
 			ancestors?: Array<{ id: string; name: string }>;
 		}>;
-		expect(commerceScoped.map((item) => item.id)).toEqual(["checkout", "shop-fe", "shop-be"]);
+		expect(commerceScoped.map((item) => item.id)).toEqual([".", "checkout", "shop-fe", "shop-be"]);
 		expect(commerceScoped.find((item) => item.id === "checkout")?.ancestors).toBeUndefined();
 		expect(commerceScoped.find((item) => item.id === "shop-fe")?.ancestors).toEqual([
 			{ id: "checkout", name: "Checkout" },
@@ -569,10 +606,23 @@ describe("workspace list and recursive discovery", () => {
 		expect(childGuide.text()).toContain("backlog --project shop-fe task view FE-");
 		expect(childGuide.text()).toContain("groma --in commerce/checkout/shop-fe view ");
 
-		// --project <intermediate> works with workspace commands recursively.
+		// --project <intermediate> lists that project first, then its descendants, each as the unscoped list prints it.
 		const inCommerceList = await cli(root, "workspace", "list", "--project", "commerce", "--json");
 		expect(inCommerceList.exitCode, inCommerceList.stderr.toString()).toBe(0);
-		expect(inCommerceList.json().projects.map((p: { id: string }) => p.id)).toEqual(["checkout", "shop-fe", "shop-be"]);
+		const commerceIds = ["commerce", "checkout", "shop-fe", "shop-be"];
+		expect(inCommerceList.json().projects.map((p: { id: string }) => p.id)).toEqual(commerceIds);
+		const unscopedList = (await list(root, "--json")).json();
+		expect(inCommerceList.json().projects).toEqual(
+			unscopedList.projects.filter((p: { id: string }) => commerceIds.includes(p.id)),
+		);
+		const inCommercePlain = await cli(root, "workspace", "list", "--project", "commerce", "--plain");
+		expect(inCommercePlain.text().startsWith("Commerce (commerce) - ./commerce\n")).toBe(true);
+		expect((await list(root, "--plain")).text()).toContain(inCommercePlain.text());
+
+		// --project <nested parent> starts that project at the left edge and indents its descendants below it.
+		const inCheckoutPlain = await cli(root, "workspace", "list", "--project", "checkout", "--plain");
+		expect(inCheckoutPlain.text()).toStartWith("Checkout (checkout) - ./commerce/checkout\n");
+		expect(inCheckoutPlain.text()).toContain("\n  Shop Storefront (shop-fe) - ./commerce/checkout/shop-fe\n");
 
 		// Workspace task list supports --sort, --max-count, --skip, relative [treePath] tags, and Next command.
 		const paged = await cli(root, "task", "list", "--plain", "--sort", "priority", "--max-count", "2", "--skip", "1");
