@@ -112,16 +112,45 @@ export async function readWorkspaceProjectSummary(project: WorkspaceProject) {
 	}
 }
 
+/**
+ * The mounted project that `--project <selector>` names. `--project .`, the workspace root's own
+ * records, is handled by the command line before this runs, so an unknown value is pointed to `.` as
+ * well as to the workspace list.
+ */
 export async function selectWorkspaceProject(rootOrConfigPath: string, selector: string): Promise<WorkspaceProject> {
 	const rootDir = resolveSuperprojectRoot(rootOrConfigPath);
-	return requireWorkspaceProject(await readWorkspaceProjects(rootDir), selector, rootDir);
+	const project = findWorkspaceProject(await readWorkspaceProjects(rootDir), selector, rootDir);
+	if (!project) {
+		throw new Error(
+			`Unknown project "${selector}". Use --project . for the workspace root. Run backlog workspace list to see available projects.`,
+		);
+	}
+	return requireReadableProject(project);
 }
 
+/**
+ * The mounted project `selector` names. Its unknown-project message does not offer `--project .`:
+ * decision and document moves cannot use the workspace root as a mounted project, and the statistics
+ * scope comes from the browser's `?scope=` address, never from `--project`.
+ */
 export function requireWorkspaceProject(
 	projects: readonly WorkspaceProject[],
 	selector: string,
 	superprojectRoot?: string,
 ): WorkspaceProject {
+	const project = findWorkspaceProject(projects, selector, superprojectRoot);
+	if (!project) {
+		throw new Error(`Unknown project "${selector}". Run backlog workspace list to see available projects.`);
+	}
+	return requireReadableProject(project);
+}
+
+/** Matches a project key, tree path, relative path, folder or project name. Refuses a name several projects share. */
+function findWorkspaceProject(
+	projects: readonly WorkspaceProject[],
+	selector: string,
+	superprojectRoot?: string,
+): WorkspaceProject | undefined {
 	const cleaned = normalizeSubprojectSelector(selector);
 	const exact = projects.find(
 		(entry) =>
@@ -147,9 +176,10 @@ export function requireWorkspaceProject(
 		}
 		project = byName[0];
 	}
-	if (!project) {
-		throw new Error(`Unknown project "${selector}". Run backlog workspace list to see available projects.`);
-	}
+	return project;
+}
+
+function requireReadableProject(project: WorkspaceProject): WorkspaceProject {
 	if (project.error) throw new Error(`Project "${project.id}": ${project.error}`);
 	if (!resolveBacklogDirectory(project.path).configPath) {
 		throw new Error(`Project "${project.id}" has no Backlog project configuration at ${project.path}.`);

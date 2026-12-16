@@ -113,8 +113,11 @@ function parseListOption(raw: unknown): string[] {
 		.filter(Boolean);
 }
 
+/**
+ * The tag a workspace list prints before a project's rows: the value `--project` takes to select that
+ * project, which is `.` for the workspace root's own records.
+ */
 export function formatScopeTag(scope: { id: string; treePath?: string }): string {
-	if (scope.id === ".") return "[root]";
 	return `[${scope.treePath || scope.id}]`;
 }
 

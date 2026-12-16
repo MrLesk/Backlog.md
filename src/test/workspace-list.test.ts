@@ -742,8 +742,13 @@ describe("workspace plain rows", () => {
 		const web = await createProject("shop/web", ["To Do", "Done"]);
 		await mkdir(join(root, "shop", "backlog"), { recursive: true });
 		await writeFile(join(root, "shop", "backlog", "config.yml"), "project_name: Shop\nprojects:\n  - ./web\n");
-		await mkdir(join(root, "backlog"), { recursive: true });
-		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./shop\n");
+		const platform = new Core(root);
+		await initializeFilesystemTestProject(platform, "Platform");
+		await addConfiguredSubprojects(root, ["./api", "./shop"]);
+		await platform.createTaskFromInput({ title: "Cart rollout", priority: "medium" });
+		await platform.createTaskFromInput({ title: "Cart launch idea", status: "Draft" });
+		await platform.createDocumentFromInput({ title: "Cart overview", content: "How the cart rolls out." });
+		await platform.createDecisionFromInput({ title: "Ship the cart in one release" });
 		await api.createTaskFromInput({
 			title: "Cart pricing",
 			priority: "high",
@@ -778,7 +783,8 @@ describe("workspace plain rows", () => {
 		];
 		for (const { args, projectArgs, namesRecordType } of reads) {
 			const expected: string[] = [];
-			for (const selector of ["api", "shop/web"]) {
+			// Each tag is the value --project takes to select those rows. "." is the workspace root's own records.
+			for (const selector of [".", "api", "shop/web"]) {
 				const own = await cli(root, "--project", selector, ...args, ...projectArgs);
 				for (const { heading, row } of plainListRows(own.text())) {
 					const recordType = namesRecordType ? searchRecordTypes[heading] : "";
@@ -790,6 +796,22 @@ describe("workspace plain rows", () => {
 			const workspaceRows = plainListRows(workspace.text()).map(({ row }) => row);
 			expect(workspaceRows.sort(), args.join(" ")).toEqual(expected.sort());
 		}
+	});
+});
+
+describe("unknown --project value", () => {
+	it("names --project . for the workspace root and points to backlog workspace list", async () => {
+		await createProject("api", ["To Do", "Done"]);
+		await initializeFilesystemTestProject(new Core(root), "Platform");
+		await addConfiguredSubprojects(root, ["./api"]);
+
+		const result = await cli(root, "--project", "root", "task", "list", "--plain");
+		const message = result.stderr.toString();
+		expect(result.exitCode).toBe(1);
+		expect(result.text()).toBe("");
+		expect(message).toContain('Unknown project "root".');
+		expect(message).toContain("--project .");
+		expect(message).toContain("backlog workspace list");
 	});
 });
 
