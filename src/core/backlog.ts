@@ -85,6 +85,7 @@ import {
 } from "../utils/editor.ts";
 import { isAmbiguousIdError, RecordRefusedError } from "../utils/entity-id.ts";
 import { findBacklogRoot } from "../utils/find-backlog-root.ts";
+import { normalizeStringList, parseDelimitedStringList } from "../utils/list-values.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import {
 	generateNextId as generateNextPrefixedId,
@@ -100,13 +101,7 @@ import {
 	getValidStatuses as resolveValidStatuses,
 } from "../utils/status.ts";
 import { executeStatusCallback } from "../utils/status-callback.ts";
-import {
-	buildDefinitionOfDoneItems,
-	normalizeStringList,
-	parseDelimitedStringList,
-	stringArraysEqual,
-	validateDependencies,
-} from "../utils/task-builders.ts";
+import { buildDefinitionOfDoneItems, stringArraysEqual, validateDependencies } from "../utils/task-builders.ts";
 import { commentInputError } from "../utils/task-comment.ts";
 import {
 	documentationEntryNamesFile,

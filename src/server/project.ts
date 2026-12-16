@@ -7,7 +7,15 @@ import { readTaskReferences } from "../core/groma-references.ts";
 import { defaultProjectName, initializeProject } from "../core/init.ts";
 import { MilestoneHandlers, MilestoneOperationError } from "../core/milestones.ts";
 import { readMutationDemotionCause } from "../core/mutation-state.ts";
-import { normalizeSearchRequest } from "../core/search-filters.ts";
+import {
+	findParentTask,
+	parentNotFoundMessage,
+	parseSearchQuery,
+	parseSearchTypes,
+	parseTaskListQuery,
+	readTaskList,
+	runSearchQuery,
+} from "../core/project-list-queries.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadSingleProjectStatistics } from "../core/statistics-loader.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
@@ -22,8 +30,7 @@ import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
 import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { DRAFT_PREFIX, extractAnyPrefix, getTaskPrefixError } from "../utils/prefix-config.ts";
-import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
-import { formatValidStatuses, getCanonicalStatuses, getValidStatuses } from "../utils/status.ts";
+import { getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
 import { isAmbiguousTaskIdError, LOCAL_TASK_LOOKUP_HINT, taskNotFoundMessage } from "../utils/task-path.ts";
 import { TaskChangedError } from "../utils/task-revision.ts";
@@ -33,8 +40,6 @@ import { BrowserRecords } from "./record-routes.ts";
 import { duplicateGroupRows, statisticsWithTaskRows, taskRow } from "./task-rows.ts";
 
 // Regex pattern to match any prefix (letters followed by dash)
-const PREFIX_PATTERN = /^[a-zA-Z]+-/i;
-const DEFAULT_PREFIX = "task-";
 /**
  * The task routes serve drafts too, so only an explicit DRAFT- id addresses a draft.
  * A prefix-less id such as "2" keeps naming a task, which is what the task store resolves it to.
@@ -55,23 +60,15 @@ function formatErrorForWeb(message: string): string {
 	return message.replace(LOCAL_TASK_LOOKUP_HINT, WEB_TASK_LOOKUP_HINT);
 }
 
-function collectDelimitedSearchParams(url: URL, names: string[]): string[] {
-	const values = names.flatMap((name) => url.searchParams.getAll(name));
-	return values
-		.flatMap((value) => value.split(","))
-		.map((value) => value.trim())
-		.filter((value) => value.length > 0);
-}
-
-/**
- * Ensure an ID has a prefix. If it already has one, return as-is.
- * Otherwise, add the default "task-" prefix.
- */
-function ensurePrefix(id: string): string {
-	if (PREFIX_PATTERN.test(id)) {
-		return id;
-	}
-	return `${DEFAULT_PREFIX}${id}`;
+/** HTTP spellings only. Core parses the values and checks the project configuration. */
+function listOptions(params: URLSearchParams) {
+	const entries = (...names: string[]) => names.flatMap((name) => params.getAll(name)).filter(Boolean);
+	return {
+		status: entries("status"),
+		excludeStatus: entries("excludeStatus", "exclude-status", "excludeStatuses", "exclude-statuses"),
+		priority: entries("priority"),
+		labels: entries("label", "labels"),
+	};
 }
 
 function parseOptionalBoolean(value: unknown): boolean | undefined {
@@ -446,162 +443,70 @@ export class BrowserProject {
 	private async handleListTasks(req: Request): Promise<Response> {
 		let refreshCrossBranch = this.servicesInitialized;
 		await this.ensureServicesReady();
-		const url = new URL(req.url);
-		const status = url.searchParams.get("status") || undefined;
-		const assignee = url.searchParams.get("assignee") || undefined;
-		const parent = url.searchParams.get("parent") || undefined;
-		const priorityParam = url.searchParams.get("priority") || undefined;
-		const stateParam = url.searchParams.get("state");
-		if (stateParam && stateParam !== "active" && stateParam !== "completed" && stateParam !== "archived") {
+		const params = new URL(req.url).searchParams;
+		const state = params.get("state");
+		if (state && !["active", "completed", "archived"].includes(state)) {
 			return Response.json(
 				{ error: "Invalid state filter. Valid values are: active, completed, archived" },
 				{ status: 400 },
 			);
 		}
-		const state = (stateParam as "active" | "completed" | "archived" | null) ?? "active";
-		// The browser reads the cross-branch corpus the server already keeps in the content store, so
-		// the default must not fall back to re-reading the working copy on every list request.
-		const crossBranch = url.searchParams.get("crossBranch") !== "false";
-		const excludeStatusParams = collectDelimitedSearchParams(url, [
-			"excludeStatus",
-			"exclude-status",
-			"excludeStatuses",
-			"exclude-statuses",
-		]);
-		const labelParams = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-		const labelsCsv = url.searchParams.get("labels");
-		if (labelsCsv) {
-			labelParams.push(...labelsCsv.split(","));
-		}
-		const labels = labelParams.map((label) => label.trim()).filter((label) => label.length > 0);
-
-		const config = await this.core.filesystem.loadConfig();
-		let priority: string | undefined;
-		if (priorityParam) {
-			const normalizedPriority = resolvePriorityValue(priorityParam, config);
-			if (!normalizedPriority) {
-				return Response.json(
-					{ error: `Invalid priority filter. Valid values are: ${formatValidPriorityValues(config)}` },
-					{ status: 400 },
-				);
-			}
-			priority = normalizedPriority;
-		}
-
-		let excludeStatus: string[] | undefined;
-		if (excludeStatusParams.length > 0) {
-			const { values, invalid, validStatuses } = await getCanonicalStatuses(excludeStatusParams, this.core);
-			if (invalid.length > 0) {
-				return Response.json(
-					{
-						error: `Invalid excludeStatus filter: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`,
-					},
-					{ status: 400 },
-				);
-			}
-			excludeStatus = values.length > 0 ? values : undefined;
-		}
-
-		// Resolve parent task ID if provided
-		let parentTaskId: string | undefined;
-		if (parent) {
-			let parentTask: Task | null;
-			try {
-				parentTask = await this.core.getTask(parent, { refreshCrossBranch });
+		try {
+			const query = await parseTaskListQuery(this.core, {
+				...listOptions(params),
+				assignee: params.get("assignee") ?? undefined,
+				parent: params.get("parent") ?? undefined,
+				milestone: params.get("milestone") ?? undefined,
+				type: params.getAll("type"),
+				search: params.get("search") ?? undefined,
+				completed: state === "completed",
+				archived: state === "archived",
+			});
+			let parentId: string | undefined;
+			if (query.parent) {
+				try {
+					parentId = await findParentTask(this.core, query.parent, refreshCrossBranch);
+				} catch (error) {
+					if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 409 });
+					throw error;
+				}
+				if (!parentId) return Response.json({ error: parentNotFoundMessage(query.parent) }, { status: 404 });
 				refreshCrossBranch = false;
-				if (!parentTask) {
-					parentTask = await this.core.getTask(ensurePrefix(parent), { refreshCrossBranch: false });
-				}
-			} catch (error) {
-				if (isAmbiguousTaskIdError(error)) {
-					return Response.json({ error: error.message }, { status: 409 });
-				}
-				throw error;
 			}
-			if (!parentTask) {
-				const normalizedParent = ensurePrefix(parent);
-				return Response.json({ error: `Parent task ${normalizedParent} not found` }, { status: 404 });
-			}
-			parentTaskId = parentTask.id;
+			const tasks = await readTaskList(this.core, query, parentId, {
+				includeCrossBranch: params.get("crossBranch") !== "false",
+				refreshCrossBranch,
+			});
+			return Response.json(tasks.map(taskRow));
+		} catch (error) {
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
+			throw error;
 		}
-
-		// Use Core.queryTasks which handles all filtering and cross-branch logic
-		const tasks = await this.core.queryTasks({
-			filters: {
-				status,
-				excludeStatus,
-				assignee,
-				priority,
-				parentTaskId,
-				labels: labels.length > 0 ? labels : undefined,
-			},
-			state,
-			includeCrossBranch: crossBranch,
-			refreshCrossBranch,
-		});
-
-		return Response.json(tasks.map(taskRow));
 	}
 
 	private async handleSearch(req: Request): Promise<Response> {
 		try {
-			const url = new URL(req.url);
-			const query = url.searchParams.get("query") ?? undefined;
-			const limitParam = url.searchParams.get("limit");
-			const typeParams = [...url.searchParams.getAll("type"), ...url.searchParams.getAll("types")];
-			const statusParams = url.searchParams.getAll("status");
-			const excludeStatusParams = collectDelimitedSearchParams(url, [
-				"excludeStatus",
-				"exclude-status",
-				"excludeStatuses",
-				"exclude-statuses",
-			]);
-			const priorityParamsRaw = url.searchParams.getAll("priority");
-			const assigneeParamsRaw = [...url.searchParams.getAll("assignee"), ...url.searchParams.getAll("assignees")];
-			const labelParamsRaw = [...url.searchParams.getAll("label"), ...url.searchParams.getAll("labels")];
-			const modifiedFileParamsRaw = [
-				...url.searchParams.getAll("modifiedFile"),
-				...url.searchParams.getAll("modifiedFiles"),
-			];
-			const assigneesCsv = url.searchParams.get("assignees");
-			if (assigneesCsv) {
-				assigneeParamsRaw.push(...assigneesCsv.split(","));
-			}
-			const labelsCsv = url.searchParams.get("labels");
-			if (labelsCsv) {
-				labelParamsRaw.push(...labelsCsv.split(","));
-			}
-			const modifiedFilesCsv = url.searchParams.get("modifiedFiles");
-			if (modifiedFilesCsv) {
-				modifiedFileParamsRaw.push(...modifiedFilesCsv.split(","));
-			}
-
-			const needsConfig = excludeStatusParams.length > 0 || priorityParamsRaw.length > 0;
-			const config = needsConfig ? await this.core.filesystem.loadConfig() : null;
-			const normalized = normalizeSearchRequest(
-				{
-					query,
-					limitRaw: limitParam,
-					typesRaw: typeParams,
-					status: statusParams,
-					excludeStatus: excludeStatusParams,
-					priority: priorityParamsRaw,
-					assignee: assigneeParamsRaw,
-					labels: labelParamsRaw,
-					modifiedFiles: modifiedFileParamsRaw,
-					includeReadiness: url.searchParams.get("includeReadiness") === "true",
-				},
-				config,
-			);
-			if (!normalized.ok) {
-				return Response.json({ error: normalized.error }, { status: 400 });
-			}
-
-			const results = await this.core.searchRecords(normalized.request);
+			const params = new URL(req.url).searchParams;
+			const options = {
+				...listOptions(params),
+				type: [...params.getAll("type"), ...params.getAll("types")],
+				taskType: params.getAll("taskType"),
+				assignee: [...params.getAll("assignee"), ...params.getAll("assignees")],
+				modifiedFile: [...params.getAll("modifiedFile"), ...params.getAll("modifiedFiles")],
+				limit: params.get("limit") || undefined,
+			};
+			const types = parseSearchTypes(options);
+			if (!types.length) return Response.json({ error: "type must be task, document, or decision" }, { status: 400 });
+			const query = await parseSearchQuery(this.core, options, types);
+			const results = await runSearchQuery(this.core, params.get("query") ?? undefined, query, {
+				includeReadiness: params.get("includeReadiness") === "true",
+				refreshCrossBranch: true,
+			});
 			return Response.json(
 				results.map((result) => (result.type === "task" ? { ...result, task: taskRow(result.task) } : result)),
 			);
 		} catch (error) {
+			if (error instanceof RecordRefusedError) return Response.json({ error: error.message }, { status: 400 });
 			console.error("Error performing search:", error);
 			return Response.json({ error: "Search failed" }, { status: 500 });
 		}

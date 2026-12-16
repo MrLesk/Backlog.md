@@ -1,154 +1,140 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
-import type { BacklogConfig, SearchFilters, SearchPriorityFilter, SearchResultType } from "../types/index.ts";
-import { formatValidPriorityValues, resolvePriorityValue } from "../utils/priority-config.ts";
+import type { BacklogConfig, SearchResultType } from "../types/index.ts";
+import { RecordRefusedError } from "../utils/entity-id.ts";
+import { parseDelimitedStringList } from "../utils/list-values.ts";
+import { readPositiveIntegerOption } from "../utils/list-window.ts";
+import { canonicalPriority } from "../utils/priority-config.ts";
+import { formatValidStatuses } from "../utils/status.ts";
 import { resolveConfiguredStatuses } from "../utils/status-filter.ts";
+import { formatValidTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 
-const ALLOWED_SEARCH_RESULT_TYPES: readonly SearchResultType[] = ["task", "document", "decision"];
-
-export interface RawSearchRequestInput {
-	query?: string;
-	limitRaw?: string | number | null;
-	typesRaw?: string[];
-	status?: string | string[];
-	excludeStatus?: string | string[];
-	priority?: string | string[];
-	assignee?: string | string[];
-	labels?: string | string[];
-	modifiedFiles?: string | string[];
-	includeReadiness?: boolean;
+function refuse(message: string): never {
+	throw new RecordRefusedError(message);
 }
 
-export interface NormalizedSearchRequest {
-	query?: string;
-	limit?: number;
-	types?: SearchResultType[];
-	filters: SearchFilters;
-	includeReadiness?: boolean;
-}
-
-function toValueList(values?: string | string[]): string[] {
-	if (values === undefined) return [];
-	return Array.isArray(values) ? values : [values];
-}
-
-function toTrimmedValues(values?: string | string[]): string[] {
-	return toValueList(values)
-		.map((value) => value.trim())
-		.filter((value) => value.length > 0);
-}
-
-function collapseSingleOrArray<T>(items: T[]): T | T[] | undefined {
-	if (items.length === 0) return undefined;
-	return items.length === 1 ? items[0] : items;
+export function singlePriority(input: string | string[], config: BacklogConfig | null) {
+	if (Array.isArray(input) && input.length > 1) refuse("Use --priority only once.");
+	return canonicalPriority(String(input), config);
 }
 
 export function configuredWorkflowStatuses(config?: BacklogConfig | null): string[] {
 	return config?.statuses && config.statuses.length > 0 ? config.statuses : [...DEFAULT_STATUSES];
 }
 
-export function normalizeSearchFilters(
-	input: Omit<RawSearchRequestInput, "query" | "limitRaw" | "typesRaw" | "includeReadiness">,
-	config?: BacklogConfig | null,
-): { ok: true; filters: SearchFilters } | { ok: false; error: string } {
-	const filters: SearchFilters = {};
-
-	const statuses = toValueList(input.status).filter((value) => value.length > 0);
-	const collapsedStatuses = collapseSingleOrArray(statuses);
-	if (collapsedStatuses !== undefined) {
-		filters.status = collapsedStatuses;
+/** The configured statuses `values` name, in their configured spelling. */
+export function canonicalStatusFilter(config: BacklogConfig | null, values: string[]): string[] {
+	const {
+		values: canonicalStatuses,
+		invalid,
+		validStatuses,
+	} = resolveConfiguredStatuses(values, configuredWorkflowStatuses(config));
+	if (invalid.length > 0) {
+		refuse(`Invalid exclude-status: ${invalid.join(", ")}. Valid statuses are: ${formatValidStatuses(validStatuses)}`);
 	}
-
-	const excludedRaw = toTrimmedValues(input.excludeStatus).flatMap((entry) =>
-		entry
-			.split(",")
-			.map((part) => part.trim())
-			.filter((part) => part.length > 0),
-	);
-	if (excludedRaw.length > 0) {
-		const { values, invalid, validStatuses } = resolveConfiguredStatuses(
-			excludedRaw,
-			configuredWorkflowStatuses(config),
-		);
-		if (invalid.length > 0) {
-			return {
-				ok: false,
-				error: `Invalid excludeStatus filter: ${invalid.join(", ")}. Valid statuses are: ${validStatuses.join(", ")}`,
-			};
-		}
-		const collapsedExcluded = collapseSingleOrArray(values);
-		if (collapsedExcluded !== undefined) {
-			filters.excludeStatus = collapsedExcluded;
-		}
-	}
-
-	const priorityInputs = toValueList(input.priority).filter((value) => value.length > 0);
-	if (priorityInputs.length > 0) {
-		const resolved: SearchPriorityFilter[] = [];
-		for (const rawPriority of priorityInputs) {
-			const normalized = resolvePriorityValue(rawPriority, config);
-			if (!normalized) {
-				return {
-					ok: false,
-					error: `Unsupported priority '${rawPriority}'. Use ${formatValidPriorityValues(config)}.`,
-				};
-			}
-			resolved.push(normalized);
-		}
-		const collapsedPriority = collapseSingleOrArray(resolved);
-		if (collapsedPriority !== undefined) {
-			filters.priority = collapsedPriority;
-		}
-	}
-
-	const assignees = collapseSingleOrArray(toTrimmedValues(input.assignee));
-	if (assignees !== undefined) filters.assignee = assignees;
-
-	const labels = collapseSingleOrArray(toTrimmedValues(input.labels));
-	if (labels !== undefined) filters.labels = labels;
-
-	const modifiedFiles = collapseSingleOrArray(toTrimmedValues(input.modifiedFiles));
-	if (modifiedFiles !== undefined) filters.modifiedFiles = modifiedFiles;
-
-	return { ok: true, filters };
+	return canonicalStatuses;
 }
 
-export function normalizeSearchRequest(
-	input: RawSearchRequestInput,
-	config?: BacklogConfig | null,
-): { ok: true; request: NormalizedSearchRequest } | { ok: false; error: string } {
-	let limit: number | undefined;
-	if (input.limitRaw !== undefined && input.limitRaw !== null && input.limitRaw !== "") {
-		const parsed = typeof input.limitRaw === "number" ? input.limitRaw : Number.parseInt(String(input.limitRaw), 10);
-		if (!Number.isInteger(parsed) || Number.isNaN(parsed) || parsed <= 0) {
-			return { ok: false, error: "limit must be a positive integer" };
+/** The configured task types `values` name, in their configured spelling. */
+export function canonicalTaskTypes(config: BacklogConfig | null, values: string[], optionName: string): string[] {
+	const { values: canonicalTypes, invalid } = resolveTaskTypeValues(values, config);
+	if (invalid.length > 0) {
+		refuse(`Invalid ${optionName}: ${invalid.join(", ")}. Valid types are: ${formatValidTaskTypeValues(config)}`);
+	}
+	return canonicalTypes;
+}
+
+export interface SearchCommandOptions {
+	type?: string | string[];
+	taskType?: string | string[];
+	status?: string | string[];
+	excludeStatus?: string | string[];
+	priority?: string | string[];
+	assignee?: string | string[];
+	labels?: string | string[];
+	modifiedFile?: string | string[];
+	limit?: string | number;
+}
+
+/**
+ * The record types a search covers. These checks do not depend on a project, so a workspace makes them
+ * once. Unsupported `--type` values are skipped with a warning.
+ */
+export function parseSearchTypes(options: SearchCommandOptions): SearchResultType[] {
+	const allowedTypes: SearchResultType[] = ["task", "document", "decision"];
+	const rawTypes = parseDelimitedStringList(options.type);
+	const hasTaskTypeFilter = Boolean(parseDelimitedStringList(options.taskType)?.length);
+	const hasAssigneeFilter = Boolean(parseDelimitedStringList(options.assignee)?.length);
+	const hasModifiedFileFilter = Boolean(parseDelimitedStringList(options.modifiedFile)?.length);
+	const hasLabelFilter = Boolean(parseDelimitedStringList(options.labels)?.length);
+	const types: SearchResultType[] = rawTypes
+		? rawTypes
+				.map((value) => value.toLowerCase())
+				.filter((value): value is SearchResultType => {
+					if (!allowedTypes.includes(value as SearchResultType)) {
+						console.warn(`Ignoring unsupported type '${value}'. Supported: task, document, decision`);
+						return false;
+					}
+					return true;
+				})
+		: hasTaskTypeFilter || hasAssigneeFilter || hasModifiedFileFilter
+			? ["task"]
+			: hasLabelFilter
+				? ["task", "document"]
+				: allowedTypes;
+	if (rawTypes && !types.includes("task")) {
+		if (hasTaskTypeFilter) refuse("--task-type filters task results. Include --type task or omit --type.");
+		if (hasAssigneeFilter) refuse("--assignee filters task results. Include --type task or omit --type.");
+		if (hasLabelFilter && !types.includes("document")) {
+			refuse("--labels filters task and document results. Include --type task or --type document, or omit --type.");
 		}
-		limit = parsed;
 	}
+	return types;
+}
 
-	let types: SearchResultType[] | undefined;
-	if (input.typesRaw && input.typesRaw.length > 0) {
-		const normalizedTypes = input.typesRaw
-			.map((value) => value.trim().toLowerCase())
-			.filter((value): value is SearchResultType => ALLOWED_SEARCH_RESULT_TYPES.includes(value as SearchResultType));
-		if (normalizedTypes.length === 0) {
-			return { ok: false, error: "type must be task, document, or decision" };
-		}
-		types = normalizedTypes;
-	}
-
-	const normalizedFilters = normalizeSearchFilters(input, config);
-	if (!normalizedFilters.ok) {
-		return normalizedFilters;
-	}
-
-	return {
-		ok: true,
-		request: {
-			query: input.query,
-			limit,
-			types,
-			filters: normalizedFilters.filters,
-			includeReadiness: input.includeReadiness,
-		},
+export interface SearchQuery {
+	types: SearchResultType[];
+	filters: {
+		status?: string | string[];
+		excludeStatus?: string[];
+		type?: string[];
+		priority?: string;
+		assignee?: string[];
+		labels?: string[];
+		labelMatch?: "all";
+		modifiedFiles?: string[];
 	};
+	limit?: number;
+}
+
+/** Checks the `search` filters against this project's configuration, in the order the command reports them. */
+export function searchQueryForConfig(
+	options: SearchCommandOptions,
+	config: BacklogConfig | null,
+	types: SearchResultType[],
+): SearchQuery {
+	const filters: SearchQuery["filters"] = {};
+	const statuses = parseDelimitedStringList(options.status);
+	if (statuses) filters.status = statuses;
+	const excludeStatuses = parseDelimitedStringList(options.excludeStatus) ?? [];
+	if (excludeStatuses.length > 0) {
+		filters.excludeStatus = canonicalStatusFilter(config, excludeStatuses);
+	}
+	const taskTypes = parseDelimitedStringList(options.taskType) ?? [];
+	if (taskTypes.length > 0) filters.type = canonicalTaskTypes(config, taskTypes, "task-type");
+	if (options.priority?.length) filters.priority = singlePriority(options.priority, config);
+	const assignees = parseDelimitedStringList(options.assignee) ?? [];
+	if (assignees.length > 0) filters.assignee = assignees;
+	const labels = parseDelimitedStringList(options.labels) ?? [];
+	if (labels.length > 0) {
+		// `--labels` is documented as requiring every listed label.
+		filters.labels = labels;
+		filters.labelMatch = "all";
+	}
+	const modifiedFiles = parseDelimitedStringList(options.modifiedFile);
+	if (modifiedFiles?.length) filters.modifiedFiles = modifiedFiles;
+	const limit =
+		options.limit === undefined
+			? undefined
+			: readPositiveIntegerOption(options.limit, "--limit", "backlog search --help");
+	return { types, filters, limit };
 }

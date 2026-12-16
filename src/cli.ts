@@ -165,6 +165,7 @@ import {
 import { AmbiguousIdError, isAmbiguousIdError } from "./utils/entity-id.ts";
 import { BACKLOG_FORCE_PROJECT_ROOT_ENV, type BacklogContext, findBacklogContext } from "./utils/find-backlog-root.ts";
 import { matchesLabelFilter } from "./utils/label-filter.ts";
+import { parseClearableStringList, parseDelimitedStringList, toStringArray } from "./utils/list-values.ts";
 import {
 	addListWindowOptions,
 	applyDefaultPlainMaxCount,
@@ -193,11 +194,8 @@ import { formatValidStatuses, getCanonicalStatus, getValidStatuses } from "./uti
 import {
 	type DependencyDefects,
 	findDependencyDefects,
-	parseClearableStringList,
-	parseDelimitedStringList,
 	parsePositiveIndexList,
 	processAcceptanceCriteriaOptions,
-	toStringArray,
 } from "./utils/task-builders.ts";
 import { buildTaskUpdateInput } from "./utils/task-edit-builder.ts";
 import { canonicalTaskId, LOCAL_TASK_LOOKUP_HINT, taskIdsEqual, taskNotFoundMessage } from "./utils/task-path.ts";
@@ -1888,7 +1886,11 @@ const searchCommand = addHelpSchema(program.command("search [query]"), {
 		"exclude task results by status (repeatable or comma-separated)",
 		createMultiValueAccumulator(),
 	)
-	.option("--priority <priority>", "filter task results by priority (configured priorities)")
+	.option(
+		"--priority <priority>",
+		"filter task results by priority (configured priorities) (one value)",
+		createMultiValueAccumulator(),
+	)
 	.option(
 		"-a, --assignee <assignee>",
 		"filter task results by @name (comma-separated or repeatable)",
@@ -2415,7 +2417,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	.option("--unassigned", "only tasks without an assignee (cannot combine with --assignee)")
 	.option("-m, --milestone <milestone>", "filter by milestone ID or title (case-insensitive)")
 	.option("-p, --parent <taskId>", "show subtasks of a parent task ID")
-	.option("--priority <priority>", "filter by priority")
+	.option("--priority <priority>", "filter by priority (one value)", createMultiValueAccumulator())
 	.option("--type <type>", "filter by task type", createMultiValueAccumulator())
 	.option(
 		"-l, --labels <labels>",

@@ -12,7 +12,7 @@ import {
 	resolveDecisionCapabilities,
 	resolveDocumentCapabilities,
 } from "../../core/record-lifecycle.ts";
-import { configuredWorkflowStatuses, normalizeSearchFilters } from "../../core/search-filters.ts";
+import { configuredWorkflowStatuses, parseSearchTypes, searchQueryForConfig } from "../../core/search-filters.ts";
 import { SearchIndex } from "../../core/search-service.ts";
 import {
 	computeBrowserSnapshotStatistics,
@@ -59,7 +59,7 @@ import type {
 import { findDecisionById } from "../../utils/decision-id.ts";
 import type { VacatedIdCleanupReport } from "../../utils/dependency-graph.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
-import { isAmbiguousIdError } from "../../utils/entity-id.ts";
+import { isAmbiguousIdError, RecordRefusedError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
 import { projectPageBase } from "./workspace.ts";
@@ -235,21 +235,6 @@ function publishedStatuses(config: BacklogConfig): string[] {
 
 function publishedDecisionStatuses(config: BacklogConfig): string[] {
 	return config.decisionStatuses?.length ? config.decisionStatuses : [...DEFAULT_DECISION_STATUSES];
-}
-
-function publishedSearchFilters(
-	filters: Omit<BrowserSearchOptions, "query" | "types" | "limit" | "includeReadiness">,
-	config: BacklogConfig,
-) {
-	const normalized = normalizeSearchFilters(filters, config);
-	if (!normalized.ok) {
-		const message =
-			normalized.error.startsWith("Invalid excludeStatus filter:") && !normalized.error.endsWith(".")
-				? `${normalized.error}.`
-				: normalized.error;
-		throw new ApiError(message, 400);
-	}
-	return normalized.filters;
 }
 
 export interface ProjectRecordScope {
@@ -449,12 +434,14 @@ export class ApiClient {
 		...filters
 	}: BrowserSearchOptions = {}): Promise<SearchResult[]> {
 		if (this.snapshot && this.snapshotSearch) {
-			return this.snapshotSearch.search({
-				query,
-				types,
-				limit,
-				filters: publishedSearchFilters(filters, this.snapshot.config),
-			});
+			const options = { ...filters, limit, type: types, modifiedFile: filters.modifiedFiles };
+			try {
+				const parsed = searchQueryForConfig(options, this.snapshot.config, parseSearchTypes(options));
+				return this.snapshotSearch.search({ query, ...parsed });
+			} catch (error) {
+				if (error instanceof RecordRefusedError) throw new ApiError(error.message, 400);
+				throw error;
+			}
 		}
 
 		const params = new URLSearchParams();

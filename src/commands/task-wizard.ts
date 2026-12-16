@@ -4,8 +4,8 @@ import picocolors from "picocolors";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { AcceptanceCriterion, Task, TaskCreateInput, TaskUpdateInput } from "../types/index.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
+import { normalizeStringList } from "../utils/list-values.ts";
 import { getPriorityOptions, normalizePriorityValue } from "../utils/priority-config.ts";
-import { normalizeStringList } from "../utils/task-builders.ts";
 import { getTaskTypeValues, resolveTaskTypeValue } from "../utils/task-type-config.ts";
 
 interface TaskWizardValues {

@@ -1,7 +1,7 @@
 import type { TaskUpdateInput } from "../types/index.ts";
 import type { TaskEditArgs } from "../types/task-edit-args.ts";
 import { normalizeAcceptanceCriterionText } from "./acceptance-criteria.ts";
-import { normalizeStringList } from "./task-builders.ts";
+import { normalizeStringList } from "./list-values.ts";
 
 function sanitizeStringArray(values: string[] | undefined): string[] | undefined {
 	if (!values) return undefined;

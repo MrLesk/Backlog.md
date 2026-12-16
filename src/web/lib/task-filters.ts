@@ -4,8 +4,7 @@
  * The query string is the only place these filters live. TasksPage reads them with readTaskFilters, changes them
  * with writeTaskFilters, and toTaskFilterOptions hands them to the shared task search (src/utils/task-search.ts)
  * that `backlog task list`, the TUI and MCP also use. Ready filters the same Core verdict as `backlog task list --ready`.
- * One difference: with several labels chosen, a task needs any one of them, as in the TUI by default, while
- * `backlog task list --labels` needs every one. A filter that is not set is not written, so a plain /tasks or
+ * Multiple labels require every label, as in `backlog task list --labels`. Unset filters are omitted, so a plain /tasks or
  * /board link shows every task.
  */
 
@@ -172,6 +171,7 @@ export function toTaskFilterOptions(filters: TaskPageFilters, milestones: Milest
 		assignee: filters.assignee === UNASSIGNED ? undefined : filters.assignee,
 		unassigned: filters.assignee === UNASSIGNED,
 		labels: filters.labels,
+		labelMatch: "all",
 		type: filters.type,
 		priority: filters.priority,
 		milestone: filters.milestone === NO_MILESTONE ? NO_MILESTONE_FILTER_VALUE : filters.milestone,

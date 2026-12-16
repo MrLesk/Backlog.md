@@ -7,7 +7,7 @@ import {
 	formatConfigGetValue,
 } from "../core/config-schema.ts";
 import { attachMutationState, readMutationDemotionCause, readMutationState } from "../core/mutation-state.ts";
-import { normalizeSearchRequest } from "../core/search-filters.ts";
+import { parseSearchTypes, type SearchCommandOptions, searchQueryForConfig } from "../core/search-filters.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { ApiError } from "../web/lib/api.ts";
 
@@ -102,45 +102,20 @@ describe("Typed partial mutation state and search filter normalization", () => {
 	});
 
 	it("validates search limit, types, priority, and excludeStatus identically", () => {
-		expect(normalizeSearchRequest({ limitRaw: "0" }, BASE_CONFIG)).toEqual({
-			ok: false,
-			error: "limit must be a positive integer",
-		});
-		expect(normalizeSearchRequest({ typesRaw: ["unknown"] }, BASE_CONFIG)).toEqual({
-			ok: false,
-			error: "type must be task, document, or decision",
-		});
-		expect(normalizeSearchRequest({ priority: "urgent" }, BASE_CONFIG)).toEqual({
-			ok: false,
-			error: "Unsupported priority 'urgent'. Use High, Medium, Low.",
-		});
-		expect(normalizeSearchRequest({ excludeStatus: "Archived" }, BASE_CONFIG)).toEqual({
-			ok: false,
-			error: "Invalid excludeStatus filter: Archived. Valid statuses are: To Do, In Progress, Done",
-		});
-
-		const valid = normalizeSearchRequest(
-			{
-				query: "auth",
-				limitRaw: "25",
-				typesRaw: ["TASK", "Decision"],
-				excludeStatus: ["done"],
-				priority: ["HIGH"],
-			},
-			BASE_CONFIG,
+		const parse = (options: SearchCommandOptions) =>
+			searchQueryForConfig(options, BASE_CONFIG, parseSearchTypes(options));
+		expect(() => parse({ limit: "0" })).toThrow("--limit must be a positive integer");
+		expect(() => parse({ type: "decision", assignee: "@pat" })).toThrow("--assignee filters task results");
+		expect(() => parse({ priority: "urgent" })).toThrow(
+			"Invalid priority: urgent. Valid values are: High, Medium, Low",
 		);
-		expect(valid).toEqual({
-			ok: true,
-			request: {
-				query: "auth",
-				limit: 25,
-				types: ["task", "decision"],
-				filters: {
-					excludeStatus: "Done",
-					priority: "high",
-				},
-				includeReadiness: undefined,
-			},
+		expect(() => parse({ excludeStatus: "Archived" })).toThrow(
+			"Invalid exclude-status: Archived. Valid statuses are: To Do, In Progress, Done",
+		);
+		expect(parse({ limit: "25", type: ["TASK", "Decision"], excludeStatus: ["done"], priority: "HIGH" })).toEqual({
+			limit: 25,
+			types: ["task", "decision"],
+			filters: { excludeStatus: ["Done"], priority: "high" },
 		});
 	});
 });

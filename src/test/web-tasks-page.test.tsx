@@ -403,11 +403,11 @@ describe("Tasks page layouts", () => {
 		createTask({ id: "task-204", title: "Labelled otherwise", status: "Done", labels: ["frontend"] }),
 	];
 
-	it("reads repeated label query parameters in both layouts", async () => {
+	it("requires every repeated label in both layouts", async () => {
 		await expectSameTasksInBothLayouts(
 			"label=bug&label=docs&label=support",
-			["task-201", "task-202", "task-203"],
-			MATCHING_TASKS,
+			["task-205"],
+			[...MATCHING_TASKS, createTask({ id: "task-205", title: "All labels", labels: ["docs", "support", "bug"] })],
 		);
 	});
 

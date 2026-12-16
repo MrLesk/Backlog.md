@@ -257,6 +257,17 @@ describe("BacklogServer search endpoint", () => {
 		}
 	});
 
+	it.each(["tasks", "search"])("requires every label and one priority in /api/%s", async (route) => {
+		const url = `http://127.0.0.1:${serverPort}/api/${route}`;
+		const single = await fetch(`${url}?label=search`);
+		expect(((await single.json()) as unknown[]).length).toBeGreaterThan(0);
+		const both = await fetch(`${url}?label=search&label=absent`);
+		expect(await both.json()).toEqual([]);
+		const repeated = await fetch(`${url}?priority=High&priority=Low`);
+		expect(repeated.status).toBe(400);
+		expect(await repeated.json()).toEqual({ error: "Use --priority only once." });
+	});
+
 	it("filters search results by priority and status", async () => {
 		const url = "/api/search?type=task&status=In%20Progress&priority=high&query=search";
 		const results = await fetchJson<Array<{ type: string; task?: Task }>>(url);
