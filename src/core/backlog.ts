@@ -321,15 +321,20 @@ export function formatCleanupTaskCount(count: number): string {
 	return `${count} ${count === 1 ? "task" : "tasks"}`;
 }
 
-/** The lines both `backlog cleanup` and the browser's cleanup show for a cleanup result. */
+/**
+ * The lines both `backlog cleanup` and the browser's cleanup show for a cleanup result. They say the tasks move to
+ * Completed, where people find them (the Completed tab, `backlog task list --completed`). "Archived" names the
+ * Archived tab, which holds unfinished work taken off the board, so cleanup's words never say archive.
+ */
 export function formatCleanupResult(
 	result: CleanupResult,
 	selectedCount: number,
 ): { skipped: string[]; failed: string[]; summary: string } {
+	const movedCount = result.archivedTaskIds.length;
 	return {
 		skipped: result.skipped.map(({ taskId, reason }) => `Skipped task ${taskId}: ${reason}`),
-		failed: result.failures.map(({ taskId, reason }) => `Failed to archive task ${taskId}: ${reason}`),
-		summary: `Successfully archived ${result.archivedTaskIds.length} of ${formatCleanupTaskCount(selectedCount)}.`,
+		failed: result.failures.map(({ taskId, reason }) => `Failed to move task ${taskId} to Completed: ${reason}`),
+		summary: `Successfully moved ${movedCount} of ${formatCleanupTaskCount(selectedCount)} to Completed.`,
 	};
 }
 
@@ -4204,7 +4209,8 @@ export class Core {
 	/**
 	 * Cleanup, as `backlog cleanup` and the browser's cleanup both run it: archive the tasks the
 	 * caller selected with {@link getTerminalStatusTasksByAge}. Only those IDs are archived, so a
-	 * task that became eligible after the selection was shown stays on the board.
+	 * task that became eligible after the selection was shown stays on the board. Archiving a task in
+	 * the final status moves it to `backlog/completed/`, so people are told the tasks move to Completed.
 	 *
 	 * Each task is checked under its lock. One that has left the board or the final status since it was
 	 * selected is skipped with the reason. One that cannot be archived is a failure with the reason.
@@ -4253,7 +4259,7 @@ export class Core {
 			if (movedIds.has(identity)) {
 				skipped.push({ taskId, reason: leftTheBoard });
 			} else if (!lockedIds.has(identity)) {
-				throw new Error(`Task ${taskId} changed while cleanup was starting. Preview it again before archiving.`);
+				throw new Error(`Task ${taskId} changed while cleanup was starting. Preview it again before cleaning up.`);
 			} else if (!isTerminalStatus(task.status, statuses)) {
 				skipped.push({ taskId, reason: `its status is now ${task.status}` });
 			} else {

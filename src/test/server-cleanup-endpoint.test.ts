@@ -163,7 +163,9 @@ describe("BacklogServer cleanup endpoints", () => {
 
 		expect(result).toMatchObject({ movedCount: 0, totalCount: 1 });
 		// The browser shows this message, so it names the skipped task and the reason as `backlog cleanup` does.
-		expect(result.message).toBe("Skipped task TASK-1: its status is now To Do\nSuccessfully archived 0 of 1 task.");
+		expect(result.message).toBe(
+			"Skipped task TASK-1: its status is now To Do\nSuccessfully moved 0 of 1 task to Completed.",
+		);
 		expect(await core.filesystem.listArchivedTasks()).toEqual([]);
 	});
 

@@ -5591,20 +5591,21 @@ addHelpSchema(program.command("doctor"), {
 		}
 	});
 
-// Cleanup command: bulk-archive finished tasks by age
+// Cleanup command: move finished tasks to Completed by age
 addHelpSchema(program.command("cleanup"), {
 	notes: [
 		"Prompts interactively for minimum age and confirmation, so both stdin and stdout must be an interactive TTY.",
+		"Moved tasks keep their IDs and links. List them with 'backlog task list --completed'.",
 	],
 	examples: ["backlog cleanup"],
 })
-	.description("archive tasks in the final status, optionally filtered by age")
+	.description("move tasks in the final status to Completed, optionally filtered by age")
 	.action(async () => {
 		// Cleanup asks two questions. Unless its input and its output are both a terminal nobody can
-		// answer them, and exiting 0 after archiving nothing would read as success.
+		// answer them, and exiting 0 after moving nothing would read as success.
 		if (!hasInteractiveTTY) {
 			clack.cancel(
-				"Cleanup needs an interactive terminal for both its input and its output, because it asks which tasks to archive. Nothing was archived.",
+				"Cleanup needs an interactive terminal for both its input and its output, because it asks which tasks to move to Completed. Nothing was moved.",
 			);
 			process.exitCode = 1;
 			return;
@@ -5647,26 +5648,26 @@ addHelpSchema(program.command("cleanup"), {
 				return;
 			}
 
-			const tasksToArchive = await core.getTerminalStatusTasksByAge(selectedAge);
+			const tasksToMove = await core.getTerminalStatusTasksByAge(selectedAge);
 
-			if (tasksToArchive.length === 0) {
+			if (tasksToMove.length === 0) {
 				console.log("No finished tasks match this selection.");
 				return;
 			}
 
-			console.log(`\nFound ${tasksToArchive.length} to archive:`);
-			for (const task of tasksToArchive.slice(0, 5)) {
+			console.log(`\nFound ${formatCleanupTaskCount(tasksToMove.length)} to move to Completed:`);
+			for (const task of tasksToMove.slice(0, 5)) {
 				const date = formatUtcDateForDisplay(task.updatedDate || task.createdDate, {
 					dateFormat: config.dateFormat,
 				});
 				console.log(`  - ${task.id}: ${task.title} (${date})`);
 			}
-			if (tasksToArchive.length > 5) {
-				console.log(`  ... and ${tasksToArchive.length - 5} more`);
+			if (tasksToMove.length > 5) {
+				console.log(`  ... and ${tasksToMove.length - 5} more`);
 			}
 
 			const confirmedPrompt = await clack.confirm({
-				message: `Archive ${formatCleanupTaskCount(tasksToArchive.length)}?`,
+				message: `Move ${formatCleanupTaskCount(tasksToMove.length)} to Completed?`,
 				initialValue: false,
 			});
 			const confirmed = clack.isCancel(confirmedPrompt) ? false : confirmedPrompt;
@@ -5676,10 +5677,10 @@ addHelpSchema(program.command("cleanup"), {
 				return;
 			}
 
-			console.log("Archiving tasks...");
+			console.log("Moving tasks to Completed...");
 			// Only the tasks that were just shown and confirmed, not whatever matches the age by now.
-			const result = await core.archiveTerminalStatusTasks(tasksToArchive.map((task) => task.id));
-			const lines = formatCleanupResult(result, tasksToArchive.length);
+			const result = await core.archiveTerminalStatusTasks(tasksToMove.map((task) => task.id));
+			const lines = formatCleanupResult(result, tasksToMove.length);
 			for (const line of lines.skipped) console.log(line);
 			for (const line of lines.failed) console.error(line);
 			console.log(lines.summary);

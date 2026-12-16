@@ -22,7 +22,7 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
    - `backlog decision` records choices that guide future work across the project and explains why.
    - `backlog milestone` groups tasks into release or delivery milestones.
    - `backlog workspace` mounts child repositories in `backlog/config.yml` (`projects:`) so one workspace aggregates tasks, search, statistics, and boards; pass `--project <project>` to target a specific project.
-6. `backlog cleanup` archives finished tasks off the board while preserving their IDs and links, and `backlog doctor` diagnoses and repairs duplicate IDs or reports dependency defects.
+6. `backlog cleanup` moves finished tasks off the board to Completed (`backlog task list --completed`) while preserving their IDs and links, and `backlog doctor` diagnoses and repairs duplicate IDs or reports dependency defects.
 
 ## Architecture with Groma
 

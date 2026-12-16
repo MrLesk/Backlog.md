@@ -556,7 +556,7 @@ The four section flags replace content; an empty value clears that section and o
 | Action      | Example                                                                                      |
 |-------------|----------------------------------------------------------------------------------------------|
 | Diagnose duplicate IDs & defects | `backlog doctor` (add `--fix` to repair duplicate record IDs while preserving board task IDs) |
-| Cleanup done tasks | `backlog cleanup` (archive old finished tasks to `backlog/completed/`; asks for an age, so its input and its output must both be an interactive terminal) |
+| Cleanup done tasks | `backlog cleanup` (move old finished tasks to Completed, `backlog/completed/`; asks for an age, so its input and its output must both be an interactive terminal) |
 
 Full help: `backlog --help`
 
