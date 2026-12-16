@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { useI18n } from '../contexts/I18nContext';
+import type { ReportDependencyCleanup } from '../hooks/useDependencyCleanupNotice';
 import { readMovedFailureState } from '../lib/api';
 import { Button, CloseIcon, IconButton } from './ui';
 
@@ -121,12 +122,18 @@ export function useRecordArchive(
 	};
 }
 
+/**
+ * Restores or deletes the archived record a page shows. A delete reports the records that lost their
+ * link to it through `onDependencyCleanup`, which shows the app-level notice that stays visible after
+ * the page goes to the list.
+ */
 export function useArchivedRecordActions(
 	kind: ArchivablePageKind,
 	record: { id: string; title: string } | null,
 	routeIdentity: string | null,
 	onRefreshData: () => Promise<void>,
-	onRestored?: () => void,
+	onRestored: () => void,
+	onDependencyCleanup: ReportDependencyCleanup,
 ) {
 	const { apiClient } = useBrowserAccess();
 	const { t } = useI18n();
@@ -157,7 +164,8 @@ export function useArchivedRecordActions(
 			const stateKey = operation === 'restore' ? 'restoreState' : 'deleteState';
 			try {
 				try {
-					await apiClient[page[operation]](record.id);
+					if (operation === 'delete') onDependencyCleanup(record.id, await apiClient[page.delete](record.id));
+					else await apiClient[page.restore](record.id);
 				} catch (error) {
 					if (!readMovedFailureState(error, stateKey)) {
 						if (currentRoute.current === route) {
@@ -183,7 +191,7 @@ export function useArchivedRecordActions(
 				}
 				await onRefreshData();
 				if (currentRoute.current === route) {
-					if (operation === 'restore' && onRestored) onRestored();
+					if (operation === 'restore') onRestored();
 					else navigate(page.listPath);
 				}
 			} finally {
@@ -191,7 +199,7 @@ export function useArchivedRecordActions(
 				setIsMutating(false);
 			}
 		},
-		[apiClient, kind, navigate, onRefreshData, onRestored, record, route, t],
+		[apiClient, kind, navigate, onDependencyCleanup, onRefreshData, onRestored, record, route, t],
 	);
 
 	return {

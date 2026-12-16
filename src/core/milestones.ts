@@ -595,9 +595,9 @@ export class MilestoneHandlers {
 			throw new MilestoneOperationError(`Archived milestone not found: "${name}"`, "NOT_FOUND");
 		}
 
-		const { milestone, cleanedTaskIds, notCleaned } = result;
+		const { milestone, cleanedRecordIds, notCleaned } = result;
 		const deleted = `Deleted archived milestone "${milestone.title}" (${milestone.id}).`;
 		const cleanup = formatVacatedIdCleanupMessage(milestone.id, result);
-		return { milestone, cleanedTaskIds, notCleaned, message: cleanup ? `${deleted}\n${cleanup}` : deleted };
+		return { milestone, cleanedRecordIds, notCleaned, message: cleanup ? `${deleted}\n${cleanup}` : deleted };
 	}
 }

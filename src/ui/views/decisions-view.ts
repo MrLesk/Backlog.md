@@ -3,6 +3,7 @@ import { buildDecisionLineage, resolveDecisionCapabilities } from "../../core/re
 import { getAdditionalDecisionMarkdown } from "../../markdown/structured-sections.ts";
 import type { Decision } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
+import { decisionNotFoundMessage } from "../../utils/decision-id.ts";
 import { getDecisionStatusValues } from "../../utils/decision-status.ts";
 import { formatUtcDateForDisplay } from "../../utils/utc-date-display.ts";
 import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../components/action-bar.ts";
@@ -10,6 +11,7 @@ import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openSingleSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
+import { formatDeletionNotice } from "../task-lifecycle.ts";
 import { type BacklogTuiTheme, getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import { addScrollKeys, type BoxInterface, type ListInterface, type MarkdownViewInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
@@ -462,10 +464,14 @@ export async function mountDecisionsTab(
 				message: `Permanently delete "${selected.id}"?`,
 			});
 			if (!ok) return;
-			await ctx.core.deleteContentRecord("decision", selected.id);
+			const deletion = await ctx.core.deleteContentRecord("decision", selected.id);
 			ctx.onDataChanged?.();
 			await reload();
-			actionBar.showNotice(` ${tuiFg(`Deleted ${selected.id}.`, theme.success)}`);
+			if (!deletion) {
+				actionBar.showNotice(` ${tuiFg(decisionNotFoundMessage(selected.id), theme.danger)}`);
+				return;
+			}
+			actionBar.showNotice(` ${tuiFg(formatDeletionNotice(deletion.id, deletion), theme.success)}`);
 		});
 
 	const handleYank = async () => {

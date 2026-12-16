@@ -986,6 +986,19 @@ export class FileSystem {
 		return await acquire(0);
 	}
 
+	/** Decision counterpart of {@link withTaskLocks}: the lock of every decision ID is held, in a stable order, before `fn` runs. */
+	async withDecisionLocks<T>(decisionIds: string[], fn: () => Promise<T>): Promise<T> {
+		const ordered = Array.from(new Set(decisionIds.map((id) => decisionIdKey(id) ?? id))).sort();
+
+		const acquire = async (index: number): Promise<T> => {
+			const id = ordered[index];
+			if (!id) return await fn();
+			return await this.withContentRecordLock("decision", id, async () => await acquire(index + 1));
+		};
+
+		return await acquire(0);
+	}
+
 	private async withLockTarget<T>(
 		existingTarget: string | undefined,
 		lockDir: string,

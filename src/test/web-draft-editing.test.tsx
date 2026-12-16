@@ -296,7 +296,7 @@ describe("Web drafts list", () => {
 			}
 			if (url === "/api/drafts/DRAFT-3/delete" && init?.method === "POST") {
 				archivedDrafts = archivedDrafts.filter((item) => item.id !== "DRAFT-3");
-				return Response.json({ success: true, cleanedTaskIds: ["TASK-1"], notCleaned: [] });
+				return Response.json({ success: true, cleanedRecordIds: ["TASK-1"], notCleaned: [] });
 			}
 			return Response.json([]);
 		}) as unknown as typeof globalThis.fetch;
@@ -319,7 +319,7 @@ describe("Web drafts list", () => {
 		expect(calls).toContain("POST /api/drafts/DRAFT-2/restore");
 		expect(calls).toContain("POST /api/drafts/DRAFT-3/delete");
 		// The page hands the delete's cleanup report to the app's notice, which names the changed records.
-		expect(cleanups).toEqual([{ id: "DRAFT-3", report: expect.objectContaining({ cleanedTaskIds: ["TASK-1"] }) }]);
+		expect(cleanups).toEqual([{ id: "DRAFT-3", report: expect.objectContaining({ cleanedRecordIds: ["TASK-1"] }) }]);
 	});
 });
 
@@ -383,7 +383,7 @@ describe("Task view status field", () => {
 		const requests: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			if (String(input).includes("/delete")) requests.push(String(input));
-			return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
 		}) as unknown as typeof globalThis.fetch;
 
 		const completed = recordState === "completed";
@@ -421,7 +421,7 @@ describe("Task view status field", () => {
 			if (url.includes("/api/decisions")) {
 				decisionFetches.push(url);
 			}
-			return Response.json({ success: true, cleanedTaskIds: [], notCleaned: [] });
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
 		}) as unknown as typeof globalThis.fetch;
 
 		const baseTask: Task = {

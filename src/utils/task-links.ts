@@ -1,5 +1,8 @@
 import type { Task } from "../types/index.ts";
+import { decisionIdKey } from "./decision-id.ts";
+import { documentIdKey } from "./document-id.ts";
 import { DRAFT_PREFIX, extractAnyPrefix } from "./prefix-config.ts";
+import { parseRecordReference, splitProjectReference } from "./record-reference.ts";
 import { taskIdsEqual } from "./task-id.ts";
 
 /**
@@ -32,15 +35,84 @@ export function isExactTaskReference(reference: string, taskId: string): boolean
  * written from the project root with forward slashes such as
  * `backlog/docs/guides/doc-3 - API-Guidelines.md`.
  *
- * `documentation` holds free text: paths and URLs, not record IDs. An entry names the file when it
- * is that path, optionally with `./` in front of it or with `#` and a fragment after it. Nothing
- * else counts: not a URL, not an absolute path, and not a bare ID such as `doc-3`.
+ * An entry names the file when it is that path, optionally with `./` in front of it or with `#` and
+ * a fragment after it. Nothing else counts: not a URL, not an absolute path, and not a bare ID such
+ * as `doc-3`. {@link contentRecordEntryTail} also accepts the ID of a document or decision.
  */
 export function documentationEntryNamesFile(entry: string, projectPath: string): boolean {
 	const trimmed = entry.trim();
 	const path = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
 	// A file name may itself contain `#`, so the fragment is whatever follows the whole path.
 	return path === projectPath || path.startsWith(`${projectPath}#`);
+}
+
+/**
+ * A document or decision as the `documentation`, `decisions` and `references` entries of tasks and
+ * drafts name it. `project` is the workspace key of its project ("." for the workspace root, and
+ * "." outside a workspace). `projectPaths` are paths from its project root that name its file, such
+ * as `backlog/decisions/decision-2 - Use-Bun.md`. `documentPath` is a document's path inside the docs
+ * folder, which `documentation` entries may use as well.
+ */
+export interface LinkedContentRecord {
+	kind: "document" | "decision";
+	project: string;
+	id: string;
+	projectPaths: readonly string[];
+	documentPath?: string;
+}
+
+/** The link fields of a task or draft that can name a document or decision. */
+export type ContentRecordLinkField = "documentation" | "decisions" | "references";
+
+/**
+ * Whether `entry`, written in the `field` list of a task or draft of project `owner`, names `record`.
+ * Returns what follows the name in the entry (a `#fragment`, the rest of a path, or ""), or undefined
+ * when the entry names something else. A workspace move writes the record's new name in front of
+ * that tail; a delete drops the entry.
+ *
+ * An entry names the record by its ID (`decision-2`, `decision-2#why`) or by a path of its file,
+ * optionally with `./` in front and a fragment after it. An entry in another project names it only
+ * with the record's project in front (`api::decision-2`). A URL, an absolute path and a bare number
+ * in `references` name nothing, and a bare number in `documentation` can only name a document.
+ */
+export function contentRecordEntryTail(
+	entry: string,
+	field: ContentRecordLinkField,
+	owner: string,
+	record: LinkedContentRecord,
+): string | undefined {
+	if (field === "decisions" && record.kind !== "decision") return undefined;
+	const { project = owner, id } = splitProjectReference(entry.trim().replace(/^#/, ""));
+	if (project !== record.project) return undefined;
+	const path = id.replace(/^\.\//, "");
+	const filePaths =
+		field === "documentation" && record.documentPath
+			? [...record.projectPaths, record.documentPath]
+			: record.projectPaths;
+	const filePath = filePaths.find((candidate) => documentationEntryNamesFile(path, candidate));
+	if (filePath) return path.slice(filePath.length);
+	if (field === "references" && !parseRecordReference(id)) return undefined;
+	const [selector] = id.split("#", 1);
+	if (!selector || (field === "documentation" && record.kind !== "document" && /^\d+$/.test(selector))) {
+		return undefined;
+	}
+	const idKey = record.kind === "document" ? documentIdKey : decisionIdKey;
+	return idKey(selector) === idKey(record.id) ? id.slice(selector.length) : undefined;
+}
+
+/**
+ * The task or draft without the `documentation`, `decisions` and `references` entries that name
+ * `record`, as {@link contentRecordEntryTail} reads them in project `owner`, or `null` when none
+ * does. Text in the body is left as it is.
+ */
+export function withoutContentRecordLinks(task: Task, owner: string, record: LinkedContentRecord): Task | null {
+	let updated: Task | null = null;
+	for (const field of ["documentation", "decisions", "references"] as const) {
+		const entries = task[field] ?? [];
+		const kept = entries.filter((entry) => contentRecordEntryTail(entry, field, owner, record) === undefined);
+		if (kept.length !== entries.length) updated = { ...(updated ?? task), [field]: kept };
+	}
+	return updated;
 }
 
 /**
@@ -70,7 +142,7 @@ function dependencyNamesId(dependency: string, vacatedId: string): boolean {
  * reference kept anywhere - on another record, or on a demoted record itself, which keeps its old
  * links under a new identity - rebinds to whatever record is created next with that ID.
  */
-export function withoutVacatedTaskLinks(task: Task, vacatedId: string): Task | null {
+export function withoutTaskOrDraftLinks(task: Task, vacatedId: string): Task | null {
 	const dependencies = task.dependencies ?? [];
 	const references = task.references ?? [];
 
@@ -94,11 +166,13 @@ export type NotCleanedRecord =
 	| { reason: "id-does-not-match-file-name"; fileName: string };
 
 /**
- * What deleting or demoting a record did to the tasks and drafts that linked to it. `cleanedTaskIds`
- * names the records that lost the link. `notCleaned` names the records that keep it, with the reason.
+ * What deleting or demoting a record did to the records that linked to it. `cleanedRecordIds` names
+ * the records that lost the link: tasks and drafts, and for a deleted decision the decisions that
+ * named it as their replacement. A record of another workspace project carries its project, as in
+ * `store::TASK-3`. `notCleaned` names the records that keep the link, with the reason.
  */
 export interface VacatedIdCleanupReport {
-	cleanedTaskIds: string[];
+	cleanedRecordIds: string[];
 	notCleaned: NotCleanedRecord[];
 }
 
@@ -108,14 +182,14 @@ function describeNotCleaned(record: NotCleanedRecord): string {
 }
 
 /**
- * The lines naming the records a vacated ID, such as TASK-3 or m-2, was removed from, and the records
+ * The lines naming the records a vacated ID, such as TASK-3, m-2 or decision-2, was removed from, and the records
  * it could not be removed from. Every surface says it in the same words, and says nothing when no
  * other record linked to the ID.
  */
 export function formatVacatedIdCleanupMessage(vacatedId: string, report: VacatedIdCleanupReport): string | null {
 	const lines: string[] = [];
-	if (report.cleanedTaskIds.length > 0) {
-		lines.push(`Removed references to ${vacatedId} from ${report.cleanedTaskIds.join(", ")}`);
+	if (report.cleanedRecordIds.length > 0) {
+		lines.push(`Removed references to ${vacatedId} from ${report.cleanedRecordIds.join(", ")}`);
 	}
 	if (report.notCleaned.length > 0) {
 		lines.push(`Not cleaned: ${report.notCleaned.map(describeNotCleaned).join(", ")}`);

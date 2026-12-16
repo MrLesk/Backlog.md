@@ -305,6 +305,36 @@ describe("workspace-owned records", () => {
 		expect(await readFile(hidden, "utf8")).toBe(excluded);
 	});
 
+	it("removes a deleted project decision from the other projects that name it with its project", async () => {
+		const other = new Core(join(root, "store"));
+		await mkdir(other.fs.rootDir);
+		await initializeFilesystemTestProject(other, "Store");
+		await writeFile(join(folder, "backlog.config.yml"), "projects:\n  - ../api\n  - ../store\n");
+		const decision = await project.createDecisionFromInput({ title: "Use UTC" });
+		await other.createDecisionFromInput({ title: "A local rule" });
+		const { task } = await other.createTaskFromInput({
+			title: "Deploy",
+			description: "Follow api::decision-1.",
+			decisions: ["decision-1", "api::decision-1"],
+			references: ["api::decision-1#why"],
+		});
+		const workspace = await openWorkspaceRecords(folder);
+		const { task: plan } = await workspace.createTaskFromInput({ title: "Plan", decisions: ["api::decision-1"] });
+		await run(folder, "--project", "api", "decision", "archive", decision.id);
+
+		const output = await run(folder, "--project", "api", "decision", "delete", decision.id);
+
+		expect(output).toBe(
+			"Deleted decision decision-1\nRemoved references to decision-1 from .::TASK-1, store::TASK-1\n",
+		);
+		expect(await other.fs.loadTask(task.id)).toMatchObject({
+			description: "Follow api::decision-1.",
+			decisions: ["decision-1"],
+			references: [],
+		});
+		expect((await workspace.fs.loadTask(plan.id))?.decisions).toEqual([]);
+	});
+
 	it("leaves all records in place if a linked task is being edited", async () => {
 		const doc = await project.createDocumentFromInput({ title: "Guide", content: "Instructions" });
 		const first = await project.createTaskFromInput({ title: "Update", documentation: [doc.id] });

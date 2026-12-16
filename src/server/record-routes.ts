@@ -133,6 +133,14 @@ export class BrowserRecords {
 				return Response.json({ error: CONTENT_RECORD_WORDS[kind].notFound(id) }, { status: 404 });
 			}
 			this.onMutate?.();
+			// Only a delete changes other records. It reports them as task and draft delete do.
+			if ("cleanedRecordIds" in result) {
+				return Response.json({
+					success: true,
+					cleanedRecordIds: result.cleanedRecordIds,
+					notCleaned: result.notCleaned,
+				});
+			}
 			return Response.json({ success: true });
 		} catch (error) {
 			if (isAmbiguousIdError(error) || isTaskLockError(error)) {

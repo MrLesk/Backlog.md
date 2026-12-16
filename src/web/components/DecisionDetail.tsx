@@ -8,6 +8,7 @@ import { parseSourceQuestion, questionOwner, sameSourceQuestion } from "../../ut
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { ApiError, type DecisionWithDetail, isAmbiguousIdConflict } from "../lib/api";
 import { projectPageBase } from "../lib/workspace";
 import { createRecordUrlPath } from "../utils/urlHelpers";
@@ -31,6 +32,7 @@ import { Button, SegmentedControl } from "./ui";
 interface DecisionDetailProps {
 	decisions: DecisionWithDetail[];
 	onRefreshData: () => Promise<void>;
+	onDependencyCleanup: ReportDependencyCleanup;
 	dateFormat?: string;
 }
 
@@ -46,7 +48,7 @@ function DecisionUnavailable({ message }: { message: string }) {
 	);
 }
 
-export default function DecisionDetail({ decisions, onRefreshData, dateFormat }: DecisionDetailProps) {
+export default function DecisionDetail({ decisions, onRefreshData, onDependencyCleanup, dateFormat }: DecisionDetailProps) {
 	const { id } = useParams();
 	const { canWrite } = useBrowserAccess();
 	const { t } = useI18n();
@@ -60,6 +62,7 @@ export default function DecisionDetail({ decisions, onRefreshData, dateFormat }:
 			decisions={decisions}
 			listedDecision={listedDecision}
 			onRefreshData={onRefreshData}
+			onDependencyCleanup={onDependencyCleanup}
 			dateFormat={dateFormat}
 		/>
 	);
@@ -70,10 +73,11 @@ interface DecisionPageProps {
 	decisions: DecisionWithDetail[];
 	listedDecision?: DecisionWithDetail;
 	onRefreshData: () => Promise<void>;
+	onDependencyCleanup: ReportDependencyCleanup;
 	dateFormat?: string;
 }
 
-function DecisionPage({ id, decisions, listedDecision, onRefreshData, dateFormat }: DecisionPageProps) {
+function DecisionPage({ id, decisions, listedDecision, onRefreshData, onDependencyCleanup, dateFormat }: DecisionPageProps) {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [search, setSearch] = useSearchParams();
@@ -120,6 +124,7 @@ function DecisionPage({ id, decisions, listedDecision, onRefreshData, dateFormat
 		id,
 		onRefreshData,
 		() => setReadVersion((version) => version + 1),
+		onDependencyCleanup,
 	);
 	const editor = useOpenInEditor(decision?.id);
 

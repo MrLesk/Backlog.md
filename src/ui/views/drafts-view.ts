@@ -1,7 +1,6 @@
 import { box, list, markdownview } from "neo-neo-bblessed";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
-import { formatVacatedIdCleanupMessage } from "../../utils/task-links.ts";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
@@ -9,7 +8,7 @@ import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
 import { formatPriorityMarker } from "../priority-marker.ts";
-import { formatEditTaskOutcomeNotice } from "../task-lifecycle.ts";
+import { formatDeletionNotice, formatEditTaskOutcomeNotice } from "../task-lifecycle.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import { addScrollKeys, type BoxInterface, type ListInterface, type MarkdownViewInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
@@ -338,9 +337,7 @@ export async function mountDraftsTab(
 				actionBar.showNotice(` ${tuiFg(`Draft ${current.id} not found.`, theme.danger)}`);
 				return;
 			}
-			const cleanup = formatVacatedIdCleanupMessage(deletion.id, deletion);
-			const message = cleanup ? `Deleted ${deletion.id}.\n${cleanup}` : `Deleted ${deletion.id}.`;
-			actionBar.showNotice(` ${tuiFg(message, theme.success)}`);
+			actionBar.showNotice(` ${tuiFg(formatDeletionNotice(deletion.id, deletion), theme.success)}`);
 		});
 
 	const handleYank = async () => {

@@ -272,8 +272,8 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			}) as typeof fetch;
 			await mount(
 				<Routes>
-					<Route path="/documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />} />
-					<Route path="/decisions/:id" element={<DecisionDetail decisions={[]} onRefreshData={async () => {}} />} />
+					<Route path="/documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
+					<Route path="/decisions/:id" element={<DecisionDetail decisions={[]} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
 				</Routes>,
 				`/${section}/new`,
 			);
@@ -320,7 +320,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 							<BrowserAccessProvider workspaceRecords>
 								<WorkspaceNavigation collapsed={false}>{null}</WorkspaceNavigation>
 								<Routes>
-									<Route path="documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />} />
+									<Route path="documentation/:id" element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
 									<Route path="documentation" element={<DocumentationIndex docs={[]} isLoading={false} onRetry={() => {}} />} />
 									<Route path="decisions" element={<DecisionLog decisions={[]} statuses={[]} />} />
 								</Routes>
@@ -472,6 +472,9 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 				restoredCalled = true;
 				return Response.json({ success: true });
 			}
+			if (url.endsWith("/api/docs/doc-7/delete") && init?.method === "POST") {
+				return Response.json({ success: true, cleanedRecordIds: ["TASK-3"], notCleaned: [] });
+			}
 			if (url.endsWith("/api/docs/doc-7")) {
 				return Response.json(
 					restoredCalled || adoptedCalled
@@ -497,7 +500,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			<Routes>
 				<Route
 					path="/documentation/:id/:title?"
-					element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} />}
+					element={<DocumentationDetail refreshVersion={0} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />}
 				/>
 			</Routes>,
 			"/documentation/file?path=notes.md",
@@ -515,7 +518,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			<Routes key="archived-session">
 				<Route
 					path="/documentation/:id/:title?"
-					element={<DocumentationDetail key="archived-doc" refreshVersion={1} onRefreshData={async () => {}} />}
+					element={<DocumentationDetail key="archived-doc" refreshVersion={1} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />}
 				/>
 			</Routes>,
 			"/documentation/7/notes",
@@ -524,6 +527,28 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		expect(findButton("Delete")).toBeTruthy();
 		await act(async () => findButton("Restore")?.click());
 		expect(restoredCalled).toBe(true);
+
+		// Delete the archived doc-7 in another session: the page reports the records that lost their link.
+		restoredCalled = false;
+		const reported: unknown[] = [];
+		await mount(
+			<Routes key="delete-session">
+				<Route
+					path="/documentation/:id/:title?"
+					element={
+						<DocumentationDetail
+							key="deleted-doc"
+							refreshVersion={2}
+							onRefreshData={async () => {}}
+							onDependencyCleanup={(id, report) => reported.push([id, report])}
+						/>
+					}
+				/>
+			</Routes>,
+			"/documentation/7/notes",
+		);
+		await act(async () => findButton("Delete")?.click());
+		expect(reported).toEqual([["doc-7", { success: true, cleanedRecordIds: ["TASK-3"], notCleaned: [] }]]);
 	});
 
 	it.each(["api", "store"])("checks the answer owner in an old link when %s uses the same IDs", async (owner) => {
@@ -537,7 +562,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		await mount(
 			<Routes>
 				<Route path="/decisions/:id/:title?"
-					element={<DecisionDetail decisions={[decision]} onRefreshData={async () => {}} />} />
+					element={<DecisionDetail decisions={[decision]} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />} />
 			</Routes>,
 			"/decisions/1/use-utc?fromQuestion=api%3A%3ATASK-1%23q1",
 		);
@@ -610,7 +635,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 			<Routes>
 				<Route
 					path="/decisions/:id/:title?"
-					element={<DecisionDetail decisions={[oldDecision]} onRefreshData={async () => {}} />}
+					element={<DecisionDetail decisions={[oldDecision]} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />}
 				/>
 			</Routes>,
 			"/decisions/1/use-sqlite",

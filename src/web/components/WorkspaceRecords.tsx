@@ -7,6 +7,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { TaskIdIndexProvider } from "../contexts/TaskIdIndexContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { ApiClient, type WorkspaceRecordIndex } from "../lib/api";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { APP_PAGES } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
 import DecisionDetail from "./DecisionDetail";
@@ -19,7 +20,7 @@ import { Button } from "./ui";
 const NO_TASKS: Task[] = [];
 
 /** The same readers and editors as a project, backed by workspace aggregation on index views and own routes on detail views. */
-export default function WorkspaceRecords() {
+export default function WorkspaceRecords({ onDependencyCleanup }: { onDependencyCleanup: ReportDependencyCleanup }) {
 	const { apiClient, projectId } = useBrowserAccess();
 	const { t } = useI18n();
 	const { pathname, search } = useLocation();
@@ -124,6 +125,7 @@ export default function WorkspaceRecords() {
 						<DocumentationDetail
 							refreshVersion={revision}
 							onRefreshData={refresh}
+							onDependencyCleanup={onDependencyCleanup}
 							availableLabels={collectAvailableLabels(index.docs)}
 						/>
 					}
@@ -140,7 +142,13 @@ export default function WorkspaceRecords() {
 				/>
 				<Route
 					path="decisions/:id/:title?"
-					element={<DecisionDetail decisions={ownDecisions} onRefreshData={refresh} />}
+					element={
+						<DecisionDetail
+							decisions={ownDecisions}
+							onRefreshData={refresh}
+							onDependencyCleanup={onDependencyCleanup}
+						/>
+					}
 				/>
 			</Routes>
 		</TaskIdIndexProvider>

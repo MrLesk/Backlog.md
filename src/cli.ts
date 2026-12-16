@@ -42,6 +42,7 @@ import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_INIT_CONFIG, DEFAULT_STATUS
 import {
 	CONTENT_RECORD_WORDS,
 	describeContentRecordChange,
+	describeContentRecordDeletion,
 	formatCleanupResult,
 	formatCleanupTaskCount,
 } from "./core/backlog.ts";
@@ -4556,16 +4557,19 @@ function registerRecordCommands(parent: Command) {
 		id: string,
 	): Promise<void> {
 		const core = await getCore();
-		const operations = {
-			archive: () => core.archiveContentRecord(kind, id),
-			restore: () => core.restoreContentRecord(kind, id),
-			delete: () => core.deleteContentRecord(kind, id),
-		};
-		const result = await operations[operation]();
-		if (!result) {
+		let lines: string[] | null;
+		if (operation === "delete") {
+			const result = await core.deleteContentRecord(kind, id);
+			lines = result && describeContentRecordDeletion(kind, result);
+		} else {
+			const result =
+				operation === "archive" ? await core.archiveContentRecord(kind, id) : await core.restoreContentRecord(kind, id);
+			lines = result && describeContentRecordChange(kind, operation, result);
+		}
+		if (!lines) {
 			throw new Error(CONTENT_RECORD_WORDS[kind].notFound(id));
 		}
-		for (const line of describeContentRecordChange(kind, operation, result)) {
+		for (const line of lines) {
 			console.log(line);
 		}
 	}
@@ -4592,6 +4596,7 @@ function registerRecordCommands(parent: Command) {
 		arguments: [{ name: "docId", description: "Archived document ID to delete permanently" }],
 		notes: [
 			"Requires the document to be archived first ('backlog doc archive'). Permanently deletes the file without prompting and releases the ID when unused across branches.",
+			"Removes the document from the documentation and references of tasks and drafts that name it by ID or path, including 'project::doc-1' entries in other workspace projects, and prints them. Links written in bodies stay.",
 		],
 		examples: ["backlog doc archive doc-1", "backlog doc delete doc-1"],
 	})
@@ -5081,6 +5086,7 @@ function registerRecordCommands(parent: Command) {
 		arguments: [{ name: "decisionId", description: "Archived decision ID to delete permanently" }],
 		notes: [
 			"Requires the decision to be archived first ('backlog decision archive'). Permanently deletes the file without prompting and releases the ID when unused across branches.",
+			"Removes the decision from the decisions, documentation and references of tasks and drafts that name it by ID or path, including 'project::decision-1' entries in other workspace projects, and from the superseded_by of decisions it replaced, which keep their status; prints them. Links written in bodies and the 'Decision:' line of answered questions stay.",
 		],
 		examples: ["backlog decision archive decision-1", "backlog decision delete decision-1"],
 	})

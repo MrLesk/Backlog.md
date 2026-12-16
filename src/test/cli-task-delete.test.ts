@@ -553,7 +553,7 @@ describe("backlog task delete with auto-commit", () => {
 		};
 
 		try {
-			expect(await core.deleteTask(target.id, true)).toEqual({ success: true, cleanedTaskIds: [], notCleaned: [] });
+			expect(await core.deleteTask(target.id, true)).toEqual({ success: true, cleanedRecordIds: [], notCleaned: [] });
 		} finally {
 			core.gitOps.addFile = originalAdd;
 			core.gitOps.commitFiles = originalCommit;
@@ -595,7 +595,7 @@ describe("backlog task delete with auto-commit", () => {
 		try {
 			expect(await core.deleteTask(target.id, true)).toEqual({
 				success: true,
-				cleanedTaskIds: ["TASK-2.1"],
+				cleanedRecordIds: ["TASK-2.1"],
 				notCleaned: [],
 			});
 		} finally {
@@ -638,7 +638,7 @@ describe("backlog task delete with auto-commit", () => {
 		try {
 			expect(await core.deleteTask("TASK-1", false)).toEqual({
 				success: true,
-				cleanedTaskIds: ["TASK-2", "DRAFT-1"],
+				cleanedRecordIds: ["TASK-2", "DRAFT-1"],
 				notCleaned: [],
 			});
 		} finally {

@@ -259,39 +259,66 @@ describe("backlog doc delete", () => {
 		expect(created.stderr).toContain("doc-2 - Broken.md");
 	});
 
-	it("names the tasks, archived tasks and drafts that list either path of the removed file, past a damaged draft", async () => {
+	it("removes the document from the tasks, archived tasks and drafts that name it by ID or by path, past a damaged draft", async () => {
 		const name = await createArchivedDocument("Referenced", "guides");
 		const archiveRelative = `backlog/archive/docs/guides/${name}`;
 		const docsRelative = `backlog/docs/guides/${name}`;
+		const url = `https://example.com/${docsRelative}`;
+		const absolutePath = join(TEST_DIR, docsRelative);
 		const core = new Core(TEST_DIR);
 		await core.createTaskFromInput({ title: "Archive path", documentation: [archiveRelative] });
 		await core.createTaskFromInput({ title: "Path before the archive", documentation: [docsRelative] });
 		await core.createTaskFromInput({ title: "With ./ and a fragment", documentation: [`./${docsRelative}#setup`] });
-		await core.createTaskFromInput({ title: "A URL", documentation: [`https://example.com/${docsRelative}`] });
-		await core.createTaskFromInput({ title: "An absolute path", documentation: [join(TEST_DIR, docsRelative)] });
-		await core.createTaskFromInput({ title: "A bare ID", documentation: ["doc-1"] });
+		await core.createTaskFromInput({ title: "A URL", documentation: [url] });
+		await core.createTaskFromInput({ title: "An absolute path", documentation: [absolutePath] });
+		await core.createTaskFromInput({
+			title: "IDs",
+			description: "The body names doc-1 and stays as it is.",
+			documentation: ["doc-1", "doc-12"],
+			references: ["doc-1#setup", "TASK-2"],
+		});
 		await core.createTaskFromInput({ title: "Archived and naming it", documentation: [`./${archiveRelative}`] });
 		expect((await backlog("task", "archive", "7")).exitCode).toBe(0);
 		await core.createTaskFromInput({ title: "A draft", status: "Draft", documentation: [docsRelative] });
-		// Reading this draft fails, which must not hide the draft next to it.
+		await core.createTaskFromInput({ title: "An archived draft", status: "Draft", references: ["doc-1"] });
+		expect((await backlog("draft", "archive", "DRAFT-2")).exitCode).toBe(0);
+		// Reading this draft fails, which must not hide the drafts next to it.
 		await writeFile(
-			join(TEST_DIR, "backlog", "drafts", "draft-2 - Bad.md"),
-			"---\nid: DRAFT-2\ntitle: Bad\ndependencies:\n  - { nested: true }\n---\n",
+			join(TEST_DIR, "backlog", "drafts", "draft-3 - Bad.md"),
+			"---\nid: DRAFT-3\ntitle: Bad\ndependencies:\n  - { nested: true }\n---\n",
 		);
-		const tasksBefore = await snapshot(join(TEST_DIR, "backlog", "tasks"));
-		const archivedTasksBefore = await snapshot(join(TEST_DIR, "backlog", "archive", "tasks"));
-		const draftsBefore = await snapshot(join(TEST_DIR, "backlog", "drafts"));
 
 		const deleted = await backlog("doc", "delete", "doc-1");
 
 		expect(deleted.exitCode).toBe(0);
 		expect(deleted.stdout).toBe(
-			"Deleted document doc-1\nStill listed as documentation by: TASK-1, TASK-2, TASK-3, TASK-7, DRAFT-1\n",
+			"Deleted document doc-1\nRemoved references to doc-1 from TASK-1, TASK-2, TASK-3, TASK-6, TASK-7, DRAFT-1, DRAFT-2\n",
 		);
-		// Delete changes no task file and no draft file.
-		expect(await snapshot(join(TEST_DIR, "backlog", "tasks"))).toEqual(tasksBefore);
-		expect(await snapshot(join(TEST_DIR, "backlog", "archive", "tasks"))).toEqual(archivedTasksBefore);
-		expect(await snapshot(join(TEST_DIR, "backlog", "drafts"))).toEqual(draftsBefore);
+		// A document created later takes the released ID, and none of these records names it.
+		expect((await backlog("doc", "create", "Created after the delete")).stdout).toContain("Created document doc-1\n");
+		const records = [
+			...(await core.fs.listTasks()),
+			...(await core.fs.listArchivedTasks()),
+			...(await core.fs.listHealthyDrafts()),
+			...(await core.fs.listArchivedDrafts()),
+		];
+		const links = Object.fromEntries(
+			records.map((record) => [record.id, [...(record.documentation ?? []), ...(record.references ?? [])]]),
+		);
+		expect(links).toEqual({
+			"TASK-1": [],
+			"TASK-2": [],
+			"TASK-3": [],
+			"TASK-4": [url],
+			"TASK-5": [absolutePath],
+			"TASK-6": ["doc-12", "TASK-2"],
+			"TASK-7": [],
+			"DRAFT-1": [],
+			"DRAFT-2": [],
+		});
+		expect(records.find((record) => record.id === "TASK-6")?.description).toBe(
+			"The body names doc-1 and stays as it is.",
+		);
 	});
 });
 
@@ -605,11 +632,11 @@ describe("doc restore and doc delete help and guides", () => {
 		for (const guide of [recordsGuide, cliInstructions]) {
 			expect(guide).toContain("backlog doc restore doc-1");
 			expect(guide).toContain("backlog doc delete doc-1");
-			// Two steps, no question, the ID released, tasks reported and not changed.
+			// Two steps, no question, the ID released, and the records that name the document cleaned.
 			expect(guide).toMatch(/takes two steps|archive first|Archive first/);
 			expect(guide).toMatch(/asks no question/);
 			expect(guide).toMatch(/releases the ID/);
-			expect(guide).toMatch(/printed, not changed|changes no task|Delete changes no task/);
+			expect(guide).toMatch(/removes? the document (or decision )?from the/);
 		}
 	});
 });

@@ -4,11 +4,13 @@ import { resolveDocumentCapabilities } from "../../core/record-lifecycle.ts";
 import { documentBodyForDisplay } from "../../markdown/document-title.ts";
 import type { Document } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
+import { documentNotFoundMessage } from "../../utils/document-id.ts";
 import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openMultiSelectFilterPopup } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
+import { formatDeletionNotice } from "../task-lifecycle.ts";
 import { getTuiTheme, ROUNDED_BORDER, tuiFg } from "../theme.ts";
 import { addScrollKeys, type BoxInterface, type ListInterface, type MarkdownViewInterface } from "../tui.ts";
 import { createScopedKeyBinder, type MountedTabController, type ShellTabContext } from "./view-types.ts";
@@ -383,10 +385,14 @@ export async function mountDocsTab(
 				message: `Permanently delete "${selected.id}"?`,
 			});
 			if (!ok) return;
-			await ctx.core.deleteContentRecord("document", selected.id);
+			const deletion = await ctx.core.deleteContentRecord("document", selected.id);
 			ctx.onDataChanged?.();
 			await reload();
-			actionBar.showNotice(` ${tuiFg(`Deleted ${selected.id}.`, theme.success)}`);
+			if (!deletion) {
+				actionBar.showNotice(` ${tuiFg(documentNotFoundMessage(selected.id), theme.danger)}`);
+				return;
+			}
+			actionBar.showNotice(` ${tuiFg(formatDeletionNotice(deletion.id, deletion), theme.success)}`);
 		});
 
 	const handleYank = async () => {

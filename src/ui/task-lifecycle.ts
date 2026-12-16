@@ -1,10 +1,20 @@
 import type { Core } from "../core/backlog.ts";
 import { isReadOnlyTask, type Task } from "../types/index.ts";
+import { formatVacatedIdCleanupMessage, type VacatedIdCleanupReport } from "../utils/task-links.ts";
 import { taskNotFoundMessage } from "../utils/task-path.ts";
 
 /** The archive confirmation every TUI view shows. Three short lines, to fit the confirm popup. */
 export function formatArchiveConfirmation(taskId: string): string {
 	return `Archive {bold}${taskId}{/bold}?\nMoves it off the board and keeps\nits ID, record, and links.`;
+}
+
+/**
+ * The footer text after deleting a draft, document or decision: "Deleted decision-2." and, on the
+ * next lines, the records that lost their link to it and those that keep one.
+ */
+export function formatDeletionNotice(id: string, report: VacatedIdCleanupReport): string {
+	const cleanup = formatVacatedIdCleanupMessage(id, report);
+	return cleanup ? `Deleted ${id}.\n${cleanup}` : `Deleted ${id}.`;
 }
 
 /** The footer line every TUI view shows when a key would change a read-only task. */

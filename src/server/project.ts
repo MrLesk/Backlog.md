@@ -702,21 +702,21 @@ export class BrowserProject {
 	private async handleDeleteTask(taskId: string, req?: Request): Promise<Response> {
 		try {
 			if (isDraftId(taskId)) {
-				const { success, cleanedTaskIds, notCleaned } = await this.core.deleteDraft(taskId);
+				const { success, cleanedRecordIds, notCleaned } = await this.core.deleteDraft(taskId);
 				if (!success) {
 					return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 				}
 				this.broadcastDataUpdated();
-				return Response.json({ success: true, cleanedTaskIds, notCleaned });
+				return Response.json({ success: true, cleanedRecordIds, notCleaned });
 			}
 
 			const force = req ? new URL(req.url).searchParams.get("force") === "true" : false;
-			const { success, cleanedTaskIds, notCleaned } = await this.core.deleteTask(taskId, undefined, { force });
+			const { success, cleanedRecordIds, notCleaned } = await this.core.deleteTask(taskId, undefined, { force });
 			if (!success) {
 				return Response.json({ error: taskNotFoundMessage(taskId) }, { status: 404 });
 			}
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds, notCleaned });
+			return Response.json({ success: true, cleanedRecordIds, notCleaned });
 		} catch (error) {
 			if (error instanceof RecordRefusedError) {
 				return Response.json({ error: error.message }, { status: 400 });
@@ -750,7 +750,11 @@ export class BrowserProject {
 			}
 
 			this.broadcastDataUpdated();
-			return Response.json({ success: true, cleanedTaskIds: demotion.cleanedTaskIds, notCleaned: demotion.notCleaned });
+			return Response.json({
+				success: true,
+				cleanedRecordIds: demotion.cleanedRecordIds,
+				notCleaned: demotion.notCleaned,
+			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to demote task";
 			const conflict = isAmbiguousTaskIdError(error) || isCreateLockError(error) || isTaskLockError(error);
@@ -1059,13 +1063,13 @@ export class BrowserProject {
 
 	private async handleDeleteMilestone(milestoneId: string): Promise<Response> {
 		try {
-			const { milestone, message, cleanedTaskIds, notCleaned } = await new MilestoneHandlers(this.core).deleteMilestone(
-				{
-					name: milestoneId,
-				},
-			);
+			const { milestone, message, cleanedRecordIds, notCleaned } = await new MilestoneHandlers(
+				this.core,
+			).deleteMilestone({
+				name: milestoneId,
+			});
 			this.broadcastDataUpdated("milestones");
-			return Response.json({ success: true, milestone, message, cleanedTaskIds, notCleaned });
+			return Response.json({ success: true, milestone, message, cleanedRecordIds, notCleaned });
 		} catch (error) {
 			// The milestone is gone even though a later step failed, so clients must reload.
 			if (readMovedState(error, "deleteState")) this.broadcastDataUpdated("milestones");

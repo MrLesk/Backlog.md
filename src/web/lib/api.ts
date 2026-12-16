@@ -113,8 +113,8 @@ export function readDemotionFailureCause(error: unknown): DemotionFailureCause |
 	return readMutationDemotionCause(error) ?? null;
 }
 
-/** Demoting or deleting vacates a task or draft ID: the report names the records that lost a reference to it and those that keep one. */
-export interface TaskVacancyResponse extends VacatedIdCleanupReport {
+/** Demoting a task, or deleting a task, draft, document or decision, vacates its ID: the report names the records that lost a reference to it and those that keep one. */
+export interface RecordVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
 }
 
@@ -532,7 +532,7 @@ export class ApiClient {
 		});
 	}
 
-	async deleteTask(id: string, options?: { force?: boolean }): Promise<TaskVacancyResponse> {
+	async deleteTask(id: string, options?: { force?: boolean }): Promise<RecordVacancyResponse> {
 		const query = options?.force ? "?force=true" : "";
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/delete${query}`, {
 			method: "POST",
@@ -540,7 +540,7 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async demoteTask(id: string): Promise<TaskVacancyResponse> {
+	async demoteTask(id: string): Promise<RecordVacancyResponse> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/tasks/${encodeURIComponent(id)}/demote`, {
 			method: "POST",
 		});
@@ -565,7 +565,7 @@ export class ApiClient {
 		});
 	}
 
-	async deleteDraft(id: string): Promise<TaskVacancyResponse> {
+	async deleteDraft(id: string): Promise<RecordVacancyResponse> {
 		const response = await this.fetchWithoutRetry(`${API_BASE}/drafts/${encodeURIComponent(id)}/delete`, {
 			method: "POST",
 		});
@@ -725,8 +725,11 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/restore`, { method: "POST" });
 	}
 
-	async deleteDoc(id: string): Promise<void> {
-		await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/delete`, { method: "POST" });
+	async deleteDoc(id: string): Promise<RecordVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/docs/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		return response.json();
 	}
 
 	async moveDocumentToWorkspace(id: string): Promise<ManagedDocument> {
@@ -755,8 +758,11 @@ export class ApiClient {
 		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/restore`, { method: "POST" });
 	}
 
-	async deleteDecision(id: string): Promise<void> {
-		await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/delete`, { method: "POST" });
+	async deleteDecision(id: string): Promise<RecordVacancyResponse> {
+		const response = await this.fetchWithoutRetry(`${API_BASE}/decisions/${encodeURIComponent(id)}/delete`, {
+			method: "POST",
+		});
+		return response.json();
 	}
 
 	async uploadAsset(file: File | Blob, filename?: string): Promise<SavedAsset> {

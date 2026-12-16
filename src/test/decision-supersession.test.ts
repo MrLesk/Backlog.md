@@ -91,6 +91,27 @@ describe("decision supersession", () => {
 		expect(withoutChangedMetadata(await readFile(file, "utf8"))).toBe(withoutChangedMetadata(original));
 	});
 
+	it("keeps the superseded status when the browser deletes the replacement, and removes only the link", async () => {
+		expect((await cli("edit", "1", "-s", "superseded", "--superseded-by", "2")).exitCode).toBe(0);
+		const linked = await readFile(file, "utf8");
+		expect((await cli("archive", "2")).exitCode).toBe(0);
+		server = new BacklogServer(root);
+		await server.start(0, false);
+
+		const response = await fetch(`http://127.0.0.1:${server.getPort()}/api/decisions/decision-2/delete`, {
+			method: "POST",
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ success: true, cleanedRecordIds: ["decision-1"], notCleaned: [] });
+		expect((await core.getDecision("1"))?.status).toBe("superseded");
+		const withoutChangedMetadata = (source: string) =>
+			source.replace(/^(?:updated_date|superseded_by):[^\r\n]*\r?\n/gm, "");
+		const cleaned = await readFile(file, "utf8");
+		expect(cleaned).not.toContain("superseded_by:");
+		expect(withoutChangedMetadata(cleaned)).toBe(withoutChangedMetadata(linked));
+	});
+
 	it.each(["missing", "self", "ambiguous"])("refuses a %s replacement without changing any decision", async (kind) => {
 		if (kind === "ambiguous")
 			await Bun.write(

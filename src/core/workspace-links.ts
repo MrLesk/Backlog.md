@@ -10,8 +10,8 @@ import { decisionIdKey } from "../utils/decision-id.ts";
 import { formatSourceQuestion } from "../utils/decision-source-question.ts";
 import { documentIdKey } from "../utils/document-id.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
-import { parseRecordReference, projectReference, splitProjectReference } from "../utils/record-reference.ts";
-import { documentationEntryNamesFile } from "../utils/task-links.ts";
+import { projectReference, splitProjectReference } from "../utils/record-reference.ts";
+import { type ContentRecordLinkField, contentRecordEntryTail, type LinkedContentRecord } from "../utils/task-links.ts";
 import { extractDraftIdFromFilename } from "../utils/task-path.ts";
 import type { Core } from "./backlog.ts";
 import { visitRecordMentions } from "./record-links.ts";
@@ -71,7 +71,13 @@ function moveReferences(move: Move, from: string, to: string) {
 	const { source, kind } = move;
 	const key = kind === "document" ? documentIdKey : decisionIdKey;
 	const sourceKey = key(source.id);
-	const projectPath = move.from.fs.contentRecordProjectPath(kind, source);
+	const linked: LinkedContentRecord = {
+		kind,
+		project: from,
+		id: source.id,
+		projectPaths: [move.from.fs.contentRecordProjectPath(kind, source)],
+		documentPath: kind === "document" ? source.path : undefined,
+	};
 	const movedId = (owner: string) => projectReference(owner === to ? undefined : to, move.newId);
 
 	function rewriteBody(body: string, owner: string, newOwner = owner) {
@@ -89,24 +95,9 @@ function moveReferences(move: Move, from: string, to: string) {
 		return cursor ? result + body.slice(cursor) : body;
 	}
 
-	function rewriteEntry(input: string, owner: string, field: "documentation" | "decisions" | "references") {
-		if (field === "decisions" && kind !== "decision") return input;
-		const { project = owner, id } = splitProjectReference(input.trim().replace(/^#/, ""));
-		if (project !== from) return input;
-		const relative = id.replace(/^\.\//, "");
-		if (documentationEntryNamesFile(relative, projectPath)) return movedId(owner) + relative.slice(projectPath.length);
-		if (
-			field === "documentation" &&
-			kind === "document" &&
-			source.path &&
-			documentationEntryNamesFile(relative, source.path)
-		) {
-			return movedId(owner) + relative.slice(source.path.length);
-		}
-		if (field === "references" && !parseRecordReference(id)) return input;
-		const [selector] = id.split("#", 1);
-		if (!selector || (field === "documentation" && kind !== "document" && /^\d+$/.test(selector))) return input;
-		return key(selector) === sourceKey ? movedId(owner) + id.slice(selector.length) : input;
+	function rewriteEntry(input: string, owner: string, field: ContentRecordLinkField) {
+		const tail = contentRecordEntryTail(input, field, owner, linked);
+		return tail === undefined ? input : movedId(owner) + tail;
 	}
 
 	function rewriteTaskHeader(header: string, task: Task, owner: string) {

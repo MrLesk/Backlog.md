@@ -9,6 +9,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
+import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { ApiError, type DocumentWithDetail, isAmbiguousIdConflict } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
@@ -42,6 +43,7 @@ import { Button } from "./ui";
 interface DocumentationDetailProps {
 	refreshVersion: number;
 	onRefreshData: () => Promise<void>;
+	onDependencyCleanup: ReportDependencyCleanup;
 	dateFormat?: string;
 	availableLabels?: string[];
 }
@@ -83,6 +85,7 @@ export default function DocumentationDetail(props: DocumentationDetailProps) {
 		identity ? sessionKey : null,
 		props.onRefreshData,
 		() => setReloadCounter((count) => count + 1),
+		props.onDependencyCleanup,
 	);
 	if (path !== null && !identity) {
 		return (

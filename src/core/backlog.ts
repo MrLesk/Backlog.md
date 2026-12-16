@@ -59,7 +59,7 @@ import {
 } from "../types/index.ts";
 import { normalizeAcceptanceCriterionText, normalizeChecklistText } from "../utils/acceptance-criteria.ts";
 import { normalizeAssignee } from "../utils/assignee.ts";
-import { decisionIdKey, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
+import { decisionIdKey, decisionIdsEqual, decisionNotFoundMessage, findDecisionById } from "../utils/decision-id.ts";
 import { decisionMatchesAnswer, formatSourceQuestion, questionOwner } from "../utils/decision-source-question.ts";
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import {
@@ -103,11 +103,15 @@ import { executeStatusCallback } from "../utils/status-callback.ts";
 import { buildDefinitionOfDoneItems, stringArraysEqual, validateDependencies } from "../utils/task-builders.ts";
 import { commentInputError } from "../utils/task-comment.ts";
 import {
+	contentRecordEntryTail,
 	documentationEntryNamesFile,
 	formatDocumentationReferencesMessage,
+	formatVacatedIdCleanupMessage,
+	type LinkedContentRecord,
 	type NotCleanedRecord,
 	type VacatedIdCleanupReport,
-	withoutVacatedTaskLinks,
+	withoutContentRecordLinks,
+	withoutTaskOrDraftLinks,
 } from "../utils/task-links.ts";
 import {
 	AmbiguousTaskIdError,
@@ -244,13 +248,15 @@ export interface TuiTaskEditResult {
 /**
  * The record a delete or demote takes away. The vacated-ID cleanup removes it from every task and
  * draft that names it: a task or draft from their dependencies and references, a milestone from
- * their milestone. The task and draft variants carry the record's file, because the operation locks
- * the record itself.
+ * their milestone, a document or decision (`content`) from their documentation, decisions and
+ * references, and a decision also from the `superseded_by` of other decisions. The task and draft
+ * variants carry the record's file, because the operation locks the record itself.
  */
 type VacatedRecord =
 	| { kind: "task"; task: Pick<Task, "id" | "filePath"> }
 	| { kind: "draft"; draft: DraftFileReference }
-	| { kind: "milestone"; milestone: Milestone };
+	| { kind: "milestone"; milestone: Milestone }
+	| { kind: "content"; record: LinkedContentRecord };
 
 function vacatedRecordId(vacated: VacatedRecord): string {
 	switch (vacated.kind) {
@@ -260,19 +266,24 @@ function vacatedRecordId(vacated: VacatedRecord): string {
 			return vacated.draft.canonicalId;
 		case "milestone":
 			return vacated.milestone.id;
+		case "content":
+			return vacated.record.id;
 	}
 }
 
 /**
  * Sanitized copies of the records that named a record being vacated, by corpus. `drafts`
  * holds active and archived drafts. A draft carries the ID its file name gives it, which is the
- * identity its lock and its save use. `notCleaned` names the records that also name the vacated
- * record but stay as they are, because the cleanup cannot tell which record they are.
+ * identity its lock and its save use. `decisions` holds the active and archived decisions that named
+ * a deleted decision as their replacement, without that link. `notCleaned` names the records that
+ * also name the vacated record but stay as they are, because the cleanup cannot tell which record
+ * they are.
  */
 type VacatedIdCleanup = {
 	active: Task[];
 	archived: Task[];
 	drafts: Array<Task & { filePath: string }>;
+	decisions: Decision[];
 	notCleaned: NotCleanedRecord[];
 };
 
@@ -310,7 +321,11 @@ function markRecordAlreadyMoved(
  * The step a delete was at when it failed after its file was removed. The step names the error:
  * a failed commit is a `ChangeNotCommittedError`, any other step a `DeletionAppliedError`.
  */
-type DeletionFailureStep = "finishing the deletion" | "committing the change" | "releasing deletion locks";
+type DeletionFailureStep =
+	| "finishing the deletion"
+	| "committing the change"
+	| "releasing deletion locks"
+	| "removing references in other workspace projects";
 
 /**
  * The error for a delete that failed after its file was removed, at `failureStep`. It says the record
@@ -328,12 +343,19 @@ function appliedDeletionError(record: string, failureStep: DeletionFailureStep, 
 	);
 }
 
+/** A record of another workspace project that a cleanup left as it is, named with its project in front. */
+function notCleanedInProject(record: NotCleanedRecord, project: string): NotCleanedRecord {
+	return record.reason === "several-files-claim-id"
+		? { ...record, id: projectReference(project, record.id) }
+		: { ...record, fileName: projectReference(project, record.fileName) };
+}
+
 /**
  * Outcome of {@link Core.deleteTask}. The cleanup report names the records, tasks and drafts alike,
  * that lost a stored reference to the deleted ID and those that keep it, so every surface can report
  * the change instead of making it silently.
  */
-export interface VacatedTaskResult extends VacatedIdCleanupReport {
+export interface TaskDeletionResult extends VacatedIdCleanupReport {
 	success: boolean;
 }
 
@@ -711,11 +733,10 @@ export class ContentRecordFileExistsError extends RecordRefusedError {
 export const ARCHIVED_DOCUMENT_NOTICE = "This document is archived and read-only.";
 
 /**
- * Outcome of archiving, restoring or deleting a document or decision. `listedAsDocumentationBy`
- * holds the IDs of the tasks and drafts whose `documentation` list names a path the file is no
- * longer at: the path it left when it was archived or restored, and for a delete also the path it
- * had before it was archived. Core changes none of them, so every interface reports them and a
- * person can update them.
+ * Outcome of archiving or restoring a document or decision. `listedAsDocumentationBy` holds the IDs
+ * of the tasks and drafts whose `documentation` list names the path the file left. Core changes none
+ * of them, because the record keeps its ID, so every interface reports them and a person can update
+ * them.
  */
 export interface ContentRecordChangeResult {
 	id: string;
@@ -723,18 +744,37 @@ export interface ContentRecordChangeResult {
 }
 
 /**
- * What every interface reports after archive, restore or delete of a document or decision, one
- * line each: the confirmation, then the tasks and drafts that still name a path the file is no
- * longer at, when there are any.
+ * Outcome of deleting a document or decision. The cleanup report names the records, in this project
+ * and in the other workspace projects, that lost their link to it and those that keep one.
+ */
+export interface ContentRecordDeletionResult extends VacatedIdCleanupReport {
+	id: string;
+}
+
+/**
+ * What every interface reports after archive or restore of a document or decision, one line each:
+ * the confirmation, then the tasks and drafts that still name the path the file left, when there are
+ * any.
  */
 export function describeContentRecordChange(
 	kind: ContentRecordKind,
-	operation: ContentRecordOperation,
+	operation: "archive" | "restore",
 	result: ContentRecordChangeResult,
 ): string[] {
 	const confirmation = `${CONTENT_RECORD_OPERATION_WORDS[operation].reported} ${CONTENT_RECORD_WORDS[kind].singular} ${result.id}`;
 	const references = formatDocumentationReferencesMessage(result.listedAsDocumentationBy);
 	return references ? [confirmation, references] : [confirmation];
+}
+
+/**
+ * What every interface reports after deleting a document or decision, one line each: the
+ * confirmation, then the records that lost their link to it and those that keep one, when there are
+ * any.
+ */
+export function describeContentRecordDeletion(kind: ContentRecordKind, result: ContentRecordDeletionResult): string[] {
+	const confirmation = `${CONTENT_RECORD_OPERATION_WORDS.delete.reported} ${CONTENT_RECORD_WORDS[kind].singular} ${result.id}`;
+	const cleanup = formatVacatedIdCleanupMessage(result.id, result);
+	return cleanup ? [confirmation, ...cleanup.split("\n")] : [confirmation];
 }
 
 /**
@@ -1479,13 +1519,57 @@ export class Core {
 			]);
 			return deletedMilestoneRemover(vacated.milestone, activeMilestones, archivedMilestones);
 		}
+		if (vacated.kind === "content") {
+			const owner = await this.workspaceProjectKey();
+			return (record) => withoutContentRecordLinks(record, owner, vacated.record);
+		}
 		const id = vacatedRecordId(vacated);
 		// The vacated task or draft is the operation's own record, which the operation moves or deletes itself.
-		return (record) => (taskIdsEqual(record.id, id) ? null : withoutVacatedTaskLinks(record, id));
+		return (record) => (taskIdsEqual(record.id, id) ? null : withoutTaskOrDraftLinks(record, id));
+	}
+
+	/** This project's key in its workspace, as `project::id` references write it: "." outside a workspace. */
+	private async workspaceProjectKey(): Promise<string> {
+		return (await this.recordWorkspace())?.current ?? ".";
 	}
 
 	/**
-	 * Collect the records that name a task, draft or milestone which deleting or demoting is about to vacate.
+	 * The decisions, active and archived, that name a deleted decision as their replacement, without
+	 * that link; their status stays as it is. `superseded_by` holds a decision ID as a `decisions`
+	 * entry does, so the same rule decides whether it names the record. A decision whose ID several
+	 * files claim keeps the link and is named in `notCleaned`.
+	 */
+	private async collectSupersededDecisions(
+		vacated: VacatedRecord,
+		notCleaned: Map<string, NotCleanedRecord>,
+	): Promise<Decision[]> {
+		if (vacated.kind !== "content" || vacated.record.kind !== "decision") return [];
+		const [owner, active, archived] = await Promise.all([
+			this.workspaceProjectKey(),
+			this.fs.listDecisions(),
+			this.fs.listArchivedDecisions(),
+		]);
+		const all = [...active, ...archived];
+		const names = (id: string | undefined) =>
+			id !== undefined && contentRecordEntryTail(id, "decisions", owner, vacated.record) !== undefined;
+		const cleaned: Decision[] = [];
+		// The deleted decision itself is the operation's own record.
+		for (const decision of all.filter((candidate) => names(candidate.supersededBy) && !names(candidate.id))) {
+			const claimingFiles = all.filter((other) => decisionIdsEqual(other.id, decision.id)).length;
+			if (claimingFiles === 1) cleaned.push({ ...decision, supersededBy: undefined });
+			else
+				notCleaned.set(`decision ${decisionIdKey(decision.id)}`, {
+					reason: "several-files-claim-id",
+					id: decision.id,
+					claimingFiles,
+				});
+		}
+		return cleaned;
+	}
+
+	/**
+	 * Collect the records that name a task, draft, milestone, document or decision which deleting or
+	 * demoting is about to vacate.
 	 *
 	 * Both free the numeric slot for the allocator, so a reference left behind stops meaning
 	 * what it said: once the ID is handed to the next created record, the stale reference silently
@@ -1559,14 +1643,17 @@ export class Core {
 				cleanedDrafts.push({ ...draft, id: reference.canonicalId, filePath: draft.filePath });
 			}
 		}
+		const decisions = await this.collectSupersededDecisions(vacated, notCleaned);
 
-		return { active, archived, drafts: cleanedDrafts, notCleaned: [...notCleaned.values()] };
+		return { active, archived, drafts: cleanedDrafts, decisions, notCleaned: [...notCleaned.values()] };
 	}
 
 	/** Acquire the allocation and graph lock before individual records. Recheck
 	 * the dependent set under their locks and release everything before widening.
 	 * A vacated task or draft is locked with the records; a milestone has no record lock, and the
-	 * allocation lock keeps a create from taking its ID before the delete is committed. */
+	 * allocation lock keeps a create from taking its ID before the delete is committed. A document or
+	 * decision is locked by its delete inside `run`, because another workspace project runs this
+	 * cleanup for the same record without holding it. */
 	private async withVacatedIdCleanup<T>(
 		vacated: VacatedRecord,
 		run: (cleanup: VacatedIdCleanup, project: string) => Promise<T>,
@@ -1577,12 +1664,18 @@ export class Core {
 		for (let attempt = 0; attempt < VACATED_ID_CLEANUP_LOCK_ATTEMPTS; attempt++) {
 			const lockedTasks = vacatedIdCleanupTasks(candidates);
 			const lockedDrafts = candidates.drafts;
+			const lockedDecisionIds = candidates.decisions.map((decision) => decision.id);
 			const coversTask = (task: Task) => lockedTasks.some((candidate) => taskIdsEqual(candidate.id, task.id));
 			const coversDraft = (draft: Task) => lockedDrafts.some((candidate) => candidate.filePath === draft.filePath);
+			const coversDecision = (decision: Decision) => lockedDecisionIds.some((id) => decisionIdsEqual(id, decision.id));
 			let startedCleanup = false;
 			const recheck = async (project: string): Promise<{ value: T } | { nextCandidates: VacatedIdCleanup }> => {
 				const cleanup = await this.collectVacatedIdCleanup(vacated);
-				if (!vacatedIdCleanupTasks(cleanup).every(coversTask) || !cleanup.drafts.every(coversDraft)) {
+				if (
+					!vacatedIdCleanupTasks(cleanup).every(coversTask) ||
+					!cleanup.drafts.every(coversDraft) ||
+					!cleanup.decisions.every(coversDecision)
+				) {
 					return { nextCandidates: cleanup };
 				}
 				startedCleanup = true;
@@ -1597,7 +1690,9 @@ export class Core {
 					ownTasks.map((task) => task.id),
 					(project) =>
 						this.fs.withTaskLocks([...ownTasks, ...lockedTasks], () =>
-							this.fs.withDraftLocks(drafts, () => recheck(project)),
+							this.fs.withDraftLocks(drafts, () =>
+								this.fs.withDecisionLocks(lockedDecisionIds, () => recheck(project)),
+							),
 						),
 				),
 			).catch(async (error: unknown) => {
@@ -1634,9 +1729,9 @@ export class Core {
 	 * archived draft stays archived, and names the file after the draft's ID and title. A draft whose
 	 * file was named otherwise is therefore saved under the new name.
 	 *
-	 * `report` names the records it changed and those it left as they are. `filePaths` is every path
-	 * the cleanup changed, for a commit: the files it wrote, and the old path of a draft it saved under
-	 * a new name.
+	 * `report` names the records it changed, tasks and drafts and then decisions, and those it left as
+	 * they are. `filePaths` is every path the cleanup changed, for a commit: the files it wrote, and
+	 * the old path of a draft it saved under a new name.
 	 */
 	private async writeVacatedIdCleanup(cleanup: VacatedIdCleanup): Promise<WrittenVacatedIdCleanup> {
 		const filePaths: string[] = [];
@@ -1668,8 +1763,17 @@ export class Core {
 		// One notification for the whole cleanup, as the bulk writer does for a batch of edits.
 		if (this.contentStore) await this.contentStore.batchTaskUpdates(writeAll);
 		else await writeAll();
-		const cleanedTaskIds = vacatedIdCleanupTargets(cleanup).map((record) => record.id);
-		return { report: { cleanedTaskIds, notCleaned: cleanup.notCleaned }, filePaths };
+		// Edits refuse an archived decision, but it must not keep a link to a deleted one either, so a
+		// decision is written in place in either folder, in the form the decision save writes.
+		for (const decision of cleanup.decisions) {
+			const path = this.fs.contentRecordFilePath("decision", decision);
+			const original = await readFile(path, "utf8");
+			const updated = serializeDecision({ ...decision, updatedDate }, original);
+			await this.fs.writeRecordIfUnchanged(path, original, updated, decision.id);
+			filePaths.push(path);
+		}
+		const cleanedRecordIds = [...vacatedIdCleanupTargets(cleanup), ...cleanup.decisions].map((record) => record.id);
+		return { report: { cleanedRecordIds, notCleaned: cleanup.notCleaned }, filePaths };
 	}
 
 	/**
@@ -3224,7 +3328,11 @@ export class Core {
 				return this.publishSavedTask(current, snapshot.identityIndex);
 			});
 		const run = () => (shared ? this.fs.withSharedTaskLocks([task.id], edit) : edit(this.fs.backlogDir));
-		return { task: await (changesLinks ? this.fs.withDependencyLock(run) : run()), cleanedTaskIds: [], notCleaned: [] };
+		return {
+			task: await (changesLinks ? this.fs.withDependencyLock(run) : run()),
+			cleanedRecordIds: [],
+			notCleaned: [],
+		};
 	}
 
 	async updateDraft(task: Task, autoCommit?: boolean): Promise<string> {
@@ -3299,11 +3407,11 @@ export class Core {
 			if (requestedStatus && !wantsDraft) {
 				const task = await this.promoteDraftFile(resolvedDraft, autoCommit, input);
 				if (!task) throw new TaskChangedError(resolvedDraft.canonicalId);
-				return { task, cleanedTaskIds: [], notCleaned: [] };
+				return { task, cleanedRecordIds: [], notCleaned: [] };
 			}
 			return {
 				task: await this.updateDraftFromInput(resolvedDraft, input, autoCommit),
-				cleanedTaskIds: [],
+				cleanedRecordIds: [],
 				notCleaned: [],
 			};
 		}
@@ -3393,7 +3501,7 @@ export class Core {
 				// A direct demotion retains the status for a future promotion. A status
 				// edit explicitly asks for Draft. Both release the old task identity.
 				const draft: Task = {
-					...(withoutVacatedTaskLinks(current, current.id) ?? current),
+					...(withoutTaskOrDraftLinks(current, current.id) ?? current),
 					id: await this.generateNextId(EntityType.Draft),
 					filePath: undefined,
 					...(input ? { status: "Draft", updatedDate: formatUtcTimestamp() } : {}),
@@ -4018,9 +4126,9 @@ export class Core {
 		taskId: string,
 		autoCommit?: boolean,
 		options: TaskReadOptions & { force?: boolean } = {},
-	): Promise<VacatedTaskResult> {
+	): Promise<TaskDeletionResult> {
 		const task = await this.lifecycleTarget(taskId, "delete", options, "preflight");
-		if (!task) return { success: false, cleanedTaskIds: [], notCleaned: [] };
+		if (!task) return { success: false, cleanedRecordIds: [], notCleaned: [] };
 		if (!options.force && this.fs.isTaskInCompletedDir(task)) {
 			throw new CompletedTaskDeleteProtectedError(task.id);
 		}
@@ -4034,7 +4142,7 @@ export class Core {
 				// cannot reuse the ID and matching board path before the deletion is committed.
 				// Another process may have deleted the record before these locks were held.
 				const current = await this.lifecycleTarget(task.id, "delete", options, "locked");
-				if (!current?.filePath) return { success: false, cleanedTaskIds: [], notCleaned: [] };
+				if (!current?.filePath) return { success: false, cleanedRecordIds: [], notCleaned: [] };
 				if (!options.force && this.fs.isTaskInCompletedDir(current)) {
 					throw new CompletedTaskDeleteProtectedError(current.id);
 				}
@@ -4205,7 +4313,7 @@ export class Core {
 				success: false,
 				milestone: active ?? undefined,
 				isActive: active !== null,
-				cleanedTaskIds: [],
+				cleanedRecordIds: [],
 				notCleaned: [],
 			};
 		}
@@ -4216,7 +4324,7 @@ export class Core {
 			return await this.withVacatedIdCleanup({ kind: "milestone", milestone: found.milestone }, async (cleanup) => {
 				// Another process may have deleted the milestone before these locks were held.
 				const current = await this.fs.findArchivedMilestone(found.milestone.id);
-				if (!current) return { success: false, cleanedTaskIds: [], notCleaned: [] };
+				if (!current) return { success: false, cleanedRecordIds: [], notCleaned: [] };
 
 				const written = await this.writeVacatedIdCleanup(cleanup);
 				await unlink(current.filePath);
@@ -4497,7 +4605,7 @@ export class Core {
 	 */
 	async deleteDraft(draftId: string, autoCommit?: boolean): Promise<DraftDeletionResult> {
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
-		const notFound: DraftDeletionResult = { success: false, cleanedTaskIds: [], notCleaned: [] };
+		const notFound: DraftDeletionResult = { success: false, cleanedRecordIds: [], notCleaned: [] };
 		const archivedPath = await this.fs.resolveArchivedDraftFilePath(draftId);
 		if (!archivedPath) {
 			if (await this.fs.resolveDraftFilePath(draftId)) {
@@ -5533,49 +5641,111 @@ export class Core {
 	}
 
 	/**
-	 * Permanently remove an archived document or decision. Its file is removed, and a file that is a
-	 * symbolic link is removed as a link; the file it points to stays. The ID is then free again,
-	 * unless another file of this checkout or a committed file on a branch still claims it. No task
-	 * or draft is changed: the result names the ones whose `documentation` list names the removed
-	 * file, by its path in the archive or by the path it had before it was archived.
+	 * Permanently remove an archived document or decision, and remove it from every record that names
+	 * it, so a record created later with the same ID does not take over their links. Its file is
+	 * removed, and a file that is a symbolic link is removed as a link; the file it points to stays.
+	 * The ID is then free again, unless another file of this checkout or a committed file on a branch
+	 * still claims it.
+	 *
+	 * The cleanup is the one task delete uses. In this project it removes the record from the
+	 * `documentation`, `decisions` and `references` of tasks and drafts, active and archived, by its ID
+	 * or by the path of its file in the archive or before it was archived, and a deleted decision
+	 * from the `superseded_by` of other decisions, whose status stays. It holds the allocator lock
+	 * until the change is committed, in one commit with the removal. Afterwards every other project of
+	 * the workspace is cleaned of entries that name the record with its project (`api::decision-2`).
+	 * Text in record bodies and the `Decision:` line of an answered question stay as they are.
 	 *
 	 * Returns null when no record of the kind claims the ID. An ID that several files claim throws
 	 * `AmbiguousIdError`. A record that is not archived is refused with
 	 * `ContentRecordNotArchivedError` and nothing is removed.
-	 *
-	 * The record is resolved under the same lock used by updates.
 	 */
 	async deleteContentRecord(
 		kind: ContentRecordKind,
 		id: string,
 		autoCommit?: boolean,
-	): Promise<ContentRecordChangeResult | null> {
-		return await this.fs.withContentRecordLock(kind, id, async () => {
-			const record = await this.loadContentRecordForChange(kind, id, "delete");
-			if (!record) return null;
-			// Everything that only reads comes before the removal, as for a move.
-			const commitRemoval = await this.shouldAutoCommit(autoCommit);
-			const activeRecord = withoutArchivedFlag(record);
-			const activePath = this.fs.contentRecordFilePath(kind, activeRecord);
-			const listedAsDocumentationBy = await this.listRecordsDocumenting([
-				this.fs.contentRecordProjectPath(kind, record),
-				this.fs.contentRecordProjectPath(kind, activeRecord),
-			]);
+	): Promise<ContentRecordDeletionResult | null> {
+		const found = await this.loadContentRecordForChange(kind, id, "delete");
+		if (!found) return null;
+		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
+		const activePath = this.fs.contentRecordFilePath(kind, withoutArchivedFlag(found));
+		const linked: LinkedContentRecord = {
+			kind,
+			project: await this.workspaceProjectKey(),
+			id: found.id,
+			projectPaths: [
+				this.fs.contentRecordProjectPath(kind, found),
+				this.fs.contentRecordProjectPath(kind, withoutArchivedFlag(found)),
+			],
+			documentPath: kind === "document" ? found.path : undefined,
+		};
+		const record = `${CONTENT_RECORD_WORDS[kind].sentenceStart} ${found.id}`;
+		let deletionApplied = false;
+		let failureStep: DeletionFailureStep = "finishing the deletion";
 
-			const removedPath = await this.fs.removeArchivedContentRecordFile(kind, record);
+		try {
+			const local = await this.withVacatedIdCleanup({ kind: "content", record: linked }, (cleanup) =>
+				// Resolved again under the same lock used by updates; another process may have changed it.
+				this.fs.withContentRecordLock(kind, found.id, async () => {
+					const current = await this.loadContentRecordForChange(kind, found.id, "delete");
+					if (!current) return null;
+					const written = await this.writeVacatedIdCleanup(cleanup);
+					const removedPath = await this.fs.removeArchivedContentRecordFile(kind, current);
+					// Record the mutation before the commit or any lock release can fail.
+					deletionApplied = true;
+					if (autoCommitEnabled) {
+						failureStep = "committing the change";
+						// An archive made without a commit can leave the active-path deletion pending.
+						const changedPaths = [removedPath, activePath, ...written.filePaths];
+						for (const path of changedPaths) await this.stageChangedPath(path);
+						await this.git.commitFiles(contentRecordCommitSubject(kind, "delete", current.id), changedPaths);
+					}
+					failureStep = "releasing deletion locks";
+					return written.report;
+				}),
+			);
+			if (!local) return null;
+			failureStep = "removing references in other workspace projects";
+			const elsewhere = await this.removeContentRecordLinksInOtherProjects(linked);
+			return {
+				id: found.id,
+				cleanedRecordIds: [...local.cleanedRecordIds, ...elsewhere.cleanedRecordIds],
+				notCleaned: [...local.notCleaned, ...elsewhere.notCleaned],
+			};
+		} catch (error) {
+			if (!deletionApplied) throw error;
+			throw appliedDeletionError(record, failureStep, error);
+		}
+	}
 
-			if (commitRemoval) {
-				// An archive made without a commit can leave the active-path deletion pending.
-				const changedPaths = [removedPath, activePath];
-				try {
-					for (const path of changedPaths) await this.stageChangedPath(path);
-					await this.git.commitFiles(contentRecordCommitSubject(kind, "delete", record.id), changedPaths);
-				} catch (error) {
-					throw contentRecordNotCommittedError(kind, "delete", record.id, error);
+	/**
+	 * Remove a document or decision deleted in this project from the tasks and drafts of every other
+	 * project of the workspace, where entries name it with its project (`api::decision-2`). Each
+	 * project is cleaned with the same step under its own locks and, when it commits automatically,
+	 * in its own commit, as a workspace move commits the links it changes there. The report names each
+	 * record with its project, such as `store::TASK-3`.
+	 */
+	private async removeContentRecordLinksInOtherProjects(linked: LinkedContentRecord): Promise<VacatedIdCleanupReport> {
+		const report: VacatedIdCleanupReport = { cleanedRecordIds: [], notCleaned: [] };
+		const scope = await this.recordWorkspace();
+		for (const project of scope?.roots.keys() ?? []) {
+			const core = project === scope?.current ? undefined : scope?.open(project);
+			if (!core) continue;
+			const autoCommitEnabled = await core.shouldAutoCommit();
+			const cleaned = await core.withVacatedIdCleanup({ kind: "content", record: linked }, async (cleanup) => {
+				const written = await core.writeVacatedIdCleanup(cleanup);
+				if (autoCommitEnabled && written.filePaths.length > 0) {
+					for (const path of written.filePaths) await core.stageChangedPath(path);
+					await core.git.commitFiles(
+						`backlog: Remove references to ${projectReference(linked.project, linked.id)}`,
+						written.filePaths,
+					);
 				}
-			}
-			return { id: record.id, listedAsDocumentationBy };
-		});
+				return written.report;
+			});
+			report.cleanedRecordIds.push(...cleaned.cleanedRecordIds.map((id) => projectReference(project, id)));
+			report.notCleaned.push(...cleaned.notCleaned.map((entry) => notCleanedInProject(entry, project)));
+		}
+		return report;
 	}
 
 	/**

@@ -333,20 +333,33 @@ describe("backlog decision archive, restore and delete", () => {
 		expect(search.stdout).not.toContain("Retired runbook policy");
 	});
 
-	it("names the tasks, archived tasks and drafts that list the file, changing none of them", async () => {
+	it("names the records that list the file on archive and restore, and removes the decision from them on delete", async () => {
 		const name = await createDecision("Referenced");
 		const decisionsRelative = `backlog/decisions/${name}`;
 		const archiveRelative = `backlog/archive/decisions/${name}`;
+		const url = `https://example.com/${decisionsRelative}`;
+		const absolutePath = join(TEST_DIR, decisionsRelative);
 		const core = new Core(TEST_DIR);
 		await core.createTaskFromInput({ title: "Names the path", documentation: [decisionsRelative] });
 		await core.createTaskFromInput({ title: "With ./ and a fragment", documentation: [`./${decisionsRelative}#why`] });
-		await core.createTaskFromInput({ title: "A URL", documentation: [`https://example.com/${decisionsRelative}`] });
-		await core.createTaskFromInput({ title: "An absolute path", documentation: [join(TEST_DIR, decisionsRelative)] });
-		await core.createTaskFromInput({ title: "A bare ID", documentation: ["decision-1"] });
+		await core.createTaskFromInput({ title: "A URL", documentation: [url] });
+		await core.createTaskFromInput({ title: "An absolute path", documentation: [absolutePath] });
+		await core.createTaskFromInput({
+			title: "IDs",
+			description: "The body names decision-1 and stays as it is.",
+			documentation: ["decision-1", "1"],
+			decisions: ["decision-1", "decision-12"],
+			references: ["decision-1#why"],
+		});
 		await core.createTaskFromInput({ title: "Names the archive path", documentation: [archiveRelative] });
 		await core.createTaskFromInput({ title: "Archived and naming it", documentation: [decisionsRelative] });
 		expect((await backlog("task", "archive", "7")).exitCode).toBe(0);
-		await core.createTaskFromInput({ title: "A draft", status: "Draft", documentation: [decisionsRelative] });
+		await core.createTaskFromInput({
+			title: "A draft",
+			status: "Draft",
+			documentation: [decisionsRelative],
+			decisions: ["decision-1"],
+		});
 		const tasksBefore = await snapshot(join(TEST_DIR, "backlog", "tasks"));
 		const archivedTasksBefore = await snapshot(join(TEST_DIR, "backlog", "archive", "tasks"));
 		const draftsBefore = await snapshot(join(TEST_DIR, "backlog", "drafts"));
@@ -359,16 +372,42 @@ describe("backlog decision archive, restore and delete", () => {
 		// Restore names the records that list the archive path it left.
 		const restored = await backlog("decision", "restore", "decision-1");
 		expect(restored.stdout).toBe("Restored decision decision-1\nStill listed as documentation by: TASK-6\n");
-		// Delete names the records that list either path.
-		expect((await backlog("decision", "archive", "decision-1")).exitCode).toBe(0);
-		const deleted = await backlog("decision", "delete", "decision-1");
-		expect(deleted.stdout).toBe(
-			"Deleted decision decision-1\nStill listed as documentation by: TASK-1, TASK-2, TASK-6, TASK-7, DRAFT-1\n",
-		);
-
+		// Archive and restore change no record.
 		expect(await snapshot(join(TEST_DIR, "backlog", "tasks"))).toEqual(tasksBefore);
 		expect(await snapshot(join(TEST_DIR, "backlog", "archive", "tasks"))).toEqual(archivedTasksBefore);
 		expect(await snapshot(join(TEST_DIR, "backlog", "drafts"))).toEqual(draftsBefore);
+
+		// Delete removes the decision wherever a record names it by ID or by either path.
+		expect((await backlog("decision", "archive", "decision-1")).exitCode).toBe(0);
+		const deleted = await backlog("decision", "delete", "decision-1");
+		expect(deleted.stdout).toBe(
+			"Deleted decision decision-1\nRemoved references to decision-1 from TASK-1, TASK-2, TASK-5, TASK-6, TASK-7, DRAFT-1\n",
+		);
+		const records = [
+			...(await core.fs.listTasks()),
+			...(await core.fs.listArchivedTasks()),
+			...(await core.fs.listDrafts()),
+		];
+		const links = Object.fromEntries(
+			records.map((record) => [
+				record.id,
+				[...(record.documentation ?? []), ...(record.decisions ?? []), ...(record.references ?? [])],
+			]),
+		);
+		// A bare number in documentation names a document, never a decision.
+		expect(links).toEqual({
+			"TASK-1": [],
+			"TASK-2": [],
+			"TASK-3": [url],
+			"TASK-4": [absolutePath],
+			"TASK-5": ["1", "decision-12"],
+			"TASK-6": [],
+			"TASK-7": [],
+			"DRAFT-1": [],
+		});
+		expect(records.find((record) => record.id === "TASK-5")?.description).toBe(
+			"The body names decision-1 and stays as it is.",
+		);
 	});
 });
 
@@ -460,6 +499,28 @@ describe("backlog decision archive, restore and delete in a Git repository", () 
 
 		expect(Number(await git("rev-list", "--count", "HEAD"))).toBe(commitsBefore + 4);
 		expect(await git("status", "--porcelain")).toBe("A  staged.txt\n?? untracked.txt");
+	});
+
+	it("commits the delete together with the task and the decision it removed the decision from", async () => {
+		await setUpRepository(true);
+		const core = new Core(TEST_DIR);
+		const { task } = await core.createTaskFromInput({ title: "Follows it", decisions: ["decision-1"] });
+		const replaced = await core.createDecisionFromInput({ title: "Old rule" });
+		expect((await backlog("decision", "edit", replaced.id, "--superseded-by", "decision-1")).exitCode).toBe(0);
+		expect((await backlog("decision", "archive", "decision-1")).exitCode).toBe(0);
+		const commitsBefore = Number(await git("rev-list", "--count", "HEAD"));
+
+		expect((await backlog("decision", "delete", "decision-1")).exitCode).toBe(0);
+
+		expect(Number(await git("rev-list", "--count", "HEAD"))).toBe(commitsBefore + 1);
+		expect(await git("log", "-1", "--format=%s")).toBe("backlog: Delete decision decision-1");
+		const taskPath = relative(TEST_DIR, task.filePath ?? "")
+			.split("\\")
+			.join("/");
+		expect((await git("show", "--name-status", "--format=", "HEAD")).split("\n").sort()).toEqual(
+			[`D\tbacklog/archive/decisions/${NAME}`, `M\tbacklog/decisions/${replaced.path}`, `M\t${taskPath}`].sort(),
+		);
+		expect(await git("status", "--porcelain")).toBe("");
 	});
 
 	it.each([false, true])(
@@ -605,11 +666,13 @@ describe("decision archive, restore and delete help and guides", () => {
 			expect(guide).toContain("backlog decision restore decision-1");
 			expect(guide).toContain("backlog decision delete decision-1");
 			expect(guide).toContain("backlog/archive/decisions/");
-			// The reserved ID, the read-only state, and delete without a question that releases the ID.
+			// The reserved ID, the read-only state, and delete without a question that releases the ID
+			// and cleans the records that name the decision.
 			expect(guide).toMatch(/ID (stays )?reserved/);
 			expect(guide).toContain("read-only");
 			expect(guide).toMatch(/without a question|asks no question/);
 			expect(guide).toMatch(/releases the ID/);
+			expect(guide).toMatch(/removes? the (document or )?decision from the/);
 		}
 	});
 });

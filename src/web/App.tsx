@@ -546,13 +546,13 @@ export function AppContent({
       {sections.docs && (
         <>
           <Route path="documentation" element={<DocumentationIndex docs={docs} isLoading={isLoading} error={loadError} onRetry={refreshData} dateFormat={config?.dateFormat} />} />
-          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} dateFormat={config?.dateFormat} availableLabels={collectAvailableLabels(docs, availableLabels)} />} />
+          <Route path="documentation/:id/:title?" element={<DocumentationDetail refreshVersion={dataVersion} onRefreshData={refreshData} onDependencyCleanup={onDependencyCleanup} dateFormat={config?.dateFormat} availableLabels={collectAvailableLabels(docs, availableLabels)} />} />
         </>
       )}
       {sections.decisions && (
         <>
           <Route path="decisions" element={<DecisionLog decisions={decisions} statuses={getDecisionStatusValues(config)} dateFormat={config?.dateFormat} />} />
-          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} dateFormat={config?.dateFormat} />} />
+          <Route path="decisions/:id/:title?" element={<DecisionDetail decisions={decisions} onRefreshData={refreshData} onDependencyCleanup={onDependencyCleanup} dateFormat={config?.dateFormat} />} />
         </>
       )}
     </>

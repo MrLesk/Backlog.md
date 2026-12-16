@@ -361,8 +361,8 @@ describe("BacklogServer draft task endpoints", () => {
 		expect((await request(`/api/tasks/${upstream.id}/archive`, { method: "POST" })).status).toBe(200);
 		const deleteTaskResponse = await request(`/api/tasks/${upstream.id}/delete`, { method: "POST" });
 		expect(deleteTaskResponse.status).toBe(200);
-		expect((await deleteTaskResponse.json()) as { cleanedTaskIds: string[] }).toMatchObject({
-			cleanedTaskIds: [dependent.id],
+		expect((await deleteTaskResponse.json()) as { cleanedRecordIds: string[] }).toMatchObject({
+			cleanedRecordIds: [dependent.id],
 		});
 
 		// Draft archive, list?archived=true, restore, and delete via HTTP
@@ -383,8 +383,8 @@ describe("BacklogServer draft task endpoints", () => {
 		expect((await request(`/api/tasks/${createdDraft.id}/archive`, { method: "POST" })).status).toBe(200);
 		const deleteDraftResponse = await request(`/api/drafts/${createdDraft.id}/delete`, { method: "POST" });
 		expect(deleteDraftResponse.status).toBe(200);
-		expect((await deleteDraftResponse.json()) as { cleanedTaskIds: string[] }).toMatchObject({
-			cleanedTaskIds: [dependent.id],
+		expect((await deleteDraftResponse.json()) as { cleanedRecordIds: string[] }).toMatchObject({
+			cleanedRecordIds: [dependent.id],
 		});
 		expect((await (await request("/api/drafts?archived=true")).json()) as Task[]).toHaveLength(0);
 		expect((await core.filesystem.loadTask(dependent.id))?.dependencies).toEqual([]);

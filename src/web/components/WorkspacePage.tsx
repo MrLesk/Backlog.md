@@ -172,7 +172,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 					)}
 					<div className="min-h-0 flex-1 overflow-auto">
 						{workspaceRecords ? (
-							<WorkspaceRecords />
+							<WorkspaceRecords onDependencyCleanup={onDependencyCleanup} />
 						) : isAllTasks ? (
 							<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />
 						) : isArchitecture ? (
