@@ -295,6 +295,7 @@ export async function captureRecordTips(
 					await filesystem.getGitCheckout(project),
 				);
 			} catch (error) {
+				if (error instanceof WorktreeChangedError) throw error;
 				throw new WorktreeUnreadableError(worktree.path, error);
 			}
 		}

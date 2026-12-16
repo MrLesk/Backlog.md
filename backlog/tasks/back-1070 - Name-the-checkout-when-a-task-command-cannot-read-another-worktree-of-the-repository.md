@@ -7,11 +7,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-16T02:00:48Z'
-updated_date: '2026-12-16T02:48:24Z'
+updated_date: '2026-12-16T07:24:56Z'
 field_updated_at:
   status: '2026-12-16T02:15:54.584Z'
   assignee: '2026-12-16T02:02:50.241Z'
-  content: '2026-12-16T02:48:24.791Z'
+  content: '2026-12-16T07:24:56.682Z'
 labels: []
 dependencies: []
 references:
@@ -103,6 +103,8 @@ Evidence, second round:
 - Failed before the fix and pass after it: a malformed decision in a sibling worktree (before: "Cannot read the Git worktree at ..." without the file), and the browser supersede route with a failed fetch (before: 404 "Decision not found").
 - Scratch repository whose origin URL held a token, against a local server answering 401: before, task edit -a and task create printed the token in "could not read Password for ..."; after, the URL is printed without it. Both exit 1 and write nothing.
 - bun run check:types, bun run check . and 211 tests in 11 focused files pass. The full suite was not run here.
+
+Final review confirmed that shared worktree reads retry a concurrent edit. Preserve that signal while identifying unreadable sibling worktrees.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
