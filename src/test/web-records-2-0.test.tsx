@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { type TaskDetail, toTaskDetail } from "../core/task-detail.ts";
 import type { Decision, Document, Task } from "../types/index.ts";
 import DecisionEditor from "../web/components/DecisionEditor.tsx";
+import DecisionPageLayout from "../web/components/DecisionPageLayout.tsx";
 import DecisionDetail from "../web/components/DecisionDetail.tsx";
 import DecisionReviewDrawer from "../web/components/DecisionReviewDrawer.tsx";
 import DecisionLog from "../web/components/DecisionLog.tsx";
@@ -802,6 +803,25 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		]);
 		// Reading the task list (/api/tasks) would create the owner's missing backlog folders.
 		expect(requests.filter((path) => path.endsWith("/api/tasks"))).toEqual([]);
+	});
+
+	it("opens return links and the source question in a parent project using its remembered layout", async () => {
+		localStorage.setItem("backlog.tasks.layout", "flow");
+		const record: Decision = {
+			id: "decision-1", title: "Stock", status: "Accepted", date: "2026-01-01",
+			context: "", decision: "", consequences: "", rawContent: "",
+			sourceQuestion: { taskId: "COM-1", index: 2 },
+		};
+		await mount(
+			<BrowserAccessProvider workspaceRecords projectId="commerce">
+				<DecisionPageLayout outlineKey="decision-1" record={{...record, referencedBy: {
+					tasks: [{ id: "COM-1", title: "Check orders", status: "Done", relation: "explicit" }],
+					documents: [], decisions: [],
+				}}} title={record.title} status={record.status}>{record.context}</DecisionPageLayout>
+			</BrowserAccessProvider>, "/decisions/1",
+		);
+		expect(container.querySelector('a[href="/projects/commerce/flow/COM-1/check-orders"]')).toBeTruthy();
+		expect(container.querySelector('a[href="/projects/commerce/flow/COM-1#q2"]')?.textContent).toBe("commerce::COM-1#q2");
 	});
 
 	it("opens the owning record from a task, Markdown and the return links after a workspace move", async () => {

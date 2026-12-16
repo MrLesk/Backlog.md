@@ -154,6 +154,13 @@ export function taskPageHref(task: Pick<Task, "id" | "title">, projectId?: strin
 	return owner ? projectPageBase(owner) + path : path;
 }
 
+/** Parent record pages follow the layout used by task IDs in the text. Root and cross-project links keep their list route. */
+export function recordTaskHref(task: Pick<Task, "id" | "title">, owner: string, projectId?: string): string {
+	return owner === projectId
+		? taskPageHref(task, owner)
+		: projectPageBase(owner) + createUrlPath("/tasks", task.id, task.title);
+}
+
 /** The accessible name of a link that opens a task, the same wherever the link is. */
 export function taskLinkLabel(task: Pick<Task, "id" | "title">, t?: TranslateFn): string {
 	if (t) {

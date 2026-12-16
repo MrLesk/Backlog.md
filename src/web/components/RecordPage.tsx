@@ -4,8 +4,7 @@ import type { RecordBacklinks } from "../../types";
 import { splitProjectReference } from "../../utils/record-reference";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
-import { projectPageBase } from "../lib/workspace";
-import { createUrlPath } from "../utils/urlHelpers";
+import { recordTaskHref } from "../lib/task-links";
 import { RecordLink } from "./RecordProjects";
 import Modal from "./Modal";
 import { Breadcrumb, PageHeader } from "./PageHeader";
@@ -236,7 +235,7 @@ function BacklinkLabel({ id, title }: { id: string; title: string }) {
 
 export function RecordBacklinksSection({ referencedBy }: { referencedBy?: RecordBacklinks }) {
 	const { t } = useI18n();
-	const { sections, canWrite, workspaceRecords } = useBrowserAccess();
+	const { sections, canWrite, workspaceRecords, projectId } = useBrowserAccess();
 	if (!referencedBy) return null;
 	const { tasks, documents, decisions } = referencedBy;
 	if (tasks.length === 0 && documents.length === 0 && decisions.length === 0) return null;
@@ -250,12 +249,12 @@ export function RecordBacklinksSection({ referencedBy }: { referencedBy?: Record
 			<ul className="flex flex-col gap-1.5 text-[12.5px]">
 				{tasks.map((task) => {
 					const { project, id } = splitProjectReference(task.id);
-					const owner = project ?? (workspaceRecords ? "." : undefined);
+					const owner = project ?? (workspaceRecords ? projectId ?? "." : undefined);
 					const label = <BacklinkLabel id={task.id} title={task.title} />;
 					return (
 						<li key={task.id} className="min-w-0">
 							{owner && canWrite ? (
-								<a href={projectPageBase(owner) + createUrlPath("/tasks", id, task.title)} className={BACKLINK}>
+								<a href={recordTaskHref({ id, title: task.title }, owner, projectId)} className={BACKLINK}>
 									{label}
 								</a>
 							) : sections.tasks && !project ? (

@@ -6,8 +6,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
 import type { DecisionWithDetail } from "../lib/api";
-import { projectPageBase } from "../lib/workspace";
-import { createUrlPath } from "../utils/urlHelpers";
+import { recordTaskHref } from "../lib/task-links";
 import { ReplacementDecisionLink } from "./DecisionStatus";
 import { ArchivedLabel } from "./RecordArchive";
 import { RecordBacklinksSection, RecordProperties, RecordReader } from "./RecordPage";
@@ -87,7 +86,7 @@ function DecisionProperties({
 	status,
 	dateFormat,
 }: Pick<DecisionPageLayoutProps, "record" | "status" | "dateFormat">) {
-	const { sections, workspaceRecords } = useBrowserAccess();
+	const { sections, workspaceRecords, projectId } = useBrowserAccess();
 	const { t } = useI18n();
 	const location = useLocation();
 	const statusProperty = (
@@ -99,7 +98,7 @@ function DecisionProperties({
 	if (!record) return <RecordProperties>{statusProperty}</RecordProperties>;
 
 	const source = record.sourceQuestion;
-	const origin = questionOwner(record) ?? (workspaceRecords ? "." : undefined);
+	const origin = questionOwner(record) ?? (workspaceRecords ? projectId ?? "." : undefined);
 	return (
 		<RecordProperties>
 			{statusProperty}
@@ -121,7 +120,7 @@ function DecisionProperties({
 					<dt>{t("decisions.sourceQuestion")}</dt>
 					<dd>
 						<a
-							href={`${projectPageBase(origin)}${createUrlPath("/tasks", source.taskId, "")}#q${source.index}`}
+							href={`${recordTaskHref({id: source.taskId, title: ""}, origin, projectId)}#q${source.index}`}
 							className="rounded text-accent-text underline-offset-2 hover:underline focus-ring"
 						>
 							{formatSourceQuestion({ ...source, projectId: origin })}
