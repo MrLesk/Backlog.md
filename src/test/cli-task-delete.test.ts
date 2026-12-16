@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { lstat, mkdir, readdir, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -918,6 +918,26 @@ describe("backlog draft delete with auto-commit", () => {
 		expect((await $`git status --porcelain`.cwd(TEST_DIR).text()).trim()).toBe("");
 	});
 
+	it("names only the saved records if a later cleanup write fails before the deletion", async () => {
+		const core = new Core(TEST_DIR);
+		const save = spyOn(core.filesystem, "saveDraft").mockRejectedValueOnce(new Error("Cannot write draft"));
+		try {
+			const error = await core.deleteDraft("DRAFT-1").catch((cause: Error) => cause);
+			if (!(error instanceof Error)) throw new Error("Expected draft deletion to fail");
+			expect(error.message).toContain("Cannot write draft");
+			expect(error.message).toContain("TASK-1");
+			expect(error.message).not.toContain("DRAFT-2");
+			expect(error.message).not.toContain("was deleted");
+		} finally {
+			save.mockRestore();
+		}
+		expect(await storedLinks()).toEqual({
+			"TASK-1": noLinks,
+			"DRAFT-1": noLinks,
+			"DRAFT-2": { dependencies: ["DRAFT-1"], references: [] },
+		});
+	});
+
 	it("says the draft was deleted when the commit fails, and keeps the cleaned records", async () => {
 		// Refuse staging the removal of the draft file, after the delete has already happened.
 		const name = "backlog/archive/drafts/draft-1 - Idea.md";
@@ -927,6 +947,8 @@ describe("backlog draft delete with auto-commit", () => {
 
 		expect(deleted.exitCode).toBe(1);
 		expect(deleted.stderr).toContain("Draft DRAFT-1 was deleted, but committing the change failed");
+		expect(deleted.stderr).toContain("TASK-1");
+		expect(deleted.stderr).toContain("DRAFT-2");
 		expect(await taskFiles("archive/drafts")).toEqual(["draft-2 - Shelved-idea.md"]);
 		expect(await storedLinks()).toEqual({ "TASK-1": noLinks, "DRAFT-2": noLinks });
 		expect(await lastCommit()).toBe("Set up the project");
