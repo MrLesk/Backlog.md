@@ -4322,12 +4322,14 @@ export class Core {
 
 		try {
 			return await this.withVacatedIdCleanup({ kind: "milestone", milestone: found.milestone }, async (cleanup) => {
-				// Another process may have deleted the milestone before these locks were held.
-				const current = await this.fs.findArchivedMilestone(found.milestone.id);
-				if (!current) return { success: false, cleanedRecordIds: [], notCleaned: [] };
+				// A merge can leave two archived files with the same ID. Recheck the file the caller selected.
+				const current = await this.fs.readMilestoneFile(found.filePath);
+				if (!current || current.id !== found.milestone.id || current.title !== found.milestone.title) {
+					return { success: false, cleanedRecordIds: [], notCleaned: [] };
+				}
 
 				const written = await this.writeVacatedIdCleanup(cleanup);
-				await unlink(current.filePath);
+				await unlink(found.filePath);
 				// Record the mutation before the commit or any lock release can fail.
 				deletionApplied = true;
 
@@ -4335,13 +4337,13 @@ export class Core {
 					failureStep = "committing the change";
 					// A milestone file keeps its name through the archive. If the archive was never committed,
 					// Git still tracks the file in the milestones folder, so its removal is committed too.
-					const activePath = join(this.fs.milestonesDir, basename(current.filePath));
-					const changedPaths = [current.filePath, activePath, ...written.filePaths];
+					const activePath = join(this.fs.milestonesDir, basename(found.filePath));
+					const changedPaths = [found.filePath, activePath, ...written.filePaths];
 					for (const path of changedPaths) await this.stageChangedPath(path);
-					await this.git.commitFiles(`backlog: Delete milestone ${current.milestone.id}`, changedPaths);
+					await this.git.commitFiles(`backlog: Delete milestone ${current.id}`, changedPaths);
 				}
 				failureStep = "releasing deletion locks";
-				return { success: true, milestone: current.milestone, ...written.report };
+				return { success: true, milestone: current, ...written.report };
 			});
 		} catch (error) {
 			if (!deletionApplied) throw error;

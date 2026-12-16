@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15T22:38:31Z'
-updated_date: '2026-12-16T02:32:39Z'
+updated_date: '2026-12-16T08:12:10Z'
 field_updated_at:
   status: '2026-12-16T01:24:08.639Z'
   assignee: '2026-12-16T01:24:08.639Z'
-  content: '2026-12-16T02:32:39.539Z'
+  content: '2026-12-16T08:12:10.811Z'
 labels: []
 dependencies:
   - BACK-1059
@@ -89,6 +89,8 @@ Deleting an archived milestone frees its ID while tasks and drafts still name it
 - The TUI footer breaks rows at line breaks as well as at " | " (formatFooterContent), so the delete notice passes the message as it is, as the other milestone notices do.
 - Verified the terminal UI with a pseudo-terminal run (notice on two rows: Deleted archived milestone "Beta" (m-0). / Removed references to m-0 from TASK-1, TASK-2) and the browser on a scratch server (toast on two lines, response carries cleanedTaskIds and notCleaned).
 - Follow-ups, not in scope: the records guide promises branch and worktree safety on ID release that milestones lack; milestone rename and archive do not take the allocator lock.
+
+Reproduced deleting the wrong archived milestone when two files share an ID. The locked delete now checks the selected file, its ID and title. The new CLI regression test failed before and passed after the change. Types, Biome and 237 integrated tests passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

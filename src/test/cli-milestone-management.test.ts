@@ -403,6 +403,26 @@ describe("CLI milestone management", () => {
 			expect(await storedMilestones(core)).toEqual({ "TASK-1": "m-0", "TASK-2": null, "TASK-3": "Beta" });
 		});
 
+		it("deletes the named archived file when two archived milestones share an ID", async () => {
+			const core = new Core(TEST_DIR);
+			for (const title of ["Beta", "Other"]) {
+				await writeFile(
+					join(TEST_DIR, "backlog", "archive", "milestones", `m-0 - ${title}.md`),
+					`---\nid: m-0\ntitle: "${title}"\n---\n\n## Description\n\nMilestone: ${title}\n`,
+				);
+			}
+			const first = await core.filesystem.findArchivedMilestone("m-0");
+			const remove = first?.milestone.title === "Beta" ? "Other" : "Beta";
+			await backlog("task", "create", "Release work");
+			await storeMilestoneTitle(core, "task-1", remove);
+
+			const deleted = await backlog("milestone", "delete", remove);
+			expect(deleted.stdout).toContain(`Deleted archived milestone "${remove}"`);
+			expect(await core.filesystem.findArchivedMilestone(remove)).toBeNull();
+			expect(await core.filesystem.findArchivedMilestone("m-0")).toEqual(first);
+			expect(await storedMilestones(core)).toEqual({ "TASK-1": null });
+		});
+
 		it("commits the deletion and every task and draft it changed together", async () => {
 			const core = new Core(TEST_DIR);
 			const config = await core.filesystem.loadConfig();

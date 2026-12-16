@@ -2925,6 +2925,23 @@ ${description || `Milestone: ${title}`}`,
 		}
 	}
 
+	/** The milestone the file at `filePath` holds, or null when the file is gone or no longer parses. */
+	async readMilestoneFile(filePath: string): Promise<Milestone | null> {
+		let content: string;
+		try {
+			content = await readFile(filePath, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw error;
+		}
+		try {
+			return parseMilestone(content);
+		} catch {
+			// The lookups skip a file that does not parse, so it names no milestone here either.
+			return null;
+		}
+	}
+
 	/** The archived milestone file an ID, numeric alias or title names, or null when none does. */
 	async findArchivedMilestone(identifier: string): Promise<{ filePath: string; milestone: Milestone } | null> {
 		try {
