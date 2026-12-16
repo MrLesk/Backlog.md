@@ -2,6 +2,7 @@ import { box, list, renderHorizontalSmoothBar } from "neo-neo-bblessed";
 import {
 	buildMilestoneBuckets,
 	collectArchivedMilestoneKeys,
+	listsNoMilestoneBucket,
 	MilestoneHandlers,
 	milestoneKey,
 } from "../../core/milestones.ts";
@@ -271,7 +272,7 @@ export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedT
 			const matching =
 				filterMode === "completed"
 					? buckets.filter((b) => !b.isNoMilestone && b.isCompleted)
-					: buckets.filter((b) => b.isNoMilestone || !b.isCompleted);
+					: buckets.filter((b) => (b.isNoMilestone ? listsNoMilestoneBucket(b) : !b.isCompleted));
 			entries = matching.map((bucket) => ({
 				kind: "bucket",
 				bucket,

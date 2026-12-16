@@ -29,6 +29,7 @@ export {
 	findMilestoneRestoreConflict,
 	getMilestoneLabel,
 	hasMilestoneTitleAliasCollision,
+	listsNoMilestoneBucket,
 	type MilestoneCapabilities,
 	type MilestoneRef,
 	milestoneKey,

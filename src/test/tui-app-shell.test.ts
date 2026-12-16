@@ -1383,3 +1383,48 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 });
+
+describe("Milestones tab row for tasks without a milestone", () => {
+	let testDir: string;
+	let core: Core;
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-milestones-"));
+		core = new Core(testDir);
+		await initializeFilesystemTestProject(core, "Apollo Studio");
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	it("lists the row first only while some task has no milestone, as the browser does", async () => {
+		const milestone = await core.filesystem.createMilestone("Spring Storefront");
+		await core.createTaskFromInput({ title: "Checkout", milestone: milestone.id });
+		const harness = createHeadlessHarness(120, 30);
+		const shell = runBacklogTuiShell({ core, initialTab: "milestones", screen: harness.screen, exitOnQuit: false });
+		try {
+			await harness.waitFor(() => harness.getText().includes("Milestones ("));
+			expect(harness.getText()).not.toContain("Tasks without milestone");
+			expect(harness.getText()).toContain("Milestones (1)");
+			// The details pane shows the selected milestone and its task.
+			expect(harness.getText()).toContain(`${milestone.id} · Spring Storefront`);
+			expect(harness.getText()).toContain("Checkout");
+
+			// A finished task counts too: the browser lists the group whenever it holds any task.
+			await core.createTaskFromInput({ title: "Old receipt", status: "Done" });
+			harness.typeText("3");
+			await harness.waitFor(() => harness.isTopTabActive("[3]Tasks"));
+			harness.typeText("4");
+			await harness.waitFor(() => harness.getText().includes("Milestones (2)"));
+			const text = harness.getText();
+			const noMilestoneRow = text.indexOf("Tasks without milestone (1/1)");
+			expect(noMilestoneRow).toBeGreaterThanOrEqual(0);
+			expect(noMilestoneRow).toBeLessThan(text.indexOf(`${milestone.id} Spring Storefront`));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+});

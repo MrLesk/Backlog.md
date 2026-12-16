@@ -645,6 +645,11 @@ export function buildMilestoneBuckets(
 	];
 }
 
+/** The group for tasks without a milestone is listed only while it holds at least one task, finished tasks included. */
+export function listsNoMilestoneBucket(bucket: MilestoneBucket | undefined): boolean {
+	return (bucket?.total ?? 0) > 0;
+}
+
 /**
  * Build a complete milestone summary.
  */

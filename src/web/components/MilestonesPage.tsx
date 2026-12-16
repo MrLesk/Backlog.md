@@ -10,6 +10,7 @@ import {
 	buildMilestoneBuckets,
 	collectArchivedMilestoneKeys,
 	findMilestoneAliasConflict,
+	listsNoMilestoneBucket,
 	milestoneKey,
 	resolveMilestoneCapabilities,
 	summarizeMilestoneTasks,
@@ -199,7 +200,7 @@ export default function MilestonesPage({
 		(noMilestoneBucket?.tasks ?? []).filter((task) => !isTerminalStatus(task.status, statuses)),
 	);
 	// A search lists only the groups with matches.
-	const listsNoMilestoneGroup = isSearchActive ? tasksWithoutMilestone.length > 0 : (noMilestoneBucket?.total ?? 0) > 0;
+	const listsNoMilestoneGroup = isSearchActive ? tasksWithoutMilestone.length > 0 : listsNoMilestoneBucket(noMilestoneBucket);
 	const listedActiveMilestones = isSearchActive ? activeMilestones.filter((bucket) => bucket.total > 0) : activeMilestones;
 	const listedCompletedMilestones = isSearchActive
 		? completedMilestones.filter((bucket) => bucket.total > 0)

@@ -5,6 +5,7 @@ export {
 	collectMilestoneIds,
 	findMilestoneAliasConflict,
 	getMilestoneLabel,
+	listsNoMilestoneBucket,
 	type MilestoneCapabilities,
 	milestoneKey,
 	normalizeMilestoneName,
