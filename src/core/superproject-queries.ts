@@ -445,28 +445,35 @@ export type ResolvedSuperprojectTask =
 	  }
 	| { kind: "ambiguous"; subprojects: string[] };
 
+/** An explicit parent selector addresses its own record first, as an edit does. Unqualified reads require a unique match. */
+async function resolveWorkspaceRecord<T extends { scope: ReadableSubprojectScope }>(
+	workspace: WorkspaceRead,
+	read: (scope: ReadableSubprojectScope, core: Core) => Promise<T | null>,
+): Promise<({ kind: "found" } & T) | { kind: "not-found" } | { kind: "ambiguous"; subprojects: string[] }> {
+	const lookup = (scope: ReadableSubprojectScope) =>
+		read(scope, new Core(scope.root, { workspaceRoot: workspace.root }));
+	if (workspace.namedFrom) {
+		const [selected] = await loadReadableScopes(workspace, { subprojectFilter: "." });
+		const own = selected && (await lookup(selected));
+		if (own) return { kind: "found", ...own };
+	}
+	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
+	const rows = await mapWorkspaceProjects(workspace.namedFrom ? scopes.slice(1) : scopes, lookup);
+	const matches = rows.filter((row) => row !== null);
+	if (matches.length > 1) return { kind: "ambiguous", subprojects: matches.map(({ scope }) => scope.id) };
+	const single = matches[0];
+	return single ? { kind: "found", ...single } : { kind: "not-found" };
+}
+
 export async function resolveSuperprojectTaskForView(
 	workspace: WorkspaceRead,
 	taskId: string,
 ): Promise<ResolvedSuperprojectTask> {
-	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
-	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: workspace.root });
+	return resolveWorkspaceRecord(workspace, async (scope, core) => {
 		const localTasks = await core.queryTasks();
 		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
 		return task ? { scope, core, task, localTasks } : null;
 	});
-	const matches = rows.filter((row) => row !== null);
-
-	if (matches.length === 0) return { kind: "not-found" };
-	if (matches.length > 1) {
-		return {
-			kind: "ambiguous",
-			subprojects: matches.map((item) => item.scope.id),
-		};
-	}
-	const single = matches[0];
-	return single ? { kind: "found", ...single } : { kind: "not-found" };
 }
 
 function documentMatchesFilter(doc: Document, labels: string[], needle: string): boolean {
@@ -612,25 +619,12 @@ export async function resolveSuperprojectDocumentForView(
 	workspace: WorkspaceRead,
 	docSelector: string,
 ): Promise<ResolvedSuperprojectDocument> {
-	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
-	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: workspace.root });
+	return resolveWorkspaceRecord(workspace, async (scope, core) => {
 		const document = await core.getDocument(docSelector);
 		if (!document) return null;
 		const config = await core.fs.loadConfig();
 		return { scope, projectName: scope.name ?? config?.projectName ?? scope.id, core, document };
 	});
-	const matches = rows.filter((row) => row !== null);
-
-	if (matches.length === 0) return { kind: "not-found" };
-	if (matches.length > 1) {
-		return {
-			kind: "ambiguous",
-			subprojects: matches.map((item) => item.scope.id),
-		};
-	}
-	const single = matches[0];
-	return single ? { kind: "found", ...single } : { kind: "not-found" };
 }
 
 export type ResolvedSuperprojectDecision =
@@ -648,23 +642,10 @@ export async function resolveSuperprojectDecisionForView(
 	workspace: WorkspaceRead,
 	decisionId: string,
 ): Promise<ResolvedSuperprojectDecision> {
-	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
-	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: workspace.root });
+	return resolveWorkspaceRecord(workspace, async (scope, core) => {
 		const decision = await core.getDecisionForView(decisionId);
 		if (!decision) return null;
 		const config = await core.fs.loadConfig();
 		return { scope, projectName: scope.name ?? config?.projectName ?? scope.id, core, decision };
 	});
-	const matches = rows.filter((row) => row !== null);
-
-	if (matches.length === 0) return { kind: "not-found" };
-	if (matches.length > 1) {
-		return {
-			kind: "ambiguous",
-			subprojects: matches.map((item) => item.scope.id),
-		};
-	}
-	const single = matches[0];
-	return single ? { kind: "found", ...single } : { kind: "not-found" };
 }

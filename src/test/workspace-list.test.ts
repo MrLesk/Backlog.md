@@ -867,12 +867,28 @@ describe("lists scoped to a parent project with --project", () => {
 
 		const flow = (await cli(root, "--project", "commerce", "task", "flow", "--json")).json();
 		expect(flow.projects.map((project: { project: string }) => project.project)).toEqual(["commerce", "shop"]);
-		const ambiguous = await cli(root, "--project", "commerce", "task", "view", "WK-1", "--plain");
-		expect(ambiguous.stderr.toString()).toContain("Task WK-1 exists in multiple projects (commerce, shop).");
-
 		// Inside the parent's own folder, the parent is the workspace, so its own records stay ".".
 		const inCommerce = (await cli(join(root, "commerce"), "task", "list", "--json")).json();
 		expect(inCommerce.tasks.map((entry: Entry) => entry.treePath)).toEqual([".", "shop"]);
+
+		// Editing and viewing the same qualified ID must select the same owner.
+		const parent = (...args: string[]) => cli(root, "--project", "commerce", ...args);
+		expect((await parent("task", "edit", "WK-1", "-t", "Parent cart")).exitCode).toBe(0);
+		for (const command of [["task", "view"], ["task"]]) {
+			expect((await parent(...command, "WK-1", "--plain")).text()).toContain("Parent cart");
+		}
+		for (const [kind, id] of [
+			["doc", "doc-1"],
+			["decision", "decision-1"],
+		] as const) {
+			expect((await parent(kind, "view", id, "--plain")).exitCode).toBe(0);
+		}
+		const orders = await createProject("commerce/orders", ["To Do", "Done"]);
+		await addConfiguredSubprojects(join(root, "commerce"), ["./shop", "./orders"]);
+		await orders.createTaskFromInput({ title: "Orders rollout" });
+		for (const project of [shop, orders]) await project.createTaskFromInput({ title: "Second task" });
+		const ambiguous = await parent("task", "view", "WK-2", "--plain");
+		expect(ambiguous.stderr.toString()).toContain("Task WK-2 exists in multiple projects (shop, orders).");
 	});
 });
 
