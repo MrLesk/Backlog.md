@@ -218,17 +218,19 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 
 | Command | Envelope |
 |---------|----------|
-| `task list --json` | `{ "schemaVersion": 1, "kind": "task-list", "tasks": [...] }` |
-| `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 1, "kind": "task-view", "task": {...} }` |
-| `draft list --json` | `{ "schemaVersion": 1, "kind": "draft-list", "drafts": [...] }` |
-| `doc list --json` | `{ "schemaVersion": 1, "kind": "document-list", "documents": [...] }` |
-| `doc view <id> --json` | `{ "schemaVersion": 1, "kind": "document-view", "document": {...} }` |
-| `doc search <query> --json` | `{ "schemaVersion": 1, "kind": "document-search", "results": [...] }` |
-| `decision list --json` | `{ "schemaVersion": 1, "kind": "decision-list", "decisions": [...] }` |
-| `decision view <id> --json` | `{ "schemaVersion": 1, "kind": "decision-view", "decision": {...} }` |
-| `decision search <query> --json` | `{ "schemaVersion": 1, "kind": "decision-search", "results": [...] }` |
-| `search [query] --json` | `{ "schemaVersion": 1, "kind": "search", "results": [...] }` |
-| `statistics --json` | `{ "schemaVersion": 1, "kind": "statistics", ... }` |
+| `task list --json` | `{ "schemaVersion": 2, "kind": "task-list", "tasks": [...] }` |
+| `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 2, "kind": "task-view", "task": {...} }` |
+| `task flow --json` | `{ "schemaVersion": 2, "kind": "task-flow", "projects": [...] }` |
+| `draft list --json` | `{ "schemaVersion": 2, "kind": "draft-list", "drafts": [...] }` |
+| `doc list --json` | `{ "schemaVersion": 2, "kind": "document-list", "documents": [...] }` |
+| `doc view <id> --json` | `{ "schemaVersion": 2, "kind": "document-view", "document": {...} }` |
+| `doc search <query> --json` | `{ "schemaVersion": 2, "kind": "document-search", "results": [...] }` |
+| `decision list --json` | `{ "schemaVersion": 2, "kind": "decision-list", "decisions": [...] }` |
+| `decision view <id> --json` | `{ "schemaVersion": 2, "kind": "decision-view", "decision": {...} }` |
+| `decision search <query> --json` | `{ "schemaVersion": 2, "kind": "decision-search", "results": [...] }` |
+| `search [query] --json` | `{ "schemaVersion": 2, "kind": "search", "results": [...] }` |
+| `statistics --json` | `{ "schemaVersion": 2, "kind": "statistics", ... }` |
+| `workspace list --json` | `{ "schemaVersion": 2, "kind": "workspace-list", "projects": [...] }` |
 
 Task list and task search results use these compact fields: `id`, `title`, `status`, `archived`, `type`, `priority`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, and `isReady`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` is the number of checked acceptance criteria and `acceptanceCriteriaCount` is the total; both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded. `isReady` is derived from the whole visible corpus at read time and never stored: it is `true` only for a task on the board in the first configured status whose dependencies all resolve to completed tasks. Started and finished tasks are excluded. Unknown or ambiguous dependencies keep a task out of Ready. It is the same verdict `task list --ready` filters on. Draft list entries carry the same fields without `isReady`, because readiness is computed against tasks only.
 
@@ -240,7 +242,7 @@ Task view also carries `dependencyGraph`, a property of the task detail that is 
 
 `readiness` explains the `isReady` field above it and comes from the same derivation. It contains `isReady`, `isBlocked`, `blockingDependencies` (dependencies that resolved to unfinished tasks), and `missingDependencies` (dependency IDs no single visible task claims). Both lists fail closed: an unknown or ambiguous dependency blocks instead of being treated as satisfied.
 
-Search keeps relevance order and discriminates every result with `type` and `data`. Task data uses the compact task fields. Document data contains `id`, `title`, `path`, `labels`, `createdAt`, and `updatedAt`. Decision data contains `id`, `title`, `status`, and `date`. Search scores are not part of the version 1 public contract.
+Search keeps relevance order and discriminates every result with `type` and `data`. Task data uses the compact task fields. Document data contains `id`, `title`, `path`, `labels`, `createdAt`, and `updatedAt`. Decision data contains `id`, `title`, `status`, and `date`. Search scores are not part of the version 2 public contract.
 
 `task list`, `draft list`, `search`, `doc list`, `doc search`, `decision list`, and `decision search` print the envelope from the table above, in a project and at a workspace root alike. At a workspace root, each entry is the entry the same command prints in the record's project, with `project`, `treePath`, and `projectName` added in front to name that project. Only a command run across a workspace adds these fields, so they mark a workspace result.
 
@@ -248,7 +250,20 @@ When `--max-count` or `--skip` cuts the result of one of these seven commands, t
 
 Absent scalar fields are `null`, and absent collections are `[]`. Date-only values remain `YYYY-MM-DD`; UTC date-times use RFC 3339. Internal fields, absolute paths, raw Markdown source objects, branch metadata, and search implementation details are not exposed.
 
-`--json` and `--plain` are mutually exclusive. Explicit JSON mode is always noninteractive, including in a terminal. Without `--json`, existing interactive, explicit plain, and automatic non-TTY plain behavior is unchanged. One-shot errors leave stdout empty, write a concise message to stderr, and exit nonzero. Version 1 may gain backward-compatible fields, but removing, renaming, retyping, or changing documented field semantics requires a new `schemaVersion`.
+`--json` and `--plain` are mutually exclusive. Explicit JSON mode is always noninteractive, including in a terminal. Without `--json`, existing interactive, explicit plain, and automatic non-TTY plain behavior is unchanged. One-shot errors leave stdout empty, write a concise message to stderr, and exit nonzero. Version 2 may gain backward-compatible fields, but removing, renaming, retyping, or changing documented field semantics requires a new `schemaVersion`.
+
+### JSON changes since version 1
+
+Backlog.md 1.x printed `schemaVersion: 1` from `task list`, `task view`, `task <id>`, `draft list`, `decision list`, `decision view`, and `search`. In version 2 these commands change as follows:
+
+- Tasks and drafts no longer carry `project`, which reported the task's `project:` frontmatter.
+- `isReady`, on task entries and in `readiness`, is `true` only for a task in the first configured status. In version 1, a started task whose dependencies were completed was also ready.
+- Document data in `search` carries `labels`, read from the document's `labels:` frontmatter, instead of `type` and `tags`.
+- An ordinary Markdown file in `search` has `kind: "file"`, a `null` `id`, and a `selector`, and no `type`, `tags`, `createdAt`, or `updatedAt`. Version 1 printed it with an empty `id`.
+- At a workspace root, which version 1 did not have, `project` names the workspace project of a list entry or of the viewed record.
+- New fields: `needsFeedback` on task entries; `questions`, `workflowHistory`, `decisions`, `resolvedDecisions`, `decisionNotices`, and `resolvedDocuments` in `task view`; `capabilities`, `lineage`, `referencedBy`, and `sourceQuestion` in `decision view`; and, where they apply, `archived`, `sourceProject`, `sourceDecisionId`, and `sourceDocumentId` on decision and document entries.
+
+Their envelopes and all other fields are unchanged.
 
 ### Replacing legacy sections without markers
 

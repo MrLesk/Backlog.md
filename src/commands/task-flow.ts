@@ -2,6 +2,7 @@ import { Core } from "../core/backlog.ts";
 import { loadReadableScopes } from "../core/superproject-queries.ts";
 import { buildTaskFlow } from "../core/task-flow.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
+import { JSON_SCHEMA_VERSION, printJson } from "../formatters/json-output.ts";
 import { formatFlow } from "../formatters/task-flow.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
@@ -27,7 +28,7 @@ export async function runTaskFlow(root: string, workspace: boolean, json: boolea
 		projects.push({ project: scope.id, name: config.projectName, ...flow });
 	}
 	if (json) {
-		console.log(JSON.stringify({ schemaVersion: 1, kind: "task-flow", projects }));
+		printJson({ schemaVersion: JSON_SCHEMA_VERSION, kind: "task-flow", projects });
 		return;
 	}
 	console.log(

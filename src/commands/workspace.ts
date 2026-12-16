@@ -6,7 +6,7 @@ import {
 	readWorkspaceProjects,
 	removeConfiguredSubproject,
 } from "../file-system/workspace.ts";
-import { printJson } from "../formatters/json-output.ts";
+import { JSON_SCHEMA_VERSION, printJson } from "../formatters/json-output.ts";
 import { findBacklogContext } from "../utils/find-backlog-root.ts";
 import { type ReadOutputOptions, resolveReadOutputMode } from "../utils/read-output-mode.ts";
 import { resolveRuntimeCwd } from "../utils/runtime-cwd.ts";
@@ -81,7 +81,7 @@ export function registerWorkspaceCommands(program: Command): Command {
 
 			if (mode === "json") {
 				printJson({
-					schemaVersion: 1,
+					schemaVersion: JSON_SCHEMA_VERSION,
 					kind: "workspace-list",
 					projects: projects.map((project) =>
 						"statusCounts" in project && project.statusCounts

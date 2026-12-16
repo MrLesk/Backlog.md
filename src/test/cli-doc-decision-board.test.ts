@@ -339,7 +339,7 @@ describe("CLI Integration", () => {
 			const json = await $`bun ${CLI_PATH} decision list --json`.cwd(TEST_DIR).quiet();
 			expect(json.exitCode).toBe(0);
 			expect(JSON.parse(json.stdout.toString())).toEqual({
-				schemaVersion: 1,
+				schemaVersion: 2,
 				kind: "decision-list",
 				decisions: [],
 			});

@@ -137,7 +137,7 @@ describe("CLI statistics command and workspace HTTP endpoints", () => {
 			schemaVersion: number;
 			kind: string;
 		};
-		expect(wsEnvelope.schemaVersion).toBe(1);
+		expect(wsEnvelope.schemaVersion).toBe(2);
 		expect(wsEnvelope.kind).toBe("statistics");
 		expect(wsEnvelope.scope.kind).toBe("workspace");
 		expect(wsEnvelope.scope.projectCount).toBe(3);

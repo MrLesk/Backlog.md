@@ -22,6 +22,12 @@ import type { TaskReadiness } from "../utils/readiness.ts";
 import { needsFeedback } from "../utils/task-questions.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 
+/**
+ * The `schemaVersion` every `--json` output prints. Removing, renaming or retyping a documented field, or
+ * changing what it means, needs a new version; CLI-INSTRUCTIONS.md lists what changed since version 1.
+ */
+export const JSON_SCHEMA_VERSION = 2;
+
 /** The compact fields of a task-shaped list entry. Draft list entries use them as is; task entries add `isReady`. */
 type CompactTaskJson = {
 	id: string;
@@ -345,36 +351,36 @@ function cutListJson(page: ListPage<unknown>): { total?: number; nextSkip?: numb
 }
 
 export function taskListJson(tasks: TaskSummaryJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "task-list" as const, tasks, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "task-list" as const, tasks, ...cutListJson(page) };
 }
 
 export function draftListJson(drafts: CompactTaskJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "draft-list" as const, drafts, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "draft-list" as const, drafts, ...cutListJson(page) };
 }
 
 export function searchJson(results: SearchResultJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "search" as const, results, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "search" as const, results, ...cutListJson(page) };
 }
 
 export function documentListJson(documents: DocumentSummaryJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "document-list" as const, documents, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "document-list" as const, documents, ...cutListJson(page) };
 }
 
 export function documentSearchJson(results: DocumentSearchResultJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "document-search" as const, results, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "document-search" as const, results, ...cutListJson(page) };
 }
 
 export function decisionListJson(decisions: DecisionSummaryJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "decision-list" as const, decisions, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "decision-list" as const, decisions, ...cutListJson(page) };
 }
 
 export function decisionSearchJson(results: DecisionSearchResultJson[], page: ListPage<unknown>) {
-	return { schemaVersion: 1, kind: "decision-search" as const, results, ...cutListJson(page) };
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "decision-search" as const, results, ...cutListJson(page) };
 }
 
 export function taskViewJson(task: TaskDetail, projectRoot: string) {
 	return {
-		schemaVersion: 1,
+		schemaVersion: JSON_SCHEMA_VERSION,
 		kind: "task-view" as const,
 		task: toTaskDetailsJson(task, projectRoot),
 	};
@@ -391,7 +397,7 @@ export function decisionViewJson(input: Decision | DecisionDetail) {
 			}
 		: {};
 	return {
-		schemaVersion: 1,
+		schemaVersion: JSON_SCHEMA_VERSION,
 		kind: "decision-view" as const,
 		decision: {
 			...toDecisionSummaryJson(decision),
@@ -406,7 +412,7 @@ export function decisionViewJson(input: Decision | DecisionDetail) {
 
 export function documentViewJson(detail: DocumentDetail, projectRoot: string, docsDir: string) {
 	return {
-		schemaVersion: 1,
+		schemaVersion: JSON_SCHEMA_VERSION,
 		kind: "document-view" as const,
 		document: {
 			...toDocumentSummaryJson(detail.document, projectRoot, docsDir),
@@ -487,7 +493,7 @@ export function statisticsJson(snapshot: StatisticsSnapshot, options?: Statistic
 		: undefined;
 
 	return {
-		schemaVersion: 1,
+		schemaVersion: JSON_SCHEMA_VERSION,
 		kind: "statistics" as const,
 		scope: snapshot.scope,
 		...(includeSection("summary") ? { summary: snapshot.summary } : {}),
