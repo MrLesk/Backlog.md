@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatDependencyCleanupMessage, type VacatedIdCleanupReport } from "../../utils/dependency-graph";
+import { formatVacatedIdCleanupMessage, type VacatedIdCleanupReport } from "../../utils/task-links";
 import { SuccessToast } from "../components/SuccessToast";
 
 export type ReportDependencyCleanup = (taskId: string, report: VacatedIdCleanupReport) => void;
@@ -14,7 +14,7 @@ export function useDependencyCleanupNotice() {
 	}, [notice]);
 
 	const onDependencyCleanup: ReportDependencyCleanup = (taskId, report) => {
-		const message = formatDependencyCleanupMessage(taskId, report);
+		const message = formatVacatedIdCleanupMessage(taskId, report);
 		if (message) setNotice({ message });
 	};
 	return {

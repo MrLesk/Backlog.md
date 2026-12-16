@@ -230,6 +230,41 @@ export function resolveMilestoneId(
 }
 
 /**
+ * How a task or draft loses the archived milestone `deleted`, whose file is being deleted: the record
+ * without its milestone, or null when it keeps it. `activeMilestones` and `archivedMilestones` are
+ * every milestone file as it is now, the deleted file included.
+ *
+ * A record loses its milestone only when its stored value names the deleted milestone now and names
+ * no milestone once the deleted file is gone. Both are resolved with {@link resolveMilestoneId}, as
+ * task views resolve them. So an ID, a numeric alias or a unique title of the deleted milestone is
+ * removed. A value that another file still answers to is kept: a title that an active milestone of the
+ * same name takes, or, when a second file holds the same ID after a merge, that ID and that file's
+ * title.
+ */
+export function deletedMilestoneRemover(
+	deleted: MilestoneRef,
+	activeMilestones: MilestoneRef[],
+	archivedMilestones: MilestoneRef[],
+): (record: Task) => Task | null {
+	// Resolving reads only IDs and titles, so leaving out one archived file with the deleted
+	// milestone's ID and title leaves the same milestones as leaving out the deleted file itself.
+	const deletedIndex = archivedMilestones.findIndex(
+		(milestone) => milestoneKey(milestone.id) === milestoneKey(deleted.id) && milestone.title === deleted.title,
+	);
+	const remainingArchived = archivedMilestones.filter((_, index) => index !== deletedIndex);
+	const remainingIds = new Set(
+		[...activeMilestones, ...remainingArchived].map((milestone) => milestoneKey(milestone.id)),
+	);
+	return (record) => {
+		if (!record.milestone) return null;
+		const namedNow = resolveMilestoneId(record.milestone, activeMilestones, archivedMilestones);
+		if (milestoneKey(namedNow) !== milestoneKey(deleted.id)) return null;
+		const namedOnceDeleted = resolveMilestoneId(record.milestone, activeMilestones, remainingArchived);
+		return remainingIds.has(milestoneKey(namedOnceDeleted)) ? null : { ...record, milestone: undefined };
+	};
+}
+
+/**
  * Resolve a stored milestone ID, alias, or title to its human-readable milestone title.
  */
 export function resolveMilestoneLabel(

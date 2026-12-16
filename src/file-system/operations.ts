@@ -2924,41 +2924,15 @@ ${description || `Milestone: ${title}`}`,
 		}
 	}
 
-	async deleteArchivedMilestone(identifier: string): Promise<{
-		success: boolean;
-		filePath?: string;
-		content?: string;
-		milestone?: Milestone;
-		isActive?: boolean;
-	}> {
-		const normalized = identifier.trim();
-		if (!normalized) {
-			return { success: false };
-		}
-
+	/** The archived milestone file an ID, numeric alias or title names, or null when none does. */
+	async findArchivedMilestone(identifier: string): Promise<{ filePath: string; milestone: Milestone } | null> {
 		try {
-			const milestoneMatch = await this.findMilestoneFile(normalized, "archived");
-			if (!milestoneMatch) {
-				const activeMatch = await this.findMilestoneFile(normalized, "active");
-				if (activeMatch) {
-					return {
-						success: false,
-						milestone: activeMatch.milestone,
-						isActive: true,
-					};
-				}
-				return { success: false };
-			}
-
-			await unlink(milestoneMatch.filepath);
-			return {
-				success: true,
-				filePath: milestoneMatch.filepath,
-				content: milestoneMatch.content,
-				milestone: milestoneMatch.milestone,
-			};
-		} catch (_error) {
-			return { success: false };
+			const match = await this.findMilestoneFile(identifier, "archived");
+			return match && { filePath: match.filepath, milestone: match.milestone };
+		} catch (error) {
+			// A project that never archived a milestone has no archive folder.
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw error;
 		}
 	}
 

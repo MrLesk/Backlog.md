@@ -57,10 +57,10 @@ import type {
 	TaskUpdateInput,
 } from "../../types/index.ts";
 import { findDecisionById } from "../../utils/decision-id.ts";
-import type { VacatedIdCleanupReport } from "../../utils/dependency-graph.ts";
 import { findDocumentBySelector } from "../../utils/document-id.ts";
 import { isAmbiguousIdError, RecordRefusedError } from "../../utils/entity-id.ts";
 import { resolveTaskById } from "../../utils/task-id.ts";
+import type { VacatedIdCleanupReport } from "../../utils/task-links.ts";
 import { type BrowserSnapshot, browserSnapshot } from "./browser-snapshot.ts";
 import { projectPageBase } from "./workspace.ts";
 
@@ -116,6 +116,13 @@ export function readDemotionFailureCause(error: unknown): DemotionFailureCause |
 /** Demoting or deleting vacates a task ID: the report names the records that lost a reference to it and those that keep one. */
 export interface TaskVacancyResponse extends VacatedIdCleanupReport {
 	success: boolean;
+}
+
+/** A deleted milestone. The report names the tasks and drafts that lost it and those that keep it. */
+export interface MilestoneDeleteResponse extends VacatedIdCleanupReport {
+	success: boolean;
+	milestone?: Milestone | null;
+	message?: string;
 }
 
 export type TaskUpdateRequest = Omit<Partial<Task>, "milestone" | "dueDate"> &
@@ -1006,7 +1013,7 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async deleteMilestone(id: string): Promise<{ success: boolean; milestone?: Milestone | null; message?: string }> {
+	async deleteMilestone(id: string): Promise<MilestoneDeleteResponse> {
 		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}/delete`, {
 			method: "POST",
 		});

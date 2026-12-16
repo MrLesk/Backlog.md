@@ -74,3 +74,42 @@ export function withoutVacatedTaskLinks(task: Task, vacatedTaskId: string): Task
 
 	return { ...task, dependencies: sanitizedDependencies, references: sanitizedReferences };
 }
+
+/**
+ * A record that still links to a vacated record because the cleanup could not tell which record it
+ * is: several files claim its ID, or its stored ID does not name its own file. The second case names
+ * the file, because the record's ID is the problem.
+ */
+export type NotCleanedRecord =
+	| { reason: "several-files-claim-id"; id: string; claimingFiles: number }
+	| { reason: "id-does-not-match-file-name"; fileName: string };
+
+/**
+ * What deleting or demoting a record did to the tasks and drafts that linked to it. `cleanedTaskIds`
+ * names the records that lost the link. `notCleaned` names the records that keep it, with the reason.
+ */
+export interface VacatedIdCleanupReport {
+	cleanedTaskIds: string[];
+	notCleaned: NotCleanedRecord[];
+}
+
+function describeNotCleaned(record: NotCleanedRecord): string {
+	if (record.reason === "several-files-claim-id") return `${record.id} (${record.claimingFiles} files claim this ID)`;
+	return `${record.fileName} (its ID does not match its file name)`;
+}
+
+/**
+ * The lines naming the records a vacated ID, such as TASK-3 or m-2, was removed from, and the records
+ * it could not be removed from. Every surface says it in the same words, and says nothing when no
+ * other record linked to the ID.
+ */
+export function formatVacatedIdCleanupMessage(vacatedId: string, report: VacatedIdCleanupReport): string | null {
+	const lines: string[] = [];
+	if (report.cleanedTaskIds.length > 0) {
+		lines.push(`Removed references to ${vacatedId} from ${report.cleanedTaskIds.join(", ")}`);
+	}
+	if (report.notCleaned.length > 0) {
+		lines.push(`Not cleaned: ${report.notCleaned.map(describeNotCleaned).join(", ")}`);
+	}
+	return lines.length > 0 ? lines.join("\n") : null;
+}

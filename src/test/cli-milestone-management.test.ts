@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { $ } from "bun";
 import { MilestoneHandlers } from "../core/milestones.ts";
 import { Core } from "../index.ts";
@@ -307,5 +308,147 @@ describe("CLI milestone management", () => {
 		expect(del.exitCode).toBe(0);
 		expect(del.stdout.toString()).toContain('Deleted archived milestone "Release Alpha" (m-0).');
 		expect(await core.filesystem.listArchivedMilestones()).toHaveLength(0);
+	});
+
+	describe("deleting a milestone that tasks and drafts name", () => {
+		/** Run `backlog <args>` in the test project and return what a caller of the CLI sees. */
+		async function backlog(...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+			const result = await $`bun ${[cliPath, ...args]}`.cwd(TEST_DIR).quiet().nothrow();
+			return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+		}
+
+		/** The stored milestone of every task and draft, active or not, by record ID; null when it has none. */
+		async function storedMilestones(core: Core): Promise<Record<string, string | null>> {
+			const { activeTasks, archivedTasks } = await core.filesystem.readWorkingCopyTaskLists();
+			const drafts = [...(await core.filesystem.listDrafts()), ...(await core.filesystem.listArchivedDrafts())];
+			const records = [...activeTasks, ...archivedTasks, ...drafts];
+			return Object.fromEntries(records.map((record) => [record.id, record.milestone ?? null]));
+		}
+
+		/** Store a milestone title in a task file, as older versions did, instead of the milestone ID. */
+		async function storeMilestoneTitle(core: Core, taskId: string, title: string): Promise<void> {
+			const task = await core.filesystem.loadTask(taskId);
+			if (!task) throw new Error(`Expected ${taskId} to exist`);
+			await core.filesystem.saveTask({ ...task, milestone: title });
+		}
+
+		it("removes it from every task and draft that names it by ID or title, so a new milestone with its ID starts empty", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta 2");
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "On the board", "-m", "Beta");
+			await backlog("task", "create", "Finished", "-m", "Beta", "-s", "Done");
+			await backlog("task", "archive", "2");
+			await backlog("task", "create", "Parked", "-m", "Beta");
+			await backlog("task", "archive", "3");
+			await backlog("task", "create", "Older file");
+			await storeMilestoneTitle(core, "task-4", "Beta");
+			await backlog("task", "create", "Similar title", "-m", "Beta 2");
+			await backlog("task", "create", "Idea", "--draft", "-m", "Beta");
+			await backlog("task", "create", "Shelved idea", "--draft", "-m", "Beta");
+			await backlog("draft", "archive", "2");
+			await backlog("milestone", "archive", "Beta");
+
+			const deleted = await backlog("milestone", "delete", "Beta");
+
+			expect(deleted.exitCode).toBe(0);
+			expect(deleted.stdout).toBe(
+				'Deleted archived milestone "Beta" (m-1).\nRemoved references to m-1 from TASK-1, TASK-4, TASK-2, TASK-3, DRAFT-1, DRAFT-2\n',
+			);
+			expect(await storedMilestones(core)).toEqual({
+				"TASK-1": null,
+				"TASK-2": null,
+				"TASK-3": null,
+				"TASK-4": null,
+				"TASK-5": "m-0",
+				"DRAFT-1": null,
+				"DRAFT-2": null,
+			});
+			expect((await backlog("milestone", "add", "Delta")).stdout).toContain('Created milestone "Delta" (m-1).');
+			expect((await backlog("task", "list", "-m", "Delta", "--plain")).stdout).not.toContain("TASK-");
+		});
+
+		it("leaves a stored title that names an active milestone of the same name", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "Planned for the old Beta", "-m", "Beta");
+			await backlog("milestone", "archive", "m-0");
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "Planned for the new Beta");
+			await storeMilestoneTitle(core, "task-2", "Beta");
+
+			const deleted = await backlog("milestone", "delete", "m-0");
+
+			expect(deleted.stdout).toBe('Deleted archived milestone "Beta" (m-0).\nRemoved references to m-0 from TASK-1\n');
+			expect(await storedMilestones(core)).toEqual({ "TASK-1": null, "TASK-2": "Beta" });
+		});
+
+		it("keeps tasks that name a milestone still holding the deleted milestone's ID", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "Planned for Beta", "-m", "Beta");
+			// IDs ignore branches, so a merge can bring in a second file with the same ID.
+			await writeFile(
+				join(TEST_DIR, "backlog", "archive", "milestones", "m-0 - other.md"),
+				'---\nid: m-0\ntitle: "Other"\n---\n\n## Description\n\nMilestone: Other\n',
+			);
+			await backlog("task", "create", "Planned for Other");
+			await storeMilestoneTitle(core, "task-2", "Other");
+			await backlog("task", "create", "Planned for Beta by title");
+			await storeMilestoneTitle(core, "task-3", "Beta");
+
+			const deleted = await backlog("milestone", "delete", "Other");
+
+			expect(deleted.stdout).toBe('Deleted archived milestone "Other" (m-0).\nRemoved references to m-0 from TASK-2\n');
+			expect(await storedMilestones(core)).toEqual({ "TASK-1": "m-0", "TASK-2": null, "TASK-3": "Beta" });
+		});
+
+		it("commits the deletion and every task and draft it changed together", async () => {
+			const core = new Core(TEST_DIR);
+			const config = await core.filesystem.loadConfig();
+			if (!config) throw new Error("Expected test project config to exist");
+			await core.filesystem.saveConfig({ ...config, autoCommit: true });
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "On the board", "-m", "Beta");
+			await backlog("task", "create", "Shelved idea", "--draft", "-m", "Beta");
+			await backlog("draft", "archive", "1");
+			await backlog("milestone", "archive", "Beta");
+			await $`git add -A`.cwd(TEST_DIR).quiet();
+			await $`git commit -m "Set up the project"`.cwd(TEST_DIR).quiet();
+
+			const deleted = await backlog("milestone", "delete", "Beta");
+
+			expect(deleted.exitCode).toBe(0);
+			expect(await core.git.getLastCommitMessage()).toBe("backlog: Delete milestone m-0");
+			const committed = (await $`git show --name-status --format= HEAD`.cwd(TEST_DIR).text()).trim().split("\n");
+			expect(committed.sort()).toEqual([
+				"D\tbacklog/archive/milestones/m-0 - beta.md",
+				"M\tbacklog/archive/drafts/draft-1 - Shelved-idea.md",
+				"M\tbacklog/tasks/task-1 - On-the-board.md",
+			]);
+			expect((await core.git.getStatus()).trim()).toBe("");
+		});
+
+		it("says the milestone was deleted when the commit fails, and keeps the cleaned tasks", async () => {
+			const core = new Core(TEST_DIR);
+			const config = await core.filesystem.loadConfig();
+			if (!config) throw new Error("Expected test project config to exist");
+			await core.filesystem.saveConfig({ ...config, autoCommit: true });
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "On the board", "-m", "Beta");
+			await backlog("milestone", "archive", "Beta");
+			await $`git add -A`.cwd(TEST_DIR).quiet();
+			await $`git commit -m "Set up the project"`.cwd(TEST_DIR).quiet();
+			// Refuse staging the removal of the milestone file, after the delete has already happened.
+			await $`git update-index --skip-worktree -- ${"backlog/archive/milestones/m-0 - beta.md"}`.cwd(TEST_DIR).quiet();
+
+			const deleted = await backlog("milestone", "delete", "Beta");
+
+			expect(deleted.exitCode).toBe(1);
+			expect(deleted.stderr).toContain("Milestone m-0 was deleted, but committing the change failed");
+			expect(await core.filesystem.listArchivedMilestones()).toEqual([]);
+			expect(await storedMilestones(core)).toEqual({ "TASK-1": null });
+			expect(await core.git.getLastCommitMessage()).toBe("Set up the project");
+		});
 	});
 });

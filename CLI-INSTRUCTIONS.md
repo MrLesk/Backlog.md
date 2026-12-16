@@ -374,7 +374,7 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 - `milestone archive` moves the milestone file to the archive. Tasks keep the milestone.
 - `milestone remove` archives the same way and changes tasks on the board only. Completed and archived tasks and drafts keep the milestone. Task handling modes are `clear` (default), `keep`, and `reassign`. `--reassign-to` is required with `reassign` and must name an active milestone.
 - `milestone restore` brings an archived milestone back. It does not undo task changes made by `remove`.
-- `milestone delete` permanently deletes an archived milestone; it cannot be restored. Tasks and drafts that name the milestone keep that value.
+- `milestone delete` permanently deletes an archived milestone; it cannot be restored. It removes the milestone from the tasks and drafts that name it, by ID or title, and prints them.
 
 ## Search
 

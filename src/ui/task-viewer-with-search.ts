@@ -24,7 +24,6 @@ import {
 } from "../formatters/task-plain-text.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
-import { formatDependencyCleanupMessage } from "../utils/dependency-graph.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
@@ -36,6 +35,7 @@ import { hasAnyPrefix } from "../utils/prefix-config.ts";
 import { formatPriorityLabel, getPriorityOptions, normalizePriorityValue } from "../utils/priority-config.ts";
 import { formatReadinessBlockers } from "../utils/readiness.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
+import { formatVacatedIdCleanupMessage } from "../utils/task-links.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { sectionTasks, sortTasks } from "../utils/task-sorting.ts";
 import { attachSubtaskSummaries } from "../utils/task-subtasks.ts";
@@ -1549,7 +1549,7 @@ export async function viewTaskEnhanced(
 			readinessSnapshot = readinessSnapshot?.filter((candidate) => !taskIdsEqual(candidate.id, targetTask.id)) ?? null;
 			removeTaskFromCurrentView(targetTask.id);
 			// The footer puts each " | " segment on its own row when the line does not fit.
-			const cleanup = formatDependencyCleanupMessage(targetTask.id, demotion);
+			const cleanup = formatVacatedIdCleanupMessage(targetTask.id, demotion);
 			const cleanupNotice = cleanup ? ` | ${blessed.helpers.escape(cleanup).split("\n").join(" | ")}` : "";
 			showTransientHelp(` {green-fg}Demoted ${targetTask.id} to Drafts.{/}${cleanupNotice}`);
 		} catch (error) {

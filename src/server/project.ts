@@ -1059,10 +1059,16 @@ export class BrowserProject {
 
 	private async handleDeleteMilestone(milestoneId: string): Promise<Response> {
 		try {
-			const result = await new MilestoneHandlers(this.core).deleteMilestone({ name: milestoneId });
+			const { milestone, message, cleanedTaskIds, notCleaned } = await new MilestoneHandlers(this.core).deleteMilestone(
+				{
+					name: milestoneId,
+				},
+			);
 			this.broadcastDataUpdated("milestones");
-			return Response.json({ success: true, milestone: result.milestone, message: result.message });
+			return Response.json({ success: true, milestone, message, cleanedTaskIds, notCleaned });
 		} catch (error) {
+			// The milestone is gone even though a later step failed, so clients must reload.
+			if (readMovedState(error, "deleteState")) this.broadcastDataUpdated("milestones");
 			return this.milestoneMutationErrorResponse(error, "Error deleting milestone");
 		}
 	}

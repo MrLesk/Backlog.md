@@ -2,6 +2,7 @@ import { type DragEvent, type ReactNode, useEffect, useId, useMemo, useState } f
 import { Link } from "react-router-dom";
 import type { Milestone, MilestoneBucket, Task } from "../../types";
 import { useTaskTextSearch } from "../lib/use-task-text-search";
+import { formatVacatedIdCleanupMessage } from "../../utils/task-links";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -360,8 +361,11 @@ export default function MilestonesPage({
 		if (!window.confirm(t("recordArchive.confirmDelete", { title: milestone.title }))) return;
 		setArchivedBusyId(milestone.id);
 		try {
-			await apiClient.deleteMilestone(milestone.id);
-			showSuccess(t("milestones.deletedSuccess", { name: milestone.title }));
+			const report = await apiClient.deleteMilestone(milestone.id);
+			// The tasks and drafts that lost the milestone are named in the same words as the CLI uses.
+			const cleanup = formatVacatedIdCleanupMessage(milestone.id, report);
+			const deleted = t("milestones.deletedSuccess", { name: milestone.title });
+			showSuccess(cleanup ? `${deleted}\n${cleanup}` : deleted);
 			await onRefreshData?.();
 		} catch (err) {
 			setPageError(err instanceof Error ? err.message : "Failed to delete milestone.");

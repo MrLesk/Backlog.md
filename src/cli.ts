@@ -153,7 +153,6 @@ import { scrollableViewer } from "./ui/tui.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
 import { REMOTE_ACCESS_WARNING } from "./utils/browser-host.ts";
 import { CLEANUP_AGE_OPTIONS } from "./utils/cleanup-age.ts";
-import { formatDependencyCleanupMessage } from "./utils/dependency-graph.ts";
 import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
@@ -198,6 +197,7 @@ import {
 	processAcceptanceCriteriaOptions,
 } from "./utils/task-builders.ts";
 import { buildTaskUpdateInput } from "./utils/task-edit-builder.ts";
+import { formatVacatedIdCleanupMessage } from "./utils/task-links.ts";
 import { canonicalTaskId, LOCAL_TASK_LOOKUP_HINT, taskIdsEqual, taskNotFoundMessage } from "./utils/task-path.ts";
 import { sectionTasks, sortTasks, TASK_SORT_FIELDS } from "./utils/task-sorting.ts";
 import { getTerminalStatus } from "./utils/terminal-status.ts";
@@ -3443,7 +3443,7 @@ addHelpSchema(taskCmd.command("delete <taskId>"), {
 			return;
 		}
 		console.log(`Deleted task ${task.id}`);
-		const cleanupMessage = formatDependencyCleanupMessage(task.id, deletion);
+		const cleanupMessage = formatVacatedIdCleanupMessage(task.id, deletion);
 		if (cleanupMessage) {
 			console.log(cleanupMessage);
 		}
@@ -3494,7 +3494,7 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 			const demotion = task ? await core.demoteTask(task.id) : null;
 			if (task && demotion) {
 				console.log(`Demoted task ${task.id} to draft ${demotion.draft.id}`);
-				const cleanupMessage = formatDependencyCleanupMessage(task.id, demotion);
+				const cleanupMessage = formatVacatedIdCleanupMessage(task.id, demotion);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
 				}
@@ -4011,11 +4011,11 @@ addHelpSchema(milestoneCmd.command("delete <name>"), {
 	arguments: [{ name: "name", description: "Archived milestone ID or title to delete permanently" }],
 	notes: [
 		"Works only on an archived milestone. Deletes its file without a prompt; it cannot be restored.",
-		"Tasks and drafts that name the milestone keep that value.",
+		"Removes the milestone from the tasks and drafts that name it, by ID or title (printing changed records). A task or draft whose ID several files claim, or a draft whose ID does not match its file name, keeps the milestone and is printed as not cleaned.",
 	],
 	examples: ["backlog milestone delete m-1"],
 })
-	.description("permanently delete an archived milestone")
+	.description("permanently delete an archived milestone and remove it from tasks and drafts")
 	.action(async (name: string) => {
 		await runMilestoneMutation((handlers) => handlers.deleteMilestone({ name }));
 	});
