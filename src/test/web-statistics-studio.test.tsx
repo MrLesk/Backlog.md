@@ -170,6 +170,12 @@ describe("Web Statistics Studio 2.0", () => {
 			});
 			expect(document.body.textContent).toContain("Core Loop rigor");
 			expect(document.body.textContent).toContain("Acceptance criteria");
+			// The task list after the Core Loop boxes is named by its caption.
+			const unplannedList = [...document.querySelectorAll("ul")].find((list) => {
+				const captionId = list.getAttribute("aria-labelledby");
+				return captionId && document.getElementById(captionId)?.textContent === "Unplanned in-progress";
+			});
+			expect(unplannedList?.textContent).toContain("BACK-2");
 
 			// Switch to Workload & hotspots tab (shows concurrent collision on src/core)
 			const workloadTab = [...document.querySelectorAll("button[role='tab']")].find((btn) =>
@@ -268,6 +274,15 @@ describe("Web Statistics Studio 2.0", () => {
 			const apiTasks = document.querySelector('a[href="/projects/api/tasks"]');
 			expect(apiTasks?.textContent).toContain("2/3 open");
 			expect(apiTasks?.textContent).toContain("33% done");
+			// The waiting count and the lead time say what they are, as a tooltip and to screen readers.
+			const apiRow = apiTasks?.closest("li");
+			const waiting = apiRow?.querySelector<HTMLAnchorElement>('a[href$="needsFeedback=true"]');
+			expect(waiting?.title).toBe("Waiting on you");
+			expect(waiting?.getAttribute("aria-label")).toBe(`Waiting on you ${waiting?.textContent?.replace("? ", "")}`);
+			const leadTime = apiRow?.querySelector<HTMLElement>('[title="Median lead time"]');
+			expect(leadTime?.textContent).toMatch(/^Median lead time \d+d$/);
+			// The period selector stays on Portfolio.
+			expect([...document.querySelectorAll("button")].some((button) => button.textContent === "30d")).toBe(true);
 
 			// Only projects with open work get a tile. The details must be available even when a tile is small.
 			const tiles = document.querySelectorAll('ul[aria-label="Open tasks by project"] a');

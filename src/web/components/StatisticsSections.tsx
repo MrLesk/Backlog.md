@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
 	formatDurationHoursOrDays,
@@ -183,12 +183,15 @@ export function RefTaskList({
 	priorities,
 	workspaceMode,
 	rightLabel,
+	labelledBy,
 }: {
 	items: readonly StatisticsTaskRef[];
 	statuses: string[];
 	priorities?: string[];
 	workspaceMode?: boolean;
 	rightLabel?: (item: StatisticsTaskRef) => ReactNode;
+	/** Id of the visible caption that names the list for screen readers. */
+	labelledBy?: string;
 }) {
 	const navigate = useNavigate();
 	const addressLocation = useAddressBarLocation();
@@ -240,7 +243,7 @@ export function RefTaskList({
 	};
 
 	return (
-		<ul role="list" className="divide-y divide-line-soft border-t border-line-soft">
+		<ul role="list" aria-labelledby={labelledBy} className="divide-y divide-line-soft border-t border-line-soft">
 			{items.map(renderRow)}
 		</ul>
 	);
@@ -363,12 +366,17 @@ function PortfolioRow({ node, sortKey }: { node: WorkspacePortfolioNode; sortKey
 					{node.waitingCount > 0 && (
 						<a
 							href={`${tasksHref}?needsFeedback=true`}
+							title={t("stats.waitingOnYou")}
+							aria-label={`${t("stats.waitingOnYou")} ${node.waitingCount}`}
 							className="rounded-chip bg-you-bg px-1.5 py-0.5 font-medium text-you hover:underline focus-ring"
 						>
 							{`? ${node.waitingCount}`}
 						</a>
 					)}
-					<span>{t("stats.daysShort", { days: node.medianLeadTimeDays })}</span>
+					<span title={t("stats.medianLeadTime")}>
+						<span className="sr-only">{`${t("stats.medianLeadTime")} `}</span>
+						{t("stats.daysShort", { days: node.medianLeadTimeDays })}
+					</span>
 				</div>
 			</div>
 		</li>
@@ -850,6 +858,7 @@ export function DeliveryAndRigorTabView({
 }) {
 	const { t } = useI18n();
 	const navigate = useNavigate();
+	const unplannedCaptionId = useId();
 	const { delivery, distributions, rigor, records, summary } = snapshot;
 	const routeScope: StatisticsRouteScope = { workspaceMode, scopeId };
 
@@ -940,7 +949,11 @@ export function DeliveryAndRigorTabView({
 					</div>
 					{rigor.unplannedInProgressTasks.items.length > 0 && (
 						<div className="mt-4">
+							<p id={unplannedCaptionId} className="mb-2 panel-gutter text-xs font-medium text-ink-2">
+								{t("stats.unplannedWip")}
+							</p>
 							<RefTaskList
+								labelledBy={unplannedCaptionId}
 								items={rigor.unplannedInProgressTasks.items.slice(0, 6)}
 								statuses={statuses}
 								priorities={priorities}
