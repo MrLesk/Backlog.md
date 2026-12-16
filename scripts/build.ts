@@ -15,6 +15,8 @@ const executablePath = process.env.BACKLOG_BUILD_EXECUTABLE_PATH;
 if (!outdir && target && !executablePath) {
 	throw new Error("Cross-target builds require a checksum-verified BACKLOG_BUILD_EXECUTABLE_PATH");
 }
+const hostTarget = `bun-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+const useAot = Bun.semver.satisfies(Bun.version, ">=1.5.0") && (!target || target === hostTarget);
 const outputDirectory = outdir ?? dirname(outfile);
 
 if (outputDirectory !== ".") {
@@ -30,12 +32,14 @@ const result = await Bun.build({
 		"process.env.NODE_ENV": JSON.stringify("production"),
 	},
 	plugins: [tailwind],
+	features: ["embedded-browser"],
 	...(outdir
 		? { outdir }
 		: {
 				format: "esm",
-				bytecode: true,
+				bytecode: !useAot,
 				compile: {
+					...(useAot ? { aot: true, trim: true } : {}),
 					outfile,
 					autoloadBunfig: false,
 					autoloadDotenv: false,

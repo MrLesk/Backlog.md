@@ -61,9 +61,17 @@ That npm copy still contains ip-address 10.7.2
 
 ## Standalone Builds
 
-`bun run build` produces a standalone executable with ESM bytecode. Bytecode
-reduces parsing work at startup, at the cost of a larger executable. Release
-builds use the same settings for every supported target.
+`bun run build` produces a standalone executable. CI and release workflows
+build and test it on the target operating system and CPU architecture.
+Bun 1.5 and later use [ahead-of-time compilation](https://bun.com/docs/compiler)
+(AOT) on a matching host. AOT compiles code before startup, and
+[trimming](https://bun.com/docs/compiler/size) removes unused runtime features.
+Bun 1.4 builds and cross-target builds use ESM bytecode.
+
+The build embeds the browser files and sets the `embedded-browser` flag.
+Only a source run of `backlog browser export` needs the browser builder.
+Run `bun scripts/smoke-compiled-build.ts dist/backlog "$(bun -p 'require("./package.json").version')"`
+to check the packaged CLI, static export and live browser.
 
 For cross compilation, run `node scripts/prepare-bun-runtime.cjs <target>` with
 patched Node first, then set `BACKLOG_BUILD_EXECUTABLE_PATH` to its printed

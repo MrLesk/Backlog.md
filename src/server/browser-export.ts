@@ -1,3 +1,4 @@
+import { feature } from "bun:bundle";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import lockfile from "proper-lockfile";
@@ -152,7 +153,8 @@ async function loadBrowserSnapshot(
 type BrowserAsset = { name: string; contents: Blob };
 
 async function loadBrowserAssets(): Promise<{ html: string; assets: BrowserAsset[] }> {
-	if (browserBundle.files) {
+	if (feature("embedded-browser")) {
+		if (!browserBundle.files) throw new Error("The browser bundle has no files.");
 		return {
 			html: await Bun.file(resolve(import.meta.dir, browserBundle.index)).text(),
 			assets: browserBundle.files

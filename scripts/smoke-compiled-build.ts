@@ -244,6 +244,10 @@ try {
 		"The task edit did not persist its title and metadata.",
 	);
 
+	await run([executable, "browser", "export", "site", "--tasks"], smokeRoot);
+	const snapshot = await readFile(join(smokeRoot, "site", "index.html"), "utf8");
+	assert(snapshot.includes(edited.task.title), "The exported browser is missing the saved task.");
+
 	const port = await findAvailablePort();
 	const browserServer = Bun.spawn([executable, "browser", "--no-open", "--non-interactive", "--port", String(port)], {
 		cwd: smokeRoot,

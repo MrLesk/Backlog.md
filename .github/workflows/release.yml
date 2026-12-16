@@ -170,7 +170,7 @@ jobs:
         include:
           - os: ubuntu-latest
             target: bun-linux-x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: bun-linux-arm64
           - os: macos-26-intel
             target: bun-darwin-x64
@@ -178,7 +178,7 @@ jobs:
             target: bun-darwin-arm64
           - os: windows-latest
             target: bun-windows-x64
-          - os: ubuntu-latest
+          - os: windows-11-arm
             target: bun-windows-arm64
     runs-on: ${{ matrix.os }}
     env:
@@ -192,7 +192,7 @@ jobs:
         with:
           node-version: 26.13.1
       - name: Install checksum-verified Bun
-        run: node scripts/prepare-bun-runtime.cjs
+        run: node scripts/prepare-bun-runtime.cjs "${{ matrix.target }}"
       - uses: actions/cache@v6.1.0
         id: cache
         with:
@@ -202,9 +202,6 @@ jobs:
             ${{ runner.os }}-${{ matrix.target }}-bun-${{ env.BUN_VERSION }}-
       - shell: bash
         run: bun install --cafile "$SSL_CERT_FILE" --frozen-lockfile
-      - name: Prepare checksum-verified target runtime
-        shell: bash
-        run: node scripts/prepare-bun-runtime.cjs "${{ matrix.target }}"
       - name: Compile standalone binary
         shell: bash
         run: |
@@ -226,8 +223,7 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: bash scripts/sign-macos.sh "dist/$BIN"
         shell: bash
-      - name: Test the signed macOS CLI
-        if: startsWith(matrix.target, 'bun-darwin-')
+      - name: Smoke-test release binary
         run: bun scripts/smoke-compiled-build.ts "dist/$BIN" "${GITHUB_REF#refs/tags/v}"
         shell: bash
       - name: Check build output and move binary
