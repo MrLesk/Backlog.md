@@ -6,10 +6,11 @@ import { JSON_SCHEMA_VERSION, printJson } from "../formatters/json-output.ts";
 import { formatFlow } from "../formatters/task-flow.ts";
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
+import { commandWorkspaceRead } from "./subproject-read.ts";
 
 export async function runTaskFlow(root: string, workspace: boolean, json: boolean, milestone?: string) {
 	const scopes = workspace
-		? await loadReadableScopes(root)
+		? await loadReadableScopes(commandWorkspaceRead(root))
 		: [{ id: process.env.BACKLOG_ACTIVE_SUBPROJECT ?? ".", root }];
 	const projects = [];
 	for (const scope of scopes) {

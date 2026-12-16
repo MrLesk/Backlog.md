@@ -16,8 +16,8 @@ import {
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
 	type ScopedTask,
+	type WorkspaceRead,
 } from "../core/superproject-queries.ts";
-import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import {
 	decisionListJson,
 	decisionSearchJson,
@@ -54,6 +54,16 @@ import { watchTaskLists } from "./watch-json.ts";
 
 export { resolveSuperprojectDecisionForView, resolveSuperprojectDocumentForView, resolveSuperprojectTaskForView };
 
+/**
+ * The read for a command that prints the projects of the workspace at `workspaceRoot`. With
+ * `--project <parent>`, the startup hook in src/cli.ts sets BACKLOG_SUPERPROJECT_ROOT to the workspace
+ * the command ran in and the command reads the parent as a workspace; the rows then name projects as
+ * that workspace does, so every printed name works as a `--project` value where the command ran.
+ */
+export function commandWorkspaceRead(workspaceRoot: string): WorkspaceRead {
+	return { root: workspaceRoot, namedFrom: process.env.BACKLOG_SUPERPROJECT_ROOT };
+}
+
 export interface ListExecutionMode {
 	outputMode: ReadOutputMode;
 	listWindow: ListWindow;
@@ -84,16 +94,16 @@ function formatWorkspaceTasksPlain(collected: ScopedTask[], listWindow: ListWind
 }
 
 async function watchWorkspaceTasks(
-	workspaceRoot: string,
+	workspace: WorkspaceRead,
 	options: OptionValues,
 	outputMode: "json" | "plain",
 	listWindow: ListWindow,
 ): Promise<void> {
 	await watchTaskLists(
-		async () => (await loadReadableScopes(workspaceRoot)).map((scope) => scope.root),
+		async () => (await loadReadableScopes(workspace)).map((scope) => scope.root),
 		async () => {
 			// A refused option prints its message instead of a list, as in a project.
-			const collected = await reportRefusal(() => collectSuperprojectTasks(workspaceRoot, options));
+			const collected = await reportRefusal(() => collectSuperprojectTasks(workspace, options));
 			if (!collected) return undefined;
 			if (outputMode === "json") {
 				return formatJson(workspaceTaskListJson(collected, listWindow));
@@ -111,14 +121,13 @@ async function watchWorkspaceTasks(
  * counts as a project. Projects the workspace cannot read are skipped without a message, because the list or search
  * that follows already reports them.
  */
-async function printDuplicateTaskIdWarnings(workspaceRoot: string): Promise<boolean> {
-	const readableProjects = (await resolveSubprojectTree(workspaceRoot)).filter((project) => !project.error);
-	const projects: WorkspaceProject[] = [{ id: ".", path: workspaceRoot }, ...readableProjects];
+async function printDuplicateTaskIdWarnings(workspace: WorkspaceRead): Promise<boolean> {
+	const projects = await loadReadableScopes(workspace, { unreadable: "skip" });
 	let hasDuplicateIds = false;
 	for (const project of projects) {
-		const groups = await findLocalDuplicateTaskIds(new Core(project.path, { workspaceRoot }));
+		const groups = await findLocalDuplicateTaskIds(new Core(project.root, { workspaceRoot: workspace.root }));
 		if (groups.length === 0) continue;
-		const doctorCommand = `backlog --project ${project.treePath ?? project.id} doctor`;
+		const doctorCommand = `backlog --project ${project.treePath} doctor`;
 		console.error(`${formatScopeTag(project)} ${formatDuplicateTaskIdWarning(groups, doctorCommand)}`);
 		process.exitCode = 1;
 		hasDuplicateIds = true;
@@ -131,9 +140,10 @@ export async function runSuperprojectTaskList(
 	options: OptionValues,
 	listOutput: ListExecutionMode,
 ): Promise<void> {
+	const workspace = commandWorkspaceRead(workspaceRoot);
 	// The duplicate warning comes first, as in a project. The options are checked by every project's
 	// own query when the tasks are collected below.
-	const hasDuplicateIds = await printDuplicateTaskIdWarnings(workspaceRoot);
+	const hasDuplicateIds = await printDuplicateTaskIdWarnings(workspace);
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (options.watch) {
 		if (!options.json && !options.plain) {
@@ -142,7 +152,7 @@ export async function runSuperprojectTaskList(
 			return;
 		}
 		const watchFormat = listOutput.outputMode === "json" ? "json" : "plain";
-		await watchWorkspaceTasks(workspaceRoot, options, watchFormat, listOutput.listWindow);
+		await watchWorkspaceTasks(workspace, options, watchFormat, listOutput.listWindow);
 		return;
 	}
 
@@ -153,7 +163,7 @@ export async function runSuperprojectTaskList(
 		return;
 	}
 
-	const collected = await reportRefusal(() => collectSuperprojectTasks(workspaceRoot, options));
+	const collected = await reportRefusal(() => collectSuperprojectTasks(workspace, options));
 	if (!collected) return;
 	if (listOutput.outputMode === "json") {
 		printJson(workspaceTaskListJson(collected, listOutput.listWindow));
@@ -173,7 +183,8 @@ export async function runSuperprojectSearch(
 	// filters in its own search when the hits are collected below.
 	const types = await reportRefusal(async () => parseSearchTypes(options));
 	if (!types) return;
-	const hasDuplicateIds = types.includes("task") && (await printDuplicateTaskIdWarnings(workspaceRoot));
+	const workspace = commandWorkspaceRead(workspaceRoot);
+	const hasDuplicateIds = types.includes("task") && (await printDuplicateTaskIdWarnings(workspace));
 	if (hasDuplicateIds && listOutput.outputMode === "json") return;
 	if (listOutput.outputMode === "interactive") {
 		const { runSuperprojectSearchTui } = await import("../ui/superproject-tui.ts");
@@ -182,7 +193,7 @@ export async function runSuperprojectSearch(
 		return;
 	}
 
-	const hits = await reportRefusal(() => collectSuperprojectSearchHits(workspaceRoot, query, options, types));
+	const hits = await reportRefusal(() => collectSuperprojectSearchHits(workspace, query, options, types));
 	if (!hits) return;
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(hits, listOutput.listWindow);
@@ -212,7 +223,11 @@ export async function runSuperprojectDraftList(
 ): Promise<void> {
 	const sortField = await reportRefusal(async () => parseDraftSort(options.sort));
 	if (!sortField) return;
-	const collected = await collectSuperprojectDrafts(workspaceRoot, sortField, Boolean(options.archived));
+	const collected = await collectSuperprojectDrafts(
+		commandWorkspaceRead(workspaceRoot),
+		sortField,
+		Boolean(options.archived),
+	);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toCompactTaskJson(entry.draft)));
@@ -237,7 +252,7 @@ export async function runSuperprojectDocumentList(
 	options: { archived?: boolean; labels?: unknown; search?: unknown },
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const collected = await collectSuperprojectDocuments(workspaceRoot, options);
+	const collected = await collectSuperprojectDocuments(commandWorkspaceRead(workspaceRoot), options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) =>
@@ -264,7 +279,7 @@ export async function runSuperprojectDecisionList(
 	options: { archived?: boolean; status?: unknown; search?: unknown },
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const collected = await collectSuperprojectDecisions(workspaceRoot, options);
+	const collected = await collectSuperprojectDecisions(commandWorkspaceRead(workspaceRoot), options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toDecisionSummaryJson(entry.decision)));
@@ -290,7 +305,7 @@ export async function runSuperprojectDocumentSearch(
 	options: { limit?: number },
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const collected = await collectSuperprojectDocumentSearch(workspaceRoot, query, options);
+	const collected = await collectSuperprojectDocumentSearch(commandWorkspaceRead(workspaceRoot), query, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) =>
@@ -319,7 +334,7 @@ export async function runSuperprojectDecisionSearch(
 	options: { limit?: number; status?: unknown },
 	listOutput: ListExecutionMode,
 ): Promise<void> {
-	const collected = await collectSuperprojectDecisionSearch(workspaceRoot, query, options);
+	const collected = await collectSuperprojectDecisionSearch(commandWorkspaceRead(workspaceRoot), query, options);
 	if (listOutput.outputMode === "json") {
 		const page = selectListWindow(collected, listOutput.listWindow);
 		const entries = page.items.map((entry) => toWorkspaceEntryJson(entry, toDecisionSearchResultJson(entry.result)));

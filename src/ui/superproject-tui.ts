@@ -144,6 +144,9 @@ export async function runSuperprojectTasksTui(
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
 	let filterChoices = await buildSubtreeFilterChoices(superprojectRoot);
+	// The view shows superprojectRoot as its own workspace: its project filter and the session it opens
+	// use the keys superprojectRoot gives its projects, so its rows are named from it too.
+	const workspace = { root: superprojectRoot };
 
 	let subprojectFilter = "";
 	let searchText = typeof initialOptions.search === "string" ? initialOptions.search : "";
@@ -152,7 +155,7 @@ export async function runSuperprojectTasksTui(
 
 	const loadRows = () =>
 		collectSuperprojectTasks(
-			superprojectRoot,
+			workspace,
 			{
 				...initialOptions,
 				search: searchText || undefined,
@@ -389,8 +392,11 @@ export async function runSuperprojectSearchTui(
 	const rootConfig = await new Core(superprojectRoot).filesystem.loadConfig({ useCache: false });
 	const rootTitle = rootConfig?.projectName || "Workspace";
 	let queryText = (initialQuery ?? "").trim();
+	// The view shows superprojectRoot as its own workspace and opens tasks by the keys it gives its
+	// projects, so its rows are named from it.
+	const workspace = { root: superprojectRoot };
 	let hits = await backgroundRefresh.run(true, () =>
-		collectSuperprojectSearchHits(superprojectRoot, queryText, options, types),
+		collectSuperprojectSearchHits(workspace, queryText, options, types),
 	);
 
 	type SearchRoute = { type: "quit" } | { type: "overview" } | { type: "open-task"; hit: ScopedSearchHit };
@@ -448,7 +454,7 @@ export async function runSuperprojectSearchTui(
 		let settled = false;
 		const stopWatching = watchTerminalWorkspace(superprojectRoot, async () => {
 			const text = queryText;
-			const next = await collectSuperprojectSearchHits(superprojectRoot, text, options, types);
+			const next = await collectSuperprojectSearchHits(workspace, text, options, types);
 			if (settled || text !== queryText) return;
 			const selected = hits[hitList.selected ?? 0];
 			hits = next;
@@ -492,7 +498,7 @@ export async function runSuperprojectSearchTui(
 			editing = false;
 			if (next !== null) {
 				queryText = next;
-				hits = await collectSuperprojectSearchHits(superprojectRoot, queryText, options, types);
+				hits = await collectSuperprojectSearchHits(workspace, queryText, options, types);
 				renderAll();
 				syncPreview();
 			}

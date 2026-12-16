@@ -22,6 +22,7 @@ import {
 import { registerInstructionsCommand } from "./commands/instructions.ts";
 import { reportRefusal } from "./commands/report-refusal.ts";
 import {
+	commandWorkspaceRead,
 	resolveSuperprojectDecisionForView,
 	resolveSuperprojectDocumentForView,
 	resolveSuperprojectTaskForView,
@@ -3285,7 +3286,7 @@ async function handleSuperprojectTaskView(
 	taskId: string,
 	outputMode: ReadOutputMode,
 ): Promise<void> {
-	const resolved = await resolveSuperprojectTaskForView(superprojectRoot, taskId);
+	const resolved = await resolveSuperprojectTaskForView(commandWorkspaceRead(superprojectRoot), taskId);
 	if (resolved.kind === "not-found") {
 		console.error(`Task ${taskId} not found across workspace projects.`);
 		process.exitCode = 1;
@@ -3309,7 +3310,7 @@ async function handleSuperprojectTaskView(
 		return;
 	}
 	const { openSubprojectUnifiedSession } = await import("./ui/superproject-session.ts");
-	await openSubprojectUnifiedSession(superprojectRoot, resolved.scope.id, "task-detail", resolved.task);
+	await openSubprojectUnifiedSession(superprojectRoot, resolved.scope.localId, "task-detail", resolved.task);
 }
 
 addHelpSchema(taskCmd.command("view <taskId>"), {
@@ -4760,7 +4761,7 @@ function registerRecordCommands(parent: Command) {
 			try {
 				const initialContext = await findBacklogContext(await requireRuntimeCwd());
 				if (initialContext?.kind === "workspace") {
-					const resolved = await resolveSuperprojectDocumentForView(initialContext.root, docId);
+					const resolved = await resolveSuperprojectDocumentForView(commandWorkspaceRead(initialContext.root), docId);
 					if (resolved.kind === "not-found") {
 						console.error(`Document ${docId} not found across workspace projects.`);
 						process.exitCode = 1;
@@ -5008,7 +5009,10 @@ function registerRecordCommands(parent: Command) {
 			if (!mode) return;
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
 			if (initialContext?.kind === "workspace") {
-				const resolved = await resolveSuperprojectDecisionForView(initialContext.root, decisionId);
+				const resolved = await resolveSuperprojectDecisionForView(
+					commandWorkspaceRead(initialContext.root),
+					decisionId,
+				);
 				if (resolved.kind === "not-found") {
 					console.error(`Decision ${decisionId} not found across workspace projects.`);
 					process.exitCode = 1;

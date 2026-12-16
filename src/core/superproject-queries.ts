@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { mapWorkspaceProjects, resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type {
 	Decision,
@@ -26,7 +27,14 @@ import {
 } from "./project-list-queries.ts";
 import { loadSearchListItems, type SearchListItem, type TaskListItem } from "./task-detail.ts";
 
+/**
+ * One project a workspace read covers. `id` and `treePath` are the names its rows print, as WorkspaceRead
+ * says, so they are keys only in the workspace that gave them; `root` is the project's folder, which is
+ * how code reaches the project.
+ */
 export interface ReadableSubprojectScope {
+	/** Key within the workspace being read, for opening its local terminal session. */
+	localId: string;
 	id: string;
 	treePath: string;
 	root: string;
@@ -136,12 +144,56 @@ export function searchResultLabel(result: SearchResult): { id: string; title: st
 	return { id: record.id, title: record.title };
 }
 
+/**
+ * The workspace a workspace read covers, and where its rows take their project names from.
+ * `root` is the workspace whose own records and mounted projects are read; without `namedFrom` its
+ * own records are named `.` and each mounted project by its key and tree path in `root`.
+ * `namedFrom` is the workspace the command ran in, when that is not `root`: `backlog --project
+ * <parent>` reads the parent as a workspace, and its rows are named as the workspace where the command
+ * ran names those projects, so every printed name works as a `--project` value there. The CLI builds
+ * this with commandWorkspaceRead (src/commands/subproject-read.ts).
+ */
+export interface WorkspaceRead {
+	root: string;
+	namedFrom?: string;
+}
+
+type ProjectName = Pick<ReadableSubprojectScope, "id" | "treePath">;
+
+/**
+ * Names the project in a folder as the workspace at `namedFrom` names it, or by the name it is given
+ * when that workspace does not mount the folder (its own root, or no `namedFrom`). Folders are
+ * compared by their real path, so a project mounted through a symbolic link is still found.
+ */
+async function projectNamer(namedFrom: string | undefined) {
+	const names = new Map<string, ProjectName>();
+	for (const entry of namedFrom ? await resolveSubprojectTree(namedFrom) : []) {
+		names.set(await realFolder(entry.path), { id: entry.id, treePath: entry.treePath ?? entry.id });
+	}
+	return async (folder: string, ownName: ProjectName): Promise<ProjectName> =>
+		names.get(await realFolder(folder)) ?? ownName;
+}
+
+async function realFolder(folder: string): Promise<string> {
+	return await realpath(folder).catch(() => folder);
+}
+
+/**
+ * The projects a workspace read covers: the workspace's own records first, then its mounted projects
+ * in configuration order, each named as WorkspaceRead says. `subprojectFilter` is a project key or tree
+ * path in `root`, or `.` for the workspace's own records; it narrows the read to that project and the
+ * projects it mounts. A project that cannot be read is skipped with a warning, skipped silently, or
+ * refused, as `unreadable` says.
+ */
 export async function loadReadableScopes(
-	superprojectRoot: string,
-	subprojectFilter?: string,
-	requireComplete = false,
+	workspace: WorkspaceRead,
+	{
+		subprojectFilter,
+		unreadable = "warn",
+	}: { subprojectFilter?: string; unreadable?: "warn" | "skip" | "refuse" } = {},
 ): Promise<ReadableSubprojectScope[]> {
-	const entries: WorkspaceProject[] = await resolveSubprojectTree(superprojectRoot);
+	const entries: WorkspaceProject[] = await resolveSubprojectTree(workspace.root);
+	const nameOf = await projectNamer(workspace.namedFrom === workspace.root ? undefined : workspace.namedFrom);
 	let allowedIds: Set<string> | null = null;
 	if (subprojectFilter && subprojectFilter !== ".") {
 		const target = entries.find((item) => item.id === subprojectFilter || item.treePath === subprojectFilter);
@@ -154,22 +206,23 @@ export async function loadReadableScopes(
 
 	const scopes: ReadableSubprojectScope[] = [];
 	if (!subprojectFilter || subprojectFilter === ".") {
-		scopes.push({ id: ".", treePath: ".", root: superprojectRoot });
+		scopes.push({ localId: ".", ...(await nameOf(workspace.root, { id: ".", treePath: "." })), root: workspace.root });
 	}
 	if (subprojectFilter === ".") return scopes;
 
 	for (const entry of entries) {
 		if (allowedIds && !allowedIds.has(entry.id)) continue;
+		const name = await nameOf(entry.path, { id: entry.id, treePath: entry.treePath ?? entry.id });
 		if (entry.error) {
-			const reason = `Cannot read project ${entry.treePath ?? entry.id}. ${entry.error}`;
-			if (requireComplete)
+			const reason = `Cannot read project ${name.treePath}. ${entry.error}`;
+			if (unreadable === "refuse")
 				throw new RecordRefusedError(`${reason} Pass --project <project> to choose a readable project.`);
-			console.warn(reason);
+			if (unreadable === "warn") console.warn(reason);
 			continue;
 		}
 		scopes.push({
-			id: entry.id,
-			treePath: entry.treePath ?? entry.id,
+			...name,
+			localId: entry.id,
 			root: entry.path,
 			name: entry.name,
 			isSuperproject: entry.isSuperproject,
@@ -252,12 +305,12 @@ async function prepareEachProject<P>(
  * limited across projects. Throws RecordRefusedError when the options are refused, as a project does.
  */
 export async function collectSuperprojectTasks(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	options: TaskListOptions = {},
 	subprojectFilter?: string,
 ): Promise<ScopedTask[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const projects = await prepareEachProject(superprojectRoot, scopes, async (core) => {
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
+	const projects = await prepareEachProject(workspace.root, scopes, async (core) => {
 		const query = await parseTaskListQuery(core, options);
 		const parentTaskId = query.parent ? await findParentTask(core, query.parent) : undefined;
 		return { query, parentTaskId };
@@ -328,14 +381,14 @@ export async function collectSuperprojectTasks(
  * `parseSearchTypes`, which the command runs once. Throws RecordRefusedError when a filter is refused.
  */
 export async function collectSuperprojectSearchHits(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	query: string | undefined,
 	options: SearchCommandOptions,
 	types: SearchResultType[],
 	subprojectFilter?: string,
 ): Promise<ScopedSearchHit[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
-	const projects = await prepareEachProject(superprojectRoot, scopes, (core) => parseSearchQuery(core, options, types));
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
+	const projects = await prepareEachProject(workspace.root, scopes, (core) => parseSearchQuery(core, options, types));
 	const collected = await collectRows(projects, async (project) => {
 		const config = await project.core.fs.loadConfig();
 		const projectName = project.name ?? config?.projectName ?? project.id;
@@ -363,13 +416,13 @@ export async function collectSuperprojectSearchHits(
 
 /** The drafts `draft list` lists at a workspace root: each project's drafts as the project lists them, in project order. */
 export async function collectSuperprojectDrafts(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	sortField: string,
 	archived: boolean,
 ): Promise<ScopedDraft[]> {
-	const scopes = await loadReadableScopes(superprojectRoot);
+	const scopes = await loadReadableScopes(workspace);
 	return collectRows(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const config = await core.filesystem.loadConfig();
 		const drafts = await readDraftList(core, archived, sortField);
 		return drafts.map((draft) => ({
@@ -393,12 +446,12 @@ export type ResolvedSuperprojectTask =
 	| { kind: "ambiguous"; subprojects: string[] };
 
 export async function resolveSuperprojectTaskForView(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	taskId: string,
 ): Promise<ResolvedSuperprojectTask> {
-	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const localTasks = await core.queryTasks();
 		const task = await core.getTaskWithSubtasks(taskId, localTasks, { refreshCrossBranch: false });
 		return task ? { scope, core, task, localTasks } : null;
@@ -440,15 +493,15 @@ function decisionMatchesFilter(decision: Decision, statuses: string[], needle: s
 }
 
 export async function collectSuperprojectDocuments(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	options: { archived?: boolean; labels?: unknown; search?: unknown } = {},
 	subprojectFilter?: string,
 ): Promise<ScopedDocument[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
 	const labels = parseListOption(options.labels);
 	const needle = cleanTextOption(options.search);
 	return collectRows<ScopedDocument>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
@@ -467,15 +520,15 @@ export async function collectSuperprojectDocuments(
 }
 
 export async function collectSuperprojectDecisions(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	options: { archived?: boolean; status?: unknown; search?: unknown } = {},
 	subprojectFilter?: string,
 ): Promise<ScopedDecision[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
 	const statuses = parseListOption(options.status);
 	const needle = cleanTextOption(options.search);
 	return collectRows<ScopedDecision>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const config = await core.fs.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
@@ -492,14 +545,14 @@ export async function collectSuperprojectDecisions(
 }
 
 export async function collectSuperprojectDocumentSearch(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	query: string,
 	options: { limit?: number } = {},
 	subprojectFilter?: string,
 ): Promise<ScopedDocumentSearchHit[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
 	const collected = await collectRows<ScopedDocumentSearchHit>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const hits = await core.searchRecords({ query, types: ["document"] });
@@ -520,15 +573,15 @@ export async function collectSuperprojectDocumentSearch(
 }
 
 export async function collectSuperprojectDecisionSearch(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	query: string,
 	options: { limit?: number; status?: unknown } = {},
 	subprojectFilter?: string,
 ): Promise<ScopedDecisionSearchHit[]> {
-	const scopes = await loadReadableScopes(superprojectRoot, subprojectFilter);
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
 	const statuses = parseListOption(options.status);
 	const collected = await collectRows<ScopedDecisionSearchHit>(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const config = await core.filesystem.loadConfig();
 		const projectName = scope.name ?? config?.projectName ?? scope.id;
 		const hits = await core.searchRecords({ query, types: ["decision"] });
@@ -556,12 +609,12 @@ export type ResolvedSuperprojectDocument =
 	| { kind: "ambiguous"; subprojects: string[] };
 
 export async function resolveSuperprojectDocumentForView(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	docSelector: string,
 ): Promise<ResolvedSuperprojectDocument> {
-	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const document = await core.getDocument(docSelector);
 		if (!document) return null;
 		const config = await core.fs.loadConfig();
@@ -592,12 +645,12 @@ export type ResolvedSuperprojectDecision =
 	| { kind: "ambiguous"; subprojects: string[] };
 
 export async function resolveSuperprojectDecisionForView(
-	superprojectRoot: string,
+	workspace: WorkspaceRead,
 	decisionId: string,
 ): Promise<ResolvedSuperprojectDecision> {
-	const scopes = await loadReadableScopes(superprojectRoot, undefined, true);
+	const scopes = await loadReadableScopes(workspace, { unreadable: "refuse" });
 	const rows = await mapWorkspaceProjects(scopes, async (scope) => {
-		const core = new Core(scope.root, { workspaceRoot: superprojectRoot });
+		const core = new Core(scope.root, { workspaceRoot: workspace.root });
 		const decision = await core.getDecisionForView(decisionId);
 		if (!decision) return null;
 		const config = await core.fs.loadConfig();

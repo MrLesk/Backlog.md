@@ -815,6 +815,67 @@ describe("unknown --project value", () => {
 	});
 });
 
+describe("lists scoped to a parent project with --project", () => {
+	it("names every project as the folder where the command ran names it", async () => {
+		// Commerce mounts shop, and both number their tasks WK-1, so `task view WK-1` finds two projects.
+		const shop = await createProject("commerce/shop", ["To Do", "Done"]);
+		const commerce = await createProject("commerce", ["To Do", "Done"]);
+		await addConfiguredSubprojects(join(root, "commerce"), ["./shop"]);
+		const platform = new Core(root);
+		await initializeFilesystemTestProject(platform, "Platform");
+		await addConfiguredSubprojects(root, ["./commerce"]);
+		for (const project of [platform, commerce, shop]) {
+			await project.createTaskFromInput({ title: "Cart rollout" });
+			await project.createTaskFromInput({ title: "Cart idea", status: "Draft" });
+			await project.createDocumentFromInput({ title: "Cart guide", content: "How the cart works." });
+			await project.createDecisionFromInput({ title: "Keep the cart" });
+		}
+		type Entry = { project: string; treePath: string; projectName: string };
+		const projectFields = (entries: Entry[]) =>
+			entries.map(({ project, treePath, projectName }) => JSON.stringify({ project, treePath, projectName })).sort();
+
+		// With --project commerce, each row is named as the unscoped list at the root names it.
+		const reads = [
+			{ args: ["task", "list"], entries: "tasks" },
+			{ args: ["draft", "list"], entries: "drafts" },
+			{ args: ["doc", "list"], entries: "documents" },
+			{ args: ["decision", "list"], entries: "decisions" },
+			{ args: ["search", "cart"], entries: "results" },
+		];
+		for (const { args, entries } of reads) {
+			const everyProject: Entry[] = (await cli(root, ...args, "--json")).json()[entries];
+			const scoped = await cli(root, "--project", "commerce", ...args, "--json");
+			expect(scoped.exitCode, scoped.stderr.toString()).toBe(0);
+			expect(projectFields(scoped.json()[entries]), args.join(" ")).toEqual(
+				projectFields(everyProject.filter((entry) => entry.project !== ".")),
+			);
+		}
+
+		// The plain tags are the JSON tree paths, and each selects its project with --project from the root.
+		const scopedTasks: Entry[] = (await cli(root, "--project", "commerce", "task", "list", "--json")).json().tasks;
+		const plain = await cli(root, "--project", "commerce", "task", "list", "--plain");
+		const tags = plain
+			.text()
+			.trim()
+			.split("\n")
+			.map((row) => row.slice(1, row.indexOf("]")));
+		expect(tags).toEqual(scopedTasks.map((entry) => entry.treePath));
+		for (const entry of scopedTasks) {
+			const selected = await cli(root, "--project", entry.treePath, "config", "get", "projectName");
+			expect(selected.text().trim()).toBe(entry.projectName);
+		}
+
+		const flow = (await cli(root, "--project", "commerce", "task", "flow", "--json")).json();
+		expect(flow.projects.map((project: { project: string }) => project.project)).toEqual(["commerce", "shop"]);
+		const ambiguous = await cli(root, "--project", "commerce", "task", "view", "WK-1", "--plain");
+		expect(ambiguous.stderr.toString()).toContain("Task WK-1 exists in multiple projects (commerce, shop).");
+
+		// Inside the parent's own folder, the parent is the workspace, so its own records stay ".".
+		const inCommerce = (await cli(join(root, "commerce"), "task", "list", "--json")).json();
+		expect(inCommerce.tasks.map((entry: Entry) => entry.treePath)).toEqual([".", "shop"]);
+	});
+});
+
 describe("workspace filters", () => {
 	/**
 	 * A workspace root with two projects, api and web, that both number their tasks WK-1, WK-2, ... and
@@ -981,6 +1042,6 @@ describe("workspace filters", () => {
 		});
 
 		// The terminal view's project filter narrows the rows. A parent outside the chosen projects lists nothing.
-		expect(await collectSuperprojectTasks(root, { parent: apiOnlyParentId }, "web")).toEqual([]);
+		expect(await collectSuperprojectTasks({ root }, { parent: apiOnlyParentId }, "web")).toEqual([]);
 	});
 });

@@ -130,8 +130,8 @@ async function buildWorkspaceRecordIndexResponse(targetRoot: string, req: Reques
 
 	if (scope === "all") {
 		const [scopedDocs, scopedDecisions] = await Promise.all([
-			collectSuperprojectDocuments(targetRoot, { archived }),
-			collectSuperprojectDecisions(targetRoot, { archived }),
+			collectSuperprojectDocuments({ root: targetRoot }, { archived }),
+			collectSuperprojectDecisions({ root: targetRoot }, { archived }),
 		]);
 		return Response.json({
 			docs: scopedDocs.map((entry) => ({
