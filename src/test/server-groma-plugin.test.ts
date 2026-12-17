@@ -107,6 +107,24 @@ describe("embedded Groma requests", () => {
 		},
 	);
 
+	it.each([
+		["/projects/storefront/events", "*/*"],
+		["/startup-events", "text/event-stream"],
+	])("keeps both sides of %s open while idle until the browser disconnects", async (path, accept) => {
+		const { host, upstream } = createProxy();
+		const disableTimeout = mock(() => {});
+		const browser = new AbortController();
+		const request = new Request(pluginUrl + path, { headers: { Accept: accept }, signal: browser.signal });
+		await host.proxyRequest(request, disableTimeout);
+
+		expect(disableTimeout).toHaveBeenCalledWith(request);
+		const options = upstream.mock.calls[0]?.[1];
+		expect(options).toHaveProperty("timeout", false);
+		expect(options?.signal?.aborted).toBe(false);
+		browser.abort();
+		expect(options?.signal?.aborted).toBe(true);
+	});
+
 	it("keeps the active viewer origin and preserves the project path and query", async () => {
 		const { host, upstream } = createProxy();
 		const path = "/projects/storefront/?embed=backlog&component=shop%3A%3Acart";
@@ -115,6 +133,7 @@ describe("embedded Groma requests", () => {
 		const [url, options] = upstream.mock.calls[0] ?? [];
 		expect(String(url)).toBe(viewerOrigin + path);
 		expect(options?.redirect).toBe("manual");
+		expect(options).not.toHaveProperty("timeout", false);
 		expect(await response.text()).toBe("map");
 	});
 });
