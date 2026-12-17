@@ -109,8 +109,7 @@ export interface LoadWorkspaceStatisticsOptions {
 }
 
 export type LoadedStatisticsInput =
-	| { kind: "project"; input: ProjectStatisticsInput }
-	| { kind: "workspace"; input: WorkspaceStatisticsInput };
+	{ kind: "project"; input: ProjectStatisticsInput } | { kind: "workspace"; input: WorkspaceStatisticsInput };
 
 export async function readWorkspaceStatisticsInput(
 	rootOrConfigPath: string,

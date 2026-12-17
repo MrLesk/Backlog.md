@@ -23,8 +23,7 @@ import { createScopedKeyBinder, type MountedTabController, type ShellTabContext 
 type MilestoneViewFilter = "active" | "completed" | "archived";
 
 type DisplayMilestoneEntry =
-	| { kind: "bucket"; bucket: MilestoneBucket; entity?: Milestone }
-	| { kind: "archived"; entity: Milestone };
+	{ kind: "bucket"; bucket: MilestoneBucket; entity?: Milestone } | { kind: "archived"; entity: Milestone };
 
 export async function mountMilestonesTab(ctx: ShellTabContext): Promise<MountedTabController> {
 	const theme = getTuiTheme();

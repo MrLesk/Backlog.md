@@ -39,9 +39,7 @@ interface TaskIdentityGroup {
 }
 
 export type TaskIdentityResolution =
-	| { status: "found"; task: Task }
-	| { status: "ambiguous"; candidates: string[] }
-	| { status: "not-found" };
+	{ status: "found"; task: Task } | { status: "ambiguous"; candidates: string[] } | { status: "not-found" };
 
 /**
  * A mutation can also land on a task that exists only in the archive, which is read-only. That

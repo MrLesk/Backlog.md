@@ -6,8 +6,7 @@ import { sortTasks } from "../utils/task-sorting.ts";
 import type { TaskListItem } from "./task-detail.ts";
 
 type FlowIdentity =
-	| { ambiguous: true; title?: never; status?: never }
-	| ({ ambiguous: false } & Pick<Task, "title" | "status">);
+	{ ambiguous: true; title?: never; status?: never } | ({ ambiguous: false } & Pick<Task, "title" | "status">);
 
 export type FlowNode = FlowIdentity &
 	Pick<Task, "id" | "priority" | "milestone"> &

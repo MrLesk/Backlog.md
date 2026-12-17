@@ -20,20 +20,20 @@
     "backlog.md-windows-x64": "*"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.11",
     "@clack/core": "1.6.0",
     "@clack/prompts": "1.9.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
     "@types/bun": "1.4.4",
     "@types/jsdom": "30.0.0",
-    "@types/node": "26.6.6",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@uiw/react-markdown-preview": "5.2.1",
     "bun-plugin-tailwind": "0.1.2",
@@ -42,16 +42,16 @@
     "gray-matter": "4.0.3",
     "husky": "9.1.7",
     "jsdom": "31.0.1",
-    "lint-staged": "17.6.1",
+    "lint-staged": "17.7.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-to-string": "4.0.0",
-    "mermaid": "12.3.0",
+    "mermaid": "13.0.0",
     "neo-neo-bblessed": "2.0.1",
     "picocolors": "1.1.1",
     "proper-lockfile": "4.1.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.6",
+    "react-router-dom": "7.18.8",
     "react-tooltip": "6.0.13",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
@@ -109,6 +109,6 @@
     "neo-neo-bblessed@2.0.1": "patches/neo-neo-bblessed@2.0.1.patch"
   },
   "overrides": {
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.3"
   }
 }

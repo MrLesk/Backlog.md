@@ -3,15 +3,7 @@ import { getTuiTheme, tuiFg, tuiPill } from "../theme.ts";
 import type { BoxInterface, ElementInterface, MouseEventData, ScreenInterface } from "../tui.ts";
 
 export type TuiTabId =
-	| "overview"
-	| "kanban"
-	| "tasks"
-	| "milestones"
-	| "drafts"
-	| "docs"
-	| "decisions"
-	| "statistics"
-	| "settings";
+	"overview" | "kanban" | "tasks" | "milestones" | "drafts" | "docs" | "decisions" | "statistics" | "settings";
 
 export interface TuiTabSpec {
 	readonly id: TuiTabId;

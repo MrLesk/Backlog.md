@@ -232,13 +232,7 @@ interface ActiveBranchSnapshot {
 }
 
 export type TuiTaskEditFailureReason =
-	| "not_found"
-	| "read_only"
-	| "editor_failed"
-	| "unsaved"
-	| "identity_conflict"
-	| "unreadable"
-	| "ambiguous";
+	"not_found" | "read_only" | "editor_failed" | "unsaved" | "identity_conflict" | "unreadable" | "ambiguous";
 
 export interface TuiTaskEditResult {
 	changed: boolean;

@@ -1,7 +1,5 @@
 export type BrowserLoadingState =
-	| { type: "loading"; message: string | null }
-	| { type: "loaded" }
-	| { type: "error"; message: string };
+	{ type: "loading"; message: string | null } | { type: "loaded" } | { type: "error"; message: string };
 
 export function parseBrowserLoadingState(value: unknown): BrowserLoadingState | null {
 	try {

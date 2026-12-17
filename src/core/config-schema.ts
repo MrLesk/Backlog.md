@@ -313,8 +313,7 @@ function managedOrInitRefusal(key: string): string[] | null {
 }
 
 export type CliConfigSetResult =
-	| { ok: true; next: BacklogConfig; requiresEditorValidation?: string }
-	| { ok: false; errorLines: string[] };
+	{ ok: true; next: BacklogConfig; requiresEditorValidation?: string } | { ok: false; errorLines: string[] };
 
 const CLI_BOOLEAN_FIELDS = [
 	"autoOpenBrowser",
