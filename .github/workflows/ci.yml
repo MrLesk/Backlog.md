@@ -30,7 +30,8 @@ jobs:
             test_workers: 4
           - os: windows-latest
             test_profile: platform
-            test_workers: 4
+            # Several files start concurrent Git processes. Four workers can exhaust the test timeout.
+            test_workers: 2
     runs-on: ${{ matrix.os }}
     steps:
       - &secure-tls
