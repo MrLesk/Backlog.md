@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="268" height="48" viewBox="0 0 268 48" role="img" aria-label="Explore Backlog 2.0 live">
-  <rect x="1" y="1" width="266" height="46" rx="10" fill="#00C0C9"/>
-  <text x="24" y="29.5" fill="#08121B" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="650">Explore Backlog 2.0 live</text>
-  <path d="M226 24h18m-6-6 6 6-6 6" fill="none" stroke="#08121B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="48" viewBox="0 0 244 48" role="img" aria-label="Explore the live board">
+  <rect x="1" y="1" width="242" height="46" rx="10" fill="#00C0C9"/>
+  <text x="24" y="29.5" fill="#08121B" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="650">Explore the live board</text>
+  <path d="M202 24h18m-6-6 6 6-6 6" fill="none" stroke="#08121B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

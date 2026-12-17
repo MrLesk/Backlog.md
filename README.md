@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/lockup-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/lockup-light.svg">
-    <img src=".github/assets/lockup-light.svg" alt="Backlog.md 2.0" width="340">
+    <img src=".github/assets/lockup-light.svg" alt="Backlog.md" width="300">
   </picture>
 </p>
 
@@ -28,17 +28,17 @@
     <source media="(prefers-color-scheme: dark)" type="image/gif" srcset=".github/assets/web-dark.gif">
     <source media="(prefers-color-scheme: light)" type="image/webp" srcset=".github/assets/web-light.webp">
     <source media="(prefers-color-scheme: light)" type="image/gif" srcset=".github/assets/web-light.gif">
-    <img src=".github/assets/web-light.gif" alt="Backlog.md 2.0 Web Studio walking through a multi-repo workspace: Waiting for you inbox, inline agent Q&A side panel, All tasks List and dependency Flow, Kanban Board, embedded Groma C4 architecture map, and Statistics Studio 2.0" width="100%">
+    <img src=".github/assets/web-light.gif" alt="Backlog.md Web Studio walking through a multi-repo workspace: Overview and Waiting for you inbox, inline agent Q&A side panel, All tasks List and dependency Flow, Kanban Board, embedded Groma C4 architecture map, and Statistics" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://mrlesk.github.io/Backlog.md/backlog/"><img src=".github/assets/explore-live-backlog.svg" alt="Explore Backlog 2.0 live" width="268" height="48"></a>
+  <a href="https://mrlesk.github.io/Backlog.md/backlog/"><img src=".github/assets/explore-live-backlog.svg" alt="Explore the live board" width="244" height="48"></a>
 </p>
 
 <p align="center">
   <a href="https://mrlesk.github.io/Backlog.md/architecture/auto/">Live Groma architecture map</a> &middot;
-  <a href="MIGRATING-TO-2.0.md">Upgrading from 1.x? Read the 2.0 migration guide</a>
+  <a href="MIGRATING-TO-2.0.md">Upgrading from 1.x?</a>
 </p>
 
 Backlog.md turns any repository or multi-repo workspace into a **self-contained project board, review inbox, and dependency studio** backed by plain Markdown files in Git. Every task, implementation plan, architectural decision, and document lives alongside your code and stays legible to humans, teams, and every coding agent.
@@ -47,7 +47,7 @@ Backlog.md turns any repository or multi-repo workspace into a **self-contained 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/workflow-dark.png">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/workflow-light.png">
-    <img src=".github/assets/workflow-light.png" alt="Backlog.md 2.0 four-step core loop: 01 Spec (Review #1), 02 Plan and Waiting for you Q&A (Review #2), 03 Execute in dependency Flow (Review #3), 04 Durable Git Markdown ledger across CLI, 9-Tab TUI, and Web Studio 2.0" width="100%">
+    <img src=".github/assets/workflow-light.png" alt="Backlog.md four-step core loop: 01 Spec (Review #1), 02 Plan and Waiting for you Q&A (Review #2), 03 Execute in dependency Flow (Review #3), 04 Durable Git Markdown ledger across CLI, Terminal Kanban, and Web Studio" width="100%">
   </picture>
 </p>
 
@@ -70,24 +70,22 @@ Afterwards, completed tasks remain in Git as a permanent record of what was buil
 
 ---
 
-## What's new in 2.0
+## What you get
 
-Backlog.md 2.0 is the biggest rewrite since launch: a rebuilt Web Studio, a 9-tab Terminal UI, multi-repo workspaces, dependency Flow, and a canonical CLI-first workflow for humans and agents alike.
-
-- <img src=".github/assets/features/inbox.svg" width="20" height="20" alt=""> **Waiting for you inbox.** Open agent questions (`backlog task ask`), proposed architectural decisions, and pending drafts surface in one prioritized review queue so human decisions never get buried in chat logs. Promote any answered question straight into an ADR with `backlog task promote-answer`.
-- <img src=".github/assets/features/flow.svg" width="20" height="20" alt=""> **Dependency Flow & Ready filter.** View open work ordered by dependency steps across the Web UI (**Tasks &rarr; Flow**), 9-tab TUI (`V`), and CLI (`backlog task flow`). See what is ready right now, what blocks a task, and what completing it unlocks.
-- <img src=".github/assets/features/workspaces.svg" width="20" height="20" alt=""> **Multi-repo Workspaces.** Point `backlog.config.yml` at child repositories (or run `backlog workspace add`) to get a unified **Workspace Overview**, cross-repo **All tasks**, repository lineage badges, and `--project` scoping without restarting the server.
-- <img src=".github/assets/features/architecture.svg" width="20" height="20" alt=""> **Embedded Groma C4 Architecture.** When a project has a `groma/` architecture bundle, Backlog.md embeds the interactive isometric C4 map directly inside the Web UI sidebar with live task pins and one-click jumping between components and tasks.
-- <img src=".github/assets/features/tui.svg" width="20" height="20" alt=""> **9-tab Terminal UI.** Run `backlog` or `backlog board` for a full-screen workspace console covering Overview, Kanban, Tasks, Milestones, Drafts, Docs, ADRs, Statistics, and Settings, with keyboard-first switching (`Tab`, `1`-`9`, `R`, `V`, `Ctrl+G`).
-- <img src=".github/assets/features/statistics.svg" width="20" height="20" alt=""> **Statistics Studio 2.0 & 9 UI languages.** Inspect portfolio health, velocity bars, bottlenecks, and open-task treemaps in Light or Dark mode, localized across English, Español, Français, Deutsch, Português (Brasil), Italiano, 日本語, 简体中文, and 한국어.
-- <img src=".github/assets/features/markdown.svg" width="20" height="20" alt=""> **Canonical CLI & versioned JSON v2.** Agents and scripts share one zero-overhead CLI with `schemaVersion: 2` JSON envelopes (`--json`), live `--watch` streaming, open-AC completion guards (`--force`), and separated `backlog/completed/` vs. `backlog/archive/` lifecycles.
-- <img src=".github/assets/features/local.svg" width="20" height="20" alt=""> **Static HTML export & zero lock-in.** Export a standalone, read-only Backlog web app for GitHub Pages or GitLab Pages with `backlog browser export`, keeping every record as portable YAML-frontmatter Markdown in Git (or filesystem-only with `--no-git`).
+- <img src=".github/assets/features/inbox.svg" width="20" height="20" alt=""> **Waiting for you inbox.** Agent questions (`backlog task ask`), proposed ADRs, and drafts surface in one review queue; promote answered questions straight into decisions with `backlog task promote-answer`.
+- <img src=".github/assets/features/flow.svg" width="20" height="20" alt=""> **Dependency Flow & Ready filter.** Inspect open work by dependency step in the Web UI (**Tasks &rarr; Flow**), TUI (`V`), or CLI (`backlog task flow`) to see what is ready now and what completing a task unlocks.
+- <img src=".github/assets/features/workspaces.svg" width="20" height="20" alt=""> **Multi-repo workspaces.** Mount child repos in `backlog.config.yml` (or via `backlog workspace add`) for a unified Overview, cross-repo **All tasks**, and `--project` scoping.
+- <img src=".github/assets/features/architecture.svg" width="20" height="20" alt=""> **Embedded Groma C4 architecture.** Embed a live interactive C4 map inside the Web UI sidebar with bidirectional links between tasks and the components they touch.
+- <img src=".github/assets/features/tui.svg" width="20" height="20" alt=""> **Terminal Kanban & 9-tab TUI.** Run `backlog board` or `backlog` for a keyboard-first terminal board covering Overview, Kanban, Tasks, Milestones, Drafts, Docs, ADRs, Statistics, and Settings.
+- <img src=".github/assets/features/statistics.svg" width="20" height="20" alt=""> **Statistics & 9 UI languages.** Track portfolio health, bottlenecks, and open-task treemaps in Light or Dark mode across EN, ES, FR, DE, PT-BR, IT, JA, ZH-CN, and KO.
+- <img src=".github/assets/features/markdown.svg" width="20" height="20" alt=""> **CLI & structured JSON.** Humans, scripts, and agents share one CLI with versioned `--json` envelopes, live `--watch` streaming, open-AC completion guards (`--force`), and separated `completed/` vs. `archive/` lifecycles.
+- <img src=".github/assets/features/local.svg" width="20" height="20" alt=""> **Static HTML export & zero lock-in.** Export a standalone read-only web app with `backlog browser export`, backed by plain YAML-frontmatter Markdown in Git (or `--no-git`).
 
 ---
 
 ## Three surfaces, one Markdown ledger
 
-### Web Studio 2.0
+### Web Studio
 
 Launch `backlog browser` for the full visual studio: **Waiting for you** inbox, tonal Kanban columns with drag-and-drop and milestone swimlanes, interactive **Flow** dependency steps, slide-over task side panels with shareable URLs (`/board?label=bug&task=TASK-42`), Docs & ADRs with Mermaid diagrams, and live Light/Dark mode.
 
@@ -95,18 +93,18 @@ Launch `backlog browser` for the full visual studio: **Waiting for you** inbox, 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/flow-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/flow-light.webp">
-    <img src=".github/assets/flow-light.webp" alt="Backlog.md 2.0 All tasks Flow view showing dependency steps and ready independent tasks across multiple repositories" width="100%">
+    <img src=".github/assets/flow-light.webp" alt="Backlog.md All tasks Flow view showing dependency steps and ready independent tasks across multiple repositories" width="100%">
   </picture>
 </p>
 
 <details>
-<summary>Preview Statistics Studio 2.0 (Portfolio health, velocity bars, and open-task treemap)</summary>
+<summary>Preview Statistics (Portfolio health, velocity bars, and open-task treemap)</summary>
 <br>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/stats-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/stats-light.webp">
-    <img src=".github/assets/stats-light.webp" alt="Backlog.md 2.0 Statistics Studio showing multi-repo portfolio health, velocity sparklines, and open tasks treemap" width="100%">
+    <img src=".github/assets/stats-light.webp" alt="Backlog.md Statistics view showing multi-repo portfolio health, velocity sparklines, and open tasks treemap" width="100%">
   </picture>
 </p>
 </details>
@@ -119,11 +117,11 @@ Stay in your shell with `backlog board` (or `backlog`). Paint a live Kanban boar
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tui-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/tui-light.webp">
-    <img src=".github/assets/tui-light.webp" alt="Backlog.md 2.0 Terminal Kanban board inside the 9-tab TUI showing To Do, In Progress, and Done columns with live filters and acceptance-criteria progress" width="100%">
+    <img src=".github/assets/tui-light.webp" alt="Backlog.md Terminal Kanban board inside the 9-tab TUI showing To Do, In Progress, and Done columns with live filters and acceptance-criteria progress" width="100%">
   </picture>
 </p>
 
-### Canonical CLI & JSON v2
+### CLI & structured JSON
 
 Every interactive workflow maps 1:1 to deterministic CLI commands with non-interactive, versioned JSON output for agents and scripts:
 
@@ -134,7 +132,7 @@ backlog task ask BACK-42 "Should invalid promo codes clear when cart quantity ch
 backlog task answer BACK-42 1 "Keep code visible with an inline warning."
 backlog task promote-answer BACK-42 1
 
-# Inspect execution order and stream structured JSON v2
+# Inspect execution order and stream structured JSON
 backlog task flow
 backlog task list --ready --json | jq '.tasks[].id'
 backlog task list --json --watch
@@ -175,12 +173,12 @@ backlog init "Personal Planning" --no-git
 
 Everything lives as plain YAML-frontmatter Markdown in `backlog/`, `.backlog/`, or any custom project-relative path configured in `backlog.config.yml`. Task IDs use a configurable prefix (`backlog init --task-prefix`): the default is `TASK-1`, while this repository uses `BACK-1`.
 
-### 3. Launch Web Studio or TUI
+### 3. Launch Web Studio or Terminal Kanban
 
 ```bash
 backlog browser             # Starts local Web Studio on 127.0.0.1 (auto-opens browser)
 backlog browser --port 8080 # Custom port (--no-open keeps browser closed)
-backlog                     # Opens the 9-tab Terminal UI
+backlog board               # Opens the Terminal Kanban board
 ```
 
 To keep the Web UI running as an auto-starting local service, see [Running Backlog.md as a Service](backlog/docs/doc-003%20-%20Running-Backlog-Browser-as-a-Service.md).
@@ -199,12 +197,9 @@ Backlog.md works out of the box with Claude Code, Codex, Cursor, Kiro, Gemini CL
 
 Moving a task to Done while acceptance criteria or Definition of Done items remain unchecked requires `--force`, preventing silent sign-offs. During cleanup, `backlog task archive` (or `backlog cleanup`) moves finished tasks to `backlog/completed/` (`backlog task list --completed`) and canceled or duplicate tasks to `backlog/archive/tasks/`. Both preserve IDs and dependency links, stay readable with `backlog task view`, and can be returned with `backlog task restore`. `backlog task delete` removes an archived unfinished task directly and requires `--force` for completed records.
 
-> [!TIP]
-> **Upgrading from Backlog.md 1.x?** The 1.x `backlog mcp` server was retired in favor of the canonical CLI (`backlog agent-instructions`). Opening `backlog` or `backlog browser` automatically refreshes older managed blocks in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md`. See [MIGRATING-TO-2.0.md](MIGRATING-TO-2.0.md) for the full checklist.
-
 ---
 
-## Multi-repo Workspaces
+## Multi-repo workspaces
 
 List relative repository paths under `projects` in `backlog.config.yml` (or `backlog/config.yml`), or run `backlog workspace add ./services/api ./apps/web`, to turn any parent folder into a **workspace**:
 
