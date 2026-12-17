@@ -1,14 +1,14 @@
 ---
 id: BACK-1082
 title: Refresh Backlog libraries and preserve document and browser behavior
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-17T06:48:57Z'
-updated_date: '2026-12-17T07:14:49Z'
+updated_date: '2026-12-17T07:20:41Z'
 field_updated_at:
-  status: '2026-12-17T06:49:17.385Z'
-  content: '2026-12-17T07:14:49.671Z'
+  status: '2026-12-17T07:20:41.389Z'
+  content: '2026-12-17T07:20:41.389Z'
 labels: []
 dependencies: []
 references:
@@ -39,6 +39,10 @@ workflow_history:
     status: In Progress
   - at: '2026-12-17T07:14:49Z'
     checked: {ac: [1, 2, 3], dod: [1, 2, 3]}
+  - at: '2026-12-17T07:20:41Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [4]}
 ---
 
 ## Description
@@ -52,7 +56,7 @@ The release build uses older runtime and development libraries. Check their stab
 - [x] #1 Check each external library against the registry, update supported versions and explain any retained pins.
 - [x] #2 Keep Markdown metadata and diagram rendering working through the upgraded dependencies.
 - [x] #3 Keep the official Bun pin, existing dependency patches and reproducible Bun and Nix inputs in sync.
-- [ ] #4 Verify the updated checkout with local checks, packaging and platform CI.
+- [x] #4 Verify the updated checkout with local checks, packaging and platform CI.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -80,4 +84,12 @@ The js-yaml 5.6.0 trial failed an owned timestamp round-trip and no longer suppl
 The Mermaid 13 CDN entry tried to fetch diagram modules missing from the executable. Importing the package bundles them. Disabling the rotating palette restores sequence actor colors. Tested 11 diagrams in Chromium, toggled the theme on the open document, checked literal HTML labels and confirmed a malformed diagram does not prevent subsequent diagrams from rendering.
 
 Local checks passed on macOS arm64 with the pinned Bun. Types, Biome, three trust checks, the compiled CLI smoke test, 1,752 non-DOM tests, 288 DOM tests and all 13 separately run interactive tests passed. Repeated the browser and packaging checks on the Bun 1.5 preview. Twelve paired Backlog and Groma shutdown cases left no processes or listening ports. Code review found no blocking issues. Platform CI follows the direct push.
+
+All ten platform checks for 0db219bd passed, including tests on macOS, Linux and Windows, CLI builds and smoke tests on six targets, and Nix packaging. See https://github.com/MrLesk/Backlog.md/actions/runs/49999093690. The exported site also rendered all 11 diagrams in both themes from a nested static directory with external requests blocked, using both the pinned build and the 1.5 preview.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Updated eight Backlog libraries and their compatible indirect dependencies. Bundled Mermaid 13 for live and exported diagrams. Preserved Markdown metadata with js-yaml 4.3.3. Local tests and all platform checks passed. Recheck jsdom after changing the official Bun pin.
+<!-- SECTION:FINAL_SUMMARY:END -->
