@@ -491,6 +491,7 @@ export class GromaPluginHost {
 		const accept = req.headers.get("accept");
 		if (accept) headers.set("accept", accept);
 
+		// The browser connection and the fetch to Groma have separate idle timers.
 		const isEventStream = accept?.includes("text/event-stream") || suffix.endsWith("/events");
 		if (isEventStream) disableTimeout?.(req);
 
@@ -499,6 +500,7 @@ export class GromaPluginHost {
 			headers,
 			body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
 			redirect: "manual",
+			timeout: !isEventStream,
 			signal: req.signal,
 		});
 

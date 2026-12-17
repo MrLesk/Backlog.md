@@ -237,6 +237,8 @@ describe.skipIf(isWindows)("launcher signal handling", () => {
 		const fixture = await startShutdownOwner("pending");
 		fixture.launcher.kill("SIGKILL");
 		await waitUntil(() => !isRunning(fixture.binaryPid), "browser to exit after launcher loss", 3000);
+		// The browser can exit before the last cleanup message reaches the reader.
+		await fixture.closed();
 		expect(fixture.output()).toContain("cleanup completed");
 	});
 
