@@ -111,15 +111,15 @@ Launch `backlog browser` for the full visual studio: **Waiting for you** inbox, 
 </p>
 </details>
 
-### 9-tab Terminal UI
+### Terminal Kanban & 9-tab TUI
 
-Stay in your shell with `backlog` (or `backlog board`). Move across all nine tabs with `Tab` or `1`-`9`, press `R` to switch workspace projects, `V` to inspect Flow, and `Ctrl+G` inside any task to inspect linked architecture.
+Stay in your shell with `backlog board` (or `backlog`). Paint a live Kanban board with filters, keyboard navigation (`←→/↑↓`, `M` to move, `E` to edit, `V` for Flow), move across all nine tabs with `Tab` or `1`-`9`, press `R` to switch workspace projects, and press `Ctrl+G` inside any task to inspect linked architecture.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tui-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/tui-light.webp">
-    <img src=".github/assets/tui-light.webp" alt="Backlog.md 2.0 9-tab Terminal UI showing Orbit Cloud workspace Overview with Waiting for you inbox and task details pane" width="100%">
+    <img src=".github/assets/tui-light.webp" alt="Backlog.md 2.0 Terminal Kanban board inside the 9-tab TUI showing To Do, In Progress, and Done columns with live filters and acceptance-criteria progress" width="100%">
   </picture>
 </p>
 
