@@ -506,6 +506,8 @@ export const it = {
 	"milestones.showAllTasks": "Mostra tutte le {count} attività",
 	"milestones.noTasksMatchSearch": 'Nessuna attività corrisponde a "{query}"',
 	"milestones.completedMilestones": "Milestone completate",
+	"milestones.matchOne": "{count} risultato",
+	"milestones.matchOther": "{count} risultati",
 	"milestones.noMilestones": "Ancora nessuna milestone",
 	"milestones.reassignTasksChoice": "Scegli una milestone a cui riassegnare le attività.",
 	"milestones.leaveWithoutMilestone": "Rimuovi milestone dalle attività",

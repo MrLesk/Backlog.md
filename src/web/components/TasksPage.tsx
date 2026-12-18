@@ -269,6 +269,28 @@ export default function TasksPage({
 	const showStateTabs = layout === "list" && canWrite;
 	const showQuickChips = layout !== "flow" && !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
 
+	const renderBoard = () => (
+		<Board
+			tasks={tasks}
+			visibleTasks={visibleTasks}
+			nesting={nesting}
+			onOpenTask={onOpenTask}
+			onRefreshData={onRefreshData}
+			onTasksUpdated={onTasksUpdated}
+			statuses={statuses}
+			isLoading={isLoading}
+			milestoneEntities={milestoneEntities}
+			archivedMilestones={archivedMilestones}
+			laneMode={laneMode}
+			filterKey={filtered ? writeTaskFilters(new URLSearchParams(), filters).toString() : ""}
+			focusMilestone={Boolean(filters.milestone)}
+			availablePriorities={availablePriorities}
+			hideEmptyColumns={hideEmptyColumns}
+			dateFormat={dateFormat}
+			onCleanup={openCleanup}
+		/>
+	);
+
 	// From md up the head stays in place and only the tasks below it scroll, so keyboard focus can never sit under it.
 	return (
 		<div className="flex min-h-full flex-col md:h-full">
@@ -471,25 +493,7 @@ export default function TasksPage({
 									onOpenTask={onOpenTask}
 									onCleanup={openCleanup}
 								/>
-							) : (
-								<Board
-									tasks={tasks}
-									visibleTasks={visibleTasks}
-									nesting={nesting}
-									onOpenTask={onOpenTask}
-									onRefreshData={onRefreshData}
-									onTasksUpdated={onTasksUpdated}
-									statuses={statuses}
-									isLoading={isLoading}
-									milestoneEntities={milestoneEntities}
-									archivedMilestones={archivedMilestones}
-									laneMode={laneMode}
-									availablePriorities={availablePriorities}
-									hideEmptyColumns={hideEmptyColumns}
-									dateFormat={dateFormat}
-									onCleanup={openCleanup}
-								/>
-							)}
+							) : renderBoard()}
 						</div>
 					</>
 				)}

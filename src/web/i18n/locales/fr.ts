@@ -506,6 +506,8 @@ export const fr = {
 	"milestones.showAllTasks": "Afficher les {count} tâches",
 	"milestones.noTasksMatchSearch": "Aucune tâche ne correspond à « {query} »",
 	"milestones.completedMilestones": "Jalons terminés",
+	"milestones.matchOne": "{count} résultat",
+	"milestones.matchOther": "{count} résultats",
 	"milestones.noMilestones": "Aucun jalon pour le moment",
 	"milestones.reassignTasksChoice": "Choisissez un jalon auquel réaffecter les tâches.",
 	"milestones.leaveWithoutMilestone": "Retirer le jalon des tâches",

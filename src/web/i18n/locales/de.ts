@@ -507,6 +507,8 @@ export const de = {
 	"milestones.showAllTasks": "Alle {count} Aufgaben anzeigen",
 	"milestones.noTasksMatchSearch": "Keine Aufgaben passen zu „{query}“",
 	"milestones.completedMilestones": "Abgeschlossene Meilensteine",
+	"milestones.matchOne": "{count} Treffer",
+	"milestones.matchOther": "{count} Treffer",
 	"milestones.noMilestones": "Noch keine Meilensteine",
 	"milestones.reassignTasksChoice": "Wähle einen Meilenstein zur Neuzuweisung der Aufgaben.",
 	"milestones.leaveWithoutMilestone": "Meilenstein von Aufgaben entfernen",

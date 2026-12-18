@@ -506,6 +506,8 @@ export const es = {
 	"milestones.showAllTasks": "Mostrar las {count} tareas",
 	"milestones.noTasksMatchSearch": 'Ninguna tarea coincide con "{query}"',
 	"milestones.completedMilestones": "Hitos completados",
+	"milestones.matchOne": "{count} coincidencia",
+	"milestones.matchOther": "{count} coincidencias",
 	"milestones.noMilestones": "Aún no hay hitos",
 	"milestones.reassignTasksChoice": "Elige un hito al que reasignar las tareas.",
 	"milestones.leaveWithoutMilestone": "Dejar las tareas sin hito",

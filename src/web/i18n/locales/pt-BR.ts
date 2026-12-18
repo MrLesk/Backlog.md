@@ -506,6 +506,8 @@ export const ptBR = {
 	"milestones.showAllTasks": "Mostrar todas as {count} tarefas",
 	"milestones.noTasksMatchSearch": 'Nenhuma tarefa corresponde a "{query}"',
 	"milestones.completedMilestones": "Marcos concluídos",
+	"milestones.matchOne": "{count} resultado",
+	"milestones.matchOther": "{count} resultados",
 	"milestones.noMilestones": "Ainda não há marcos",
 	"milestones.reassignTasksChoice": "Escolha um marco para reatribuir as tarefas.",
 	"milestones.leaveWithoutMilestone": "Remover marco das tarefas",

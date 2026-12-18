@@ -506,6 +506,8 @@ export const ja = {
 	"milestones.showAllTasks": "全 {count} 件のタスクを表示",
 	"milestones.noTasksMatchSearch": "「{query}」に一致するタスクはありません",
 	"milestones.completedMilestones": "完了したマイルストーン",
+	"milestones.matchOne": "{count} 件一致",
+	"milestones.matchOther": "{count} 件一致",
 	"milestones.noMilestones": "マイルストーンはまだありません",
 	"milestones.reassignTasksChoice": "タスクの移動先マイルストーンを選択してください。",
 	"milestones.leaveWithoutMilestone": "タスクのマイルストーンを解除する",
