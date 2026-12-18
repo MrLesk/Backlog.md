@@ -332,9 +332,21 @@ jobs:
 
           git('init', '--quiet', '-b', branch);
           git('remote', 'add', 'origin', remote);
-          if (git('ls-remote', '--heads', 'origin', branch)) {
-            git('fetch', '--depth=1', 'origin', branch);
-            git('reset', '--hard', 'FETCH_HEAD');
+          // A newer push can finish first while this job waits for the shared Pages queue.
+          const [main] = git('ls-remote', '--heads', 'origin', 'refs/heads/main').split('\t');
+          if (main !== process.env.REVISION) {
+            console.log('Skipping an outdated Backlog snapshot.');
+            process.exit(0);
+          }
+          // Groma initializes the branch and its ownership marker.
+          if (!git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`)) {
+            console.log('Skipping the Backlog snapshot until Groma initializes the Pages branch.');
+            process.exit(0);
+          }
+          git('fetch', '--depth=1', 'origin', branch);
+          git('reset', '--hard', 'FETCH_HEAD');
+          if (fs.readFileSync(path.join(site, '.groma-previews'), 'utf8') !== 'Groma PR previews\n') {
+            throw new Error('The groma-previews branch is not owned by Groma.');
           }
 
           const destination = path.join(site, 'backlog');
@@ -357,12 +369,18 @@ jobs:
           NODE
 
       - uses: actions/upload-pages-artifact@v5.0.0
+        if: steps.store.outputs.site != ''
         with:
+          name: backlog-pages
           path: ${{ steps.store.outputs.site }}
 
       - name: Allow the Pages artifact list to catch up
+        if: steps.store.outputs.site != ''
         shell: bash
         run: sleep 10
 
       - uses: actions/deploy-pages@v5.0.1
+        if: steps.store.outputs.site != ''
         id: deploy
+        with:
+          artifact_name: backlog-pages
