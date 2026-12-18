@@ -500,6 +500,8 @@ export const zhCN = {
 	"milestones.showAllTasks": "显示全部 {count} 项任务",
 	"milestones.noTasksMatchSearch": "没有匹配“{query}”的任务",
 	"milestones.completedMilestones": "已完成里程碑",
+	"milestones.matchOne": "匹配 {count} 项",
+	"milestones.matchOther": "匹配 {count} 项",
 	"milestones.noMilestones": "暂无里程碑",
 	"milestones.reassignTasksChoice": "请选择要将任务重新分配到的里程碑。",
 	"milestones.leaveWithoutMilestone": "清除任务的里程碑",

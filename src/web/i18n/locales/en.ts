@@ -507,6 +507,8 @@ export const en = {
 	"milestones.showAllTasks": "Show all {count} tasks",
 	"milestones.noTasksMatchSearch": 'No tasks match "{query}"',
 	"milestones.completedMilestones": "Completed milestones",
+	"milestones.matchOne": "{count} match",
+	"milestones.matchOther": "{count} matches",
 	"milestones.noMilestones": "No milestones yet",
 	"milestones.reassignTasksChoice": "Choose a milestone to reassign tasks to.",
 	"milestones.leaveWithoutMilestone": "Clear milestone from tasks",

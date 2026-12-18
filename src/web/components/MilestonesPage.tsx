@@ -14,7 +14,6 @@ import {
 	listsNoMilestoneBucket,
 	milestoneKey,
 	resolveMilestoneCapabilities,
-	summarizeMilestoneTasks,
 } from "../utils/milestones";
 import ActionsMenu from "./ActionsMenu";
 import MilestoneDialog from "./MilestoneDialog";
@@ -77,7 +76,7 @@ export default function MilestonesPage({
 	dateFormat,
 }: MilestonesPageProps) {
 	const { apiClient, canWrite, sections } = useBrowserAccess();
-	const { t } = useI18n();
+	const { t, tPlural } = useI18n();
 	const showTasks = sections.tasks;
 	const [searchQuery, setSearchQuery] = useState("");
 	// The groups a person opened or closed; every other group follows its default. A search lists only the groups with
@@ -118,13 +117,6 @@ export default function MilestonesPage({
 		() => buildMilestoneBuckets(tasks, milestoneEntities, statuses, { archivedMilestoneIds, archivedMilestones }),
 		[tasks, milestoneEntities, statuses, archivedMilestoneIds, archivedMilestones],
 	);
-	// The group without a milestone starts open, and a milestone starts open while it has at most
-	// OPEN_MILESTONE_TASK_LIMIT tasks, counted before a search narrows them.
-	const defaultOpenByKey = useMemo(
-		() =>
-			new Map(buckets.map((bucket) => [bucket.key, bucket.isNoMilestone || bucket.total <= OPEN_MILESTONE_TASK_LIMIT])),
-		[buckets],
-	);
 	const searchQueryTrimmed = searchQuery.trim();
 	const isSearchActive = showTasks && searchQueryTrimmed.length > 0;
 	const search = useTaskTextSearch(tasks, isSearchActive ? searchQueryTrimmed : "", "active", refreshVersion);
@@ -133,12 +125,13 @@ export default function MilestonesPage({
 			return buckets;
 		}
 
-		const matchedTaskIds = new Set(search.matches.map(task => task.id));
-		return buckets.map((bucket) => {
-			const filteredTasks = bucket.tasks.filter((task) => matchedTaskIds.has(task.id));
-			return { ...bucket, tasks: filteredTasks, ...summarizeMilestoneTasks(filteredTasks, statuses) };
-		});
-	}, [buckets, isSearchActive, search.matches, statuses]);
+		// Search narrows the rows. The totals, status counts and progress still describe the whole milestone.
+		const matchedTaskIds = new Set(search.matches.map((task) => task.id));
+		return buckets.map((bucket) => ({
+			...bucket,
+			tasks: bucket.tasks.filter((task) => matchedTaskIds.has(task.id)),
+		}));
+	}, [buckets, isSearchActive, search.matches]);
 
 	// Separate buckets into categories and sort by ID ascending
 	const { noMilestoneBucket, activeMilestones, completedMilestones } = useMemo(() => {
@@ -198,9 +191,9 @@ export default function MilestonesPage({
 	);
 	// A search lists only the groups with matches.
 	const listsNoMilestoneGroup = isSearchActive ? tasksWithoutMilestone.length > 0 : listsNoMilestoneBucket(noMilestoneBucket);
-	const listedActiveMilestones = isSearchActive ? activeMilestones.filter((bucket) => bucket.total > 0) : activeMilestones;
+	const listedActiveMilestones = isSearchActive ? activeMilestones.filter((bucket) => bucket.tasks.length > 0) : activeMilestones;
 	const listedCompletedMilestones = isSearchActive
-		? completedMilestones.filter((bucket) => bucket.total > 0)
+		? completedMilestones.filter((bucket) => bucket.tasks.length > 0)
 		: completedMilestones;
 	const showsNoMatches =
 		isSearchActive &&
@@ -210,7 +203,7 @@ export default function MilestonesPage({
 
 	const changeSearch = (query: string) => {
 		setSearchQuery(query);
-		if (!query.trim()) setOpenInSearchByKey({});
+		setOpenInSearchByKey({});
 	};
 
 	// The toggle of a group: open as the person left it, else as its default; while searching, open until closed.
@@ -400,8 +393,8 @@ export default function MilestonesPage({
 			<MilestoneGroup
 				key={bucket.key}
 				name={bucket.label}
-				count={bucket.total}
-				{...groupToggle(bucket.key, defaultOpenByKey.get(bucket.key) === true)}
+				count={isSearchActive ? tPlural(bucket.tasks.length, "milestones.matchOne", "milestones.matchOther") : bucket.total}
+				{...groupToggle(bucket.key, bucket.total <= OPEN_MILESTONE_TASK_LIMIT)}
 				summary={
 					bucket.total > 0 || dueDate ? (
 						<MilestoneSummary bucket={bucket} statuses={statuses} dueDate={dueDate} dateFormat={dateFormat} />
@@ -704,7 +697,7 @@ export default function MilestonesPage({
 interface GroupBarProps {
 	/** A milestone's title, "No milestone", or "Completed milestones". */
 	name: string;
-	count: number;
+	count: number | string;
 	isOpen: boolean;
 	onToggle: () => void;
 	/** The id of the element the bar opens and closes. */
@@ -795,7 +788,7 @@ function MilestoneGroup({ onDrop, children, ...bar }: MilestoneGroupProps) {
 }
 
 interface MilestoneSummaryProps {
-	/** The milestone's group, with the tasks the search keeps. */
+	/** Counts and progress always come from all tasks in the milestone. */
 	bucket: MilestoneBucket;
 	statuses: string[];
 	dueDate?: string;

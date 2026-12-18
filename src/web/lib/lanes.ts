@@ -16,6 +16,8 @@ export interface LaneDefinition {
 	label: string;
 	milestone?: string;
 	isNoMilestone?: boolean;
+	/** All cards in the lane, before the page filters the board. */
+	tasks: Task[];
 }
 
 export const DEFAULT_LANE_KEY = "lane:none";
@@ -183,6 +185,7 @@ export function buildLanes(
 				key: DEFAULT_LANE_KEY,
 				label: "All tasks",
 				isNoMilestone: true,
+				tasks,
 			},
 		];
 	}
@@ -192,36 +195,28 @@ export function buildLanes(
 		options?.archivedMilestones ?? [],
 		options?.archivedMilestoneIds,
 	);
-	const milestonesByKey = new Map<string, string>();
-	const addMilestone = (value: string) => {
-		const normalized = laneMilestone(value);
-		if (!normalized) return;
-		const key = milestoneKey(normalized);
-		if (milestonesByKey.has(key)) return;
-		milestonesByKey.set(key, normalized);
+	const lanes = new Map<string, LaneDefinition>();
+	const laneFor = (value?: string) => {
+		const milestone = laneMilestone(value);
+		const key = laneKeyFromMilestone(milestone);
+		const existing = lanes.get(key);
+		if (existing) return existing;
+		const lane: LaneDefinition = {
+			key,
+			label: milestone ? getMilestoneLabel(milestone, milestoneEntities) : NO_MILESTONE_FILTER_LABEL,
+			milestone: milestone || undefined,
+			isNoMilestone: !milestone,
+			tasks: [],
+		};
+		lanes.set(key, lane);
+		return lane;
 	};
 
-	configMilestones.forEach(addMilestone);
-	tasks.forEach((task) => {
-		addMilestone(task.milestone ?? "");
-	});
-
-	const laneMilestones = Array.from(milestonesByKey.values());
-
-	return [
-		{
-			key: laneKeyFromMilestone(undefined),
-			label: NO_MILESTONE_FILTER_LABEL,
-			milestone: undefined,
-			isNoMilestone: true,
-		},
-		...laneMilestones.map((milestone) => ({
-			key: laneKeyFromMilestone(milestone),
-			label: getMilestoneLabel(milestone, milestoneEntities),
-			milestone,
-			isNoMilestone: false,
-		})),
-	];
+	// Preserve the configured order, then append milestones found only on tasks.
+	laneFor();
+	for (const id of configMilestones) laneFor(id);
+	for (const task of tasks) laneFor(task.milestone).tasks.push(task);
+	return [...lanes.values()];
 }
 
 export function sortTasksForStatus(tasks: Task[], status: string, statuses: readonly string[]): Task[] {

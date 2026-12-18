@@ -504,6 +504,8 @@ export const ko = {
 	"milestones.showAllTasks": "{count}개 작업 모두 보기",
 	"milestones.noTasksMatchSearch": '"{query}"와(과) 일치하는 작업이 없습니다',
 	"milestones.completedMilestones": "완료된 마일스톤",
+	"milestones.matchOne": "{count}개 일치",
+	"milestones.matchOther": "{count}개 일치",
 	"milestones.noMilestones": "아직 마일스톤이 없습니다",
 	"milestones.reassignTasksChoice": "작업을 재할당할 마일스톤을 선택하세요.",
 	"milestones.leaveWithoutMilestone": "작업에서 마일스톤 제거",
