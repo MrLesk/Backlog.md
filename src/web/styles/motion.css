@@ -252,6 +252,14 @@
 	animation: ui-panel-swap-in 130ms var(--ease-out-expo) backwards;
 }
 
+.ui-theme-fade {
+	position: fixed;
+	inset: 0;
+	z-index: 9999;
+	pointer-events: none;
+	opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.ui-backdrop,
 	.ui-sheet-right,

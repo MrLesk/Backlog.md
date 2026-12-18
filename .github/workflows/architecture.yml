@@ -1,7 +1,8 @@
 name: Groma architecture
 
-# Keep the main map and individual PR previews on the same Pages site.
-#   /architecture/auto/          the current map of main
+# Keep the main map, live Backlog.md snapshot, and individual PR previews on the same Pages site.
+#   /backlog/                    the read-only Backlog.md 2.0 snapshot of main
+#   /architecture/auto/          the current Groma map of main
 #   /comparison/pr-<n>/auto/     the stored comparison for one pull request
 
 on:
@@ -23,6 +24,7 @@ permissions: {}
 env:
   NODE_OPTIONS: --use-openssl-ca
   NODE_USE_SYSTEM_CA: '0'
+  BUN_VERSION: 1.4.4
   GROMA_THEME: auto
 
 jobs:
@@ -245,3 +247,140 @@ jobs:
           theme: ${{ env.GROMA_THEME }}
           preview-layout: comparison
           token: ${{ github.token }}
+
+  backlog-export:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pull-request == 0)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *secure-tls
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 26.13.1
+
+      - name: Install checksum-verified Bun
+        run: node scripts/prepare-bun-runtime.cjs
+
+      - name: Install dependencies
+        shell: bash
+        run: bun install --cafile "$SSL_CERT_FILE" --frozen-lockfile --linker=isolated
+
+      - name: Export read-only Backlog.md 2.0 site
+        shell: bash
+        run: bun src/cli.ts browser export backlog-site
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: backlog-site
+          path: backlog-site
+          retention-days: 1
+
+  publish-backlog:
+    needs: [backlog-export, publish-map]
+    if: always() && needs.backlog-export.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      queue: max
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}backlog/
+    steps:
+      - *secure-tls
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: backlog-site
+          path: backlog-site
+
+      - name: Store Backlog snapshot on the Pages branch
+        id: store
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ github.sha }}
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const branch = 'groma-previews';
+          const site = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'backlog-pages-'));
+          const remote = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}.git`;
+          const credential = Buffer.from(`x-access-token:${process.env.GH_TOKEN}`).toString('base64');
+          const count = Number(process.env.GIT_CONFIG_COUNT ?? '0');
+          const env = {
+            ...process.env,
+            GIT_CONFIG_COUNT: String(count + 1),
+            [`GIT_CONFIG_KEY_${count}`]: `http.${process.env.GITHUB_SERVER_URL}/.extraheader`,
+            [`GIT_CONFIG_VALUE_${count}`]: `AUTHORIZATION: basic ${credential}`,
+          };
+          const git = (...args) =>
+            execFileSync('git', args, { cwd: site, env, encoding: 'utf8' }).trim();
+
+          git('init', '--quiet', '-b', branch);
+          git('remote', 'add', 'origin', remote);
+          // A newer push can finish first while this job waits for the shared Pages queue.
+          const [main] = git('ls-remote', '--heads', 'origin', 'refs/heads/main').split('\t');
+          if (main !== process.env.REVISION) {
+            console.log('Skipping an outdated Backlog snapshot.');
+            process.exit(0);
+          }
+          // Groma initializes the branch and its ownership marker.
+          if (!git('ls-remote', '--heads', 'origin', `refs/heads/${branch}`)) {
+            console.log('Skipping the Backlog snapshot until Groma initializes the Pages branch.');
+            process.exit(0);
+          }
+          git('fetch', '--depth=1', 'origin', branch);
+          git('reset', '--hard', 'FETCH_HEAD');
+          if (fs.readFileSync(path.join(site, '.groma-previews'), 'utf8') !== 'Groma PR previews\n') {
+            throw new Error('The groma-previews branch is not owned by Groma.');
+          }
+
+          const destination = path.join(site, 'backlog');
+          fs.rmSync(destination, { recursive: true, force: true });
+          fs.cpSync(path.resolve('backlog-site'), destination, { recursive: true });
+          fs.writeFileSync(path.join(site, '.nojekyll'), '');
+
+          git('add', '.');
+          if (git('status', '--porcelain')) {
+            git(
+              '-c', 'user.name=github-actions[bot]',
+              '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+              'commit', '--quiet', '-m', `Backlog: ${process.env.REVISION}`,
+            );
+            git('push', 'origin', `HEAD:${branch}`);
+          }
+
+          fs.rmSync(path.join(site, '.git'), { recursive: true, force: true });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `site=${site}\n`);
+          NODE
+
+      - uses: actions/upload-pages-artifact@v5.0.0
+        if: steps.store.outputs.site != ''
+        with:
+          name: backlog-pages
+          path: ${{ steps.store.outputs.site }}
+
+      - name: Allow the Pages artifact list to catch up
+        if: steps.store.outputs.site != ''
+        shell: bash
+        run: sleep 10
+
+      - uses: actions/deploy-pages@v5.0.1
+        if: steps.store.outputs.site != ''
+        id: deploy
+        with:
+          artifact_name: backlog-pages
