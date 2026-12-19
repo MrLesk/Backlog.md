@@ -15,6 +15,24 @@ backlog task list --archived
 backlog doctor
 ```
 
+## Breaking change for MCP users
+
+**Backlog.md 2.0 removes the Model Context Protocol (MCP) server.** We deprecated it a few months ago. The old `backlog mcp start` command now prints a removal notice and exits.
+
+Agents now use the improved command-line interface (CLI). Its built-in instructions give agents the same workflow guidance they used to get through MCP, from finding work to checking a finished task. In our tests, working with agents was much smoother than with either the 1.x CLI or MCP.
+
+### Switch your agent to the CLI
+
+1. Remove the Backlog server entry from your agent’s MCP settings. Backlog leaves those settings alone.
+2. Make sure your agent can run `backlog` in your project folder. If it can’t find the command, add the folder containing the executable to the agent’s `PATH`.
+3. Ask your agent to run `backlog agent-instructions`. It should see an overview and a list of guides for each step. Replace any custom instructions that still direct the agent to MCP with this command.
+
+### How Backlog updates agent instructions
+
+On the first upgrade, Backlog adds or updates its section in `AGENTS.md` after it finishes upgrading your data. It preserves the rest of the file. If you remove that section or restore an old or unversioned copy, Backlog checks the project again and skips records it already converted.
+
+After the upgrade, Backlog refreshes its sections only when the built-in instructions change.
+
 ## Native multi-project support
 
 In 1.x, `project: Storefront` grouped tasks within one backlog. In 2.0, each project has its own folder, configuration and tasks. A **workspace** lets you see tasks from several projects together or work in just one.
@@ -81,19 +99,14 @@ If you already use Groma 0.8 to map your code, follow the [Groma 1.0 upgrade gui
 
 Backlog.md 2.0 adds an **Architecture** view to the browser. It shows your Groma map with tasks pinned to the components they affect.
 
-## Agent instructions and MCP
-
-Backlog uses the managed block in `AGENTS.md` to record the upgrade. A 1.x block, an unversioned block or a missing block starts the check. Backlog preserves other instructions and writes the new block after upgrading the data. Restoring the old block or removing it runs the check again. Already converted records stay as they are.
-
-Existing Backlog blocks in `CLAUDE.md`, `GEMINI.md` and `.github/copilot-instructions.md` are refreshed too. The instructions have their own version, so unrelated releases leave them alone.
-
-Backlog 2.0 retires the MCP server. Remove the old `backlog mcp` entry from your agent's MCP settings. Backlog does not change your client configuration. Make sure `backlog` is on the agent's `PATH` and run `backlog agent-instructions` to see the available guides.
-
 ## Updating scripts
 
 ### Documents and lists
 
-Use `backlog doc edit` in place of `backlog doc update`. On edit, a plain list flag replaces the full list, as it already did in 1.57.4. Use the add or remove form to keep unrelated values.
+- For documents, change `backlog doc update` to `backlog doc edit` and `--tags` to `--label`.
+- For `task create` and `draft create`, change `--labels` to `--label`. Keep using `--labels` to filter `task list`.
+
+On edit, `--label` replaces the whole list. Use `--add-label` or `--remove-label` to keep the other labels. To remove all labels, use `--clear-labels`.
 
 ```bash
 backlog doc edit doc-1 --add-label receipt,finance
@@ -102,7 +115,7 @@ backlog task edit BACK-42 --label receipt,finance
 backlog task edit BACK-42 --clear-labels
 ```
 
-An empty plain flag such as `--label ""` also clears the list. Keep replacement or clearing separate from adding or removing entries for the same field. See the [CLI guide](CLI-INSTRUCTIONS.md) for dependencies, references and other list fields.
+Keep replacement or clearing separate from adding or removing entries for the same field. See the [CLI guide](CLI-INSTRUCTIONS.md) for dependencies, references and other list fields.
 
 ### Finished work
 
