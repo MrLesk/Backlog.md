@@ -160,7 +160,7 @@ export function toTaskListItem(task: Task, graph: ReadinessGraph): TaskListItem 
 		isBlocked,
 		flow: {
 			started: !isInitialStatus(task.status, graph.statuses),
-			ambiguous: graph.resolveDependency(task.id).state === "unresolved",
+			ambiguous: graph.isAmbiguous(task.id),
 			blockers,
 			missing: missingDependencies,
 			archived,

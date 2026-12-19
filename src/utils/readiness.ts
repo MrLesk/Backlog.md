@@ -27,6 +27,7 @@ type DependencyResolution =
  */
 export interface ReadinessGraph {
 	resolveDependency(dependencyId: string, from?: Task): DependencyResolution;
+	isAmbiguous(taskId: string): boolean;
 	/** True when this task's own record lives in the archive. */
 	isArchivedRecord(taskId: string, from?: Task): boolean;
 	/** Configured statuses with the project default applied, so an empty config still resolves. */
@@ -51,6 +52,9 @@ export function createReadinessGraph(options: {
 
 	return {
 		statuses: index.statuses,
+		isAmbiguous(taskId) {
+			return index.lookup(taskId) === "ambiguous";
+		},
 		isArchivedRecord(taskId, from) {
 			if (from?.sourceDependencies) return from.sourceDependencies[canonicalTaskId(taskId)]?.archived ?? false;
 			const record = index.lookup(taskId);
@@ -108,7 +112,7 @@ export function getTaskReadiness(task: Task, graph: ReadinessGraph): TaskReadine
 
 	const isBlocked = blockingDependencies.length > 0 || missingDependencies.length > 0;
 	return {
-		isReady: !isBlocked && isInitialStatus(task.status, graph.statuses),
+		isReady: !isBlocked && isInitialStatus(task.status, graph.statuses) && !graph.isAmbiguous(task.id),
 		isBlocked,
 		blockingDependencies,
 		missingDependencies,

@@ -108,3 +108,8 @@ export function formatDuplicateTaskIdSummary(groups: DuplicateGroup[]): string {
 	const ids = groups.map((group) => group.id).join(", ");
 	return `Duplicate task IDs detected: ${ids}. Run 'backlog doctor' to preview a safe repair.`;
 }
+
+export function formatBranchTaskIdWarning(ids: ReadonlySet<string> | undefined): string | undefined {
+	if (!ids?.size) return undefined;
+	return `Conflicting task IDs across branches: ${[...ids].join(", ")}. Run 'backlog doctor' to see the files.`;
+}

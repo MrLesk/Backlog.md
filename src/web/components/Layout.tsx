@@ -182,7 +182,7 @@ export default function Layout({
 			onRetry={onRefreshData}
 			{...drawer}
 		/>}>
-				<DuplicateIdWarning plan={duplicateRepairPlan} onRepaired={onRefreshData} />
+				<DuplicateIdWarning plan={duplicateRepairPlan} tasks={tasks} onRepaired={onRefreshData} />
 				<main tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col focus-ring">
 					<div ref={pageScroll} inert={Boolean(taskPage || hasOverlayPanel)} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
 						<div key={pagePath} className="ui-view-enter min-h-full md:h-full">

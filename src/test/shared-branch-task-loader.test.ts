@@ -6,6 +6,7 @@ import { Core } from "../core/backlog.ts";
 import type { GitBranchTip, GitOperations } from "../git/operations.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
 import { pinTimeZone } from "./pin-timezone.ts";
+import { getTestCliPath } from "./test-cli.ts";
 import {
 	createUniqueTestDir,
 	initializeFilesystemTestProject,
@@ -80,6 +81,12 @@ describe("shared immutable branch task loading", () => {
 		await withRepository(async (core, root) => {
 			await branch(root, "first", 1, "Independent one");
 			await branch(root, "second", 1, "Independent two");
+			await branch(root, "other", 2, "Ready to start");
+			const listed = await $`bun ${getTestCliPath()} task list --json`.cwd(root).quiet();
+			expect(listed.json().tasks).toContainEqual(expect.objectContaining({ id: "TASK-1", isReady: false }));
+			expect(listed.stderr.toString()).toMatch(/TASK-1.*backlog doctor/);
+			const ready = await $`bun ${getTestCliPath()} task list --ready --json`.cwd(root).quiet();
+			expect(ready.json().tasks).toMatchObject([{ id: "TASK-2", isReady: true }]);
 			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
 			await $`git switch first`.cwd(root).quiet();
 			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);

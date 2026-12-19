@@ -1,15 +1,17 @@
 import { useState } from "react";
 import type { DuplicateRepairPlan } from "../../core/duplicate-task-repair";
+import type { TaskListItem } from "../../core/task-detail";
 import { useI18n } from "../contexts/I18nContext";
 import { DuplicateIdRepairModal } from "./DuplicateIdRepairModal";
 import { Button, CloseIcon, IconButton } from "./ui";
 
 interface DuplicateIdWarningProps {
 	plan: DuplicateRepairPlan | null;
+	tasks?: readonly Pick<TaskListItem, "id" | "flow">[];
 	onRepaired: () => Promise<void>;
 }
 
-export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps) {
+export function DuplicateIdWarning({ plan, tasks = [], onRepaired }: DuplicateIdWarningProps) {
 	const { t, tPlural } = useI18n();
 	const [dismissed, setDismissed] = useState(false);
 	const [isRepairOpen, setIsRepairOpen] = useState(false);
@@ -18,7 +20,22 @@ export function DuplicateIdWarning({ plan, onRepaired }: DuplicateIdWarningProps
 	const contentGroups = Array.isArray(plan?.contentGroups) ? plan.contentGroups : [];
 	const totalGroups = taskGroups.length + contentGroups.length;
 
-	if (!plan || totalGroups === 0 || dismissed) return null;
+	if (dismissed) return null;
+	if (!plan || totalGroups === 0) {
+		// A conflict between branches has no local repair. Use the same verdict as Flow and Ready.
+		const ids = tasks.filter((task) => task.flow?.ambiguous).map((task) => task.id);
+		if (!ids.length) return null;
+		return (
+			<section className="flex items-center gap-2 border-b border-you bg-you-bg px-3 py-2 text-sm text-you sm:px-6 lg:px-5" aria-live="polite">
+				<strong>{t("flow.ambiguous")}</strong>
+				<span className="truncate">{ids.join(", ")}</span>
+				<code className="ml-auto shrink-0">backlog doctor</code>
+				<IconButton label={t("duplicates.dismissWarning")} size="sm" onClick={() => setDismissed(true)}>
+					<CloseIcon className="size-3.5" />
+				</IconButton>
+			</section>
+		);
+	}
 
 	const duplicateTaskCount = taskGroups.reduce((count, group) => count + group.tasks.length, 0);
 	const duplicateContentCount = contentGroups.reduce((count, group) => count + group.records.length, 0);

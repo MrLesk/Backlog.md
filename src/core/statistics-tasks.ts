@@ -120,7 +120,7 @@ function readTask(
 		dueDate: task.dueDate ?? null,
 		ageDays: createdDate ? diffDaysFloor(now, createdDate) : 0,
 		daysSinceUpdate: lastActivity ? diffDaysFloor(now, lastActivity) : 0,
-		isReady: !contested && readiness.isReady,
+		isReady: readiness.isReady,
 		isBlocked: readiness.isBlocked,
 		blockingDependencies: readiness.blockingDependencies,
 		missingDependencies: readiness.missingDependencies,

@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import type { Core } from "../core/backlog.ts";
 import { findLocalDuplicateTaskIds } from "../core/duplicate-task-repair.ts";
 import type { LabelMatchMode, Milestone, Task, TaskCreateInput } from "../types/index.ts";
-import { formatDuplicateTaskIdSummary } from "../utils/duplicate-detection.ts";
+import { formatBranchTaskIdWarning, formatDuplicateTaskIdSummary } from "../utils/duplicate-detection.ts";
 import { hasAnyPrefix } from "../utils/prefix-config.ts";
 import type { TaskWatcherCallbacks } from "../utils/task-watcher.ts";
 import type { FilterPopupChoice } from "./components/filter-popup.ts";
@@ -245,8 +245,11 @@ export async function loadTasksForUnifiedView(
 }
 
 export async function getDuplicateTaskStartupWarning(core: Core): Promise<string | undefined> {
-	const groups = await findLocalDuplicateTaskIds(core);
-	return groups.length > 0 ? formatDuplicateTaskIdSummary(groups) : undefined;
+	const snapshot = await core.readTaskSnapshot({ refreshCrossBranch: false });
+	const groups = await findLocalDuplicateTaskIds(core, snapshot);
+	return groups.length > 0
+		? formatDuplicateTaskIdSummary(groups)
+		: formatBranchTaskIdWarning(snapshot.identityIndex?.getContestedIds());
 }
 
 export function getEmptyUnifiedViewMessage(initialView: ViewType, parentTaskId?: string): string | null {

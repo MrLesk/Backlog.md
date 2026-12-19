@@ -161,6 +161,7 @@ import { documentSelector } from "./utils/document-id.ts";
 import {
 	type ContentIdentityReport,
 	type DraftIdentityFindings,
+	formatBranchTaskIdWarning,
 	formatDuplicateTaskIdWarning,
 	hasContentIdentityIssues,
 	hasDraftIdentityFindings,
@@ -275,8 +276,13 @@ function formatTaskEditError(error: unknown, taskId: string, commandKind = "task
 }
 
 async function printDuplicateIntegrityWarning(core: Core): Promise<boolean> {
-	const groups = await findLocalDuplicateTaskIds(core, await core.readTaskSnapshot({ refreshCrossBranch: false }));
-	if (groups.length === 0) return false;
+	const snapshot = await core.readTaskSnapshot({ refreshCrossBranch: false });
+	const groups = await findLocalDuplicateTaskIds(core, snapshot);
+	if (groups.length === 0) {
+		const warning = formatBranchTaskIdWarning(snapshot.identityIndex?.getContestedIds());
+		if (warning) console.error(warning);
+		return false;
+	}
 	console.error(formatDuplicateTaskIdWarning(groups));
 	process.exitCode = 1;
 	return true;

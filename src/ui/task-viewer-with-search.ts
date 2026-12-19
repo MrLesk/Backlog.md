@@ -385,12 +385,9 @@ export async function viewTaskEnhanced(
 	let configuredTaskTypes = getTaskTypeValues();
 	let availableLabels: string[] = [];
 	let contentStore: Awaited<ReturnType<typeof core.getContentStore>> | null = null;
-	// Archived tasks are loaded alongside the milestone metadata so dependency readiness can
-	// resolve dependencies that already left the active corpus, without a second full task load.
-	const [milestoneEntities, archivedMilestones, archivedTasks] = await Promise.all([
+	const [milestoneEntities, archivedMilestones] = await Promise.all([
 		core.filesystem.listMilestones(),
 		core.filesystem.listArchivedMilestones(),
-		core.filesystem.listArchivedTasks(),
 	]);
 	const { availableMilestoneTitles, resolveMilestoneLabel } = buildTaskViewerMilestoneFilterModel(
 		milestoneEntities,
@@ -446,7 +443,8 @@ export async function viewTaskEnhanced(
 	// it uses the unfiltered snapshot when the caller narrowed what is shown. Both sides stay
 	// mutable because archiving a task from this view moves it between them.
 	let readinessSnapshot = options.readinessTasks ? [...options.readinessTasks] : null;
-	const readinessArchivedTasks = [...archivedTasks];
+	const readinessStore = contentStore ?? (await core.getContentStore());
+	const readinessArchivedTasks = readinessStore.getTaskCorpusSnapshot().archivedTasks;
 	// The corpus that both readiness and the dependency graph resolve against, so the two never
 	// disagree about which records this view can see.
 	const resolveDependencyCorpus = (): TaskCorpus => {
@@ -454,7 +452,8 @@ export async function viewTaskEnhanced(
 		if (readinessSnapshot) {
 			tasks = mergeDependencyCorpusTasks(readinessSnapshot, allTasks);
 		}
-		return { tasks, archivedTasks: readinessArchivedTasks, statuses };
+		const ambiguousIds = readinessStore.getTaskCorpusSnapshot().identityIndex?.getContestedIds();
+		return { tasks, archivedTasks: readinessArchivedTasks, statuses, ambiguousIds };
 	};
 
 	// State for filtering - normalize filters to match configured values
