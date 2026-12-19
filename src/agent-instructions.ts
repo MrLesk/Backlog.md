@@ -5,29 +5,18 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import type { GitOperations } from "./git/operations.ts";
 import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "./guidelines/index.ts";
 
 /** The files `backlog init` writes the Backlog block into (see `resolveInitAgentInstructionFiles`). */
 export type AgentInstructionFile = "AGENTS.md" | "CLAUDE.md";
 
-/**
- * Backlog.md 1.x could also write its block into these files. Every moment that refreshes the block in AGENTS.md and
- * CLAUDE.md refreshes these files too, `backlog init` included, and always with the refresh's rules:
- * - a missing file is not created, and a file without a block gets none;
- * - a file that cannot be read or written is a warning, never an error;
- * - `backlog init` never commits them, because people often keep these files out of git or link them from elsewhere.
- * This list is the only place to add such a file.
- */
-const UPDATE_ONLY_INSTRUCTION_FILES = ["GEMINI.md", ".github/copilot-instructions.md"];
-
 export type AgentInstructionWriteAction = "created" | "updated" | "unchanged";
 
 export interface AgentInstructionWriteResult {
 	action: AgentInstructionWriteAction;
-	/** The file's path relative to the project root, as the init summary names it. */
-	fileName: string;
+	fileName: AgentInstructionFile;
 	filePath: string;
 }
 
@@ -148,7 +137,6 @@ async function refreshBlocksInFile(filePath: string): Promise<boolean> {
 	try {
 		content = await readFile(filePath, "utf8");
 	} catch (error) {
-		// ENOTDIR: a folder on the path is a file, as when `.github` is a file, so this file cannot exist either.
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code === "ENOENT" || code === "ENOTDIR") return false;
 		throw error;
@@ -166,18 +154,10 @@ export interface AgentInstructionRefreshResult {
 	failed: Array<{ filePath: string; reason: string }>;
 }
 
-/** The warning for a file the refresh could not update. Every moment that refreshes prints its failures with it. */
-export function refreshFailureWarning(shownPath: string, reason: string): string {
-	return `Could not update Backlog instructions in ${shownPath}: ${reason}`;
-}
-
-/**
- * Refreshes the blocks in the files `fileNames` of `projectRoot` (see `refreshBlocksInFile`). A file that cannot be
- * read or written goes to `failed` and the other files are still refreshed.
- */
-async function refreshFiles(projectRoot: string, fileNames: string[]): Promise<AgentInstructionRefreshResult> {
+/** Refresh only existing sections. Report failures per file so one unreadable file cannot block the other. */
+export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
 	const result: AgentInstructionRefreshResult = { updated: [], failed: [] };
-	for (const name of fileNames) {
+	for (const name of resolveInitAgentInstructionFiles(projectRoot)) {
 		const filePath = join(projectRoot, name);
 		try {
 			if (await refreshBlocksInFile(filePath)) result.updated.push(filePath);
@@ -186,18 +166,6 @@ async function refreshFiles(projectRoot: string, fileNames: string[]): Promise<A
 		}
 	}
 	return result;
-}
-
-/**
- * Refreshes the blocks in every instruction file of `projectRoot`: the files `backlog init` writes and the
- * update-only files. Only init and the one-time 1.x upgrade can add a missing section.
- * Prints nothing; the caller reports the result.
- */
-export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
-	return refreshFiles(projectRoot, [
-		...resolveInitAgentInstructionFiles(projectRoot),
-		...UPDATE_ONLY_INSTRUCTION_FILES,
-	]);
 }
 
 /**
@@ -228,13 +196,7 @@ function mergeGuidelineBlock(existingRaw: string, wrappedBlock: string): string 
 	return updated === existingRaw ? null : updated;
 }
 
-/**
- * `backlog init`'s instruction step, shared by the CLI and the web setup screen. Writes the current block into
- * `files`, creating AGENTS.md when it is missing (see `mergeGuidelineBlock`), and with `autoCommit` commits the
- * ones it changed. Then it refreshes the update-only files as a UI start does: they are never committed, and a
- * file it cannot update is printed as a warning (see UPDATE_ONLY_INSTRUCTION_FILES).
- * Returns one result per file in `files`, plus one per update-only file it changed.
- */
+/** CLI and web setup merge the current block into each selected file and optionally commit only changed files. */
 export async function addAgentInstructions(
 	projectRoot: string,
 	git?: GitOperations,
@@ -275,15 +237,6 @@ export async function addAgentInstructions(
 	if (git && paths.length > 0 && autoCommit) {
 		await git.addFiles(paths);
 		await git.commitFiles("Add AI agent instructions", paths);
-	}
-
-	// After the commit, so the update-only files are never part of it.
-	const updateOnly = await refreshFiles(projectRoot, UPDATE_ONLY_INSTRUCTION_FILES);
-	for (const filePath of updateOnly.updated) {
-		results.push({ action: "updated", fileName: relative(projectRoot, filePath), filePath });
-	}
-	for (const { filePath, reason } of updateOnly.failed) {
-		console.warn(refreshFailureWarning(relative(projectRoot, filePath), reason));
 	}
 
 	return results;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, symlink } from "node:fs/promises";
+import { mkdir, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { refreshAgentInstructions } from "../agent-instructions.ts";
@@ -35,9 +35,7 @@ describe("addAgentInstructions", () => {
 		expect(agents).toContain("<!-- BACKLOG.MD GUIDELINES START -->");
 		expect(agents).toContain("<!-- BACKLOG.MD GUIDELINES END -->");
 		expect(agents).toContain(CLI_AGENT_NUDGE);
-		expect(await Bun.file(join(TEST_DIR, "CLAUDE.md")).exists()).toBe(false);
-		expect(await Bun.file(join(TEST_DIR, "GEMINI.md")).exists()).toBe(false);
-		expect(await Bun.file(join(TEST_DIR, ".github/copilot-instructions.md")).exists()).toBe(false);
+		expect(await readdir(TEST_DIR)).toEqual(["AGENTS.md"]);
 	});
 
 	it("updates only AGENTS.md when only AGENTS.md exists", async () => {
@@ -344,52 +342,6 @@ describe("1.x MCP instruction blocks", () => {
 	});
 });
 
-describe("GEMINI.md and .github/copilot-instructions.md", () => {
-	// Backlog.md 1.x could write its CLI block into either file, and its MCP block into GEMINI.md.
-	const cliBlock =
-		"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\nRun backlog instructions overview.\n<!-- BACKLOG.MD GUIDELINES END -->";
-	const mcpBlock =
-		"<!-- BACKLOG.MD MCP GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\nRead backlog://workflow/overview first.\n<!-- BACKLOG.MD MCP GUIDELINES END -->";
-	const header = "# Team notes\n\n";
-	const footer = "\nKeep this paragraph.\n";
-	let gemini: string;
-	let copilot: string;
-
-	beforeEach(async () => {
-		TEST_DIR = createUniqueTestDir("test-agent-instructions-update-only");
-		await mkdir(TEST_DIR, { recursive: true });
-		gemini = join(TEST_DIR, "GEMINI.md");
-		copilot = join(TEST_DIR, ".github", "copilot-instructions.md");
-	});
-
-	afterEach(async () => {
-		await safeCleanup(TEST_DIR);
-	});
-
-	it("refresh brings an existing 1.x CLI or MCP block current in place, once", async () => {
-		await Bun.write(gemini, `${header}${mcpBlock}${footer}`);
-		await Bun.write(copilot, `${header}${cliBlock}${footer}`.replaceAll("\n", "\r\n"));
-		const expected = `${header}${currentBlock}${footer}`;
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [gemini, copilot], failed: [] });
-		expect(await Bun.file(gemini).text()).toBe(expected);
-		expect(await Bun.file(copilot).text()).toBe(expected.replaceAll("\n", "\r\n"));
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [], failed: [] });
-	});
-
-	it("refresh and init never create either file or add a block to one that has none", async () => {
-		await Bun.write(gemini, "# Gemini notes\n");
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [], failed: [] });
-		const results = await addAgentInstructions(TEST_DIR);
-
-		expect(results.map((result) => result.fileName)).toEqual(["AGENTS.md"]);
-		expect(await Bun.file(gemini).text()).toBe("# Gemini notes\n");
-		expect(await Bun.file(copilot).exists()).toBe(false);
-	});
-});
-
 describe("refreshAgentInstructions", () => {
 	beforeEach(async () => {
 		TEST_DIR = createUniqueTestDir("test-agent-instructions-refresh");
@@ -424,7 +376,7 @@ describe("refreshAgentInstructions", () => {
 		expect(await Bun.file(claude).text()).toBe(currentBlock);
 	});
 
-	it("never adds a section or creates AGENTS.md, so removing the section opts out", async () => {
+	it("skips a missing AGENTS.md and a CLAUDE.md without a Backlog section during refresh", async () => {
 		const claude = join(TEST_DIR, "CLAUDE.md");
 		await Bun.write(claude, "# Claude\n");
 

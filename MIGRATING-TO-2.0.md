@@ -25,11 +25,13 @@ Agents now use the improved command-line interface (CLI). Its built-in instructi
 
 1. Remove the Backlog server entry from your agent’s MCP settings. Backlog leaves those settings alone.
 2. Make sure your agent can run `backlog` in your project folder. If it can’t find the command, add the folder containing the executable to the agent’s `PATH`.
-3. Ask your agent to run `backlog agent-instructions`. It should see an overview and a list of guides for each step. Replace any custom instructions that still direct the agent to MCP with this command.
+3. Ask your agent to run `backlog agent-instructions`. It should see an overview and a list of guides for each step.
 
 ### How Backlog updates agent instructions
 
 On the first upgrade, Backlog adds or updates its section in `AGENTS.md` after it finishes upgrading your data. It preserves the rest of the file. If you remove that section or restore an old or unversioned copy, Backlog checks the project again and skips records it already converted.
+
+Backlog also refreshes existing Backlog sections in `CLAUDE.md`. It leaves all other instruction files alone. If your agent reads a different file, update any old Backlog MCP instructions there to tell it to run `backlog agent-instructions`.
 
 After the upgrade, Backlog refreshes its sections only when the built-in instructions change.
 

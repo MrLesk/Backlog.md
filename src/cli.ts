@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, Option, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
-import { refreshAgentInstructions, refreshFailureWarning } from "./agent-instructions.ts";
+import { refreshAgentInstructions } from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
@@ -863,7 +863,7 @@ async function prepareProject(root: string, startup?: "ui" | "mcp"): Promise<voi
 		printUpdated(`Updated Backlog instructions: ${updated.map(shownPath).join(", ")}`);
 	}
 	for (const { filePath, reason } of failed) {
-		console.warn(refreshFailureWarning(shownPath(filePath), reason));
+		console.warn(`Could not update Backlog instructions in ${shownPath(filePath)}: ${reason}`);
 	}
 }
 
@@ -1110,10 +1110,7 @@ program.hook("preAction", async (root, command) => {
 
 addHelpSchema(program.command("init [projectName]"), {
 	arguments: [{ name: "projectName", description: "Project name (prompted in interactive terminals when omitted)" }],
-	notes: [
-		"Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present).",
-		"Also keeps a Backlog block that Backlog.md 1.x wrote in GEMINI.md or .github/copilot-instructions.md current, without adding one.",
-	],
+	notes: ["Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present)."],
 	examples: [
 		'backlog init "My Project" --defaults',
 		'backlog init "My Project" --defaults --no-git',
