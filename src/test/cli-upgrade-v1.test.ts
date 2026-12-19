@@ -43,6 +43,14 @@ describe("Backlog 1.x first use", () => {
 			file(doc),
 			"---\r\nid: doc-1\r\ntitle: Payments\r\nlabels: [Prior, Finance]\r\ntags: [receipt, finance]\r\ncustom: 'keep'\r\n---\r\nSee [[TASK-1]].\r\n",
 		);
+		// A refused edit must not consume the upgrade or rewrite the record it promised to leave alone.
+		const beforeEdit = await read(task);
+		const refused = await cli("task", "edit", "1", "--label", "").nothrow();
+		expect(refused.exitCode).toBe(1);
+		expect(refused.stderr.toString()).toContain("--clear-labels");
+		expect(await read(task)).toBe(beforeEdit);
+		expect(await read("AGENTS.md")).toBe(oldBlock);
+
 		const result = await cli("task", "list", "--labels", "Storefront", "--json");
 		expect(result.json().tasks).toMatchObject([{ id: "TASK-1", labels: ["urgent", "Storefront"] }]);
 		const drafts = await cli("draft", "list", "--json");

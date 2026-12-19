@@ -104,9 +104,11 @@ Backlog.md 2.0 adds an **Architecture** view to the browser. It shows your Groma
 ### Documents and lists
 
 - For documents, change `backlog doc update` to `backlog doc edit` and `--tags` to `--label`.
-- For `task create` and `draft create`, change `--labels` to `--label`. Keep using `--labels` to filter `task list`.
+- For `task create` and `draft create`, use `--label`. The old `--labels` spelling still works. Keep using `--labels` to filter `task list`.
 
-On edit, `--label` replaces the whole list. Use `--add-label` or `--remove-label` to keep the other labels. To remove all labels, use `--clear-labels`.
+**An empty list flag now stops the entire edit.** If a script passes `--label ""`, Backlog leaves every selected record unchanged and suggests `--clear-labels`. Omit the flag to keep existing values.
+
+On edit, `--label` replaces the whole list. Use `--add-label` or `--remove-label` to keep the other labels. Use an explicit clear flag to remove all entries.
 
 ```bash
 backlog doc edit doc-1 --add-label receipt,finance
@@ -115,7 +117,9 @@ backlog task edit BACK-42 --label receipt,finance
 backlog task edit BACK-42 --clear-labels
 ```
 
-Keep replacement or clearing separate from adding or removing entries for the same field. See the [CLI guide](CLI-INSTRUCTIONS.md) for dependencies, references and other list fields.
+If you used empty values to clear lists, switch to the matching flag, such as `--clear-deps`, `--clear-refs`, `--clear-docs` or `--clear-ac`. The [CLI guide](CLI-INSTRUCTIONS.md) covers the other fields.
+
+To unassign everyone on an existing task or draft, replace `-a ""` with `--clear-assignees`. For an assigned task, review the current holder and repeat the command with the `--take-over` value Backlog prints. On **create**, `-a ""` still leaves the new task or draft unassigned even if your project has a default assignee.
 
 ### Finished work
 

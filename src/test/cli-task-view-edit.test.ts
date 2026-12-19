@@ -484,31 +484,64 @@ describe("CLI Integration", () => {
 			expect((await savedLists()).modifiedFiles).toEqual(["only.ts"]);
 		});
 
-		it("clears modified files and labels with an empty value or the clear flag", async () => {
+		it("rejects a blank list flag before writing any field and explains how to correct it", async () => {
 			const core = new Core(TEST_DIR);
 			const { task } = await core.createTaskFromInput({
 				title: "Clear lists",
 				labels: ["ui"],
 				modifiedFiles: ["a.ts"],
+				acceptanceCriteria: [{ text: "Keep this criterion", checked: true }],
 			});
+			if (!task.filePath) throw new Error("expected the created task file");
+			const before = await Bun.file(task.filePath).text();
 
-			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file ${""} -l ${""}`.cwd(TEST_DIR).quiet();
-			const emptied = await core.filesystem.loadTask(task.id);
-			expect(emptied?.modifiedFiles).toEqual([]);
-			expect(emptied?.labels).toEqual([]);
+			for (const [flags, guidance] of [
+				[["-l", ""], "--clear-labels"],
+				[["--label", "api", "--label", "  "], "--clear-labels"],
+				[["--modified-file", ""], "--clear-modified-files"],
+				[["--dep", ""], "--clear-deps"],
+				[["--depends-on", ", ,"], "--clear-deps"],
+				[["--ref", ""], "--clear-refs"],
+				[["--doc", ""], "--clear-docs"],
+				[["--decision", ""], "--clear-decisions"],
+				[["--acceptance-criteria", ""], "--clear-ac"],
+				[["--ac", "  "], "--clear-ac"],
+				[["--dod", ""], "--dod"],
+				[["--clear-labels", "--label", ""], "--clear-labels"],
+			] as const) {
+				const result = await $`bun ${CLI_PATH} task edit ${task.id} --priority high ${flags}`
+					.cwd(TEST_DIR)
+					.quiet()
+					.nothrow();
+				expect(result.exitCode).toBe(1);
+				expect(result.stderr.toString()).toContain(guidance);
+				expect(await Bun.file(task.filePath).text()).toBe(before);
+			}
 
-			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file b.ts`.cwd(TEST_DIR).quiet();
-			await $`bun ${CLI_PATH} task edit ${task.id} --clear-modified-files`.cwd(TEST_DIR).quiet();
-			expect((await core.filesystem.loadTask(task.id))?.modifiedFiles).toEqual([]);
-
-			// The empty value is a second spelling of the clear flag, so the two may be combined.
-			await $`bun ${CLI_PATH} task edit ${task.id} --modified-file b.ts -l ui`.cwd(TEST_DIR).quiet();
-			await $`bun ${CLI_PATH} task edit ${task.id} --clear-modified-files --modified-file ${""} --clear-labels -l ${""}`
+			await $`bun ${CLI_PATH} task edit ${task.id} --clear-modified-files --clear-labels --clear-ac`
 				.cwd(TEST_DIR)
 				.quiet();
 			const cleared = await core.filesystem.loadTask(task.id);
 			expect(cleared?.modifiedFiles).toEqual([]);
 			expect(cleared?.labels).toEqual([]);
+			expect(cleared?.acceptanceCriteriaItems ?? []).toHaveLength(0);
+		});
+
+		it("leaves every task in a batch untouched when a list flag is blank", async () => {
+			const core = new Core(TEST_DIR);
+			const { task: first } = await core.createTaskFromInput({ title: "First", references: ["a.ts"] });
+			const { task: second } = await core.createTaskFromInput({ title: "Second", references: ["b.ts"] });
+			if (!first.filePath || !second.filePath) throw new Error("expected both task files");
+			const files = [first.filePath, second.filePath];
+			const read = () => Promise.all(files.map((file) => Bun.file(file).text()));
+			const before = await read();
+			const result = await $`bun ${CLI_PATH} task edit ${first.id} ${second.id} --label api --ref ${""}`
+				.cwd(TEST_DIR)
+				.quiet()
+				.nothrow();
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr.toString()).toContain("--clear-refs");
+			expect(await read()).toEqual(before);
 		});
 
 		it("rejects a full-list or clear flag combined with an add or remove flag of the same list", async () => {
@@ -628,7 +661,7 @@ describe("CLI Integration", () => {
 			expect(updatedTask?.assignee).toEqual(["@alice", "@bob"]);
 		});
 
-		it("should clear assignees when task edit passes an explicit empty assignee", async () => {
+		it("requires an explicit clear and confirmation to remove current assignees", async () => {
 			const core = new Core(TEST_DIR);
 
 			await core.createTask(
@@ -645,11 +678,21 @@ describe("CLI Integration", () => {
 				false,
 			);
 
-			const attempt = await $`bun ${CLI_PATH} task edit task-13 -a ${""} --plain`.cwd(TEST_DIR).quiet().nothrow();
+			for (const flags of [
+				["-a", ""],
+				["-a", "@sam", "--clear-assignees"],
+			]) {
+				const refused = await $`bun ${CLI_PATH} task edit task-13 ${flags}`.cwd(TEST_DIR).quiet().nothrow();
+				expect(refused.exitCode).toBe(1);
+				expect(refused.stderr.toString()).toContain("--clear-assignees");
+				expect(refused.stderr.toString()).not.toContain("--take-over");
+			}
+			const attempt = await $`bun ${CLI_PATH} task edit task-13 --clear-assignees`.cwd(TEST_DIR).quiet().nothrow();
 			expect(attempt.exitCode).not.toBe(0);
 			const token = attempt.stderr.toString().match(/--take-over ([a-f0-9]+)/)?.[1];
 			expect(token).toBeDefined();
-			await $`bun ${CLI_PATH} task edit task-13 -a ${""} --take-over ${token} --plain`.cwd(TEST_DIR).quiet();
+			expect((await core.filesystem.loadTask("task-13"))?.assignee).toEqual(["@alice", "@bob"]);
+			await $`bun ${CLI_PATH} task edit task-13 --clear-assignees --take-over ${token}`.cwd(TEST_DIR).quiet();
 			expect((await core.filesystem.loadTask("task-13"))?.assignee).toEqual([]);
 		});
 

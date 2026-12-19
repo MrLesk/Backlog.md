@@ -198,6 +198,17 @@ describe("CLI Integration", () => {
 			expect(filtered).toContain("doc-1 - Install Runbook");
 			expect(filtered).not.toContain("doc-2 - Architecture Notes");
 
+			const blank = await $`bun ${CLI_PATH} doc edit doc-1 --title Changed --label ${""}`
+				.cwd(TEST_DIR)
+				.nothrow()
+				.quiet();
+			expect(blank.exitCode).toBe(1);
+			expect(blank.stderr.toString()).toContain("--clear-labels");
+			expect(await core.getDocument("doc-1")).toMatchObject({
+				title: "Install Runbook",
+				labels: ["runbook", "guide"],
+			});
+
 			await $`bun ${CLI_PATH} doc edit doc-1 --clear-labels`.cwd(TEST_DIR).quiet();
 			expect((await core.getDocument("doc-1"))?.labels).toBeUndefined();
 		});

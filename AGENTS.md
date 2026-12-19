@@ -67,12 +67,13 @@ readability or add abstractions for possible future needs.
   TypeScript exports are implementation details unless public docs explicitly promise them; their existence alone does
   not justify compatibility shims.
 - List fields on record commands share one flag rule. On edit, the plain flag (`--label`, `--dep`, `--ref`) replaces
-  the whole list and `""` clears it, `--add-<item>` and `--remove-<item>` change single entries and keep the rest in
-  place, and `--clear-<items>` empties the list; a replace or clear flag fails when combined with an add or remove flag
-  of the same list. On create, the plain flag sets the list. A new list field gets the plain flag on create and all
-  four flags on edit, spelled in the singular like `--label`, and no plain flag may append. The only exceptions are
-  checklists, which append with `--ac` and `--dod` and address items by index; assignees, which `-a` replaces as a
-  whole under the take-over guard; and comments, an append-only log written with `--comment`. Read filters such as
+  the whole list. Reject blank list values before writing any changes and name the matching `--clear-<items>` flag.
+  Use `--add-<item>` and `--remove-<item>` for individual entries and `--clear-<items>` to empty the list. Reject
+  combinations of replacement, clearing and incremental changes for the same list. On create, the plain flag sets
+  the list. A plain flag never appends. New lists get the plain flag on create and all four on edit, spelled like
+  `--label`. Checklists append with `--ac` and `--dod` and address items by index. For assignees, `-a` replaces the
+  list and `--clear-assignees` empties it, preserving the task take-over guard. On create, `-a ""` overrides the
+  default assignee. Comments are an append-only log written with `--comment`. Read filters such as
   `task list --labels` are not mutations and keep their spelling. New task and draft list fields go in
   `TASK_LIST_FIELDS` in `src/cli.ts` (labels keep their own checks; see its comment). Name a new field in the edit help
   (`EDIT_LIST_MUTATION_NOTE`), `src/guidelines/cli-instructions/records.md`, and the list paragraph in

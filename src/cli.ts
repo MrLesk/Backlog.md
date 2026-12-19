@@ -214,6 +214,7 @@ import { getVersion } from "./utils/version.ts";
 const DOCUMENT_SEARCH_QUERY_MAX_LENGTH = 200;
 const DOCUMENT_SEARCH_LIMIT_MAX = 100;
 const TASK_SORT_FIELD_LIST = TASK_SORT_FIELDS.join(", ");
+const NO_CHANGES_APPLIED = "No changes were applied.";
 
 // Helper function for accumulating multiple CLI option values
 function createMultiValueAccumulator() {
@@ -499,6 +500,7 @@ function hasEditFieldFlags(options: Record<string, unknown>): boolean {
 			options.description !== undefined ||
 			options.desc !== undefined ||
 			options.assignee !== undefined ||
+			options.clearAssignees ||
 			options.status !== undefined ||
 			options.force !== undefined ||
 			options.label !== undefined ||
@@ -606,45 +608,56 @@ function findPerTaskOnlyFlag(options: Record<string, unknown>): string | null {
 	return null;
 }
 
-/**
- * Validate a clearable list option pair such as --ref/--clear-refs.
- * Returns an error message when the clear flag conflicts with a setter or a setter value is blank.
- * Omit `clearFlag` on surfaces without a clear flag (task create) so the guidance stays accurate.
- *
- * Set `emptyClears` where an explicit empty value is a second spelling of the clear flag, as it is for
- * `-a ""`. A blank value is then not a setter value at all: it cannot conflict with the clear flag and
- * needs no rejecting. Task create leaves it off because there is nothing to clear on a new task, and so
- * do the incremental --add-ref/--remove-ref flags, which have no list to replace.
- */
-function validateClearableListInput(input: {
-	rawValues: string[];
-	cleared?: boolean;
-	isBlank: (value: string) => boolean;
-	setterFlags: string;
-	clearFlag?: string;
-	subject: string;
-	emptyClears?: boolean;
-}): string | undefined {
-	const settingValues = input.emptyClears ? input.rawValues.filter((value) => !input.isBlank(value)) : input.rawValues;
-	if (input.clearFlag && input.cleared && settingValues.length > 0) {
-		return `Cannot combine ${input.clearFlag} with ${input.setterFlags}. Use ${input.clearFlag} by itself.`;
+/** Check each occurrence before merging repeated flags, so a valid value cannot hide a blank one. */
+function validateListValues(values: unknown, flag: string, subject: string, clearFlag?: string): string | undefined {
+	if (toStringArray(values).every((value) => parseDelimitedStringList(value) !== undefined)) return;
+	const guidance = clearFlag
+		? `Use ${clearFlag} to remove all ${subject}.`
+		: `Omit the flag to leave ${subject} unset.`;
+	return `Cannot use an empty value with ${flag}. ${guidance}`;
+}
+
+/** Task, draft and document edits have the same label flags and conflict messages. */
+function validateLabelEdit(options: Record<string, unknown>): string | undefined {
+	const { label, addLabel, removeLabel, clearLabels } = options;
+	const incremental = addLabel !== undefined || removeLabel !== undefined;
+	if (clearLabels && (label !== undefined || incremental)) {
+		return "Cannot combine --clear-labels with --label, --add-label, or --remove-label. Use --clear-labels by itself, or --label a,b for the final full label set.";
 	}
-	if (!input.emptyClears && input.rawValues.some(input.isBlank)) {
-		const guidance = input.clearFlag
-			? `Use ${input.clearFlag} to remove all ${input.subject}.`
-			: `Omit the flag to leave ${input.subject} unset.`;
-		return `Cannot use an empty value with ${input.setterFlags}. ${guidance}`;
+	if (label !== undefined && incremental) {
+		return "Cannot combine --label with --add-label or --remove-label. Use --label a,b for the final full label set, or use add/remove flags without --label.";
+	}
+	return (
+		validateListValues(label, "--label", "labels", "--clear-labels") ??
+		validateListValues(addLabel, "--add-label", "labels", "--clear-labels") ??
+		validateListValues(removeLabel, "--remove-label", "labels", "--clear-labels")
+	);
+}
+
+/** Commas belong to the checklist text. Each repeated flag must supply a nonblank item. */
+function validateChecklistEdit(options: Record<string, unknown>): string | undefined {
+	const hasBlankItem = (value: unknown) => toStringArray(value).some((item) => !item.trim());
+	if (hasBlankItem(options.acceptanceCriteria) || hasBlankItem(options.ac)) {
+		return "Acceptance criteria cannot be blank. Use --clear-ac to remove all acceptance criteria.";
+	}
+	if (hasBlankItem(options.dod)) return "Supply a nonblank checklist item with --dod or omit the flag.";
+
+	const incremental =
+		options.ac !== undefined ||
+		options.removeAc !== undefined ||
+		options.checkAc !== undefined ||
+		options.uncheckAc !== undefined;
+	if (options.clearAc && (options.acceptanceCriteria !== undefined || incremental)) {
+		return "Cannot combine --clear-ac with --acceptance-criteria, --ac, --remove-ac, --check-ac, or --uncheck-ac. Use --clear-ac by itself.";
+	}
+	if (options.acceptanceCriteria !== undefined && incremental) {
+		return "Cannot combine --acceptance-criteria with --ac, --remove-ac, --check-ac, or --uncheck-ac. Use replacement by itself, or use only incremental operations.";
 	}
 	return undefined;
 }
 
-/**
- * The list fields that task create and task edit check alike. Every list follows one rule: the plain flag
- * sets the whole list (on edit it replaces the list and "" clears it), the add and remove flags change
- * single entries and keep the rest in place, and the clear flag empties the list. The add, remove and clear
- * flags exist on edit only. Labels follow the same rule but keep their own checks in performEdit: moving them
- * here would change their error messages and make `-l ""` an error on task create.
- */
+/** Task and draft lists with replacement, add, remove and clear flags. Labels also apply to documents
+ * and share their checks in validateLabelEdit. Assignees support only replacement and clearing. */
 const TASK_LIST_FIELDS: ReadonlyArray<{
 	/** Plural name in messages, as in "remove all references". */
 	subject: string;
@@ -700,47 +713,29 @@ const TASK_LIST_FIELDS: ReadonlyArray<{
 	},
 ];
 
-/**
- * Validate the flags of TASK_LIST_FIELDS before anything is written. `supportsClearFlags` is false for
- * task create, which has no clear flags and where an empty value therefore stays an error rather than
- * clearing a list that does not exist yet.
- */
-function validateTaskListFlags(
-	options: Record<string, unknown>,
-	{ supportsClearFlags }: { supportsClearFlags: boolean },
-): string | undefined {
-	const isBlank = (value: string) => parseDelimitedStringList(value) === undefined;
-	const valuesOf = ({ option }: CliFlag) => toStringArray(options[option]);
-	for (const field of TASK_LIST_FIELDS) {
-		const cleared = Boolean(options[field.clear.option]);
-		const clearFlag = supportsClearFlags ? field.clear.flag : undefined;
+function validateTaskListFlags(options: Record<string, unknown>, mode: "create" | "edit"): string | undefined {
+	if (mode === "edit") {
+		if (options.clearAssignees && options.assignee !== undefined) {
+			return "Cannot combine --clear-assignees with --assignee. Use --clear-assignees by itself.";
+		}
 		const error =
-			validateClearableListInput({
-				rawValues: field.set.flatMap(valuesOf),
-				cleared,
-				isBlank,
-				setterFlags: field.set.map(({ flag }) => flag).join(" or "),
-				clearFlag,
-				subject: field.subject,
-				emptyClears: supportsClearFlags,
-			}) ??
-			validateClearableListInput({
-				rawValues: valuesOf(field.add),
-				cleared,
-				isBlank,
-				setterFlags: field.add.flag,
-				clearFlag,
-				subject: field.subject,
-			}) ??
-			validateClearableListInput({
-				rawValues: valuesOf(field.remove),
-				cleared,
-				isBlank,
-				setterFlags: field.remove.flag,
-				clearFlag,
-				subject: field.subject,
-			});
+			validateLabelEdit(options) ??
+			validateChecklistEdit(options) ??
+			validateListValues(options.assignee, "--assignee", "assignees", "--clear-assignees");
 		if (error) return error;
+	}
+
+	for (const field of TASK_LIST_FIELDS) {
+		const flags = mode === "create" ? field.set : [...field.set, field.add, field.remove];
+		const clearFlag = mode === "edit" ? field.clear.flag : undefined;
+		for (const { option, flag } of flags) {
+			if (options[option] === undefined) continue;
+			if (clearFlag && options[field.clear.option]) {
+				return `Cannot combine ${clearFlag} with ${flag}. Use ${clearFlag} by itself.`;
+			}
+			const error = validateListValues(options[option], flag, field.subject, clearFlag);
+			if (error) return error;
+		}
 
 		const replaceFlag = field.set.find(({ option }) => options[option] !== undefined)?.flag;
 		const addsOrRemoves = options[field.add.option] !== undefined || options[field.remove.option] !== undefined;
@@ -1078,6 +1073,16 @@ function handlesWorkspace(top: Command, command: Command, projectSelected: boole
 		(top.name() === "draft" && command.name() === "list")
 	);
 }
+
+// Reject invalid list edits before the next hook can upgrade a 1.x project and change its files.
+program.hook("preAction", (_root, command) => {
+	if (command.name() !== "edit") return;
+	const record = command.parent?.name();
+	let error: string | undefined;
+	if (record === "task" || record === "draft") error = validateTaskListFlags(command.opts(), "edit");
+	if (record === "doc") error = validateLabelEdit(command.opts());
+	if (error) throw new Error(`${error}\n${NO_CHANGES_APPLIED}`);
+});
 
 // Gives a command that works on one project's own records exactly one project. With --project it opens the
 // selected project alone, even when that project mounts other projects. At a workspace root without --project
@@ -1833,7 +1838,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			ordinalValue = parsed;
 		}
 
-		const listFlagError = validateTaskListFlags(options, { supportsClearFlags: false });
+		const listFlagError = validateTaskListFlags(options, "create");
 		if (listFlagError) {
 			console.error(listFlagError);
 			process.exitCode = 1;
@@ -2582,8 +2587,6 @@ const draftEditTarget: EditCommandTarget = {
 	notFoundMessage: (id) => `Draft ${id} not found.`,
 };
 
-const NO_CHANGES_APPLIED = "No changes were applied.";
-
 /**
  * Share rejection output across task and draft edits. performEdit must write through target.update
  * and report failures by throwing or setting exitCode, so this wrapper can finish the message.
@@ -2635,8 +2638,9 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		taskIds.push(trimmed);
 	}
 	const taskId = taskIds[0];
-	if (options.takeOver !== undefined && (taskIds.length !== 1 || options.assignee === undefined)) {
-		console.error("--take-over requires one task and --assignee.");
+	const changesAssignment = options.assignee !== undefined || options.clearAssignees;
+	if (options.takeOver !== undefined && (taskIds.length !== 1 || !changesAssignment)) {
+		console.error("--take-over requires one task and either --assignee or --clear-assignees.");
 		process.exitCode = 1;
 		return;
 	}
@@ -2852,81 +2856,32 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		return;
 	}
 
-	// `-l ""` is another spelling of --clear-labels, so only label values conflict with it.
-	const labelValues = parseClearableStringList(options.label);
-	if (
-		options.clearLabels &&
-		(Boolean(labelValues?.length) || options.addLabel !== undefined || options.removeLabel !== undefined)
-	) {
-		console.error(
-			"Cannot combine --clear-labels with --label, --add-label, or --remove-label. Use --clear-labels by itself, or --label a,b for the final full label set.",
-		);
-		process.exitCode = 1;
-		return;
-	}
-
-	if (options.label !== undefined && (options.addLabel !== undefined || options.removeLabel !== undefined)) {
-		console.error(
-			"Cannot combine --label with --add-label or --remove-label. Use --label a,b for the final full label set, or use add/remove flags without --label.",
-		);
-		process.exitCode = 1;
-		return;
-	}
-
-	const hasIncrementalAcceptanceCriteriaMutation =
-		options.ac !== undefined ||
-		options.removeAc !== undefined ||
-		options.checkAc !== undefined ||
-		options.uncheckAc !== undefined;
-	if (options.clearAc && (options.acceptanceCriteria !== undefined || hasIncrementalAcceptanceCriteriaMutation)) {
-		console.error(
-			"Cannot combine --clear-ac with --acceptance-criteria, --ac, --remove-ac, --check-ac, or --uncheck-ac. Use --clear-ac by itself.",
-		);
-		process.exitCode = 1;
-		return;
-	}
-	if (options.acceptanceCriteria !== undefined && hasIncrementalAcceptanceCriteriaMutation) {
-		console.error(
-			"Cannot combine --acceptance-criteria with --ac, --remove-ac, --check-ac, or --uncheck-ac. Use replacement by itself, or use only incremental operations.",
-		);
-		process.exitCode = 1;
-		return;
-	}
-
+	const labelValues = parseDelimitedStringList(options.label);
 	const addLabelValues = parseDelimitedStringList(options.addLabel) ?? [];
 	const removeLabelValues = parseDelimitedStringList(options.removeLabel) ?? [];
-	const assigneeValues = parseClearableStringList(options.assignee);
+	const assigneeValues = parseDelimitedStringList(options.assignee);
 	const acceptanceAdditions = processAcceptanceCriteriaOptions({ ac: options.ac });
 	const acceptanceReplacement = processAcceptanceCriteriaOptions({
 		acceptanceCriteria: options.acceptanceCriteria,
 	});
 	const definitionOfDoneAdditions = toStringArray(options.dod);
 
-	const clearableListError = validateTaskListFlags(options, { supportsClearFlags: true });
-	if (clearableListError) {
-		console.error(clearableListError);
-		process.exitCode = 1;
-		return;
-	}
-
-	// The plain list flags read as clearable lists: an absent flag keeps the current list, and an explicit
-	// empty value produces [], which the assignments below apply as the same clear as the --clear-* flag.
-	const dependencyValues = parseClearableStringList([
+	const dependencyValues = parseDelimitedStringList([
 		...toStringArray(options.dependsOn),
 		...toStringArray(options.dep),
 	]);
 	const addDependencyValues = parseDelimitedStringList(options.addDep) ?? [];
 	const removeDependencyValues = parseDelimitedStringList(options.removeDep) ?? [];
-	const normalizedReferences = parseClearableStringList(options.ref);
+	const normalizedReferences = parseDelimitedStringList(options.ref);
 	const addReferenceValues = parseDelimitedStringList(options.addRef) ?? [];
 	const removeReferenceValues = parseDelimitedStringList(options.removeRef) ?? [];
-	const normalizedDocumentation = parseClearableStringList(options.doc);
+	const normalizedDocumentation = parseDelimitedStringList(options.doc);
 	const addDocumentationValues = parseDelimitedStringList(options.addDoc) ?? [];
 	const removeDocumentationValues = parseDelimitedStringList(options.removeDoc) ?? [];
-	const normalizedDecisions = parseClearableStringList(options.decision);
+	const normalizedDecisions = parseDelimitedStringList(options.decision);
 	const addDecisionValues = parseDelimitedStringList(options.addDecision) ?? [];
 	const removeDecisionValues = parseDelimitedStringList(options.removeDecision) ?? [];
-	const normalizedModifiedFiles = parseClearableStringList(options.modifiedFile);
+	const normalizedModifiedFiles = parseDelimitedStringList(options.modifiedFile);
 	const addModifiedFileValues = parseDelimitedStringList(options.addModifiedFile) ?? [];
 	const removeModifiedFileValues = parseDelimitedStringList(options.removeModifiedFile) ?? [];
 
@@ -2976,6 +2931,8 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	}
 	if (assigneeValues) {
 		editArgs.assignee = assigneeValues;
+	} else if (options.clearAssignees) {
+		editArgs.assignee = [];
 	}
 	if (dependencyValues) {
 		editArgs.dependencies = dependencyValues;
@@ -3143,9 +3100,10 @@ function configureEditCommand(cmd: Command) {
 		.option("--type <type>", 'set task type (pass "" to clear)')
 		.option(
 			"-a, --assignee <assignees>",
-			'replace all assignees with @names (comma-separated or repeatable; "" clears)',
+			"replace all assignees with @names (comma-separated or repeatable)",
 			createMultiValueAccumulator(),
 		)
+		.option("--clear-assignees", "remove all assignees")
 		.option("-m, --milestone <milestone>", "assign to milestone by ID or title")
 		.option("--clear-milestone", "clear milestone assignment")
 		.option("--due-date <date>", "set due date (YYYY-MM-DD)")
@@ -3210,7 +3168,7 @@ function configureEditCommand(cmd: Command) {
 		.option("--comment-author <author>", "author for all appended comments (requires --comment)")
 		.option(
 			"--modified-file <path>",
-			'replace the complete list of changed project-relative paths ("" clears)',
+			"replace the complete list of changed project-relative paths",
 			createMultiValueAccumulator(),
 		)
 		.option(
@@ -3221,20 +3179,16 @@ function configureEditCommand(cmd: Command) {
 		.option("--remove-modified-file <path>", "remove specific changed paths", createMultiValueAccumulator())
 		.option("--clear-modified-files", "remove all changed paths")
 		.optionsGroup("Labels and links:")
-		.option("-l, --label <labels>", 'replace all labels ("" clears)', createMultiValueAccumulator())
+		.option("-l, --label <labels>", "replace all labels", createMultiValueAccumulator())
 		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
 		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())
 		.option("--clear-labels", "remove all labels")
-		.option(
-			"--dep <taskIds>",
-			'replace dependencies with tasks in the same project ("" clears)',
-			createMultiValueAccumulator(),
-		)
+		.option("--dep <taskIds>", "replace dependencies with tasks in the same project", createMultiValueAccumulator())
 		.option("--depends-on <taskIds>", "alias for --dep", createMultiValueAccumulator())
 		.option("--add-dep <taskIds>", "add dependencies without replacing others", createMultiValueAccumulator())
 		.option("--remove-dep <taskIds>", "remove specific dependencies", createMultiValueAccumulator())
 		.option("--clear-deps", "remove all dependencies")
-		.option("--ref <reference>", 'replace all references ("" clears)', createMultiValueAccumulator())
+		.option("--ref <reference>", "replace all references", createMultiValueAccumulator())
 		.option(
 			"--add-ref <reference>",
 			"add a URL, path, Groma element ID or Groma flow ID",
@@ -3242,11 +3196,11 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option("--remove-ref <reference>", "remove specific references", createMultiValueAccumulator())
 		.option("--clear-refs", "remove all references")
-		.option("--doc <documentation>", 'replace all documentation links ("" clears)', createMultiValueAccumulator())
+		.option("--doc <documentation>", "replace all documentation links", createMultiValueAccumulator())
 		.option("--add-doc <documentation>", "add a documentation ID, URL, or path", createMultiValueAccumulator())
 		.option("--remove-doc <documentation>", "remove specific documentation links", createMultiValueAccumulator())
 		.option("--clear-docs", "remove all documentation links")
-		.option("--decision <decisions>", 'replace all governing decision IDs ("" clears)', createMultiValueAccumulator())
+		.option("--decision <decisions>", "replace all governing decision IDs", createMultiValueAccumulator())
 		.option(
 			"--add-decision <decisions>",
 			"add IDs of project decisions that govern this work",
@@ -3260,7 +3214,7 @@ function configureEditCommand(cmd: Command) {
 
 /** The list flag rule as task edit and draft edit help states it. */
 const EDIT_LIST_MUTATION_NOTE =
-	'Lists take comma-separated values or repeated flags. The plain flag (--label, --dep, --ref, --doc, --decision, --modified-file) replaces the whole list and "" clears it; --add-* and --remove-* change single entries and keep the rest; --clear-* empties the list. A replace or --clear-* flag cannot be combined with --add-* or --remove-* for the same list. Exceptions: checklists append with --ac and --dod and address items by 1-based index (--acceptance-criteria replaces all criteria), -a replaces the whole assignee list, and comments are an append-only log written with --comment.';
+	"Lists take comma-separated values or repeated flags. A plain flag (--label, --dep, --ref, --doc, --decision, --modified-file) replaces the whole list. Use --add-* or --remove-* for individual entries. Use --clear-* to empty a list. A blank list value rejects the entire edit. Do not mix replacement, clearing and incremental changes for the same list. Use -a to replace assignees or --clear-assignees to remove everyone. Checklists append with --ac and --dod and use 1-based indices. Use --acceptance-criteria to replace all criteria or --clear-ac to remove them. Comments are append-only with --comment.";
 
 const taskEditCommand = addHelpSchema(taskCmd.command("edit [taskIds...]"), {
 	arguments: [
@@ -4482,7 +4436,7 @@ function registerRecordCommands(parent: Command) {
 		],
 		markdownFlag: "content",
 		notes: [
-			"Managed documents also support --label, --add-label, --remove-label, --clear-labels, and moving to another folder with --path.",
+			"Managed documents also support --label, --add-label, --remove-label and moving with --path. Blank label values reject the edit. Use --clear-labels to remove all labels.",
 		],
 		examples: [
 			'backlog doc edit doc-1 --content "Updated markdown"',
@@ -4495,29 +4449,12 @@ function registerRecordCommands(parent: Command) {
 		.option("--content <content>", "replace the body with nonblank Markdown")
 		.option("--clear-content", "erase the document body, cannot be combined with --content")
 		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
-		.option("-l, --label <labels>", 'replace all labels ("" clears)', createMultiValueAccumulator())
+		.option("-l, --label <labels>", "replace all labels", createMultiValueAccumulator())
 		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
 		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())
 		.option("--clear-labels", "remove all labels")
 		.option("--plain", "use plain text output")
 		.action(async (docId: string, options) => {
-			if (
-				options.clearLabels &&
-				(options.label !== undefined || options.addLabel !== undefined || options.removeLabel !== undefined)
-			) {
-				console.error(
-					"Cannot combine --clear-labels with --label, --add-label, or --remove-label. Use --clear-labels by itself, or --label a,b for the final full label set.",
-				);
-				process.exitCode = 1;
-				return;
-			}
-			if (options.label !== undefined && (options.addLabel !== undefined || options.removeLabel !== undefined)) {
-				console.error(
-					"Cannot combine --label with --add-label or --remove-label. Use --label a,b for the final full label set, or use add/remove flags without --label.",
-				);
-				process.exitCode = 1;
-				return;
-			}
 			const core = await getCore();
 			const document = await core.updateDocumentFromInput({
 				id: docId,
@@ -4525,11 +4462,9 @@ function registerRecordCommands(parent: Command) {
 				content: options.content,
 				clearContent: options.clearContent,
 				path: options.path,
-				...(options.clearLabels
-					? { labels: [] }
-					: options.label !== undefined && { labels: parseDelimitedStringList(options.label) ?? [] }),
-				...(options.addLabel !== undefined && { addLabels: parseDelimitedStringList(options.addLabel) ?? [] }),
-				...(options.removeLabel !== undefined && { removeLabels: parseDelimitedStringList(options.removeLabel) ?? [] }),
+				labels: options.clearLabels ? [] : parseDelimitedStringList(options.label),
+				addLabels: parseDelimitedStringList(options.addLabel),
+				removeLabels: parseDelimitedStringList(options.removeLabel),
 			});
 
 			console.log(`Updated document ${documentSelector(document)}`);

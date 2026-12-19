@@ -54,7 +54,7 @@ Each task keeps one displayed version. Changes to status, assignees and labels h
 
 Edits always target a file in the selected checkout. Follow the branch named in a refusal to edit a task, document or decision that comes from elsewhere. Local task readiness checks the prerequisites available here. A dependency finished elsewhere can still block local work.
 
-To claim a task, use `backlog task edit 7 -a @sam`. If someone is assigned, even under the same name, the first attempt stops before applying the edit. Review the current holder. To confirm, repeat the same single-task command with `--take-over` and the revision printed by Backlog. If the assignment changes, review the new holder before trying again. Clearing an assignment with `-a ""` also requires confirmation.
+To claim a task, use `backlog task edit 7 -a @sam`. If someone is assigned, even under the same name, the first attempt stops before applying the edit. Review the current holder. To confirm, repeat the same single-task command with `--take-over` and the revision printed by Backlog. If the assignment changes, review the new holder before trying again. Clearing an assignment with `--clear-assignees` also requires confirmation.
 
 Backlog processes coordinate saves and ID allocation through short local locks. A busy record can be retried after the other edit finishes. If an editor reports that the file changed, review the latest record before replacing text. External editors and other clones do not share these locks. A successful file save can outlive a failed Git commit. Check the saved file and `git status` before repeating the command.
 
@@ -113,6 +113,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | View (AI mode) | `backlog task 7 --plain`                           |
 | View as JSON | `backlog task 7 --json` |
 | Replace assignees and labels | `backlog task edit 7 -a @sara -l auth,backend` |
+| Clear assignees | `backlog task edit 7 --clear-assignees` |
 | Replace documentation | `backlog task edit 7 --doc docs/spec.md --doc docs/api.md` |
 | Add documentation | `backlog task edit 7 --add-doc docs/spec.md --add-doc docs/api.md` |
 | Remove documentation | `backlog task edit 7 --remove-doc docs/spec.md` |
@@ -151,7 +152,9 @@ Use the document ID for a managed record or the exact path under the configured 
 | Restore     | `backlog task restore 7` (move a completed or archived task back to the board) |
 | Delete      | `backlog task delete 7 [--force]` (permanently remove an archived task, requiring `--force` for `backlog/completed/`, and release its ID once no other branch or worktree still holds the task) |
 
-Lists follow one rule on `task edit`, `draft edit` and `doc edit`. They take comma-separated values or repeated flags. The plain flag (`--label`, `--dep`, `--ref`, `--doc`, `--decision`, `--modified-file`) replaces the whole list, and `""` clears it. `--add-*` and `--remove-*` change single entries and keep the rest, and `--clear-*` empties the list. A replace or clear flag cannot be combined with an add or remove flag for the same list. On `task create`, `draft create`, `doc create` and `doc adopt`, the plain flag sets the list. Checklists, assignees and comments are the exceptions: `--ac` and `--dod` append checklist items, which are addressed by number (`--acceptance-criteria` replaces all criteria), `-a` replaces the whole assignee list, and comments are an append-only log written with `--comment`.
+On `task edit`, `draft edit` and `doc edit`, a plain flag (`--label`, `--dep`, `--ref`, `--doc`, `--decision`, `--modified-file`) replaces the whole list. Supply comma-separated values or repeat the flag. Use `--add-*` and `--remove-*` for individual entries, or `--clear-*` to empty a list. A blank list flag rejects the entire edit, even across multiple tasks. You can add and remove entries together. Keep those changes separate from replacing or clearing the same list. On `task create`, `draft create`, `doc create` and `doc adopt`, the plain flag sets the list.
+
+For assignees, `-a` replaces the whole list and `--clear-assignees` removes everyone. On task or draft creation, `-a ""` overrides the configured default and leaves the record unassigned. For checklists, `--ac` and `--dod` append items, which you can edit by number. `--acceptance-criteria` replaces all criteria and `--clear-ac` removes them. Comments are an append-only log written with `--comment`.
 
 `backlog task edit 7 --title "New title"` updates the Markdown title and renames the file to match. Its ID and creation time stay the same, so dependencies and links by ID keep working. Use `backlog task view 7 --plain` to see the path, or read `.task.path` from `backlog task view 7 --json`.
 

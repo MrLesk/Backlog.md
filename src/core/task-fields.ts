@@ -21,7 +21,9 @@ export class TaskAssignmentConflict extends RecordRefusedError {
  * A second session using the same display name must confirm too. */
 export function checkAssignment(project: string, visible: Task, input: TaskUpdateInput): void {
 	if (input.assignee === undefined) {
-		if (input.takeOver !== undefined) throw new RecordRefusedError("--take-over requires --assignee.");
+		if (input.takeOver !== undefined) {
+			throw new RecordRefusedError("--take-over requires --assignee or --clear-assignees.");
+		}
 		return;
 	}
 	if (!visible.assignee.length) {

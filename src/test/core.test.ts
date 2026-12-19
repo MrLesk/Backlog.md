@@ -1374,8 +1374,7 @@ describe("Core", () => {
 			expect(task.assignee).toEqual(["@carol"]);
 		});
 
-		// An explicit empty list is how every surface says "unassigned": CLI/draft `-a ""`,
-		// MCP `assignee: []`, and the Web edit payload all reach this method that way.
+		// On create, -a "" passes an empty list to override the configured default.
 		it("should let an explicit empty assignee override defaultAssignee", async () => {
 			await initializeTestProject(core, "Explicit Unassign Project");
 			const config = await core.filesystem.loadConfig();
