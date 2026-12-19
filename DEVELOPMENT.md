@@ -46,12 +46,6 @@ bun run check
 
 For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The TUI library `neo-neo-bblessed` installs Jimp, whose plugins require Zod 3.
-The lockfile resolves this dependency to 3.25.76.
-`bun audit` reports [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
-for that version. The CLI and browser bundle excludes Jimp and its Zod copy.
-The bundled MCP adapter uses Zod 4.6.7, which includes the fix.
-
 The external Groma map action installs its own Node.js 26.12.1 and npm 12.2.1.
 These versions are fixed in the [action](https://github.com/MrLesk/groma.md-action/blob/v1.2.4/action.yml)
 and its [installer](https://github.com/MrLesk/groma.md-action/blob/v1.2.4/prepare-trust.mjs).
