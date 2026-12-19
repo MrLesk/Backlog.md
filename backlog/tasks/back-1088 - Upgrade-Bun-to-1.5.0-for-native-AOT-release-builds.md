@@ -1,15 +1,15 @@
 ---
 id: BACK-1088
 title: Upgrade Bun to 1.5.0 for native AOT release builds
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19T00:13:46Z'
-updated_date: '2026-12-19T00:41:03Z'
+updated_date: '2026-12-19T04:47:09Z'
 field_updated_at:
-  status: '2026-12-19T00:22:55.779Z'
+  status: '2026-12-19T04:47:09.027Z'
   assignee: '2026-12-19T00:22:55.779Z'
-  content: '2026-12-19T00:41:03.158Z'
+  content: '2026-12-19T04:47:09.027Z'
 labels: []
 dependencies: []
 references:
@@ -38,6 +38,10 @@ workflow_history:
     status: In Progress
   - at: '2026-12-19T00:36:14Z'
     checked: {ac: [1, 2, 3, 5], dod: [1, 2, 3]}
+  - at: '2026-12-19T04:47:09Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [4]}
 ---
 
 ## Description
@@ -51,7 +55,7 @@ Bun 1.5.0 was released on 2026-12-18. BACK-1081 prepared native Bun 1.5 builds: 
 - [x] #1 Every Bun 1.4.4 pin uses the official 1.5.0 release: CI, release and architecture workflows, the checksum-verified downloader, the Nix runtime, the Bun type definitions and the Tailwind Bun peer, with bun.lock and bun.nix in sync
 - [x] #2 Every Bun 1.5 executable is trimmed: matching-host builds use AOT and cross-target builds use bytecode, and both pass the compiled smoke check of the packaged CLI, static export and live browser
 - [x] #3 Type checks, Biome and the full test suite pass on Bun 1.5.0
-- [ ] #4 CI on the pull request builds every native target with AOT and trimming, and passes on every platform and the Nix package
+- [x] #4 CI on the pull request builds every native target with AOT and trimming, and passes on every platform and the Nix package
 - [x] #5 DEVELOPMENT.md names the Bun version that CI, release and Nix use, and which builds use AOT and trimming
 <!-- AC:END -->
 
@@ -91,10 +95,12 @@ Verification on Bun 1.5.0: check:types (530 files) and Biome (393 files) pass. s
 Not verified locally: Nix (not installed here), Linux and Windows targets, and an update-nix regeneration. PR CI covers them for AC #4.
 
 Release signing check: the CI-style AOT trimmed build, ad-hoc signed with the release codesign flags (hardened runtime, md.backlog.cli identifier, scripts/macos-entitlements.plist), passes `codesign --verify --strict` and the compiled smoke check. Developer ID signing and notarization run only in the release workflow.
+
+PR #1347 CI run 50419895258 on 20d909a9 passed all 14 checks. The six compile-and-smoke-test jobs each logged `Built backlog-test for <target> with AOT, trimmed` (bun-linux-x64, bun-linux-arm64, bun-darwin-x64, bun-darwin-arm64, bun-windows-x64, bun-windows-arm64) and passed the smoke and TUI checks. "Verify bun2nix dependency lock" passed, so the hand-written bun.nix matches bun.lock; nix-package built and smoke-tested the Nix package. lint-and-unit-test passed on Linux, macOS and Windows. Codex found no issues. Merged as 57b5a357.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Moved the CI, release and architecture workflows, the checksum-verified downloader, the Nix runtime, the Bun types and the Tailwind Bun peer from Bun 1.4.4 to the official 1.5.0 release, with bun.lock and bun.nix in sync. Every Bun 1.5 executable is now trimmed: matching-host builds use AOT and cross-target builds use bytecode, and the build prints its mode. On macOS ARM64 the AOT trimmed executable is 80.8 MB, against 155.8 MB untrimmed bytecode; a darwin-x64 cross build drops from 166.9 MB to 94.7 MB. Types, Biome, the full CI test profile, and the host and cross-target smoke checks pass locally. PR CI must still confirm all six native targets and the Nix package (AC #4).
+Moved the CI, release and architecture workflows, the checksum-verified downloader, the Nix runtime, the Bun types and the Tailwind Bun peer from Bun 1.4.4 to the official 1.5.0 release, with bun.lock and bun.nix in sync. Every Bun 1.5 executable is now trimmed: matching-host builds use AOT and cross-target builds use bytecode, and the build prints its mode. On macOS ARM64 the AOT trimmed executable is 80.8 MB, against 155.8 MB as untrimmed bytecode and 106.8 MB for 1.57.4; a darwin-x64 cross build drops from 166.9 MB to 94.7 MB. Types, Biome, the full test suite and the smoke checks pass, and PR CI built all six native targets with AOT and trimming and passed on every platform and the Nix package. Developer ID signing and notarization run only in the release workflow, so the first release is their first CI run.
 <!-- SECTION:FINAL_SUMMARY:END -->
