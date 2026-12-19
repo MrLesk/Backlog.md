@@ -5,11 +5,11 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-19T00:13:46Z'
-updated_date: '2026-12-19T00:36:32Z'
+updated_date: '2026-12-19T00:41:03Z'
 field_updated_at:
   status: '2026-12-19T00:22:55.779Z'
   assignee: '2026-12-19T00:22:55.779Z'
-  content: '2026-12-19T00:36:32.534Z'
+  content: '2026-12-19T00:41:03.158Z'
 labels: []
 dependencies: []
 references:
@@ -43,7 +43,7 @@ workflow_history:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Bun 1.5.0 was released on 2026-12-18. BACK-1081 made native Bun 1.5 builds use ahead-of-time compilation with trimming: on macOS ARM64 the executable dropped from 156.1 MB to 82.9 MB and listing 100 tasks from 32.6 ms to 19.1 ms. CI, release, the architecture workflow and Nix still pin the verified Bun 1.4.4 runtime, so release executables are still 1.4 bytecode builds. Alex asked on 2026-12-19 that Backlog trim its executables and that CI build them the same way as the release. AOT cannot cross-compile, so cross-target builds stay on bytecode; trimming there removes only the embedded Bun command line, which the Backlog executable does not use. BACK-789 is the previous runtime upgrade and shows every place the runtime is pinned.
+Bun 1.5.0 was released on 2026-12-18. BACK-1081 prepared native Bun 1.5 builds: ahead-of-time compilation (AOT) with trimming on a matching host, and a build flag that keeps the source-only browser compiler out of the executable. On macOS ARM64 with Bun 1.5.0, the executable is 155.8 MB as an untrimmed bytecode build and 80.8 MB with AOT and trimming; Backlog 1.57.4, built with Bun 1.4.4, is 106.8 MB. BACK-1081 measured listing 100 tasks at 19.1 ms with AOT against 32.6 ms with bytecode. CI, release, the architecture workflow and Nix still pin the verified Bun 1.4.4 runtime, so release executables are still 1.4 bytecode builds. Alex asked on 2026-12-19 that Backlog trim its executables and that CI build them the same way as the release. AOT cannot cross-compile, so cross-target builds stay on bytecode; trimming there removes only the embedded Bun command line, which the Backlog executable does not use. BACK-789 is the previous runtime upgrade and shows every place the runtime is pinned.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
