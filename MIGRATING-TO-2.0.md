@@ -1,6 +1,6 @@
 # Upgrading Backlog.md from 1.x to 2.0
 
-Keep your existing project folder. Install Backlog.md 2.0 using your usual package manager. If you also use Architecture, follow the [Groma 1.0 upgrade guide](https://github.com/MrLesk/groma.md/blob/main/MIGRATING-TO-1.0.md).
+Keep your existing project folder. Use your usual package manager to update Backlog.md to 2.0.
 
 ## First use
 
@@ -13,7 +13,9 @@ backlog task list --archived
 backlog doctor
 ```
 
-The same upgrade runs with a folder config such as `backlog/config.yml` or a root `backlog.config.yml` that points to `.backlog/`. In a workspace, run a command in each 1.x project you want to upgrade. A command in the root leaves the other projects' instruction files alone.
+The same upgrade runs with a folder config such as `backlog/config.yml` or a root `backlog.config.yml` that points to `.backlog/`.
+
+Backlog.md 2.0 lets you group several projects into a **workspace**. If you do, run `backlog task list` in each 1.x project you want to upgrade. Running it at the workspace root leaves the other projects' instruction files alone.
 
 | Data in 1.x | What happens in 2.0 |
 | --- | --- |
@@ -32,6 +34,12 @@ Run `backlog doctor` to inspect the project without starting the upgrade. If the
 If two records claim the ID of a task due to move, Backlog stops and names both files. Keep them until you have identified which work each represents. Review the repair preview before using `backlog doctor --fix` in the same project. If the filename and the ID inside a task disagree, check which ID belongs to that task and correct the mismatch. The upgrade never replaces another completed record.
 
 An unreadable document stays in place. You can still open other documents. Fix the file or its permissions, then run the original command again. Backlog retries the upgrade automatically.
+
+## Groma (optional)
+
+If you already use Groma 0.8 to map your code, follow the [Groma 1.0 upgrade guide](https://github.com/MrLesk/groma.md/blob/main/MIGRATING-TO-1.0.md).
+
+Backlog.md 2.0 adds an **Architecture** view to the browser. It shows your Groma map with tasks pinned to the components they affect.
 
 ## Agent instructions and MCP
 
