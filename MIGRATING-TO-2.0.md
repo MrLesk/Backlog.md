@@ -1,10 +1,12 @@
 # Upgrading Backlog.md from 1.x to 2.0
 
-Keep your existing project folder. Use your usual package manager to update Backlog.md to 2.0.
+**Commit your Backlog changes first.** If you don’t use Git, back up your project folder.
+
+Then update Backlog.md to 2.0 with your usual package manager.
 
 ## First use
 
-**The first project command can change files**, including a read such as `backlog task list`. Save your work in Git or make a copy first if you want to compare the result. Backlog upgrades the project automatically without a separate command or confirmation.
+Run these commands in your existing project folder. The first one, `backlog task list`, upgrades your files automatically without asking for confirmation.
 
 ```bash
 backlog task list
