@@ -2,7 +2,7 @@
 
 **Commit your Backlog changes first.** If you don’t use Git, back up your project folder.
 
-Then update Backlog.md to 2.0 with your usual package manager.
+Then update Backlog.md to 2.0 with your usual package manager. Leave your configuration file where it is. Backlog finds it automatically.
 
 ## First use
 
@@ -14,8 +14,6 @@ backlog task list --completed
 backlog task list --archived
 backlog doctor
 ```
-
-The same upgrade runs with a folder config such as `backlog/config.yml` or a root `backlog.config.yml` that points to `.backlog/`.
 
 Backlog.md 2.0 lets you group several projects into a **workspace**. If you do, run `backlog task list` in each 1.x project you want to upgrade. Running it at the workspace root leaves the other projects' instruction files alone.
 
