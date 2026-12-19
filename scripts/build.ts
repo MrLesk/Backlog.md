@@ -16,7 +16,11 @@ if (!outdir && target && !executablePath) {
 	throw new Error("Cross-target builds require a checksum-verified BACKLOG_BUILD_EXECUTABLE_PATH");
 }
 const hostTarget = `bun-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
-const useAot = Bun.semver.satisfies(Bun.version, ">=1.5.0") && (!target || target === hostTarget);
+// Bun 1.5 added ahead-of-time compilation (AOT) and trimming. AOT only builds for the platform it runs on,
+// so cross-target builds use bytecode. Their trimming removes only the embedded `bun` command line, which
+// Backlog never runs.
+const bunSupportsAotAndTrim = Bun.semver.satisfies(Bun.version, ">=1.5.0");
+const useAot = bunSupportsAotAndTrim && (!target || target === hostTarget);
 const outputDirectory = outdir ?? dirname(outfile);
 
 if (outputDirectory !== ".") {
@@ -39,7 +43,8 @@ const result = await Bun.build({
 				format: "esm",
 				bytecode: !useAot,
 				compile: {
-					...(useAot ? { aot: true, trim: true } : {}),
+					...(useAot ? { aot: true } : {}),
+					...(bunSupportsAotAndTrim ? { trim: true } : {}),
 					outfile,
 					autoloadBunfig: false,
 					autoloadDotenv: false,
@@ -55,4 +60,9 @@ if (!result.success) {
 		console.error(log);
 	}
 	process.exit(1);
+}
+if (!outdir) {
+	console.log(
+		`Built ${outfile} for ${target ?? hostTarget} with ${useAot ? "AOT" : "bytecode"}, ${bunSupportsAotAndTrim ? "trimmed" : "untrimmed"}`,
+	);
 }

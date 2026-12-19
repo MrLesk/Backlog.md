@@ -13,7 +13,7 @@ permissions:
 env:
   NODE_OPTIONS: --use-openssl-ca
   NODE_USE_SYSTEM_CA: '0'
-  BUN_VERSION: 1.4.4
+  BUN_VERSION: 1.5.0
 
 jobs:
   test:

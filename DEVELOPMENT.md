@@ -1,6 +1,6 @@
 ## Local Development
 
-> **Runtime requirements:** CI and the Nix development shell use Bun 1.4.4 and Node.js 26.13.1.
+> **Runtime requirements:** CI, release builds and Nix use Bun 1.5.0 and Node.js 26.13.1.
 
 Run these commands to bootstrap the project:
 
@@ -8,13 +8,13 @@ Run these commands to bootstrap the project:
 bun install
 ```
 
-Bun 1.4.4 includes the upstream Brotli decoder and compromised eMudhra
-certificate fixes. Release executables embed that runtime; updating a separate
-Bun installation does not patch an existing executable. CI still constructs
-its own filtered certificate bundle for project-controlled downloads. The Nix
-lock updater uses the pinned Node/npm build tools to download its generator.
-Hosted runner trust during initial action preparation remains the runner
-vendor's responsibility.
+Bun 1.5.0 keeps the upstream Brotli decoder and compromised eMudhra
+certificate fixes from Bun 1.4.4. Release executables embed that runtime;
+updating a separate Bun installation does not patch an existing executable. CI
+still constructs its own filtered certificate bundle for project-controlled
+downloads. The Nix lock updater uses the pinned Node/npm build tools to
+download its generator. Hosted runner trust during initial action preparation
+remains the runner vendor's responsibility.
 
 The shipped Backlog CLI delegates remote fetches to native Git. Git uses the
 user's certificate, proxy and verification configuration. Backlog does not
@@ -56,11 +56,16 @@ That npm copy still contains ip-address 10.7.2
 ## Standalone Builds
 
 `bun run build` produces a standalone executable. CI and release workflows
-build and test it on the target operating system and CPU architecture.
-Bun 1.5 and later use [ahead-of-time compilation](https://bun.com/docs/compiler)
-(AOT) on a matching host. AOT compiles code before startup, and
-[trimming](https://bun.com/docs/compiler/size) removes unused runtime features.
-Bun 1.4 builds and cross-target builds use ESM bytecode.
+build and test it with Bun 1.5.0 on the target operating system and CPU
+architecture. A build on a matching host uses
+[ahead-of-time compilation](https://bun.com/docs/compiler/aot) (AOT), which
+compiles code before startup. AOT only builds for the platform it runs on, so a
+cross-target build uses ESM bytecode. Every Bun 1.5 build is
+[trimmed](https://bun.com/docs/compiler/size). With AOT, trimming removes the
+runtime features Backlog never calls. With bytecode, it removes only the
+embedded `bun` command line, which Backlog never runs. Builds with Bun older
+than 1.5 use bytecode without trimming. `scripts/build.ts` chooses the mode and
+prints it.
 
 The build embeds the browser files and sets the `embedded-browser` flag.
 Only a source run of `backlog browser export` needs the browser builder.
@@ -74,7 +79,8 @@ extracting the target runtime. CI exports this path automatically, keeping
 every target on the same verified Bun release.
 
 Set `BACKLOG_BUILD_OUTDIR` to emit JavaScript and browser assets instead. Nix
-and integration tests use this bundle path without bytecode compilation.
+and integration tests use this bundle path, which has no bytecode, AOT or
+trimming.
 
 ## Nix Packaging
 
@@ -111,7 +117,7 @@ Nix files.
 
 The flake is intentionally limited to `x86_64-linux`, `aarch64-linux`, and
 `aarch64-darwin`, which are the systems supported by the current Nixpkgs Bun
-package. On x86_64 Linux, the application runs with the official Bun 1.4.4
+package. On x86_64 Linux, the application runs with the official Bun 1.5.0
 unified x64 runtime. It requires SSE4.2 and selects CPU-specific paths at
 runtime. Dependency installation, the non-compile bundle build, the development
 shell, and the installed application all use that runtime. Project format and
