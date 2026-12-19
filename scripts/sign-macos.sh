@@ -30,7 +30,16 @@ if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
   exit 1
 fi
 
-codesign --force --keychain "$keychain" --sign "$identity" --identifier md.backlog.cli \
+# codesign builds the certificate chain from the user search list. Deleting the
+# temporary keychain on exit removes its entry and leaves the others in place.
+security list-keychains -d user > "$work/search-list"
+keychains=("$keychain")
+while IFS='"' read -r _ path _; do
+  if [[ -n "$path" ]]; then keychains+=("$path"); fi
+done < "$work/search-list"
+security list-keychains -d user -s "${keychains[@]}"
+
+codesign --force --sign "$identity" --identifier md.backlog.cli \
   --options runtime --timestamp --entitlements scripts/macos-entitlements.plist "$binary"
 codesign --verify --strict --verbose=2 "$binary"
 
