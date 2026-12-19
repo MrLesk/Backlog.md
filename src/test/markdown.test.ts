@@ -149,6 +149,26 @@ Just a basic task.`;
 			expect(task.subtasks).toBeUndefined();
 		});
 
+		it("keeps empty body fields independent and includes trailing whitespace in the revision", () => {
+			const header = "---\nid: task-2\ntitle: Simple task\n---";
+			const task = parseTask(header);
+			const padded = parseTask(`${header}\r\n \t\r\n`);
+
+			expect(task).toMatchObject({
+				rawContent: "",
+				description: "",
+				acceptanceCriteriaItems: [],
+				definitionOfDoneItems: [],
+				comments: [],
+			});
+			expect(task).not.toHaveProperty("questions");
+			expect(padded.revision).not.toBe(task.revision);
+			expect(padded).toStrictEqual({ ...task, revision: padded.revision });
+			expect(padded.acceptanceCriteriaItems).not.toBe(task.acceptanceCriteriaItems);
+			expect(padded.definitionOfDoneItems).not.toBe(task.definitionOfDoneItems);
+			expect(padded.comments).not.toBe(task.comments);
+		});
+
 		it("should parse unquoted created_date", () => {
 			const content = `---
 id: task-5

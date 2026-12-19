@@ -1,5 +1,4 @@
 import {
-	type AcceptanceCriterion,
 	type ChecklistItemNumbers,
 	type Decision,
 	type Document,
@@ -116,6 +115,18 @@ function readWorkflowHistory(value: unknown): WorkflowHistoryEntry[] | undefined
 	return entries.length ? entries : undefined;
 }
 
+function readTaskBody(content: string) {
+	// Title-only tasks and workspace link checks can both supply just the header.
+	if (!content) return;
+	return {
+		acceptanceCriteriaItems: AcceptanceCriteriaManager.parseAllCriteria(content),
+		definitionOfDoneItems: DefinitionOfDoneManager.parseAllCriteria(content),
+		comments: CommentsManager.parseAllComments(content),
+		questions: readTaskQuestions(content),
+		sections: getStructuredSections(content),
+	};
+}
+
 export function parseTask(content: string): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
@@ -128,14 +139,7 @@ export function parseTask(content: string): Task {
 	}
 
 	const priority = normalizePriorityValue(frontmatter.priority ? String(frontmatter.priority) : undefined);
-
-	// Parse structured acceptance criteria (checked/text/index) from all sections
-	const structuredCriteria: AcceptanceCriterion[] = AcceptanceCriteriaManager.parseAllCriteria(rawContent);
-	const structuredDefinitionOfDone: AcceptanceCriterion[] = DefinitionOfDoneManager.parseAllCriteria(rawContent);
-	const comments = CommentsManager.parseAllComments(rawContent);
-	const questions = readTaskQuestions(rawContent);
-
-	const sections = getStructuredSections(rawContent);
+	const body = readTaskBody(rawContent);
 
 	return {
 		revision: getTaskRevision(content),
@@ -160,14 +164,14 @@ export function parseTask(content: string): Task {
 		decisions: Array.isArray(frontmatter.decisions) ? frontmatter.decisions.map(String) : [],
 		modifiedFiles: Array.isArray(frontmatter.modified_files) ? frontmatter.modified_files.map(String) : [],
 		rawContent,
-		acceptanceCriteriaItems: structuredCriteria,
-		definitionOfDoneItems: structuredDefinitionOfDone,
-		description: sections.description ?? "",
-		implementationPlan: sections.implementationPlan,
-		implementationNotes: sections.implementationNotes,
-		comments,
-		...(questions.length > 0 && { questions }),
-		finalSummary: sections.finalSummary,
+		acceptanceCriteriaItems: body?.acceptanceCriteriaItems ?? [],
+		definitionOfDoneItems: body?.definitionOfDoneItems ?? [],
+		description: body?.sections.description ?? "",
+		implementationPlan: body?.sections.implementationPlan,
+		implementationNotes: body?.sections.implementationNotes,
+		comments: body?.comments ?? [],
+		...(body?.questions.length && { questions: body.questions }),
+		finalSummary: body?.sections.finalSummary,
 		parentTaskId: frontmatter.parent_task_id ? String(frontmatter.parent_task_id) : undefined,
 		subtasks: Array.isArray(frontmatter.subtasks) ? frontmatter.subtasks.map(String) : undefined,
 		priority,
