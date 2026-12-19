@@ -1,6 +1,6 @@
 {
   "name": "backlog.md",
-  "version": "1.57.4",
+  "version": "2.0.0",
   "type": "module",
   "module": "src/cli.ts",
   "files": [
