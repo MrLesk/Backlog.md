@@ -15,19 +15,59 @@ backlog task list --archived
 backlog doctor
 ```
 
-Backlog.md 2.0 lets you group several projects into a **workspace**. If you do, run `backlog task list` in each 1.x project you want to upgrade. Running it at the workspace root leaves the other projects' instruction files alone.
+## Native multi-project support
 
-| Data in 1.x | What happens in 2.0 |
-| --- | --- |
-| Task or draft category such as `project: Storefront` | Backlog adds `Storefront` to the record's labels. Use `backlog task list --labels Storefront` to find that work. |
-| Configured category names in `projects` | Backlog moves recognized categories to the configured labels. In 2.0, `projects` holds workspace paths and `--project` selects a project. |
-| Document `tags` | Backlog merges tags into the document's labels, keeping existing labels and removing duplicates. Use `backlog doc list --labels receipt`. |
-| Finished tasks under `archive/tasks/` | Tasks in the project's last configured status move to `completed/` with their IDs and links intact. Deleting a completed task requires `--force`. |
-| Unfinished tasks under `archive/tasks/` | They stay archived. Review them with `backlog task list --archived` before deleting anything. |
+In 1.x, `project: Storefront` grouped tasks within one backlog. In 2.0, each project has its own folder, configuration and tasks. A **workspace** lets you see tasks from several projects together or work in just one.
 
-Backlog keeps explicit paths and existing directories as workspace entries. If it cannot identify a list of names as old categories, it keeps those entries. If you see an unexpected workspace, check `backlog workspace list` and inspect the `projects` setting. You can read the root's own tasks with `backlog --project . task list`.
+### What happens to 1.x project fields
 
-### If the upgrade cannot finish
+**Your tasks and drafts stay in their original project.** The upgrade turns the old `project` value into a label. For example, a task with `project: Storefront` and the label `urgent` keeps `urgent` and gains `Storefront`.
+
+In your configuration, Backlog moves names it recognizes as 1.x categories from `projects` to `labels`. In 2.0, `projects` lists the folders that belong to your workspace.
+
+If you used `backlog task list --project Storefront` in 1.x, use this command in 2.0.
+
+```bash
+backlog task list --labels Storefront
+```
+
+### Set up a separate project
+
+Suppose your Storefront code lives in `./apps/storefront`. Start in that folder.
+
+- If it already uses Backlog 1.x, run `backlog task list` to upgrade it.
+- If it has no backlog yet, run `backlog init Storefront --defaults`. Add `--no-git` if you don’t use Git.
+
+Return to your original project folder and add Storefront to the workspace.
+
+```bash
+backlog workspace add ./apps/storefront
+backlog workspace list
+```
+
+This adds `./apps/storefront` to `projects` in your configuration. Use the ID shown by `backlog workspace list` to select a project.
+
+```bash
+backlog task list                       # All projects together
+backlog --project storefront task list  # Storefront only
+backlog --project . task list           # Original project only
+```
+
+To create a task in the new Storefront project, use its ID.
+
+```bash
+backlog --project storefront task create "Add product filters"
+```
+
+## Documents and archived tasks
+
+- **Document tags** become labels. Backlog keeps existing labels and removes duplicates. Find tagged documents with `backlog doc list --labels receipt`.
+- **Finished tasks** in `archive/tasks/` move to `completed/` with their IDs and links intact. Backlog uses the last status in your configuration to identify finished work. Deleting a completed task requires `--force`.
+- **Unfinished tasks** stay in `archive/tasks/`. Review them with `backlog task list --archived` before deleting anything.
+
+## If the upgrade cannot finish
+
+If Backlog shows a workspace you didn’t expect, run `backlog workspace list` and check `projects` in your configuration. Backlog keeps explicit paths, existing directories and entries it cannot confidently identify as old categories.
 
 Run `backlog doctor` to inspect the project without starting the upgrade. If the old categories make Backlog ask for a project, use `backlog --project . doctor`.
 
