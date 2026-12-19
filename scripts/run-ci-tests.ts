@@ -23,6 +23,7 @@ const PLATFORM_CONTRACT_FILES = [
 	"src/test/cli-doctor.test.ts",
 	"src/test/cli-init-create.test.ts",
 	"src/test/cli-launcher.test.ts",
+	"src/test/cli-upgrade-v1.test.ts",
 	"src/test/config-commands.test.ts",
 	"src/test/offline-mode.test.ts",
 	"src/test/resolveBinary.test.ts",

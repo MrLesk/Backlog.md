@@ -382,7 +382,7 @@ describe("CLI Integration", () => {
 		});
 	});
 
-	it("leaves older managed instructions alone in commands that print text", async () => {
+	it("upgrades 1.x once and keeps later text commands quiet", async () => {
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
 		const olderInstructions =
 			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
@@ -391,6 +391,14 @@ describe("CLI Integration", () => {
 		const nested = join(TEST_DIR, "src");
 		await mkdir(nested);
 
+		const first = await $`bun ${CLI_PATH} agent-instructions`.cwd(nested).quiet();
+		expect(first.stderr.toString()).toContain("Updated Backlog instructions");
+		expect(first.stdout.toString()).not.toContain("Updated Backlog instructions");
+		for (const file of instructionFiles) expect(await Bun.file(file).text()).toContain(CLI_AGENT_NUDGE);
+		// The current AGENTS.md is the upgrade marker. A stale secondary file alone does not retrigger it.
+		const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		await Bun.write(claude, olderInstructions);
 		const runs: Array<[string, string[]]> = [
 			[nested, ["agent-instructions"]],
 			[TEST_DIR, ["--plain"]],
@@ -400,7 +408,8 @@ describe("CLI Integration", () => {
 			const result = await $`bun ${[CLI_PATH, ...args]}`.cwd(cwd).quiet();
 			expect([args.join(" "), result.stderr.toString()]).toEqual([args.join(" "), ""]);
 		}
-		for (const file of instructionFiles) expect(await Bun.file(file).text()).toBe(olderInstructions);
+		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).text()).toBe(agents);
+		expect(await Bun.file(claude).text()).toBe(olderInstructions);
 	});
 
 	describe("backlog mcp", () => {

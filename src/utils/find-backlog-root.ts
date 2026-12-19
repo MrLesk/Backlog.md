@@ -19,10 +19,15 @@ async function fileExists(path: string): Promise<boolean> {
 
 export type BacklogContext = { kind: "project"; root: string } | { kind: "workspace"; root: string; file: string };
 
+type PrepareProject = (root: string) => Promise<void>;
+
 /** A project or workspace owns its descendants; projects configured in config.yml enter workspace mode. */
-export async function backlogContextAt(directory: string): Promise<BacklogContext | null> {
+async function backlogContextAt(directory: string, prepare?: PrepareProject): Promise<BacklogContext | null> {
 	const resolution = resolveBacklogDirectory(directory);
 	if (resolution.configPath) {
+		// During a 1.x upgrade several commands may be waiting for the same project.
+		// Read `projects` only after that wait, when it can no longer mean task categories.
+		await prepare?.(directory);
 		const config = await new FileSystem(directory).loadConfig({ useCache: false });
 		if (config?.projects?.length && process.env[BACKLOG_FORCE_PROJECT_ROOT_ENV] !== "1") {
 			return { kind: "workspace", root: directory, file: resolution.configPath };
@@ -35,11 +40,11 @@ export async function backlogContextAt(directory: string): Promise<BacklogContex
 	return null;
 }
 
-export async function findBacklogContext(startDir: string): Promise<BacklogContext | null> {
+export async function findBacklogContext(startDir: string, prepare?: PrepareProject): Promise<BacklogContext | null> {
 	const home = resolve(homedir());
 	let current = resolve(startDir);
 	while (true) {
-		const context = await backlogContextAt(current);
+		const context = await backlogContextAt(current, prepare);
 		if (context) return context;
 		// Stop at an uninitialized Git repository or submodule boundary so foreign repos never leak into parent superprojects.
 		if (existsSync(join(current, ".git"))) return null;
@@ -52,7 +57,7 @@ export async function findBacklogContext(startDir: string): Promise<BacklogConte
 		try {
 			const result = await $`git rev-parse --show-toplevel`.cwd(startDir).quiet();
 			const root = result.stdout.toString().trim();
-			if (root) return await backlogContextAt(root);
+			if (root) return await backlogContextAt(root, prepare);
 		} catch {
 			// Ignore Git lookup errors outside worktrees.
 		}

@@ -82,6 +82,7 @@ import { multipleProjectsMessage } from "./core/superproject-queries.ts";
 import { TaskCompletionConflict } from "./core/task-completion.ts";
 import { loadSearchListItems, loadTaskDetail } from "./core/task-detail.ts";
 import { TaskAssignmentConflict } from "./core/task-fields.ts";
+import { upgradeV1Project } from "./core/upgrade-v1.ts";
 import { selectWorkspaceProject } from "./core/workspace.ts";
 import {
 	demoteWorkspaceDecision,
@@ -842,19 +843,18 @@ const hasInteractiveTTY = Boolean(process.stdout.isTTY && process.stdin.isTTY);
 const shouldAutoPlain = !hasInteractiveTTY;
 const plainFlagInArgv = process.argv.includes("--plain");
 
-/**
- * Brings older Backlog sections and 1.x MCP blocks in the instruction files at `root` up to date (see
- * refreshAgentInstructions for which files) and reports it: one line naming the updated files, printed by
- * `printUpdated`, and one line on standard error for each file that could not be updated. Commands that print
- * text leave these files alone. Only two moments call this (`backlog init` updates the same files itself):
- * - right before the terminal UI or the web UI opens, because a person is there to see the change
- *   (`printUpdated` is console.log);
- * - when an MCP client set up by Backlog.md 1.x starts `backlog mcp`, because where only agents run Backlog
- *   nothing else replaces the old MCP block (`printUpdated` is console.error: standard output belongs to
- *   the MCP client).
- */
-async function refreshAgentInstructionsAndReport(root: string, printUpdated: (line: string) => void): Promise<void> {
-	const { updated, failed } = await refreshAgentInstructions(root);
+/** Upgrade before routing commands. Later instruction refreshes still happen only on UI and MCP startup.
+ * Text and JSON commands keep standard output for their result. */
+async function prepareProject(root: string, startup?: "ui" | "mcp"): Promise<void> {
+	const upgrade = await upgradeV1Project(root);
+	if (!upgrade && !startup) return;
+	const { updated, failed } = upgrade ?? (await refreshAgentInstructions(root));
+	const printUpdated = startup === "ui" ? console.log : console.error;
+	if (upgrade && (upgrade.records || upgrade.changedConfig)) {
+		const count = `${upgrade.records} ${upgrade.records === 1 ? "record" : "records"}`;
+		printUpdated(`Upgraded Backlog 1.x data in ${root}: ${count}${upgrade.changedConfig ? " and config" : ""}.`);
+	}
+	if (upgrade?.pending) console.warn(upgrade.pending);
 	const cwd = process.cwd();
 	const cwdIsFilesystemRoot = dirname(cwd) === cwd;
 	// A file inside the working folder keeps a short path, as at a UI start in a project. Any other file is named
@@ -870,6 +870,10 @@ async function refreshAgentInstructionsAndReport(root: string, printUpdated: (li
 	for (const { filePath, reason } of failed) {
 		console.warn(refreshFailureWarning(shownPath(filePath), reason));
 	}
+}
+
+async function prepareContext(cwd: string, openUI = false): Promise<BacklogContext | null> {
+	return findBacklogContext(cwd, (root) => prepareProject(root, openUI ? "ui" : undefined));
 }
 
 function isPlainRequested(options?: { plain?: boolean }): boolean {
@@ -945,7 +949,7 @@ try {
 		let resolvedRoot: string | undefined;
 		try {
 			const runtimeCwd = await resolveRuntimeCwd();
-			const context = await findBacklogContext(runtimeCwd.cwd).catch((error: unknown) => {
+			const context = await prepareContext(runtimeCwd.cwd, hasInteractiveTTY && !wantsPlain).catch((error: unknown) => {
 				console.error(error instanceof Error ? error.message : String(error));
 				process.exit(1);
 			});
@@ -967,7 +971,6 @@ try {
 		}
 
 		if (hasInteractiveTTY && !wantsPlain && resolvedRoot && (workspace || initialized)) {
-			await refreshAgentInstructionsAndReport(resolvedRoot, console.log);
 			try {
 				if (workspace) {
 					const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
@@ -1083,14 +1086,18 @@ program.hook("preAction", async (root, command) => {
 	let top = command;
 	while (top.parent && top.parent !== program) top = top.parent;
 	if (skipsProjectLookup(top)) return;
+	const openUI =
+		command === browserCmd ||
+		(hasInteractiveTTY && (top.name() === "overview" || (top === boardCmd && command.name() !== "export")));
+	// Doctor must be able to inspect and repair records that block an upgrade.
+	const cwd = await requireRuntimeCwd();
+	const context = top.name() === "doctor" ? await findBacklogContext(cwd) : await prepareContext(cwd, openUI);
 	const projectSelected = root.opts().project !== undefined;
 	if (handlesWorkspace(top, command, projectSelected)) return;
 	if (projectSelected) {
 		process.env[BACKLOG_FORCE_PROJECT_ROOT_ENV] = "1";
 		return;
 	}
-	const { cwd } = await resolveRuntimeCwd();
-	const context = await findBacklogContext(cwd);
 	if (context?.kind === "workspace") {
 		throw new Error(PROJECT_SELECTION_REQUIRED);
 	}
@@ -1190,9 +1197,9 @@ addHelpSchema(program.command("init [projectName]"), {
 					}
 				}
 
-				const core = new Core(cwd);
-
 				// Check if project is already initialized and load existing config
+				await upgradeV1Project(cwd, "init");
+				const core = new Core(cwd);
 				const existingConfig = await core.filesystem.loadConfig();
 				const isReInitialization = !!existingConfig;
 
@@ -4095,8 +4102,6 @@ function addBoardOptions(cmd: Command) {
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {
 	const initialContext = await findBacklogContext(await requireRuntimeCwd());
-	// Without a terminal the board is printed as text or refused, so no UI opens.
-	if (initialContext && hasInteractiveTTY) await refreshAgentInstructionsAndReport(initialContext.root, console.log);
 	if (initialContext?.kind === "workspace") {
 		if (!process.stdout.isTTY || !process.stdin.isTTY) {
 			throw new Error(PROJECT_SELECTION_REQUIRED);
@@ -5851,9 +5856,6 @@ const browserCmd = program
 				}
 			}
 
-			// An uninitialized folder opens the setup screen, where init writes the instructions.
-			if (context) await refreshAgentInstructionsAndReport(context.root, console.log);
-
 			// The server can already be serving requests while start() waits for the browser opener.
 			let shuttingDown = false;
 			const shutdown = async (signal?: string) => {
@@ -5920,9 +5922,6 @@ program
 	.action(async () => {
 		try {
 			const initialContext = await findBacklogContext(await requireRuntimeCwd());
-			// Without a terminal the overview is printed as text or refused, so no UI opens.
-			if (initialContext && hasInteractiveTTY)
-				await refreshAgentInstructionsAndReport(initialContext.root, console.log);
 			if (initialContext?.kind === "workspace") {
 				const { runSuperprojectOverviewTui } = await import("./ui/superproject-overview-tui.ts");
 				await runSuperprojectOverviewTui(initialContext.root);
@@ -6103,7 +6102,7 @@ program
 		);
 		process.exitCode = 1;
 		const context = await findProjectStartedByMcpClient(options.cwd);
-		if (context) await refreshAgentInstructionsAndReport(context.root, console.error);
+		if (context) await prepareProject(context.root, "mcp");
 	});
 
 program

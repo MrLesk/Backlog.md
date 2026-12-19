@@ -3038,7 +3038,7 @@ ${description || `Milestone: ${title}`}`,
 		}
 	}
 
-	parseConfig(source: string): BacklogConfig {
+	parseConfig(source: string, projectsFormat: "workspace" | "1.x" = "workspace"): BacklogConfig {
 		const content = source.replace(/^\uFEFF/, "");
 		const document = parseYamlDocument(content, { uniqueKeys: false });
 		const [firstError] = document.errors;
@@ -3079,7 +3079,9 @@ ${description || `Milestone: ${title}`}`,
 		config.labels = parseListValue("labels");
 		config.types = parseListValue("types");
 		config.priorities = parseListValue("priorities");
-		config.projects = this.normalizeWorkspaceProjectsConfig(parseListValue("projects"));
+		// Preserve path separators so the upgrade can distinguish workspace mounts from 1.x categories.
+		const projects = parseListValue("projects");
+		config.projects = projectsFormat === "1.x" ? projects : this.normalizeWorkspaceProjectsConfig(projects);
 		config.defaultAssignee = parseListValue("default_assignee");
 		config.definitionOfDone = parseListValue("definition_of_done");
 

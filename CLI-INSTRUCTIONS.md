@@ -23,6 +23,8 @@ The advanced wizard includes interactive Definition of Done defaults editing (ad
 
 You can rerun the wizard anytime with `backlog config`. Scripted setups can pass `--defaults`, `--no-git`, `--task-prefix <prefix>`, `--backlog-dir <path>`, and `--config-location <folder|root>`.
 
+**Upgrading from 1.x?** The first project command automatically upgrades task categories, document tags and completed archives. A missing or older managed block in `AGENTS.md` starts the check. See the [2.0 upgrade guide](MIGRATING-TO-2.0.md) before running a command on an existing project.
+
 Humans can run `backlog instructions` (or `backlog instructions authoring`) to read the shipped human guides, and AI agents run `backlog agent-instructions` to read the agent workflow guides.
 
 ## Work with several projects

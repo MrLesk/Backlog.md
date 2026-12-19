@@ -73,6 +73,25 @@ describe("workspace browser server", () => {
 		return socket;
 	}
 
+	it("protects a finished 1.x archive even when the mounted project has not been opened yet", async () => {
+		// The shared setup creates a 2.0 block. An MCP-only 1.x project has none.
+		const instructions = join(app.entry.path, "AGENTS.md");
+		await unlink(instructions);
+		const path = join(app.core.fs.archiveTasksDir, "task-2 - Shipped.md");
+		const record = "---\nid: TASK-2\ntitle: Shipped\nstatus: Done\n---\n";
+		await Bun.write(path, record);
+		const url = `${origin}/projects/app/api/tasks/TASK-2/delete`;
+		const response = await fetch(url, { method: "POST" });
+		expect(response.status).toBe(400);
+		expect((await response.json()).error).toContain("--force");
+		expect(await Bun.file(path).text()).toBe(record);
+		expect(await Bun.file(instructions).exists()).toBe(false);
+
+		const forced = await fetch(`${url}?force=true`, { method: "POST" });
+		expect(forced.status).toBe(200);
+		expect(await Bun.file(path).exists()).toBe(false);
+	});
+
 	it("returns only the project name and open count for a sidebar summary", async () => {
 		const config = await app.core.filesystem.loadConfig();
 		if (!config) throw new Error("Expected the fixture config");

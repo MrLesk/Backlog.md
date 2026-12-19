@@ -47,6 +47,11 @@ export function serializeConfig(config: BacklogConfig, original: string | undefi
 		task_prefix: config.prefixes?.task || undefined,
 		backlog_directory: config.backlogDirectory || undefined,
 	};
+	return patchConfigValues(original, path, values);
+}
+
+/** A project upgrade changes only its own keys and must not fill in unrelated defaults. */
+export function patchConfigValues(original: string | undefined, path: string, values: Record<string, unknown>): string {
 	try {
 		const document: Document = parseDocument(original ?? "", { uniqueKeys: false });
 		if (document.errors.length) throw document.errors[0];

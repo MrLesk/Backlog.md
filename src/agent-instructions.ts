@@ -1,8 +1,7 @@
 /**
  * The managed Backlog block in agent instruction files. This file alone knows its markers, the 1.x MCP markers it
- * replaces, which files hold the block, and how a block is found, written and refreshed. Other code calls
- * `addAgentInstructions` (backlog init) or `refreshAgentInstructions` (a UI start and `backlog mcp`) and never
- * matches markers itself.
+ * replaces, which files hold the block, and how a block is found, written and refreshed. The first 2.0
+ * instruction block in AGENTS.md also records a completed project upgrade.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -47,7 +46,7 @@ const RETIRED_MCP_MARKERS = {
 } as const;
 
 function hasBacklogGuidelines(content: string): boolean {
-	return content.includes(MARKERS.start);
+	return new RegExp(`^${RegExp.escape(MARKERS.start)}$`, "m").test(content);
 }
 
 const managedAgentInstructions = `${MARKERS.start}
@@ -75,10 +74,14 @@ function currentBlockReplacing(block: string, lineBreak = ""): string {
 	return `${withLineEndingsOf(block, managedAgentInstructions)}${lineBreak}`;
 }
 
+function instructionVersion(block: string): string | undefined {
+	return block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
+}
+
 function refreshManagedBlock(block: string, lineBreak = ""): string {
 	if (block.includes(MARKERS.start, 1)) return block;
 	// Older installations may predate the version marker. Leave malformed markers alone.
-	const version = block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
+	const version = instructionVersion(block);
 	if (!version && block.includes("backlog.md-instructions-version")) return block;
 	if (version && Bun.semver.order(version, CLI_AGENT_NUDGE_VERSION) >= 0) return block;
 	return currentBlockReplacing(block, lineBreak);
@@ -111,6 +114,28 @@ function keepOneCurrentBlock(
 function replaceRetiredMcpBlocks(content: string): string {
 	const fileHasBacklogBlock = content.match(managedBlockPattern) !== null;
 	return keepOneCurrentBlock(content, RETIRED_MCP_MARKERS, fileHasBacklogBlock);
+}
+
+/** A 1.x MCP installation can have no block at all. Only a managed 2.x or newer block
+ * proves that the project has already crossed the 2.0 data boundary. */
+export async function planV1InstructionUpgrade(projectRoot: string) {
+	const path = join(projectRoot, "AGENTS.md");
+	let before: string | undefined;
+	try {
+		before = await readFile(path, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	const content = before ?? "";
+	for (const block of content.match(managedBlockPattern) ?? []) {
+		const version = instructionVersion(block);
+		if (version && Bun.semver.order(version, "2.0.0") >= 0) return;
+	}
+	const refreshed = replaceRetiredMcpBlocks(content).replace(managedBlockPattern, refreshManagedBlock);
+	const after = hasBacklogGuidelines(refreshed)
+		? refreshed
+		: mergeGuidelineBlock(content, `\n${managedAgentInstructions}\n`);
+	return { path, before, after };
 }
 
 /**
@@ -165,8 +190,7 @@ async function refreshFiles(projectRoot: string, fileNames: string[]): Promise<A
 
 /**
  * Refreshes the blocks in every instruction file of `projectRoot`: the files `backlog init` writes and the
- * update-only files. Only `backlog init` adds a section or creates a file, so removing the section opts a file out
- * until the next `backlog init`, and for good in an update-only file.
+ * update-only files. Only init and the one-time 1.x upgrade can add a missing section.
  * Prints nothing; the caller reports the result.
  */
 export async function refreshAgentInstructions(projectRoot: string): Promise<AgentInstructionRefreshResult> {
@@ -189,8 +213,8 @@ export function resolveInitAgentInstructionFiles(projectRoot: string): AgentInst
  * Init's merge. Returns the new file text, or null when nothing changes.
  * - Whole Backlog blocks, by the refresh's own-line rule, become one current block in place. So init never cuts
  *   from a start marker quoted in prose.
- * - A start marker without a whole block (quoted in prose, or missing its end marker) leaves the file as it is.
- * - A file without any start marker gets the block appended.
+ * - A start marker on its own line without a matching end leaves the file as it is.
+ * - A file without a standalone start marker gets the block appended.
  */
 function mergeGuidelineBlock(existingRaw: string, wrappedBlock: string): string | null {
 	const existing = replaceRetiredMcpBlocks(existingRaw);

@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, rename as moveFile, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { planV1InstructionUpgrade } from "../agent-instructions.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
 import {
 	type DraftFileReference,
@@ -616,11 +617,11 @@ export class TaskFileExistsError extends RecordRefusedError {
 	}
 }
 
-/** Deleting a finished record inside backlog/completed/ requires --force so completed history is not erased accidentally. */
+/** Deleting finished project history requires an explicit --force, including during an upgrade. */
 export class CompletedTaskDeleteProtectedError extends RecordRefusedError {
-	constructor(taskId: string) {
+	constructor(taskId: string, location = "backlog/completed/") {
 		super(
-			`Task ${taskId} is a completed record in backlog/completed/. Pass --force to permanently delete completed project history.`,
+			`Task ${taskId} is a completed record in ${location}. Pass --force to permanently delete completed project history.`,
 		);
 		this.name = "CompletedTaskDeleteProtectedError";
 	}
@@ -4164,6 +4165,18 @@ export class Core {
 		);
 	}
 
+	private async checkTaskDeletion(task: Task, force = false): Promise<void> {
+		if (force) return;
+		if (this.fs.isTaskInCompletedDir(task)) throw new CompletedTaskDeleteProtectedError(task.id);
+
+		// A workspace can access a child before anyone starts Backlog in that project.
+		// Protect its finished archive without upgrading a checkout during a workspace read.
+		const statuses = (await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES;
+		if (isTerminalStatus(task.status, statuses) && (await planV1InstructionUpgrade(this.fs.rootDir))) {
+			throw new CompletedTaskDeleteProtectedError(task.id, "the 1.x archive");
+		}
+	}
+
 	/**
 	 * Permanently remove an archived task. The ID stops being reserved, so the dependencies and
 	 * references other tasks and drafts hold to it are removed in the same locked span and reported.
@@ -4181,9 +4194,7 @@ export class Core {
 	): Promise<TaskDeletionResult> {
 		const task = await this.lifecycleTarget(taskId, "delete", options, "preflight");
 		if (!task) return { success: false, cleanedRecordIds: [], notCleaned: [] };
-		if (!options.force && this.fs.isTaskInCompletedDir(task)) {
-			throw new CompletedTaskDeleteProtectedError(task.id);
-		}
+		await this.checkTaskDeletion(task, options.force);
 		const autoCommitEnabled = await this.shouldAutoCommit(autoCommit);
 		const report: VacatedIdCleanupReport = { cleanedRecordIds: [], notCleaned: [] };
 		let failureStep: DeletionFailureStep | undefined;
@@ -4195,9 +4206,7 @@ export class Core {
 				// Another process may have deleted the record before these locks were held.
 				const current = await this.lifecycleTarget(task.id, "delete", options, "locked");
 				if (!current?.filePath) return { success: false, cleanedRecordIds: [], notCleaned: [] };
-				if (!options.force && this.fs.isTaskInCompletedDir(current)) {
-					throw new CompletedTaskDeleteProtectedError(current.id);
-				}
+				await this.checkTaskDeletion(current, options.force);
 				// A subtask that was demoted is a draft, maybe archived since, that still names this task as
 				// its parent. Drafts are read as the link cleanup reads them: one damaged draft must not hide the rest.
 				const [{ activeTasks, archivedTasks }, drafts] = await Promise.all([
