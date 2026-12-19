@@ -208,6 +208,10 @@ jobs:
           VER="$(jq -r .version package.json)"
           chmod +x "$FILE"
           bun scripts/smoke-compiled-build.ts "$FILE" "$VER"
+      - name: Test release signing with a temporary macOS identity
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/smoke-macos-signing.sh "backlog-test"
       - name: Run interactive TUI tests against compiled binary
         if: matrix.target == 'bun-linux-x64'
         shell: bash
