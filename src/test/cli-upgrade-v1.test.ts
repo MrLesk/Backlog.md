@@ -59,13 +59,13 @@ describe("Backlog 1.x first use", () => {
 		expect(docs.json().documents).toMatchObject([{ id: "doc-1", labels: ["Prior", "Finance", "receipt"] }]);
 		expect(await read(doc)).toEndWith("custom: 'keep'\r\n---\r\nSee [[TASK-1]].\r\n");
 		expect(await read("backlog/config.yml")).toContain("custom: keep");
-		expect(await read("AGENTS.md")).toContain(currentVersion);
-		// Restoring the old block must not undo a user's later label edit.
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(await read("AGENTS.md")).toBe(oldBlock);
 		await cli("task", "edit", "1", "--remove-label", "Storefront");
 		const before = await Promise.all([read(doc), read(task)]);
-		await Bun.write(file("AGENTS.md"), oldBlock);
+		await unlink(file("AGENTS.md"));
 		await cli("task", "list");
-		expect(await read("AGENTS.md")).toContain(currentVersion);
+		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 		expect(await Promise.all([read(doc), read(task)])).toEqual(before);
 	});
 
@@ -79,6 +79,7 @@ describe("Backlog 1.x first use", () => {
 			Array.from({ length: 10 }, (_, i) => cli("task", "create", `Worker ${i}`).nothrow()),
 		);
 		for (const result of created) expect(result.exitCode).toBe(0);
+		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 		const tasks = (await cli("task", "list", "--sort", "id", "--json")).json().tasks;
 		expect(tasks.map((task: { id: string }) => task.id)).toEqual(Array.from({ length: 11 }, (_, i) => `TASK-${i + 1}`));
 	});
@@ -96,8 +97,12 @@ describe("Backlog 1.x first use", () => {
 		expect(deletion.stderr.toString()).toContain("--force");
 		expect(await read(".backlog/completed/task-2 - Shipped.md")).toBe(finished);
 		expect(await read(".backlog/archive/tasks/task-3 - Parked.md")).toBe(parked);
+		expect(Bun.YAML.parse(await read("backlog.config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(await read("AGENTS.md")).toBe(custom);
+		await cli("init", "Receipts", "--defaults", "--no-git");
 		expect(await read("AGENTS.md")).toStartWith(custom);
 		expect(await read("AGENTS.md")).toContain(currentVersion);
+		expect(await read(".backlog/completed/task-2 - Shipped.md")).toBe(finished);
 	});
 
 	it("keeps readable documents available and retries a broken document after repair", async () => {
@@ -109,12 +114,18 @@ describe("Backlog 1.x first use", () => {
 		const result = await cli("doc", "view", "doc-1", "--plain");
 		expect(result.stdout.toString()).toContain("Visible");
 		expect(result.stderr.toString()).toContain("doc-2 - Broken.md");
+		expect(await read("backlog/config.yml")).toBe(config);
+		const init = await cli("init", "Receipts", "--defaults", "--no-git").nothrow();
+		expect(init.exitCode).toBe(1);
+		expect(init.stderr.toString()).toContain("doc-2 - Broken.md");
+		expect(await read("backlog/config.yml")).toBe(config);
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 
 		await Bun.write(file(broken), "---\nid: doc-2\ntitle: Fixed\ntags: [receipt]\n---\n");
 		const docs = await cli("doc", "list", "--labels", "receipt", "--json");
 		expect(docs.json().documents).toMatchObject([{ id: "doc-2", labels: ["receipt"] }]);
-		expect(await read("AGENTS.md")).toContain(currentVersion);
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
 	it("leaves a conflicting completed ID and the upgrade marker untouched until the conflict is resolved", async () => {
@@ -130,11 +141,12 @@ describe("Backlog 1.x first use", () => {
 		expect(await read(existing)).toContain("Different");
 		const doctor = await cli("doctor").nothrow();
 		expect(doctor.stdout.toString()).toContain("Repair preview");
+		expect(await read("backlog/config.yml")).toBe(config);
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 		await unlink(file(existing));
 		const completed = await cli("task", "list", "--completed", "--json");
 		expect(completed.json().tasks).toMatchObject([{ id: "TASK-2" }]);
-		expect(await read("AGENTS.md")).toContain(currentVersion);
+		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
 	it("keeps explicitly configured offline mounts alongside a legacy category", async () => {
@@ -161,20 +173,38 @@ describe("Backlog 1.x first use", () => {
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
-	it("keeps configured children and skips further upgrades until the old instructions return", async () => {
+	it("does not mistake current agent instructions for an upgraded project", async () => {
+		const edited = oldBlock.replace("1.57.4", CLI_AGENT_NUDGE_VERSION).replace("Old", "Team workflow");
+		await Bun.write(file("AGENTS.md"), edited);
+		await Bun.write(file("backlog/config.yml"), config);
+		await Bun.write(file("backlog/archive/tasks/task-2 - Shipped.md"), finished);
+		const completed = await cli("task", "list", "--completed", "--json");
+		expect(completed.json().tasks).toMatchObject([{ id: "TASK-2" }]);
+		expect(completed.stderr.toString()).toContain("config");
+		expect(await read("AGENTS.md")).toBe(edited);
+	});
+
+	it("keeps configured children and never repeats a data upgrade when instructions change", async () => {
 		const workspace = `${config}projects: [api, ./offline]\n`;
 		await Bun.write(file("backlog/config.yml"), workspace);
 		await Bun.write(file("api/backlog/config.yml"), "project_name: API\nfilesystem_only: true\n");
-		await Bun.write(file("AGENTS.md"), oldBlock.replace(/<!-- backlog.md-instructions-version: .* -->\n/, ""));
+		const unversioned = oldBlock.replace(/<!-- backlog.md-instructions-version: .* -->\n/, "");
+		await Bun.write(file("AGENTS.md"), unversioned);
+		const doc = "backlog/docs/doc-1 - Guide.md";
+		await Bun.write(file(doc), "---\nid: doc-1\ntitle: Guide\ntags: [api]\n---\n");
 		await cli("--project", ".", "task", "list");
-		expect(await read("backlog/config.yml")).toBe(workspace);
-		expect(await read("AGENTS.md")).toContain(currentVersion);
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ projects: ["api", "./offline"] });
+		expect(await read("AGENTS.md")).toBe(unversioned);
+		expect(await read(doc)).toContain("labels:");
+		await cli("--project", ".", "config", "set", "defaultPort", "7001");
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
 		const archived = "backlog/archive/tasks/task-2 - Shipped.md";
 		await Bun.write(file(archived), finished);
 		await cli("--project", ".", "task", "list");
 		expect(await read(archived)).toBe(finished);
 		await Bun.write(file("AGENTS.md"), oldBlock);
 		await cli("--project", ".", "task", "list");
-		expect(await read("backlog/completed/task-2 - Shipped.md")).toBe(finished);
+		expect(await read(archived)).toBe(finished);
+		expect(await read("AGENTS.md")).toBe(oldBlock);
 	});
 });

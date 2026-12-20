@@ -1142,8 +1142,8 @@ export class ApiClient {
 			defaultPort?: number;
 			autoOpenBrowser?: boolean;
 		};
-	}): Promise<{ success: boolean; projectName: string; agentFilesSummary?: string }> {
-		return this.fetchJson<{ success: boolean; projectName: string; agentFilesSummary?: string }>(`${API_BASE}/init`, {
+	}): Promise<{ success: boolean; projectName: string }> {
+		return this.fetchJson<{ success: boolean; projectName: string }>(`${API_BASE}/init`, {
 			method: "POST",
 			body: JSON.stringify(options),
 		});

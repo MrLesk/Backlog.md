@@ -39,6 +39,15 @@ describe("BacklogServer init endpoint", () => {
 		expect(await suggested()).toBe("Server Init");
 	});
 
+	it("creates the project from the browser without installing agent instructions", async () => {
+		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		await Bun.write(claude, "# Team rules\n");
+		expect((await server.handleInit(initRequest({ filesystemOnly: true }))).ok).toBe(true);
+		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(false);
+		expect(await Bun.file(claude).text()).toBe("# Team rules\n");
+	});
+
 	it("parses string false filesystemOnly without enabling filesystem-only mode", async () => {
 		const server = new BrowserProject(TEST_DIR) as unknown as InitHandler;
 		const response = await server.handleInit(initRequest({ filesystemOnly: "false" }));

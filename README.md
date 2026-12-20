@@ -169,7 +169,7 @@ backlog browser
 backlog init "Personal Planning" --no-git
 ```
 
-`backlog init` adds a short managed section to `AGENTS.md` (and updates `CLAUDE.md` if present) pointing agents to `backlog agent-instructions`. Humans can run `backlog instructions` anytime to read the built-in guides.
+Only `backlog init` adds or updates the Backlog section in `AGENTS.md` and an existing `CLAUDE.md`. After upgrading from 1.x, run it to point agents to `backlog agent-instructions`. If you manage your own instructions, you can edit or remove the section. Humans can run `backlog instructions` anytime to read the built-in guides.
 
 Everything is stored as plain YAML-frontmatter Markdown in `backlog/`, `.backlog/`, or any custom folder set in `backlog.config.yml`. Task IDs use a configurable prefix (`backlog init --task-prefix`): the default is `TASK-1`, while this repo uses `BACK-1`.
 

@@ -619,6 +619,8 @@ export interface PrefixConfig {
 
 export interface BacklogConfig {
 	projectName: string;
+	/** Set when initialization or a data upgrade has finished. */
+	dataVersion?: number;
 	/** Assignees applied to new tasks when none are provided. Empty or unset means no default. */
 	defaultAssignee?: string[];
 	defaultReporter?: string;

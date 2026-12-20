@@ -1,10 +1,5 @@
 import { basename } from "node:path";
-import {
-	type AgentInstructionWriteResult,
-	addAgentInstructions,
-	resolveInitAgentInstructionFiles,
-} from "../agent-instructions.ts";
-import { DEFAULT_INIT_CONFIG } from "../constants/index.ts";
+import { BACKLOG_DATA_VERSION, DEFAULT_INIT_CONFIG } from "../constants/index.ts";
 import type { BacklogConfig } from "../types/index.ts";
 import { normalizeProjectBacklogDirectory } from "../utils/backlog-directory.ts";
 import { normalizeBrowserHostname } from "../utils/browser-host.ts";
@@ -15,22 +10,6 @@ import { applyFilesystemOnlyCascade } from "./config-schema.ts";
 /** At a filesystem root the folder name is empty, so the user must supply one. */
 export function defaultProjectName(folder: string, config?: BacklogConfig | null): string {
 	return config?.projectName || basename(folder);
-}
-
-export function formatAgentInstructionResults(results: AgentInstructionWriteResult[]): string {
-	const labels: Array<[AgentInstructionWriteResult["action"], string]> = [
-		["created", "Created"],
-		["updated", "Updated"],
-		["unchanged", "Unchanged"],
-	];
-
-	return labels
-		.map(([action, label]) => {
-			const fileNames = results.filter((result) => result.action === action).map((result) => result.fileName);
-			return fileNames.length > 0 ? `${label}: ${fileNames.join(", ")}` : null;
-		})
-		.filter((line): line is string => line !== null)
-		.join("\n");
 }
 
 export interface InitializeProjectOptions {
@@ -62,8 +41,6 @@ export interface InitializeProjectResult {
 	projectName: string;
 	isReInitialization: boolean;
 	config: BacklogConfig;
-	agentFilesSummary?: string;
-	agentInstructionResults: AgentInstructionWriteResult[];
 }
 
 /**
@@ -81,7 +58,6 @@ export async function initializeProject(
 	if (taskPrefixError) {
 		throw new Error(taskPrefixError);
 	}
-	const projectRoot = core.filesystem.rootDir;
 	const effectiveFilesystemOnly = filesystemOnly || existingConfig?.filesystemOnly === true;
 	const normalizedAdvancedConfig = effectiveFilesystemOnly
 		? applyFilesystemOnlyCascade(advancedConfig, true)
@@ -117,6 +93,7 @@ export async function initializeProject(
 		...baseConfig,
 		...(existingConfig ?? {}),
 		projectName,
+		dataVersion: Math.max(existingConfig?.dataVersion || 0, BACKLOG_DATA_VERSION),
 		filesystemOnly: effectiveFilesystemOnly || d.filesystemOnly,
 		autoCommit: normalizedAdvancedConfig.autoCommit ?? existingConfig?.autoCommit ?? d.autoCommit,
 		remoteOperations:
@@ -197,21 +174,10 @@ export async function initializeProject(
 		await core.ensureConfigLoaded();
 	}
 
-	const targetInstructionFiles = resolveInitAgentInstructionFiles(projectRoot);
-	const agentInstructionResults = await addAgentInstructions(
-		projectRoot,
-		core.gitOps,
-		targetInstructionFiles,
-		config.autoCommit,
-	);
-	const agentFilesSummary = formatAgentInstructionResults(agentInstructionResults);
-
 	return {
 		success: true,
 		projectName,
 		isReInitialization,
 		config,
-		agentFilesSummary: agentFilesSummary || undefined,
-		agentInstructionResults,
 	};
 }

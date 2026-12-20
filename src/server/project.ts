@@ -1381,7 +1381,6 @@ export class BrowserProject {
 			return Response.json({
 				success: result.success,
 				projectName: result.projectName,
-				agentFilesSummary: result.agentFilesSummary,
 			});
 		} catch (error) {
 			console.error("Error initializing project:", error);

@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
-import { CLI_AGENT_NUDGE_VERSION } from "../guidelines/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -27,20 +26,17 @@ function getSkipReason(): string | null {
 
 const skipReason = getSkipReason();
 if (skipReason) {
-	console.warn(`[tui-agent-instructions-refresh] Skipping interactive refresh test: ${skipReason}`);
+	console.warn(`[tui-agent-instructions] Skipping interactive test: ${skipReason}`);
 }
 const itInteractive = skipReason ? it.skip : it;
 
 const OLDER_INSTRUCTIONS =
 	"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
 
-/**
- * Runs `backlog <args>` in a pseudo-terminal. It waits for the line that names the updated AGENTS.md,
- * then for the tab bar of the terminal UI, and quits. Throws when either never appears.
- */
+/** Wait for the terminal UI to open, then quit before checking the files. */
 async function openTerminalUi(projectDir: string, args: string[]): Promise<void> {
 	const command = [CLI_RUNTIME, CLI_PATH, ...args].filter((part) => part.length > 0);
-	const transcriptPath = join(TRANSCRIPT_DIR, `agent-instructions-refresh-${Date.now()}.log`);
+	const transcriptPath = join(TRANSCRIPT_DIR, `agent-instructions-${Date.now()}.log`);
 	const scriptPath = join(projectDir, "session.expect");
 	await writeFile(
 		scriptPath,
@@ -53,11 +49,8 @@ set env(TERM) {xterm-256color}
 set stty_init "rows 30 columns 120"
 spawn ${command.map((part) => `{${part}}`).join(" ")}
 expect {
-	-re {Updated Backlog instructions: AGENTS\\.md} {}
-	timeout { exit 91 }
-}
-expect {
 	-re {Overview} {}
+	eof { exit 91 }
 	timeout { exit 92 }
 }
 send "q"
@@ -78,29 +71,26 @@ exit 0
 	]);
 	if (exitCode !== 0) {
 		throw new Error(
-			`"${["backlog", ...args].join(" ")}" ended with ${exitCode} (91: no line named the updated file, 92: the UI never opened).\nTranscript: ${transcriptPath}\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`,
+			`"${["backlog", ...args].join(" ")}" ended with ${exitCode} (91: early exit, 92: timeout).\nTranscript: ${transcriptPath}\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`,
 		);
 	}
 }
 
 describe("opening the terminal UI", () => {
 	itInteractive(
-		"refreshes older agent instructions and names the file before the UI opens",
+		"leaves both agent instruction files alone",
 		async () => {
-			const testDir = createUniqueTestDir("tui-agent-instructions-refresh");
+			const testDir = createUniqueTestDir("tui-agent-instructions");
 			await mkdir(testDir, { recursive: true });
 			await mkdir(TRANSCRIPT_DIR, { recursive: true });
-			const agents = join(testDir, "AGENTS.md");
+			const files = ["AGENTS.md", "CLAUDE.md"].map((file) => join(testDir, file));
 
 			try {
-				await initializeFilesystemTestProject(new Core(testDir), "Refresh On Open");
+				await initializeFilesystemTestProject(new Core(testDir), "Team instructions");
+				for (const file of files) await writeFile(file, OLDER_INSTRUCTIONS);
 				for (const args of [[], ["board"], ["overview"]]) {
-					await writeFile(agents, OLDER_INSTRUCTIONS);
 					await openTerminalUi(testDir, args);
-					expect([args.join(" "), await readFile(agents, "utf8")]).toEqual([
-						args.join(" "),
-						expect.stringContaining(`backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION}`),
-					]);
+					for (const file of files) expect(await readFile(file, "utf8")).toBe(OLDER_INSTRUCTIONS);
 				}
 			} finally {
 				await safeCleanup(testDir);

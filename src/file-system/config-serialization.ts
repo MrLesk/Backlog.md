@@ -18,6 +18,7 @@ function commentsIn(value: unknown): string {
 export function serializeConfig(config: BacklogConfig, original: string | undefined, path: string): string {
 	const values: Record<string, unknown> = {
 		project_name: config.projectName,
+		backlog_data_version: config.dataVersion,
 		default_assignee: config.defaultAssignee?.length ? config.defaultAssignee : undefined,
 		default_reporter: config.defaultReporter || undefined,
 		default_status: config.defaultStatus || undefined,

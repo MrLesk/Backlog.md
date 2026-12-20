@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { join, parse } from "node:path";
+import { join } from "node:path";
 import { $ } from "bun";
 import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION, Core } from "../index.ts";
 import { BACKLOG_CWD_ENV } from "../utils/runtime-cwd.ts";
@@ -196,8 +196,9 @@ describe("CLI Integration", () => {
 			for (const [file, content] of otherFiles) await Bun.write(file, content);
 
 			await $`bun ${CLI_PATH} task list --plain`.cwd(TEST_DIR).quiet();
-			expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+			expect(await Bun.file(agents).text()).toBe(oldCli);
 			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+			expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
 			for (const [file, content] of otherFiles) expect(await Bun.file(file).text()).toBe(content);
 		});
 
@@ -342,34 +343,29 @@ describe("CLI Integration", () => {
 		});
 	});
 
-	it("upgrades 1.x once and keeps later text commands quiet", async () => {
+	it("keeps a removed or edited block out of routine commands until the next init", async () => {
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
-		const olderInstructions =
-			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->";
-		const instructionFiles = [join(TEST_DIR, "AGENTS.md"), join(TEST_DIR, "CLAUDE.md")];
-		for (const file of instructionFiles) await Bun.write(file, olderInstructions);
+		const config = Bun.YAML.parse(await Bun.file(join(TEST_DIR, "backlog", "config.yml")).text());
+		expect(config).toMatchObject({ backlog_data_version: 2 });
+		const agents = join(TEST_DIR, "AGENTS.md");
+		const claude = join(TEST_DIR, "CLAUDE.md");
+		const rules = "# Team rules\n<!-- groma:start -->\nProject map\n<!-- groma:end -->\n";
+		const old = "<!-- BACKLOG.MD GUIDELINES START -->\nOur instructions\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+		await Bun.write(agents, rules);
+		await Bun.write(claude, old);
 		const nested = join(TEST_DIR, "src");
 		await mkdir(nested);
-
-		const first = await $`bun ${CLI_PATH} agent-instructions`.cwd(nested).quiet();
-		expect(first.stderr.toString()).toContain("Updated Backlog instructions");
-		expect(first.stdout.toString()).not.toContain("Updated Backlog instructions");
-		for (const file of instructionFiles) expect(await Bun.file(file).text()).toContain(CLI_AGENT_NUDGE);
-		// The current AGENTS.md is the upgrade marker. A stale secondary file alone does not retrigger it.
-		const agents = await Bun.file(join(TEST_DIR, "AGENTS.md")).text();
-		const claude = join(TEST_DIR, "CLAUDE.md");
-		await Bun.write(claude, olderInstructions);
-		const runs: Array<[string, string[]]> = [
-			[nested, ["agent-instructions"]],
-			[TEST_DIR, ["--plain"]],
-			[TEST_DIR, ["task", "list", "--plain"]],
-		];
-		for (const [cwd, args] of runs) {
-			const result = await $`bun ${[CLI_PATH, ...args]}`.cwd(cwd).quiet();
-			expect([args.join(" "), result.stderr.toString()]).toEqual([args.join(" "), ""]);
+		for (const args of [["agent-instructions"], ["--plain"], ["task", "list", "--json"], ["task", "create", "Test"]]) {
+			const result = await $`bun ${[CLI_PATH, ...args]}`.cwd(nested).quiet();
+			expect(result.stderr.toString()).toBe("");
+			expect(await Bun.file(agents).text()).toBe(rules);
+			expect(await Bun.file(claude).text()).toBe(old);
 		}
-		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).text()).toBe(agents);
-		expect(await Bun.file(claude).text()).toBe(olderInstructions);
+
+		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
+		expect(await Bun.file(agents).text()).toStartWith(rules);
+		expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+		expect(await Bun.file(claude).text()).toContain(CLI_AGENT_NUDGE);
 	});
 
 	describe("backlog mcp", () => {
@@ -390,18 +386,10 @@ describe("CLI Integration", () => {
 				.nothrow()
 				.quiet();
 
-		/**
-		 * Every `backlog mcp` call exits with 1 and prints nothing on standard output, which an MCP client reads as
-		 * protocol messages. Standard error holds the removal notice, then `refreshLines`.
-		 */
-		const expectMcpAnswer = (
-			result: { exitCode: number; stdout: Buffer; stderr: Buffer },
-			refreshLines: string[] = [],
-		) => {
-			const expectedStderr = [...notice, ...refreshLines].map((line) => `${line}\n`).join("");
+		const expectMcpAnswer = (result: { exitCode: number; stdout: Buffer; stderr: Buffer }) => {
 			expect(result.exitCode).toBe(1);
 			expect(result.stdout.toString()).toBe("");
-			expect(result.stderr.toString()).toBe(expectedStderr);
+			expect(result.stderr.toString()).toBe(`${notice.join("\n")}\n`);
 		};
 
 		it("answers every call with the MCP removal notice wherever it runs", async () => {
@@ -412,7 +400,6 @@ describe("CLI Integration", () => {
 			const missing = join(TEST_DIR, "missing");
 
 			await mkdir(project);
-			// Init writes the current instructions, so these calls have nothing to refresh.
 			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
 
 			await mkdir(join(workspace, "backlog"), { recursive: true });
@@ -439,69 +426,26 @@ describe("CLI Integration", () => {
 			expect(helpLines.some((line) => line.startsWith("  mcp"))).toBe(false);
 		});
 
-		it("replaces 1.x MCP blocks in place in the project the client starts in", async () => {
+		it("leaves old MCP guidance alone until init replaces it in place", async () => {
 			const project = join(TEST_DIR, "shop");
 			await initializeTestProject(new Core(project), "Shop");
 			const agents = join(project, "AGENTS.md");
 			const claude = join(project, "CLAUDE.md");
-			await Bun.write(agents, `# Shop\n\n${mcpBlock}\nFooter\n`);
+			const rules = `# Shop\n\n${mcpBlock}\nFooter\n`;
+			await Bun.write(agents, rules);
 			await Bun.write(claude, mcpBlock);
-			// A client started in a subfolder: 1.x walked up from the client's folder to the project. The files lie
-			// outside the client's folder, so the line names them by absolute path.
 			const subfolder = join(project, "src");
 			await mkdir(subfolder);
 
-			expectMcpAnswer(await startMcp(subfolder), [`Updated Backlog instructions: ${agents}, ${claude}`]);
+			expectMcpAnswer(await startMcp(subfolder));
+			expectMcpAnswer(await startMcp(TEST_DIR, ["--debug", "--cwd", project]));
+			expectMcpAnswer(await startMcp(TEST_DIR, [], { [BACKLOG_CWD_ENV]: project }));
+			expect(await Bun.file(agents).text()).toBe(rules);
+			expect(await Bun.file(claude).text()).toBe(mcpBlock);
+
+			await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(project).quiet();
 			expect(await Bun.file(agents).text()).toBe(`# Shop\n\n${currentBlock}\nFooter\n`);
 			expect(await Bun.file(claude).text()).toBe(currentBlock);
-
-			// The next session's start finds nothing left to replace.
-			expectMcpAnswer(await startMcp(subfolder));
-		});
-
-		it("refreshes the project that BACKLOG_CWD or --cwd names, as 1.x client configurations passed it", async () => {
-			const project = join(TEST_DIR, "shop");
-			const clientFolder = join(TEST_DIR, "client");
-			await initializeTestProject(new Core(project), "Shop");
-			await mkdir(clientFolder);
-			const agents = join(project, "AGENTS.md");
-
-			const launches: Array<[string, string[], Record<string, string>]> = [
-				// The manual setup in the 1.x README, with a client that starts servers in the filesystem root.
-				[parse(project).root, [], { [BACKLOG_CWD_ENV]: project }],
-				[clientFolder, ["--debug", "--cwd", project], {}],
-			];
-			for (const [cwd, args, env] of launches) {
-				await Bun.write(agents, mcpBlock);
-				// The file lies outside the client's folder, so the line names it by absolute path.
-				expectMcpAnswer(await startMcp(cwd, args, env), [`Updated Backlog instructions: ${agents}`]);
-				expect(await Bun.file(agents).text()).toBe(currentBlock);
-			}
-		});
-
-		it("refreshes only a workspace root's own files and names a file it cannot update", async () => {
-			const workspace = join(TEST_DIR, "platform");
-			const api = join(workspace, "api");
-			await mkdir(join(workspace, "backlog"), { recursive: true });
-			await Bun.write(join(workspace, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n");
-			await initializeTestProject(new Core(api), "API");
-			for (const dir of [workspace, api]) await Bun.write(join(dir, "AGENTS.md"), mcpBlock);
-			// A folder named CLAUDE.md cannot be read as a file on any platform, so this file cannot be updated.
-			await mkdir(join(workspace, "CLAUDE.md"));
-
-			const result = await startMcp(workspace);
-
-			expect(result.exitCode).toBe(1);
-			expect(result.stdout.toString()).toBe("");
-			// The notice, the updated file, and one line with the file that failed and the reason. The client started
-			// in the folder that holds both files, so the lines name them by short path.
-			const stderrLines = result.stderr.toString().trimEnd().split("\n");
-			expect(stderrLines.slice(0, 3)).toEqual([...notice, "Updated Backlog instructions: AGENTS.md"]);
-			expect(stderrLines.slice(3)).toEqual([
-				expect.stringMatching(/^Could not update Backlog instructions in CLAUDE\.md: ./),
-			]);
-			expect(await Bun.file(join(workspace, "AGENTS.md")).text()).toBe(currentBlock);
-			expect(await Bun.file(join(api, "AGENTS.md")).text()).toBe(mcpBlock);
 		});
 
 		it("writes nothing outside a project or when BACKLOG_CWD or --cwd names a missing folder", async () => {
@@ -514,7 +458,6 @@ describe("CLI Integration", () => {
 			await $`git init -q`.cwd(outside).quiet();
 			for (const dir of [project, outside]) await Bun.write(join(dir, "AGENTS.md"), mcpBlock);
 
-			// 1.x did not start for a missing folder, so the project the client runs in is not refreshed either.
 			const launches: Array<[string, string[], Record<string, string>]> = [
 				[outside, [], {}],
 				[project, [], { [BACKLOG_CWD_ENV]: missing }],

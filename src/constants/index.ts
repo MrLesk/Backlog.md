@@ -1,5 +1,8 @@
 import { DEFAULT_BROWSER_HOSTNAME } from "../utils/browser-host.ts";
 
+/** Version of the project data on disk, independent of the CLI and its instruction text. */
+export const BACKLOG_DATA_VERSION = 2;
+
 /**
  * Default directory structure for backlog projects
  */

@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
-import { addAgentInstructions } from "../agent-instructions.ts";
 import { Core } from "../core/backlog.ts";
 import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
 import { addConfiguredSubprojects, type WorkspaceProject } from "../file-system/workspace.ts";
@@ -192,8 +191,6 @@ describe("workspace list and recursive discovery", () => {
 		await mkdir(join(root, "backlog"), { recursive: true });
 		await writeFile(join(root, "backlog", "config.yml"), "project_name: Platform\nprojects:\n  - ./api\n  - ./shop\n");
 		for (const project of projects) await project.createTaskFromInput({ title: "Cart" });
-		// These reads exercise a 2.0 workspace after first use.
-		await addAgentInstructions(root);
 		const reads = [
 			["task", "list", "--plain"],
 			["task", "list", "--json"],
@@ -270,8 +267,6 @@ describe("workspace list and recursive discovery", () => {
 		const commerce = new Core(join(root, "commerce"));
 		await commerce.createTaskFromInput({ title: "Coordinate checkout", status: "In Progress" });
 		await commerce.createTaskFromInput({ title: "Agree on scope", status: "Done" });
-		await addAgentInstructions(root);
-		await addAgentInstructions(commerce.fs.rootDir);
 
 		const before = await snapshotWorkspace();
 		const result = await list(root, "--json");

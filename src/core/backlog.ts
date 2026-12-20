@@ -1,7 +1,6 @@
 import { lstat, mkdir, mkdtemp, rename as moveFile, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { planV1InstructionUpgrade } from "../agent-instructions.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES, FALLBACK_STATUS } from "../constants/index.ts";
 import {
 	type DraftFileReference,
@@ -185,6 +184,7 @@ import {
 } from "./task-fields.ts";
 import { TaskIdentityIndex, type TaskIdentityRecord } from "./task-identity-index.ts";
 import { BranchTaskLoader, type BranchTaskStateEntry, getTaskLoadingMessage, taskFolders } from "./task-loader.ts";
+import { isV1UpgradeComplete } from "./upgrade-v1.ts";
 import { recordEnteredBoard, recordMovedToDrafts, statusBefore } from "./workflow-history.ts";
 
 interface CreatedTaskWrite {
@@ -4171,8 +4171,8 @@ export class Core {
 
 		// A workspace can access a child before anyone starts Backlog in that project.
 		// Protect its finished archive without upgrading a checkout during a workspace read.
-		const statuses = (await this.fs.loadConfig())?.statuses ?? DEFAULT_STATUSES;
-		if (isTerminalStatus(task.status, statuses) && (await planV1InstructionUpgrade(this.fs.rootDir))) {
+		const config = await this.fs.loadConfig();
+		if (!isV1UpgradeComplete(config) && isTerminalStatus(task.status, config?.statuses ?? DEFAULT_STATUSES)) {
 			throw new CompletedTaskDeleteProtectedError(task.id, "the 1.x archive");
 		}
 	}

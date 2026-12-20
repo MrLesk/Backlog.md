@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
-import { refreshAgentInstructions } from "../agent-instructions.ts";
 import { Core } from "../core/backlog.ts";
 import { addAgentInstructions, CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "../index.ts";
 import { createUniqueTestDir, initializeTestProject, isWindows, safeCleanup } from "./test-utils.ts";
@@ -274,7 +273,7 @@ describe("1.x MCP instruction blocks", () => {
 		await safeCleanup(TEST_DIR);
 	});
 
-	it("refresh replaces the MCP block in place and keeps each file's line endings", async () => {
+	it("init replaces the MCP block in place and keeps each file's line endings", async () => {
 		const agentsPath = join(TEST_DIR, "AGENTS.md");
 		const claudePath = join(TEST_DIR, "CLAUDE.md");
 		await Bun.write(agentsPath, `${header}${mcpBlock()}${footer}`);
@@ -282,10 +281,10 @@ describe("1.x MCP instruction blocks", () => {
 		const expected = `${header}${currentBlock}${footer}`;
 		const readFiles = async () => [await Bun.file(agentsPath).text(), await Bun.file(claudePath).text()];
 
-		await refreshAgentInstructions(TEST_DIR);
+		await addAgentInstructions(TEST_DIR);
 		expect(await readFiles()).toEqual([expected, expected.replaceAll("\n", "\r\n")]);
 
-		await refreshAgentInstructions(TEST_DIR);
+		await addAgentInstructions(TEST_DIR);
 		expect(await readFiles()).toEqual([expected, expected.replaceAll("\n", "\r\n")]);
 	});
 
@@ -311,10 +310,6 @@ describe("1.x MCP instruction blocks", () => {
 		const expected = `${header}\n${currentBlock}\n`;
 
 		await Bun.write(agentsPath, both);
-		await refreshAgentInstructions(TEST_DIR);
-		expect(await Bun.file(agentsPath).text()).toBe(expected);
-
-		await Bun.write(agentsPath, both);
 		const results = await addAgentInstructions(TEST_DIR, undefined, ["AGENTS.md"]);
 		expect(results.map((result) => result.action)).toEqual(["updated"]);
 		expect(await Bun.file(agentsPath).text()).toBe(expected);
@@ -323,7 +318,7 @@ describe("1.x MCP instruction blocks", () => {
 	it("leaves an MCP start marker without its own end marker and quoted marker names alone", async () => {
 		const claudePath = join(TEST_DIR, "CLAUDE.md");
 		// The complete MCP block after the dangling start marker is deliberately kept too: Backlog cannot tell
-		// where the dangling block ends, so it changes nothing from that marker on, like the refresh does for Backlog blocks.
+		// where the dangling block ends, so it changes nothing from that marker on.
 		const content = [
 			"Quote <!-- BACKLOG.MD MCP GUIDELINES START --> and <!-- BACKLOG.MD MCP GUIDELINES END --> in a sentence.",
 			"<!-- BACKLOG.MD MCP GUIDELINES START -->",
@@ -333,55 +328,7 @@ describe("1.x MCP instruction blocks", () => {
 		].join("\n");
 		await Bun.write(claudePath, content);
 
-		await refreshAgentInstructions(TEST_DIR);
-		expect(await Bun.file(claudePath).text()).toBe(content);
-		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(false);
-
 		await addAgentInstructions(TEST_DIR, undefined, ["CLAUDE.md"]);
 		expect(await Bun.file(claudePath).text()).toBe(`${content}\n${currentBlock}\n`);
-	});
-});
-
-describe("refreshAgentInstructions", () => {
-	beforeEach(async () => {
-		TEST_DIR = createUniqueTestDir("test-agent-instructions-refresh");
-		await mkdir(TEST_DIR, { recursive: true });
-	});
-
-	afterEach(async () => {
-		await safeCleanup(TEST_DIR);
-	});
-
-	it("replaces only older or unversioned Backlog sections and returns the files it updated", async () => {
-		const agents = join(TEST_DIR, "AGENTS.md");
-		const claude = join(TEST_DIR, "CLAUDE.md");
-		const block = (version: string) =>
-			`<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: ${version} -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->`;
-		const header =
-			"Keep <!-- BACKLOG.MD GUIDELINES START --> and <!-- BACKLOG.MD GUIDELINES END -->.\n" +
-			"<!-- groma:start -->\nKeep this\n<!-- groma:end -->\n";
-		await Bun.write(agents, `${header}${block("0.0.1")}\nFooter`);
-		await Bun.write(claude, block("999.0.0"));
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [agents], failed: [] });
-		expect(await Bun.file(agents).text()).toBe(`${header}${currentBlock}\nFooter`);
-		expect(await Bun.file(claude).text()).toBe(block("999.0.0"));
-
-		const current = currentBlock.replace(CLI_AGENT_NUDGE, "Locally edited");
-		await Bun.write(agents, current);
-		await Bun.write(claude, "<!-- BACKLOG.MD GUIDELINES START -->\nLegacy\n<!-- BACKLOG.MD GUIDELINES END -->");
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [claude], failed: [] });
-		expect(await Bun.file(agents).text()).toBe(current);
-		expect(await Bun.file(claude).text()).toBe(currentBlock);
-	});
-
-	it("skips a missing AGENTS.md and a CLAUDE.md without a Backlog section during refresh", async () => {
-		const claude = join(TEST_DIR, "CLAUDE.md");
-		await Bun.write(claude, "# Claude\n");
-
-		expect(await refreshAgentInstructions(TEST_DIR)).toEqual({ updated: [], failed: [] });
-		expect(await Bun.file(claude).text()).toBe("# Claude\n");
-		expect(await Bun.file(join(TEST_DIR, "AGENTS.md")).exists()).toBe(false);
 	});
 });

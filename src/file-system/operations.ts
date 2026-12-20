@@ -3130,6 +3130,7 @@ ${description || `Milestone: ${title}`}`,
 
 		return {
 			projectName: config.projectName || (config.projects?.length ? basename(this.projectRoot) : ""),
+			dataVersion: readNumber("backlog_data_version"),
 			defaultAssignee: config.defaultAssignee,
 			defaultReporter: config.defaultReporter,
 			statuses: config.statuses || [...DEFAULT_STATUSES],

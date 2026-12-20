@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { CLI_AGENT_NUDGE_VERSION } from "../guidelines/index.ts";
 import { browserUrl } from "../utils/browser-host.ts";
 import {
 	closeServer,
@@ -164,15 +163,12 @@ describe("browser command port selection", () => {
 		}
 	});
 
-	it("refreshes older agent instructions before serving and reports each file in one line", async () => {
+	it("starts from a subdirectory without touching older agent instructions", async () => {
 		const agents = join(TEST_DIR, "AGENTS.md");
-		await writeFile(
-			agents,
-			"<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 0.0.1 -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n",
-		);
-		// A folder named CLAUDE.md cannot be read as a file on any platform, so this file cannot be updated.
+		const old = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+		await writeFile(agents, old);
+		// An unreadable instruction file must not affect browser startup.
 		await mkdir(join(TEST_DIR, "CLAUDE.md"));
-		// Started in a subdirectory, the lines name the files by absolute path: `../AGENTS.md` is hard to place.
 		const nested = join(TEST_DIR, "src");
 		await mkdir(nested);
 		const probe = await listenOnEphemeralPort();
@@ -190,16 +186,13 @@ describe("browser command port selection", () => {
 
 		try {
 			const { output } = await waitForBrowser(child, probe.port);
-			expect(output).toContain(`Updated Backlog instructions: ${agents}\n`);
-			expect(await readFile(agents, "utf8")).toContain(`backlog.md-instructions-version: ${CLI_AGENT_NUDGE_VERSION}`);
+			expect(output).not.toContain("Updated Backlog instructions");
+			expect(await readFile(agents, "utf8")).toBe(old);
 		} finally {
 			await stopChild(child);
 		}
 		await stderrClosed;
-		// One line with the file and the reason, and no stack trace.
-		const failureLines = stderr.trimEnd().split("\n");
-		expect(failureLines).toHaveLength(1);
-		expect(failureLines[0]).toStartWith(`Could not update Backlog instructions in ${join(TEST_DIR, "CLAUDE.md")}: `);
+		expect(stderr).not.toContain("CLAUDE.md");
 	});
 
 	it("documents the safe default and the one-run hostname override", async () => {

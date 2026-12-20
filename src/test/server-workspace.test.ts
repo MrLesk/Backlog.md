@@ -74,9 +74,9 @@ describe("workspace browser server", () => {
 	}
 
 	it("protects a finished 1.x archive even when the mounted project has not been opened yet", async () => {
-		// The shared setup creates a 2.0 block. An MCP-only 1.x project has none.
+		// An unopened 1.x project has no data version, regardless of its agent setup.
+		await Bun.write(app.core.fs.configFilePath, "project_name: App\nfilesystem_only: true\n");
 		const instructions = join(app.entry.path, "AGENTS.md");
-		await unlink(instructions);
 		const path = join(app.core.fs.archiveTasksDir, "task-2 - Shipped.md");
 		const record = "---\nid: TASK-2\ntitle: Shipped\nstatus: Done\n---\n";
 		await Bun.write(path, record);

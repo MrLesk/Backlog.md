@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { stdin as input } from "node:process";
 import { createInterface } from "node:readline/promises";
 import * as clack from "@clack/prompts";
 import { Command, Option, type OptionValues } from "commander";
 import blessed from "neo-neo-bblessed";
-import { refreshAgentInstructions } from "./agent-instructions.ts";
+import {
+	addAgentInstructions,
+	formatAgentInstructionResults,
+	resolveInitAgentInstructionFiles,
+} from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
 import { type CompletionInstallResult, installCompletion, registerCompletionCommand } from "./commands/completion.ts";
 import { configureAdvancedSettings } from "./commands/configure-advanced-settings.ts";
@@ -838,37 +842,15 @@ const hasInteractiveTTY = Boolean(process.stdout.isTTY && process.stdin.isTTY);
 const shouldAutoPlain = !hasInteractiveTTY;
 const plainFlagInArgv = process.argv.includes("--plain");
 
-/** Upgrade before routing commands. Later instruction refreshes still happen only on UI and MCP startup.
- * Text and JSON commands keep standard output for their result. */
-async function prepareProject(root: string, startup?: "ui" | "mcp"): Promise<void> {
+/** Upgrade project data before routing commands. Keep standard output available for the command result. */
+async function prepareProject(root: string): Promise<void> {
 	const upgrade = await upgradeV1Project(root);
-	if (!upgrade && !startup) return;
-	const { updated, failed } = upgrade ?? (await refreshAgentInstructions(root));
-	const printUpdated = startup === "ui" ? console.log : console.error;
-	if (upgrade && (upgrade.records || upgrade.changedConfig)) {
+	if (!upgrade) return;
+	if (upgrade.records || upgrade.changedConfig) {
 		const count = `${upgrade.records} ${upgrade.records === 1 ? "record" : "records"}`;
-		printUpdated(`Upgraded Backlog 1.x data in ${root}: ${count}${upgrade.changedConfig ? " and config" : ""}.`);
+		console.error(`Upgraded Backlog 1.x data in ${root}: ${count}${upgrade.changedConfig ? " and config" : ""}.`);
 	}
-	if (upgrade?.pending) console.warn(upgrade.pending);
-	const cwd = process.cwd();
-	const cwdIsFilesystemRoot = dirname(cwd) === cwd;
-	// A file inside the working folder keeps a short path, as at a UI start in a project. Any other file is named
-	// by its absolute path: `../shop/AGENTS.md`, or a path relative to `/`, where some MCP clients start servers,
-	// is hard to place in a client log.
-	const shownPath = (filePath: string) => {
-		const fromCwd = relative(cwd, filePath);
-		return fromCwd.startsWith("..") || cwdIsFilesystemRoot ? filePath : fromCwd;
-	};
-	if (updated.length > 0) {
-		printUpdated(`Updated Backlog instructions: ${updated.map(shownPath).join(", ")}`);
-	}
-	for (const { filePath, reason } of failed) {
-		console.warn(`Could not update Backlog instructions in ${shownPath(filePath)}: ${reason}`);
-	}
-}
-
-async function prepareContext(cwd: string, openUI = false): Promise<BacklogContext | null> {
-	return findBacklogContext(cwd, (root) => prepareProject(root, openUI ? "ui" : undefined));
+	if (upgrade.pending) console.warn(upgrade.pending);
 }
 
 function isPlainRequested(options?: { plain?: boolean }): boolean {
@@ -944,7 +926,7 @@ try {
 		let resolvedRoot: string | undefined;
 		try {
 			const runtimeCwd = await resolveRuntimeCwd();
-			const context = await prepareContext(runtimeCwd.cwd, hasInteractiveTTY && !wantsPlain).catch((error: unknown) => {
+			const context = await findBacklogContext(runtimeCwd.cwd, prepareProject).catch((error: unknown) => {
 				console.error(error instanceof Error ? error.message : String(error));
 				process.exit(1);
 			});
@@ -1007,12 +989,7 @@ program
 	.showSuggestionAfterError()
 	.showHelpAfterError("Run with --help to see arguments, options, and examples.");
 
-// The top-level commands that must not look for a project when they start. Both startup hooks below
-// return early for them, before choosing a project or refusing a workspace root. `init` creates the
-// project. `mcp` must answer wherever an MCP client starts it, so it finds its project itself, with
-// the folder lookup Backlog.md 1.x used (see findProjectStartedByMcpClient). Other commands that also
-// work outside a project, such as `completion`, do not belong here: outside a project the hooks find
-// nothing and let them run.
+// Init targets the current directory. The retired MCP command only prints a removal notice.
 function skipsProjectLookup(topLevelCommand: Command): boolean {
 	return ["init", "mcp"].includes(topLevelCommand.name());
 }
@@ -1091,12 +1068,11 @@ program.hook("preAction", async (root, command) => {
 	let top = command;
 	while (top.parent && top.parent !== program) top = top.parent;
 	if (skipsProjectLookup(top)) return;
-	const openUI =
-		command === browserCmd ||
-		(hasInteractiveTTY && (top.name() === "overview" || (top === boardCmd && command.name() !== "export")));
 	// Doctor must be able to inspect and repair records that block an upgrade.
-	const cwd = await requireRuntimeCwd();
-	const context = top.name() === "doctor" ? await findBacklogContext(cwd) : await prepareContext(cwd, openUI);
+	const context = await findBacklogContext(
+		await requireRuntimeCwd(),
+		top.name() === "doctor" ? undefined : prepareProject,
+	);
 	const projectSelected = root.opts().project !== undefined;
 	if (handlesWorkspace(top, command, projectSelected)) return;
 	if (projectSelected) {
@@ -1524,6 +1500,12 @@ addHelpSchema(program.command("init [projectName]"), {
 				});
 
 				const config = initResult.config;
+				const agentInstructions = await addAgentInstructions(
+					cwd,
+					core.gitOps,
+					resolveInitAgentInstructionFiles(cwd),
+					config.autoCommit,
+				);
 				const gitIntegrationDisabled = Boolean(config.filesystemOnly);
 
 				// Show configuration summary
@@ -1565,7 +1547,7 @@ addHelpSchema(program.command("init [projectName]"), {
 					`${label("Git integration:")} ${gitIntegrationDisabled ? muted("disabled (filesystem-only)") : good("enabled")}`,
 				);
 				summaryLines.push(
-					`${label("Agent instructions:")} ${good(initResult.agentInstructionResults.map((entry) => entry.fileName).join(", "))}`,
+					`${label("Agent instructions:")} ${good(agentInstructions.map((entry) => entry.fileName).join(", "))}`,
 				);
 				let completionSummary: string;
 				if (completionInstallResult) {
@@ -1634,9 +1616,7 @@ addHelpSchema(program.command("init [projectName]"), {
 					clack.outro(`Initialized backlog project: ${name}`);
 				}
 
-				if (initResult.agentFilesSummary) {
-					clack.log.info(initResult.agentFilesSummary);
-				}
+				clack.log.info(formatAgentInstructionResults(agentInstructions));
 
 				// Final warning if remote operations were enabled but no git remotes are configured
 				try {
@@ -5990,42 +5970,15 @@ registerCompletionCommand(program);
 // Instructions command group
 registerInstructionsCommand(program);
 
-/**
- * The project or workspace root that a Backlog.md 1.x MCP client started `backlog mcp start` for, found with the
- * folder lookup 1.x did before it asked the client for its MCP roots: the folder from `--cwd <path>`, else from
- * BACKLOG_CWD, else the folder the client started the server in, then up to the nearest Backlog project or
- * workspace root. Roots need the MCP protocol, so a client that starts the server outside the project and relies
- * on roots alone gets no refresh here. Returns null when `--cwd` or BACKLOG_CWD does not name an existing folder,
- * because 1.x did not start there either, and when no Backlog project contains the folder.
- */
-async function findProjectStartedByMcpClient(cwdOption: string | undefined): Promise<BacklogContext | null> {
-	let clientFolder: string;
-	try {
-		clientFolder = (await resolveRuntimeCwd({ cwd: cwdOption })).cwd;
-	} catch {
-		// resolveRuntimeCwd fails only when --cwd or BACKLOG_CWD does not name an existing folder.
-		return null;
-	}
-	return findBacklogContext(clientFolder);
-}
-
-// A removal notice, not a command: the MCP server was removed and agents now use the CLI. Agent clients
-// set up with Backlog.md 1.x still run `backlog mcp start` at the start of every session, so the entry
-// tells whoever reads the client log what replaced it. Then it runs the instruction refresh that a UI
-// start runs, in the project the client started it for, so a 1.x MCP block in an instruction file
-// becomes the current Backlog block. The running agent session keeps the text it has already read; the
-// next session reads the CLI instructions.
-// It is hidden from help and completion, accepts whatever follows its name except `--cwd` without a folder
-// (1.x rejected that too), and exits non-zero. It skips the startup hooks (see skipsProjectLookup), so a
-// workspace root never asks for --project.
-// It writes to standard error only, because an MCP client reads standard output as protocol messages.
+// Old MCP clients read stdout as protocol messages. Keep the removal notice on stderr
+// and accept their existing arguments without opening or changing the project.
 program
 	.command("mcp [ignored...]", { hidden: true })
 	// 1.x client configurations could name the project folder with `mcp start --cwd <path>`.
 	.option("--cwd <path>")
 	.allowUnknownOption()
 	.helpOption(false)
-	.action(async (_ignored: string[], options: { cwd?: string }) => {
+	.action(() => {
 		console.error(
 			[
 				"The Backlog.md MCP server is no longer supported. Agents now use the backlog CLI: run backlog agent-instructions.",
@@ -6033,8 +5986,6 @@ program
 			].join("\n"),
 		);
 		process.exitCode = 1;
-		const context = await findProjectStartedByMcpClient(options.cwd);
-		if (context) await prepareProject(context.root, "mcp");
 	});
 
 program

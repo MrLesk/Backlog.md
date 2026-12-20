@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { planV1InstructionUpgrade, refreshAgentInstructions } from "../agent-instructions.ts";
+import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { patchConfigValues } from "../file-system/config-serialization.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { markdownHeader } from "../markdown/document-file.ts";
@@ -158,19 +158,24 @@ async function applyChange(fs: FileSystem, change: RecordChange) {
 	return fs.withTaskLock({ id, filePath: path }, apply);
 }
 
-/** Run before choosing project or workspace behavior. All writes are repeatable, and
- * the managed instructions are the last write so a failed run remains eligible. */
+/** A missing version means the project may still have 1.x records, including completed tasks in the archive. */
+export function isV1UpgradeComplete(config: BacklogConfig | null): boolean {
+	return (config?.dataVersion ?? 1) >= BACKLOG_DATA_VERSION;
+}
+
+/** Run before choosing project or workspace behavior. Record completion last so a failed run can resume. */
 export async function upgradeV1Project(root: string, mode: "startup" | "init" = "startup") {
-	if (!(await planV1InstructionUpgrade(root))) return;
 	const fs = new FileSystem(root);
 	const { configPath, backlogPath } = fs.resolveBacklogDirectoryInfo();
 	if (!configPath || !backlogPath || !existsSync(backlogPath)) return;
+	const initial = fs.parseConfig(await readFile(configPath, "utf8"), "1.x");
+	if (isV1UpgradeComplete(initial)) return;
+
 	return fs.withCreateLock(async () => {
 		// Another command may have completed the upgrade while this one waited.
-		const instructions = await planV1InstructionUpgrade(root);
-		if (!instructions) return;
 		const source = await readFile(configPath, "utf8");
 		const config = fs.parseConfig(source, "1.x");
+		if (isV1UpgradeComplete(config)) return;
 		const [tasks, docs] = await Promise.all([planTasks(fs, config), planDocuments(fs)]);
 		const { settings } = tasks;
 		const changes = [...tasks.changes, ...docs.changes];
@@ -182,24 +187,19 @@ export async function upgradeV1Project(root: string, mode: "startup" | "init" = 
 			throw new Error(`${configPath} changed during upgrade. Run the command again.`);
 		}
 		// The task project fields are evidence for the config change. Keep them until it succeeds.
+		let current = source;
 		if (settings) {
-			const updated = patchConfigValues(source, configPath, settings);
-			await fs.writeRecordIfUnchanged(configPath, source, updated, "projects");
+			current = patchConfigValues(source, configPath, settings);
+			await fs.writeRecordIfUnchanged(configPath, source, current, "projects");
 		}
 		for (const change of changes) await applyChange(fs, change);
 
-		// Re-initialization writes, reports and optionally commits the instructions itself.
-		if (mode === "init") return;
-		const result = { records: changes.length, changedConfig: !!settings, pending };
-		// Keep valid records readable. Retry after the user fixes the unreadable documents.
-		if (pending) return { ...result, updated: [], failed: [] };
-		const { path, before, after } = instructions;
-		if (after && after !== before) {
-			if (before === undefined) await writeFile(path, after, { flag: "wx" });
-			else await fs.writeRecordIfUnchanged(path, before, after, "AGENTS.md");
+		// Leave incomplete upgrades eligible for retry. Init records the version when it saves the config.
+		if (!pending && mode === "startup" && changes.length > 0) {
+			const completed = patchConfigValues(current, configPath, { backlog_data_version: BACKLOG_DATA_VERSION });
+			await fs.writeRecordIfUnchanged(configPath, current, completed, "backlog_data_version");
+			current = completed;
 		}
-		const refreshed = await refreshAgentInstructions(root);
-		if (after && after !== before) refreshed.updated.unshift(path);
-		return { ...refreshed, ...result };
+		return { records: changes.length, changedConfig: current !== source, pending };
 	});
 }
