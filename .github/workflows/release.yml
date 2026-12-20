@@ -219,7 +219,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-bun-${{ env.BUN_VERSION }}-
       - shell: bash
-        run: bun install --cafile "$SSL_CERT_FILE" --frozen-lockfile
+        run: bun install --cafile "$SSL_CERT_FILE" --frozen-lockfile --linker=isolated
       - name: Compile standalone binary
         shell: bash
         run: |

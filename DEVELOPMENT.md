@@ -5,7 +5,7 @@
 Run these commands to bootstrap the project:
 
 ```bash
-bun install
+bun install --linker=isolated
 ```
 
 Bun 1.5.0 keeps the upstream Brotli decoder and compromised eMudhra
@@ -34,15 +34,20 @@ Type-check with Bun's built-in checker:
 bun run check:types
 ```
 
-The script reads `tsconfig.json` and runs `bun --check`. Use that flag for a
-direct check: `bun check` runs the repository's Biome script with the same name.
-TypeScript stays installed for editor support.
+CI runs this full check with `bun --check`. For repeated local checks, use
+`bun run check:types:incremental`. Bun reuses results in
+`tsconfig.bun-check.tsbuildinfo`, which Git ignores. TypeScript stays installed
+for editor support.
 
-Format and lint:
+Check formatting, imports and lint rules without changing files:
 
 ```bash
 bun run check
 ```
+
+This runs Bun's error-level lint rules on `src` and `scripts`, then Biome.
+The `--no-script` flag selects Bun's built-in commands because this project
+defines its own `check` and `lint` scripts. The project's `bun run lint` writes fixes.
 
 For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -71,6 +76,8 @@ The build embeds the browser files and sets the `embedded-browser` flag.
 Only a source run of `backlog browser export` needs the browser builder.
 Run `bun scripts/smoke-compiled-build.ts dist/backlog "$(bun -p 'require("./package.json").version')"`
 to check the packaged CLI, static export and live browser.
+On macOS this also opens both task pages in WebKit and checks that the edited
+task appears after the JavaScript runs.
 
 For cross compilation, run `node scripts/prepare-bun-runtime.cjs <target>` with
 patched Node first, then set `BACKLOG_BUILD_EXECUTABLE_PATH` to its printed

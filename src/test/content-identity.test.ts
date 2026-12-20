@@ -100,7 +100,7 @@ describe("blank entity IDs", () => {
 
 		expect(await core.getDocument("")).toBeNull();
 		expect(await core.getDocumentViewText("")).toBeNull();
-		expect(core.filesystem.loadDocument("")).rejects.toThrow("Document not found");
+		await expect(core.filesystem.loadDocument("")).rejects.toThrow("Document not found");
 		expect(await core.filesystem.loadDecision("")).toBeNull();
 		expect(await core.filesystem.loadDecision("decision-")).toBeNull();
 	});
@@ -111,8 +111,8 @@ describe("ambiguous content identity", () => {
 		await writeDocument("doc-1 - Alpha.md", makeDocument("doc-1", "Alpha"));
 		await writeDocument("nested/doc-01 - Beta.md", makeDocument("doc-01", "Beta"));
 
-		expect(core.getDocument("doc-1")).rejects.toBeInstanceOf(AmbiguousIdError);
-		expect(core.filesystem.loadDocument("DOC-001")).rejects.toBeInstanceOf(AmbiguousIdError);
+		await expect(core.getDocument("doc-1")).rejects.toBeInstanceOf(AmbiguousIdError);
+		await expect(core.filesystem.loadDocument("DOC-001")).rejects.toBeInstanceOf(AmbiguousIdError);
 
 		const error = await core.getDocument("doc-1").catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(AmbiguousIdError);
