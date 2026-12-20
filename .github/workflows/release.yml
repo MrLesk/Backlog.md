@@ -481,8 +481,10 @@ jobs:
             resolved=0
             for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
               if metadata="$(npm view "${pkg}@${VERSION}" version gitHead --json 2>/dev/null)"; then
+                # npm 12 wraps even an exact version in an array. Accept exactly one matching result.
                 if ! jq -e --arg version "$VERSION" --arg commit "$EXPECTED_COMMIT" \
-                  '.version == $version and .gitHead == $commit' <<< "$metadata" >/dev/null; then
+                  '(if type == "array" then . else [.] end) == [{version: $version, gitHead: $commit}]' \
+                  <<< "$metadata" >/dev/null; then
                   echo "${pkg}@${VERSION} does not match release commit $EXPECTED_COMMIT." >&2
                   exit 1
                 fi
