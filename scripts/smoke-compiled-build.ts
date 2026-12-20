@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { BACKLOG_DATA_VERSION } from "../src/constants/index.ts";
 
 const executablePath = process.argv[2];
@@ -198,6 +198,18 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
 	return fetch(url, { ...init, signal: AbortSignal.timeout(operationTimeout) });
 }
 
+async function assertTaskRendered(url: string, title: string): Promise<void> {
+	using view = new Bun.WebView({ width: 1280, height: 800 });
+	const waitForTitle = async () => {
+		await view.navigate(url);
+		// The static export also contains the title in a script before the app starts.
+		while (!(await view.evaluate<string>("document.body.innerText")).includes(title)) {
+			await sleep(50);
+		}
+	};
+	await withTimeout(waitForTitle(), `Rendering "${title}" at ${url}`, operationTimeout, () => "");
+}
+
 const helpOutput = await run([executable, "--help"]);
 assert(
 	helpOutput.includes("Backlog.md - Markdown-native task and project management CLI"),
@@ -339,6 +351,20 @@ try {
 			faviconResponse.headers.get("content-type")?.includes("image/png"),
 			`Unexpected favicon content type: ${faviconResponse.headers.get("content-type")}`,
 		);
+
+		// WebKit ships with macOS. Other platforms need a separate browser driver.
+		if (process.platform === "darwin") {
+			await assertTaskRendered(`${baseUrl}/tasks`, edited.task.title);
+			using site = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					const file = basename(new URL(request.url).pathname) || "index.html";
+					return new Response(Bun.file(join(smokeRoot, "site", file)));
+				},
+			});
+			await assertTaskRendered(new URL("#/tasks", site.url).href, edited.task.title);
+		}
 	} catch (error) {
 		browserFailure = { error };
 	}
