@@ -114,6 +114,7 @@ describe("CLI JSON output", () => {
 					dueDate: "2026-08-10",
 					// TASK-2 is not a task anything can resolve, so the verdict fails closed.
 					isReady: false,
+					isBlocked: true,
 					needsFeedback: false,
 				},
 			],
@@ -203,7 +204,10 @@ describe("CLI JSON output", () => {
 		expect(plain.stdout.toString().match(/DRAFT-\d+/g)).toEqual(jsonIds);
 		expect(output.drafts[0]).toMatchObject({ title: "High draft", status: "Draft", priority: "high" });
 		// Readiness is derived against tasks only, so a draft entry never carries it.
-		for (const draft of output.drafts) expect(draft).not.toHaveProperty("isReady");
+		for (const draft of output.drafts) {
+			expect(draft).not.toHaveProperty("isReady");
+			expect(draft).not.toHaveProperty("isBlocked");
+		}
 		expect(result.stdout.toString()).not.toContain("secret body");
 
 		const byId = await runCli(["draft", "list", "--json", "--sort", "id"]);
@@ -259,6 +263,7 @@ describe("CLI JSON output", () => {
 			expect(output.task.dependencies).toEqual(["TASK-2"]);
 			// The summary verdict and the detail explanation behind it, from the same derivation.
 			expect(output.task.isReady).toBe(false);
+			expect(output.task.isBlocked).toBe(true);
 			expect(output.task.readiness).toEqual({
 				isReady: false,
 				isBlocked: true,
@@ -333,6 +338,7 @@ describe("CLI JSON output", () => {
 		expect(output.results[0].data.dependencies).toEqual(["TASK-2"]);
 		// Task results carry the same verdict the task list publishes.
 		expect(output.results[0].data.isReady).toBe(false);
+		expect(output.results[0].data.isBlocked).toBe(true);
 		expect(output.results[1].data).toEqual({
 			id: "doc-1",
 			title: "JSON guide",

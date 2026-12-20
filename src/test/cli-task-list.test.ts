@@ -843,6 +843,14 @@ describe("CLI Integration", () => {
 			expect(assigneeOut).not.toContain("TASK-3 - Mine Blocked");
 			expect(assigneeOut).not.toContain("TASK-1 - Someone Elses Blocker");
 
+			// TASK-4 is still ready when the list hides its finished dependency.
+			const open = await $`bun ${CLI_PATH} task list --json --exclude-status Done --sort id`.cwd(TEST_DIR).quiet();
+			expect(open.json().tasks).toMatchObject([
+				{ id: "TASK-1", isReady: false, isBlocked: false },
+				{ id: "TASK-3", isReady: false, isBlocked: true },
+				{ id: "TASK-4", isReady: true, isBlocked: false },
+			]);
+
 			const unassignedResult = await $`bun ${CLI_PATH} task list --plain --ready --unassigned`.cwd(TEST_DIR).quiet();
 			expect(unassignedResult.stdout.toString()).toContain("No tasks found.");
 		});
