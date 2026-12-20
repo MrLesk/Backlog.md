@@ -1128,10 +1128,13 @@ describe("ContentStore", () => {
 		});
 
 		const cachedTask = store.getTasks()[0];
-		if (!cachedTask) {
+		if (!cachedTask?.filePath) {
 			throw new Error("Expected a cached task");
 		}
 		store.upsertTask(cachedTask);
+		// The editor publishes a complete record while a disk refresh supplies a list row.
+		const { filePath } = cachedTask;
+		store.upsertTask({ ...normalizeTaskIdentity(parseTask(await Bun.file(filePath).text())), filePath });
 
 		expect(taskEvents).toBe(0);
 		unsubscribe();

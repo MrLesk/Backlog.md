@@ -44,9 +44,10 @@ export function parseTaskId(taskId: string): number[] {
  * - task-2.2 comes before task-2.10
  */
 export function compareTaskIds(a: string, b: string): number {
-	const aParts = parseTaskId(a);
-	const bParts = parseTaskId(b);
+	return compareParsedIds(a, parseTaskId(a), b, parseTaskId(b));
+}
 
+function compareParsedIds(a: string, aParts: number[], b: string, bParts: number[]): number {
 	// Compare each numeric part
 	const maxLength = Math.max(aParts.length, bParts.length);
 
@@ -68,7 +69,11 @@ export function compareTaskIds(a: string, b: string): number {
  * Returns a new sorted array without mutating the original.
  */
 export function sortByTaskId<T extends { id: string }>(items: T[]): T[] {
-	return [...items].sort((a, b) => compareTaskIds(a.id, b.id));
+	// A directory scan can return thousands of unordered files. Parse each ID once per sort.
+	return items
+		.map((item) => ({ item, parts: parseTaskId(item.id) }))
+		.sort((a, b) => compareParsedIds(a.item.id, a.parts, b.item.id, b.parts))
+		.map(({ item }) => item);
 }
 
 /**

@@ -9,6 +9,7 @@ import { needsFeedback } from "./task-questions.ts";
  */
 
 import Fuse, { type IFuseOptions } from "fuse.js";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { LabelMatchMode, Task } from "../types/index.ts";
 import { labelsToLower } from "./label-filter.ts";
 import {
@@ -60,7 +61,8 @@ export interface TaskSearchIndex {
  * every surface, so `--search backend` finds a task labelled `backend` from the CLI, the MCP
  * adapter, and the web API alike.
  */
-export function buildTaskSearchBodyText(task: Task): string {
+export function buildTaskSearchBodyText(record: Task): string {
+	const task = taskWithDetails(record);
 	const parts: string[] = [];
 	if (task.description) parts.push(task.description);
 	if (Array.isArray(task.acceptanceCriteriaItems) && task.acceptanceCriteriaItems.length > 0) {
@@ -224,22 +226,22 @@ export function createTaskFilterMatcher(options: TaskFilterOptions, corpus: Task
  * caller wants to run several queries over it without rebuilding the index each time.
  */
 export function createTaskSearchIndex(tasks: Task[]): TaskSearchIndex {
-	const entries = tasks.map((task) => ({ task, fields: buildTaskSearchFields(task) }));
-	const fuse = new Fuse(
-		entries.map((entry) => entry.fields),
-		TASK_SEARCH_FUSE_OPTIONS,
-	);
-	const taskByFields = new Map(entries.map((entry) => [entry.fields, entry.task]));
-
+	// Opening a board or task list prepares the search control. Only a text query needs the bodies.
+	let fuse: Fuse<TaskSearchFields & { task: Task }> | undefined;
 	return {
 		search(options: TaskFilterOptions): Task[] {
-			const query = options.query?.trim() ?? "";
-			const matched = query
-				? fuse.search(query).map((result) => taskByFields.get(result.item) as Task)
-				: entries.map((entry) => entry.task);
-
 			const matches = createTaskFilterMatcher(options, tasks);
-			return matched.filter(matches);
+			const query = options.query?.trim();
+			if (!query) return tasks.filter(matches);
+
+			fuse ??= new Fuse(
+				tasks.map((task) => ({ ...buildTaskSearchFields(task), task })),
+				TASK_SEARCH_FUSE_OPTIONS,
+			);
+			return fuse
+				.search(query)
+				.map((result) => result.item.task)
+				.filter(matches);
 		},
 	};
 }

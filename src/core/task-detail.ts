@@ -1,3 +1,4 @@
+import { taskAcceptanceCriteria, taskWithDetails } from "../markdown/task-body.ts";
 import type {
 	Decision,
 	DecisionSearchResult,
@@ -124,7 +125,7 @@ export function toTaskDetail(
 		task.milestone && resolveTaskMilestone(task.milestone, options.milestones ?? [], options.archivedMilestones ?? []);
 	return {
 		...(milestone && { resolvedMilestone: milestone }),
-		...task,
+		...taskWithDetails(task),
 		dependencyGraph: buildDependencyGraph(task, { ...corpus, checkoutOnly: !task.fieldSources?.content }),
 		readiness: getTaskReadiness(task, createReadinessGraph(corpus)),
 		capabilities,
@@ -375,14 +376,13 @@ export function taskReadiness(task: Task | TaskDetail | null | undefined): TaskR
 }
 
 /**
- * The one rule for showing the ring, in every web placement and every status: a task with
- * at least one acceptance criterion has counts; a task with none gets null and no ring.
+ * All list surfaces use the same progress counts. Tasks without criteria have no progress indicator.
  */
 export function getAcceptanceCriteriaProgressCounts(
-	task: Pick<Task, "acceptanceCriteriaItems" | "rowSummary">,
+	task: Pick<Task, "acceptanceCriteriaItems" | "rowSummary" | "rawContent" | "bodyDeferred">,
 ): { checked: number; total: number } | null {
 	if (task.rowSummary) return task.rowSummary.acceptance;
-	const criteria = task.acceptanceCriteriaItems ?? [];
+	const criteria = taskAcceptanceCriteria(task);
 	if (criteria.length === 0) return null;
 
 	return {

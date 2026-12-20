@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
 import { checkoutVersion } from "../file-system/stable-read.ts";
 import { parseDecision, parseDocument } from "../markdown/parser.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "../types/index.ts";
 import { watchConfigFile } from "../utils/config-watcher.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
@@ -12,6 +13,7 @@ import { normalizeTaskId, taskIdsEqual } from "../utils/task-path.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
+import { hasTaskChanged } from "../utils/task-watcher.ts";
 import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import type { TaskIdentityIndex, TaskIdentityResolution, TaskMutationResolution } from "./task-identity-index.ts";
 import type { BranchTaskStateEntry } from "./task-loader.ts";
@@ -298,14 +300,13 @@ export class ContentStore {
 		if (!this.initialized) throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		if (this.taskIdentityIndex) return this.taskIdentityIndex.resolveForRead(taskId);
 		const task = this.cachedTasks.find((candidate) => taskIdsEqual(candidate.id, taskId));
-		return task ? { status: "found", task } : { status: "not-found" };
+		return task ? { status: "found", task: taskWithDetails(task) } : { status: "not-found" };
 	}
 
 	resolveTaskForMutation(taskId: string): TaskMutationResolution {
 		if (!this.initialized) throw new Error("ContentStore not initialized. Call ensureInitialized() first.");
 		if (this.taskIdentityIndex) return this.taskIdentityIndex.resolveForMutation(taskId);
-		const task = this.cachedTasks.find((candidate) => taskIdsEqual(candidate.id, taskId));
-		return task ? { status: "found", task } : { status: "not-found" };
+		return this.resolveTaskForRead(taskId);
 	}
 
 	upsertTask(task: Task, owner?: PublicationOwner, replacedPath?: string): void {
@@ -328,7 +329,7 @@ export class ContentStore {
 			publicationRoot === this.publishedRoot
 				? this.tasks.get(task.id)
 				: this.pendingTaskPublications.get(normalizedId)?.task;
-		if (previous && !this.hasTaskChanged(previous, task)) {
+		if (previous && !hasTaskChanged(previous, task)) {
 			return;
 		}
 		this.nextContentItemGeneration("tasks", normalizedId);
@@ -1175,7 +1176,7 @@ export class ContentStore {
 							return false;
 						}
 						const previous = this.activeTasks.find((task) => task.filePath === fullPath);
-						if (!previous || this.hasTaskChanged(previous, lookup.item)) {
+						if (!previous || hasTaskChanged(previous, lookup.item)) {
 							await this.publishWatchedTask(lookup.item, epoch, fullPath);
 						}
 						return false;
@@ -1196,7 +1197,7 @@ export class ContentStore {
 							return false;
 						}
 						const previous = this.activeTasks.find((active) => active.filePath === fullPath);
-						if (previous && !this.hasTaskChanged(previous, task)) return true;
+						if (previous && !hasTaskChanged(previous, task)) return true;
 						await this.publishWatchedTask(task, epoch);
 						return false;
 					} catch {
@@ -1445,12 +1446,6 @@ export class ContentStore {
 		});
 	}
 
-	private hasTaskChanged(previous: Task, next: Task): boolean {
-		const { lastModified: _previousLastModified, source: _previousSource, ...previousState } = previous;
-		const { lastModified: _nextLastModified, source: _nextSource, ...nextState } = next;
-		return JSON.stringify(previousState) !== JSON.stringify(nextState);
-	}
-
 	private hasDocumentChanged(previous: Document, next: Document): boolean {
 		return JSON.stringify(previous) !== JSON.stringify(next);
 	}
@@ -1582,6 +1577,7 @@ export class ContentStore {
 			// A partial save should delay only the unreadable file. Preserve its
 			// last good version until the path disappears or the next read succeeds.
 			let pending = false;
+			let active = corpus.activeTasks;
 			if (this.enableWatchers) {
 				const activeTasks = corpus.activeTasks.filter(
 					(task) => !task.filePath || (task.id && task.status.trim() && task.title.trim()),
@@ -1595,7 +1591,7 @@ export class ContentStore {
 						pending = true;
 					}
 				}
-				if (pending) corpus = { ...corpus, activeTasks: sortByTaskId(activeTasks) };
+				if (pending) active = sortByTaskId(activeTasks);
 			}
 			if (
 				!this.isRootWatcherCurrent(epoch) ||
@@ -1603,7 +1599,7 @@ export class ContentStore {
 				!this.isContentRefreshCurrent("tasks", generation)
 			)
 				return false;
-			const reconciledCorpus = this.mergeConcurrentWorkingCopyCorpus(corpus, before.versions, targetRoot);
+			const reconciledCorpus = this.mergeConcurrentWorkingCopyCorpus(corpus, before.versions, targetRoot, active);
 			const merged = this.mergeConcurrentChanges(
 				reconciledCorpus.tasks,
 				before.items,
@@ -1728,13 +1724,16 @@ export class ContentStore {
 		loaded: TaskCorpusSnapshot,
 		beforeVersions: ReadonlyMap<string, number>,
 		targetRoot: string,
+		active = loaded.activeTasks,
 	): TaskCorpusSnapshot {
 		const { activeTasks, archivedTasks } = this.mergeConcurrentWorkingCopyTasks(
-			loaded.activeTasks,
+			active,
 			loaded.archivedTasks,
 			beforeVersions,
 			targetRoot,
 		);
+		// The loader already resolved these rows. Only a concurrent save or partial read changes the inputs.
+		if (activeTasks === loaded.activeTasks && archivedTasks === loaded.archivedTasks) return loaded;
 		const identityIndex = loaded.identityIndex?.withWorkingCopyCorpus(activeTasks, archivedTasks);
 		return {
 			...loaded,
@@ -1808,7 +1807,7 @@ export class ContentStore {
 		if (current.length !== next.length) return true;
 		return next.some((task, index) => {
 			const previous = current[index];
-			return !previous || this.hasTaskChanged(previous, task);
+			return !previous || hasTaskChanged(previous, task);
 		});
 	}
 

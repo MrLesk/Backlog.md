@@ -1,6 +1,7 @@
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot } from "../file-system/workspace.ts";
 import { withRepositoryReads } from "../git/record-reader.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Task } from "../types/index.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
@@ -77,7 +78,7 @@ export async function readProjectStatisticsInput(
 		projectName: options.projectName ?? effectiveConfig?.projectName ?? currentConfig?.projectName ?? "Project",
 		projectPath: fs.rootDir,
 		treePath: options.treePath,
-		tasks,
+		tasks: tasks.map(taskWithDetails),
 		drafts,
 		statuses,
 		priorities,

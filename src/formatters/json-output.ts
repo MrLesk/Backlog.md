@@ -1,6 +1,11 @@
 import { isAbsolute, join, relative } from "node:path";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
-import type { SearchListItem, TaskDetail, TaskListItem } from "../core/task-detail.ts";
+import {
+	getAcceptanceCriteriaProgressCounts,
+	type SearchListItem,
+	type TaskDetail,
+	type TaskListItem,
+} from "../core/task-detail.ts";
 import type {
 	ChecklistItemNumbers,
 	Decision,
@@ -183,7 +188,7 @@ function normalizePublicDate(value: string | undefined): string | null {
 }
 
 export function toCompactTaskJson(task: Task): CompactTaskJson {
-	const acceptanceCriteria = task.acceptanceCriteriaItems ?? [];
+	const progress = getAcceptanceCriteriaProgressCounts(task);
 	return {
 		id: task.id,
 		title: task.title,
@@ -196,8 +201,8 @@ export function toCompactTaskJson(task: Task): CompactTaskJson {
 		labels: task.labels ?? [],
 		milestone: nullable(task.milestone),
 		parentTaskId: nullable(task.parentTaskId),
-		acceptanceCriteriaCompleted: acceptanceCriteria.filter((criterion) => criterion.checked).length,
-		acceptanceCriteriaCount: acceptanceCriteria.length,
+		acceptanceCriteriaCompleted: progress?.checked ?? 0,
+		acceptanceCriteriaCount: progress?.total ?? 0,
 		dependencies: task.dependencies ?? [],
 		references: task.references ?? [],
 		modifiedFiles: task.modifiedFiles ?? [],

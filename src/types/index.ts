@@ -138,6 +138,8 @@ export interface Task {
 	decisions?: string[];
 	modifiedFiles?: string[];
 	readonly rawContent?: string; // Raw markdown content without frontmatter (read-only: do not modify directly)
+	/** Store rows keep the original Markdown. Use taskWithDetails before reading or editing its deferred sections. */
+	readonly bodyDeferred?: true;
 	description?: string;
 	implementationPlan?: string;
 	implementationNotes?: string;

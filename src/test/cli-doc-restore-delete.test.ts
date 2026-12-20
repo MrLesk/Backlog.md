@@ -316,9 +316,7 @@ describe("backlog doc delete", () => {
 			"DRAFT-1": [],
 			"DRAFT-2": [],
 		});
-		expect(records.find((record) => record.id === "TASK-6")?.description).toBe(
-			"The body names doc-1 and stays as it is.",
-		);
+		expect((await core.fs.loadTask("TASK-6"))?.description).toBe("The body names doc-1 and stays as it is.");
 	});
 });
 

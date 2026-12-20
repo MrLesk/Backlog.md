@@ -24,6 +24,7 @@ import {
 	assertValidChecklistMarks,
 	DECISION_SECTION_KEYS,
 } from "../markdown/structured-sections.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import {
 	type AcceptanceCriterion,
 	type AssetSaveInput,
@@ -1739,7 +1740,10 @@ export class Core {
 			report.notCleaned.push(project ? notCleanedInProject(entry, project) : entry);
 		}
 		const updatedDate = formatUtcTimestamp();
-		const update = (record: Task) => ({ ...(cleanup.updateLinks(record, report.newId) ?? record), updatedDate });
+		const update = (record: Task) => {
+			const current = taskWithDetails(record);
+			return { ...(cleanup.updateLinks(current, report.newId) ?? current), updatedDate };
+		};
 		const writeAll = async () => {
 			for (const task of cleanup.active) {
 				const updated = update(task);

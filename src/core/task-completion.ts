@@ -1,9 +1,10 @@
+import { taskAcceptanceCriteria } from "../markdown/task-body.ts";
 import type { Task } from "../types/index.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { getAcceptanceCriteriaProgressCounts } from "./task-detail.ts";
 
-type Checklist = Pick<Task, "acceptanceCriteriaItems" | "rowSummary">;
+type Checklist = Pick<Task, "acceptanceCriteriaItems" | "rowSummary" | "rawContent" | "bodyDeferred">;
 
 /** Boards can ask before submitting a move using just the displayed progress counts. */
 export function needsCompletionOverride(
@@ -21,7 +22,9 @@ export class TaskCompletionConflict extends RecordRefusedError {
 	readonly prompt: string;
 
 	constructor(task: Checklist, status: string) {
-		const open = task.acceptanceCriteriaItems?.filter((item) => !item.checked).map((item) => item.index) ?? [];
+		const open = taskAcceptanceCriteria(task)
+			.filter((item) => !item.checked)
+			.map((item) => item.index);
 		const reason = `Unchecked acceptance criteria: ${open.join(", ")}.`;
 		super(`${reason} Check them with --check-ac ${open.join(",")} or use --force to finish anyway.`);
 		this.prompt = `${reason} Move to "${status}" anyway?`;

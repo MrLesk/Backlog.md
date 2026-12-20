@@ -1,3 +1,4 @@
+import { getAcceptanceCriteriaProgressCounts } from "../core/task-detail.ts";
 import type { Task } from "../types/index.ts";
 import { wrapStatusColor } from "./status-icon.ts";
 
@@ -34,11 +35,8 @@ function pieGlyph(checked: number, total: number): string {
 
 /** Format a " (ac: checked/total)" suffix for plain and MCP task list lines; empty without criteria. */
 export function formatAcceptanceCriteriaSummarySuffix(task: Task): string {
-	const criteria = task.acceptanceCriteriaItems ?? [];
-	if (criteria.length === 0) return "";
-
-	const checked = criteria.filter((criterion) => criterion.checked).length;
-	return ` (ac: ${checked}/${criteria.length})`;
+	const progress = getAcceptanceCriteriaProgressCounts(task);
+	return progress ? ` (ac: ${progress.checked}/${progress.total})` : "";
 }
 
 /**
@@ -50,11 +48,10 @@ export function formatAcceptanceCriteriaSummarySuffix(task: Task): string {
  * the cell, so callers can embed the result in tag-parsed content without escaping.
  */
 export function formatAcceptanceCriteriaProgress(task: Task): string {
-	const criteria = task.acceptanceCriteriaItems ?? [];
-	if (!isInProgress(task.status) || criteria.length === 0) return "";
-
-	const checked = criteria.filter((criterion) => criterion.checked).length;
-	const color = completionColor(checked, criteria.length);
-
-	return `${wrapStatusColor(pieGlyph(checked, criteria.length), color)} ${checked}/${criteria.length}`;
+	if (!isInProgress(task.status)) return "";
+	const progress = getAcceptanceCriteriaProgressCounts(task);
+	if (!progress) return "";
+	const { checked, total } = progress;
+	const color = completionColor(checked, total);
+	return `${wrapStatusColor(pieGlyph(checked, total), color)} ${checked}/${total}`;
 }

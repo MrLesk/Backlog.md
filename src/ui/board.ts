@@ -17,7 +17,7 @@ import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts
 import { sortByOrdinal, sortTasks } from "../utils/task-sorting.ts";
 import { createTaskHierarchy, findTopLevelTasks } from "../utils/task-subtasks.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
-import { taskContentSignature } from "../utils/task-watcher.ts";
+import { sameTaskContent } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
@@ -357,7 +357,7 @@ export async function renderBoardTui(
 		let popupOpen = false;
 		// The task popup renders a snapshot, so the board remembers which task it shows and
 		// what that task's content looked like to keep it in step with later updates.
-		let openPopup: { taskId: string; signature: string; close: () => void } | null = null;
+		let openPopup: { task: Task; terminal: boolean; close: () => void } | null = null;
 		const closeOpenPopup = () => {
 			openPopup?.close();
 			openPopup = null;
@@ -1431,19 +1431,17 @@ export async function renderBoardTui(
 			if (result.archived) {
 				currentTasks = currentTasks.filter((t) => t.id !== task.id);
 				// The task's own popup has nothing left to show.
-				if (openPopup?.taskId === task.id) closeOpenPopup();
+				if (openPopup?.task.id === task.id) closeOpenPopup();
 				renderView();
 			}
 			const notice = formatArchiveNotice(task, result);
 			if (notice) showTransientFooter(notice);
 		};
 
-		const popupSignature = (task: Task) =>
-			`${isTerminalStatus(task.status, configuredWorkflowStatuses)}:${taskContentSignature(task)}`;
-
 		const openTaskPopup = async (task: Task): Promise<void> => {
 			popupOpen = true;
-			const signature = popupSignature(task);
+			const displayed = structuredClone(task);
+			const terminal = isTerminalStatus(task.status, configuredWorkflowStatuses);
 			const dismissFromPopup = () => {
 				closeOpenPopup();
 				const columnIndex = columns.findIndex((column) => column.tasks.some((candidate) => candidate.id === task.id));
@@ -1472,7 +1470,7 @@ export async function renderBoardTui(
 			}
 
 			const { contentArea, close } = popup;
-			openPopup = { taskId: task.id, signature, close };
+			openPopup = { task: displayed, terminal, close };
 
 			contentArea.key(["escape", "q"], dismissFromPopup);
 
@@ -1509,15 +1507,16 @@ export async function renderBoardTui(
 				popupSyncPending = true;
 				return;
 			}
-			const nextTask = currentTasks.find((candidate) => candidate.id === current.taskId);
+			const nextTask = currentTasks.find((candidate) => candidate.id === current.task.id);
 			if (!nextTask) {
 				closeOpenPopup();
 				restoreColumnFocus(currentCol);
-				showTransientFooter(` {yellow-fg}${current.taskId} is no longer on the board; its details closed.{/}`, 6000);
+				showTransientFooter(` {yellow-fg}${current.task.id} is no longer on the board; its details closed.{/}`, 6000);
 				return;
 			}
 			// Rebuilding only on a content change keeps the watcher echo of an in-popup edit invisible.
-			if (popupSignature(nextTask) === current.signature) return;
+			const terminal = isTerminalStatus(nextTask.status, configuredWorkflowStatuses);
+			if (terminal === current.terminal && sameTaskContent(current.task, nextTask)) return;
 			closeOpenPopup();
 			await openTaskPopup(nextTask);
 			// The board may have moved on again while the popup was rebuilding.
