@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Core } from "../core/backlog.ts";
+import { CLI_AGENT_NUDGE } from "../guidelines/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -78,7 +79,7 @@ exit 0
 
 describe("opening the terminal UI", () => {
 	itInteractive(
-		"leaves both agent instruction files alone",
+		"refreshes both outdated blocks when the project data is current",
 		async () => {
 			const testDir = createUniqueTestDir("tui-agent-instructions");
 			await mkdir(testDir, { recursive: true });
@@ -86,11 +87,13 @@ describe("opening the terminal UI", () => {
 			const files = ["AGENTS.md", "CLAUDE.md"].map((file) => join(testDir, file));
 
 			try {
-				await initializeFilesystemTestProject(new Core(testDir), "Team instructions");
-				for (const file of files) await writeFile(file, OLDER_INSTRUCTIONS);
-				for (const args of [[], ["board"], ["overview"]]) {
+				const core = new Core(testDir);
+				await initializeFilesystemTestProject(core, "Team instructions");
+				await core.createTaskFromInput({ title: "Ship receipts" });
+				for (const args of [[], ["board"], ["overview"], ["task", "list"], ["search", "receipts"]]) {
+					for (const file of files) await writeFile(file, OLDER_INSTRUCTIONS);
 					await openTerminalUi(testDir, args);
-					for (const file of files) expect(await readFile(file, "utf8")).toBe(OLDER_INSTRUCTIONS);
+					for (const file of files) expect(await readFile(file, "utf8")).toContain(CLI_AGENT_NUDGE);
 				}
 			} finally {
 				await safeCleanup(testDir);

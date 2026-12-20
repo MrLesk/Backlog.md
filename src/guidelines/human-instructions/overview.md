@@ -10,8 +10,9 @@ capture intent -> review scope -> plan -> review -> execute -> verify -> preserv
 
 ## Workflow
 
-1. Only `backlog init` adds or updates Backlog instructions in `AGENTS.md` and in `CLAUDE.md` if it already exists.
-   - On first use of a 1.x project, Backlog converts task categories and document tags to labels and moves finished archives to `completed/`. After the data upgrade, run `backlog init` to refresh agent instructions. Skip this step if you manage your own instructions.
+1. `backlog init` asks before installing missing Backlog instructions in `AGENTS.md` and an existing `CLAUDE.md`. Scripted runs install by default. Add `--no-agent-instructions` to skip new sections.
+   - Backlog refreshes outdated sections during data upgrades, on init and when you open the terminal or web interface.
+   - On first use of a 1.x project, Backlog converts task categories and document tags to labels and moves finished archives to `completed/`. Then run `backlog init` to install any missing instructions.
    - If you used MCP, remove the old `backlog mcp` entry from your agent’s MCP settings. Ask your agent to run `backlog agent-instructions`.
 2. `backlog browser` opens the local web interface (`127.0.0.1:6420` by default) for Kanban boards, task lists, documents, decisions, milestones, statistics, and multi-repo workspace overviews (`backlog browser export <dir>` exports a read-only static site).
 3. `backlog board` (or `backlog overview`) opens the interactive 9-tab terminal UI, and `backlog statistics` summarizes flow, velocity, and bottlenecks (`--plain` for text, `--json` for scripts, `--days 30` for rolling windows, `--section summary|actions|flow|portfolio` for focused sections).

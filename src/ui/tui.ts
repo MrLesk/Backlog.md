@@ -7,6 +7,7 @@
 
 import { stdin as input, stdout as output } from "node:process";
 import { screen as blessedScreen, box, program as createBlessedProgram, markdownview } from "neo-neo-bblessed";
+import { runUiStartup } from "./startup.ts";
 import { applyBacklogTheme, getTuiTheme, tuiFg } from "./theme.ts";
 
 export interface MouseEventData {
@@ -334,7 +335,11 @@ export function keepTuiInputAlive(
 
 const ASCII_ARROWS = { "↑": "^", "→": ">", "↓": "v", "←": "<" };
 
-export function createScreen(options: Partial<ScreenOptions> = {}): ScreenInterface {
+export function createScreen(
+	options: Partial<ScreenOptions> = {},
+	kind: "interactive" | "loading" = "interactive",
+): ScreenInterface {
+	if (kind === "interactive") runUiStartup();
 	const program: ProgramInterface = configureSgrMouse(options.program ?? createProgram({ tput: false }));
 
 	const managesWindowTitle = typeof options.title === "string" && options.title.length > 0;

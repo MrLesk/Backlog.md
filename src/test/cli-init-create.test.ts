@@ -145,6 +145,68 @@ describe("CLI Integration", () => {
 			expect(agents).not.toContain("<CRITICAL_INSTRUCTION>");
 		});
 
+		it("skips new instructions on request and still refreshes an existing section", async () => {
+			const agents = Bun.file(join(TEST_DIR, "AGENTS.md"));
+			const claude = Bun.file(join(TEST_DIR, "CLAUDE.md"));
+			const older = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+			await Bun.write(claude, older);
+
+			const result = await $`bun ${CLI_PATH} init Shop --defaults --no-git --no-agent-instructions`
+				.cwd(TEST_DIR)
+				.text();
+			expect(result).toContain("Agents may not know");
+			expect(await agents.exists()).toBe(false);
+			expect(await claude.text()).toContain(CLI_AGENT_NUDGE);
+
+			const custom = "# Our instructions\n";
+			await Bun.write(agents, custom);
+			await $`bun ${CLI_PATH} init Shop --no-git --no-agent-instructions`.cwd(TEST_DIR).quiet();
+			expect(await agents.text()).toBe(custom);
+		});
+
+		it("refreshes the readable section even when another instruction file cannot be read", async () => {
+			const agents = join(TEST_DIR, "AGENTS.md");
+			await Bun.write(agents, "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n");
+			await mkdir(join(TEST_DIR, "CLAUDE.md"));
+			const result = await $`bun ${CLI_PATH} init Shop --no-git --no-agent-instructions`.cwd(TEST_DIR).quiet();
+			expect(result.stderr.toString()).toContain("CLAUDE.md");
+			expect(await Bun.file(agents).text()).toContain(CLI_AGENT_NUDGE);
+		});
+
+		it.skipIf(!HAS_PSEUDO_TERMINAL)(
+			"asks before installing in both files, warns on skip and only asks for missing sections",
+			async () => {
+				await $`git init -b main`.cwd(TEST_DIR).quiet();
+				await initializeTestProject(new Core(TEST_DIR), "Shop");
+				const agents = Bun.file(join(TEST_DIR, "AGENTS.md"));
+				const claude = Bun.file(join(TEST_DIR, "CLAUDE.md"));
+				await Bun.write(claude, "# Claude\n");
+				const init = async (choice?: string) => {
+					const result = await runCliInPseudoTerminal(
+						CLI_PATH,
+						["init", "Shop"],
+						TEST_DIR,
+						{ question: "Configure advanced settings now?", keys: "\r" },
+						...(choice ? [{ question: "Install Backlog instructions in AGENTS.md and CLAUDE.md?", keys: choice }] : []),
+					);
+					expect(result.timedOut, result.output).toBe(false);
+					expect(result.exitCode, result.output).toBe(0);
+					return result.output;
+				};
+				expect(await init("n")).toContain("Agents may not know");
+				expect(await agents.exists()).toBe(false);
+				expect(await claude.text()).toBe("# Claude\n");
+				await init("y");
+				expect(await agents.text()).toContain(CLI_AGENT_NUDGE);
+				expect(await claude.text()).toContain(CLI_AGENT_NUDGE);
+
+				await Bun.write(claude, (await claude.text()).replace(CLI_AGENT_NUDGE_VERSION, "1.57.4"));
+				expect(await init()).not.toContain("Install Backlog instructions");
+				expect(await claude.text()).toContain(CLI_AGENT_NUDGE_VERSION);
+			},
+			30_000,
+		);
+
 		it("updates existing AGENTS.md without touching Cursor user rules or creating CLAUDE.md", async () => {
 			await $`git init -b main`.cwd(TEST_DIR).quiet();
 			await Bun.write(join(TEST_DIR, "AGENTS.md"), "Existing team instructions\n");
@@ -202,12 +264,12 @@ describe("CLI Integration", () => {
 			for (const [file, content] of otherFiles) expect(await Bun.file(file).text()).toBe(content);
 		});
 
-		it("documents reserved task prefixes and zero-prompt agent file writes in init help", async () => {
+		it("documents reserved task prefixes and optional instructions in init help", async () => {
 			const help = await $`bun ${CLI_PATH} init --help`.cwd(TEST_DIR).text();
 
 			expect(help).toContain("--task-prefix");
 			expect(help).toContain("draft, doc, and decision are reserved");
-			expect(help).toContain("AGENTS.md (plus CLAUDE.md when already present)");
+			expect(help).toContain("--no-agent-instructions");
 			expect(help).not.toContain("Input schema:");
 			expect(help).not.toContain("--integration-mode");
 			expect(help).not.toContain("--agent-instructions");
@@ -346,7 +408,7 @@ describe("CLI Integration", () => {
 	it("keeps a removed or edited block out of routine commands until the next init", async () => {
 		await $`bun ${CLI_PATH} init Shop --defaults --no-git`.cwd(TEST_DIR).quiet();
 		const config = Bun.YAML.parse(await Bun.file(join(TEST_DIR, "backlog", "config.yml")).text());
-		expect(config).toMatchObject({ backlog_data_version: 2 });
+		expect(config).toMatchObject({ backlog_data_version: "v2.0.2" });
 		const agents = join(TEST_DIR, "AGENTS.md");
 		const claude = join(TEST_DIR, "CLAUDE.md");
 		const rules = "# Team rules\n<!-- groma:start -->\nProject map\n<!-- groma:end -->\n";

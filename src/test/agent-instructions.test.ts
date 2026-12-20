@@ -147,6 +147,22 @@ describe("addAgentInstructions", () => {
 		]);
 	});
 
+	it("preserves current and newer custom sections and incomplete markers during init", async () => {
+		const agents = Bun.file(join(TEST_DIR, "AGENTS.md"));
+		for (const version of [CLI_AGENT_NUDGE_VERSION, "9.0.0", "unknown"]) {
+			const block = currentBlock
+				.replace(CLI_AGENT_NUDGE_VERSION, version)
+				.replace(CLI_AGENT_NUDGE, "Team instructions");
+			await Bun.write(agents, block);
+			await addAgentInstructions(TEST_DIR);
+			expect(await agents.text()).toBe(block);
+		}
+		const stub = "<!-- BACKLOG.MD GUIDELINES START -->\n<!-- backlog.md-instructions-version: 1.57.4 -->\n";
+		await Bun.write(agents, stub);
+		await addAgentInstructions(TEST_DIR);
+		expect(await agents.text()).toBe(stub);
+	});
+
 	it("replaces stale generated CLI guideline blocks", async () => {
 		const agentsPath = join(TEST_DIR, "AGENTS.md");
 		await Bun.write(
@@ -329,6 +345,6 @@ describe("1.x MCP instruction blocks", () => {
 		await Bun.write(claudePath, content);
 
 		await addAgentInstructions(TEST_DIR, undefined, ["CLAUDE.md"]);
-		expect(await Bun.file(claudePath).text()).toBe(`${content}\n${currentBlock}\n`);
+		expect(await Bun.file(claudePath).text()).toBe(content);
 	});
 });

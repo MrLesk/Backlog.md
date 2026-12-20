@@ -10,6 +10,7 @@ import blessed from "neo-neo-bblessed";
 import {
 	addAgentInstructions,
 	formatAgentInstructionResults,
+	refreshAgentInstructions,
 	resolveInitAgentInstructionFiles,
 } from "./agent-instructions.ts";
 import { runAdvancedConfigWizard } from "./commands/advanced-config-wizard.ts";
@@ -156,6 +157,7 @@ import type { TaskEditArgs } from "./types/task-edit-args.ts";
 import { genericSelectList } from "./ui/components/generic-list.ts";
 import { createLoadingScreen } from "./ui/loading.ts";
 import { viewMarkdownDocument } from "./ui/markdown-document.ts";
+import { onUiOpen } from "./ui/startup.ts";
 import { viewTaskEnhanced } from "./ui/task-viewer-with-search.ts";
 import { scrollableViewer } from "./ui/tui.ts";
 import { normalizeProjectBacklogDirectory } from "./utils/backlog-directory.ts";
@@ -845,12 +847,19 @@ const plainFlagInArgv = process.argv.includes("--plain");
 /** Upgrade project data before routing commands. Keep standard output available for the command result. */
 async function prepareProject(root: string): Promise<void> {
 	const upgrade = await upgradeV1Project(root);
-	if (!upgrade) return;
-	if (upgrade.records || upgrade.changedConfig) {
+	if (upgrade?.records) {
 		const count = `${upgrade.records} ${upgrade.records === 1 ? "record" : "records"}`;
 		console.error(`Upgraded Backlog 1.x data in ${root}: ${count}${upgrade.changedConfig ? " and config" : ""}.`);
 	}
-	if (upgrade.pending) console.warn(upgrade.pending);
+	if (upgrade?.pending) console.warn(upgrade.pending);
+
+	const refresh = () => {
+		const updated = refreshAgentInstructions(root).filter(({ action }) => action === "updated");
+		if (updated.length)
+			console.error(`Updated Backlog instructions in ${updated.map((file) => file.fileName).join(", ")}.`);
+	};
+	if (upgrade && !upgrade.pending) refresh();
+	else onUiOpen(refresh);
 }
 
 function isPlainRequested(options?: { plain?: boolean }): boolean {
@@ -1086,7 +1095,10 @@ program.hook("preAction", async (root, command) => {
 
 addHelpSchema(program.command("init [projectName]"), {
 	arguments: [{ name: "projectName", description: "Project name (prompted in interactive terminals when omitted)" }],
-	notes: ["Creates or updates the Backlog directory, config.yml, and AGENTS.md (plus CLAUDE.md when already present)."],
+	notes: [
+		"Offers to install instructions in AGENTS.md and an existing CLAUDE.md. Scripted runs install by default.",
+		"Existing outdated Backlog sections are always refreshed, including with --no-agent-instructions.",
+	],
 	examples: [
 		'backlog init "My Project" --defaults',
 		'backlog init "My Project" --defaults --no-git',
@@ -1102,6 +1114,7 @@ addHelpSchema(program.command("init [projectName]"), {
 		"task ID prefix, letters only (default: task; draft, doc, and decision are reserved)",
 	)
 	.option("--no-git", "initialize without Git integration")
+	.option("--no-agent-instructions", "skip installing new Backlog instruction sections")
 	.option("--defaults", "use default values for all prompts")
 	.optionsGroup("Advanced settings:")
 	.option(
@@ -1131,6 +1144,7 @@ addHelpSchema(program.command("init [projectName]"), {
 				configLocation?: string;
 				taskPrefix?: string;
 				git?: boolean;
+				agentInstructions?: boolean;
 				defaults?: boolean;
 			},
 		) => {
@@ -1230,6 +1244,7 @@ addHelpSchema(program.command("init [projectName]"), {
 					options.backlogDir ||
 					options.configLocation ||
 					options.taskPrefix ||
+					options.agentInstructions === false ||
 					options.git === false
 				);
 
@@ -1476,6 +1491,23 @@ addHelpSchema(program.command("init [projectName]"), {
 						autoCommit: false,
 					};
 				}
+				const missingInstructions = resolveInitAgentInstructionFiles(cwd);
+				let installInstructions = options.agentInstructions !== false;
+				if (missingInstructions.length && !isNonInteractive) {
+					const choice = await clack.confirm({
+						message: `Install Backlog instructions in ${missingInstructions.join(" and ")}?`,
+						initialValue: true,
+					});
+					if (clack.isCancel(choice)) {
+						abortInitialization();
+						return;
+					}
+					installInstructions = choice;
+				}
+				if (missingInstructions.length && !installInstructions) {
+					clack.log.warn("Agents may not know how to use Backlog.md. Run backlog init later to install instructions.");
+				}
+
 				// Call shared core init function
 				const initResult = await initializeProject(core, {
 					projectName: name,
@@ -1503,7 +1535,7 @@ addHelpSchema(program.command("init [projectName]"), {
 				const agentInstructions = await addAgentInstructions(
 					cwd,
 					core.gitOps,
-					resolveInitAgentInstructionFiles(cwd),
+					installInstructions ? missingInstructions : [],
 					config.autoCommit,
 				);
 				const gitIntegrationDisabled = Boolean(config.filesystemOnly);
@@ -1546,9 +1578,11 @@ addHelpSchema(program.command("init [projectName]"), {
 				summaryLines.push(
 					`${label("Git integration:")} ${gitIntegrationDisabled ? muted("disabled (filesystem-only)") : good("enabled")}`,
 				);
-				summaryLines.push(
-					`${label("Agent instructions:")} ${good(agentInstructions.map((entry) => entry.fileName).join(", "))}`,
-				);
+				if (agentInstructions.length) {
+					summaryLines.push(
+						`${label("Agent instructions:")} ${good(agentInstructions.map((entry) => entry.fileName).join(", "))}`,
+					);
+				}
 				let completionSummary: string;
 				if (completionInstallResult) {
 					completionSummary = `${good("installed")} to ${completionInstallResult.installPath}`;
@@ -1616,7 +1650,7 @@ addHelpSchema(program.command("init [projectName]"), {
 					clack.outro(`Initialized backlog project: ${name}`);
 				}
 
-				clack.log.info(formatAgentInstructionResults(agentInstructions));
+				if (agentInstructions.length) clack.log.info(formatAgentInstructionResults(agentInstructions));
 
 				// Final warning if remote operations were enabled but no git remotes are configured
 				try {

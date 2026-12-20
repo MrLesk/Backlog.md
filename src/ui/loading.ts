@@ -29,7 +29,7 @@ export async function createLoadingScreen(initialMessage: string): Promise<Loadi
 	}
 
 	const theme = getTuiTheme();
-	const screen: ScreenInterface = createScreen({ title: "Loading..." });
+	const screen: ScreenInterface = createScreen({ title: "Loading..." }, "loading");
 	let closed = false;
 
 	const terminalWidth = process.stdout.columns || 80;

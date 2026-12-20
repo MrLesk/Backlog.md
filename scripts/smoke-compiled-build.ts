@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKLOG_DATA_VERSION } from "../src/constants/index.ts";
 
 const executablePath = process.argv[2];
 const expectedVersion = process.argv[3];
@@ -227,13 +228,18 @@ try {
 	const workspaceRoot = join(smokeRoot, "workspace");
 	await mkdir(join(workspaceRoot, "backlog"), { recursive: true });
 	const legacyConfig = join(workspaceRoot, "backlog/config.yml");
-	const configBefore = 'project_name: Workspace caller\nmilestones: ["Legacy release"]\n';
+	const configBefore = `project_name: Workspace caller\nbacklog_data_version: ${BACKLOG_DATA_VERSION}\nmilestones: ["Legacy release"]\n`;
 	await writeFile(legacyConfig, configBefore);
 	await writeFile(join(workspaceRoot, "backlog-workspace.yml"), "projects: {}\n");
 	await run([executable, "--", "workspace", "list"], workspaceRoot);
 	assert((await readFile(legacyConfig, "utf8")) === configBefore, "Listing the workspace migrated its caller.");
 
 	await run([executable, "init", "Compiled Smoke", "--defaults", "--no-git"], smokeRoot);
+	// Bun's native compiler can render imported Markdown as HTML even when the JS bundle keeps it as text.
+	const instructions = await readFile(join(smokeRoot, "AGENTS.md"), "utf8");
+	assert(instructions.includes("`backlog agent-instructions`"), "Init did not install Markdown instructions.");
+	const guide = await run([executable, "agent-instructions", "task-creation"], smokeRoot);
+	assert(/^#+ /.test(guide), "The packaged agent guide is not Markdown.");
 	await run(
 		[executable, "task", "create", "Packaged task", "--description", "Persisted", "--priority", "high"],
 		smokeRoot,

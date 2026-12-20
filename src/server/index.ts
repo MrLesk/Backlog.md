@@ -18,6 +18,7 @@ import {
 import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
+import { runUiStartup } from "../ui/startup.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import {
 	browserUrl,
@@ -677,6 +678,7 @@ export class BacklogServer {
 				this.restoreRuntimeWorkingDirectory();
 				throw error;
 			}
+			runUiStartup();
 			const url = browserUrl(address, finalPort);
 			console.log(`🚀 Backlog.md browser interface running at ${url}`);
 			console.log(

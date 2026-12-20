@@ -31,6 +31,8 @@ const result = await Bun.build({
 	entrypoints: ["src/cli.ts"],
 	target: "bun",
 	minify: true,
+	// Native builds otherwise turn the Markdown in AGENTS.md and the CLI guides into HTML.
+	loader: { ".md": "text" },
 	define: {
 		__EMBEDDED_VERSION__: JSON.stringify(version),
 		"process.env.NODE_ENV": JSON.stringify("production"),

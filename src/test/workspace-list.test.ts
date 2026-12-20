@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
+import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { Core } from "../core/backlog.ts";
 import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
 import { addConfiguredSubprojects, type WorkspaceProject } from "../file-system/workspace.ts";
@@ -250,7 +251,7 @@ describe("workspace list and recursive discovery", () => {
 		await mkdir(join(root, "commerce", "backlog"), { recursive: true });
 		await writeFile(
 			join(root, "commerce", "backlog", "config.yml"),
-			"project_name: Commerce\nprojects:\n  - ./shop-fe\n  - ./shop-be\n",
+			`project_name: Commerce\nbacklog_data_version: ${BACKLOG_DATA_VERSION}\nprojects:\n  - ./shop-fe\n  - ./shop-be\n`,
 		);
 		await mkdir(join(root, "identity", "backlog"), { recursive: true });
 		await writeFile(
@@ -260,7 +261,7 @@ describe("workspace list and recursive discovery", () => {
 		await mkdir(join(root, "backlog"), { recursive: true });
 		await writeFile(
 			join(root, "backlog", "config.yml"),
-			'project_name: Acme Platform\nmilestones: ["Legacy release"]\nprojects:\n  - ./commerce\n  - ./identity\n',
+			`project_name: Acme Platform\nbacklog_data_version: ${BACKLOG_DATA_VERSION}\nmilestones: ["Legacy release"]\nprojects:\n  - ./commerce\n  - ./identity\n`,
 		);
 
 		await new Core(root).createTaskFromInput({ title: "Coordinate launch", status: "To Do" });

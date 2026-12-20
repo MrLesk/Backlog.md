@@ -1,12 +1,10 @@
-/** Only the CLI's explicit init command installs Backlog instructions. */
-import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { GitOperations } from "./git/operations.ts";
 import { CLI_AGENT_NUDGE, CLI_AGENT_NUDGE_VERSION } from "./guidelines/index.ts";
 
-/** The files `backlog init` writes the Backlog block into (see `resolveInitAgentInstructionFiles`). */
-export type AgentInstructionFile = "AGENTS.md" | "CLAUDE.md";
+const instructionFiles = ["AGENTS.md", "CLAUDE.md"] as const;
+export type AgentInstructionFile = (typeof instructionFiles)[number];
 
 export type AgentInstructionWriteAction = "created" | "updated" | "unchanged";
 
@@ -31,7 +29,7 @@ const RETIRED_MCP_MARKERS = {
 } as const;
 
 function hasBacklogGuidelines(content: string): boolean {
-	return new RegExp(`^${RegExp.escape(MARKERS.start)}$`, "m").test(content);
+	return [MARKERS, RETIRED_MCP_MARKERS].some(({ start }) => new RegExp(`^${RegExp.escape(start)}$`, "m").test(content));
 }
 
 const managedAgentInstructions = `${MARKERS.start}
@@ -59,102 +57,103 @@ function currentBlockReplacing(block: string, lineBreak = ""): string {
 	return `${withLineEndingsOf(block, managedAgentInstructions)}${lineBreak}`;
 }
 
-/**
- * Leaves at most one current Backlog block among the whole blocks with `markers`: the first becomes the current
- * block in place and later ones are removed. When `fileKeepsBacklogBlock` is true, the file already has the block
- * that stays, so every one is removed.
- */
-function keepOneCurrentBlock(
-	content: string,
-	markers: { start: string; end: string },
-	fileKeepsBacklogBlock: boolean,
-): string {
-	let blockKept = fileKeepsBacklogBlock;
-	return content.replace(wholeBlockPattern(markers), (block: string, lineBreak = "") => {
-		// A second start marker means the first one has no end marker of its own. Leave both alone.
-		if (block.includes(markers.start, 1)) return block;
-		if (blockKept) return "";
-		blockKept = true;
+function refreshManagedBlock(block: string, lineBreak = ""): string {
+	// Preserve incomplete blocks, malformed version lines and local edits to current or newer instructions.
+	if (block.includes(MARKERS.start, 1)) return block;
+	const version = block.match(/<!-- backlog\.md-instructions-version: (\d+\.\d+\.\d+) -->/)?.[1];
+	if (!version && block.includes("backlog.md-instructions-version")) return block;
+	if (version && Bun.semver.order(version, CLI_AGENT_NUDGE_VERSION) >= 0) {
+		// Native 2.0.0 and 2.0.1 builds rendered the template as HTML under the same version.
+		// Only replace that exact generated block, including its markers, to preserve team edits.
+		if (version !== "2.0.0" || !block.includes("<h2>")) return block;
+		const html = managedAgentInstructions.replace(CLI_AGENT_NUDGE, Bun.markdown.html(CLI_AGENT_NUDGE).trim());
+		if (block !== withLineEndingsOf(block, html) + lineBreak) return block;
+	}
+	return currentBlockReplacing(block, lineBreak);
+}
+
+/** Convert the old MCP section in place unless a CLI section already covers it. */
+function refreshExistingBlocks(content: string): string {
+	let hasCliBlock = content.match(managedBlockPattern) !== null;
+	const refreshed = content.replace(managedBlockPattern, refreshManagedBlock);
+	return refreshed.replace(wholeBlockPattern(RETIRED_MCP_MARKERS), (block: string, lineBreak = "") => {
+		if (block.includes(RETIRED_MCP_MARKERS.start, 1)) return block;
+		if (hasCliBlock) return "";
+		hasCliBlock = true;
 		return currentBlockReplacing(block, lineBreak);
 	});
 }
 
-/**
- * Turns a 1.x MCP block into the current Backlog block, in the same place. When the file already holds a Backlog
- * block, that block stays and the MCP block is removed.
- */
-function replaceRetiredMcpBlocks(content: string): string {
-	const fileHasBacklogBlock = content.match(managedBlockPattern) !== null;
-	return keepOneCurrentBlock(content, RETIRED_MCP_MARKERS, fileHasBacklogBlock);
-}
-
-/**
- * The files `backlog init` writes the Backlog block into in `projectRoot`:
- * - Always `AGENTS.md`, created if absent.
- * - `CLAUDE.md` too when it exists, because Claude Code prioritizes `CLAUDE.md` over `AGENTS.md`.
- */
+/** Only offer installation where a section is missing. Claude Code uses CLAUDE.md when present. */
 export function resolveInitAgentInstructionFiles(projectRoot: string): AgentInstructionFile[] {
-	return existsSync(join(projectRoot, "CLAUDE.md")) ? ["AGENTS.md", "CLAUDE.md"] : ["AGENTS.md"];
+	return instructionFiles.filter((name) => {
+		const path = join(projectRoot, name);
+		if (!existsSync(path)) return name === "AGENTS.md";
+		try {
+			return !hasBacklogGuidelines(readFileSync(path, "utf8"));
+		} catch {
+			// Don't offer to install into an unreadable file. Refresh checks both files and reports errors.
+			return false;
+		}
+	});
 }
 
-/**
- * Init's merge. Returns the new file text, or null when nothing changes.
- * - Whole Backlog blocks with markers on their own lines become one current block in place. So init never cuts
- *   from a start marker quoted in prose.
- * - A start marker on its own line without a matching end leaves the file as it is.
- * - A file without a standalone start marker gets the block appended.
- */
-function mergeGuidelineBlock(existingRaw: string, wrappedBlock: string): string | null {
-	const existing = replaceRetiredMcpBlocks(existingRaw);
-	let updated: string;
-	if (hasBacklogGuidelines(existing)) {
-		updated = keepOneCurrentBlock(existing, MARKERS, false);
-	} else {
-		const separator = existing && !existing.endsWith("\n") ? "\n" : "";
-		updated = `${existing}${withLineEndingsOf(existing, `${separator}${wrappedBlock}`)}`;
+function updateInstructionFile(filePath: string, install: boolean): AgentInstructionWriteAction | undefined {
+	const newSection = `\n${managedAgentInstructions}\n`;
+	if (!existsSync(filePath)) {
+		if (!install) return;
+		writeFileSync(filePath, newSection, { flag: "wx" });
+		return "created";
 	}
-	return updated === existingRaw ? null : updated;
+
+	const content = readFileSync(filePath, "utf8");
+	if (!hasBacklogGuidelines(content)) {
+		if (!install) return;
+		const separator = content && !content.endsWith("\n") ? "\n" : "";
+		appendFileSync(filePath, withLineEndingsOf(content, separator + newSection));
+		return "updated";
+	}
+
+	const updated = refreshExistingBlocks(content);
+	if (updated === content) return "unchanged";
+	writeFileSync(filePath, updated);
+	return "updated";
 }
 
-/** Merge the current block into each selected file and optionally commit only changed files. */
+/** Only CLI init can supply installation targets. All other callers refresh existing sections only. */
+export function refreshAgentInstructions(
+	projectRoot: string,
+	installIn: AgentInstructionFile[] = [],
+): AgentInstructionWriteResult[] {
+	const results: AgentInstructionWriteResult[] = [];
+	for (const fileName of instructionFiles) {
+		const filePath = join(projectRoot, fileName);
+		const install = installIn.includes(fileName);
+		try {
+			const action = updateInstructionFile(filePath, install);
+			if (action) results.push({ action, fileName, filePath });
+		} catch (error) {
+			// A broken instruction file must not block a data upgrade or the UI.
+			if (install) throw error;
+			console.warn(`Could not refresh ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	return results;
+}
+
+/** Init can also commit its changes when the project's auto-commit setting is on. */
 export async function addAgentInstructions(
 	projectRoot: string,
 	git?: GitOperations,
-	files: AgentInstructionFile[] = resolveInitAgentInstructionFiles(projectRoot),
+	installIn: AgentInstructionFile[] = resolveInitAgentInstructionFiles(projectRoot),
 	autoCommit = false,
 ): Promise<AgentInstructionWriteResult[]> {
-	const wrappedBlock = `\n${managedAgentInstructions}\n`;
-	const paths: string[] = [];
-	const results: AgentInstructionWriteResult[] = [];
-
-	for (const name of files) {
-		const filePath = join(projectRoot, name);
-		const fileExists = existsSync(filePath);
-		const action: AgentInstructionWriteAction = fileExists ? "updated" : "created";
-		let finalContent = wrappedBlock;
-
-		if (fileExists) {
-			// Never overwrite project instructions if we cannot read them.
-			const existing = await readFile(filePath, "utf8");
-			const merged = mergeGuidelineBlock(existing, wrappedBlock);
-			if (merged === null) {
-				results.push({ action: "unchanged", fileName: name, filePath });
-				continue;
-			}
-			finalContent = merged;
-		}
-
-		await mkdir(dirname(filePath), { recursive: true });
-		await Bun.write(filePath, finalContent);
-		paths.push(filePath);
-		results.push({ action, fileName: name, filePath });
-	}
-
+	const results = refreshAgentInstructions(projectRoot, installIn);
+	const paths = results.filter(({ action }) => action !== "unchanged").map(({ filePath }) => filePath);
 	if (git && paths.length > 0 && autoCommit) {
 		await git.addFiles(paths);
 		await git.commitFiles("Add AI agent instructions", paths);
 	}
-
 	return results;
 }
 

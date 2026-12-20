@@ -77,6 +77,8 @@ async function stopChild(child: BrowserProcess): Promise<void> {
 }
 
 describe("browser command port selection", () => {
+	const oldInstructions = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
+
 	beforeEach(async () => {
 		TEST_DIR = await createTestDirOutsideRepository("test-cli-browser-port");
 
@@ -163,10 +165,18 @@ describe("browser command port selection", () => {
 		}
 	});
 
-	it("starts from a subdirectory without touching older agent instructions", async () => {
+	it("leaves instructions alone when the browser cannot open", async () => {
 		const agents = join(TEST_DIR, "AGENTS.md");
-		const old = "<!-- BACKLOG.MD GUIDELINES START -->\nOld\n<!-- BACKLOG.MD GUIDELINES END -->\n";
-		await writeFile(agents, old);
+		await writeFile(agents, oldInstructions);
+		const result = await $`bun ${CLI_PATH} browser --port 0 --no-open`.cwd(TEST_DIR).quiet().nothrow();
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr.toString()).toContain("Invalid port");
+		expect(await readFile(agents, "utf8")).toBe(oldInstructions);
+	});
+
+	it("refreshes existing instructions from a subdirectory even when another file is unreadable", async () => {
+		const agents = join(TEST_DIR, "AGENTS.md");
+		await writeFile(agents, oldInstructions);
 		// An unreadable instruction file must not affect browser startup.
 		await mkdir(join(TEST_DIR, "CLAUDE.md"));
 		const nested = join(TEST_DIR, "src");
@@ -186,13 +196,13 @@ describe("browser command port selection", () => {
 
 		try {
 			const { output } = await waitForBrowser(child, probe.port);
-			expect(output).not.toContain("Updated Backlog instructions");
-			expect(await readFile(agents, "utf8")).toBe(old);
+			expect(output).toContain("Updated Backlog instructions");
+			expect(await readFile(agents, "utf8")).toContain("backlog.md-instructions-version:");
 		} finally {
 			await stopChild(child);
 		}
 		await stderrClosed;
-		expect(stderr).not.toContain("CLAUDE.md");
+		expect(stderr).toContain("CLAUDE.md");
 	});
 
 	it("documents the safe default and the one-run hostname override", async () => {

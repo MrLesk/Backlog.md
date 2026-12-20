@@ -58,15 +58,76 @@ describe("Backlog 1.x first use", () => {
 		const docs = await cli("doc", "list", "--labels", "receipt", "--json");
 		expect(docs.json().documents).toMatchObject([{ id: "doc-1", labels: ["Prior", "Finance", "receipt"] }]);
 		expect(await read(doc)).toEndWith("custom: 'keep'\r\n---\r\nSee [[TASK-1]].\r\n");
-		expect(await read("backlog/config.yml")).toContain("custom: keep");
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
-		expect(await read("AGENTS.md")).toBe(oldBlock);
+
+		const upgradedConfig = await read("backlog/config.yml");
+		expect(upgradedConfig).toContain("custom: keep");
+		expect(Bun.YAML.parse(upgradedConfig)).toMatchObject({ backlog_data_version: "v2.0.2" });
+		expect(await read("AGENTS.md")).toContain(currentVersion);
+
 		await cli("task", "edit", "1", "--remove-label", "Storefront");
 		const before = await Promise.all([read(doc), read(task)]);
 		await unlink(file("AGENTS.md"));
 		await cli("task", "list");
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 		expect(await Promise.all([read(doc), read(task)])).toEqual(before);
+	});
+
+	for (const version of ["", "backlog_data_version: 2\n"]) {
+		it(`marks a ${version ? "2.0.1" : "versionless"} project once even without record changes`, async () => {
+			await Bun.write(file("backlog/config.yml"), config + version);
+			await Bun.write(file("CLAUDE.md"), oldBlock);
+			const archived = "backlog/archive/tasks/task-2 - Shipped.md";
+			if (version) await Bun.write(file(archived), finished);
+
+			await cli("task", "list", "--json");
+			const updated = await read("backlog/config.yml");
+			expect(Bun.YAML.parse(updated)).toMatchObject({ backlog_data_version: "v2.0.2" });
+			if (version) expect(await read(archived)).toBe(finished);
+			expect(await read("CLAUDE.md")).toContain(currentVersion);
+			expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
+
+			await Bun.write(file("CLAUDE.md"), oldBlock);
+			await cli("task", "list", "--plain");
+			await cli("task", "list", "--json");
+			await cli("task", "create", "Quiet command");
+			expect(await read("CLAUDE.md")).toBe(oldBlock);
+			expect(await read("backlog/config.yml")).toBe(updated);
+		});
+	}
+
+	it("repairs only the exact HTML written by the 2.0.0 and 2.0.1 Mac builds", async () => {
+		await Bun.write(file("backlog/config.yml"), config);
+		const generated = `# Project
+<!-- BACKLOG.MD GUIDELINES START -->
+<!-- backlog.md-instructions-version: 2.0.0 -->
+<h2>Backlog.md</h2>
+<p>This project uses Backlog.md for tasks (plans, acceptance criteria, Q&amp;A), drafts, milestones, docs and project decisions.</p>
+<ul>
+<li><code>backlog agent-instructions</code> — Start here for Backlog work.</li>
+<li><code>backlog &lt;command&gt; --help</code> — Commands and options (record changes via CLI only).</li>
+</ul>
+<!-- BACKLOG.MD GUIDELINES END -->
+Keep our rules.
+`.replaceAll("\n", "\r\n");
+		const customized = generated.replace("2.0.0", CLI_AGENT_NUDGE_VERSION).replace("CLI only", "team policy");
+		await Bun.write(file("AGENTS.md"), generated);
+		await Bun.write(file("CLAUDE.md"), customized);
+		await cli("task", "list", "--json");
+		expect(await read("AGENTS.md")).toStartWith(
+			`# Project\r\n<!-- BACKLOG.MD GUIDELINES START -->\r\n${currentVersion}\r\n## Backlog.md\r\n`,
+		);
+		expect(await read("AGENTS.md")).toEndWith("\r\nKeep our rules.\r\n");
+		expect(await read("CLAUDE.md")).toBe(customized);
+	});
+
+	it("preserves a newer data version on startup and init", async () => {
+		await Bun.write(file("backlog/config.yml"), `${config}backlog_data_version: v3.0.0\n`);
+		await Bun.write(file("AGENTS.md"), oldBlock);
+		await cli("task", "list", "--plain");
+		expect(await read("AGENTS.md")).toBe(oldBlock);
+		await cli("init", "Receipts", "--defaults", "--no-git");
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v3.0.0" });
+		expect(await read("AGENTS.md")).toContain(currentVersion);
 	});
 
 	it("routes concurrent creates using the upgraded config and assigns the next IDs once", async () => {
@@ -97,7 +158,7 @@ describe("Backlog 1.x first use", () => {
 		expect(deletion.stderr.toString()).toContain("--force");
 		expect(await read(".backlog/completed/task-2 - Shipped.md")).toBe(finished);
 		expect(await read(".backlog/archive/tasks/task-3 - Parked.md")).toBe(parked);
-		expect(Bun.YAML.parse(await read("backlog.config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(Bun.YAML.parse(await read("backlog.config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
 		expect(await read("AGENTS.md")).toBe(custom);
 		await cli("init", "Receipts", "--defaults", "--no-git");
 		expect(await read("AGENTS.md")).toStartWith(custom);
@@ -124,7 +185,7 @@ describe("Backlog 1.x first use", () => {
 		await Bun.write(file(broken), "---\nid: doc-2\ntitle: Fixed\ntags: [receipt]\n---\n");
 		const docs = await cli("doc", "list", "--labels", "receipt", "--json");
 		expect(docs.json().documents).toMatchObject([{ id: "doc-2", labels: ["receipt"] }]);
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
@@ -194,10 +255,10 @@ describe("Backlog 1.x first use", () => {
 		await Bun.write(file(doc), "---\nid: doc-1\ntitle: Guide\ntags: [api]\n---\n");
 		await cli("--project", ".", "task", "list");
 		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ projects: ["api", "./offline"] });
-		expect(await read("AGENTS.md")).toBe(unversioned);
+		expect(await read("AGENTS.md")).toContain(currentVersion);
 		expect(await read(doc)).toContain("labels:");
 		await cli("--project", ".", "config", "set", "defaultPort", "7001");
-		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: 2 });
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
 		const archived = "backlog/archive/tasks/task-2 - Shipped.md";
 		await Bun.write(file(archived), finished);
 		await cli("--project", ".", "task", "list");

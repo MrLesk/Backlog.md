@@ -158,9 +158,28 @@ async function applyChange(fs: FileSystem, change: RecordChange) {
 	return fs.withTaskLock({ id, filePath: path }, apply);
 }
 
-/** A missing version means the project may still have 1.x records, including completed tasks in the archive. */
+function dataVersionAtLeast(version: string | undefined, minimum: string): boolean {
+	if (!version) return false;
+	// 2.0.1 used the number 2 to record that the 1.x conversion was complete.
+	const stored = version === "2" ? "v2.0.0" : version;
+	return /^v?\d+\.\d+\.\d+$/.test(stored) && Bun.semver.order(stored, minimum) >= 0;
+}
+
 export function isV1UpgradeComplete(config: BacklogConfig | null): boolean {
-	return (config?.dataVersion ?? 1) >= BACKLOG_DATA_VERSION;
+	return dataVersionAtLeast(config?.dataVersion, "v2.0.0");
+}
+
+export function isProjectDataCurrent(config: BacklogConfig | null | undefined): boolean {
+	return dataVersionAtLeast(config?.dataVersion, BACKLOG_DATA_VERSION);
+}
+
+async function planV1Upgrade(fs: FileSystem, config: BacklogConfig) {
+	if (isV1UpgradeComplete(config)) return { changes: [], settings: undefined, pending: undefined };
+	const [tasks, docs] = await Promise.all([planTasks(fs, config), planDocuments(fs)]);
+	const pending = docs.unreadable.length
+		? `Cannot finish the 2.0 upgrade. Run 'backlog doctor' to check unreadable documents: ${docs.unreadable.join(", ") || fs.docsDir}.`
+		: undefined;
+	return { changes: [...tasks.changes, ...docs.changes], settings: tasks.settings, pending };
 }
 
 /** Run before choosing project or workspace behavior. Record completion last so a failed run can resume. */
@@ -169,19 +188,14 @@ export async function upgradeV1Project(root: string, mode: "startup" | "init" = 
 	const { configPath, backlogPath } = fs.resolveBacklogDirectoryInfo();
 	if (!configPath || !backlogPath || !existsSync(backlogPath)) return;
 	const initial = fs.parseConfig(await readFile(configPath, "utf8"), "1.x");
-	if (isV1UpgradeComplete(initial)) return;
+	if (isProjectDataCurrent(initial)) return;
 
 	return fs.withCreateLock(async () => {
 		// Another command may have completed the upgrade while this one waited.
 		const source = await readFile(configPath, "utf8");
 		const config = fs.parseConfig(source, "1.x");
-		if (isV1UpgradeComplete(config)) return;
-		const [tasks, docs] = await Promise.all([planTasks(fs, config), planDocuments(fs)]);
-		const { settings } = tasks;
-		const changes = [...tasks.changes, ...docs.changes];
-		const pending = docs.unreadable.length
-			? `Cannot finish the 2.0 upgrade. Run 'backlog doctor' to check unreadable documents: ${docs.unreadable.join(", ") || fs.docsDir}.`
-			: undefined;
+		if (isProjectDataCurrent(config)) return;
+		const { changes, settings, pending } = await planV1Upgrade(fs, config);
 		if (pending && mode === "init") throw new Error(pending);
 		if ((await readFile(configPath, "utf8")) !== source) {
 			throw new Error(`${configPath} changed during upgrade. Run the command again.`);
@@ -195,7 +209,7 @@ export async function upgradeV1Project(root: string, mode: "startup" | "init" = 
 		for (const change of changes) await applyChange(fs, change);
 
 		// Leave incomplete upgrades eligible for retry. Init records the version when it saves the config.
-		if (!pending && mode === "startup" && changes.length > 0) {
+		if (!pending && mode === "startup") {
 			const completed = patchConfigValues(current, configPath, { backlog_data_version: BACKLOG_DATA_VERSION });
 			await fs.writeRecordIfUnchanged(configPath, current, completed, "backlog_data_version");
 			current = completed;

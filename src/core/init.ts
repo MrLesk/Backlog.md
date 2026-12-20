@@ -6,6 +6,7 @@ import { normalizeBrowserHostname } from "../utils/browser-host.ts";
 import { getTaskPrefixError } from "../utils/prefix-config.ts";
 import type { Core } from "./backlog.ts";
 import { applyFilesystemOnlyCascade } from "./config-schema.ts";
+import { isProjectDataCurrent } from "./upgrade-v1.ts";
 
 /** At a filesystem root the folder name is empty, so the user must supply one. */
 export function defaultProjectName(folder: string, config?: BacklogConfig | null): string {
@@ -93,7 +94,7 @@ export async function initializeProject(
 		...baseConfig,
 		...(existingConfig ?? {}),
 		projectName,
-		dataVersion: Math.max(existingConfig?.dataVersion || 0, BACKLOG_DATA_VERSION),
+		dataVersion: isProjectDataCurrent(existingConfig) ? existingConfig?.dataVersion : BACKLOG_DATA_VERSION,
 		filesystemOnly: effectiveFilesystemOnly || d.filesystemOnly,
 		autoCommit: normalizedAdvancedConfig.autoCommit ?? existingConfig?.autoCommit ?? d.autoCommit,
 		remoteOperations:

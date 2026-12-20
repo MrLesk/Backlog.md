@@ -2,7 +2,7 @@
 
 **Commit your Backlog changes first.** If you don’t use Git, back up your project folder.
 
-Then install Backlog.md 2.0.1 or later with your usual package manager. Leave your configuration file where it is. Backlog finds it automatically.
+Then install Backlog.md 2.0.2 or later with your usual package manager. Leave your configuration file where it is. Backlog finds it automatically.
 
 ## First use
 
@@ -15,9 +15,9 @@ backlog task list --archived
 backlog doctor
 ```
 
-**After the data upgrade, run `backlog init` in the same project folder to update your agent instructions.** Keep the current project name and skip advanced settings. If you don’t use Git, choose **Continue without Git** when prompted. If you manage your own instructions, skip this step.
+**After the upgrade, run `backlog init` in the same folder.** Keep the current project name and skip advanced settings. If you don’t use Git, choose **Continue without Git** when prompted. Backlog will ask before adding missing agent instructions. You can say no.
 
-Already upgraded with 2.0.0? You can edit or remove the Backlog section in your instruction files. Starting with 2.0.1, only `backlog init` adds it back.
+Backlog records the last data upgrade as `backlog_data_version: v2.0.2` in your project configuration. This value changes only when the data needs another upgrade. Editing or removing agent instructions won’t repeat the migration.
 
 ## Breaking change for MCP users
 
@@ -31,9 +31,13 @@ Agents now use the improved command-line interface (CLI). Its built-in instructi
 2. Make sure your agent can run `backlog` in your project folder. If it can’t find the command, add the folder containing the executable to the agent’s `PATH`.
 3. Ask your agent to run `backlog agent-instructions`. It should see an overview and a list of guides for each step.
 
-### What `backlog init` changes
+### Agent instructions
 
-`backlog init` creates `AGENTS.md` if needed and updates `CLAUDE.md` only if it exists. In both files it adds the Backlog section or replaces the old CLI or MCP section. It preserves your other instructions.
+The data upgrade, `backlog init` and opening the terminal or web interface refresh outdated Backlog sections in `AGENTS.md` and `CLAUDE.md`. This includes old MCP instructions. Backlog preserves your other text.
+
+Only `backlog init` can add a missing section. If you accept, it creates `AGENTS.md` if needed and includes `CLAUDE.md` only when that file already exists. Scripted runs such as `backlog init "Shop" --defaults` install by default. Add `--no-agent-instructions` to skip new sections. Existing outdated sections still get refreshed.
+
+**Already upgraded with 2.0.0 or 2.0.1?** Some builds wrote HTML in place of Markdown. Backlog 2.0.2 corrects the original generated HTML and keeps any edits you made to it. If you manage your own instructions, remove the entire Backlog section, including its start and end markers. It stays removed until you choose to install it again.
 
 If your agent reads a different file, replace any old Backlog MCP instructions there with a reminder to run `backlog agent-instructions`.
 
@@ -57,7 +61,7 @@ backlog task list --labels Storefront
 
 Suppose your Storefront code lives in `./apps/storefront`. Start in that folder.
 
-- If it already uses Backlog 1.x, run `backlog task list` to upgrade its data. Then run `backlog init` there to update its agent instructions.
+- If it already uses Backlog 1.x, run `backlog task list` to upgrade its data. Then run `backlog init` there to install any missing agent instructions.
 - If it has no backlog yet, run `backlog init Storefront --defaults`. Add `--no-git` if you don’t use Git.
 
 Return to your original project folder and add Storefront to the workspace.
