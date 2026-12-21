@@ -830,14 +830,122 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 				.getLines()
 				.map((line) => line.slice(0, 32))
 				.join("\n");
-			expect(rows).toContain(`${child.task.id} - Badge`);
+			expect(rows).toContain(`↳ ${child.task.id} - Badge`);
 			expect(rows).toContain(`${parent.task.id} ↑ Totals`);
 			expect(rows).toContain("0/1");
 			expect(harness.getText()).not.toContain("[Shift+D]");
 			harness.typeText("2");
 			await harness.waitFor(() => harness.isTopTabActive("[2]Kanban") && harness.getText().includes(child.task.id));
-			expect(harness.getText()).toContain(`${child.task.id} - Badge`);
-			expect(harness.getText()).toContain(`${parent.task.id} - Totals`);
+			const line = (id: string) => harness.getLines().findIndex((row) => row.slice(0, 26).includes(id));
+			const first = line(child.task.id);
+			expect(harness.getLine(first)).toContain("↳ Badge");
+			expect(harness.getLine(first)).toContain("Totals");
+			expect(harness.getLine(first + 1)).toContain("↳0/1");
+			expect(harness.getLine(first + 1)).toContain("○ 0/1");
+			harness.click(harness.getLine(first).indexOf(child.task.id), first + 1);
+			await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
+			expect(harness.getText()).toContain("Totals");
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("keeps a nested task selected across the 100-column boundary and returns from its outline", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, statuses: ["To Do", "Review", "Shipped"] });
+		const { task: parent } = await core.createTaskFromInput({ title: "Checkout" });
+		const { task: child } = await core.createTaskFromInput({ title: "Cards", parentTaskId: parent.id });
+		await core.createTaskFromInput({ title: "Expired", status: "Shipped", parentTaskId: child.id });
+		await core.createTaskFromInput({ title: "Abroad", status: "Review", parentTaskId: child.id });
+		const harness = createHeadlessHarness(101, 24);
+		const shell = runBacklogTuiShell({ core, initialTab: "kanban", screen: harness.screen, exitOnQuit: false });
+		try {
+			const row = (id: string) => harness.getLines().findIndex((line) => line.slice(0, 30).includes(id));
+			await harness.waitFor(() => row(child.id) >= 0);
+			expect(harness.getLine(row(parent.id))).toContain("↳0/1");
+			expect(harness.getLine(row(child.id))).toContain("↳1/2");
+			harness.typeText("j");
+			harness.resizeWidth(100);
+			await harness.waitFor(() => row(child.id) === row(parent.id) + 2);
+			expect(harness.getLine(row(child.id) + 1)).toContain("↳1/2");
+
+			harness.typeText("o");
+			await harness.waitFor(() => harness.getText().includes("1/2 done"));
+			expect(harness.getText()).toContain("Shipped");
+			harness.typeText("j");
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Description"));
+			expect(harness.getText()).toContain("Abroad");
+
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("1/2 done") && !harness.getText().includes("Description"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+
+			harness.resizeWidth(101);
+			await harness.waitFor(() => row(child.id) === row(parent.id) + 1);
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("1/2 done"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
+	it("keeps the inline outline on a distant child and returns to the original list row", async () => {
+		const { task: parent } = await core.createTaskFromInput({ title: "Checkout" });
+		for (let i = 1; i <= 16; i++) {
+			await core.createTaskFromInput({
+				title: `Verify payment method ${i}`,
+				parentTaskId: parent.id,
+				status: "In Progress",
+			});
+		}
+		await core.createTaskFromInput({ title: "Standalone" });
+		const harness = createHeadlessHarness(80, 24);
+		const shell = runBacklogTuiShell({ core, initialTab: "tasks", screen: harness.screen, exitOnQuit: false });
+		try {
+			const details = () =>
+				harness
+					.getLines()
+					.map((line) => line.slice(32))
+					.join("\n");
+			await harness.waitFor(() => details().includes("0/16 done"));
+
+			harness.typeText("o");
+			await harness.waitFor(() => harness.getText().includes("[Esc]Back"));
+			harness.typeText("\x1b[F");
+			await harness.waitFor(() => details().includes(`${parent.id}.16`));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
+			expect(harness.getText()).toContain(`${parent.id}.16`);
+			harness.press("escape");
+			await harness.waitFor(() => harness.getText().includes("[Esc]Back") && details().includes(`${parent.id}.16`));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Back") && details().includes("0/16 done"));
+			harness.typeText("j");
+			await harness.waitFor(() => details().includes("Standalone"));
+			expect(details()).not.toContain("Subtasks");
+			expect(details()).not.toContain("[O]Outline");
+
+			harness.typeText("2");
+			await harness.waitFor(() => harness.isTopTabActive("[2]Kanban"));
+			harness.typeText("\x1b[C");
+			harness.typeText("\x1b[F");
+			await harness.waitFor(() => harness.getText().includes(`${parent.id}.16`));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
+			expect(harness.getText()).toContain("payment method 16");
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
 			harness.typeText("q");
 			await shell;
 		} finally {

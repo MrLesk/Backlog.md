@@ -13,13 +13,16 @@ interface TaskFooterOptions {
 	hasSelection: boolean;
 }
 
-export function getBoardFooterContent(options: TaskFooterOptions & { hasStats: boolean }): string {
+export function getBoardFooterContent(
+	options: TaskFooterOptions & { hasStats: boolean; hasOutline?: boolean },
+): string {
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
 	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
+	const outline = options.hasOutline ? " | {cyan-fg}[O]{/}Outline" : "";
 	const taskActions = options.hasSelection
 		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
 		: "";
-	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
+	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;
 }
 
 export function getTaskListFooterContent(options: TaskFooterOptions): string {
@@ -107,17 +110,17 @@ export function formatFooterContent(content: string, terminalWidth: number): { c
 	}
 	lines.push(line);
 	const rows = lines.flatMap((packed) =>
-		wrapFooterLine(packed.slice(indent.length), maxWidth - indent.length).map((row) => indent + row),
+		wrapTaggedLines(packed.slice(indent.length), maxWidth - indent.length).map((row) => indent + row),
 	);
 	return { content: rows.join("\n"), height: rows.length };
 }
 
 /**
- * Breaks one footer line into rows no wider than `width`: at its line breaks, then between
+ * Breaks tagged terminal text into rows no wider than `width`: at its line breaks, then between
  * words, and inside a word only when the word alone is wider. A part that fits stays as it is,
  * and so does every part when no column is left for text (a screen only one column wide).
  */
-function wrapFooterLine(text: string, width: number): string[] {
+export function wrapTaggedLines(text: string, width: number): string[] {
 	return text.split("\n").flatMap((part) => {
 		if (width < 1 || visibleWidth(part) <= width) return [part];
 		const rows: string[] = [];

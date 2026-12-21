@@ -39,7 +39,7 @@ import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
 import { formatVacatedIdCleanupMessage } from "../utils/task-links.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
 import { sectionTasks, sortTasks } from "../utils/task-sorting.ts";
-import { attachSubtaskSummaries } from "../utils/task-subtasks.ts";
+import { createTaskHierarchy } from "../utils/task-subtasks.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatChecklistItem } from "./checklist.ts";
@@ -69,6 +69,7 @@ import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task
 import { addTaskComment } from "./components/task-comment.ts";
 import { openTaskComposer } from "./components/task-composer.ts";
 import { openTaskFlow } from "./components/task-flow.ts";
+import { hasRelations, openTaskOutline, relationPreview, type TaskOutline } from "./components/task-outline.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
 import {
 	type FooterHitZone,
@@ -501,13 +502,10 @@ export async function viewTaskEnhanced(
 	);
 	let startOnFirstRow = options.startOnFirstRow ?? filtersActive;
 
-	const enrichTask = (candidate: Task | null): Task | null => {
-		if (!candidate) return null;
-		return attachSubtaskSummaries(candidate, allTasks);
-	};
+	let outline: TaskOutline = { hierarchy: createTaskHierarchy(allTasks), statuses };
 
 	// Find the initial selected task
-	let currentSelectedTask = enrichTask(task) ?? task;
+	let currentSelectedTask = task;
 	let noResultsMessage: string | null = null;
 
 	const isEmbedded = Boolean(options.embedded);
@@ -814,6 +812,7 @@ export async function viewTaskEnhanced(
 		const paneWidth = typeof taskListPane.width === "number" ? taskListPane.width : getTerminalWidth();
 		return createTaskRowFormatter(filteredTasks, {
 			view: "list",
+			hierarchy: outline.hierarchy,
 			width: paneWidth - 4,
 			dateFormat,
 			statuses,
@@ -824,6 +823,7 @@ export async function viewTaskEnhanced(
 	// Recomputes the rows and refreshes the task list, keeping the selection on the same task. When
 	// that task is no longer among the rows, the selection moves to the first row.
 	function applyFilters() {
+		outline = { hierarchy: createTaskHierarchy(allTasks), statuses };
 		filteredTasks = listRows();
 		formatRow = taskRowFormatter();
 		renderFilteredRows();
@@ -891,7 +891,7 @@ export async function viewTaskEnhanced(
 			}
 			const desiredTask = filteredTasks[desiredIndex];
 			if (desiredTask && desiredTask.id !== currentSelectedTask.id) {
-				currentSelectedTask = enrichTask(desiredTask) ?? desiredTask;
+				currentSelectedTask = desiredTask;
 				options.onTaskChange?.(currentSelectedTask);
 			}
 			const currentIndexRaw = listController.getSelectedIndex();
@@ -938,7 +938,7 @@ export async function viewTaskEnhanced(
 	// captured revision until the watcher publishes the next list.
 	function applySelection(selectedTask: Task | null) {
 		if (!selectedTask || selectedTask.id === currentSelectedTask.id) return;
-		currentSelectedTask = enrichTask(selectedTask) ?? selectedTask;
+		currentSelectedTask = selectedTask;
 		options.onTaskChange?.(currentSelectedTask);
 		refreshDetailPane();
 		screen.render();
@@ -1250,6 +1250,7 @@ export async function viewTaskEnhanced(
 			detailPane,
 			selectedTaskDetail(),
 			{
+				outline,
 				dateFormat,
 				configuredPriorities: priorityOrder,
 				configuredStatuses: statuses,
@@ -1324,7 +1325,7 @@ export async function viewTaskEnhanced(
 					allTasks[index] = result.task;
 				}
 				if (currentSelectedTask.id === selectedTask.id) {
-					currentSelectedTask = enrichTask(result.task) ?? result.task;
+					currentSelectedTask = result.task;
 					options.onTaskChange?.(currentSelectedTask);
 				}
 				taskSearchIndex = createTaskSearchIndex(allTasks);
@@ -1353,7 +1354,7 @@ export async function viewTaskEnhanced(
 		allTasks = allTasks.filter((taskItem) => taskItem.id !== taskId);
 		taskSearchIndex = createTaskSearchIndex(allTasks);
 		if (nextTask) {
-			currentSelectedTask = enrichTask(nextTask) ?? nextTask;
+			currentSelectedTask = nextTask;
 			options.onTaskChange?.(currentSelectedTask);
 		}
 		applyFilters();
@@ -1412,7 +1413,7 @@ export async function viewTaskEnhanced(
 				const index = allTasks.findIndex((entry) => entry.id === targetTask.id);
 				if (index >= 0) allTasks[index] = updated;
 				if (currentSelectedTask.id === targetTask.id) {
-					currentSelectedTask = enrichTask(updated) ?? updated;
+					currentSelectedTask = updated;
 					options.onTaskChange?.(currentSelectedTask);
 				}
 				taskSearchIndex = createTaskSearchIndex(allTasks);
@@ -1465,7 +1466,7 @@ export async function viewTaskEnhanced(
 			}
 			allTasks = [...allTasks, created];
 			taskSearchIndex = createTaskSearchIndex(allTasks);
-			currentSelectedTask = enrichTask(created) ?? created;
+			currentSelectedTask = created;
 			options.onTaskChange?.(currentSelectedTask);
 			applyFilters();
 			showTransientHelp(` {green-fg}Created ${created.id}.{/}`);
@@ -1549,6 +1550,23 @@ export async function viewTaskEnhanced(
 		if (modalOpen) return;
 		pendingSearchWrap = null;
 		filterHeader.focus("search");
+	});
+
+	keys.bind(["o", "O"], async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters" || noResultsMessage) return;
+		if (!hasRelations(currentSelectedTask, outline)) return;
+		const returnPane = currentFocus;
+		setHelpBarContent(" {cyan-fg}[↑↓]{/}Select | {cyan-fg}[Enter]{/}Open | {cyan-fg}[Esc]{/}Back");
+		await runWithModalGuard(() =>
+			browseTaskOutline(
+				screen,
+				currentSelectedTask,
+				{ outline, dateFormat, configuredPriorities: priorityOrder },
+				detailPane,
+			),
+		);
+		if (returnPane === "list") focusTaskList();
+		else focusDetailPane();
 	});
 
 	keys.bind(["n", "N"], () => {
@@ -1740,7 +1758,7 @@ export async function viewTaskEnhanced(
 			allTasks.find((candidate) => candidate.id === currentSelectedTask.id) ??
 			allTasks[0];
 		if (currentTask) {
-			currentSelectedTask = enrichTask(currentTask) ?? currentTask;
+			currentSelectedTask = currentTask;
 			if (currentSelectedTask.id !== previousTaskId) options.onTaskChange?.(currentSelectedTask);
 		}
 		applyFilters();
@@ -1786,6 +1804,7 @@ export async function viewTaskEnhanced(
 }
 
 interface TaskDetailContentOptions {
+	outline?: TaskOutline;
 	configuredStatuses?: readonly string[];
 	dateFormat?: string;
 	/** The configured priorities, highest first. The priority marker takes its direction from them. */
@@ -1864,11 +1883,11 @@ function generateDetailContent(record: Task | TaskDetail, options: TaskDetailCon
 		const milestoneLabel = ("resolvedMilestone" in record && record.resolvedMilestone?.title) || task.milestone;
 		bodyContent.push(`{bold}Milestone:{/bold} {magenta-fg}${milestoneLabel}{/}`);
 	}
-	if (task.parentTaskId) {
+	if (task.parentTaskId && !options.outline?.hierarchy.parentOf(task)) {
 		const parentLabel = task.parentTaskTitle ? `${task.parentTaskId} - ${task.parentTaskTitle}` : task.parentTaskId;
 		bodyContent.push(`{bold}Parent:{/bold} {blue-fg}${parentLabel}{/}`);
 	}
-	if (task.subtasks?.length) {
+	if (task.subtasks?.length && !options.outline?.hierarchy.subtasksOf(task).length) {
 		bodyContent.push(`{bold}Subtasks:{/bold} ${task.subtasks.length} task${task.subtasks.length > 1 ? "s" : ""}`);
 	}
 	if (task.dependencies?.length) {
@@ -1892,6 +1911,8 @@ function generateDetailContent(record: Task | TaskDetail, options: TaskDetailCon
 	}
 
 	bodyContent.push("");
+	const relations = options.outline ? relationPreview(task, options.outline) : [];
+	if (relations.length) bodyContent.push(...relations, "");
 
 	// Directly below the details block and above the description, the same relative position the
 	// canonical CLI plain output uses. This builder is not shared with the plain formatter, so the
@@ -2112,6 +2133,37 @@ function createTaskDetailView(
 		parent.screen?.render();
 	});
 	return { header, divider, body };
+}
+
+/** A related task is a read-only preview. Closing it returns to the same outline row. */
+export async function browseTaskOutline(
+	screen: ScreenInterface,
+	task: Task,
+	options: TaskDetailContentOptions & { outline: TaskOutline },
+	pane?: BoxInterface,
+): Promise<void> {
+	await openTaskOutline(
+		screen,
+		task,
+		options.outline,
+		async (related) => {
+			const dismissed = Promise.withResolvers<void>();
+			const preview = await createTaskPopup(screen, related, {
+				...options,
+				configuredStatuses: options.outline.statuses,
+				onDismiss: dismissed.resolve,
+			});
+			if (!preview) return;
+			preview.contentArea.key(["q"], () => dismissed.resolve());
+			preview.contentArea.key(["o", "O"], async () => {
+				await browseTaskOutline(screen, related, options);
+				preview.contentArea.focus();
+			});
+			await dismissed.promise;
+			preview.close();
+		},
+		pane,
+	);
 }
 
 export async function createTaskPopup(

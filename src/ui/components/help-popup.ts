@@ -9,6 +9,7 @@ type Shortcut = {
 	desc: string;
 };
 
+const TASK_OUTLINE: Shortcut = { key: "O", desc: "Browse parent and subtasks in Tasks or Kanban" };
 const TASK_FLOW: Shortcut = { key: "V", desc: "Open Flow in Tasks or Kanban" };
 const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
 
@@ -28,6 +29,7 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "↑↓", desc: "Navigate tasks" },
 	{ key: "Enter", desc: "View task details" },
 	TASK_FLOW,
+	TASK_OUTLINE,
 	TASK_ARCHITECTURE,
 	{ key: "E", desc: "Edit task" },
 	{ key: "M", desc: "Move tasks (Shift+M selects more in move mode)" },
@@ -55,6 +57,7 @@ const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "←→", desc: "Switch between list and details" },
 	{ key: "Enter", desc: "Focus task details" },
 	TASK_FLOW,
+	TASK_OUTLINE,
 	TASK_ARCHITECTURE,
 	{ key: "W", desc: "Ask or answer a task question" },
 	{ key: "C", desc: "Add a comment to the selected task" },
@@ -76,6 +79,7 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "↑↓/jk", desc: "Navigate rows or scroll details" },
 	{ key: "Enter", desc: "Open, toggle, or edit selected item" },
 	TASK_FLOW,
+	TASK_OUTLINE,
 	TASK_ARCHITECTURE,
 	{ key: "N", desc: "Create record on active tab" },
 	{ key: "E", desc: "Edit selected record" },
