@@ -111,13 +111,13 @@ Run `backlog browser` for the full browser interface: **Waiting for you** inbox,
 
 ### Terminal Kanban & 9-tab TUI
 
-Stay in your shell with `backlog board` (or `backlog`). Manage a live Kanban board with filters and keyboard shortcuts (`←→/↑↓`, `M` to move, `E` to edit, `V` for Flow), switch tabs with `Tab` or `1`-`9`, press `R` to change workspace projects, and press `Ctrl+G` inside a task to view linked architecture.
+Stay in your shell with `backlog board` (or `backlog`). Use the arrow keys to select a task, `Enter` to open its details, `M` to move it, and `E` to edit it. Press `P` to filter by priority or `V` for Flow. Switch tabs with `Tab` or `1`-`9`, change workspace projects with `R`, and press `Ctrl+G` inside a task to view linked architecture.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tui-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset=".github/assets/tui-light.webp">
-    <img src=".github/assets/tui-light.webp" alt="Backlog.md Terminal Kanban board inside the 9-tab TUI showing To Do, In Progress, and Done columns with filters and acceptance-criteria progress" width="100%">
+    <source media="(prefers-color-scheme: dark)" type="image/gif" srcset=".github/assets/tui-dark.gif">
+    <source media="(prefers-color-scheme: light)" type="image/gif" srcset=".github/assets/tui-light.gif">
+    <img src=".github/assets/tui-light.gif" alt="Backlog.md terminal Kanban board showing how to open a task, review its acceptance criteria, move it to In Progress, and filter by high priority" width="100%">
   </picture>
 </p>
 
