@@ -4,6 +4,7 @@ import { readWorkspaceProjectData } from "../../core/workspace.ts";
 import { watchTerminalWorkspace } from "../../core/workspace-watch.ts";
 import { addConfiguredSubprojects, removeConfiguredSubproject } from "../../file-system/workspace.ts";
 import { backgroundRefresh } from "../../git/refresh.ts";
+import { taskWithDetails } from "../../markdown/task-body.ts";
 import type { Task } from "../../types/index.ts";
 import { isTerminalStatus } from "../../utils/terminal-status.ts";
 import { getVersion } from "../../utils/version.ts";
@@ -22,7 +23,7 @@ import { createScopedKeyBinder, type MountedTabController, type ShellTabContext 
 
 type SingleOverviewRow =
 	| { kind: "heading"; label: string }
-	| { kind: "question" | "decision" | "draft" | "task"; id: string; label: OverviewLabel; detail: string };
+	| { kind: "question" | "decision" | "draft" | "task"; id: string; label: OverviewLabel; detail: () => string };
 
 function overviewLabels(navList: ListInterface, rows: { label: OverviewLabel }[]) {
 	// Both Overview lists keep their last column for the scrollbar. A style reset at the item's last column can wrap the
@@ -38,7 +39,8 @@ function resizeOverviewRows(navList: ListInterface, rows: { label: OverviewLabel
 	});
 }
 
-function buildTaskPreviewMarkdown(task: Task, extraHeader?: string): string {
+function buildTaskPreviewMarkdown(record: Task, extraHeader?: string): string {
+	const task = taskWithDetails(record);
 	const lines: string[] = [`# ${task.id} - ${task.title}`, ""];
 	if (extraHeader) {
 		lines.push(`> ${extraHeader}`, "");
@@ -79,7 +81,8 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 					note: moreTag,
 					noteColor: "default",
 				},
-				detail: buildTaskPreviewMarkdown(entry.task, `Open Question Q${entry.question.index}: ${entry.question.body}`),
+				detail: () =>
+					buildTaskPreviewMarkdown(entry.task, `Open Question Q${entry.question.index}: ${entry.question.body}`),
 			});
 		}
 		for (const dec of overview.proposed) {
@@ -92,7 +95,8 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 					note: "proposed decision",
 					noteColor: theme.muted,
 				},
-				detail: `# ${dec.id} - ${dec.title}\n\n**Status:** ${dec.status}\n\n## Context\n${dec.context || "No context"}\n\n## Decision\n${dec.decision || "Pending review"}`,
+				detail: () =>
+					`# ${dec.id} - ${dec.title}\n\n**Status:** ${dec.status}\n\n## Context\n${dec.context || "No context"}\n\n## Decision\n${dec.decision || "Pending review"}`,
 			});
 		}
 		for (const draft of (overview.drafts?.items ?? []).slice(0, 6)) {
@@ -105,7 +109,7 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 					note: "draft",
 					noteColor: theme.muted,
 				},
-				detail: buildTaskPreviewMarkdown(draft, "Draft awaiting triage or promotion"),
+				detail: () => buildTaskPreviewMarkdown(draft, "Draft awaiting triage or promotion"),
 			});
 		}
 	}
@@ -120,7 +124,7 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 				kind: "task",
 				id: task.id,
 				label: { prefix: `  ${tuiFg(icon, theme.accentText)} {bold}${task.id}{/bold} - `, title: task.title },
-				detail: buildTaskPreviewMarkdown(task),
+				detail: () => buildTaskPreviewMarkdown(task),
 			});
 		}
 	}
@@ -134,7 +138,7 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 				kind: "task",
 				id: task.id,
 				label: { prefix: `  ${tuiFg("○", theme.success)} {bold}${task.id}{/bold} - `, title: task.title },
-				detail: buildTaskPreviewMarkdown(task, "Ready to start"),
+				detail: () => buildTaskPreviewMarkdown(task, "Ready to start"),
 			});
 		}
 	}
@@ -146,7 +150,7 @@ function buildSingleProjectRows(overview: ProjectOverview): SingleOverviewRow[] 
 				kind: "task",
 				id: task.id,
 				label: { prefix: `  ${tuiFg("✔", theme.success)} {bold}${task.id}{/bold} - `, title: task.title },
-				detail: buildTaskPreviewMarkdown(task),
+				detail: () => buildTaskPreviewMarkdown(task),
 			});
 		}
 	}
@@ -407,7 +411,7 @@ async function mountSingleProjectOverviewTab(ctx: ShellTabContext): Promise<Moun
 				{ id: "kanban", shortcut: "2", label: "Open Kanban", onPress: () => ctx.navigate({ tab: "kanban" }) },
 			]);
 		} else {
-			previewReader.setMarkdown(row.detail);
+			previewReader.setMarkdown(row.detail());
 			actionStrip.update([
 				{ id: "open", shortcut: "Enter", label: "Open", active: true, onPress: () => activateRow() },
 				{ id: "new", shortcut: "N", label: "New Task", onPress: () => void handleCreateTask() },
@@ -652,7 +656,7 @@ async function mountWorkspaceOverviewTab(ctx: ShellTabContext, workspaceRoot: st
 	const syncPreview = () => {
 		const current = viewModel.rows[navList.selected ?? 0];
 		const hasDetail = Boolean(current && "detail" in current);
-		const text = current && "detail" in current ? current.detail : formatWorkspaceWelcomeText();
+		const text = current && "detail" in current ? current.detail() : formatWorkspaceWelcomeText();
 		detailView.setContent(text);
 		actionStrip.update([
 			...(hasDetail

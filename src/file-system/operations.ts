@@ -20,9 +20,11 @@ import {
 	parseDocument,
 	parseMilestone,
 	parseTask,
+	parseTaskSummary,
 	TaskDependenciesParseError,
 } from "../markdown/parser.ts";
 import { serializeDecision, serializeDocument, serializeTask } from "../markdown/serializer.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type {
 	BacklogConfig,
 	ContentRecord,
@@ -1236,7 +1238,7 @@ export class FileSystem {
 				);
 			}
 			const activeMatch = activeTasks.find((task) => taskIdsEqual(taskId, task.id));
-			if (activeMatch?.filePath) return activeMatch;
+			if (activeMatch?.filePath) return taskWithDetails(activeMatch);
 			if (identityMatches.length === 1) return null;
 
 			const filepath = await getTaskPath(taskId, this);
@@ -1284,7 +1286,7 @@ export class FileSystem {
 			return structuredClone(cached.task);
 		}
 
-		const parsed = parseTask(content);
+		const parsed = parseTaskSummary(content);
 		if (cacheEpoch === this.taskParseCacheEpoch && this.taskFileReadGenerations.get(cacheKey) === generation) {
 			this.parsedTaskFiles.set(cacheKey, { content, task: parsed });
 		}

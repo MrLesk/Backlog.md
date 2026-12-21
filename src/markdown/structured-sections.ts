@@ -58,6 +58,7 @@ const ACCEPTANCE_CRITERIA_END_MARKER = "<!-- AC:END -->";
 const DEFINITION_OF_DONE_BEGIN_MARKER = "<!-- DOD:BEGIN -->";
 const DEFINITION_OF_DONE_END_MARKER = "<!-- DOD:END -->";
 const COMMENTS_BEGIN_MARKER = "<!-- COMMENTS:BEGIN -->";
+const COMMENTS_BEGIN_PATTERN = new RegExp(escapeForRegex(COMMENTS_BEGIN_MARKER), "i");
 const COMMENTS_END_MARKER = "<!-- COMMENTS:END -->";
 const COMMENT_BEGIN_MARKER = "<!-- COMMENT:BEGIN -->";
 const COMMENT_END_MARKER = "<!-- COMMENT:END -->";
@@ -289,6 +290,7 @@ function sectionHeaderRegex(key: StructuredSectionKey): RegExp {
 }
 
 function commentSections(content: string): RegExpExecArray[] {
+	if (!COMMENTS_BEGIN_PATTERN.test(content)) return [];
 	const questions = findTaskQuestionSection(content) ?? null;
 	const protectedRanges: TextRange[] = getStructuredSectionRanges(content, questions);
 	if (questions) protectedRanges.push(questions);
@@ -883,7 +885,9 @@ function appendBlock(content: string, block: string): string {
 }
 
 export function extractStructuredSection(content: string, key: StructuredSectionKey): string | undefined {
-	return getStructuredSections(content)[key];
+	const heading = new RegExp(`## ${escapeForRegex(getConfig(key).title)}`, "i");
+	if (!heading.test(content)) return;
+	return getStructuredSections(content, [key])[key];
 }
 
 export interface StructuredSectionValues {
@@ -1005,12 +1009,15 @@ export function updateStructuredSections(content: string, sections: SectionValue
 	return restoreLineEndings(finalOutput, useCRLF);
 }
 
-export function getStructuredSections(content: string): StructuredSectionValues {
+export function getStructuredSections(
+	content: string,
+	keys: readonly StructuredSectionKey[] = SECTION_INSERTION_ORDER,
+): StructuredSectionValues {
 	const source = content.replace(/\r\n/g, "\n");
 	const questions = findTaskQuestionSection(source) ?? null;
 	const ranges = getStructuredSectionRanges(source, questions);
 	const values: StructuredSectionValues = {};
-	for (const key of SECTION_INSERTION_ORDER) {
+	for (const key of keys) {
 		const others = ranges.filter((range) => range.key !== key);
 		const block = findSentinelBlocks(source, key).find((candidate) => !isIndexWithinRanges(candidate.start, others));
 		const body = block

@@ -6,6 +6,7 @@ import {
 } from "../core/workspace.ts";
 import { mapWorkspaceProjects, readWorkspaceProjects, type WorkspaceProject } from "../file-system/workspace.ts";
 import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { Decision, Task } from "../types/index.ts";
 import { isLeafOrRecordProject, relativeLineageLabel, subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { newestOpenQuestion } from "../utils/task-questions.ts";
@@ -47,10 +48,16 @@ export interface OverviewNodeSnapshot {
 
 export type OverviewActionRow =
 	| { kind: "heading"; label: string }
-	| { kind: "domain"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
-	| { kind: "repo"; label: OverviewLabel; detail: string; root: string; projectId: string; isDirectChild: boolean }
-	| { kind: "question"; label: OverviewLabel; detail: string; projectId: string; task: Task }
-	| { kind: "decision" | "draft"; label: OverviewLabel; detail: string; projectId: string; recordId: string };
+	| {
+			kind: "domain" | "repo";
+			label: OverviewLabel;
+			detail: () => string;
+			root: string;
+			projectId: string;
+			isDirectChild: boolean;
+	  }
+	| { kind: "question"; label: OverviewLabel; detail: () => string; projectId: string; task: Task }
+	| { kind: "decision" | "draft"; label: OverviewLabel; detail: () => string; projectId: string; recordId: string };
 
 async function loadNodeSnapshot(entry: WorkspaceProject): Promise<OverviewNodeSnapshot | null> {
 	if (entry.error) return null;
@@ -130,7 +137,8 @@ function collectWaitingOverviewRows(
 					note: lineage,
 					shortNote: snap.projectName,
 				},
-				detail: `{bold}${lineage} / ${q.task.id}{/bold}\n${q.task.title}\n\n{yellow-fg}Open Question Q${q.index}:{/yellow-fg}\n${q.body}\n\n${q.task.description ?? ""}\n\nPress Enter to open ${q.task.id} in Tasks.`,
+				detail: () =>
+					`{bold}${lineage} / ${q.task.id}{/bold}\n${q.task.title}\n\n{yellow-fg}Open Question Q${q.index}:{/yellow-fg}\n${q.body}\n\n${taskWithDetails(q.task).description ?? ""}\n\nPress Enter to open ${q.task.id} in Tasks.`,
 				projectId,
 				task: q.task,
 			});
@@ -148,7 +156,7 @@ function collectWaitingOverviewRows(
 					note: lineage,
 					shortNote: snap.projectName,
 				},
-				detail: `{bold}${lineage}{/bold}\n\n${formatDecisionPlainText(dec)}`,
+				detail: () => `{bold}${lineage}{/bold}\n\n${formatDecisionPlainText(dec)}`,
 			});
 		}
 	}
@@ -164,7 +172,8 @@ function collectWaitingOverviewRows(
 					note: lineage,
 					shortNote: snap.projectName,
 				},
-				detail: `{bold}${lineage} / ${draft.id}{/bold}\n${draft.title}\n\n${draft.description ?? "Draft record."}`,
+				detail: () =>
+					`{bold}${lineage} / ${draft.id}{/bold}\n${draft.title}\n\n${draft.description ?? "Draft record."}`,
 			});
 		}
 	}
@@ -230,7 +239,8 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 			rows.push({
 				kind: "repo",
 				label: `${indent}{red-fg}✕ ${entry.id}{/red-fg} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg}`,
-				detail: `{bold}{red-fg}${entry.id} (Configuration Error){/red-fg}{/bold}\nPath: ${entry.relativePath ?? entry.path}\n\n${entry.error}`,
+				detail: () =>
+					`{bold}{red-fg}${entry.id} (Configuration Error){/red-fg}{/bold}\nPath: ${entry.relativePath ?? entry.path}\n\n${entry.error}`,
 				root: entry.path,
 				projectId: entry.id,
 				isDirectChild,
@@ -248,7 +258,8 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 					full: `${indent}{bold}▸ ${name}{/bold} {gray-fg}(${entry.relativePath ?? entry.path}){/gray-fg} · ${children} ${children === 1 ? "project" : "projects"} · ${subtreeOpen} open`,
 					compact: `${indent}{bold}▸ ${name}{/bold} · ${subtreeOpen} open`,
 				},
-				detail: `{bold}${name} (Nested Workspace){/bold}\nKey: ${entry.id}\nPath: ${entry.relativePath ?? entry.path}\nNested projects: ${children}\nOpen tasks including nested projects: ${subtreeOpen}\n\nPress Enter to open ${name}.`,
+				detail: () =>
+					`{bold}${name} (Nested Workspace){/bold}\nKey: ${entry.id}\nPath: ${entry.relativePath ?? entry.path}\nNested projects: ${children}\nOpen tasks including nested projects: ${subtreeOpen}\n\nPress Enter to open ${name}.`,
 				root: entry.path,
 				projectId: entry.id,
 				isDirectChild,
@@ -265,7 +276,7 @@ export async function loadWorkspaceOverviewViewModel(workspaceRoot: string, acti
 				full: `${indent}${activeMark} ${snap.projectName} {gray-fg}(${entry.id}){/gray-fg} · ${snap.openTasks} open`,
 				compact: `${indent}${activeMark} ${snap.projectName} · ${snap.openTasks} open`,
 			},
-			detail: formatRepoPreview(snap, lineage),
+			detail: () => formatRepoPreview(snap, lineage),
 			root: entry.path,
 			projectId: entry.id,
 			isDirectChild,

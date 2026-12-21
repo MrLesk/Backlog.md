@@ -7,6 +7,7 @@ import { collectArchivedMilestoneKeys, milestoneKey } from "../core/milestones.t
 import { resolveTaskDocuments } from "../core/record-links.ts";
 import { resolveTaskDecisionLinks, taskCorpusFromSnapshot } from "../core/task-detail.ts";
 import { resolveTaskCapabilities } from "../core/task-lifecycle.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { BacklogConfig, Decision, Document, Milestone, Task } from "../types/index.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { buildDependencyGraph } from "../utils/dependency-graph.ts";
@@ -99,7 +100,7 @@ async function loadPublishedTasks(core: Core, activeMilestones: Promise<Mileston
 	const { tasks: records, archivedTasks } = taskCorpusFromSnapshot(snapshot);
 	const archivedKeys = new Set(collectArchivedMilestoneKeys(archivedMilestones, milestones));
 	const resolveMilestone = createMilestoneFilterValueResolver([...milestones, ...archivedMilestones]);
-	const activeTasks = records.filter((task) => task.status.trim().toLowerCase() !== "draft");
+	const activeTasks = records.filter((task) => task.status.trim().toLowerCase() !== "draft").map(taskWithDetails);
 	const tasks = activeTasks.map(
 		({
 			filePath: _filePath,

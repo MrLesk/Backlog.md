@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { RecordCommit, RecordFile } from "../git/record-reader.ts";
+import { comparableTasks } from "../markdown/task-body.ts";
 import { TASK_FIELDS, type Task, type TaskField, type TaskFieldTimes, type TaskUpdateInput } from "../types/index.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { canonicalTaskId, taskIdsEqual } from "../utils/task-id.ts";
@@ -84,7 +85,10 @@ function comparableContent(task: Task): string {
 }
 
 export function sameField(a: Task, b: Task, field: TaskField): boolean {
-	if (field === "content") return comparableContent(a) === comparableContent(b);
+	if (field === "content") {
+		const [left, right] = comparableTasks(a, b);
+		return comparableContent(left) === comparableContent(right);
+	}
 	if (field === "status") return a.status === b.status;
 	return JSON.stringify(a[field] ?? []) === JSON.stringify(b[field] ?? []);
 }

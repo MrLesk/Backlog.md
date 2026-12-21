@@ -6,6 +6,7 @@ import { delimiter, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import { directoryHasGroma } from "../core/groma-references.ts";
+import { getAcceptanceCriteriaProgressCounts } from "../core/task-detail.ts";
 import { readWorkspaceProjectData } from "../core/workspace.ts";
 import { watchProjectRecords } from "../file-system/watch-project-records.ts";
 import type { WorkspaceProject } from "../file-system/workspace.ts";
@@ -366,7 +367,7 @@ export class GromaPluginHost {
 		const statuses = data.config.statuses?.length ? data.config.statuses : [...DEFAULT_STATUSES];
 		const defaultStatus = data.config.defaultStatus || statuses[0] || "To Do";
 		const items = sortTasks(data.tasks, undefined, data.config.priorities).map((task) => {
-			const criteria = task.acceptanceCriteriaItems ?? [];
+			const progress = getAcceptanceCriteriaProgressCounts(task);
 			return {
 				id: task.id,
 				title: task.title,
@@ -374,8 +375,8 @@ export class GromaPluginHost {
 				assignees: task.assignee ?? [],
 				references: task.references ?? [],
 				modifiedFiles: task.modifiedFiles ?? [],
-				acceptanceCriteriaCompleted: criteria.filter((item) => item.checked).length,
-				acceptanceCriteriaCount: criteria.length,
+				acceptanceCriteriaCompleted: progress?.checked ?? 0,
+				acceptanceCriteriaCount: progress?.total ?? 0,
 				updatedAt: task.updatedDate ?? task.createdDate ?? "",
 			};
 		});

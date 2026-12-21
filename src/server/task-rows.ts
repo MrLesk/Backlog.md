@@ -1,6 +1,7 @@
 import { firstSummaryLine } from "../core/overview.ts";
 import type { StatisticsSnapshot } from "../core/statistics-model.ts";
 import { getAcceptanceCriteriaProgressCounts, type TaskListItem } from "../core/task-detail.ts";
+import { CommentsManager, extractStructuredSection } from "../markdown/structured-sections.ts";
 import type { Task } from "../types/index.ts";
 import type { DuplicateGroup } from "../utils/duplicate-detection.ts";
 import { newestOpenQuestion } from "../utils/task-questions.ts";
@@ -8,6 +9,9 @@ import { newestOpenQuestion } from "../utils/task-questions.ts";
 /** Send display fields only. GET /api/task/:id owns the full record, including its body and path. */
 export function taskRow(task: Task & Partial<TaskListItem>) {
 	const open = newestOpenQuestion(task);
+	const body = task.bodyDeferred && task.rawContent;
+	const comments = body ? CommentsManager.parseAllComments(body) : task.comments;
+	const summary = body ? extractStructuredSection(body, "finalSummary") : task.finalSummary;
 	return {
 		id: task.id,
 		title: task.title,
@@ -31,13 +35,13 @@ export function taskRow(task: Task & Partial<TaskListItem>) {
 		isBlocked: task.isBlocked,
 		flow: task.flow,
 		rowSummary: {
-			commentCount: task.comments?.length ?? 0,
+			commentCount: comments?.length ?? 0,
 			acceptance: getAcceptanceCriteriaProgressCounts(task),
 			openQuestion: open && {
 				question: { index: open.question.index, createdDate: open.question.createdDate, body: open.question.body },
 				more: open.more,
 			},
-			completionLine: firstSummaryLine(task.finalSummary) || undefined,
+			completionLine: firstSummaryLine(summary) || undefined,
 		},
 	} satisfies Task & Partial<TaskListItem>;
 }

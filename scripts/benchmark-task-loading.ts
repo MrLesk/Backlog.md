@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { Core } from "../src/core/backlog.ts";
 import { initializeProject } from "../src/core/init.ts";
 import { serializeTask } from "../src/markdown/serializer.ts";
+import { taskWithDetails } from "../src/markdown/task-body.ts";
 import { BacklogServer } from "../src/server/index.ts";
 import type { Task } from "../src/types/index.ts";
 
@@ -69,7 +70,7 @@ interface Instrumentation {
 }
 
 interface BenchmarkSurface {
-	operation(): Promise<OperationResult>;
+	operation(): Promise<Task[]>;
 	instrumentation: Instrumentation;
 	dispose(): Promise<void>;
 }
@@ -385,7 +386,7 @@ function taskProjection(task: Task): Record<string, unknown> {
 		id: task.id,
 		title: task.title,
 		status: task.status,
-		description: task.description ?? null,
+		description: taskWithDetails(task).description ?? null,
 		labels: [...(task.labels ?? [])].sort(),
 		ordinal: task.ordinal ?? null,
 		updatedDate: task.updatedDate ?? null,
@@ -443,7 +444,7 @@ function coreSurface(projectRoot: string): BenchmarkSurface {
 	const instrumentation = instrumentCore(core);
 	return {
 		async operation() {
-			return taskOperationResult(await core.loadTasks(undefined, undefined, { includeArchived: true }));
+			return core.loadTasks(undefined, undefined, { includeArchived: true });
 		},
 		instrumentation,
 		async dispose() {
@@ -466,7 +467,7 @@ function webSurface(projectRoot: string): BenchmarkSurface {
 			if (!response.ok) throw new Error(`Web task list returned HTTP ${response.status}.`);
 			const payload: unknown = await response.json();
 			if (!Array.isArray(payload)) throw new Error("Web task list did not return an array.");
-			return taskOperationResult(payload as Task[]);
+			return payload as Task[];
 		},
 		instrumentation,
 		async dispose() {
@@ -521,16 +522,18 @@ async function measureSample(
 	surface.instrumentation.reset();
 	const processInstrumentation = instrumentGitProcesses();
 	const startedAt = performance.now();
-	let result: OperationResult;
+	let tasks: Task[];
 	try {
-		result = await surface.operation();
-		validateOperationResult(surfaceName, result, expected);
+		tasks = await surface.operation();
 	} finally {
 		processInstrumentation.restore();
 	}
 	const elapsedMs = performance.now() - startedAt;
 	const operations = surface.instrumentation.snapshot();
 	const processes = processInstrumentation.snapshot();
+	// Verify the same descriptions as before without timing detail reads as part of the list.
+	const result = taskOperationResult(tasks);
+	validateOperationResult(surfaceName, result, expected);
 	operations.repositoryChecks = processes.repositoryChecks;
 	operations.historyScans = processes.historyScans;
 	operations.treeDifferences = processes.treeDifferences;
@@ -607,7 +610,7 @@ async function benchmarkSurface(
 	const warmSamples: Sample[] = [];
 	const warmSurface = await definition.create(corpus.projectRoot);
 	try {
-		validateOperationResult(definition.name, await warmSurface.operation(), expected);
+		validateOperationResult(definition.name, taskOperationResult(await warmSurface.operation()), expected);
 		for (let iteration = 0; iteration < iterations; iteration += 1) {
 			warmSamples.push(await measureSample(definition.name, warmSurface, expected));
 		}
@@ -700,7 +703,7 @@ async function main(): Promise<void> {
 			methodology: {
 				cold: "fresh in-process surface instance; operating-system caches may already be warm",
 				warm: "repeated read on one long-lived surface after one unmeasured initialization",
-				surfaces: "Core loader and Web task handler; transport and rendering excluded",
+				surfaces: "Core loader and Web task handler; transport, rendering and result validation excluded",
 				gitProcesses: "top-level Git commands launched through Bun.spawn, including repository detection",
 				correctness:
 					"every invocation must match the fixture's exact task count and ID set plus required/forbidden sentinels",

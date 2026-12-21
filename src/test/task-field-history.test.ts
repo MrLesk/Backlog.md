@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
-import { loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
+import { getAcceptanceCriteriaProgressCounts, loadTaskDetail, loadTaskListItems } from "../core/task-detail.ts";
 import { readProjectTaskList } from "../core/workspace.ts";
 import { parseTask } from "../markdown/parser.ts";
+import * as sections from "../markdown/structured-sections.ts";
 import type { WorkflowHistoryEntry } from "../types/index.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -55,6 +56,29 @@ ${body}
 	afterEach(async () => {
 		core.disposeContentStore();
 		await safeCleanup(dir);
+	});
+
+	it("resolves body changes for list rows without parsing details until a search needs them", async () => {
+		await commit(1, "To Do", [], "## Description\n\nObsolete");
+		await commit(2, "To Do", [], "## Description\n\nZanzibar\n\n## Acceptance Criteria\n\n- [x] #1 Reviewed");
+		await $`git switch main`.cwd(dir).quiet();
+		await commit(3, "In Progress");
+
+		const details = spyOn(sections, "getStructuredSections");
+		const checklists = spyOn(sections.AcceptanceCriteriaManager, "parseAllCriteria");
+		try {
+			const rows = await core.queryTasks();
+			expect(rows).toMatchObject([{ id: "TASK-1", status: "In Progress" }]);
+			expect(checklists).not.toHaveBeenCalled();
+			expect(rows.map(getAcceptanceCriteriaProgressCounts)).toEqual([{ checked: 1, total: 1 }]);
+			expect(checklists).toHaveBeenCalledTimes(1);
+			expect(details).not.toHaveBeenCalled();
+			const matches = await core.queryTasks({ query: "Zanzibar", refreshCrossBranch: false });
+			expect(matches.map((task) => task.id)).toEqual(["TASK-1"]);
+		} finally {
+			details.mockRestore();
+			checklists.mockRestore();
+		}
 	});
 
 	it("ignores Git checkout line endings when dating task, document and decision content", async () => {

@@ -405,9 +405,7 @@ describe("backlog decision archive, restore and delete", () => {
 			"TASK-7": [],
 			"DRAFT-1": [],
 		});
-		expect(records.find((record) => record.id === "TASK-5")?.description).toBe(
-			"The body names decision-1 and stays as it is.",
-		);
+		expect((await core.fs.loadTask("TASK-5"))?.description).toBe("The body names decision-1 and stays as it is.");
 	});
 });
 

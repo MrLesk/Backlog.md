@@ -22,6 +22,7 @@ import {
 	formatDateForDisplay,
 	formatTaskPlainText,
 } from "../formatters/task-plain-text.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
@@ -1838,9 +1839,10 @@ export interface TaskDetailContentOptions {
 }
 
 export function generateDetailContent(
-	task: Task | TaskDetail,
+	record: Task | TaskDetail,
 	options: TaskDetailContentOptions = {},
 ): { headerContent: string[]; bodyContent: string[] } {
+	const task = taskWithDetails(record);
 	const { dateFormat, configuredPriorities } = options;
 	const headerContent = [
 		` ${formatColoredStatus(task.status, isTerminalStatus(task.status, options.configuredStatuses ?? DEFAULT_STATUSES))} {bold}{blue-fg}${task.id}{/blue-fg}{/bold} - ${task.title}`,
@@ -1890,7 +1892,7 @@ export function generateDetailContent(
 		metadata.push(`{bold}Reporter:{/bold} {cyan-fg}${reporterText}{/}`);
 	}
 	if (task.milestone) {
-		const milestoneLabel = ("resolvedMilestone" in task && task.resolvedMilestone?.title) || task.milestone;
+		const milestoneLabel = ("resolvedMilestone" in record && record.resolvedMilestone?.title) || task.milestone;
 		metadata.push(`{bold}Milestone:{/bold} {magenta-fg}${milestoneLabel}{/}`);
 	}
 	if (task.parentTaskId) {

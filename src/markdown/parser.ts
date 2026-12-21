@@ -17,13 +17,8 @@ import { getTaskRevision } from "../utils/task-revision.ts";
 import { formatUtcTimestamp, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { DOCUMENT_EXCLUSION_FIELD, markdownHeader, readMarkdownFile } from "./document-file.ts";
 import { normalizeYamlOpeningLine, parseFrontmatter, preprocessFrontmatter } from "./frontmatter.ts";
-import {
-	AcceptanceCriteriaManager,
-	CommentsManager,
-	DefinitionOfDoneManager,
-	getDecisionSections,
-	getStructuredSections,
-} from "./structured-sections.ts";
+import { getDecisionSections } from "./structured-sections.ts";
+import { taskWithDetails } from "./task-body.ts";
 import { readTaskQuestions } from "./task-questions.ts";
 
 function normalizeDate(value: unknown): string {
@@ -115,19 +110,13 @@ function readWorkflowHistory(value: unknown): WorkflowHistoryEntry[] | undefined
 	return entries.length ? entries : undefined;
 }
 
-function readTaskBody(content: string) {
-	// Title-only tasks and workspace link checks can both supply just the header.
-	if (!content) return;
-	return {
-		acceptanceCriteriaItems: AcceptanceCriteriaManager.parseAllCriteria(content),
-		definitionOfDoneItems: DefinitionOfDoneManager.parseAllCriteria(content),
-		comments: CommentsManager.parseAllComments(content),
-		questions: readTaskQuestions(content),
-		sections: getStructuredSections(content),
-	};
+export function parseTask(content: string): Task {
+	return taskWithDetails(parseTaskSummary(content));
 }
 
-export function parseTask(content: string): Task {
+/** Parse the fields needed to identify, filter and link tasks. Questions also validate the file.
+ * Checklists and prose stay in rawContent until a displayed row or a detail read needs them. */
+export function parseTaskSummary(content: string): Task {
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const id = String(frontmatter.id || "");
 	const dependencies = frontmatter.dependencies;
@@ -139,7 +128,7 @@ export function parseTask(content: string): Task {
 	}
 
 	const priority = normalizePriorityValue(frontmatter.priority ? String(frontmatter.priority) : undefined);
-	const body = readTaskBody(rawContent);
+	const questions = rawContent ? readTaskQuestions(rawContent) : [];
 
 	return {
 		revision: getTaskRevision(content),
@@ -164,14 +153,8 @@ export function parseTask(content: string): Task {
 		decisions: Array.isArray(frontmatter.decisions) ? frontmatter.decisions.map(String) : [],
 		modifiedFiles: Array.isArray(frontmatter.modified_files) ? frontmatter.modified_files.map(String) : [],
 		rawContent,
-		acceptanceCriteriaItems: body?.acceptanceCriteriaItems ?? [],
-		definitionOfDoneItems: body?.definitionOfDoneItems ?? [],
-		description: body?.sections.description ?? "",
-		implementationPlan: body?.sections.implementationPlan,
-		implementationNotes: body?.sections.implementationNotes,
-		comments: body?.comments ?? [],
-		...(body?.questions.length && { questions: body.questions }),
-		finalSummary: body?.sections.finalSummary,
+		bodyDeferred: true,
+		...(questions.length && { questions }),
 		parentTaskId: frontmatter.parent_task_id ? String(frontmatter.parent_task_id) : undefined,
 		subtasks: Array.isArray(frontmatter.subtasks) ? frontmatter.subtasks.map(String) : undefined,
 		priority,

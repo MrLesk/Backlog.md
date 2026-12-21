@@ -16,6 +16,7 @@ import { formatDecisionPlainText } from "../formatters/decision-plain-text.ts";
 import { formatTaskPlainText } from "../formatters/task-plain-text.ts";
 import { backgroundRefresh } from "../git/refresh.ts";
 import { documentBodyForDisplay } from "../markdown/document-title.ts";
+import { taskWithDetails } from "../markdown/task-body.ts";
 import type { SearchResultType } from "../types/index.ts";
 import { relativeLineageLabel } from "../utils/subproject-tree.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
@@ -59,7 +60,7 @@ async function formatScopedTaskPreview(entry: ScopedTask, workspaceRoot: string)
 		const detail = await loadTaskDetail(new Core(entry.root, { workspaceRoot }), entry.task);
 		return header + formatTaskPlainText(detail);
 	} catch {
-		return `${header}${entry.task.id} [${entry.task.status}] - ${entry.task.title}\n\n${entry.task.description ?? ""}`;
+		return `${header}${entry.task.id} [${entry.task.status}] - ${entry.task.title}\n\n${taskWithDetails(entry.task).description ?? ""}`;
 	}
 }
 

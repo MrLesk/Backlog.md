@@ -1,7 +1,7 @@
 import { DEFAULT_DIRECTORIES } from "../constants/index.ts";
 import type { GitBranchTip, GitOperations } from "../git/operations.ts";
 import { GitRecordReader, type RecordFile, RecordLocations } from "../git/record-reader.ts";
-import { parseTask } from "../markdown/parser.ts";
+import { parseTaskSummary } from "../markdown/parser.ts";
 import type { BacklogConfig, SourceDependency, Task } from "../types/index.ts";
 import { extractAnyPrefix } from "../utils/prefix-config.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, normalizeTaskIdentity } from "../utils/task-path.ts";
@@ -47,7 +47,7 @@ function getTaskTypeFromPath(path: string, backlogDir: string): TaskDirectoryTyp
 export function parseTaskFile(file: RecordFile, backlogDir: string, prefix: string): Task | undefined {
 	const type = getTaskTypeFromPath(file.path, backlogDir);
 	if (!file.content || !type || !extractConfiguredTaskId(file.path, prefix)) return;
-	const task = parseTask(file.content);
+	const task = parseTaskSummary(file.content);
 	if (!task.id || !task.title) return;
 	return { ...normalizeTaskIdentity(task), source: type === "archived" ? "archived" : "local-branch" };
 }
@@ -82,7 +82,7 @@ export class BranchTaskLoader {
 		if (!file.content) return;
 		if (!this.parsed.has(file.key)) {
 			try {
-				const task = parseTask(file.content);
+				const task = parseTaskSummary(file.content);
 				this.parsed.set(file.key, task.id && task.title ? normalizeTaskIdentity(task) : null);
 			} catch {
 				this.parsed.set(file.key, null);

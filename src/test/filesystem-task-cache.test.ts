@@ -17,6 +17,7 @@ function task(id: string, title: string): Task {
 		labels: ["cache"],
 		dependencies: [],
 		description: "Cached task",
+		workflowHistory: [{ at: "2026-08-10 12:00:00", checked: { ac: [1] } }],
 		acceptanceCriteriaItems: [{ checked: false, text: "Stay independent", index: 1 }],
 		comments: [{ body: "Keep the cached value isolated", createdDate: "2026-08-10", index: 1 }],
 	};
@@ -63,16 +64,14 @@ describe("FileSystem task parse cache", () => {
 			join(filesystem.archiveTasksDir, "task-2 - Archived task.md"),
 			serializeTask({ ...task("TASK-2", "Archived task"), status: "Done" }),
 		);
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			const [firstActive, firstArchived] = await Promise.all([filesystem.listTasks(), filesystem.listArchivedTasks()]);
 			expect(parseSpy).toHaveBeenCalledTimes(2);
 
 			firstActive[0]?.labels.push("mutated");
-			if (firstActive[0]?.acceptanceCriteriaItems?.[0]) {
-				firstActive[0].acceptanceCriteriaItems[0].text = "Mutated criterion";
-			}
+			firstActive[0]?.workflowHistory?.[0]?.checked?.ac?.push(2);
 			firstArchived[0]?.assignee.push("@mutated");
 
 			const [secondActive, secondArchived] = await Promise.all([
@@ -82,7 +81,9 @@ describe("FileSystem task parse cache", () => {
 			expect(parseSpy).toHaveBeenCalledTimes(2);
 			expect(secondActive[0]).not.toBe(firstActive[0]);
 			expect(secondActive[0]?.labels).toEqual(["cache"]);
-			expect(secondActive[0]?.acceptanceCriteriaItems?.[0]?.text).toBe("Stay independent");
+			expect(secondActive[0]?.workflowHistory?.[0]?.checked?.ac).toEqual([1]);
+			expect((await filesystem.loadTask("TASK-1"))?.acceptanceCriteriaItems?.[0]?.text).toBe("Stay independent");
+			expect(parseSpy).toHaveBeenCalledTimes(2);
 			expect(secondArchived[0]?.assignee).toEqual(["@owner"]);
 		} finally {
 			parseSpy.mockRestore();
@@ -95,7 +96,7 @@ describe("FileSystem task parse cache", () => {
 		expect(Buffer.byteLength(replacement)).toBe(Buffer.byteLength(original));
 		const taskPath = join(filesystem.tasksDir, "task-1 - Stable path.md");
 		await Bun.write(taskPath, original);
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			expect((await filesystem.listTasks())[0]?.title).toBe("Alpha");
@@ -118,7 +119,7 @@ describe("FileSystem task parse cache", () => {
 		const original = serializeTask(task("TASK-1", "Valid task"));
 		const taskPath = join(filesystem.tasksDir, "task-1 - Valid task.md");
 		await Bun.write(taskPath, original);
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			expect(await filesystem.listTasks()).toHaveLength(1);
@@ -140,7 +141,7 @@ describe("FileSystem task parse cache", () => {
 		const original = serializeTask(task("TASK-1", "Original task"));
 		const taskPath = join(filesystem.tasksDir, "task-1 - Reused path.md");
 		await Bun.write(taskPath, original);
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			expect(await filesystem.listTasks()).toHaveLength(1);
@@ -157,7 +158,7 @@ describe("FileSystem task parse cache", () => {
 
 	it("clears parsed tasks when the configured backlog root changes", async () => {
 		await filesystem.saveTask(task("TASK-1", "Primary root"));
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			expect((await filesystem.listTasks())[0]?.title).toBe("Primary root");
@@ -187,7 +188,7 @@ describe("FileSystem task parse cache", () => {
 			const content = readCount++ === 0 ? olderRead.promise : readCount === 2 ? newerRead.promise : replacement;
 			return { text: async () => await content } as ReturnType<typeof Bun.file>;
 		}) as typeof Bun.file);
-		const parseSpy = spyOn(markdownParser, "parseTask");
+		const parseSpy = spyOn(markdownParser, "parseTaskSummary");
 
 		try {
 			const older = harness.readParsedTaskFile(taskPath);
