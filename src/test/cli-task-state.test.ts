@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../index.ts";
@@ -25,6 +25,107 @@ describe("CLI Integration", () => {
 
 			const core = new Core(TEST_DIR);
 			await initializeFilesystemTestProject(core, "Archive Test Project");
+		});
+
+		it.each(["standard filenames", "renamed files", "a damaged sibling"])(
+			"scans once and skips unrelated bodies with %s",
+			async (scenario) => {
+				const core = new Core(TEST_DIR);
+				const first = await core.createTaskFromInput({ title: "Prerequisite", description: "Prerequisite details" });
+				const second = await core.createTaskFromInput({
+					title: "Selected",
+					description: "Selected details",
+					dependencies: ["TASK-1"],
+				});
+				await core.createTaskFromInput({ title: "Dependent", dependencies: ["TASK-2"] });
+				await core.createTaskFromInput({ title: "Unrelated", description: "Unrelated details" });
+				if (scenario === "a damaged sibling") {
+					await Bun.write(
+						join(core.fs.tasksDir, "task-5 - Invalid.md"),
+						"---\nid: TASK-5\ntitle: Invalid\ndependencies: [{id: TASK-1}]\n---\n",
+					);
+				}
+				if (scenario === "renamed files") {
+					if (!first.filePath || !second.filePath) throw new Error("Missing task files");
+					await rename(first.filePath, join(core.fs.tasksDir, "task-91 - Other.md"));
+					await rename(second.filePath, join(core.fs.tasksDir, "task-92 - Other.md"));
+				}
+
+				// Instrument the source CLI so the spies and the command use the same module instances.
+				const preload = join(TEST_DIR, "measure.ts");
+				await Bun.write(
+					preload,
+					`import { spyOn } from "bun:test";
+				import { FileSystem } from ${JSON.stringify(import.meta.resolve("../file-system/operations.ts"))};
+				import * as markdown from ${JSON.stringify(import.meta.resolve("../markdown/structured-sections.ts"))};
+				const scans = spyOn(FileSystem.prototype, "readWorkingCopyTaskLists");
+				const bodies = spyOn(markdown, "getStructuredSections");
+				process.on("exit", () => console.error(JSON.stringify({
+					scans: scans.mock.calls.length,
+					unrelated: bodies.mock.calls.some(([body]) => body.includes("Unrelated details") ||
+						(!process.argv.includes("archive") && body.includes("Prerequisite details"))),
+				})));`,
+				);
+
+				const cli = join(import.meta.dir, "../cli.ts");
+				const measurements = [];
+				for (const args of [
+					["view", "2", "--plain"],
+					["edit", "TASK-2", "--priority", "high"],
+					["archive", "1"],
+					["demote", "TASK-2"],
+				]) {
+					const result = await $`bun --preload ${preload} ${cli} task ${args}`.cwd(TEST_DIR).nothrow().quiet();
+					expect(result.exitCode, result.stderr.toString()).toBe(0);
+					measurements.push(JSON.parse(result.stderr.toString()));
+				}
+				expect(measurements).toEqual(Array(4).fill({ scans: 1, unrelated: false }));
+				expect((await core.fs.loadTask("TASK-3"))?.dependencies).toEqual(["DRAFT-1"]);
+				expect((await core.fs.loadDraft("DRAFT-1"))?.description).toBe("Selected details");
+			},
+		);
+
+		it.each(["new file", "in-place edit"])("detects duplicate IDs introduced before locking (%s)", async (change) => {
+			const core = new Core(TEST_DIR);
+			const { filePath } = await core.createTaskFromInput({ title: "Target" }, false);
+			const other = await core.createTaskFromInput({ title: "Second" }, false);
+			const otherPath = other.filePath;
+			if (!filePath || !otherPath) throw new Error("Missing task file");
+			const original = core.fs.withTaskLocks.bind(core.fs);
+			core.fs.withTaskLocks = async (tasks, run) => {
+				if (change === "new file") {
+					await Bun.write(join(core.fs.tasksDir, "task-01 - Duplicate.md"), Bun.file(filePath));
+				} else {
+					const times = await stat(otherPath);
+					const text = await Bun.file(otherPath).text();
+					await writeFile(otherPath, text.replace("TASK-2", "TASK-1"));
+					await utimes(otherPath, times.atime, times.mtime);
+				}
+				return original(tasks, run);
+			};
+
+			await expect(core.demoteTask("1", false)).rejects.toThrow("ambiguous");
+			expect(await Bun.file(filePath).exists()).toBe(true);
+			expect(await core.fs.listDrafts()).toHaveLength(0);
+		});
+
+		it("keeps a dependent's latest text when relinking it during demotion", async () => {
+			const core = new Core(TEST_DIR);
+			await core.createTaskFromInput({ title: "Target" }, false);
+			const { filePath } = await core.createTaskFromInput(
+				{ title: "Dependent", dependencies: ["TASK-1"], description: "First text" },
+				false,
+			);
+			if (!filePath) throw new Error("Missing dependent file");
+			const original = core.fs.withTaskLocks.bind(core.fs);
+			core.fs.withTaskLocks = async (tasks, run) => {
+				const text = await Bun.file(filePath).text();
+				await Bun.write(filePath, text.replace("First text", "Later text"));
+				return original(tasks, run);
+			};
+
+			await core.demoteTask("1", false);
+			expect(await core.fs.loadTask("2")).toMatchObject({ description: "Later text", dependencies: ["DRAFT-1"] });
 		});
 
 		it("should archive a task", async () => {

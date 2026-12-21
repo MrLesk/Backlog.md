@@ -96,7 +96,7 @@ export async function validateDependencies(
 		if (target && taskIdsEqual(resolved, target.id)) {
 			throw new Error(`Task ${target.id} cannot depend on itself ("${dependency.trim()}" names this task).`);
 		}
-		const resolution = view.identityIndex?.resolveForRead(resolved);
+		const resolution = view.identityIndex?.resolveSummary(resolved);
 		if (resolution?.status === "ambiguous") throw new AmbiguousTaskIdError(resolved, resolution.candidates);
 		// Equivalent spellings of one task (1 and BACK-1) must not persist twice.
 		if (!valid.some((existing) => taskIdsEqual(existing, resolved))) {

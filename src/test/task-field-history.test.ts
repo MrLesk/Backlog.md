@@ -58,6 +58,39 @@ ${body}
 		await safeCleanup(dir);
 	});
 
+	it("refuses an edit when the checkout switches during fetch even if the task is identical", async () => {
+		const config = await core.fs.loadConfig();
+		const task = await core.fs.loadTask("1");
+		if (!config || !task?.revision) throw new Error("Missing local task or configuration");
+		await core.fs.saveConfig({ ...config, remoteOperations: true });
+		const fetch = spyOn(core.gitOps, "fetch").mockImplementation(async () => {
+			await $`git switch main`.cwd(dir).quiet();
+		});
+		try {
+			await expect(
+				core.editTaskOrDraft("TASK-1", { title: "Edited", expectedRevision: task.revision }, false),
+			).rejects.toThrow("checkout changed");
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect((await core.fs.loadTask("1"))?.revision).toBe(task.revision);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
+	it("keeps the local archive refusal when another branch supplies the displayed contents", async () => {
+		await mkdir(core.fs.archiveTasksDir, { recursive: true });
+		const archived = join(core.fs.archiveTasksDir, "task-1 - History.md");
+		await rename(path, archived);
+		path = archived;
+		await commit(1, "To Do");
+		await $`git branch local-archive`.cwd(dir).quiet();
+		await commit(2, "To Do", [], "## Description\n\nBranch text");
+		await $`git switch local-archive`.cwd(dir).quiet();
+
+		expect(await core.getTask("1")).toMatchObject({ description: "Branch text", source: "archived" });
+		await expect(core.demoteTask("1", false)).rejects.toThrow("backlog task restore TASK-1");
+	});
+
 	it("resolves body changes for list rows without parsing details until a search needs them", async () => {
 		await commit(1, "To Do", [], "## Description\n\nObsolete");
 		await commit(2, "To Do", [], "## Description\n\nZanzibar\n\n## Acceptance Criteria\n\n- [x] #1 Reviewed");

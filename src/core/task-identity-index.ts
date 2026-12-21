@@ -390,6 +390,12 @@ export class TaskIdentityIndex {
 	}
 
 	resolveForRead(taskId: string): TaskIdentityResolution {
+		const result = this.resolveSummary(taskId);
+		return result.status === "found" ? { status: "found", task: taskWithDetails(result.task) } : result;
+	}
+
+	/** Resolve identity and branch fields without interpreting the Markdown sections. */
+	resolveSummary(taskId: string): TaskIdentityResolution {
 		const groups = this.getGroups(taskId);
 		if (groups.length === 0) return { status: "not-found" };
 		if (groups.length > 1) return { status: "ambiguous", candidates: this.candidatesAcrossGroups(groups) };
@@ -397,7 +403,7 @@ export class TaskIdentityIndex {
 		const candidates = this.ambiguousCandidates(group);
 		if (candidates.length > 0) return { status: "ambiguous", candidates };
 		const tasks = this.tasksForGroups(groups, true).filter((task) => taskIdsEqual(task.id, taskId));
-		return tasks[0] ? { status: "found", task: taskWithDetails(tasks[0]) } : { status: "not-found" };
+		return tasks[0] ? { status: "found", task: tasks[0] } : { status: "not-found" };
 	}
 
 	/**

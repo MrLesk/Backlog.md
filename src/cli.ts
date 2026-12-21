@@ -44,7 +44,7 @@ import { pickTaskForEditWizard, runTaskCreateWizard, runTaskEditWizard } from ".
 import { watchTaskLists } from "./commands/watch-json.ts";
 import { registerWorkspaceCommands, resolveWorkspaceTarget } from "./commands/workspace.ts";
 import { DEFAULT_DIRECTORIES, DEFAULT_FILES, DEFAULT_INIT_CONFIG, DEFAULT_STATUSES } from "./constants/index.ts";
-import type { TaskEditResult } from "./core/backlog.ts";
+import type { TaskEditResult, TaskSelection } from "./core/backlog.ts";
 import {
 	CONTENT_RECORD_WORDS,
 	describeContentRecordChange,
@@ -2540,7 +2540,8 @@ type EditCommandTarget = {
 	resolve: (core: Core, idOrSelectedPath: string, status?: string) => Promise<Task | null>;
 	listCandidates: (core: Core) => Promise<Task[]>;
 	selectionValue: (candidate: Task) => string;
-	update: (core: Core, existing: Task, input: TaskUpdateInput) => Promise<TaskEditResult>;
+	prepare?: (core: Core, id: string) => Promise<TaskSelection | null>;
+	update: (core: Core, existing: Task, input: TaskUpdateInput, selection?: TaskSelection) => Promise<TaskEditResult>;
 	notFoundMessage: (id: string) => string;
 };
 
@@ -2551,7 +2552,8 @@ const taskEditTarget: EditCommandTarget = {
 	resolve: (core, id, status) => (status && isDraftId(id) ? draftEditTarget.resolve(core, id) : core.getTask(id)),
 	listCandidates: (core) => core.queryTasks(),
 	selectionValue: (candidate) => candidate.id,
-	update: (core, existing, input) => core.editTaskOrDraft(existing.id, input),
+	prepare: (core, id) => core.prepareTaskEdit(id),
+	update: (core, existing, input, selection) => core.editTaskOrDraft(selection ?? existing.id, input),
 	notFoundMessage: (id) => `Task ${id} not found. ${LOCAL_TASK_LOOKUP_HINT}`,
 };
 
@@ -2609,10 +2611,10 @@ async function runEditCommand(target: EditCommandTarget, requestedIds: string[] 
 	let changesMayBeApplied = false;
 	const trackedTarget: EditCommandTarget = {
 		...target,
-		async update(core, existing, input) {
+		async update(core, existing, input, selection) {
 			const before = await read(existing.filePath);
 			try {
-				const updated = await target.update(core, existing, input);
+				const updated = await target.update(core, existing, input, selection);
 				changesMayBeApplied = true;
 				return updated;
 			} catch (error) {
@@ -2749,11 +2751,15 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 
 	// Resolve every listed ID first so an unresolvable or ambiguous ID is reported as its own failure
 	// instead of aborting the tasks that did resolve. A single ID keeps the original one-error output.
+	// Only a single non-interactive edit can carry its scan straight through to the lock.
+	let selection: TaskSelection | undefined;
 	const resolvedTasks: Task[] = [];
 	const editFailures: Array<{ taskId: string; message: string }> = [];
 	for (const requestedId of taskIds) {
 		try {
-			const loaded = await target.resolve(core, requestedId, options.status);
+			const prepare = taskIds.length === 1 && !isDraftId(requestedId) ? target.prepare : undefined;
+			if (prepare) selection = (await prepare(core, requestedId)) ?? undefined;
+			const loaded = prepare ? selection?.task : await target.resolve(core, requestedId, options.status);
 			// Under a custom prefix, a bare number is an alias the pre-resolution dedup cannot see
 			// ("7" and "BACK-7"), so the resolved identity is the last line of defense against
 			// editing the same task twice.
@@ -3057,12 +3063,10 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		editArgs.definitionOfDoneUncheck = uncheckDod;
 	}
 
-	const edit = (task: Task) =>
-		target.update(core, task, {
-			...buildTaskUpdateInput(editArgs),
-			force: options.force,
-			takeOver: options.takeOver,
-		});
+	const edit = (task: Task) => {
+		const input = { ...buildTaskUpdateInput(editArgs), force: options.force, takeOver: options.takeOver };
+		return target.update(core, task, input, selection);
+	};
 	if (taskIds.length === 1) {
 		let updatedTask: TaskEditResult;
 		try {
@@ -3420,18 +3424,17 @@ addHelpSchema(taskCmd.command("archive <taskId>"), {
 	.action(async (taskId: string) => {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
-		const task = await core.getTask(taskId);
-		if (!task || !(await core.archiveTask(task.id))) {
+		const moved = await core.archiveTaskWithDestination(taskId);
+		if (!moved) {
 			console.error(`${taskNotFoundMessage(taskId)} ${LOCAL_TASK_LOOKUP_HINT}`);
 			process.exitCode = 1;
 			return;
 		}
-		const moved = await core.loadTaskById(task.id, { includeCrossBranch: false });
 		const folder =
-			moved && core.filesystem.isTaskInCompletedDir(moved)
+			moved.destination === "completed"
 				? `${core.filesystem.backlogDirName}/completed/`
 				: `${core.filesystem.backlogDirName}/archive/tasks/`;
-		console.log(`Archived task ${task.id} (${folder})`);
+		console.log(`Archived task ${moved.id} (${folder})`);
 	});
 
 addHelpSchema(taskCmd.command("delete <taskId>"), {
@@ -3511,11 +3514,10 @@ addHelpSchema(taskCmd.command("demote <taskId>"), {
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		try {
-			const task = await core.getTask(taskId);
-			const demotion = task ? await core.demoteTask(task.id) : null;
-			if (task && demotion) {
-				console.log(`Demoted task ${task.id} to draft ${demotion.task.id}`);
-				const cleanupMessage = formatVacatedIdCleanupMessage(task.id, demotion);
+			const demotion = await core.demoteTask(taskId);
+			if (demotion) {
+				console.log(`Demoted task ${demotion.previousId} to draft ${demotion.task.id}`);
+				const cleanupMessage = formatVacatedIdCleanupMessage(demotion.previousId, demotion);
 				if (cleanupMessage) {
 					console.log(cleanupMessage);
 				}
