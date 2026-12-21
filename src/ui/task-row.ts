@@ -1,5 +1,6 @@
 import blessed, { visibleWidth } from "neo-neo-bblessed";
 import type { Task } from "../types/index.ts";
+import { summarizeSubtaskProgress, type TaskHierarchy } from "../utils/task-subtasks.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
 import { formatAcceptanceCriteriaProgress } from "./acceptance-criteria-progress.ts";
@@ -26,12 +27,50 @@ function taskContext(task: Task): string {
 
 type TaskRowOptions = {
 	width: number;
+	hierarchy: TaskHierarchy;
+	statuses: readonly string[];
 	dateFormat?: string;
-} & ({ view: "board" } | { view: "list"; statuses: string[]; priorities: string[] });
+} & ({ view: "board"; cardHeight: number } | { view: "list"; priorities: string[] });
+
+function clipTitle(title: string, width: number): string {
+	if (width <= 0) return "";
+	if (blessed.unicode.stringDisplayWidth(title) <= width) return title;
+	return `${blessed.unicode.sliceByDisplayWidth(title, width - 1).text.trimEnd()}…`;
+}
+
+function titleWithContext(task: Task, title: string, room: number): string {
+	const context = taskContext(task);
+	if (context && blessed.unicode.stringDisplayWidth(title) + visibleWidth(context) <= room) return title + context;
+	return clipTitle(title, room);
+}
+
+function twoLineCard(
+	task: Task,
+	width: number,
+	idWidth: number,
+	moving: boolean,
+	counts: string,
+	metadata: string,
+): string {
+	const marker = moving ? "► " : "";
+	const left = Math.max(idWidth, visibleWidth(counts), marker.length + task.id.length);
+	const room = width - left - 1;
+	const arrow = task.parentTaskId ? "↳ " : "";
+
+	const first = blessed.unicode.sliceByDisplayWidth(task.title, Math.max(0, room - arrow.length)).text;
+	const split = first.length < task.title.length && task.title[first.length] !== " " ? first.lastIndexOf(" ") : -1;
+	const head = split > 0 ? first.slice(0, split) : first;
+	const tail = task.title.slice(head.length).trimStart();
+
+	const id = `${marker}{bold}${task.id}{/bold}`;
+	const extra = visibleWidth(metadata) + blessed.unicode.stringDisplayWidth(tail) <= room ? metadata : "";
+	const second = titleWithContext(task, tail, room - visibleWidth(extra)) + extra;
+	return `${pad(id, left)}${arrow}${head.trimEnd()}\n${pad(counts, left)}${second}`;
+}
 
 /** Keep IDs aligned and leave room for the start of the title before spending cells on metadata. */
 export function createTaskRowFormatter(tasks: Task[], options: TaskRowOptions) {
-	const progressWidth = widestSegment(tasks, formatAcceptanceCriteriaProgress);
+	const progressWidth = options.view === "list" ? widestSegment(tasks, formatAcceptanceCriteriaProgress) : 0;
 	const fullStatus = (task: Task) =>
 		options.view === "list" ? formatColoredStatus(task.status, isTerminalStatus(task.status, options.statuses)) : "";
 	const statusWidth = options.view === "list" ? widestSegment(tasks, fullStatus) : 0;
@@ -39,7 +78,7 @@ export function createTaskRowFormatter(tasks: Task[], options: TaskRowOptions) {
 	const separatorWidth = 3;
 	const titlePreview = 10;
 	const progressCells = progressWidth ? progressWidth + 1 : 0;
-	const idWidth = options.view === "list" ? widestSegment(tasks, (task) => task.id) : 0;
+	const idWidth = widestSegment(tasks, (task) => task.id);
 	const roomForStatus = options.width - progressCells - idWidth - separatorWidth - titlePreview;
 	const compact = statusWidth + 1 > roomForStatus;
 
@@ -51,25 +90,45 @@ export function createTaskRowFormatter(tasks: Task[], options: TaskRowOptions) {
 	}
 
 	return (task: Task, moving = false) => {
-		const prefix = statusLabel(task) + pad(formatAcceptanceCriteriaProgress(task), progressWidth);
+		const children = options.hierarchy.subtasksOf(task);
+		const summary = summarizeSubtaskProgress(children, options.statuses);
+		const progress = summary ? `{cyan-fg}↳{/cyan-fg}${summary.completed}/${summary.total}` : "";
+		const criteria = formatAcceptanceCriteriaProgress(task);
 		const type = formatTaskTypeBadge(task.type);
 		const due = task.dueDate
 			? ` {gray-fg}(due ${formatUtcDateForDisplay(task.dueDate, { dateFormat: options.dateFormat })}){/}`
 			: "";
 		const metadata = (type ? ` ${type}` : "") + due;
-		const marker = options.view === "list" ? formatPriorityMarker(task.priority, options.priorities) || "-" : "-";
+		const boardCounts = [progress, criteria].filter(Boolean).join(" ");
+		if (options.view === "board" && options.cardHeight === 2) {
+			// A deep ID can use extra space on its own card without squeezing the entire column.
+			const alignedWidth = Math.min(idWidth, options.width - titlePreview - 1);
+			const card = twoLineCard(task, options.width, alignedWidth, moving, boardCounts, metadata);
+			if (moving) return `{magenta-fg}${card}{/}`;
+			return task.branch ? `{gray-fg}${card}{/}` : card;
+		}
+
+		const child = options.view === "list" && task.parentTaskId ? "{cyan-fg}↳{/cyan-fg} " : "";
+		const prefix = statusLabel(task) + pad(criteria, progressWidth) + child;
+		const suffix = options.view === "board" ? boardCounts : progress;
+		const boardMarker = task.parentTaskId ? "↳" : "-";
+		const marker =
+			options.view === "list" ? formatPriorityMarker(task.priority, options.priorities) || "-" : boardMarker;
 		const id = `{bold}${task.id}{/bold}`;
-		const available = options.width - visibleWidth(prefix + id) - separatorWidth - (moving ? 2 : 0);
+		const available =
+			options.width -
+			visibleWidth(prefix + id) -
+			separatorWidth -
+			(moving ? 2 : 0) -
+			(suffix ? visibleWidth(suffix) + 1 : 0);
 		const titleWidth = blessed.unicode.stringDisplayWidth(task.title);
 		const metadataWidth = visibleWidth(metadata);
 		const showMetadata = metadataWidth + Math.min(titlePreview, titleWidth) <= available;
 		const room = available - (showMetadata ? metadataWidth : 0);
 		// Avoid word wrapping, which can hide the entire last word of a one-line row.
-		const title =
-			titleWidth > room
-				? `${blessed.unicode.sliceByDisplayWidth(task.title, room - 1).text.trimEnd()}…`
-				: task.title + taskContext(task);
-		const content = `${id}${showMetadata ? metadata : ""} ${marker} ${title}`;
+		const title = titleWithContext(task, task.title, room);
+		const label = `${id}${showMetadata ? metadata : ""} ${marker} ${title}`;
+		const content = suffix ? label + " ".repeat(Math.max(1, room - visibleWidth(title) + 1)) + suffix : label;
 
 		// The prefix's color reset must stay outside the move and cross-branch styles.
 		if (moving) return `${prefix}{magenta-fg}► ${content}{/}`;
