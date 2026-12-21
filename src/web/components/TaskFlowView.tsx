@@ -5,6 +5,9 @@ import type { Task } from "../../types";
 import { useI18n } from "../contexts/I18nContext";
 import { CARD_HEIGHT, CARD_WIDTH, layoutFlow } from "../lib/flow-layout";
 import { taskLinkLabel } from "../lib/task-links";
+import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
+import OpenQuestionsMark from "./OpenQuestionsMark";
+import PriorityBars from "./PriorityBars";
 import TaskLink from "./TaskLink";
 import { Button } from "./ui";
 
@@ -19,6 +22,10 @@ interface FlowProps {
 export default function TaskFlowView({ tasks, visibleTasks, priorities, project, filter }: FlowProps) {
 	const { t, tPlural } = useI18n();
 	const items = useMemo(() => tasks.filter((task): task is TaskListItem => "flow" in task && Boolean(task.flow)), [tasks]);
+	const tasksById = useMemo(() => {
+		const unambiguous = items.filter((task) => !task.flow?.ambiguous);
+		return new Map(unambiguous.map((task) => [task.id, task]));
+	}, [items]);
 	const visible = useMemo(() => new Set(visibleTasks.map((task) => task.id)), [visibleTasks]);
 	const { nodes, recommendedId } = useMemo(() => buildTaskFlow(items, visible, priorities), [items, visible, priorities]);
 	const [selectedId, setSelectedId] = useState<string>();
@@ -30,9 +37,21 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 	const selected = cardNodes.find((node) => node.id === selectedId)
 		?? cardNodes.find((node) => node.id === recommendedId)
 		?? cardNodes[0];
+	const selectedTask = selected && tasksById.get(selected.id);
 	const path = useMemo(() => selected ? graph.selectedPath(selected.id) : new Set<string>(), [graph, selected]);
 	const ready = nodes.filter((node) => node.step === 0 && !node.started).length;
 	const active = nodes.filter((node) => node.step === 0 && node.started).length;
+
+	function indicators(node: FlowNode, density: "card" | "list") {
+		const task = tasksById.get(node.id);
+		if (!task) return null;
+		return (
+			<>
+				{task.priority && <PriorityBars priority={task.priority} priorities={priorities} />}
+				<AcceptanceCriteriaProgress task={task} density={density} />
+			</>
+		);
+	}
 
 	const rows = compact && (
 		<ul className="divide-y divide-line-soft bg-surface">
@@ -44,6 +63,7 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 						<span className="max-w-1/3 truncate font-mono text-xs text-ink-2">{node.id}</span>
 						<span className="order-last min-w-0 basis-full font-medium text-ink [overflow-wrap:anywhere] @lg:order-none @lg:basis-0 @lg:grow">{node.title}</span>
 						{ready > 1 && node.id === recommendedId && <span className="text-xs text-accent-text">{t("flow.suggested")}</span>}
+						{indicators(node, "list")}
 						<span className="ml-auto max-w-1/3 truncate text-xs text-ink-2">{node.started ? node.status : t("tasks.ready")}</span>
 					</TaskLink>
 				</li>
@@ -81,11 +101,12 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 			>
 				<span className="flex items-center gap-1.5 text-[11px] text-ink-2">
 					<span className="flow-dot" data-status={state} />
-					<span className="font-mono truncate">{node.id}</span>
-					{node.outsideScope && <span className="ml-auto truncate text-you">{t("flow.outside")}</span>}
+					<span className="mr-auto font-mono truncate">{node.id}</span>
 					<span className="sr-only">{label}</span>
+					{indicators(node, "card")}
 				</span>
 				<span className="line-clamp-2 break-words">{node.title ?? t("flow.ambiguous")}</span>
+				{node.outsideScope && <span className="flow-outside truncate text-[11px] text-you">{t("flow.outside")}</span>}
 				{node.blockers.length > 0 && (
 					<span className="flow-needs text-xs text-ink-3">{t("taskDetails.blockedBy", { ids: node.blockers.join(", ") })}</span>
 				)}
@@ -166,7 +187,13 @@ export default function TaskFlowView({ tasks, visibleTasks, priorities, project,
 								{selected.id} · {selected.title} ↗
 							</TaskLink>
 						)}
-						<div className="mt-1 text-xs text-ink-2">{showReason(selected)}</div>
+						<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
+							<span>{showReason(selected)}</span>
+							{selectedTask && selectedTask.assignee.length > 0 && (
+								<span>{t("tasks.assigneeChipValue", { value: selectedTask.assignee.join(", ") })}</span>
+							)}
+							{selectedTask && <OpenQuestionsMark task={selectedTask} />}
+						</div>
 					</div>
 					{blocker && <Button onClick={() => show(blocker)}>{t("flow.showBlocker")}</Button>}
 				</div>

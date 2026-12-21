@@ -175,7 +175,10 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 		const name = projectIdFromPath(url.pathname) === "root" ? "Child" : "Platform";
 		const statuses = ["To Do", "Done"];
 		const tasks = [
-			{ id: "TASK-1", title: name + " launch", dependencies: [] },
+			{
+				id: "TASK-1", title: name + " launch", dependencies: [],
+				acceptanceCriteriaItems: [{ index: 1, text: "Approved", checked: name === "Child" }],
+			},
 			...(name === "Child" ? [
 				{ id: "TASK-2", title: "Build", dependencies: [] },
 				{ id: "TASK-3", title: "Ship", dependencies: ["TASK-2"] },
@@ -213,6 +216,10 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 		const click = (name: string) => act(() => buttons().find((button) => button.textContent?.includes(name))!.click());
 		await click("Flow");
 		checkOwners();
+		for (const link of mount.querySelectorAll<HTMLAnchorElement>('main a[href*="/TASK-1/"]')) {
+			const child = overviewTaskProject(new URL(link.href)) === "root";
+			expect(link.querySelector('[role="progressbar"]')?.textContent).toBe(child ? "1/1" : "0/1");
+		}
 		expect(mount.querySelector("main")?.textContent).toContain("2 Ready");
 		expect(buttons().some((button) => button.textContent?.includes("launch"))).toBe(false);
 		await click("Ship");

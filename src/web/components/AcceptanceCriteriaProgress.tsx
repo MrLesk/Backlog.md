@@ -31,6 +31,7 @@ export function ProgressRing({ done, total, label, title, density }: ProgressRin
 			aria-valuemin={0}
 			aria-valuemax={total}
 			aria-valuenow={done}
+			aria-valuetext={title}
 			title={title}
 		>
 			<svg className={`-rotate-90 shrink-0 ${density === "card" ? "h-3 w-3" : "h-3.5 w-3.5"}`} viewBox="0 0 12 12" aria-hidden="true">
