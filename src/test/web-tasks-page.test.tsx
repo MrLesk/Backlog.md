@@ -256,9 +256,20 @@ describe("Tasks page layouts", () => {
 	});
 
 	it("traces an outside blocker in milestone Flow and selects the newly ready task when the blocker finishes", async () => {
-		const start = createTask({ id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress" });
+		const start = createTask({
+			id: "task-1", title: "Prepare", milestone: "m-1", status: "In Progress",
+			priority: "now", assignee: ["@alice", "@bob"],
+			questions: [{ index: 1, body: "Which version?", createdDate: "2026-01-02" }],
+			acceptanceCriteriaItems: [
+				{ index: 1, text: "Build", checked: true },
+				{ index: 2, text: "Test", checked: false },
+			],
+		});
 		const finish = createTask({ id: "task-2", title: "Ship", milestone: "m-2", dependencies: [start.id] });
-		const data = (tasks: Task[]) => ({ tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }) });
+		const data = (tasks: Task[]) => ({
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES }).map(taskRow),
+			priorities: ["now", "later"],
+		});
 		const container = renderPage("/tasks?milestone=m-2", data([start, finish]));
 		await click(layoutLink(container, "Flow"));
 		expect(window.location.search).toBe("?milestone=m-2");
@@ -266,15 +277,36 @@ describe("Tasks page layouts", () => {
 		const ship = () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.includes("Ship"));
 		const target = ship();
 		if (!target) throw new Error("Missing dependent");
+		const blocker = container.querySelector('button[title="Prepare"]');
+		expect(blocker?.querySelector('[role="progressbar"]')?.textContent).toBe("1/2");
+		expect(blocker?.querySelector('[aria-label="now priority"]')).toBeTruthy();
+		expect(target.querySelector('[role="progressbar"]')).toBeNull();
 		await click(target);
+		expect(container.textContent).not.toContain("@alice");
 		await click(button(container, "Show blocker"));
 		const selectedId = () => idOf(container.querySelector("a[aria-label^='Open ']")?.getAttribute("aria-label") ?? null);
 		expect(selectedId()).toBe(start.id);
+		expect(container.textContent).toContain("@alice, @bob");
+		expect(container.querySelector('[aria-label="1 open question"]')).toBeTruthy();
 
 		renderTaskRoutes(data([{ ...start, status: "Done" }, finish]));
 		expect(container.textContent).not.toContain("Prepare");
 		expect(ship()?.getAttribute("aria-pressed")).toBe("true");
 		expect(selectedId()).toBe(finish.id);
+	});
+
+	it("does not attribute progress or an assignee to an ambiguous Flow task", () => {
+		const tasks = [createTask({
+			id: "TASK-1",
+			assignee: ["@alice"],
+			acceptanceCriteriaItems: [{ index: 1, text: "Build", checked: true }],
+		})];
+		const page = renderPage("/flow", {
+			tasks: withReadiness(tasks, { tasks, archivedTasks: [], statuses: STATUSES, ambiguousIds: new Set(["TASK-1"]) }),
+		});
+		expect(page.textContent).toContain("Ambiguous task ID");
+		expect(page.querySelector('[role="progressbar"]')).toBeNull();
+		expect(page.textContent).not.toContain("@alice");
 	});
 
 	it("keeps the Flow milestone picker available to recover from no matches without clearing other filters", async () => {

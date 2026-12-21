@@ -90,6 +90,12 @@
     display: none;
 }
 
+.flow-card:has(.flow-outside) {
+    gap: 2px;
+    padding-block: 5px;
+    line-height: 16px;
+}
+
 .flow-detail {
     overflow-wrap: anywhere;
 }
@@ -105,7 +111,7 @@
         display: block;
     }
 
-    .flow-map svg {
+    .flow-map > svg {
         display: none;
     }
 
