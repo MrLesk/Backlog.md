@@ -4,8 +4,8 @@ import { type TranslateFn, useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
 import type { ProjectRecordScope } from "../lib/api";
 import { createRecordUrlPath } from "../utils/urlHelpers";
-import PropertySelect from "./PropertySelect";
 import { RecordIndexLink, RecordLink } from "./RecordProjects";
+import SelectPopover from "./ui/SelectPopover";
 
 const standardStatuses = new Map<string, { label: string; labelKey: TranslationKey; badge: string }>([
 	["proposed", { label: "Proposed", labelKey: "decisions.statusProposed", badge: "border-you/30 bg-you-bg text-you" }],
@@ -75,10 +75,11 @@ interface DecisionStatusSelectProps {
 	ref?: Ref<HTMLButtonElement>;
 }
 
-/**
- * The Status control of the decision page, the same while reading and editing: the status's badge over a native select
- * of the configured statuses by label (PropertySelect).
- */
+function statusBadgeClass(status: string): string {
+	const colors = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
+	return `inline-flex items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${colors}`;
+}
+
 export function DecisionStatusSelect({
 	stored,
 	value = stored,
@@ -99,7 +100,7 @@ export function DecisionStatusSelect({
 	const choices = statuses.includes(storedChoice) ? statuses : [storedChoice, ...statuses];
 	return (
 		<>
-			<PropertySelect
+			<SelectPopover
 				ref={ref}
 				label={t("decisions.decisionStatus")}
 				value={configuredDecisionStatus(value, statuses)}
@@ -108,9 +109,11 @@ export function DecisionStatusSelect({
 				saving={saving}
 				describedBy={describedBy}
 				invalid={invalid}
+				showCaret
+				triggerClassName={`${statusBadgeClass(value)} min-h-[26px] min-w-0 text-left hover:border-ink-3 focus-ring aria-disabled:opacity-60 [&>svg]:text-current`}
 			>
-				<DecisionStatusBadge status={value} label={choiceLabel(value)} caret />
-			</PropertySelect>
+				<span className="min-w-0 wrap-anywhere">{choiceLabel(value)}</span>
+			</SelectPopover>
 			{loadError && (
 				<p role="alert" className="basis-full text-xs text-blocked">
 					{loadError}
@@ -120,44 +123,9 @@ export function DecisionStatusSelect({
 	);
 }
 
-/**
- * With a caret, the badge is the face of the Status control that changes the status. It is then as tall as the other
- * faces of property fields (20px), so the field's frame keeps a gap around it on hover and focus. A label replaces the
- * status's own only on the choice that has no status, a new decision's default.
- */
-export function DecisionStatusBadge({
-	status,
-	label,
-	caret = false,
-}: {
-	status: string;
-	label?: string;
-	caret?: boolean;
-}) {
+export function DecisionStatusBadge({ status }: { status: string }) {
 	const { t } = useI18n();
-	const resolvedLabel = label ?? decisionStatusLabel(status, t);
-	const badge = standardStatuses.get(status.toLowerCase())?.badge ?? "border-line text-ink-2";
-	return (
-		<span
-			className={`inline-flex ${caret ? "min-h-5" : "min-h-6"} items-center gap-1.5 rounded-[7px] border px-[9px] text-xs font-medium ${badge}`}
-		>
-			{resolvedLabel}
-			{caret && (
-				<svg
-					viewBox="0 0 16 16"
-					className="size-3.5 shrink-0"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.5"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="m4 6 4 4 4-4" />
-				</svg>
-			)}
-		</span>
-	);
+	return <span className={`${statusBadgeClass(status)} min-h-6`}>{decisionStatusLabel(status, t)}</span>;
 }
 
 /** The small shapes distinguish the four standard decision statuses even when the label column does not fit. */
