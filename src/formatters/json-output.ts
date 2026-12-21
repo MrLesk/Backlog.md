@@ -33,7 +33,7 @@ import { sortByTaskId } from "../utils/task-sorting.ts";
  */
 export const JSON_SCHEMA_VERSION = 2;
 
-/** The compact fields of a task-shaped list entry. Draft list entries use them as is; task entries add `isReady`. */
+/** Fields shared by draft and task list entries. Only tasks carry readiness and feedback flags. */
 type CompactTaskJson = {
 	id: string;
 	title: string;
@@ -64,6 +64,7 @@ type TaskSummaryJson = CompactTaskJson & {
 	 * the task is on the board in its initial status and every dependency resolved to a completed task.
 	 */
 	isReady: boolean;
+	isBlocked: boolean;
 	needsFeedback: boolean;
 };
 
@@ -104,7 +105,7 @@ type TaskDetailsJson = TaskSummaryJson & {
 	 * own list of direct dependency IDs, unchanged.
 	 */
 	dependencyGraph: DependencyGraphJson;
-	/** Why `isReady` above reads the way it does, from the same derivation. */
+	/** Explains the top-level `isReady` and `isBlocked` values. */
 	readiness: TaskReadiness;
 	documentation: string[];
 	decisions: string[];
@@ -214,7 +215,12 @@ export function toCompactTaskJson(task: Task): CompactTaskJson {
 }
 
 export function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
-	return { ...toCompactTaskJson(task), isReady: task.isReady, needsFeedback: needsFeedback(task) };
+	return {
+		...toCompactTaskJson(task),
+		isReady: task.isReady,
+		isBlocked: task.isBlocked,
+		needsFeedback: needsFeedback(task),
+	};
 }
 
 function toProjectRelativePath(projectRoot: string, filePath: string | undefined): string | null {
