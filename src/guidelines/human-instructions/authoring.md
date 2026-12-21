@@ -39,7 +39,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - Stream live task changes with `backlog task list --plain --watch` or `backlog task list --json --watch`.
 - **Drafts and milestones**
   - Capture early ideas with `backlog draft create "Idea"`, list with `backlog draft list` (`--archived` for archived drafts), and promote with `backlog draft promote DRAFT-1` (or demote a task with `backlog task demote {{TASK_ID:123}}`).
-  - Group work into milestones with `backlog milestone add "Release 2.0"`, inspect with `backlog milestone list` (`--archived` for archived milestones), and assign tasks via `-m "Release 2.0"`.
+  - Group work into milestones with `backlog milestone add "Release 2.0"`, inspect with `backlog milestone list` (`--json` for scripts, `--show-completed` to include completed milestones, `--archived` for archived milestones), and assign tasks via `-m "Release 2.0"`.
 - **Lifecycle (archive, restore, delete):**
   - `backlog task archive {{TASK_ID:123}}` moves finished work to `backlog/completed/` (`backlog task list --completed`) and unfinished work to `backlog/archive/tasks/` (`backlog task list --archived`), keeping its ID reserved and read-only.
   - `backlog task restore {{TASK_ID:123}}` returns a completed or archived task to the board before any further edits.

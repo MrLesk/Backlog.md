@@ -154,6 +154,14 @@ export type DecisionSummaryJson = {
 	supersededBy: string | null;
 };
 
+type MilestoneMetadataJson = { id: string; title: string; dueDate: string | null };
+type MilestoneSummaryJson = MilestoneMetadataJson & {
+	total: number;
+	doneCount: number;
+	progress: number;
+	isCompleted: boolean;
+};
+
 type SearchResultJson =
 	| { type: "task"; data: TaskSummaryJson }
 	| { type: "document"; data: DocumentSummaryJson }
@@ -367,6 +375,13 @@ export function taskListJson(tasks: TaskSummaryJson[], page: ListPage<unknown>) 
 
 export function draftListJson(drafts: CompactTaskJson[], page: ListPage<unknown>) {
 	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "draft-list" as const, drafts, ...cutListJson(page) };
+}
+
+export function milestoneListJson(
+	milestones: MilestoneSummaryJson[] | MilestoneMetadataJson[],
+	page: ListPage<unknown>,
+) {
+	return { schemaVersion: JSON_SCHEMA_VERSION, kind: "milestone-list" as const, milestones, ...cutListJson(page) };
 }
 
 export function searchJson(results: SearchResultJson[], page: ListPage<unknown>) {

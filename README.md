@@ -138,7 +138,7 @@ backlog task list --ready --json | jq '.tasks[].id'
 backlog task list --json --watch
 ```
 
-Use `--json` with `task list`, `task flow`, `task view` (and `task <id>`), `draft list`, `decision list`, `doc search`, `search`, and `workspace list`. Adding `--watch` to `task list --json` prints the full list first, then sends updated JSON whenever files change.
+Use `--json` with `task list`, `task flow`, `task view` (and `task <id>`), `draft list`, `milestone list`, `decision list`, `doc search`, `search`, and `workspace list`. Adding `--watch` to `task list --json` prints the full list first, then sends updated JSON whenever files change.
 
 ---
 
