@@ -24,7 +24,7 @@ import type { DependencyGraph } from "../utils/dependency-graph.ts";
 import { documentSelector } from "../utils/document-id.ts";
 import type { ListPage } from "../utils/list-window.ts";
 import type { TaskReadiness } from "../utils/readiness.ts";
-import { needsFeedback } from "../utils/task-questions.ts";
+import { openQuestionCount } from "../utils/task-questions.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
 
 /**
@@ -33,7 +33,7 @@ import { sortByTaskId } from "../utils/task-sorting.ts";
  */
 export const JSON_SCHEMA_VERSION = 2;
 
-/** Fields shared by draft and task list entries. Only tasks carry readiness and feedback flags. */
+/** Fields shared by draft and task list entries. Only tasks carry readiness and feedback fields. */
 type CompactTaskJson = {
 	id: string;
 	title: string;
@@ -66,6 +66,7 @@ type TaskSummaryJson = CompactTaskJson & {
 	isReady: boolean;
 	isBlocked: boolean;
 	needsFeedback: boolean;
+	openQuestionCount: number;
 };
 
 type ChecklistItemJson = {
@@ -215,11 +216,13 @@ export function toCompactTaskJson(task: Task): CompactTaskJson {
 }
 
 export function toTaskSummaryJson(task: TaskListItem): TaskSummaryJson {
+	const unanswered = openQuestionCount(task);
 	return {
 		...toCompactTaskJson(task),
 		isReady: task.isReady,
 		isBlocked: task.isBlocked,
-		needsFeedback: needsFeedback(task),
+		needsFeedback: unanswered > 0,
+		openQuestionCount: unanswered,
 	};
 }
 

@@ -250,7 +250,7 @@ Task list, search and view compute two flags from all visible tasks, including d
 - `isReady` matches `task list --ready`. It is `true` for a task on the board with an unambiguous ID, in the first configured status, whose dependencies are all complete.
 - `isBlocked` is `true` for an unfinished task on the board with an unfinished, missing or ambiguous dependency. A task in progress with no blockers has both flags set to `false`. Finished and archived tasks also have both flags set to `false`.
 
-Task summaries also include `needsFeedback`, true while any task question has no answer. Draft list entries omit it. Questions live in the task body and have no effect on status, assignee, or readiness.
+Task list, search and view include `openQuestionCount`, the number of unanswered questions on each task. The count is `0` when no questions are open. `needsFeedback` is `true` exactly when the count is greater than zero. Draft list entries omit both fields. Questions live in the task body and have no effect on status, assignee, or readiness.
 
 Task view includes the same progress counts and `archived` alongside the full checklist and adds `path`, `description`, `dependencyGraph`, `readiness`, `references`, `documentation`, `modifiedFiles`, `subtasks`, `acceptanceCriteria`, `definitionOfDone`, `implementationPlan`, `implementationNotes`, `questions`, `comments`, `finalSummary`, and `workflowHistory`. `path` is relative to the project root. Checklist entries contain `index`, `text`, and `checked`. Comment and question entries contain `index`, `body`, `createdAt`, and `author`. Each question has an `answer`, either `null` or an entry with `body`, `createdAt`, and `author`. The question number stays the same when answered. Workflow history entries contain `at`, `from`, `status`, `checked`, and `unchecked`; `checked` and `unchecked` each contain the `ac` and `dod` item numbers. See "Workflow history" for what each entry records.
 
@@ -277,7 +277,7 @@ Backlog.md 1.x printed `schemaVersion: 1` from `task list`, `task view`, `task <
 - Document data in `search` carries `labels`, read from the document's `labels:` frontmatter, instead of `type` and `tags`.
 - An ordinary Markdown file in `search` has `kind: "file"`, a `null` `id`, and a `selector`, and no `type`, `tags`, `createdAt`, or `updatedAt`. Version 1 printed it with an empty `id`.
 - At a workspace root, which version 1 did not have, `project` names the workspace project of a list entry or of the viewed record.
-- New fields: `needsFeedback` on task entries; `questions`, `workflowHistory`, `decisions`, `resolvedDecisions`, `decisionNotices`, and `resolvedDocuments` in `task view`; `capabilities`, `lineage`, `referencedBy`, and `sourceQuestion` in `decision view`; and, where they apply, `archived`, `sourceProject`, `sourceDecisionId`, and `sourceDocumentId` on decision and document entries.
+- New fields: `needsFeedback` and `openQuestionCount` on task entries; `questions`, `workflowHistory`, `decisions`, `resolvedDecisions`, `decisionNotices`, and `resolvedDocuments` in `task view`; `capabilities`, `lineage`, `referencedBy`, and `sourceQuestion` in `decision view`; and, where they apply, `archived`, `sourceProject`, `sourceDecisionId`, and `sourceDocumentId` on decision and document entries.
 
 Their envelopes and all other fields are unchanged.
 

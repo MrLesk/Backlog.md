@@ -116,6 +116,7 @@ describe("CLI JSON output", () => {
 					isReady: false,
 					isBlocked: true,
 					needsFeedback: false,
+					openQuestionCount: 0,
 				},
 			],
 		});
@@ -203,10 +204,12 @@ describe("CLI JSON output", () => {
 		const plain = await runCli(["draft", "list", "--plain"]);
 		expect(plain.stdout.toString().match(/DRAFT-\d+/g)).toEqual(jsonIds);
 		expect(output.drafts[0]).toMatchObject({ title: "High draft", status: "Draft", priority: "high" });
-		// Readiness is derived against tasks only, so a draft entry never carries it.
+		// Only tasks carry readiness and feedback fields.
 		for (const draft of output.drafts) {
 			expect(draft).not.toHaveProperty("isReady");
 			expect(draft).not.toHaveProperty("isBlocked");
+			expect(draft).not.toHaveProperty("needsFeedback");
+			expect(draft).not.toHaveProperty("openQuestionCount");
 		}
 		expect(result.stdout.toString()).not.toContain("secret body");
 
@@ -231,11 +234,16 @@ describe("CLI JSON output", () => {
 			expect(list.exitCode).toBe(0);
 			return JSON.parse(list.stdout.toString()).tasks;
 		};
-		expect(await feedbackList()).toMatchObject([{ id: "TASK-1", needsFeedback: true }]);
+		expect(await feedbackList()).toMatchObject([{ id: "TASK-1", needsFeedback: true, openQuestionCount: 2 }]);
 		expect((await runCli(["task", "answer", "1", "2", "ISO 8601", "--author", "@alex"])).exitCode).toBe(0);
-		expect(await feedbackList()).toHaveLength(1);
+		const remaining = { id: "TASK-1", needsFeedback: true, openQuestionCount: 1 };
+		expect(await feedbackList()).toMatchObject([remaining]);
+		const search = await runCli(["search", "JSON task", "--type", "task", "--json"]);
+		expect(search.exitCode).toBe(0);
+		expect(JSON.parse(search.stdout.toString()).results).toMatchObject([{ type: "task", data: remaining }]);
 		const details = await runCli(["task", "view", "1", "--json"]);
 		expect(JSON.parse(details.stdout.toString()).task).toMatchObject({
+			...remaining,
 			status: "In Progress",
 			assignees: ["@alex"],
 			questions: [
