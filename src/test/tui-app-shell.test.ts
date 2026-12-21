@@ -845,6 +845,40 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		}
 	});
 
+	it.each(["tasks", "kanban"] as const)("fits short metadata pairs to the open %s detail area", async (initialTab) => {
+		await core.createTaskFromInput({
+			title: "Cart",
+			dueDate: "2027-01-05",
+			priority: "high",
+			type: "feature",
+			assignee: ["@maya"],
+			labels: ["payment-reconciliation"],
+		});
+		const harness = createHeadlessHarness(120, 32);
+		const shell = runBacklogTuiShell({ core, initialTab, screen: harness.screen, exitOnQuit: false });
+		const row = (field: string) => harness.getLines().findIndex((line) => line.includes(field));
+		try {
+			await harness.waitFor(() => harness.getText().includes("Cart"));
+			if (initialTab === "kanban") harness.press("enter");
+			await harness.waitFor(() => row("Assignee: @maya") >= 0);
+			expect(row("Labels: [payment-reconciliation]")).toBe(row("Assignee: @maya") + 1);
+			expect(row("Due:")).toBe(row("Created:"));
+
+			// Both panes have 59 text columns, then 60, at different terminal widths.
+			harness.resizeWidth(initialTab === "kanban" ? 78 : 110);
+			await harness.waitFor(() => row("Type: [feature]") === row("Priority: High") + 1);
+			expect(row("Due:")).toBe(row("Created:") + 1);
+			harness.resizeWidth(initialTab === "kanban" ? 79 : 111);
+			await harness.waitFor(() => harness.getLine(row("Priority: High")).includes("Type: [feature]"));
+			expect(row("Due:")).toBe(row("Created:"));
+			if (initialTab === "kanban") harness.press("escape");
+			harness.typeText("q");
+			await shell;
+		} finally {
+			harness.destroy();
+		}
+	});
+
 	it.each(["tasks", "kanban"] as const)(
 		"keeps %s search editable when the filters wrap on resize",
 		async (initialTab) => {

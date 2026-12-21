@@ -1193,42 +1193,11 @@ export async function viewTaskEnhanced(
 
 		screen.title = formatTuiTitle(`Task ${currentSelectedTask.id} - ${currentSelectedTask.title}`, projectName);
 
-		const detailContent = generateDetailContent(selectedTaskDetail(), {
-			dateFormat,
-			configuredPriorities: priorityOrder,
-			configuredStatuses: statuses,
-		});
-
-		// Calculate header height based on content and available width
-		const detailPaneWidth = typeof detailPane.width === "number" ? detailPane.width : 60;
-		const availableWidth = Math.max(10, detailPaneWidth - 6);
-
-		let headerLineCount = 0;
-		for (const detailLine of detailContent.headerContent) {
-			const lineCount = Math.max(1, Math.ceil(visibleWidth(detailLine) / availableWidth));
-			headerLineCount += lineCount;
-		}
-
-		headerDetailBox = box({
-			parent: detailPane,
-			top: 0,
-			left: 1,
-			right: 1,
-			height: headerLineCount,
-			tags: true,
-			wrap: true,
-			scrollable: false,
-			padding: { left: 1, right: 1 },
-			style: { bg: "default" },
-			content: detailContent.headerContent.join("\n"),
-		}) as BoxInterface;
-
 		architectureButton = canReadTaskArchitecture(core.filesystem, currentSelectedTask)
 			? addArchitectureButton(detailPane, handleArchitecture)
 			: undefined;
 		detailActionStrip = createInlineActionStrip({
 			parent: detailPane,
-			top: headerLineCount,
 			left: 2,
 			right: 2,
 		});
@@ -1277,33 +1246,19 @@ export async function viewTaskEnhanced(
 		actionPills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		detailActionStrip.update(actionPills);
 
-		divider = line({
-			parent: detailPane,
-			top: headerLineCount + 1,
-			left: 1,
-			right: 1,
-			orientation: "horizontal",
-			style: { fg: theme.borderMuted },
-		}) as LineInterface;
-
-		const bodyContainer = scrollabletext({
-			parent: detailPane,
-			top: headerLineCount + 2,
-			left: 1,
-			right: 1,
-			bottom: 1,
-			keys: true,
-			vi: true,
-			mouse: true,
-			tags: true,
-			wrap: true,
-			padding: { left: 1, right: 1, top: 0, bottom: 0 },
-			content: detailContent.bodyContent.join("\n"),
-			scrollbar: { ch: " ", inverse: true },
-			style: { bg: "default", scrollbar: { bg: theme.borderMuted } },
-		}) as ScrollableTextInterface;
-
-		configureDetailBox(bodyContainer);
+		const detail = createTaskDetailView(
+			detailPane,
+			selectedTaskDetail(),
+			{
+				dateFormat,
+				configuredPriorities: priorityOrder,
+				configuredStatuses: statuses,
+			},
+			detailActionStrip.box,
+		);
+		headerDetailBox = detail.header;
+		divider = detail.divider;
+		configureDetailBox(detail.body);
 	}
 
 	// Dynamic help bar content
@@ -1830,7 +1785,7 @@ export async function viewTaskEnhanced(
 	});
 }
 
-export interface TaskDetailContentOptions {
+interface TaskDetailContentOptions {
 	configuredStatuses?: readonly string[];
 	dateFormat?: string;
 	/** The configured priorities, highest first. The priority marker takes its direction from them. */
@@ -1838,12 +1793,51 @@ export interface TaskDetailContentOptions {
 	onDismiss?: () => void;
 }
 
-export function generateDetailContent(
-	record: Task | TaskDetail,
-	options: TaskDetailContentOptions = {},
-): { headerContent: string[]; bodyContent: string[] } {
+const DETAIL_FIELD_WIDTH = 28;
+const DETAIL_GAP = 4;
+
+function formatDetailPairs(task: Task, { dateFormat, configuredPriorities }: TaskDetailContentOptions, width: number) {
+	const rows: string[] = [];
+	function pair(left?: string, right?: string) {
+		if (left && right && width >= 2 * DETAIL_FIELD_WIDTH + DETAIL_GAP) {
+			const leftWidth = visibleWidth(left);
+			if (leftWidth <= DETAIL_FIELD_WIDTH && visibleWidth(right) <= DETAIL_FIELD_WIDTH) {
+				rows.push(left + " ".repeat(DETAIL_FIELD_WIDTH - leftWidth + DETAIL_GAP) + right);
+				return;
+			}
+		}
+		if (left) rows.push(left);
+		if (right) rows.push(right);
+	}
+
+	const created = `{bold}Created:{/bold} ${formatDateForDisplay(task.createdDate, { dateFormat })}`;
+	const updated =
+		task.updatedDate && task.updatedDate !== task.createdDate
+			? `{bold}Updated:{/bold} ${formatDateForDisplay(task.updatedDate, { dateFormat })}`
+			: undefined;
+	const due = task.dueDate ? `{bold}Due:{/bold} ${formatDateForDisplay(task.dueDate, { dateFormat })}` : undefined;
+	pair(created, updated ?? due);
+	if (updated && due) rows.push(due);
+
+	let priority: string | undefined;
+	if (task.priority) {
+		const marker = formatPriorityMarker(task.priority, configuredPriorities);
+		priority = `{bold}Priority:{/bold} ${formatPriorityLabel(task.priority)}${marker ? ` ${marker}` : ""}`;
+	}
+	pair(priority, task.type ? `{bold}Type:{/bold} ${formatTaskTypeBadge(task.type)}` : undefined);
+
+	const assignees = task.assignee?.map((a) => (a.startsWith("@") ? a : `@${a}`)).join(", ");
+	const labels = task.labels?.map((label) => `{yellow-fg}[${label}]{/}`).join(" ");
+	pair(
+		assignees ? `{bold}Assignee:{/bold} {cyan-fg}${assignees}{/}` : undefined,
+		labels ? `{bold}Labels:{/bold} ${labels}` : undefined,
+	);
+	return rows;
+}
+
+function generateDetailContent(record: Task | TaskDetail, options: TaskDetailContentOptions) {
 	const task = taskWithDetails(record);
-	const { dateFormat, configuredPriorities } = options;
+	const { dateFormat } = options;
 	const headerContent = [
 		` ${formatColoredStatus(task.status, isTerminalStatus(task.status, options.configuredStatuses ?? DEFAULT_STATUSES))} {bold}{blue-fg}${task.id}{/blue-fg}{/bold} - ${task.title}`,
 	];
@@ -1862,45 +1856,20 @@ export function generateDetailContent(
 	}
 
 	const bodyContent: string[] = [];
-	bodyContent.push(formatHeading("Details", 2));
-
-	const metadata: string[] = [];
-	metadata.push(`{bold}Created:{/bold} ${formatDateForDisplay(task.createdDate, { dateFormat })}`);
-	if (task.updatedDate && task.updatedDate !== task.createdDate) {
-		metadata.push(`{bold}Updated:{/bold} ${formatDateForDisplay(task.updatedDate, { dateFormat })}`);
-	}
-	if (task.dueDate) {
-		metadata.push(`{bold}Due:{/bold} ${formatDateForDisplay(task.dueDate, { dateFormat })}`);
-	}
-	if (task.priority) {
-		const priorityMarker = formatPriorityMarker(task.priority, configuredPriorities);
-		const priorityText = formatPriorityLabel(task.priority);
-		metadata.push(`{bold}Priority:{/bold} ${priorityText}${priorityMarker ? ` ${priorityMarker}` : ""}`);
-	}
-	if (task.type) {
-		metadata.push(`{bold}Type:{/bold} ${formatTaskTypeBadge(task.type)}`);
-	}
-	if (task.assignee?.length) {
-		const assigneeList = task.assignee.map((a) => (a.startsWith("@") ? a : `@${a}`)).join(", ");
-		metadata.push(`{bold}Assignee:{/bold} {cyan-fg}${assigneeList}{/}`);
-	}
-	if (task.labels?.length) {
-		metadata.push(`{bold}Labels:{/bold} ${task.labels.map((l) => `{yellow-fg}[${l}]{/}`).join(" ")}`);
-	}
 	if (task.reporter) {
 		const reporterText = task.reporter.startsWith("@") ? task.reporter : `@${task.reporter}`;
-		metadata.push(`{bold}Reporter:{/bold} {cyan-fg}${reporterText}{/}`);
+		bodyContent.push(`{bold}Reporter:{/bold} {cyan-fg}${reporterText}{/}`);
 	}
 	if (task.milestone) {
 		const milestoneLabel = ("resolvedMilestone" in record && record.resolvedMilestone?.title) || task.milestone;
-		metadata.push(`{bold}Milestone:{/bold} {magenta-fg}${milestoneLabel}{/}`);
+		bodyContent.push(`{bold}Milestone:{/bold} {magenta-fg}${milestoneLabel}{/}`);
 	}
 	if (task.parentTaskId) {
 		const parentLabel = task.parentTaskTitle ? `${task.parentTaskId} - ${task.parentTaskTitle}` : task.parentTaskId;
-		metadata.push(`{bold}Parent:{/bold} {blue-fg}${parentLabel}{/}`);
+		bodyContent.push(`{bold}Parent:{/bold} {blue-fg}${parentLabel}{/}`);
 	}
 	if (task.subtasks?.length) {
-		metadata.push(`{bold}Subtasks:{/bold} ${task.subtasks.length} task${task.subtasks.length > 1 ? "s" : ""}`);
+		bodyContent.push(`{bold}Subtasks:{/bold} ${task.subtasks.length} task${task.subtasks.length > 1 ? "s" : ""}`);
 	}
 	if (task.dependencies?.length) {
 		// The Dependency Graph section below names the same dependencies and resolves them, so the
@@ -1910,19 +1879,18 @@ export function generateDetailContent(
 		const readiness = taskReadiness(task);
 		if (readiness) {
 			if (readiness.isReady) {
-				metadata.push("{bold}Readiness:{/bold} {green-fg}✓ Ready to start{/}");
+				bodyContent.push("{bold}Readiness:{/bold} {green-fg}✓ Ready to start{/}");
 			} else if (readiness.isBlocked) {
 				// Single-width glyphs only: blessed miscounts East Asian Wide characters and leaves
 				// stale cells behind when the detail pane re-renders a shorter line.
-				metadata.push(`{bold}Readiness:{/bold} {yellow-fg}● ${formatReadinessBlockers(readiness)}{/}`);
+				bodyContent.push(`{bold}Readiness:{/bold} {yellow-fg}● ${formatReadinessBlockers(readiness)}{/}`);
 			}
 		}
 	}
 	if (task.modifiedFiles?.length) {
-		metadata.push(`{bold}Modified files:{/bold} ${task.modifiedFiles.join(", ")}`);
+		bodyContent.push(`{bold}Modified files:{/bold} ${task.modifiedFiles.join(", ")}`);
 	}
 
-	bodyContent.push(metadata.join("\n"));
 	bodyContent.push("");
 
 	// Directly below the details block and above the description, the same relative position the
@@ -2070,7 +2038,80 @@ export function generateDetailContent(
 		bodyContent.push("");
 	}
 
-	return { headerContent, bodyContent };
+	return {
+		headerContent,
+		bodyContent: (width: number) =>
+			[formatHeading("Details", 2), ...formatDetailPairs(task, options, width), ...bodyContent].join("\n"),
+	};
+}
+
+function createTaskDetailView(
+	parent: BoxInterface,
+	record: Task | TaskDetail,
+	options: TaskDetailContentOptions,
+	actions?: BoxInterface,
+) {
+	const theme = getTuiTheme();
+	const { headerContent, bodyContent } = generateDetailContent(record, options);
+	const header = box({
+		parent,
+		top: 0,
+		left: 1,
+		right: 1,
+		height: 1,
+		tags: true,
+		wrap: true,
+		scrollable: false,
+		padding: { left: 1, right: 1 },
+		style: { bg: "default" },
+		content: headerContent.join("\n"),
+	}) as BoxInterface;
+
+	const divider = line({
+		parent,
+		left: 1,
+		right: 1,
+		orientation: "horizontal",
+		style: { fg: theme.borderMuted },
+	}) as LineInterface;
+
+	const body = scrollabletext({
+		parent,
+		left: 1,
+		right: 1,
+		bottom: 1,
+		keys: true,
+		vi: true,
+		mouse: true,
+		tags: true,
+		wrap: true,
+		padding: { left: 1, right: 1, top: 0, bottom: 0 },
+		scrollbar: { ch: " ", inverse: true },
+		style: { bg: "default", scrollbar: { bg: theme.borderMuted } },
+	}) as ScrollableTextInterface;
+
+	function layout() {
+		// Each side has a border, a one-cell inset and one cell of text padding.
+		const headerWidth = Math.max(10, Number(parent.width) - 6);
+		const bodyWidth = headerWidth - 1; // The scrollable body also reserves a column for the scrollbar.
+		let headerRows = 0;
+		for (const text of headerContent) {
+			headerRows += Math.max(1, Math.ceil(visibleWidth(text) / headerWidth));
+		}
+		header.height = headerRows;
+		if (actions) actions.top = headerRows;
+		const dividerRow = headerRows + (actions ? 1 : 0);
+		divider.top = dividerRow;
+		body.top = dividerRow + 1;
+		body.setContent(bodyContent(bodyWidth));
+	}
+
+	layout();
+	body.on("resize", () => {
+		layout();
+		parent.screen?.render();
+	});
+	return { header, divider, body };
 }
 
 export async function createTaskPopup(
@@ -2115,40 +2156,8 @@ export async function createTaskPopup(
 
 	popup.setFront?.();
 
-	const { headerContent, bodyContent } = generateDetailContent(task, options);
-
+	const { body: contentArea } = createTaskDetailView(popup, task, options);
 	const popupWidth = typeof popup.width === "number" ? popup.width : 80;
-	const availableWidth = Math.max(10, popupWidth - 6);
-
-	let headerLineCount = 0;
-	for (const headerLine of headerContent) {
-		const lineCount = Math.max(1, Math.ceil(visibleWidth(headerLine) / availableWidth));
-		headerLineCount += lineCount;
-	}
-
-	box({
-		parent: popup,
-		top: 0,
-		left: 1,
-		right: 1,
-		height: headerLineCount,
-		tags: true,
-		wrap: true,
-		scrollable: false,
-		padding: { left: 1, right: 1 },
-		style: { bg: "default" },
-		content: headerContent.join("\n"),
-	});
-
-	line({
-		parent: popup,
-		top: headerLineCount,
-		left: 1,
-		right: 1,
-		orientation: "horizontal",
-		style: { fg: theme.borderMuted },
-	});
-
 	const closeBadgeContent = popupWidth >= 36 ? " [Esc]Close " : " [Esc] ";
 	const escBadge = box({
 		parent: popup,
@@ -2160,23 +2169,6 @@ export async function createTaskPopup(
 		mouse: true,
 		style: { inverse: true, bold: true },
 	}) as BoxInterface;
-
-	const contentArea = scrollabletext({
-		parent: popup,
-		top: headerLineCount + 1,
-		left: 1,
-		right: 1,
-		bottom: 1,
-		keys: true,
-		vi: true,
-		mouse: true,
-		tags: true,
-		wrap: true,
-		padding: { left: 1, right: 1, top: 0, bottom: 0 },
-		content: bodyContent.join("\n"),
-		scrollbar: { ch: " ", inverse: true },
-		style: { bg: "default", scrollbar: { bg: theme.borderMuted } },
-	}) as ScrollableTextInterface;
 
 	addScrollKeys(contentArea, screen);
 
