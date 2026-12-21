@@ -10,6 +10,8 @@ import {
 	isConfigValueError,
 	isTaskLockError,
 	ProjectFileError,
+	type WorkingCopyTaskLists,
+	type WorkingCopyTaskScan,
 } from "../file-system/operations.ts";
 import { workspaceRecordLocation } from "../file-system/workspace.ts";
 import { BranchWatch } from "../git/branch-watch.ts";
@@ -200,7 +202,14 @@ interface CreatedTaskRollbackResult {
 	workingPathRestored: boolean;
 }
 
+interface TaskScan {
+	workingCopy: WorkingCopyTaskLists;
+	beforeScan?: ActiveBranchSnapshot;
+}
+
 interface TaskCorpusLoadOptions {
+	/** Keep the initial branch check paired with the local files it preceded. */
+	scan?: TaskScan;
 	forMutation?: boolean;
 	verifyAssigneeFor?: string;
 	verifyDependencies?: boolean;
@@ -223,6 +232,17 @@ interface TaskQueryOptions {
 interface TaskReadOptions {
 	includeCrossBranch?: boolean;
 	refreshCrossBranch?: boolean;
+}
+
+interface TaskSelectionOptions extends TaskReadOptions {
+	verifyAssignee?: boolean;
+}
+
+export interface TaskSelection extends TaskScan {
+	requestedId: string;
+	task: Task;
+	workingCopy: WorkingCopyTaskScan;
+	verifyCheckout: () => Promise<void>;
 }
 
 interface ActiveBranchSnapshot {
@@ -1585,9 +1605,12 @@ export class Core {
 	 * A record left as it is keeps its link and is named in `notCleaned` with the reason; the move or
 	 * deletion still goes ahead.
 	 */
-	private async collectVacatedIdCleanup(vacated: VacatedRecord): Promise<VacatedIdCleanup> {
+	private async collectVacatedIdCleanup(
+		vacated: VacatedRecord,
+		workingCopy?: WorkingCopyTaskLists,
+	): Promise<VacatedIdCleanup> {
 		const [{ activeTasks, archivedTasks }, drafts, updateLinks] = await Promise.all([
-			this.fs.readWorkingCopyTaskLists(),
+			workingCopy ?? this.fs.readWorkingCopyTaskLists(),
 			this.listActiveAndArchivedDrafts(),
 			this.readVacatedLinkUpdater(vacated),
 		]);
@@ -1650,11 +1673,12 @@ export class Core {
 	 * cleanup for the same record without holding it. */
 	private async withVacatedIdCleanup<T>(
 		vacated: VacatedRecord,
-		run: (cleanup: VacatedIdCleanup, project: string) => Promise<T>,
+		run: (cleanup: VacatedIdCleanup, project: string, scan: TaskScan) => Promise<T>,
+		selection?: TaskSelection,
 	): Promise<T> {
 		const ownTasks = vacated.kind === "task" ? [vacated.task] : [];
 		const ownDrafts = vacated.kind === "draft" ? [vacated.draft] : [];
-		let candidates = await this.collectVacatedIdCleanup(vacated);
+		let candidates = await this.collectVacatedIdCleanup(vacated, selection?.workingCopy);
 		for (let attempt = 0; attempt < VACATED_ID_CLEANUP_LOCK_ATTEMPTS; attempt++) {
 			const lockedTasks = vacatedIdCleanupTasks(candidates);
 			const lockedDrafts = candidates.drafts;
@@ -1664,7 +1688,10 @@ export class Core {
 			const coversDecision = (decision: Decision) => lockedDecisionIds.some((id) => decisionIdsEqual(id, decision.id));
 			let startedCleanup = false;
 			const recheck = async (project: string): Promise<{ value: T } | { nextCandidates: VacatedIdCleanup }> => {
-				const cleanup = await this.collectVacatedIdCleanup(vacated);
+				const scan = selection
+					? await this.recheckSelection(selection, lockedTasks)
+					: { workingCopy: await this.fs.readWorkingCopyTaskLists() };
+				const cleanup = await this.collectVacatedIdCleanup(vacated, scan.workingCopy);
 				if (
 					!vacatedIdCleanupTasks(cleanup).every(coversTask) ||
 					!cleanup.drafts.every(coversDraft) ||
@@ -1673,7 +1700,7 @@ export class Core {
 					return { nextCandidates: cleanup };
 				}
 				startedCleanup = true;
-				return { value: await run(cleanup, project) };
+				return { value: await run(cleanup, project, scan) };
 			};
 			const drafts = [
 				...ownDrafts,
@@ -1869,7 +1896,7 @@ export class Core {
 			if (identityResolution.status === "found") return identityResolution.task;
 			// Diagnose a file skipped during loading without bypassing the identity index's result.
 			try {
-				await filesystem.loadTask(taskId);
+				await filesystem.readNamedTask(taskId);
 			} catch (error) {
 				if (projectChanged()) continue;
 				throw error;
@@ -1935,7 +1962,9 @@ export class Core {
 			const filesystem = this.fs;
 			const backlogRoot = filesystem.backlogDir;
 			const [{ activeTasks: localTasks, archivedTasks }] = await Promise.all([
-				filesystem.readWorkingCopyTaskLists(suppliedActiveTasks ? async () => suppliedActiveTasks ?? [] : undefined),
+				filesystem.readWorkingCopyTaskLists({
+					readActive: suppliedActiveTasks ? async () => suppliedActiveTasks ?? [] : undefined,
+				}),
 				filesystem.loadConfig(),
 			]);
 			if (this.fs !== filesystem || backlogRoot !== filesystem.backlogDir) {
@@ -1958,9 +1987,58 @@ export class Core {
 		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, resolution.candidates);
 		if (resolution.status === "archived") throw new TaskArchivedError(resolution.taskId);
 		if (resolution.status === "found") return { ...resolution.task };
-		// Lists skip damaged files; an explicit lookup must still report why its task cannot load.
-		await this.fs.loadTask(taskId);
+		await this.fs.readNamedTask(taskId);
 		return null;
+	}
+
+	/** Select the lock by stored ID. A local task only needs branch resolution once, under lock.
+	 * Other records remain visible to the CLI for validation before a write is refused. */
+	async prepareTaskEdit(taskId: string, options: TaskSelectionOptions = {}): Promise<TaskSelection | null> {
+		const verifyCheckout = await this.fs.checkoutGuard();
+		let beforeScan: ActiveBranchSnapshot | undefined;
+		if (options.includeCrossBranch !== false || options.verifyAssignee) {
+			const config = await this.fs.loadConfig();
+			await this.refreshRemoteRefsForTaskRead(config, this.git, { force: options.verifyAssignee });
+			if (options.includeCrossBranch !== false) beforeScan = await this.getActiveBranchSnapshot(config);
+		}
+		const workingCopy = await this.fs.readWorkingCopyTaskLists({ trackChanges: true });
+		const index = await this.buildTaskIdentityIndex(workingCopy.activeTasks, workingCopy.archivedTasks, [], null);
+		let result = index.resolveSummary(taskId);
+		if (beforeScan && (result.status !== "found" || isReadOnlyTask(result.task))) {
+			const snapshot = await this.loadTasksWithStableBranchSnapshot({
+				forMutation: true,
+				scan: { workingCopy, beforeScan },
+			});
+			result = snapshot.identityIndex?.resolveSummary(taskId) ?? result;
+		}
+		if (result.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, result.candidates);
+		if (result.status !== "found") {
+			await this.fs.readNamedTask(taskId);
+			return null;
+		}
+		return { requestedId: taskId, task: result.task, workingCopy, beforeScan, verifyCheckout };
+	}
+
+	private async selectActiveTask(
+		target: string | TaskSelection,
+		options: TaskSelectionOptions,
+	): Promise<TaskSelection | null> {
+		// The CLI can prepare the target before it has validated the assignment flags.
+		if (typeof target !== "string" && options.verifyAssignee) {
+			await this.refreshRemoteRefsForTaskRead(await this.fs.loadConfig(), this.git, { force: true });
+		}
+		const selection = typeof target === "string" ? await this.prepareTaskEdit(target, options) : target;
+		if (!selection || !isReadOnlyTask(selection.task)) return selection;
+		// Another branch can supply newer content for a file that is archived in this checkout.
+		const archived = selection.workingCopy.archivedTasks.find((row) => taskIdsEqual(row.id, selection.requestedId));
+		if (archived) throw new TaskArchivedError(archived.id);
+		throw new TaskOnOtherBranchError(selection.task.id, selection.task.branch);
+	}
+
+	private async recheckSelection(selection: TaskSelection, linked: Task[] = []): Promise<TaskScan> {
+		await selection.verifyCheckout();
+		const workingCopy = await this.fs.recheckLockedTasks(selection.workingCopy, [selection.task, ...linked]);
+		return { workingCopy, beforeScan: selection.beforeScan };
 	}
 
 	/** Lifecycle writes select a file in this checkout. Other branches can
@@ -1970,12 +2048,13 @@ export class Core {
 		operation: "active" | "delete" | "restore",
 		options: TaskReadOptions,
 		phase: "preflight" | "locked",
+		scan?: TaskScan,
 	): Promise<Task | null> {
 		const local = options.includeCrossBranch === false;
 		if (phase === "preflight" && !local) await this.refreshRemoteRefsForTaskRead(await this.fs.loadConfig());
-		const snapshot = local
-			? await this.readTaskSnapshot(options)
-			: await this.loadTasksWithStableBranchSnapshot({ forMutation: true });
+		const snapshot: WorkingCopyTaskLists & { identityIndex?: TaskIdentityIndex } = local
+			? (scan?.workingCopy ?? (await this.readTaskSnapshot(options)))
+			: await this.loadTasksWithStableBranchSnapshot({ forMutation: true, scan });
 		const index =
 			snapshot.identityIndex ??
 			(await this.buildTaskIdentityIndex(snapshot.activeTasks, snapshot.archivedTasks, [], null));
@@ -1991,20 +2070,10 @@ export class Core {
 			if (operation !== "active") throw new TaskNotArchivedError(target.task.id, operation);
 			return target.task;
 		}
-		const read = index.resolveForRead(taskId);
+		const read = index.resolveSummary(taskId);
 		if (read.status === "found") throw new TaskOnOtherBranchError(read.task.id, read.task.branch);
-		await this.fs.loadTask(taskId);
+		await this.fs.readNamedTask(taskId);
 		return null;
-	}
-
-	/** A branch-only record can be read but has no editable file here. */
-	private async refuseTaskOnOtherBranch(taskId: string, options: TaskReadOptions): Promise<void> {
-		if (options.includeCrossBranch === false) return;
-		const resolution = (await this.getContentStore()).resolveTaskForRead(taskId);
-		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(taskId, resolution.candidates);
-		if (resolution.status === "found") {
-			throw new TaskOnOtherBranchError(resolution.task.id, resolution.task.branch);
-		}
 	}
 
 	async getTaskContent(taskId: string): Promise<string | null> {
@@ -2758,8 +2827,8 @@ export class Core {
 	}
 
 	/** Called inside the graph lock after the caller has refreshed remote refs. */
-	async readDependencySnapshot(): Promise<TaskCorpusSnapshot> {
-		return this.loadTasksWithStableBranchSnapshot({ forMutation: true, verifyDependencies: true });
+	async readDependencySnapshot(scan?: TaskScan): Promise<TaskCorpusSnapshot> {
+		return this.loadTasksWithStableBranchSnapshot({ forMutation: true, verifyDependencies: true, scan });
 	}
 
 	private async applyTaskUpdateInput(
@@ -3284,15 +3353,25 @@ export class Core {
 		return index?.afterSave(task) ?? task;
 	}
 
-	private editTarget(index: TaskIdentityIndex | undefined, task: Task): { original: Task; visible: Task } {
+	private editTarget(
+		index: TaskIdentityIndex | undefined,
+		task: Task,
+		requestedId = task.id,
+	): { original: Task; visible: Task } {
 		if (!index) throw new Error("Cannot determine the editable task.");
-		const resolution = index.resolveForMutation(task.id);
-		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(task.id, resolution.candidates);
-		if (resolution.status === "archived") throw new TaskArchivedError(task.id);
-		if (resolution.status !== "found" || resolution.task.filePath !== task.filePath)
+		const resolution = index.resolveForMutation(requestedId);
+		if (resolution.status === "ambiguous") throw new AmbiguousTaskIdError(requestedId, resolution.candidates);
+		if (resolution.status === "archived") throw new TaskArchivedError(resolution.taskId);
+		if (
+			resolution.status !== "found" ||
+			resolution.task.filePath !== task.filePath ||
+			!taskIdsEqual(task.id, resolution.task.id)
+		)
 			throw new TaskChangedError(task.id);
-		const read = index.resolveForRead(task.id);
-		return { original: resolution.task, visible: read.status === "found" ? read.task : resolution.task };
+		const read = index.resolveSummary(task.id);
+		// With no competing fields the local task already has exactly these details.
+		const visible = read.status === "found" && read.task.fieldSources ? taskWithDetails(read.task) : resolution.task;
+		return { original: resolution.task, visible };
 	}
 
 	async updateTaskFromInput(
@@ -3305,22 +3384,18 @@ export class Core {
 	}
 
 	private async editActiveTask(
-		taskId: string,
+		target: string | TaskSelection,
 		input: TaskUpdateInput,
 		autoCommit: boolean | undefined,
 		options: TaskReadOptions,
 	): Promise<TaskEditResult> {
-		const verifyCheckout = await this.fs.checkoutGuard();
+		const selection = await this.selectActiveTask(target, { ...options, verifyAssignee: input.assignee !== undefined });
+		if (!selection) throw new Error(`Task not found: ${target}`);
 		const config = await this.fs.loadConfig();
-		await this.refreshRemoteRefsForTaskRead(config, this.git, { force: input.assignee !== undefined });
-		const task = await this.loadWorkingCopyTask(taskId, true);
-		if (!task) {
-			await this.refuseTaskOnOtherBranch(taskId, options);
-			throw new Error(`Task not found: ${taskId}`);
-		}
+		const { task, requestedId: taskId, verifyCheckout } = selection;
 		const verifyAssigneeFor = input.assignee !== undefined ? task.id : undefined;
 		if (input.status?.trim().toLowerCase() === "draft") {
-			return this.demoteTaskWithUpdates(task, input, autoCommit);
+			return this.demoteTaskWithUpdates(selection, input, autoCommit);
 		}
 		const changesLinks = editsTaskLinks(input);
 		const shared =
@@ -3333,11 +3408,12 @@ export class Core {
 		const edit = (project: string) =>
 			this.fs.withTaskLock(task, async () => {
 				const snapshot = await this.loadTasksWithStableBranchSnapshot({
+					scan: await this.recheckSelection(selection),
 					forMutation: true,
 					verifyAssigneeFor,
 					verifyDependencies: changesLinks,
 				});
-				const { original, visible } = this.editTarget(snapshot.identityIndex, task);
+				const { original, visible } = this.editTarget(snapshot.identityIndex, task, taskId);
 				checkAssignment(project, visible, input);
 				const current = structuredClone(original);
 				const { mutated, input: effective } = await this.applyTaskUpdateInput(
@@ -3437,12 +3513,13 @@ export class Core {
 	}
 
 	async editTaskOrDraft(
-		taskId: string,
+		target: string | TaskSelection,
 		input: TaskUpdateInput,
 		autoCommit?: boolean,
 		options: TaskReadOptions = {},
 	): Promise<TaskEditResult> {
-		const resolvedDraft = isDraftId(taskId) ? await this.fs.resolveDraftReference(taskId) : null;
+		const resolvedDraft =
+			typeof target === "string" && isDraftId(target) ? await this.fs.resolveDraftReference(target) : null;
 		if (resolvedDraft) {
 			const requestedStatus = input.status?.trim();
 			const wantsDraft = requestedStatus?.toLowerCase() === "draft";
@@ -3458,7 +3535,7 @@ export class Core {
 			};
 		}
 
-		return this.editActiveTask(taskId, input, autoCommit, options);
+		return this.editActiveTask(target, input, autoCommit, options);
 	}
 
 	private async promoteDraftFile(
@@ -3501,47 +3578,57 @@ export class Core {
 	}
 
 	private async demoteTaskWithUpdates(
-		task: Task,
+		selection: TaskSelection,
 		input: TaskUpdateInput | undefined,
 		autoCommit?: boolean,
 	): Promise<TaskEditResult> {
+		const { task, requestedId: taskId } = selection;
 		// The move reports its own failures. Only a later lock release needs tagging here.
 		let moveFinished = false;
 		try {
-			return await this.withVacatedIdCleanup({ kind: "task", task }, async (cleanup, project) => {
-				const snapshot = await this.loadTasksWithStableBranchSnapshot({
-					forMutation: true,
-					verifyAssigneeFor: input?.assignee !== undefined ? task.id : undefined,
-					verifyDependencies: input && editsTaskLinks(input),
-				});
-				const { original, visible } = this.editTarget(snapshot.identityIndex, task);
-				const current = structuredClone(original);
-				if (input) {
-					checkAssignment(project, visible, input);
-					await this.applyTaskUpdateInput(
-						current,
-						{ ...input, status: undefined },
-						(status) => this.requireCanonicalStatus(status),
-						{ visible, snapshot },
-					);
-					this.checkContentEdit(current, original, visible);
-				}
+			return await this.withVacatedIdCleanup(
+				{ kind: "task", task },
+				async (cleanup, project, scan) => {
+					const snapshot = await this.loadTasksWithStableBranchSnapshot({
+						scan,
+						forMutation: true,
+						verifyAssigneeFor: input?.assignee !== undefined ? task.id : undefined,
+						verifyDependencies: input && editsTaskLinks(input),
+					});
+					const { original, visible } = this.editTarget(snapshot.identityIndex, task, taskId);
+					const current = structuredClone(original);
+					if (input) {
+						checkAssignment(project, visible, input);
+						await this.applyTaskUpdateInput(
+							current,
+							{ ...input, status: undefined },
+							(status) => this.requireCanonicalStatus(status),
+							{ visible, snapshot },
+						);
+						this.checkContentEdit(current, original, visible);
+					}
 
-				// A direct demotion retains the status for a future promotion. A status
-				// edit explicitly asks for Draft. Both release the old task identity.
-				const draft: Task = {
-					...(updateTaskOrDraftLinks(current, current.id) ?? current),
-					id: await this.generateNextId(EntityType.Draft),
-					filePath: undefined,
-					...(input ? { status: "Draft", updatedDate: formatUtcTimestamp() } : {}),
-				};
-				await validateDependencies(draft.dependencies ?? [], this, draft);
-				normalizeAssignee(draft);
-				recordMovedToDrafts(original, draft, visible);
-				const result = await this.moveTaskOrDraft(original, draft, "draft", cleanup, autoCommit);
-				moveFinished = true;
-				return result;
-			});
+					// A direct demotion retains the status for a future promotion. A status
+					// edit explicitly asks for Draft. Both release the old task identity.
+					const draft: Task = {
+						...(updateTaskOrDraftLinks(current, current.id) ?? current),
+						id: await this.generateNextId(EntityType.Draft),
+						filePath: undefined,
+						...(input ? { status: "Draft", updatedDate: formatUtcTimestamp() } : {}),
+					};
+					if (draft.dependencies.length) {
+						const graph =
+							input && editsTaskLinks(input) ? snapshot : await this.readDependencySnapshot({ workingCopy: snapshot });
+						await validateDependencies(draft.dependencies, this, draft, graph);
+					}
+					normalizeAssignee(draft);
+					recordMovedToDrafts(original, draft, visible);
+					const result = await this.moveTaskOrDraft(original, draft, "draft", cleanup, autoCommit);
+					moveFinished = true;
+					return result;
+				},
+				selection,
+			);
 		} catch (error) {
 			// A lock release can fail after the move. Never suggest repeating it.
 			if (moveFinished) throw markRecordAlreadyMoved(error, "demotionState");
@@ -4150,8 +4237,17 @@ export class Core {
 	 * archived already, it exists only on another branch, or the destination has a file of its name.
 	 */
 	async archiveTask(taskId: string, autoCommit?: boolean, options: TaskReadOptions = {}): Promise<boolean> {
-		const task = await this.lifecycleTarget(taskId, "active", options, "preflight");
-		if (!task) return false;
+		return Boolean(await this.archiveTaskWithDestination(taskId, autoCommit, options));
+	}
+
+	async archiveTaskWithDestination(
+		taskId: string,
+		autoCommit?: boolean,
+		options: TaskReadOptions = {},
+	): Promise<{ id: string; destination: "completed" | "archived" } | null> {
+		const selection = await this.selectActiveTask(taskId, options);
+		if (!selection) return null;
+		const { task } = selection;
 		const config = await this.fs.loadConfig();
 		const statuses = config?.statuses ?? [...DEFAULT_STATUSES];
 
@@ -4160,11 +4256,13 @@ export class Core {
 				// Membership moves share the allocator boundary with vacated-ID scans, so a child
 				// cannot disappear between their active and archived enumerations.
 				// A concurrent archive or demotion may have moved the record before this lock was acquired.
-				const current = await this.lifecycleTarget(task.id, "active", options, "locked");
-				const fromPath = current?.filePath;
-				if (!current || !fromPath) return false;
-				await this.archiveTaskFile(current, fromPath, statuses, autoCommit);
-				return true;
+				const scan = await this.recheckSelection(selection);
+				const current = await this.lifecycleTarget(taskId, "active", options, "locked", scan);
+				if (!current?.filePath) return null;
+				if (!taskIdsEqual(task.id, current.id) || current.filePath !== task.filePath)
+					throw new TaskChangedError(task.id);
+				const destination = await this.archiveTaskFile(current, current.filePath, statuses, autoCommit);
+				return { id: current.id, destination };
 			}),
 		);
 	}
@@ -4733,10 +4831,12 @@ export class Core {
 		taskId: string,
 		autoCommit?: boolean,
 		options: TaskReadOptions = {},
-	): Promise<TaskEditResult | null> {
-		const task = await this.lifecycleTarget(taskId, "active", options, "preflight");
-		if (!task) return null;
-		return this.demoteTaskWithUpdates(task, undefined, autoCommit);
+	): Promise<(TaskEditResult & { previousId: string }) | null> {
+		const selection = await this.selectActiveTask(taskId, options);
+		if (!selection) return null;
+		const { task } = selection;
+		const moved = await this.demoteTaskWithUpdates(selection, undefined, autoCommit);
+		return { ...moved, previousId: task.id };
 	}
 
 	/**
@@ -6237,9 +6337,9 @@ export class Core {
 	}
 
 	private async loadTasksWithStableBranchSnapshot(
-		options: TaskCorpusLoadOptions,
+		{ scan, ...options }: TaskCorpusLoadOptions,
 		snapshotAttempt = 0,
-		retrySnapshot?: ActiveBranchSnapshot,
+		retrySnapshot = scan?.beforeScan,
 		worktreeDeadline = Date.now() + 10_000,
 	): Promise<TaskCorpusSnapshot> {
 		const { progressCallback, abortSignal } = options;
@@ -6292,8 +6392,9 @@ export class Core {
 			throw new Error("Loading cancelled");
 		}
 
-		// Load local filesystem tasks first (needed for optimization)
-		const { activeTasks: localTasks, archivedTasks } = await filesystem.readWorkingCopyTaskLists();
+		// A retry always takes a fresh working copy, even when the first read shared a locked scan.
+		const { activeTasks: localTasks, archivedTasks } =
+			scan?.workingCopy ?? (await filesystem.readWorkingCopyTaskLists());
 		if (projectChanged()) return await retryForCurrentProject();
 
 		// Check for cancellation

@@ -98,6 +98,13 @@ export interface WorkingCopyTaskLists {
 	archivedTasks: Task[];
 }
 
+type TaskChangeTimes = Map<string, number | null>;
+
+export interface WorkingCopyTaskScan extends WorkingCopyTaskLists {
+	directoriesUnchanged(): Promise<boolean>;
+	changeTimes?: TaskChangeTimes;
+}
+
 interface CreateLockOptions {
 	timeoutMs?: number;
 	retryDelayMs?: number;
@@ -1215,21 +1222,27 @@ export class FileSystem {
 		);
 	}
 
-	async readWorkingCopyTaskLists(readActive = () => this.listTasks()): Promise<WorkingCopyTaskLists> {
+	async readWorkingCopyTaskLists(
+		options: { readActive?: () => Promise<Task[]>; trackChanges?: boolean } = {},
+	): Promise<WorkingCopyTaskScan> {
 		return readStableDirectories(
 			this.backlogDir,
 			[this.tasksDir, this.completedTasksDir, this.archiveTasksDir],
-			async () => {
-				const [activeTasks, archivedTasks] = await Promise.all([readActive(), this.listArchivedTasks()]);
-				return { activeTasks, archivedTasks };
+			async (directoriesUnchanged) => {
+				const changeTimes = options.trackChanges ? new Map<string, number | null>() : undefined;
+				const [activeTasks, archivedTasks] = await Promise.all([
+					options.readActive ? options.readActive() : this.listTasks(changeTimes),
+					this.listArchivedTasks("all", changeTimes),
+				]);
+				return { activeTasks, archivedTasks, directoriesUnchanged, changeTimes };
 			},
 			await this.getGitCheckout(),
 		);
 	}
 
-	async loadTask(taskId: string, readTasks = () => this.readWorkingCopyTaskLists()): Promise<Task | null> {
+	async loadTask(taskId: string): Promise<Task | null> {
 		try {
-			const { activeTasks, archivedTasks } = await readTasks();
+			const { activeTasks, archivedTasks } = await this.readWorkingCopyTaskLists();
 			const identityMatches = [...activeTasks, ...archivedTasks].filter((task) => taskIdsEqual(taskId, task.id));
 			if (identityMatches.length > 1) {
 				throw new AmbiguousTaskIdError(
@@ -1240,17 +1253,46 @@ export class FileSystem {
 			const activeMatch = activeTasks.find((task) => taskIdsEqual(taskId, task.id));
 			if (activeMatch?.filePath) return taskWithDetails(activeMatch);
 			if (identityMatches.length === 1) return null;
-
-			const filepath = await getTaskPath(taskId, this);
-			if (!filepath) return null;
-
-			const content = await Bun.file(filepath).text();
-			const task = normalizeTaskIdentity(parseTask(content));
-			return { ...task, filePath: filepath };
+			const match = await this.readNamedTask(taskId);
+			return match && taskWithDetails(match);
 		} catch (error) {
 			if (isAmbiguousTaskIdError(error) || error instanceof TaskDependenciesParseError) throw error;
 			return null;
 		}
+	}
+
+	/** Lists skip damaged files. An explicit lookup can still explain why a named file was skipped. */
+	async readNamedTask(taskId: string): Promise<Task | null> {
+		try {
+			const filepath = await getTaskPath(taskId, this);
+			if (!filepath) return null;
+			return await this.readActiveTaskFile(filepath);
+		} catch (error) {
+			if (isAmbiguousTaskIdError(error) || error instanceof TaskDependenciesParseError) throw error;
+			return null;
+		}
+	}
+
+	/** A same-size edit can restore the modification time without changing the directory.
+	 * Check file change times for new links and ID claims, and the exact text of every write target. */
+	async recheckLockedTasks(scan: WorkingCopyTaskScan, locked: Task[]): Promise<WorkingCopyTaskLists> {
+		if (!scan.changeTimes || !(await scan.directoriesUnchanged())) return this.readWorkingCopyTaskLists();
+		const files = [...scan.changeTimes];
+		for (let i = 0; i < files.length; i += TASK_FILE_READ_CONCURRENCY) {
+			const batch = files.slice(i, i + TASK_FILE_READ_CONCURRENCY);
+			const changed = await Promise.all(
+				batch.map(async ([path, time]) => {
+					const info = await stat(path).catch(() => null);
+					return info?.ctimeMs !== time;
+				}),
+			);
+			if (changed.includes(true)) return this.readWorkingCopyTaskLists();
+		}
+		for (const task of locked) {
+			if (!task.filePath || !task.revision || getTaskRevision(await Bun.file(task.filePath).text()) !== task.revision)
+				return this.readWorkingCopyTaskLists();
+		}
+		return (await scan.directoriesUnchanged()) ? scan : this.readWorkingCopyTaskLists();
 	}
 
 	private async withTaskFileReadSlot<T>(read: () => Promise<T>): Promise<T> {
@@ -1294,15 +1336,27 @@ export class FileSystem {
 		return structuredClone(parsed);
 	}
 
-	async readActiveTaskFile(filepath: string, cacheEpoch = this.taskParseCacheEpoch): Promise<Task> {
-		const [task, info] = await Promise.all([this.readParsedTaskFile(filepath, cacheEpoch), stat(filepath)]);
-		return { ...normalizeTaskIdentity(task), filePath: filepath, lastModified: info.mtime };
+	async readActiveTaskFile(filepath: string): Promise<Task> {
+		return this.readTaskFile(filepath, this.taskParseCacheEpoch, true);
+	}
+
+	private async readTaskFile(
+		filepath: string,
+		cacheEpoch: number,
+		normalize: boolean,
+		changeTimes?: TaskChangeTimes,
+	): Promise<Task> {
+		const metadata = stat(filepath);
+		// Record the version before reading the text, including for files the parser skips.
+		if (changeTimes) changeTimes.set(filepath, (await metadata).ctimeMs);
+		const [task, info] = await Promise.all([this.readParsedTaskFile(filepath, cacheEpoch), metadata]);
+		return { ...(normalize ? normalizeTaskIdentity(task) : task), filePath: filepath, lastModified: info.mtime };
 	}
 
 	private async readTaskFiles(
 		directory: string,
 		files: string[],
-		options: { normalizeIdentity: boolean; debugLabel: string },
+		options: { normalizeIdentity: boolean; debugLabel: string; changeTimes?: TaskChangeTimes },
 		cacheEpoch = this.taskParseCacheEpoch,
 	): Promise<Task[]> {
 		const directoryPath = resolve(directory);
@@ -1326,12 +1380,9 @@ export class FileSystem {
 				if (!file) continue;
 				const filepath = join(directory, file);
 				try {
-					if (options.normalizeIdentity) tasks[index] = await this.readActiveTaskFile(filepath, cacheEpoch);
-					else {
-						const [parsed, info] = await Promise.all([this.readParsedTaskFile(filepath, cacheEpoch), stat(filepath)]);
-						tasks[index] = { ...parsed, filePath: filepath, lastModified: info.mtime };
-					}
+					tasks[index] = await this.readTaskFile(filepath, cacheEpoch, options.normalizeIdentity, options.changeTimes);
 				} catch (error) {
+					if (options.changeTimes && !options.changeTimes.has(filepath)) options.changeTimes.set(filepath, null);
 					if (process.env.DEBUG) {
 						console.error(`Failed to parse ${options.debugLabel} ${filepath}`, error);
 					}
@@ -1343,7 +1394,7 @@ export class FileSystem {
 		return tasks.filter((task): task is Task => task !== undefined);
 	}
 
-	async listTasks(): Promise<Task[]> {
+	async listTasks(changeTimes?: TaskChangeTimes): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let tasksDir: string;
 		try {
@@ -1370,6 +1421,7 @@ export class FileSystem {
 			{
 				normalizeIdentity: true,
 				debugLabel: "task file",
+				changeTimes,
 			},
 			cacheEpoch,
 		);
@@ -1382,7 +1434,10 @@ export class FileSystem {
 	 * whatever needs archived tasks calls it, so they all see the same directories. Code that needs
 	 * only the file names, such as the task ID step, lists those directories itself and loads nothing.
 	 */
-	async listArchivedTasks(scope: "all" | "completed" | "archived" = "all"): Promise<Task[]> {
+	async listArchivedTasks(
+		scope: "all" | "completed" | "archived" = "all",
+		changeTimes?: TaskChangeTimes,
+	): Promise<Task[]> {
 		const cacheEpoch = this.taskParseCacheEpoch;
 		let archivedTaskDirs: string[];
 		try {
@@ -1408,7 +1463,7 @@ export class FileSystem {
 				...(await this.readTaskFiles(
 					directory,
 					taskFiles,
-					{ normalizeIdentity: false, debugLabel: "archived task file" },
+					{ normalizeIdentity: false, debugLabel: "archived task file", changeTimes },
 					cacheEpoch,
 				)),
 			);

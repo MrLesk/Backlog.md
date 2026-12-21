@@ -64,7 +64,7 @@ async function directoryVersion(
 export async function readStableDirectories<T>(
 	backlogDir: string,
 	directories: string[],
-	read: () => Promise<T>,
+	read: (directoriesUnchanged: () => Promise<boolean>) => Promise<T>,
 	checkout: GitCheckout | null,
 ): Promise<T> {
 	const lock = moveLockPath(backlogDir);
@@ -72,15 +72,12 @@ export async function readStableDirectories<T>(
 	do {
 		const before = await directoryVersion(lock, directories, checkout);
 		if (before !== null) {
+			const directoriesUnchanged = async () => before === (await directoryVersion(lock, directories, checkout));
 			try {
-				const result = await read();
-				if (before === (await directoryVersion(lock, directories, checkout))) return result;
+				const result = await read(directoriesUnchanged);
+				if (await directoriesUnchanged()) return result;
 			} catch (error) {
-				if (
-					(error as NodeJS.ErrnoException).code !== "ENOENT" ||
-					before === (await directoryVersion(lock, directories, checkout))
-				)
-					throw error;
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT" || (await directoriesUnchanged())) throw error;
 			}
 		}
 		await Bun.sleep(10);
