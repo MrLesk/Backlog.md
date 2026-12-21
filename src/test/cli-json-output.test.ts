@@ -223,6 +223,57 @@ describe("CLI JSON output", () => {
 		expect(invalid.stdout.toString()).toBe("");
 	});
 
+	it("lists milestone progress and pages active milestones before completed ones", async () => {
+		const core = new Core(TEST_DIR);
+		await core.filesystem.createMilestone("Shipped");
+		await core.filesystem.createMilestone("Beta", undefined, "2026-10-15");
+		// The existing in-progress task belongs to m-1.
+		for (const [title, milestone] of [
+			["Ship", "m-0"],
+			["Build", "m-1"],
+			["Test", "m-1"],
+		] as const) {
+			await $`bun ${CLI_PATH} task create ${title} -m ${milestone} -s Done`.cwd(TEST_DIR).quiet();
+		}
+
+		const active = await runCli(["milestone", "list", "--json"]);
+		expect(active.exitCode).toBe(0);
+		expect(active.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [
+				{ id: "m-1", title: "Beta", dueDate: "2026-10-15", total: 3, doneCount: 2, progress: 67, isCompleted: false },
+			],
+		});
+
+		const args = ["milestone", "list", "--show-completed", "--json"];
+		const first = await runCli([...args, "--max-count", "1"]);
+		expect(first.json()).toEqual({ ...active.json(), total: 2, nextSkip: 1 });
+		const last = await runCli([...args, "--skip", "1"]);
+		expect(last.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [
+				{ id: "m-0", title: "Shipped", dueDate: null, total: 1, doneCount: 1, progress: 100, isCompleted: true },
+			],
+			total: 2,
+			nextSkip: null,
+		});
+	});
+
+	it("lists archived milestone metadata without progress", async () => {
+		const core = new Core(TEST_DIR);
+		const milestone = await core.filesystem.createMilestone("Alpha", "Internal notes", "2026-08-10");
+		await core.filesystem.archiveMilestone(milestone.id);
+		const result = await runCli(["milestone", "list", "--archived", "--json"]);
+		expect(result.exitCode).toBe(0);
+		expect(result.json()).toEqual({
+			schemaVersion: 2,
+			kind: "milestone-list",
+			milestones: [{ id: milestone.id, title: "Alpha", dueDate: "2026-08-10" }],
+		});
+	});
+
 	it("asks and answers by number, filtering until the last open question is answered", async () => {
 		const ask = await runCli(["task", "ask", "1", "Which timezone?", "--author", "@sam"]);
 		expect(ask.exitCode).toBe(0);
@@ -506,6 +557,7 @@ describe("CLI JSON output", () => {
 			["search", "JSON", "--json", "--plain"],
 			["decision", "list", "--json", "--plain"],
 			["draft", "list", "--json", "--plain"],
+			["milestone", "list", "--json", "--plain"],
 		]) {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(1);
@@ -570,6 +622,7 @@ describe("CLI JSON output", () => {
 			["search", "--help"],
 			["decision", "list", "--help"],
 			["draft", "list", "--help"],
+			["milestone", "list", "--help"],
 		]) {
 			const result = await runCli(args);
 			expect(result.exitCode).toBe(0);

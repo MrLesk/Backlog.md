@@ -23,6 +23,6 @@ Use your judgment to create or update docs and propose project decisions when us
 
 ### CLI Rules
 
-- **Output modes:** Non-TTY commands print plain text automatically. For programmatic reads, `statistics`, `search`, `task list`, `task flow`, `task view`, `task <id>`, `draft list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, and `decision search` accept `--json` (`task list --json --watch` emits complete replacement snapshots).
+- **Output modes:** Non-TTY commands print plain text automatically. For programmatic reads, `statistics`, `search`, `task list`, `task flow`, `task view`, `task <id>`, `draft list`, `milestone list`, `doc list`, `doc view`, `doc search`, `decision list`, `decision view`, and `decision search` accept `--json` (`task list --json --watch` emits complete replacement snapshots).
 - **Paging:** Plain list and search commands print 50 items per page by default and end with the `Next:` command when cut. Use `--max-count <n>`, `--skip <n>`, or `--count` to control paging.
 - **Mutations:** Never edit task, draft, document, decision, or milestone Markdown files directly; use the `backlog` CLI so metadata, relationships, and history stay consistent. `task create` and `task edit` print a compact confirmation; run `backlog task view <id>` only if you need to read the full record back.

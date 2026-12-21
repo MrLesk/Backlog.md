@@ -233,6 +233,7 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 | `task view <id> --json` and `task <id> --json` | `{ "schemaVersion": 2, "kind": "task-view", "task": {...} }` |
 | `task flow --json` | `{ "schemaVersion": 2, "kind": "task-flow", "projects": [...] }` |
 | `draft list --json` | `{ "schemaVersion": 2, "kind": "draft-list", "drafts": [...] }` |
+| `milestone list --json` | `{ "schemaVersion": 2, "kind": "milestone-list", "milestones": [...] }` |
 | `doc list --json` | `{ "schemaVersion": 2, "kind": "document-list", "documents": [...] }` |
 | `doc view <id> --json` | `{ "schemaVersion": 2, "kind": "document-view", "document": {...} }` |
 | `doc search <query> --json` | `{ "schemaVersion": 2, "kind": "document-search", "results": [...] }` |
@@ -242,6 +243,10 @@ Each successful JSON response is one pretty-printed JSON document followed by a 
 | `search [query] --json` | `{ "schemaVersion": 2, "kind": "search", "results": [...] }` |
 | `statistics --json` | `{ "schemaVersion": 2, "kind": "statistics", ... }` |
 | `workspace list --json` | `{ "schemaVersion": 2, "kind": "workspace-list", "projects": [...] }` |
+
+Milestone lists include `id`, `title`, and `dueDate` (`YYYY-MM-DD` or `null`). Current milestones also include `total`, `doneCount`, `progress`, and `isCompleted`. The last configured status counts as done. Progress is the percentage of tasks done, rounded to the nearest integer. A milestone with no tasks has zero progress. A milestone is complete only when it has at least one task and all its tasks are done.
+
+By default, `milestone list --json` lists active milestones. Add `--show-completed` to include completed milestones after them. Use `--archived` to list only archived milestones with just `id`, `title`, and `dueDate`.
 
 Task lists and task search results include `id`, `title`, `status`, `archived`, `type`, `priority`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, `isReady` and `isBlocked`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` counts checked acceptance criteria and `acceptanceCriteriaCount` counts all criteria. Both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded.
 
@@ -262,7 +267,7 @@ Search keeps relevance order and discriminates every result with `type` and `dat
 
 `task list`, `draft list`, `search`, `doc list`, `doc search`, `decision list`, and `decision search` print the envelope from the table above, in a project and at a workspace root alike. At a workspace root, each entry is the entry the same command prints in the record's project, with `project`, `treePath`, and `projectName` added in front to name that project. Only a command run across a workspace adds these fields, so they mark a workspace result.
 
-When `--max-count` or `--skip` cuts the result of one of these seven commands, the envelope also contains `total`, the number of items before the window, and `nextSkip`, the `--skip` value for the following items or `null` when none follow. Output that is not cut has neither field.
+When `--max-count` or `--skip` cuts the result of any of these commands or `milestone list --json`, the envelope also contains `total`, the number of items before the window, and `nextSkip`, the `--skip` value for the following items or `null` when none follow. Output that is not cut has neither field.
 
 Absent scalar fields are `null`, and absent collections are `[]`. Date-only values remain `YYYY-MM-DD`; UTC date-times use RFC 3339. Internal fields, absolute paths, raw Markdown source objects, branch metadata, and search implementation details are not exposed.
 
@@ -371,6 +376,7 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 | Action | Example |
 |--------|---------|
 | List milestones | `backlog milestone list --plain` |
+| Read milestone progress as JSON | `backlog milestone list --show-completed --json` |
 | List completed milestones too | `backlog milestone list --show-completed --plain` |
 | List archived milestones | `backlog milestone list --archived --plain` |
 | Add milestone | `backlog milestone add "Release 1.0"` |

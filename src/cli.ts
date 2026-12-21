@@ -108,6 +108,7 @@ import {
 	documentViewJson,
 	draftListJson,
 	formatJson,
+	milestoneListJson,
 	printJson,
 	searchJson,
 	taskListJson,
@@ -3862,6 +3863,7 @@ const milestoneCmd = program
 const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
 	examples: [
 		"backlog milestone list",
+		"backlog milestone list --json",
 		"backlog milestone list --show-completed --max-count 10",
 		"backlog milestone list --archived",
 	],
@@ -3871,17 +3873,23 @@ const milestoneListCommand = addHelpSchema(milestoneCmd.command("list"), {
 	.option("--archived", "list archived milestones instead of active ones");
 addListWindowOptions(milestoneListCommand)
 	.option("--plain", "print plain text output (default)")
+	.option("--json", "print versioned machine-readable JSON output")
 	.action(async (options: ListWindowOptions & { showCompleted?: boolean; archived?: boolean; plain?: boolean }) => {
 		const listOutput = await resolveListOutput(options, milestoneListCommand, { alwaysText: true });
 		if (!listOutput) return;
-		// Milestones have no interactive view, so every output mode prints text.
-		const { listWindow } = listOutput;
+		const { outputMode, listWindow } = listOutput;
 		const cwd = await requireProjectRoot();
 		const core = new Core(cwd);
 		await core.ensureConfigLoaded();
 
 		if (options.archived) {
 			const archivedMilestones = await core.filesystem.listArchivedMilestones();
+			if (outputMode === "json") {
+				const page = selectListWindow(archivedMilestones, listWindow);
+				const rows = page.items.map(({ id, title, dueDate }) => ({ id, title, dueDate: dueDate ?? null }));
+				printJson(milestoneListJson(rows, page));
+				return;
+			}
 			const formatArchivedMilestone = (milestone: (typeof archivedMilestones)[number]) => {
 				const dueDate = milestone.dueDate ? `, due ${formatUtcDateForDisplay(milestone.dueDate)}` : "";
 				return `  ${milestone.id}: ${milestone.title}${dueDate}`;
@@ -3906,18 +3914,27 @@ addListWindowOptions(milestoneListCommand)
 		const active = buckets.filter((bucket) => !bucket.isNoMilestone && !bucket.isCompleted);
 		const completed = buckets.filter((bucket) => !bucket.isNoMilestone && bucket.isCompleted);
 
-		const formatBucket = (bucket: (typeof buckets)[number]) => {
+		const milestoneFiles = [...milestones, ...archivedMilestones];
+		const summarizeBucket = (bucket: (typeof buckets)[number]) => {
 			const id = bucket.milestone ?? bucket.label;
-			const label = bucket.label;
-			const milestone = [...milestones, ...archivedMilestones].find(
-				(candidate) => milestoneKey(candidate.id) === milestoneKey(id),
-			);
-			const dueDate = milestone?.dueDate ? `, due ${formatUtcDateForDisplay(milestone.dueDate)}` : "";
-			return `  ${id}: ${label} (${bucket.doneCount}/${bucket.total} done${dueDate})`;
+			const milestone = milestoneFiles.find((candidate) => milestoneKey(candidate.id) === bucket.key);
+			const { label: title, total, doneCount, progress, isCompleted } = bucket;
+			return { id, title, dueDate: milestone?.dueDate ?? null, total, doneCount, progress, isCompleted };
 		};
 
 		const showCompleted = Boolean(options.showCompleted || process.argv.includes("--show-completed"));
 		const listedMilestones = showCompleted ? [...active, ...completed] : active;
+		if (outputMode === "json") {
+			const page = selectListWindow(listedMilestones, listWindow);
+			printJson(milestoneListJson(page.items.map(summarizeBucket), page));
+			return;
+		}
+
+		const formatBucket = (bucket: (typeof buckets)[number]) => {
+			const { id, title, dueDate, doneCount, total } = summarizeBucket(bucket);
+			const due = dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : "";
+			return `  ${id}: ${title} (${doneCount}/${total} done${due})`;
+		};
 		// Section headings keep their full counts.
 		printListWindow(listedMilestones, listWindow, (listed, page) => {
 			const prints = milestoneSectionsInWindow(page, active.length, showCompleted && completed.length > 0);
