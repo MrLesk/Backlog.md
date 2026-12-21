@@ -584,6 +584,27 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 		expect(await tuiPromise).toBe("quit");
 	});
 
+	it("keeps the period metrics and all seven activity days visible in the smallest two-column tab", async () => {
+		const harness = makeHeadlessScreen(96, 28);
+		const viewport = box({ parent: harness.screen, top: 1, height: "100%-1", width: "100%" }) as BoxInterface;
+		const tab = await mountStatisticsTab(
+			{ screen: harness.screen, viewport, core: {} as Core, navigate: () => {}, onQuit: () => {} },
+			{ initialSnapshot: unblockerQueueSnapshot() },
+		);
+		try {
+			const lines = harness.getLines();
+			expect(lines.filter((line) => /^│(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /.test(line))).toHaveLength(7);
+			expect(lines.join("\n")).toContain("Window Pace");
+			expect(lines.join("\n")).toContain("Lead Time");
+			expect(lines.at(-1)).not.toMatch(/Enter|Scroll/);
+			harness.input.write("]");
+			expect(harness.getLines().join("\n")).toContain("[Enter]Open");
+		} finally {
+			tab.destroy();
+			harness.screen.destroy();
+		}
+	});
+
 	it("draws status bars on one scale and keys Throughput with the period totals in both layouts", async () => {
 		const task = (id: string, status: string, createdDate: string, updatedDate?: string): Task => ({
 			id,
@@ -621,7 +642,14 @@ describe("Statistics 2.0 TUI dashboard, analytical sub-tabs, and cross-tab drill
 			return lines;
 		};
 
-		const wide = await renderPulse(148, 40);
+		const wide = await renderPulse(158, 38);
+		const statusPanel = wide.find((line) => line.includes("Workflow Status Breakdown"));
+		const divider = statusPanel?.lastIndexOf("╭");
+		for (const status of ["To Do", "In Progress", "Review", "Done"]) {
+			const row = wide.find((line) => line.includes(`│${status} `));
+			expect(row?.indexOf(`│${status} `)).toBe(divider);
+			expect(row?.at(157)).toBe("│");
+		}
 		// Filled cells of a status row in Workflow Status Breakdown; the empty track is "░".
 		const barLength = (status: string): number => {
 			const row = wide.map((line) => line.match(new RegExp(`│${status} +([█▉▊▋▌▍▎▏░]+) \\d+│`))).find(Boolean);
