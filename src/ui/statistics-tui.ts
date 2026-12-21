@@ -454,16 +454,17 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		} else if (activeTab === "bottlenecks") {
 			contextHints.push(`${tuiFg("[F]", theme.accentText)}Slice`, `${tuiFg("[A]", theme.accentText)}Age Chart`);
 		}
-		if (opts.onSelectTask || opts.onNavigate) {
-			contextHints.push(`${tuiFg("[Enter]", theme.accentText)}Open`);
+		if (activeTab !== "pulse") {
+			if (opts.onSelectTask || opts.onNavigate) {
+				contextHints.push(`${tuiFg("[Enter]", theme.accentText)}Open`);
+			}
+			contextHints.push(`${tuiFg("[↑↓]", theme.accentText)}Scroll`);
 		}
 		const ctxPart = contextHints.length > 0 ? ` | ${contextHints.join(" | ")}` : "";
 		const backHint = !opts.embedded && opts.canGoBack ? ` | ${tuiFg("[Bksp]", theme.accentText)}Back` : "";
 		// Only the app shell opens help, so standalone statistics ends with quit alone.
 		const exitHints = opts.embedded ? formatShellKeyHints(theme) : `${tuiFg("[q]", theme.accentText)}Quit`;
-		actionBar.setContent(
-			` ${switchHint}${winHint}${ctxPart} | ${tuiFg("[↑↓]", theme.accentText)}Scroll${backHint} | ${exitHints}`,
-		);
+		actionBar.setContent(` ${switchHint}${winHint}${ctxPart}${backHint} | ${exitHints}`);
 	};
 
 	headerBox.on("click", (mouse: MouseEventData) => {
@@ -747,27 +748,6 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			tuiFg("Now ", theme.ink, { bold: true }),
 		);
 
-		if (compact) {
-			box({
-				parent: chartParent,
-				top: 1,
-				left: 0,
-				width: "100%",
-				height: 5,
-				border: ROUNDED_BORDER,
-				label: ` Selected Period (${formatWindowPillLabel(trends.windowDays)}) `,
-				style: { bg: "default", border: { fg: theme.borderFocus } },
-				tags: true,
-				content:
-					` {bold}Total:{/bold} ${summary.totalTasks} · ${tuiFg("Done:", theme.success)} ${summary.completedTasks} (${summary.completionPercentage}%) · {bold}Open:{/bold} ${summary.openTasks} · {bold}Flow:{/bold} +${trends.createdInWindow}/-${trends.completedInWindow}\n` +
-					` {bold}Trailing 8w Pace:{/bold} med ${trends.trailingPace.medianPerWeek}/wk (${trends.trailingPace.minPerWeek}-${trends.trailingPace.maxPerWeek}/wk) ${spark}\n` +
-					` {bold}Window Pace:{/bold} ${trends.avgCompletedPerWeek}/wk · {bold}Lead Time:{/bold} ${leadMed} · {bold}Active Age:{/bold} ${wipMed}`,
-			});
-
-			drawThroughputPanel(chartParent, { top: 6, left: 0, width: "100%", height: "100%-6" }, trends, theme);
-			return;
-		}
-
 		const smoothPct = renderHorizontalSmoothBar(
 			summary.totalTasks > 0 ? summary.completedTasks / summary.totalTasks : 0,
 			22,
@@ -778,6 +758,18 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 				? ` · ~${trends.estimatedWipWeeks}w active runway`
 				: "";
 
+		const fullSummary = [
+			` {bold}Total:{/bold} ${summary.totalTasks}   ${tuiFg("Completed:", theme.success)} ${summary.completedTasks} (${summary.completionPercentage}%)   {bold}Remaining:{/bold} ${summary.openTasks}   ${smoothPct}   {bold}Window Flow:{/bold} +${trends.createdInWindow} / -${trends.completedInWindow}`,
+			` {bold}Trailing 8w Pace:{/bold} med ${trends.trailingPace.medianPerWeek}/wk (range ${trends.trailingPace.minPerWeek}-${trends.trailingPace.maxPerWeek}/wk)${runway}   {bold}Window Pace:{/bold} ${trends.avgCompletedPerWeek}/wk ${spark}`,
+			` {bold}Completed Lead Time:{/bold} med ${leadMed} (P85 ${leadP85})   {bold}Active In-Progress Age:{/bold} med ${wipMed} (${summary.stalledWipCount} stale >14d)`,
+		];
+		const shortSummary = [
+			` {bold}Total:{/bold} ${summary.totalTasks} · ${tuiFg("Done:", theme.success)} ${summary.completedTasks} (${summary.completionPercentage}%) · {bold}Open:{/bold} ${summary.openTasks} · {bold}Flow:{/bold} +${trends.createdInWindow}/-${trends.completedInWindow}`,
+			` {bold}Trailing 8w Pace:{/bold} med ${trends.trailingPace.medianPerWeek}/wk (${trends.trailingPace.minPerWeek}-${trends.trailingPace.maxPerWeek}/wk) ${spark}`,
+			` {bold}Window Pace:{/bold} ${trends.avgCompletedPerWeek}/wk · {bold}Lead Time:{/bold} ${leadMed} · {bold}Active Age:{/bold} ${wipMed}`,
+		];
+		const fits = fullSummary.every((line) => visibleWidth(line) <= layout.cols - 2);
+
 		box({
 			parent: chartParent,
 			top: 1,
@@ -786,24 +778,42 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 			height: 5,
 			border: ROUNDED_BORDER,
 			label: ` Selected Period (${formatWindowPillLabel(trends.windowDays)}) `,
-			style: { bg: "default", border: { fg: theme.borderMuted } },
+			style: { bg: "default", border: { fg: compact ? theme.borderFocus : theme.borderMuted } },
 			tags: true,
-			content:
-				` {bold}Total:{/bold} ${summary.totalTasks}   ${tuiFg("Completed:", theme.success)} ${summary.completedTasks} (${summary.completionPercentage}%)   {bold}Remaining:{/bold} ${summary.openTasks}   ${smoothPct}   {bold}Window Flow:{/bold} +${trends.createdInWindow} / -${trends.completedInWindow}\n` +
-				` {bold}Trailing 8w Pace:{/bold} med ${trends.trailingPace.medianPerWeek}/wk (range ${trends.trailingPace.minPerWeek}-${trends.trailingPace.maxPerWeek}/wk)${runway}   {bold}Window Pace:{/bold} ${trends.avgCompletedPerWeek}/wk ${spark}\n` +
-				` {bold}Completed Lead Time:{/bold} med ${leadMed} (P85 ${leadP85})   {bold}Active In-Progress Age:{/bold} med ${wipMed} (${summary.stalledWipCount} stale >14d)`,
+			content: (!compact && fits ? fullSummary : shortSummary).join("\n"),
 		});
 
+		const chartTop = 6;
+		const chartRows = Number(bodyBox.height) - chartTop;
+		if (compact || chartRows < 19) {
+			drawThroughputPanel(chartParent, { top: chartTop, left: 0, width: "100%", height: chartRows }, trends, theme);
+			return;
+		}
+
+		// Seven weekdays and two borders need nine rows. Add a legend and dates when space allows.
+		// Each line chart needs five rows. Give Throughput the extra row for its key.
+		const activityRows = Math.min(11, Math.max(9, chartRows - 11));
+		const lineRows = chartRows - activityRows;
+		const throughputRows = Math.ceil(lineRows / 2);
+		const statusRows = Math.floor(chartRows * 0.48);
+		const leftWidth = Math.floor(layout.cols * 0.58);
+		const rightWidth = layout.cols - leftWidth;
+
 		// Panel 1 (single Y-axis): Discrete Created vs Completed throughput
-		drawThroughputPanel(chartParent, { top: 6, left: 0, width: "58%", height: "34%-2" }, trends, theme);
+		drawThroughputPanel(
+			chartParent,
+			{ top: chartTop, left: 0, width: leftWidth, height: throughputRows },
+			trends,
+			theme,
+		);
 
 		// Panel 2 (single Y-axis): Open Scope inventory area curve
 		linechart({
 			parent: chartParent,
-			top: "34%+4",
+			top: chartTop + throughputRows,
 			left: 0,
-			width: "58%",
-			height: "30%-2",
+			width: leftWidth,
+			height: lineRows - throughputRows,
 			border: ROUNDED_BORDER,
 			label: OPEN_SCOPE_PANEL_TITLE,
 			style: { bg: "default", border: { fg: theme.borderMuted } },
@@ -822,10 +832,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		const hm = buildHeatmapMatrix(trends.dailyActivity);
 		heatmap({
 			parent: chartParent,
-			top: "64%+2",
+			top: chartTop + lineRows,
 			left: 0,
-			width: "58%",
-			height: "36%-2",
+			width: leftWidth,
+			height: activityRows,
 			border: ROUNDED_BORDER,
 			label: formatActivityCadenceTitle(trends.windowDays),
 			style: { bg: "default", border: { fg: theme.borderMuted } },
@@ -840,10 +850,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		// One scale for every status: the largest count fills the track, so bar lengths compare across rows.
 		barchart({
 			parent: chartParent,
-			top: 6,
-			left: "58%",
-			width: "42%",
-			height: "48%-3",
+			top: chartTop,
+			left: leftWidth,
+			width: rightWidth,
+			height: statusRows,
 			border: ROUNDED_BORDER,
 			label: " Workflow Status Breakdown ",
 			style: { bg: "default", border: { fg: theme.borderMuted } },
@@ -872,10 +882,10 @@ function mountStatisticsController(opts: InternalStatsMountOptions): MountedTabC
 		// Unlike the status bars, each row fills the width on its own: neo-neo-bblessed's stackedbar has no shared scale.
 		stackedbar({
 			parent: chartParent,
-			top: "48%+3",
-			left: "58%",
-			width: "42%",
-			height: "52%-3",
+			top: chartTop + statusRows,
+			left: leftWidth,
+			width: rightWidth,
+			height: chartRows - statusRows,
 			border: ROUNDED_BORDER,
 			label: " Priority by Stage ",
 			style: { bg: "default", border: { fg: theme.borderMuted } },
