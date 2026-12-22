@@ -672,12 +672,16 @@ export class GitOperations {
 		return await this.resolveRepoRoot(cwd);
 	}
 
-	async getGitHubFileUrl(filePath: string, repositoryRoot: string | null): Promise<string | null> {
-		if (!repositoryRoot) return null;
+	/** The file's path inside the project's repository, following symlinks. Null when the file is not in it. */
+	async getRepositoryRelativePath(filePath: string): Promise<string | null> {
+		const repositoryRoot = await this.getRepositoryRoot();
+		return repositoryRoot ? await this.getRelativePathForRepo(filePath, repositoryRoot) : null;
+	}
+
+	/** The GitHub page of a file on the current branch. Null without a GitHub `origin` or a named branch. */
+	async getGitHubFileUrl(repositoryRelativePath: string): Promise<string | null> {
 		const [branch, remoteUrl] = await Promise.all([this.getCurrentBranch(), this.getRemoteUrl("origin")]);
-		if (!remoteUrl) return null;
-		const repositoryRelativePath = relative(repositoryRoot, resolve(this.projectRoot, filePath));
-		return buildGitHubFileUrl(remoteUrl, branch, repositoryRelativePath);
+		return remoteUrl ? buildGitHubFileUrl(remoteUrl, branch, repositoryRelativePath) : null;
 	}
 
 	private async getRemoteUrl(remoteName: string): Promise<string | null> {

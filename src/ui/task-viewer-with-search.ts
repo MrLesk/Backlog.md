@@ -1446,17 +1446,14 @@ export async function viewTaskEnhanced(
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
 		const targetTask = getCurrentShortcutTask();
 		if (!targetTask) return;
-		await runWithModalGuard(async () => {
-			const repositoryRoot = await core.git.getRepositoryRoot();
-			await openTaskYankPopup({
+		await runWithModalGuard(() =>
+			openTaskYankPopup({
 				screen,
+				core,
 				task: targetTask,
-				projectRoot: core.filesystem.rootDir,
-				repositoryRoot,
-				githubUrl: targetTask.filePath ? await core.git.getGitHubFileUrl(targetTask.filePath, repositoryRoot) : null,
 				onFeedback: (message, success) => showTransientHelp(` {${success ? "green" : "red"}-fg}${message}{/}`),
-			});
-		});
+			}),
+		);
 	};
 
 	const handleCreateTask = async () => {

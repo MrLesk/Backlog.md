@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-10-04T09:03:00Z'
-updated_date: '2026-12-22T22:45:50Z'
+updated_date: '2026-12-22T22:59:56Z'
 field_updated_at:
   status: '2026-12-22T22:45:37.738Z'
-  content: '2026-12-22T22:45:50.382Z'
+  content: '2026-12-22T22:59:56.441Z'
 labels: []
 dependencies: []
 references:
@@ -88,6 +88,8 @@ The full local CI test profile passed with 2,093 tests and 13 skips using a clea
 Moved the menu from Y to Shift+Y, so Y keeps copying the ID at once, as it does in Drafts, Docs and Decisions. The menu now uses the shared single-select popup, which can pick a choice by its letter. The menu's own list had covered the key hints at the bottom. The footer is unchanged; the help lists Shift+Y.
 
 Validation after the move to Shift+Y: types, Biome, the full CI test profile (2,093 passed, 13 skipped) and the 12 interactive TUI tests pass. Checked in the running terminal UI with scripted key presses: the board, a task opened from the board, the task list, a workspace project, a monorepo subfolder, a project without Git, a task from another branch, a GitLab remote and a detached commit. A capital Y typed into search, a new task, a comment, a question or the command palette does not open the menu.
+
+The menu's paths follow symlinks. A project opened through a symlink got a path like ../link/backlog/tasks/... and no GitHub URL. The menu now looks up its own paths, so the board and the task list only pass the task. Validation: a new Git test opens a repository through a symlink; types, Biome, the full CI test profile (2,094 passed, 13 skipped) and the 12 interactive TUI tests pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

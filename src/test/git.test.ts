@@ -147,6 +147,26 @@ describe("Git Operations", () => {
 		});
 	});
 
+	describe("getRepositoryRelativePath", () => {
+		it.skipIf(process.platform === "win32")("finds a file in a repository opened through a symlink", async () => {
+			const directory = await mkdtemp(join(tmpdir(), "backlog-git-linked-repository-"));
+			try {
+				const repository = join(directory, "repository");
+				const link = join(directory, "link");
+				await mkdir(repository);
+				await symlink(repository, link, "dir");
+				await writeFile(join(repository, "task.md"), "content\n");
+				expect(Bun.spawnSync(["git", "init"], { cwd: repository }).exitCode).toBe(0);
+
+				const git = new GitOperations(link, TEST_CONFIG);
+
+				expect(await git.getRepositoryRelativePath(join(link, "task.md"))).toBe("task.md");
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		});
+	});
+
 	describe("getGitHubFileUrl", () => {
 		it("combines the origin remote, current branch, and repository-relative file path", async () => {
 			const git = new GitOperations("/repo");
@@ -157,7 +177,7 @@ describe("Git Operations", () => {
 			internals.getCurrentBranch = async () => "tasks/back-707";
 			internals.getRemoteUrl = async (remoteName) => (remoteName === "origin" ? "git@github.com:org/repo.git" : null);
 
-			await expect(git.getGitHubFileUrl("/repo/backlog/tasks/back-7 - Task.md", "/repo")).resolves.toBe(
+			await expect(git.getGitHubFileUrl("backlog/tasks/back-7 - Task.md")).resolves.toBe(
 				"https://github.com/org/repo/blob/tasks/back-707/backlog/tasks/back-7%20-%20Task.md",
 			);
 		});

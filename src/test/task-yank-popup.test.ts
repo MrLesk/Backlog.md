@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { resolve } from "node:path";
+import type { Core } from "../core/backlog.ts";
 import type { Task } from "../types/index.ts";
 import { openTaskYankPopup } from "../ui/components/task-yank-popup.ts";
 import { createScreen } from "../ui/tui.ts";
@@ -33,6 +34,16 @@ function createTask(filePath?: string): Task {
 	};
 }
 
+function createCore(repositoryPath: string | null, githubUrl: string | null = null): Core {
+	return {
+		filesystem: { rootDir: "/workspace/repo" },
+		git: {
+			getRepositoryRelativePath: async () => repositoryPath,
+			getGitHubFileUrl: async () => githubUrl,
+		},
+	} as unknown as Core;
+}
+
 describe("task yank popup", () => {
 	it.each([
 		["y", "TASK-7"],
@@ -47,8 +58,7 @@ describe("task yank popup", () => {
 			const popup = openTaskYankPopup({
 				screen,
 				task: createTask("/workspace/repo/backlog/tasks/back-7 - Task.md"),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: "/workspace/repo",
+				core: createCore("backlog/tasks/back-7 - Task.md"),
 				copy: async (value) => {
 					copied.push(value);
 					return true;
@@ -75,8 +85,7 @@ describe("task yank popup", () => {
 			const popup = openTaskYankPopup({
 				screen,
 				task: createTask("/workspace/repo/backlog/tasks/back-7 - Task.md"),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: "/workspace/repo",
+				core: createCore("backlog/tasks/back-7 - Task.md"),
 				copy: async (value) => {
 					copied.push(value);
 					return true;
@@ -94,16 +103,15 @@ describe("task yank popup", () => {
 		}
 	});
 
-	it("copies a supplied GitHub URL", async () => {
+	it("copies the GitHub URL", async () => {
+		const githubUrl = "https://github.com/example/project/blob/feature/task/backlog/tasks/back-7%20-%20Task.md";
 		const screen = createScreen({ smartCSR: false });
 		const copied: string[] = [];
 		try {
 			const popup = openTaskYankPopup({
 				screen,
 				task: createTask("/workspace/repo/backlog/tasks/back-7 - Task.md"),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: "/workspace/repo",
-				githubUrl: "https://github.com/example/project/blob/feature/task/backlog/tasks/back-7%20-%20Task.md",
+				core: createCore("backlog/tasks/back-7 - Task.md", githubUrl),
 				copy: async (value) => {
 					copied.push(value);
 					return true;
@@ -115,9 +123,7 @@ describe("task yank popup", () => {
 			pressKey((screen as unknown as { focused?: TestWidget }).focused, "g");
 			await popup;
 
-			expect(copied).toEqual([
-				"https://github.com/example/project/blob/feature/task/backlog/tasks/back-7%20-%20Task.md",
-			]);
+			expect(copied).toEqual([githubUrl]);
 		} finally {
 			screen.destroy();
 		}
@@ -130,8 +136,7 @@ describe("task yank popup", () => {
 			const popup = openTaskYankPopup({
 				screen,
 				task: createTask("/workspace/repo/backlog/tasks/back-7 - Task.md"),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: "/workspace/repo",
+				core: createCore("backlog/tasks/back-7 - Task.md"),
 				copy: async (value) => {
 					copied.push(value);
 					return true;
@@ -157,8 +162,7 @@ describe("task yank popup", () => {
 			const popup = openTaskYankPopup({
 				screen,
 				task: createTask(),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: null,
+				core: createCore(null),
 				copy: async () => false,
 				onFeedback: (message, success) => feedback.push({ message, success }),
 			});
@@ -170,8 +174,7 @@ describe("task yank popup", () => {
 			const clipboardFailure = openTaskYankPopup({
 				screen,
 				task: createTask(resolve("/workspace/repo/backlog/tasks/back-7.md")),
-				projectRoot: "/workspace/repo",
-				repositoryRoot: "/workspace/repo",
+				core: createCore("backlog/tasks/back-7 - Task.md"),
 				copy: async () => false,
 				onFeedback: (message, success) => feedback.push({ message, success }),
 			});

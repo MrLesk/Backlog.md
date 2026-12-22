@@ -1,4 +1,5 @@
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
+import type { Core } from "../../core/backlog.ts";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { ScreenInterface } from "../tui.ts";
@@ -7,20 +8,18 @@ import { openSingleSelectFilterPopup } from "./filter-popup.ts";
 /** Lets the user pick a reference to a task, such as the path of its file, and copies it to the clipboard. */
 export async function openTaskYankPopup(options: {
 	screen: ScreenInterface;
+	core: Core;
 	task: Task;
-	projectRoot: string;
-	repositoryRoot: string | null;
-	/** The menu offers a GitHub URL only when there is one. */
-	githubUrl?: string | null;
 	onFeedback: (message: string, success: boolean) => void;
 	copy?: typeof copyToClipboard;
 }): Promise<void> {
-	const { screen, task, projectRoot, repositoryRoot, githubUrl, onFeedback, copy = copyToClipboard } = options;
-	const absolutePath = task.filePath ? resolve(projectRoot, task.filePath) : null;
-	const relativePath = absolutePath && repositoryRoot ? relative(repositoryRoot, absolutePath) : null;
+	const { screen, core, task, onFeedback, copy = copyToClipboard } = options;
+	const absolutePath = task.filePath ? resolve(core.filesystem.rootDir, task.filePath) : null;
+	const repositoryPath = absolutePath && (await core.git.getRepositoryRelativePath(absolutePath));
+	const githubUrl = repositoryPath && (await core.git.getGitHubFileUrl(repositoryPath));
 	const references = [
 		{ key: "Y", label: "Task ID", text: task.id },
-		{ key: "R", label: "Repository-relative path", text: relativePath },
+		{ key: "R", label: "Repository-relative path", text: repositoryPath },
 		{ key: "A", label: "Absolute path", text: absolutePath },
 		...(githubUrl ? [{ key: "G", label: "GitHub URL", text: githubUrl }] : []),
 	];

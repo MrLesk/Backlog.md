@@ -1476,18 +1476,14 @@ export async function renderBoardTui(
 		/** Shift+Y, pressed on a column row or inside the task popup. */
 		const openYankMenu = async (task: Task): Promise<void> => {
 			if (modalOpen) return;
-			await runWithModalGuard(async () => {
-				const core = await getCore();
-				const repositoryRoot = await core.git.getRepositoryRoot();
-				await openTaskYankPopup({
+			await runWithModalGuard(async () =>
+				openTaskYankPopup({
 					screen,
+					core: await getCore(),
 					task,
-					projectRoot: core.filesystem.rootDir,
-					repositoryRoot,
-					githubUrl: task.filePath ? await core.git.getGitHubFileUrl(task.filePath, repositoryRoot) : null,
 					onFeedback: (message, success) => showTransientFooter(` {${success ? "green" : "red"}-fg}${message}{/}`),
-				});
-			});
+				}),
+			);
 		};
 
 		const openTaskPopup = async (task: Task): Promise<void> => {
