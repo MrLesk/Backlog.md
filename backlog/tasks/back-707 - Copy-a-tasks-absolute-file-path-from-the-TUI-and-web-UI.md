@@ -4,8 +4,10 @@ title: Add a TUI yank menu for task references
 status: In Progress
 assignee:
   - '@codex'
-created_date: 2026-10-04 09:03
-updated_date: '2026-10-28T09:04:00Z'
+created_date: '2026-10-04T09:03:00Z'
+updated_date: '2026-12-22T02:36:23Z'
+field_updated_at:
+  content: '2026-12-22T02:36:23.122Z'
 labels: []
 dependencies: []
 references:
@@ -16,6 +18,16 @@ references:
 modified_files:
   - src/test/board-tui-move.test.ts
   - src/test/github-file-url.test.ts
+  - src/git/operations.ts
+  - src/test/footer-content.test.ts
+  - src/test/git.test.ts
+  - src/test/task-yank-popup.test.ts
+  - src/ui/board.ts
+  - src/ui/components/help-popup.ts
+  - src/ui/components/task-yank-popup.ts
+  - src/ui/footer-content.ts
+  - src/ui/task-viewer-with-search.ts
+  - src/utils/github-file-url.ts
 type: feature
 ordinal: 337000
 ---
@@ -63,4 +75,8 @@ Follow-up: added a conditional GitHub URL choice bound to G. It derives the link
 Final implementation: commits ca5ad1c9 (TUI yank chooser for task ID, repository-relative path, and machine-local absolute path) and dec91699 (conditional GitHub URL for the current branch). Validation: bunx tsc --noEmit and bun run check . passed; focused tests passed (31 tests across task-yank-popup.test.ts, github-file-url.test.ts, and git.test.ts). Full bun run test completed with 2,889 passed, 8 skipped, 1 failed, and 1 error; the reported failures were in unrelated TUI watcher/server API tests. Contribution review: task branch and both commit subjects follow the repository naming rules; the PR remains to be opened with a reference to BACK-707.
 
 Rebased PR #1054 onto upstream main 0e0d2967 on 2026-10-28 without conflicts. Updated URL test formatting for current Biome and made the board shortcut isolation test await the chooser and exercise M. Validation: 74 focused tests pass (47 chooser/URL/footer/help/board and 27 Git tests), full Biome check passes, and bun run check:types passes for 555 files. Git fixture tests were run with hooks disabled only in the test process to isolate a global identity guard.
+
+Rebased PR #1054 onto main at 6225062e. Resolved TUI conflicts against the current modal, help, and footer code, preserving OSC 52 clipboard support. Local type checks, lint, CLI build, 58 focused tests, and 12 interactive TUI tests passed.
+
+The full local CI test profile passed with 2,093 tests and 13 skips using a clean Git configuration. A terminal smoke test copied a GitHub URL from Kanban and a task ID from Tasks.
 <!-- SECTION:NOTES:END -->

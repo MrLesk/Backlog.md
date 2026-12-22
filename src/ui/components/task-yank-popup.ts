@@ -13,6 +13,12 @@ const YANK_TARGETS: Array<{ key: string; target: YankTarget; label: string }> = 
 	{ key: "A", target: "absolute", label: "Absolute path" },
 ];
 
+const COPY_LABELS = {
+	relative: "repository-relative path",
+	absolute: "absolute path",
+	github: "GitHub URL",
+};
+
 export async function openTaskYankPopup(options: {
 	screen: ScreenInterface;
 	task: Task;
@@ -65,25 +71,15 @@ export async function openTaskYankPopup(options: {
 		const finish = async (target: YankTarget | null) => {
 			if (settled) return;
 			settled = true;
-			if (target) {
-				const value = getYankValue(target);
-				if (!value) {
-					options.onFeedback(
-						target === "relative" ? "Repository-relative path is unavailable" : "Task file path is unavailable",
-						false,
-					);
-				} else {
-					const success = await (options.copy ?? copyToClipboard)(value, options.screen);
-					const label =
-						target === "id"
-							? value
-							: target === "relative"
-								? "repository-relative path"
-								: target === "absolute"
-									? "absolute path"
-									: "GitHub URL";
-					options.onFeedback(success ? `Copied ${label} to clipboard` : "Failed to copy to clipboard", success);
-				}
+			const value = target && getYankValue(target);
+			if (target && value) {
+				const success = await (options.copy ?? copyToClipboard)(value, options.screen);
+				const label = target === "id" ? value : COPY_LABELS[target];
+				options.onFeedback(success ? `Copied ${label} to clipboard` : "Failed to copy to clipboard", success);
+			} else if (target) {
+				const message =
+					target === "relative" ? "Repository-relative path is unavailable" : "Task file path is unavailable";
+				options.onFeedback(message, false);
 			}
 			picker.destroy();
 			content.destroy();
