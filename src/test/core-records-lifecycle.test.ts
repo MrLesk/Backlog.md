@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { rewriteAssetFilenameReferences } from "../core/assets.ts";
 import { Core, RecordRefusedError } from "../core/backlog.ts";
 import { loadTaskDetail } from "../core/task-detail.ts";
 import { createUniqueTestDir, initializeFilesystemTestProject, safeCleanup, waitUntil } from "./test-utils.ts";
@@ -394,5 +395,19 @@ describe("Core.saveAsset", () => {
 		const evilSvg = new TextEncoder().encode('<svg onload="alert(1)"><script>evil()</script></svg>');
 		await expect(core.saveAsset({ filename: "evil.svg", bytes: evilSvg })).rejects.toThrow(RecordRefusedError);
 		await expect(core.saveAsset({ filename: "payload.html", bytes: pngA })).rejects.toThrow(RecordRefusedError);
+	});
+});
+
+describe("rewriteAssetFilenameReferences", () => {
+	it("renames every reference and keeps the folder written in front of it", () => {
+		const markdownFor = (filename: string) =>
+			`![a](assets/${filename}) ![b](./assets/${filename}) ![c](../assets/${filename})`;
+
+		const rewritten = rewriteAssetFilenameReferences(
+			markdownFor("flow.png"),
+			new Map([["flow.png", "flow-1a2b3c4d.png"]]),
+		);
+
+		expect(rewritten).toBe(markdownFor("flow-1a2b3c4d.png"));
 	});
 });

@@ -250,7 +250,8 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		expect(cmContent).toBeTruthy();
 
 		const richHtml =
-			"<h3>Pasted Spec</h3><p>Check <strong>bold</strong> and <a href=\"https://backlog.md\">guide</a>.</p><table><tr><th>Name</th><th>State</th></tr><tr><td>Editor</td><td>Ready</td></tr></table>";
+			"<h3>Pasted Spec</h3><p>Check <strong>bold</strong> and <a href=\"https://backlog.md\">guide</a>.</p><table><tr><th>Name</th><th>State</th></tr><tr><td>Editor</td><td>Ready</td></tr><tr><td>a\\|b</td><td>Kept</td></tr></table>" +
+			"<p>Scripts <a href=\"JavaScript:alert(1)\">one</a> <a href=\"data:text/html,x\">two</a> <a href=\"vbscript:x\">three</a>.</p>";
 
 		await act(async () => {
 			const paste = new window.Event("paste", { bubbles: true, cancelable: true });
@@ -271,6 +272,8 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 		expect(latest).toContain("**bold**");
 		expect(latest).toContain("[guide](https://backlog.md)");
 		expect(latest).toContain("| Name | State |");
+		expect(latest).toContain(String.raw`| a\\\|b | Kept |`);
+		expect(latest).toContain("Scripts one two three.");
 	});
 
 	it.each(["", "/workspace", "/projects/shop"])("expands linked records once under the page base %s", async (base) => {

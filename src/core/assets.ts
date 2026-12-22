@@ -194,7 +194,7 @@ export function extractReferencedAssetFilenames(markdown: string): string[] {
 		const tree = fromMarkdown(markdown);
 		collectAstAssetTargets(tree, collected);
 	} catch {
-		for (const match of markdown.matchAll(/(?:\.?\.?\/)*assets\/([A-Za-z0-9._%-]+)/g)) {
+		for (const match of markdown.matchAll(/assets\/([A-Za-z0-9._%-]+)/g)) {
 			const filename = normalizeAssetUrlTarget(`assets/${match[1] ?? ""}`);
 			if (filename) collected.add(filename);
 		}
@@ -210,7 +210,7 @@ export function rewriteAssetFilenameReferences(markdown: string, renamed: Readon
 		const escapedOld = oldFilename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		const encodedOld = encodeURIComponent(oldFilename).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		updated = updated.replace(
-			new RegExp(`((?:\\.?\\.?\\/)*assets\\/)(?:${escapedOld}|${encodedOld})(?=[)"'\\s?#]|$)`, "g"),
+			new RegExp(`(assets\\/)(?:${escapedOld}|${encodedOld})(?=[)"'\\s?#]|$)`, "g"),
 			`$1${encodeURIComponent(newFilename)}`,
 		);
 	}
