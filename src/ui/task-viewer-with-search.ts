@@ -24,6 +24,7 @@ import {
 } from "../formatters/task-plain-text.ts";
 import { taskWithDetails } from "../markdown/task-body.ts";
 import { isReadOnlyTask, type LabelMatchMode, type Milestone, type Task } from "../types/index.ts";
+import { copyToClipboard } from "../utils/clipboard.ts";
 import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-filter.ts";
 import {
 	createMilestoneFilterValueResolver,
@@ -1243,7 +1244,7 @@ export async function viewTaskEnhanced(
 				onPress: () => void archiveCurrentTask(currentSelectedTask),
 			});
 		}
-		actionPills.push({ id: "yank", shortcut: "Y", label: "Yank menu", onPress: () => void handleYank() });
+		actionPills.push({ id: "yank", shortcut: "Y", label: "Yank", onPress: () => void handleYank() });
 		detailActionStrip.update(actionPills);
 
 		const detail = createTaskDetailView(
@@ -1283,7 +1284,7 @@ export async function viewTaskEnhanced(
 			}
 		} else if (currentFocus === "detail" && hasSelection) {
 			content =
-				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[C]{/}Comment | {cyan-fg}[Y]{/}Yank menu | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
+				" {cyan-fg}[Tab]{/}View | {cyan-fg}[←]{/}List | {cyan-fg}[↑↓]{/}Scroll | {cyan-fg}[E]{/}Edit | {cyan-fg}[W]{/}Questions | {cyan-fg}[C]{/}Comment | {cyan-fg}[Y]{/}Yank | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit";
 		} else {
 			content = getTaskListFooterContent({
 				hasSelection,
@@ -1430,6 +1431,18 @@ export async function viewTaskEnhanced(
 	};
 
 	const handleYank = async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		const targetTask = getCurrentShortcutTask();
+		if (!targetTask) return;
+		const success = await copyToClipboard(targetTask.id, screen);
+		if (success) {
+			showTransientHelp(` {green-fg}Copied ${targetTask.id} to clipboard{/}`);
+		} else {
+			showTransientHelp(" {red-fg}Failed to copy to clipboard{/}");
+		}
+	};
+
+	const handleYankMenu = async () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
 		const targetTask = getCurrentShortcutTask();
 		if (!targetTask) return;
@@ -1646,7 +1659,8 @@ export async function viewTaskEnhanced(
 	keys.bind(["C-g"], () => void handleArchitecture());
 	keys.bind(["w", "W"], () => void handleDiscussion("questions"));
 	keys.bind(["c", "C"], () => void handleDiscussion("comment"));
-	keys.bind(["y", "Y"], () => void handleYank());
+	keys.bind(["y"], () => void handleYank());
+	keys.bind(["S-y"], () => void handleYankMenu());
 	keys.bind(["D", "S-d"], () => void handleDemoteTask());
 
 	keys.bind(["a", "A"], async () => {

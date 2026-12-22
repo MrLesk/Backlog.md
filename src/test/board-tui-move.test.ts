@@ -154,7 +154,7 @@ async function withBoard(
 describe("TUI board single-task mover", () => {
 	it("keeps board shortcuts inactive while the task yank menu is open", async () => {
 		await withBoard(async ({ screen, rows, footer }) => {
-			pressKey(screen, "y");
+			pressKey(screen, "S-y");
 			await retry(async () => {
 				expect(rows().some((row) => row.includes("Task ID"))).toBe(true);
 			});

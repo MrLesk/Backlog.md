@@ -1,13 +1,14 @@
 ---
 id: BACK-707
 title: Add a TUI yank menu for task references
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-10-04T09:03:00Z'
-updated_date: '2026-12-22T02:36:23Z'
+updated_date: '2026-12-22T22:45:50Z'
 field_updated_at:
-  content: '2026-12-22T02:36:23.122Z'
+  status: '2026-12-22T22:45:37.738Z'
+  content: '2026-12-22T22:45:50.382Z'
 labels: []
 dependencies: []
 references:
@@ -19,42 +20,46 @@ modified_files:
   - src/test/board-tui-move.test.ts
   - src/test/github-file-url.test.ts
   - src/git/operations.ts
-  - src/test/footer-content.test.ts
   - src/test/git.test.ts
   - src/test/task-yank-popup.test.ts
   - src/ui/board.ts
   - src/ui/components/help-popup.ts
   - src/ui/components/task-yank-popup.ts
-  - src/ui/footer-content.ts
   - src/ui/task-viewer-with-search.ts
   - src/utils/github-file-url.ts
+  - src/ui/components/filter-popup.ts
 type: feature
 ordinal: 337000
+workflow_history:
+  - at: '2026-12-22T22:45:37Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [1, 2, 3, 4, 5, 6, 7, 8], dod: [1, 2, 3]}
 ---
 
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-When working across repositories that each have their own backlog, task IDs alone may not be enough to locate a task file in another checkout. The TUI already supports yanking a task ID with Y. Expand that action into a chooser for the task ID, a path relative to the repository root, the machine-local absolute path, and a GitHub file URL when the repository has a GitHub remote. The GitHub URL should target the current branch. Keep this feature scoped to the TUI.
+When working across repositories that each have their own backlog, task IDs alone may not be enough to locate a task file in another checkout. The TUI already copies a task ID with Y. Add a menu on Shift+Y that copies the task ID, a path relative to the repository root, the machine-local absolute path, or a GitHub file URL when the repository has a GitHub remote. The GitHub URL should target the current branch. Keep this feature scoped to the TUI.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pressing Y opens a chooser with Task ID, Repository-relative path, and Absolute path options.
-- [ ] #2 The chooser maps Y to Task ID, R to Repository-relative path, and A to Absolute path, so pressing Y twice copies the task ID as before.
-- [ ] #3 The repository-relative option copies the selected task file path relative to the repository root; the absolute option copies its machine-local absolute path.
-- [ ] #4 The chooser is navigable, can be dismissed without copying, and provides clear success or failure feedback for copy actions.
-- [ ] #5 The TUI help and footer describe the yank chooser and its key shortcuts.
-- [ ] #6 While the chooser is open, its key handling takes precedence and global TUI shortcuts do not trigger.
-- [ ] #7 For a GitHub origin and named current branch, the chooser offers a GitHub URL option that points to the task file on that branch; omit it when those details are unavailable.
-- [ ] #8 The GitHub URL encodes the branch and path correctly, including task filenames with spaces.
+- [x] #1 Y copies the task ID at once, as before. Shift+Y opens a menu with Task ID, Repository-relative path, and Absolute path options.
+- [x] #2 The menu maps Y to Task ID, R to Repository-relative path, and A to Absolute path, also while Shift is still held.
+- [x] #3 The repository-relative option copies the selected task file path relative to the repository root; the absolute option copies its machine-local absolute path.
+- [x] #4 The menu is navigable, can be dismissed without copying, and provides clear success or failure feedback for copy actions.
+- [x] #5 The TUI help lists Shift+Y.
+- [x] #6 While the menu is open, its key handling takes precedence and global TUI shortcuts do not trigger.
+- [x] #7 For a GitHub origin and named current branch, the menu offers a GitHub URL option that points to the task file on that branch; omit it when those details are unavailable.
+- [x] #8 The GitHub URL encodes the branch and path correctly, including task filenames with spaces.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 bunx tsc --noEmit passes when TypeScript touched
-- [ ] #2 bun run check . passes when formatting/linting touched
-- [ ] #3 bun test (or scoped test) passes
+- [x] #1 bunx tsc --noEmit passes when TypeScript touched
+- [x] #2 bun run check . passes when formatting/linting touched
+- [x] #3 bun test (or scoped test) passes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -79,4 +84,14 @@ Rebased PR #1054 onto upstream main 0e0d2967 on 2026-10-28 without conflicts. Up
 Rebased PR #1054 onto main at 6225062e. Resolved TUI conflicts against the current modal, help, and footer code, preserving OSC 52 clipboard support. Local type checks, lint, CLI build, 58 focused tests, and 12 interactive TUI tests passed.
 
 The full local CI test profile passed with 2,093 tests and 13 skips using a clean Git configuration. A terminal smoke test copied a GitHub URL from Kanban and a task ID from Tasks.
+
+Moved the menu from Y to Shift+Y, so Y keeps copying the ID at once, as it does in Drafts, Docs and Decisions. The menu now uses the shared single-select popup, which can pick a choice by its letter. The menu's own list had covered the key hints at the bottom. The footer is unchanged; the help lists Shift+Y.
+
+Validation after the move to Shift+Y: types, Biome, the full CI test profile (2,093 passed, 13 skipped) and the 12 interactive TUI tests pass. Checked in the running terminal UI with scripted key presses: the board, a task opened from the board, the task list, a workspace project, a monorepo subfolder, a project without Git, a task from another branch, a GitLab remote and a detached commit. A capital Y typed into search, a new task, a comment, a question or the command palette does not open the menu.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shift+Y opens a menu that copies a task's ID, its path in the repository, its full path, or its GitHub URL on the current branch. It works on the board, in a task opened from the board, and in the task list. Y still copies the ID at once. The menu is the shared single-select popup, which can now pick a choice by its letter.
+<!-- SECTION:FINAL_SUMMARY:END -->

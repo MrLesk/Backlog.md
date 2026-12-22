@@ -37,6 +37,7 @@ describe("task yank popup", () => {
 	it.each([
 		["y", "TASK-7"],
 		["r", "backlog/tasks/back-7 - Task.md"],
+		["S-r", "backlog/tasks/back-7 - Task.md"],
 		["a", "/workspace/repo/backlog/tasks/back-7 - Task.md"],
 	])("copies the %s option", async (key, expected) => {
 		const screen = createScreen({ smartCSR: false });
@@ -164,7 +165,7 @@ describe("task yank popup", () => {
 			await settlePopup();
 			pressKey((screen as unknown as { focused?: TestWidget }).focused, "a");
 			await popup;
-			expect(feedback).toEqual([{ message: "Task file path is unavailable", success: false }]);
+			expect(feedback).toEqual([{ message: "Absolute path is unavailable", success: false }]);
 
 			const clipboardFailure = openTaskYankPopup({
 				screen,
