@@ -1,13 +1,14 @@
 ---
 id: BACK-1107
 title: Resolve the open CodeQL findings in asset renames and pasted HTML
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T22:13:41Z'
-updated_date: '2026-12-22T22:24:19Z'
+updated_date: '2026-12-22T22:27:07Z'
 field_updated_at:
-  content: '2026-12-22T22:24:19.422Z'
+  content: '2026-12-22T22:27:07.398Z'
+  status: '2026-12-22T22:27:07.398Z'
 labels: []
 dependencies: []
 modified_files:
@@ -23,6 +24,10 @@ workflow_history:
     status: In Progress
   - at: '2026-12-22T22:24:19Z'
     checked: {ac: [1, 2, 3], dod: [1, 2, 3]}
+  - at: '2026-12-22T22:27:07Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [4]}
 ---
 
 ## Description
@@ -36,7 +41,7 @@ GitHub code scanning reports three findings on main. Two change what a paste int
 - [x] #1 A pasted table cell containing a backslash before a pipe stays one cell and shows the original text
 - [x] #2 Pasted links with a javascript, data or vbscript address in any letter case keep their text and lose the address
 - [x] #3 Renaming an attachment while a record moves still updates every reference and keeps the folder written in front of it
-- [ ] #4 CodeQL reports no open finding in src/core/assets.ts or html-to-markdown.ts for the change
+- [x] #4 CodeQL reports no open finding in src/core/assets.ts or html-to-markdown.ts for the change
 <!-- AC:END -->
 
 ## Definition of Done
@@ -59,4 +64,12 @@ GitHub code scanning reports three findings on main. Two change what a paste int
 
 <!-- SECTION:NOTES:BEGIN -->
 The paste test failed before the fix on both the table cell and the script links. The old and new attachment patterns gave the same result on 200,000 random texts, and promoting a document with a renamed image still updates its link. In the full local run, 2086 tests passed and 2 failed: the npm registry test needs npm 12.2 or later and fails the same way without this change, and a file-watcher timing test in content-store.test.ts passed on three reruns. A backslash before a pipe inside inline code in a table still shows one extra backslash, because Markdown tables cannot express it exactly.
+
+Codex found that the first version of the table pipe pattern was slow on very long runs of backslashes (2.3 seconds for 80,000 in Node). Each match now starts at the first backslash, which takes under 1 ms and gives the same result on 200,000 random texts. CodeQL reported no alerts for the pull request.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Pasted table cells with a backslash before a pipe stay in one cell, and pasted links with a javascript, data or vbscript address keep only their text in any letter case. The attachment patterns used when a record moves no longer carry an unneeded prefix that made them slow on unusual text. The paste test failed before the fix, the attachment rename now has a test, and CodeQL reports no findings on the change.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -50,9 +50,10 @@ function convertPreElement(pre: Element): string {
 function formatTableCell(cell: Element): string {
 	const raw = convertChildren(cell, { listDepth: 0 });
 	// A pipe ends the cell unless it is escaped. Backslashes already in front of it are doubled so they stay visible.
+	// `(?<!\\)` starts each match at the first backslash; without it, a long run of backslashes freezes the editor.
 	return raw
 		.replace(/\s*\n+\s*/g, " ")
-		.replace(/(\\*)\|/g, "$1$1\\|")
+		.replace(/(?<!\\)(\\*)\|/g, "$1$1\\|")
 		.trim();
 }
 
