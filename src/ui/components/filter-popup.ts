@@ -14,6 +14,8 @@ import { createGenericList } from "./generic-list.ts";
 export interface FilterPopupChoice {
 	label: string;
 	value: string;
+	/** A letter that picks this choice directly, shown in front of the label. The popup itself uses J, K and Q. */
+	key?: string;
 }
 
 export interface PopupChromeOptions {
@@ -213,7 +215,7 @@ export async function openSingleSelectFilterPopup(options: {
 			left: 0,
 			width: "100%",
 			height: "100%",
-			items: options.choices.map((choice) => choice.label),
+			items: options.choices.map(({ key, label }) => (key ? `${tuiFg(`[${key}]`, theme.accentText)} ${label}` : label)),
 			selected: selectedIndex,
 			keys: true,
 			mouse: true,
@@ -260,6 +262,16 @@ export async function openSingleSelectFilterPopup(options: {
 		};
 		picker.key(["j"], () => moveBy(1));
 		picker.key(["k"], () => moveBy(-1));
+
+		for (const { key, value } of options.choices) {
+			if (!key) continue;
+			const letter = key.toLowerCase();
+			// Shift may still be held from the shortcut that opened the popup. Shift+R arrives as "S-r".
+			picker.key([letter, `S-${letter}`], () => {
+				finish(value);
+				return false;
+			});
+		}
 
 		picker.on("select", (...args: unknown[]) => {
 			const index =

@@ -71,6 +71,7 @@ import { openTaskComposer } from "./components/task-composer.ts";
 import { openTaskFlow } from "./components/task-flow.ts";
 import { hasRelations, openTaskOutline, relationPreview, type TaskOutline } from "./components/task-outline.ts";
 import { editTaskQuestions } from "./components/task-questions.ts";
+import { openTaskYankPopup } from "./components/task-yank-popup.ts";
 import {
 	type FooterHitZone,
 	formatFooterContent,
@@ -1441,6 +1442,20 @@ export async function viewTaskEnhanced(
 		}
 	};
 
+	const handleYankMenu = async () => {
+		if (modalOpen || filterPopupOpen || currentFocus === "filters") return;
+		const targetTask = getCurrentShortcutTask();
+		if (!targetTask) return;
+		await runWithModalGuard(() =>
+			openTaskYankPopup({
+				screen,
+				core,
+				task: targetTask,
+				onFeedback: (message, success) => showTransientHelp(` {${success ? "green" : "red"}-fg}${message}{/}`),
+			}),
+		);
+	};
+
 	const handleCreateTask = async () => {
 		if (modalOpen || filterPopupOpen || currentFocus === "filters" || typeof core.createTaskFromInput !== "function") {
 			return;
@@ -1641,7 +1656,8 @@ export async function viewTaskEnhanced(
 	keys.bind(["C-g"], () => void handleArchitecture());
 	keys.bind(["w", "W"], () => void handleDiscussion("questions"));
 	keys.bind(["c", "C"], () => void handleDiscussion("comment"));
-	keys.bind(["y", "Y"], () => void handleYank());
+	keys.bind(["y"], () => void handleYank());
+	keys.bind(["S-y"], () => void handleYankMenu());
 	keys.bind(["D", "S-d"], () => void handleDemoteTask());
 
 	keys.bind(["a", "A"], async () => {

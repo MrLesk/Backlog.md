@@ -34,6 +34,7 @@ import { canReadTaskArchitecture, openTaskArchitecture } from "./components/task
 import { openTaskComposer, type TaskComposerOptions } from "./components/task-composer.ts";
 import { openTaskFlow } from "./components/task-flow.ts";
 import { hasRelations, relationPreview, type TaskOutline } from "./components/task-outline.ts";
+import { openTaskYankPopup } from "./components/task-yank-popup.ts";
 import {
 	type FooterHitZone,
 	formatFooterContent,
@@ -1472,6 +1473,19 @@ export async function renderBoardTui(
 			if (notice) showTransientFooter(notice);
 		};
 
+		/** Shift+Y, pressed on a column row or inside the task popup. */
+		const openYankMenu = async (task: Task): Promise<void> => {
+			if (modalOpen) return;
+			await runWithModalGuard(async () =>
+				openTaskYankPopup({
+					screen,
+					core: await getCore(),
+					task,
+					onFeedback: (message, success) => showTransientFooter(` {${success ? "green" : "red"}-fg}${message}{/}`),
+				}),
+			);
+		};
+
 		const openTaskPopup = async (task: Task): Promise<void> => {
 			popupOpen = true;
 			const displayed = structuredClone(task);
@@ -1513,13 +1527,17 @@ export async function renderBoardTui(
 				await openTaskEditor(task);
 			});
 
-			contentArea.key(["y", "Y"], async () => {
+			contentArea.key(["y"], async () => {
 				const success = await copyToClipboard(task.id, screen);
 				if (success) {
 					showTransientFooter(` {green-fg}Copied ${task.id} to clipboard{/}`);
 				} else {
 					showTransientFooter(" {red-fg}Failed to copy to clipboard{/}");
 				}
+			});
+
+			contentArea.key(["S-y"], async () => {
+				await openYankMenu(task);
 			});
 
 			contentArea.key(["a", "A"], async () => {
@@ -2026,7 +2044,7 @@ export async function renderBoardTui(
 			await runWithModalGuard(() => openHelpPopup(screen, isEmbedded ? "shell" : "board"));
 		});
 
-		keys.bind(["y", "Y"], async () => {
+		keys.bind(["y"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 			const column = columns[currentCol];
 			if (!column) return;
@@ -2040,6 +2058,12 @@ export async function renderBoardTui(
 			} else {
 				showTransientFooter(" {red-fg}Failed to copy to clipboard{/}");
 			}
+		});
+
+		keys.bind(["S-y"], async () => {
+			if (isBoardLaneNavigationBlocked()) return;
+			const task = getSelectedTask();
+			if (task) await openYankMenu(task);
 		});
 
 		keys.bind(["a", "A"], async () => {

@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { $ } from "bun";
 import lockfile from "proper-lockfile";
 import type { BacklogConfig } from "../types/index.ts";
+import { buildGitHubFileUrl } from "../utils/github-file-url.ts";
 import { refreshOrigin } from "./refresh.ts";
 
 type GitPathContext = {
@@ -669,6 +670,27 @@ export class GitOperations {
 
 	async getRepositoryRoot(cwd = this.projectRoot): Promise<string | null> {
 		return await this.resolveRepoRoot(cwd);
+	}
+
+	/** The file's path inside the project's repository, following symlinks. Null when the file is not in it. */
+	async getRepositoryRelativePath(filePath: string): Promise<string | null> {
+		const repositoryRoot = await this.getRepositoryRoot();
+		return repositoryRoot ? await this.getRelativePathForRepo(filePath, repositoryRoot) : null;
+	}
+
+	/** The GitHub page of a file on the current branch. Null without a GitHub `origin` or a named branch. */
+	async getGitHubFileUrl(repositoryRelativePath: string): Promise<string | null> {
+		const [branch, remoteUrl] = await Promise.all([this.getCurrentBranch(), this.getRemoteUrl("origin")]);
+		return remoteUrl ? buildGitHubFileUrl(remoteUrl, branch, repositoryRelativePath) : null;
+	}
+
+	private async getRemoteUrl(remoteName: string): Promise<string | null> {
+		try {
+			const { stdout } = await this.execGit(["config", "--get", `remote.${remoteName}.url`], { readOnly: true });
+			return stdout.trim() || null;
+		} catch {
+			return null;
+		}
 	}
 
 	async listWorktrees(): Promise<Array<{ path: string; branch?: string; commit: string }>> {
