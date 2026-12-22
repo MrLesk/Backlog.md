@@ -1,4 +1,5 @@
 const RICH_HTML_TAG = /<(h[1-6]|strong|b|em|i|del|s|code|pre|a|img|ul|ol|li|blockquote|table|hr)\b/i;
+const SCRIPT_LINK_SCHEME = /^(?:javascript|data|vbscript):/i;
 
 const IGNORED_TAGS = new Set(["script", "style", "noscript"]);
 const BLOCK_PARAGRAPH_TAGS = new Set(["p", "div", "section", "article"]);
@@ -48,9 +49,10 @@ function convertPreElement(pre: Element): string {
 
 function formatTableCell(cell: Element): string {
 	const raw = convertChildren(cell, { listDepth: 0 });
+	// A pipe ends the cell unless it is escaped. Backslashes already in front of it are doubled so they stay visible.
 	return raw
 		.replace(/\s*\n+\s*/g, " ")
-		.replace(/\|/g, "\\|")
+		.replace(/(\\*)\|/g, "$1$1\\|")
 		.trim();
 }
 
@@ -116,7 +118,7 @@ function convertImage(el: Element): string {
 function convertAnchor(el: Element, ctx: ConvertContext): string {
 	const href = el.getAttribute("href")?.trim() ?? "";
 	const text = convertChildren(el, ctx).trim();
-	if (!href || href.startsWith("javascript:")) return text;
+	if (!href || SCRIPT_LINK_SCHEME.test(href)) return text;
 	return `[${text || href}](${href})`;
 }
 
