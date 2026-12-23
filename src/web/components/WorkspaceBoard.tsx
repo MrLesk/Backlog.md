@@ -44,7 +44,7 @@ export default function WorkspaceBoard({ projects, visibleRows, isFiltered, proj
 	const boardProjects = projects.flatMap((project): BoardProject[] => {
 		const { overview, allTasks, priorities } = project;
 		// A project without tasks, often the workspace root, must not add columns for statuses nobody uses. This looks at
-		// all its tasks, not at the visible ones, so the columns stay in place while a person types a search.
+		// all its tasks, not at the visible ones, so a search does not change the columns.
 		if (!overview || !allTasks?.length) return [];
 		const visibleTasks = visibleRows.filter((row) => row.project.id === project.id).map((row) => row.task);
 		return [
