@@ -362,7 +362,7 @@ export function TaskColumns({
 	);
 	return (
 		<div className="@container">
-			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @2xl:grid @2xl:grid-cols-[minmax(0,780px)_clamp(260px,26cqw,340px)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start @2xl:gap-x-8 @2xl:gap-y-6"}>
+			<div className={isPanel ? "flex flex-col gap-6" : "flex flex-col gap-6 @2xl:grid @2xl:grid-cols-[minmax(0,780px)_clamp(268px,26cqw,340px)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start @2xl:gap-x-8 @2xl:gap-y-6"}>
 				{viewingFile ? [reading, propertyList] : [propertyList, reading]}
 				<div className={`flex min-w-0 flex-col gap-6 empty:hidden ${isPanel ? "" : "@2xl:col-start-2 @2xl:row-start-2"}`}>{files}</div>
 			</div>
