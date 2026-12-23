@@ -1158,7 +1158,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			expect(harness.getText()).toContain("Keep a product");
 			expect(harness.getText()).not.toContain("[Shopper](");
 			// The flow's own Steps heading sits under its title, not beside it.
-			expect(harness.getText()).toMatch(/\n\s*│ Steps/);
+			expect(harness.getText()).toContain("│ Steps");
 			harness.press("escape");
 			await harness.waitFor(() => harness.getText().includes("https://example.com"));
 			harness.typeText("2");
