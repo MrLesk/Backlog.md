@@ -20,7 +20,7 @@ export function BoardLoadingSkeleton({ columnCount }: BoardLoadingSkeletonProps)
 				<div className="flex w-full flex-row flex-nowrap gap-3">
 					{Array.from({ length: columns }, (_, column) => (
 						<div key={column} className="min-w-[16rem] flex-1 rounded-panel border border-line-soft bg-surface-2/70 p-2.5">
-							{/* min-h-24 is the floor every real column has (TaskColumn), so the board
+							{/* min-h-24 is the floor every real column has (BoardColumnFrame), so the board
 							    only ever grows from here - it never contracts, even on empty projects. */}
 							<div className="min-h-24 pt-1">
 								<div className="mb-3 h-4 w-24 animate-pulse rounded-md bg-surface motion-reduce:animate-none" />

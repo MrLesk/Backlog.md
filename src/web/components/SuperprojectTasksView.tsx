@@ -4,6 +4,7 @@ import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } f
 import { needsFeedback } from "../../utils/task-questions";
 import { isTerminalStatus } from "../../utils/terminal-status";
 import { useI18n } from "../contexts/I18nContext";
+import type { TaskLayout } from "../lib/task-view";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";
@@ -14,6 +15,7 @@ import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
 import { FilterButton, TaskLayoutIcon } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
+import WorkspaceBoard from "./WorkspaceBoard";
 
 interface AggregatedTaskRow {
 	project: WorkspaceProjectView;
@@ -152,7 +154,7 @@ export default function SuperprojectTasksView({
 }) {
 	const { t } = useI18n();
 	const [search, setSearch] = useState("");
-	const [layout, setLayout] = useState<"list" | "flow">("list");
+	const [layout, setLayout] = useState<TaskLayout>("list");
 	const [projectFilter, setProjectFilter] = useState<string>("");
 	const [onlyReady, setOnlyReady] = useState(false);
 	const [onlyWaiting, setOnlyWaiting] = useState(false);
@@ -231,6 +233,8 @@ export default function SuperprojectTasksView({
 		{ key: "completed", label: t("superproject.stageCompleted"), rows: filtered.filter((r) => r.stage === "completed") },
 	];
 	const groups = rawGroups.filter((group) => group.rows.length > 0);
+	// Flow leaves out finished tasks.
+	const hasNoMatches = layout === "flow" ? filtered.every((row) => row.stage === "completed") : filtered.length === 0;
 	const countLabel =
 		filtered.length === allRows.length
 			? allRows.length
@@ -249,6 +253,7 @@ export default function SuperprojectTasksView({
 					onChange={setLayout}
 					options={[
 						{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
+						{ value: "board", label: t("tasks.board"), icon: <TaskLayoutIcon layout="board" /> },
 						{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
 					]}
 				/>
@@ -268,7 +273,7 @@ export default function SuperprojectTasksView({
 			</PageHeader>
 
 			<div className="overview-content">
-				{layout === "flow" ? activeProjects.map((project) => {
+				{layout === "flow" && activeProjects.map((project) => {
 					const visibleTasks = filtered.filter((row) => row.project.id === project.id && row.stage !== "completed").map((row) => row.task);
 					if (!visibleTasks.length || !project.allTasks) return null;
 					return (
@@ -279,7 +284,19 @@ export default function SuperprojectTasksView({
 							</div>
 						</section>
 					);
-				}) : groups.map((group) => (
+				})}
+				{layout === "board" && (
+					// Hidden rather than removed while nothing matches, so the opened subtasks stay open.
+					<div hidden={hasNoMatches}>
+						<WorkspaceBoard
+							projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
+							visibleRows={filtered}
+							isFiltered={onlyReady || onlyWaiting || search.trim() !== ""}
+							projectName={(project) => relativeLineageLabel(project, scopeId, byId)}
+						/>
+					</div>
+				)}
+				{layout === "list" && groups.map((group) => (
 					<section key={group.key} className="flex flex-col gap-2">
 						<h2 className="section-caption flex items-center gap-2">
 							<span>{group.label}</span>
@@ -297,7 +314,7 @@ export default function SuperprojectTasksView({
 						</div>
 					</section>
 				))}
-				{(layout === "flow" ? filtered.every((row) => row.stage === "completed") : groups.length === 0) && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
+				{hasNoMatches && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
 			</div>
 		</div>
 	);

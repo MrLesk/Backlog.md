@@ -47,6 +47,19 @@ export function useSubtaskLevels(): SubtaskLevels {
 	return useMemo(() => ({ recorded, setOpen }), [recorded, setOpen]);
 }
 
+/**
+ * The open levels of a board that shows several projects, kept apart per project: two projects can use the same task
+ * IDs, and so the same paths.
+ */
+export function useSubtaskLevelsByProject(): (projectId: string) => SubtaskLevels {
+	const [recordedByProject, setRecordedByProject] = useState<Readonly<Record<string, SubtaskLevels["recorded"]>>>({});
+	return (projectId) => ({
+		recorded: recordedByProject[projectId] ?? {},
+		setOpen: (path, open) =>
+			setRecordedByProject((projects) => ({ ...projects, [projectId]: { ...projects[projectId], [path]: open } })),
+	});
+}
+
 /** The path of a subtask's level, under the level at `parentPath`. */
 export function subtaskPath(parentPath: string, subtask: Pick<Task, "id">): string {
 	return `${parentPath}/${subtask.id}`;

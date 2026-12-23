@@ -20,6 +20,7 @@ import { useMilestoneLanes } from '../lib/use-milestone-lanes';
 import { ChevronRightIcon } from './ui/icons';
 import MilestoneProgress from './MilestoneProgress';
 import TaskColumn from './TaskColumn';
+import { BoardColumnGrid } from './BoardColumn';
 import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
 import SelectPopover from './ui/SelectPopover';
 
@@ -357,11 +358,7 @@ const Board: React.FC<BoardProps> = ({
 
   // On a phone, a search result or a completed card can otherwise be several empty columns off screen.
   const renderColumns = (laneKey: string, targetMilestone?: string | null, stackOnMobile = false) => (
-    <div
-      className={`grid grow items-start gap-3 overflow-x-auto pb-3
-        auto-cols-[minmax(13rem,1fr)] sm:auto-cols-[minmax(15rem,1fr)] lg:auto-cols-[minmax(16.5rem,1fr)]
-        ${stackOnMobile ? 'grid-cols-1 sm:grid-cols-none sm:grid-flow-col' : 'grid-flow-col'}`}
-    >
+    <BoardColumnGrid stackOnMobile={stackOnMobile}>
       {visibleStatuses.map((status) => (
         <TaskColumn
           key={status}
@@ -380,7 +377,7 @@ const Board: React.FC<BoardProps> = ({
           {...columnActions}
         />
       ))}
-    </div>
+    </BoardColumnGrid>
   );
 
   const renderLane = (lane: (typeof active)[number]) => (

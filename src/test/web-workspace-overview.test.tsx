@@ -13,7 +13,7 @@ import { WorkspaceProvider } from "../web/contexts/WorkspaceContext";
 import { overviewTaskProject } from "../web/lib/task-links";
 import { projectIdFromPath } from "../web/lib/workspace";
 import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../web/lib/workspace-overview";
-import { findCombobox, readComboboxChoices } from "./react-dom-input.ts";
+import { findCombobox, readComboboxChoices, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const originalFetch = globalThis.fetch;
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -30,6 +30,43 @@ function localDaysAgo(days: number): string {
 	const month = String(date.getMonth() + 1).padStart(2, "0");
 	const day = String(date.getDate()).padStart(2, "0");
 	return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** An empty browser page at the address of All tasks, with the globals that WorkspacePage reads. */
+function openAllTasksPage() {
+	const dom = new JSDOM("<div id='app'></div>", { url: "http://localhost/tasks" });
+	const previous = {
+		window: globalThis.window,
+		document: globalThis.document,
+		Node: globalThis.Node,
+		Element: globalThis.Element,
+		WebSocket: globalThis.WebSocket,
+		Event: globalThis.Event,
+		CustomEvent: globalThis.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
+	};
+	Object.assign(globalThis, {
+		window: dom.window,
+		document: dom.window.document,
+		Node: dom.window.Node,
+		Element: dom.window.Element,
+		Event: dom.window.Event,
+		CustomEvent: dom.window.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		localStorage: dom.window.localStorage,
+		WebSocket: class { close() {} },
+	});
+	const mount = document.getElementById("app")!;
+	const root = createRoot(mount);
+	return {
+		mount,
+		root,
+		close: () => {
+			act(() => root.unmount());
+			Object.assign(globalThis, previous);
+			dom.window.close();
+		},
+	};
 }
 
 it("shows working-copy counts and keeps tasks, open questions, proposed decisions and drafts in their own project", async () => {
@@ -142,31 +179,7 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 });
 
 it("keeps root and child links distinct in All Tasks, including independent rows next to Flow paths", async () => {
-	const dom = new JSDOM("<div id='app'></div>", { url: "http://localhost/tasks" });
-	const previous = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Node: globalThis.Node,
-		Element: globalThis.Element,
-		WebSocket: globalThis.WebSocket,
-		Event: globalThis.Event,
-		CustomEvent: globalThis.CustomEvent,
-		IS_REACT_ACT_ENVIRONMENT: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
-	};
-	Object.assign(globalThis, {
-		window: dom.window,
-		document: dom.window.document,
-		Node: dom.window.Node,
-		Element: dom.window.Element,
-		Event: dom.window.Event,
-		CustomEvent: dom.window.CustomEvent,
-		IS_REACT_ACT_ENVIRONMENT: true,
-		localStorage: dom.window.localStorage,
-		WebSocket: class { close() {} },
-	});
-
-	const mount = document.getElementById("app")!;
-	const root = createRoot(mount);
+	const { mount, root, close } = openAllTasksPage();
 	let projects = [{ id: "root", path: "./root" }];
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input), "http://localhost");
@@ -245,9 +258,108 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 		});
 		checkOwners();
 	} finally {
-		act(() => root.unmount());
-		Object.assign(globalThis, previous);
-		dom.window.close();
+		close();
+	}
+});
+
+it("shows the tasks of all projects on one read-only board with merged columns", async () => {
+	const { mount, root, close } = openAllTasksPage();
+	const workflows: Record<string, string[]> = {
+		Platform: ["To Do", "Review", "Done"],
+		Api: ["Inbox", "Building", "REVIEW"],
+		// Without tasks, its statuses add no columns.
+		Empty: ["Idea", "Shipped"],
+	};
+	const launch = { id: "TASK-1", title: "Launch", createdDate: localDaysAgo(9) };
+	const step = { id: "TASK-1.1", title: "Step", parentTaskId: "TASK-1", createdDate: localDaysAgo(8) };
+	const records: Record<string, Array<typeof launch & { status: string }>> = {
+		Platform: [{ ...launch, status: "Review" }, { ...step, status: "To Do" }],
+		Api: [
+			{ ...launch, status: "Review" },
+			{ ...step, status: "Building" },
+			{ id: "TASK-2", title: "Later", createdDate: localDaysAgo(2), status: "Review" },
+			{ id: "TASK-3", title: "Idea", createdDate: localDaysAgo(2), status: "Inbox" },
+		],
+		Empty: [],
+	};
+	const children = ["Api", "Empty"].map((id) => ({ id, path: "./" + id }));
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input), "http://localhost");
+		if (url.pathname === "/api/workspace") {
+			return Response.json({ mode: "workspace", rootName: "Platform", projects: children });
+		}
+		// Opening a task only has to change the address here, so its own requests stay unanswered.
+		if (!url.pathname.endsWith("/api/overview")) return new Promise<Response>(() => {});
+		const id = projectIdFromPath(url.pathname);
+		const name = !id || id === "." ? "Platform" : id;
+		const tasks = records[name]!.map((task) => ({ ...task, labels: [], assignee: [], dependencies: [] }));
+		const statuses = workflows[name]!;
+		return Response.json({
+			config: { projectName: name, statuses },
+			openTasks: tasks.length,
+			statusCounts: statuses.map((status) => [status, 0]),
+			tasks: withReadiness(tasks, { tasks, statuses, archivedTasks: [] }),
+			decisions: [],
+			drafts: [],
+		});
+	}) as typeof fetch;
+
+	/** The cards in a part of the page. The only h4 of a card is its title. */
+	const cardsIn = (scope: ParentNode) => [...scope.querySelectorAll<HTMLElement>("div:has(> div > h4)")];
+	const projectOf = (card: HTMLElement) => card.querySelector('[title="Platform"], [title="Api"]')?.textContent;
+	const idOf = (card: HTMLElement) => card.querySelector("h4 a")?.getAttribute("href")?.match(/TASK-[\d.]+/)?.[0];
+	/** Every column as its title and cards, each card as the project it names and its task ID. */
+	const readBoard = () =>
+		[...mount.querySelectorAll('main [role="group"]')].flatMap((column) => {
+			const title = column.querySelector("h3")?.textContent;
+			if (!title) return [];
+			return [[title, ...cardsIn(column).map((card) => `${projectOf(card)} ${idOf(card)}`)]];
+		});
+	const click = (element: HTMLElement) => act(async () => element.click());
+
+	try {
+		await act(async () => {
+			root.render(
+				<WorkspaceProvider rootName="Platform" projects={children}>
+					<WorkspacePage />
+				</WorkspaceProvider>,
+			);
+		});
+		await click([...mount.querySelectorAll<HTMLButtonElement>("main button")].find((b) => b.textContent === "Board")!);
+		// Review is a middle status of Platform and the last one of Api. Its finished tasks show the newest first.
+		expect(readBoard()).toEqual([
+			["To Do/Inbox", "Platform TASK-1.1", "Api TASK-3"],
+			["Review", "Platform TASK-1"],
+			["Building", "Api TASK-1.1"],
+			["REVIEW/Done", "Api TASK-2", "Api TASK-1"],
+		]);
+		expect(mount.querySelector('main [draggable="true"]')).toBeNull();
+
+		// Opening the subtasks of TASK-1 in one project leaves TASK-1 of the other project closed.
+		const launchCard = (project: string) =>
+			cardsIn(mount).find((card) => projectOf(card) === project && idOf(card) === "TASK-1")!;
+		await click(launchCard("Api").querySelector<HTMLButtonElement>("button[aria-expanded]")!);
+		expect(launchCard("Api").querySelector('li a[href*="/TASK-1.1/"]')).not.toBeNull();
+		expect(launchCard("Platform").querySelector("li")).toBeNull();
+		// The title, the parent link and the subtasks of a card all open the project that the card names.
+		for (const card of cardsIn(mount)) {
+			for (const link of card.querySelectorAll<HTMLAnchorElement>("a")) {
+				expect(overviewTaskProject(new URL(link.href))).toBe(projectOf(card) === "Api" ? "Api" : ".");
+			}
+		}
+
+		const search = mount.querySelector<HTMLInputElement>('main input[type="search"]')!;
+		await act(async () => setNativeInputValue(search, "later"));
+		expect(readBoard()).toEqual([["To Do/Inbox"], ["Review"], ["Building"], ["REVIEW/Done", "Api TASK-2"]]);
+		await act(async () => setNativeInputValue(search, ""));
+		await selectComboboxOption(findCombobox(mount, "Filter by subproject"), "Api");
+		expect(readBoard().map(([title]) => title)).toEqual(["Inbox", "Building", "REVIEW"]);
+
+		await click(launchCard("Api"));
+		expect(overviewTaskProject(window.location)).toBe("Api");
+		expect(new URLSearchParams(window.location.search).get("task")).toBe("TASK-1");
+	} finally {
+		close();
 	}
 });
 
