@@ -6,9 +6,9 @@ import type { SubtaskLevels, TaskNesting } from '../lib/task-nesting';
 import { parseStoredUtcDate } from '../../utils/utc-timestamp.ts';
 import { useI18n } from '../contexts/I18nContext';
 import ActionsMenu from './ActionsMenu';
+import { BoardColumnFrame, EmptyColumnText } from './BoardColumn';
 import CleanupButton from './CleanupButton';
 import ColumnQuickAdd from './ColumnQuickAdd';
-import StatusMark from './StatusMark';
 import TaskCard from './TaskCard';
 
 const SORT_BY_PRIORITY_ICON = 'M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12';
@@ -129,7 +129,6 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   const [dropPosition, setDropPosition] = React.useState<{ index: number; position: 'before' | 'after' | 'self' } | null>(null);
   // The space around and between the cards; dragging over it, rather than over a card, clears the insertion point.
   const cardListRef = React.useRef<HTMLDivElement>(null);
-  const headingId = React.useId();
   const canDropTask = Boolean(onTaskReorder || onBatchMove);
   const canReorderColumn = Boolean(onTaskReorder) && tasks.length > 1 && tasks.every(task => !task.branch);
 
@@ -309,24 +308,15 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   const headerOnlyOnMobile = compactEmptyOnMobile && isEmpty && !isDragOver && !isQuickAdding;
 
   return (
-    <div
-      role="group"
-      aria-labelledby={headingId}
-      className={`flex min-h-24 min-w-0 flex-col gap-2 rounded-panel border p-2 transition-colors duration-200 ${headerOnlyOnMobile ? 'max-sm:min-h-0 max-sm:py-1' : ''} ${
-        isDropTarget
-          ? 'border-accent-strong bg-hover'
-          : 'border-line-soft bg-surface-2/70'
-      }`}
-      {...dropEvents}
-    >
-      <div className="relative flex h-8 items-center gap-1.5 px-1">
-        <StatusMark status={title} statuses={statuses} decorative />
-        <h3 id={headingId} className="min-w-0 text-[13px] font-semibold text-ink wrap-anywhere">{title}</h3>
-        <span className="rounded-chip border border-line-soft bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-ink-3">
-          {tasks.length}
-        </span>
-
-        <span className="ml-auto flex items-center gap-0.5">
+    <BoardColumnFrame
+      title={title}
+      columnTitles={statuses}
+      count={tasks.length}
+      dropEvents={dropEvents}
+      isDropTarget={isDropTarget}
+      headerOnlyOnMobile={headerOnlyOnMobile}
+      actions={
+        <>
           {onQuickCreateTask && (
             <button
               type="button"
@@ -362,9 +352,9 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
               ]}
             />
           )}
-        </span>
-      </div>
-
+        </>
+      }
+    >
       <div ref={cardListRef} className={`space-y-2 ${headerOnlyOnMobile ? 'max-sm:hidden' : ''}`}>
         {tasks.map((task, index) => (
           <div
@@ -411,11 +401,11 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
         )}
 
         {isEmpty && !isDragOver && !isQuickAdding && (
-          <div className="py-2 text-center text-xs text-ink-3 transition-colors duration-200">
+          <EmptyColumnText>
             {dragSourceStatus && dragSourceStatus !== title
               ? t('board.dropToMove')
               : t('board.emptyColumn')}
-          </div>
+          </EmptyColumnText>
         )}
       </div>
 
@@ -430,7 +420,7 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
           />
         </div>
       )}
-    </div>
+    </BoardColumnFrame>
   );
 };
 
