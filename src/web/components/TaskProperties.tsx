@@ -385,6 +385,7 @@ const propertyIcons = {
   branch: BranchIcon,
 };
 
+/** The label column fits the longest single word in any language, the German "Abhängigkeiten". */
 function PropertyRow({ field, children, fullWidth }: {
   field: keyof typeof propertyIcons;
   children: React.ReactNode;
@@ -393,7 +394,7 @@ function PropertyRow({ field, children, fullWidth }: {
   const { t } = useI18n();
   const Icon = propertyIcons[field];
   return (
-    <div className={`grid min-w-0 grid-cols-1 items-start gap-0.5 @[15.5rem]:grid-cols-[6.75rem_minmax(0,1fr)] @[15.5rem]:gap-2 ${fullWidth ? "col-span-full" : ""}`}>
+    <div className={`grid min-w-0 grid-cols-1 items-start gap-0.5 @[15.5rem]:grid-cols-[7.25rem_minmax(0,1fr)] @[15.5rem]:gap-2 ${fullWidth ? "col-span-full" : ""}`}>
       <dt className="flex min-h-8 items-center gap-1.5 text-[13px] text-ink-2 wrap-anywhere">
         <Icon className="size-3.5 shrink-0 text-ink-3" />
         {t(`common.${field}`)}
