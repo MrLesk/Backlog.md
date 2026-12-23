@@ -1040,7 +1040,7 @@ program.hook("preSubcommand", async (root, top) => {
  * For both kinds, `--project .` means the workspace root's own records (set in the preSubcommand hook above).
  */
 function handlesWorkspace(top: Command, command: Command, projectSelected: boolean): boolean {
-	// The board opens Workspace Overview at a workspace root, and the selected project's own Kanban board with --project.
+	// The board shows the tasks of all projects at a workspace root, and the selected project's own Kanban board with --project.
 	if (top.name() === "board" && command.name() !== "export") return !projectSelected;
 	return (
 		top === browserCmd ||
@@ -4077,11 +4077,11 @@ function addBoardOptions(cmd: Command) {
 	return cmd
 		.addHelpText(
 			"after",
-			"\nFrom a workspace, start in Overview or use --project <key> to open a project's Kanban board.\nPress Tab to switch tabs. In task details, press Ctrl+G for linked architecture.",
+			"\nIn a workspace, the board shows the tasks of all projects. It is read-only: press Enter to open a task in its project.\nUse --project <key> to open a project's own board.\nPress Tab to switch tabs. In task details, press Ctrl+G for linked architecture.",
 		)
 		.option("-l, --layout <layout>", "board layout (horizontal|vertical)", "horizontal")
 		.option("--vertical", "use vertical layout (shortcut for --layout vertical)")
-		.option("-m, --milestones", "group tasks by milestone");
+		.option("-m, --milestones", "group tasks by milestone when a project's board is printed as text");
 }
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {

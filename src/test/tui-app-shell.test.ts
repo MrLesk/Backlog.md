@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1693,7 +1693,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 		return { harness, shell };
 	};
 
-	it("keeps the workspace Overview when the list opened by a key, Tab, a click or the command palette is closed with Esc", async () => {
+	it("keeps the shared Kanban when the list opened by a key, Tab, a click or the command palette is closed with Esc", async () => {
 		const { harness, shell } = startWorkspaceShell("overview");
 		const clickTopBar = (label: string) => harness.click(harness.getLine(0).indexOf(label) + 2, 0);
 		const goToSettingsFromPalette = async () => {
@@ -1705,8 +1705,11 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 		};
 		try {
 			await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Shop Web"));
+			// Tab opens the shared Kanban without asking. The next tab, Tasks, needs a project.
+			harness.press("tab");
+			await harness.waitFor(() => harness.isTopTabActive("[2]Kanban") && harness.getText().includes("TASK-1"));
 			for (const open of [
-				() => harness.typeText("2"),
+				() => harness.typeText("3"),
 				() => harness.press("tab"),
 				() => clickTopBar("[6]Docs"),
 				goToSettingsFromPalette,
@@ -1715,7 +1718,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 				await harness.waitFor(() => harness.getText().includes("Switch Project"));
 				harness.press("escape");
 				await harness.waitFor(() => !harness.getText().includes("Switch Project"));
-				expect(harness.isTopTabActive("[1]Overview")).toBe(true);
+				expect(harness.isTopTabActive("[2]Kanban")).toBe(true);
 				expect(harness.getLine(0)).toContain("Apollo Studio ▾");
 			}
 		} finally {
@@ -1727,7 +1730,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 
 	it("opens the requested tab for the project chosen in the list and names it in the top bar", async () => {
 		for (const { key, moves, tab, label, content } of [
-			{ key: "2", moves: 2, tab: "[2]Kanban", label: "Shop Web (shop)", content: "Render cart summary" },
+			{ key: "3", moves: 2, tab: "[3]Tasks", label: "Shop Web (shop)", content: "Render cart summary" },
 			{ key: "9", moves: 1, tab: "[9]Settings", label: "Apollo Studio (root)", content: "Apollo Studio" },
 		]) {
 			const { harness, shell } = startWorkspaceShell("overview");
@@ -1784,7 +1787,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 		}
 	});
 
-	it("lists [?]Help on the workspace Overview and Statistics at 80x24 and opens the keyboard shortcuts with ?", async () => {
+	it("lists [?]Help on the workspace Overview, Kanban and Statistics at 80x24 and opens the keyboard shortcuts with ?", async () => {
 		const harness = createHeadlessHarness(80, 24);
 		const shell = runBacklogTuiShell({
 			core,
@@ -1796,6 +1799,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 		try {
 			for (const [key, tab] of [
 				["1", "[1]Overview"],
+				["2", "[2]Kanban"],
 				["8", "[8]Stats"],
 			] as const) {
 				harness.typeText(key);
@@ -1818,13 +1822,306 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 			await harness.waitFor(
 				() => harness.isTopTabActive("[8]Statistics") && harness.getText().includes("Pulse & Flow"),
 			);
-			harness.typeText("2");
+			harness.typeText("3");
 			await harness.waitFor(() => harness.getText().includes("Projects Home"));
 			// Projects Home is the first entry and starts selected at the workspace.
 			harness.press("enter");
 			await harness.waitFor(() => harness.isTopTabActive("[1]Overview"));
 			expect(harness.getLine(0)).toContain("Apollo Studio ▾");
 		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+});
+
+describe("The Kanban of a workspace shows the tasks of all projects on one board", () => {
+	const [LEFT, RIGHT, UP, DOWN, HOME, END] = ["\x1b[D", "\x1b[C", "\x1b[A", "\x1b[B", "\x1b[H", "\x1b[F"];
+	const CTRL_C = "\x03";
+	let testDir: string;
+	let shop: Core;
+	let billing: Core;
+
+	const createProject = async (root: string, name: string, statuses: string[]) => {
+		await mkdir(root, { recursive: true });
+		const core = new Core(root);
+		await initializeFilesystemTestProject(core, name);
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		await core.fs.saveConfig({ ...config, statuses });
+		return core;
+	};
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-workspace-board-"));
+		// The workspace has no tasks of its own, so its status "Frozen" must not become a column.
+		await createProject(testDir, "Apollo Studio", ["To Do", "Frozen", "Done"]);
+		shop = await createProject(join(testDir, "shop"), "Shop Web", ["To Do", "In Progress", "Review", "Done"]);
+		billing = await createProject(join(testDir, "billing"), "Billing", [
+			"Backlog",
+			"To Do",
+			"In Progress",
+			"Published",
+		]);
+		await addConfiguredSubprojects(testDir, ["./shop", "./billing"]);
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	/** Both projects have a TASK-1, TASK-2 and TASK-3. */
+	const createTasks = async () => {
+		await shop.createTaskFromInput({ title: "Show discount", status: "In Progress" });
+		await shop.createTaskFromInput({ title: "Print receipt", status: "Done", ordinal: 2 });
+		await shop.createTaskFromInput({ title: "Keep the cart", status: "Done", ordinal: 1 });
+		await shop.createTaskFromInput({ title: "Pack parcels", status: "In Progress" });
+		await billing.createTaskFromInput({ title: "Refund order", status: "In Progress" });
+		await billing.createTaskFromInput({ title: "Compare prices", status: "To Do" });
+		await billing.createTaskFromInput({ title: "Send invoice", status: "Backlog" });
+	};
+
+	const openBoard = async (cols: number, rows: number) => {
+		const harness = createHeadlessHarness(cols, rows);
+		const shell = runBacklogTuiShell({
+			core: new Core(testDir),
+			workspaceRoot: testDir,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Billing"));
+		harness.typeText("2");
+		await harness.waitFor(() => harness.isTopTabActive("[2]Kanban") && harness.getText().includes("TASK-"));
+		return { harness, shell };
+	};
+
+	/** The title of each column on the screen, then its rows without the line behind a project name. */
+	const readColumns = (harness: HeadlessHarness): string[][] => {
+		const lines = harness.getLines();
+		const top = lines.findIndex((line) => line.includes("╮╭"));
+		const titles = (lines[top] ?? "").split("╮╭").map((title) => title.replace(/[╭╮─]/g, "").trim());
+		const rows = lines.slice(top + 1).filter((line) => line.includes("││"));
+		return titles.map((title, column) => {
+			const cells = rows.map((row) => (row.split("││")[column] ?? "").replace(/[│─]/g, "").trim());
+			return [title, ...cells.filter(Boolean)];
+		});
+	};
+
+	const readTitles = (harness: HeadlessHarness) => readColumns(harness).map(([title]) => title);
+
+	const findText = (harness: HeadlessHarness, text: string) => {
+		const y = harness.getLines().findIndex((line) => line.includes(text));
+		return { x: harness.getLine(y).indexOf(text), y };
+	};
+
+	const isSelected = (harness: HeadlessHarness, title: string) => {
+		const { x, y } = findText(harness, title);
+		return y !== -1 && harness.hasCellPillBg(x, y);
+	};
+
+	it("puts the tasks of each project under its name in the columns of all projects", async () => {
+		await createTasks();
+		const { harness, shell } = await openBoard(200, 38);
+		try {
+			expect(readColumns(harness)).toEqual([
+				["○ Backlog/To Do (1)", "Billing", "TASK-3 Send invoice"],
+				["○ To Do (1)", "Billing", "TASK-2 Compare prices"],
+				[
+					"◒ In Progress (3)",
+					"Shop Web",
+					"TASK-1 Show discount",
+					"TASK-4 Pack parcels",
+					"Billing",
+					"TASK-1 Refund order",
+				],
+				["◆ Review (0)"],
+				["✔ Done/Published (2)", "Shop Web", "TASK-3 Keep the cart", "TASK-2 Print receipt"],
+			]);
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("skips project names with the keys and the mouse and opens the task in its own project", async () => {
+		await createTasks();
+		const openWithEnter = async (harness: HeadlessHarness) => {
+			expect(isSelected(harness, "Send invoice")).toBe(true);
+			harness.typeText(RIGHT + RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+			harness.typeText(UP);
+			await harness.waitFor(() => isSelected(harness, "Pack parcels"));
+			harness.typeText(DOWN);
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+			harness.press("enter");
+		};
+		const openWithClick = async (harness: HeadlessHarness) => {
+			const { x, y } = findText(harness, "Show discount");
+			// The name of the project stands right above the first card.
+			harness.click(x, y - 1);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			expect(harness.isTopTabActive("[2]Kanban")).toBe(true);
+			// One step of the wheel is two rows, which is the name of the next project here.
+			harness.wheel(x, y, "down");
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+			harness.click(x, y);
+		};
+		for (const { open, project, title } of [
+			{ open: openWithEnter, project: "Billing (billing)", title: "Refund order" },
+			{ open: openWithClick, project: "Shop Web (shop)", title: "Show discount" },
+		]) {
+			const { harness, shell } = await openBoard(148, 38);
+			try {
+				await open(harness);
+				await harness.waitFor(() => harness.isTopTabActive("[3]Tasks") && harness.getText().includes("[E]Edit"));
+				expect(harness.getLine(0)).toContain(project);
+				expect(harness.getText()).toContain(`TASK-1 - ${title}`);
+			} finally {
+				harness.typeText("q");
+				await shell;
+				harness.destroy();
+			}
+		}
+	});
+
+	it("keeps the columns while a search or U shows only some of the tasks", async () => {
+		await createTasks();
+		await shop.updateTaskFromInput(
+			"TASK-1",
+			{ askQuestion: { body: "Before or after tax?", author: "@agent" } },
+			false,
+			{ includeCrossBranch: false },
+		);
+		const { harness, shell } = await openBoard(200, 38);
+		const onlyInProgress = [
+			"○ Backlog/To Do (0)",
+			"○ To Do (0)",
+			"◒ In Progress (1)",
+			"◆ Review (0)",
+			"✔ Done/Published (0)",
+		];
+		try {
+			harness.typeText("/refund");
+			await harness.waitFor(() => !harness.getText().includes("Show discount"));
+			expect(readTitles(harness)).toEqual(onlyInProgress);
+			harness.press("escape");
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+
+			harness.typeText("/ of nothing");
+			await harness.waitFor(() => !harness.getText().includes("Refund order"));
+			expect(readTitles(harness)).toEqual(onlyInProgress.map((title) => title.replace("(1)", "(0)")));
+			harness.typeText("\x7f".repeat("refund of nothing".length));
+			await harness.waitFor(() => harness.getText().includes("Show discount"));
+			harness.press("escape");
+
+			harness.typeText("u");
+			await harness.waitFor(() => !harness.getText().includes("Refund order"));
+			expect(readTitles(harness)).toEqual(onlyInProgress);
+			expect(harness.getText()).toContain("Show discount");
+		} finally {
+			harness.press("escape");
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("starts empty, shows new tasks and keeps the selected task while other tasks change", async () => {
+		const harness = createHeadlessHarness(148, 38);
+		const shell = runBacklogTuiShell({
+			core: new Core(testDir),
+			workspaceRoot: testDir,
+			initialTab: "statistics",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.isTopTabActive("[8]Statistics"));
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getText().includes("No tasks in this workspace yet"));
+			await billing.createTaskFromInput({ title: "Refund order", status: "In Progress" });
+			await billing.createTaskFromInput({ title: "Compare prices", status: "In Progress" });
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+
+			// The same task ID in the project above it.
+			await shop.createTaskFromInput({ title: "Show discount", status: "In Progress" });
+			await harness.waitFor(() => harness.getText().includes("Show discount"));
+			expect(isSelected(harness, "Refund order")).toBe(true);
+
+			await billing.updateTaskFromInput("TASK-1", { status: "Published" }, false);
+			await harness.waitFor(() => readTitles(harness).includes("✔ Done/Published (1)"));
+			expect(isSelected(harness, "Refund order")).toBe(true);
+
+			await billing.archiveTask("TASK-1", false);
+			await harness.waitFor(() => !harness.getText().includes("Refund order"));
+			expect(isSelected(harness, "Show discount")).toBe(true);
+		} finally {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("scrolls to the selected task and says which columns it shows when not all of them fit", async () => {
+		await createTasks();
+		const config = await billing.fs.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		const lastStatus = "Published to all customers";
+		await billing.fs.saveConfig({ ...config, statuses: ["Backlog", "To Do", "In Progress", lastStatus] });
+		const { harness, shell } = await openBoard(80, 17);
+		try {
+			expect(readTitles(harness)).toEqual(["○ Backlog/To Do (1)", "○ To Do (1)", "◒ In Progress (3)"]);
+			expect(harness.getText()).toContain("Columns 1-3 of 5");
+
+			harness.typeText(RIGHT.repeat(4));
+			await harness.waitFor(() => harness.getText().includes("Columns 3-5 of 5"));
+			expect(readTitles(harness)).toEqual(["◒ In Progress (3)", "◆ Review (0)", "✔ Done/Published t… (2)"]);
+			expect(isSelected(harness, "Keep the cart")).toBe(true);
+
+			// The first two columns come back only when one of them is selected.
+			harness.typeText(LEFT + LEFT);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			expect(harness.getText()).toContain("Columns 3-5 of 5");
+
+			// Three rows fit into a column. The name of the project comes back together with its first task.
+			harness.typeText(END);
+			await harness.waitFor(() => isSelected(harness, "Refund order"));
+			expect(readColumns(harness)[0]).not.toContain("Shop Web");
+			harness.typeText(HOME);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			expect(readColumns(harness)[0]).toContain("Shop Web");
+
+			harness.typeText(LEFT);
+			await harness.waitFor(() => harness.getText().includes("Columns 2-4 of 5"));
+			expect(isSelected(harness, "Compare prices")).toBe(true);
+			harness.typeText(RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			// A live update leaves the columns where they are.
+			await shop.createTaskFromInput({ title: "Weigh parcels", status: "Review" });
+			await harness.waitFor(() => harness.getText().includes("Weigh parcels"));
+			expect(harness.getText()).toContain("Columns 2-4 of 5");
+		} finally {
+			harness.typeText(CTRL_C);
+			await shell;
+			harness.destroy();
+		}
+	});
+
+	it("shows the other projects without printing over the screen when one project cannot be read", async () => {
+		await createTasks();
+		await rm(join(testDir, "shop"), { recursive: true });
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		const { harness, shell } = await openBoard(148, 38);
+		try {
+			expect(harness.getText()).toContain("Refund order");
+			expect(warn).not.toHaveBeenCalled();
+		} finally {
+			warn.mockRestore();
 			harness.typeText("q");
 			await shell;
 			harness.destroy();

@@ -1073,6 +1073,8 @@ describe("workspace filters", () => {
 		});
 
 		// The terminal view's project filter narrows the rows. A parent outside the chosen projects lists nothing.
-		expect(await collectSuperprojectTasks({ root }, { parent: apiOnlyParentId }, "web")).toEqual([]);
+		expect(await collectSuperprojectTasks({ root }, { parent: apiOnlyParentId }, { subprojectFilter: "web" })).toEqual(
+			[],
+		);
 	});
 });

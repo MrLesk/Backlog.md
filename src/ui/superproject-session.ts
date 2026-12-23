@@ -56,5 +56,5 @@ export async function runSuperprojectBoardTui(workspaceRoot: string, options: { 
 		printPlainWorkspaceOverview(vm.rootTitle, vm.rows, vm.totalRepos, vm.totalOpen, vm.totalDone, vm.totalTasks);
 		return;
 	}
-	await openSubprojectUnifiedSession(workspaceRoot, undefined, "projects", undefined, options.milestones);
+	await openSubprojectUnifiedSession(workspaceRoot, undefined, "kanban", undefined, options.milestones);
 }

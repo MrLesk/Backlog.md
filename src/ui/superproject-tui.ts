@@ -163,7 +163,7 @@ export async function runSuperprojectTasksTui(
 				ready: onlyReady || undefined,
 				needsFeedback: onlyWaiting || undefined,
 			},
-			subprojectFilter || undefined,
+			{ subprojectFilter: subprojectFilter || undefined },
 		);
 
 	let rows = await backgroundRefresh.run(true, loadRows);
