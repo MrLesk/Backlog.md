@@ -67,9 +67,13 @@ export class WorkspaceWatch {
 	}
 }
 
-/** Follow a terminal workspace while its overview, task list or search stays
+/** Follow a terminal workspace while its overview, task list, search or board stays
  * open. Configuration changes rebind only the added and removed checkouts. */
-export function watchTerminalWorkspace(root: string, refresh: () => Promise<void>): () => void {
+export function watchTerminalWorkspace(
+	root: string,
+	refresh: () => Promise<void>,
+	onError: (message: string) => void = (message) => console.error(message),
+): () => void {
 	const projects = new Map<string, () => void>();
 	const watch = new WorkspaceWatch();
 	let stopped = false;
@@ -84,7 +88,7 @@ export function watchTerminalWorkspace(root: string, refresh: () => Promise<void
 		if (!running && !timer) timer = setTimeout(run, 75);
 	};
 	const report = (error: unknown) => {
-		if (!stopped) console.error("Could not update workspace.", error instanceof Error ? error.message : error);
+		if (!stopped) onError(`Could not update workspace. ${error instanceof Error ? error.message : String(error)}`);
 	};
 	const bind = async () => {
 		const entries = await readWorkspaceProjects(root);

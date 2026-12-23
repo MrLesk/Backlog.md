@@ -1,4 +1,4 @@
-import blessed, { box, list } from "neo-neo-bblessed";
+import blessed, { box } from "neo-neo-bblessed";
 import {
 	type BoardLayout,
 	buildKanbanStatusGroups,
@@ -14,12 +14,13 @@ import { areLabelSelectionsEqual, collectAvailableLabels } from "../utils/label-
 import { createMilestoneFilterValueResolver } from "../utils/milestone-filter.ts";
 import { getPriorityOptions } from "../utils/priority-config.ts";
 import { applyTaskFilters, createTaskSearchIndex } from "../utils/task-search.ts";
-import { sortByOrdinal, sortTasks } from "../utils/task-sorting.ts";
-import { createTaskHierarchy, findTopLevelTasks } from "../utils/task-subtasks.ts";
+import { sortTasks } from "../utils/task-sorting.ts";
+import { createTaskHierarchy } from "../utils/task-subtasks.ts";
 import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-config.ts";
 import { sameTaskContent } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
+import { type BoardColumn, createBoardColumn, orderColumnTasks } from "./components/board-column.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
 import {
@@ -41,7 +42,6 @@ import {
 	getBoardFooterContent,
 	parseFooterHitZones,
 } from "./footer-content.ts";
-import { getStatusIcon } from "./status-icon.ts";
 import { archiveTaskFromTui, formatArchiveNotice, formatEditTaskOutcomeNotice } from "./task-lifecycle.ts";
 import { createTaskRowFormatter } from "./task-row.ts";
 import {
@@ -50,16 +50,8 @@ import {
 	resolveListBoundaryNavigation,
 	resolveSearchExitTargetIndex,
 } from "./task-viewer-with-search.ts";
-import { getTuiTheme, ROUNDED_BORDER } from "./theme.ts";
-import {
-	type BoxInterface,
-	createScreen,
-	formatTuiTitle,
-	type ListInterface,
-	type ListSelectedStyle,
-	type ScreenInterface,
-} from "./tui.ts";
-import { stripBlessedFgTags } from "./utils/strip-tags.ts";
+import { getTuiTheme } from "./theme.ts";
+import { type BoxInterface, createScreen, formatTuiTitle, type ListInterface, type ScreenInterface } from "./tui.ts";
 import { createScopedKeyBinder, type MountedTabController } from "./views/view-types.ts";
 
 export interface BoardMountedController extends MountedTabController {
@@ -121,32 +113,7 @@ export function hasMoveBlockingBoardFilters(filters: BoardSharedFilters): boolea
 	);
 }
 
-type ColumnView = {
-	status: string;
-	tasks: Task[];
-	list: ListInterface;
-	box: BoxInterface;
-	richItems: string[];
-	plainItems: string[];
-	highlightedIndex?: number;
-};
-
-function buildColumnTasks(items: Task[], completed: boolean): Task[] {
-	const hierarchy = createTaskHierarchy(items);
-	const roots = findTopLevelTasks(items, hierarchy);
-	const pending = sortByOrdinal(roots, completed ? "descending" : "ascending").reverse();
-	const ordered: Task[] = [];
-	const shown = new Set<Task>();
-
-	// Visit each parent before its children, even when hand-edited links form a cycle.
-	for (let task = pending.pop(); task; task = pending.pop()) {
-		if (shown.has(task)) continue;
-		shown.add(task);
-		ordered.push(task);
-		pending.push(...sortByOrdinal(hierarchy.subtasksOf(task)).reverse());
-	}
-	return ordered;
-}
+type ColumnView = BoardColumn & ColumnData;
 
 export function prepareBoardColumns(
 	tasks: Task[],
@@ -157,13 +124,9 @@ export function prepareBoardColumns(
 
 	return orderedStatuses.map((status) => {
 		const items = groupedTasks.get(status) ?? [];
-		const orderedTasks = buildColumnTasks(items, isTerminalStatus(status, configuredStatuses));
+		const orderedTasks = orderColumnTasks(items, isTerminalStatus(status, configuredStatuses));
 		return { status, tasks: orderedTasks };
 	});
-}
-
-function formatColumnLabel(status: string, count: number, configuredStatuses: string[]): string {
-	return `\u00A0${getStatusIcon(status, isTerminalStatus(status, configuredStatuses))} ${status || "No Status"} (${count})\u00A0`;
 }
 
 /**
@@ -598,33 +561,11 @@ export async function renderBoardTui(
 			return Math.max(0, Math.min(selected, Math.max(0, column.tasks.length - 1)));
 		};
 
-		const setColumnItemContent = (column: ColumnView, index: number, usePlain: boolean) => {
-			if (index < 0 || index >= column.tasks.length) return;
-			const content = usePlain ? column.plainItems[index] : column.richItems[index];
-			if (!content) return;
-			column.list.setItem?.(index, content);
-		};
-
-		const syncColumnSelectionDisplay = (column: ColumnView | undefined, active: boolean) => {
-			if (!column) return;
-			const nextHighlightedIndex = active && column.tasks.length > 0 ? getSelectedRowIndex(column) : undefined;
-			if (column.highlightedIndex !== undefined && column.highlightedIndex !== nextHighlightedIndex) {
-				setColumnItemContent(column, column.highlightedIndex, false);
-			}
-			if (nextHighlightedIndex !== undefined) {
-				setColumnItemContent(column, nextHighlightedIndex, true);
-			}
-			column.highlightedIndex = nextHighlightedIndex;
-		};
-
 		const selectColumnRow = (column: ColumnView, index: number, active: boolean) => {
-			if (column.tasks.length === 0) {
-				syncColumnSelectionDisplay(column, false);
-				return;
-			}
+			if (column.tasks.length === 0) return;
 			const nextIndex = Math.max(0, Math.min(index, column.tasks.length - 1));
 			column.list.select(nextIndex);
-			syncColumnSelectionDisplay(column, active);
+			setColumnActiveState(column, active);
 			if (active && !renderingView) updateFooter();
 		};
 
@@ -638,8 +579,12 @@ export async function renderBoardTui(
 				dateFormat: options?.dateFormat,
 			});
 			const moving = moveOp ? new Set(getMoveSetIds(moveOp)) : undefined;
-			const rich = tasks.map((task) => formatRow(task, moving?.has(task.id)));
-			return { rich, plain: rich.map((item) => stripBlessedFgTags(item)) };
+			return tasks.map((task) => formatRow(task, moving?.has(task.id)));
+		};
+
+		const showColumnTasks = (column: ColumnView) => {
+			column.setRows(getFormattedItems(column.tasks, column.list));
+			column.setTitle(column.status, column.tasks.length, isTerminalStatus(column.status, configuredWorkflowStatuses));
 		};
 
 		const canHandleColumnPointer = (): boolean =>
@@ -647,61 +592,18 @@ export async function renderBoardTui(
 
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
-			const theme = getTuiTheme();
 			const widthPercent = columnWidthFor(data.length);
 			data.forEach((columnData, idx) => {
 				const left = idx * widthPercent;
 				const isLast = idx === data.length - 1;
 				const width = isLast ? `${Math.max(0, 100 - left)}%` : `${widthPercent}%`;
-				const columnBox = box({
-					parent: boardArea,
-					left: `${left}%`,
-					top: 0,
-					width,
-					height: "100%",
-					mouse: true,
-					border: ROUNDED_BORDER,
-					style: { bg: "default", border: { fg: theme.borderMuted } },
-					label: formatColumnLabel(columnData.status, columnData.tasks.length, configuredWorkflowStatuses),
-				}) as BoxInterface;
-
-				const taskList = list({
-					parent: columnBox,
-					top: 1,
-					left: 1,
-					width: "100%-4",
-					height: "100%-3",
-					keys: false,
-					mouse: true,
-					scrollable: true,
-					tags: true,
-					style: { bg: "default", selected: {}, item: { height: cardHeight } },
-				}) as ListInterface;
-
-				const renderedItems = getFormattedItems(columnData.tasks, taskList);
-				taskList.setItems(renderedItems.rich);
 				const column: ColumnView = {
-					status: columnData.status,
-					tasks: columnData.tasks,
-					list: taskList,
-					box: columnBox,
-					richItems: renderedItems.rich,
-					plainItems: renderedItems.plain,
+					...createBoardColumn({ parent: boardArea, left: `${left}%`, width, rowHeight: cardHeight, topPadding: 1 }),
+					...columnData,
 				};
+				const { box: columnBox, list: taskList } = column;
+				showColumnTasks(column);
 				columns.push(column);
-
-				// Blessed scrolls by item index, even with two-line items. Position the
-				// viewport in whole cards after it has handled selection and resizing.
-				if (cardHeight === 2) {
-					let first = 0;
-					taskList.on("prerender", () => {
-						const visible = Math.max(1, Math.floor(Number(taskList.height) / cardHeight));
-						const selected = getSelectedRowIndex(column);
-						first = Math.max(0, Math.min(first, selected, column.tasks.length - visible));
-						first = Math.max(first, selected - visible + 1);
-						taskList.childBase = first * cardHeight;
-					});
-				}
 
 				columnBox.on("click", () => {
 					if (!canHandleColumnPointer()) return;
@@ -728,7 +630,7 @@ export async function renderBoardTui(
 					}
 					setColumnActiveState(column, true);
 					currentFocus = "board";
-					filterHeader?.setBorderColor(theme.borderMuted);
+					filterHeader?.setBorderColor(getTuiTheme().borderMuted);
 					updateFooter();
 					if (!renderingView) screen.render();
 				};
@@ -771,23 +673,10 @@ export async function renderBoardTui(
 		const setColumnActiveState = (column: ColumnView | undefined, active: boolean) => {
 			if (!column) return;
 			const theme = getTuiTheme();
-			const listStyle = column.list.style as { selected?: ListSelectedStyle };
-			if (listStyle.selected) {
-				if (active) {
-					listStyle.selected.inverse = true;
-					listStyle.selected.bold = !moveOp;
-					listStyle.selected.bg = moveOp ? theme.accentPillBg : undefined;
-					listStyle.selected.fg = moveOp ? theme.accentPillFg : undefined;
-				} else {
-					listStyle.selected.inverse = false;
-					listStyle.selected.bold = false;
-					listStyle.selected.bg = undefined;
-					listStyle.selected.fg = undefined;
-				}
-			}
-			const boxStyle = column.box.style as { border?: { fg?: string } };
-			if (boxStyle.border) boxStyle.border.fg = active ? theme.borderFocus : theme.borderMuted;
-			syncColumnSelectionDisplay(column, active);
+			column.setActive(
+				active,
+				moveOp ? { inverse: true, bold: false, bg: theme.accentPillBg, fg: theme.accentPillFg } : undefined,
+			);
 		};
 
 		const getSelectedTask = (): Task | undefined => {
@@ -849,14 +738,7 @@ export async function renderBoardTui(
 				if (!column) return;
 				column.status = columnData.status;
 				column.tasks = columnData.tasks;
-				const renderedItems = getFormattedItems(columnData.tasks, column.list);
-				column.richItems = renderedItems.rich;
-				column.plainItems = renderedItems.plain;
-				column.highlightedIndex = undefined;
-				column.list.setItems(renderedItems.rich);
-				column.box.setLabel?.(
-					formatColumnLabel(columnData.status, columnData.tasks.length, configuredWorkflowStatuses),
-				);
+				showColumnTasks(column);
 			});
 			restoreSelection(selectedTaskId);
 		};
@@ -989,10 +871,6 @@ export async function renderBoardTui(
 			const headerHeight = filterHeader?.getHeight() ?? 0;
 			boardArea.top = headerHeight;
 			boardArea.height = `100%-${headerHeight + getFooterHeight()}`;
-			if (cardHeight === 2) {
-				const height = Number(boardArea.height) - 3;
-				for (const column of columns) column.list.height = Math.max(2, height - (height % 2));
-			}
 		};
 		syncBoardAreaLayout();
 
@@ -1377,13 +1255,6 @@ export async function renderBoardTui(
 		keys.bind(["down"], () => moveBoardSelection("down", "arrow"));
 		keys.bind(["j"], () => moveBoardSelection("down", "vim"));
 
-		const lanePageAmount = () => {
-			const column = columns[currentCol];
-			if (!column) return 0;
-			const height = typeof column.list.height === "number" ? column.list.height : 0;
-			return height > 0 ? Math.max(1, Math.floor(height / cardHeight) - 1) : 5;
-		};
-
 		const isBoardLaneNavigationBlocked = () =>
 			popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || Boolean(moveOp);
 
@@ -1392,7 +1263,7 @@ export async function renderBoardTui(
 			const column = columns[currentCol];
 			if (!column) return;
 			const selected = column.list.selected ?? 0;
-			const nextIndex = Math.max(0, selected - lanePageAmount());
+			const nextIndex = Math.max(0, selected - column.pageSize());
 			selectColumnRow(column, nextIndex, true);
 			screen.render();
 		});
@@ -1404,7 +1275,7 @@ export async function renderBoardTui(
 			const selected = column.list.selected ?? 0;
 			const total = column.tasks.length;
 			if (total === 0) return;
-			const nextIndex = Math.min(total - 1, selected + lanePageAmount());
+			const nextIndex = Math.min(total - 1, selected + column.pageSize());
 			selectColumnRow(column, nextIndex, true);
 			screen.render();
 		});
@@ -2146,6 +2017,7 @@ export async function renderBoardTui(
 		});
 
 		options?.onMounted?.({
+			bindsHelpAndQuit: true,
 			isModalActive: () => popupOpen || filterPopupOpen || modalOpen || Boolean(moveOp) || currentFocus === "filters",
 			focus: () => focusColumn(currentCol),
 			onResize: () => handleResize?.(),

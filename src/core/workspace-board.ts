@@ -6,7 +6,8 @@ export interface WorkspaceBoardColumns {
 	titles: string[];
 	/**
 	 * The position in `titles` of the column for a task, from its status and the statuses of its own project. Null when
-	 * the project does not configure the status: the project's own board does not show such a task either.
+	 * the project does not configure the status: a shared board does not show such a task. The project's own board does
+	 * not show it in the browser either, but in the terminal it gets an extra column.
 	 */
 	columnOf(status: string, projectStatuses: readonly string[]): number | null;
 }

@@ -1,5 +1,6 @@
 import type { Core } from "../../core/backlog.ts";
 import type { BacklogConfig, Task } from "../../types/index.ts";
+import type { HelpPopupContext } from "../components/help-popup.ts";
 import type { TuiTabId } from "../components/top-nav.ts";
 import type { BoxInterface, ScreenInterface } from "../tui.ts";
 
@@ -71,11 +72,17 @@ export interface ShellTabContext {
 	onConfigChanged?: (nextConfig: BacklogConfig) => void;
 	onThemeChanged?: () => void;
 	onOpenHelp?: () => void;
+	/** Shows the Switch Project list. */
+	onOpenProjectSwitcher?: () => void;
 	onOpenSplash?: () => void;
 	onQuit: () => void;
 }
 
 export interface MountedTabController {
+	/** The view binds ? (help) and q / Ctrl+C (quit) itself. The shell handles these keys for every other view. */
+	bindsHelpAndQuit?: boolean;
+	/** The shortcuts the shell's help lists while this view is open. Without it, the help lists those of all tabs. */
+	helpContext?: HelpPopupContext;
 	isModalActive(): boolean;
 	focus(): void;
 	onResize?(): void;

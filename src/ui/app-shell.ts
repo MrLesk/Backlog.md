@@ -53,6 +53,7 @@ import { mountMilestonesTab } from "./views/milestones-view.ts";
 import { mountOverviewTab } from "./views/overview-view.ts";
 import { mountSettingsTab } from "./views/settings-view.ts";
 import type { MountedTabController, ShellNavigateRequest, ShellTabContext } from "./views/view-types.ts";
+import { mountWorkspaceBoardTab } from "./views/workspace-board-view.ts";
 
 export interface BacklogTuiShellOptions {
 	core: Core;
@@ -148,7 +149,7 @@ interface TabMountParams {
 
 // The tabs that can show a whole workspace. Every other tab shows one project, so at a workspace
 // scope with no project open the shell asks which project to open (see needsProjectChoice).
-const WORKSPACE_SCOPE_TABS: ReadonlySet<TuiTabId> = new Set(["overview", "statistics"]);
+const WORKSPACE_SCOPE_TABS: ReadonlySet<TuiTabId> = new Set(["overview", "kanban", "statistics"]);
 
 const THEME_MODES: ReadonlyArray<{ mode: TuiColorMode; label: string }> = [
 	{ mode: "auto", label: "Auto (Terminal Polarity)" },
@@ -480,9 +481,13 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 		activeCore = new Core(root, { workspaceRoot });
 	};
 
+	/** The root of the workspace while the workspace itself is open, or undefined while one project is open. */
+	const getOpenWorkspaceRoot = (): string | undefined => (activeProjectId ? undefined : currentScopeRoot);
+
 	const resolveProjectLabel = async (): Promise<string> => {
-		if (currentScopeRoot && !activeProjectId) {
-			const cfg = await new Core(currentScopeRoot).filesystem.loadConfig();
+		const workspace = getOpenWorkspaceRoot();
+		if (workspace) {
+			const cfg = await new Core(workspace).filesystem.loadConfig();
 			return cfg?.projectName || "Workspace";
 		}
 		if (projectBadge) return projectBadge;
@@ -495,7 +500,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 	// Number keys, Tab, clicks and the command palette reach this through switchToTab; drill-downs from
 	// other tabs, such as workspace Statistics, through handleNavigate.
 	const needsProjectChoice = (tab: TuiTabId): boolean =>
-		Boolean(currentScopeRoot && !activeProjectId) && !WORKSPACE_SCOPE_TABS.has(tab);
+		Boolean(getOpenWorkspaceRoot()) && !WORKSPACE_SCOPE_TABS.has(tab);
 
 	const switchWorkspaceSubproject = async (chosenId: string): Promise<TuiTabId> => {
 		if (!currentScopeRoot) return activeTab;
@@ -602,7 +607,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 
 	// The screen does not exist yet, so there is nothing to ask on: start on the workspace Overview instead.
 	if (needsProjectChoice(activeTab)) activeTab = "overview";
-	if (activeTab === "kanban" || activeTab === "tasks") await ensureTaskSession();
+	// Read the tasks of the open project before the screen appears. The Kanban of a workspace reads its tasks itself.
+	if (!getOpenWorkspaceRoot() && (activeTab === "kanban" || activeTab === "tasks")) await ensureTaskSession();
 
 	const initialLabel = await resolveProjectLabel();
 	let resolveShell: () => void = () => {};
@@ -726,7 +732,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			shellModalOpen = true;
 			topNav.clearHover();
 			try {
-				await openHelpPopup(screen, "shell");
+				await openHelpPopup(screen, activeController?.helpContext ?? "shell");
 			} finally {
 				shellModalOpen = false;
 				activeController?.focus();
@@ -742,7 +748,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 				const label = await resolveProjectLabel();
 				await openSplashPopup({
 					screen,
-					isWorkspace: Boolean(currentScopeRoot && !activeProjectId),
+					isWorkspace: Boolean(getOpenWorkspaceRoot()),
 					projectLabel: label,
 					onClose: () => {
 						shellModalOpen = false;
@@ -1012,6 +1018,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			},
 			onThemeChanged: refreshTheme,
 			onOpenHelp: () => void openShellHelp(),
+			onOpenProjectSwitcher: () => void openProjectSwitcherModal(),
 			onOpenSplash: () => void openShellSplash(),
 			onQuit: quitShell,
 		});
@@ -1027,8 +1034,10 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			};
 			const factories: Record<TuiTabId, () => Promise<MountedTabController>> = {
 				overview: () => mountOverviewTab(ctx),
-				kanban: async () =>
-					mountEmbeddedKanban({
+				kanban: async () => {
+					const workspace = getOpenWorkspaceRoot();
+					if (workspace) return mountWorkspaceBoardTab(ctx, workspace);
+					return mountEmbeddedKanban({
 						session: await ensureTaskSession(),
 						core: activeCore,
 						screen,
@@ -1043,7 +1052,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						onOpenStats: () => switchToTab("statistics"),
 						onRefreshBadges: () => void refreshBadges(),
 						onQuit: quitShell,
-					}),
+					});
+				},
 				tasks: async () =>
 					mountEmbeddedTasks({
 						session: await ensureTaskSession(),
@@ -1134,10 +1144,10 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			if (!shellClosed && !shellModalOpen && !activeController?.isModalActive()) openPalette();
 		});
 		screen.key(["?"], () => {
-			if (activeTab !== "kanban" && activeTab !== "tasks" && !isNavigationBlocked()) void openShellHelp();
+			if (!activeController?.bindsHelpAndQuit && !isNavigationBlocked()) void openShellHelp();
 		});
 		screen.key(["q", "C-c"], () => {
-			if (activeTab !== "kanban" && activeTab !== "tasks" && !isNavigationBlocked()) quitShell();
+			if (!activeController?.bindsHelpAndQuit && !isNavigationBlocked()) quitShell();
 		});
 		screen.on("resize", () => {
 			topNav.render();

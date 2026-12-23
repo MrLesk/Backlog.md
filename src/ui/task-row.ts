@@ -32,7 +32,7 @@ type TaskRowOptions = {
 	dateFormat?: string;
 } & ({ view: "board"; cardHeight: number } | { view: "list"; priorities: string[] });
 
-function clipTitle(title: string, width: number): string {
+export function clipTitle(title: string, width: number): string {
 	if (width <= 0) return "";
 	if (blessed.unicode.stringDisplayWidth(title) <= width) return title;
 	return `${blessed.unicode.sliceByDisplayWidth(title, width - 1).text.trimEnd()}…`;

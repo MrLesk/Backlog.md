@@ -1789,6 +1789,7 @@ export async function viewTaskEnhanced(
 	}
 
 	options.onMounted?.({
+		bindsHelpAndQuit: true,
 		isModalActive: () => modalOpen || filterPopupOpen || currentFocus === "filters",
 		focus: () => {
 			if (currentFocus === "detail" && descriptionBox) focusDetailPane();

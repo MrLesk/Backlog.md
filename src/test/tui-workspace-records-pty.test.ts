@@ -116,7 +116,7 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 );
 
 it.skipIf(!HAS_PSEUDO_TERMINAL)(
-	"starts backlog board on Workspace Overview, asks which project Tab opens, and Enter drills into nested workspaces",
+	"starts backlog board on the Kanban of all projects and backlog on the Overview, asks which project a project tab opens, and drills into nested workspaces",
 	async () => {
 		const root = await createTestDirOutsideRepository("workspace-nested-pty");
 		try {
@@ -134,25 +134,27 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 			await mkdir(join(root, "backlog"), { recursive: true });
 			await writeFile(join(root, "backlog", "config.yml"), "project_name: Acme Platform\nprojects:\n  - ./commerce\n");
 
-			const tabSession = await runCliInPseudoTerminal(
+			const boardSession = await runCliInPseudoTerminal(
 				getTestCliPath(),
 				["board"],
 				root,
-				{ question: "PROJECTS", keys: "\t" },
-				// The list shows Projects Home, the Acme Platform root, then Shop Storefront. Match "Switch" only:
-				// the terminal draws the title's space as a cursor move, so the stripped output reads "SwitchProject".
+				{ question: "TASK-1", keys: "\t" },
+				// The next tab, Tasks, needs a project. The list shows Projects Home, the Acme Platform root, then Shop
+				// Storefront. Match "Switch" only: the terminal draws the title's space as a cursor move, so the stripped
+				// output reads "SwitchProject".
 				{ question: "Switch", keys: "jj\r" },
-				// The project ID is also in the overview. Wait for the board shortcut before quitting.
-				{ question: "[R]", keys: "q" },
+				// Only Tasks has a status filter.
+				{ question: "Status:", keys: "q" },
 			);
-			expect(tabSession.timedOut, tabSession.output).toBe(false);
-			expect(tabSession.exitCode, tabSession.output).toBe(0);
-			expect(tabSession.output).toContain("(shop-fe)");
-			expect(tabSession.output).toContain("Shop Storefront (shop-fe) - Kanban");
+			expect(boardSession.timedOut, boardSession.output).toBe(false);
+			expect(boardSession.exitCode, boardSession.output).toBe(0);
+			// "PROJECTS" is a heading of the Overview.
+			expect(boardSession.output).not.toContain("PROJECTS");
+			expect(boardSession.output).toContain("Shop Storefront (shop-fe) - Tasks");
 
 			const drillSession = await runCliInPseudoTerminal(
 				getTestCliPath(),
-				["overview"],
+				[],
 				root,
 				{ question: "PROJECTS", keys: "\r" },
 				{ question: "Bksp", keys: "\r" },
@@ -162,6 +164,19 @@ it.skipIf(!HAS_PSEUDO_TERMINAL)(
 			expect(drillSession.exitCode, drillSession.output).toBe(0);
 			expect(drillSession.output).toContain("(shop-fe)");
 			expect(drillSession.output).toContain("[R]");
+
+			const nestedBoardSession = await runCliInPseudoTerminal(
+				getTestCliPath(),
+				["overview"],
+				root,
+				{ question: "PROJECTS", keys: "\r" },
+				{ question: "Bksp", keys: "2" },
+				// The number of tasks in the "In Progress" column. The Overview does not show it.
+				{ question: "(1)", keys: "q" },
+			);
+			expect(nestedBoardSession.timedOut, nestedBoardSession.output).toBe(false);
+			expect(nestedBoardSession.exitCode, nestedBoardSession.output).toBe(0);
+			expect(nestedBoardSession.output).toContain("Commerce - Kanban");
 		} finally {
 			await safeCleanup(root);
 		}

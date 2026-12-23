@@ -2,7 +2,7 @@ import { getTuiTheme, tuiFg } from "../theme.ts";
 import type { ScreenInterface } from "../tui.ts";
 import { createPopupChrome, createScrollableViewport } from "./filter-popup.ts";
 
-export type HelpPopupContext = "board" | "task-list" | "shell";
+export type HelpPopupContext = "board" | "workspace-board" | "task-list" | "shell";
 
 type Shortcut = {
 	key: string;
@@ -41,6 +41,22 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },
+];
+
+const WORKSPACE_BOARD_SHORTCUTS: Shortcut[] = [
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "R", desc: "Switch Project" },
+	{ key: "/", desc: "Search tasks" },
+	{ key: "U", desc: "Filter by Needs feedback" },
+	{ key: "←→", desc: "Navigate columns" },
+	{ key: "↑↓", desc: "Navigate tasks" },
+	{ key: "Enter", desc: "Open the task in its project to edit it" },
+	{ key: "Mouse", desc: "Click tabs, cards, or footer actions" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q", desc: "Quit" },
 ];
 
 const TASK_LIST_SHORTCUTS: Shortcut[] = [
@@ -94,6 +110,7 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 ];
 
 export function getHelpShortcuts(context: HelpPopupContext = "board"): Shortcut[] {
+	if (context === "workspace-board") return WORKSPACE_BOARD_SHORTCUTS;
 	if (context === "task-list") return TASK_LIST_SHORTCUTS;
 	if (context === "shell") return SHELL_SHORTCUTS;
 	return BOARD_SHORTCUTS;

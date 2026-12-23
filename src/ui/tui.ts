@@ -131,7 +131,7 @@ export interface ListInterface extends ElementInterface {
 	setItem?(index: number, content: string): void;
 	select(i: number): void;
 	selected?: number;
-	items: Array<unknown>;
+	items: ElementInterface[];
 	style: { selected?: ListSelectedStyle } & Record<string, unknown>;
 }
 

@@ -49,6 +49,7 @@ export interface ScopedTask {
 	projectName: string;
 	root: string;
 	statuses: string[];
+	dateFormat?: string;
 	task: TaskListItem;
 }
 
@@ -178,6 +179,9 @@ async function realFolder(folder: string): Promise<string> {
 	return await realpath(folder).catch(() => folder);
 }
 
+/** What a list does with a project that cannot be read: print a warning for it, or only leave it out. */
+type UnreadableProject = "warn" | "skip";
+
 /**
  * The projects a workspace read covers: the workspace's own records first, then its mounted projects
  * in configuration order, each named as WorkspaceRead says. `subprojectFilter` is a project key or tree
@@ -190,7 +194,7 @@ export async function loadReadableScopes(
 	{
 		subprojectFilter,
 		unreadable = "warn",
-	}: { subprojectFilter?: string; unreadable?: "warn" | "skip" | "refuse" } = {},
+	}: { subprojectFilter?: string; unreadable?: UnreadableProject | "refuse" } = {},
 ): Promise<ReadableSubprojectScope[]> {
 	const entries: WorkspaceProject[] = await resolveSubprojectTree(workspace.root);
 	const nameOf = await projectNamer(workspace.namedFrom);
@@ -241,13 +245,14 @@ function warnUnreadable(scope: ReadableSubprojectScope, error: unknown): void {
 async function collectRows<T, S extends ReadableSubprojectScope = ReadableSubprojectScope>(
 	scopes: S[],
 	read: (scope: S) => Promise<T[]>,
+	unreadable: UnreadableProject = "warn",
 ): Promise<T[]> {
 	return (
 		await mapWorkspaceProjects(scopes, async (scope) => {
 			try {
 				return await read(scope);
 			} catch (error) {
-				warnUnreadable(scope, error);
+				if (unreadable === "warn") warnUnreadable(scope, error);
 				return [];
 			}
 		})
@@ -273,12 +278,13 @@ function workspaceRefusal(refusals: ProjectRefusal[], projectCount: number): Rec
 
 /**
  * Runs each project's own checks of the command options before anything is read, so a refusal is
- * reported on its own, as in a project. Projects the workspace cannot read are skipped with a warning.
+ * reported on its own, as in a project. Projects the workspace cannot read are left out, as `unreadable` says.
  */
 async function prepareEachProject<P>(
 	superprojectRoot: string,
 	scopes: ReadableSubprojectScope[],
 	prepare: (core: Core) => Promise<P>,
+	unreadable: UnreadableProject = "warn",
 ): Promise<PreparedProject<P>[]> {
 	const outcomes = await mapWorkspaceProjects(
 		scopes,
@@ -288,7 +294,7 @@ async function prepareEachProject<P>(
 				return { ...scope, core, prepared: await prepare(core) };
 			} catch (error) {
 				if (error instanceof RecordRefusedError) return { scope, message: error.message };
-				warnUnreadable(scope, error);
+				if (unreadable === "warn") warnUnreadable(scope, error);
 				return null;
 			}
 		},
@@ -303,18 +309,21 @@ async function prepareEachProject<P>(
  * The tasks `task list` lists at a workspace root: each project runs its own query
  * (src/core/project-list-queries.ts) and the rows are merged in project order, then sorted and
  * limited across projects. Throws RecordRefusedError when the options are refused, as a project does.
+ * A view that owns the whole terminal passes `unreadable: "skip"`, because a printed warning would be
+ * written over it.
  */
 export async function collectSuperprojectTasks(
 	workspace: WorkspaceRead,
 	options: TaskListOptions = {},
-	subprojectFilter?: string,
+	{ subprojectFilter, unreadable = "warn" }: { subprojectFilter?: string; unreadable?: UnreadableProject } = {},
 ): Promise<ScopedTask[]> {
-	const scopes = await loadReadableScopes(workspace, { subprojectFilter });
-	const projects = await prepareEachProject(workspace.root, scopes, async (core) => {
+	const scopes = await loadReadableScopes(workspace, { subprojectFilter, unreadable });
+	const prepare = async (core: Core) => {
 		const query = await parseTaskListQuery(core, options);
 		const parentTaskId = query.parent ? await findParentTask(core, query.parent) : undefined;
 		return { query, parentTaskId };
-	});
+	};
+	const projects = await prepareEachProject(workspace.root, scopes, prepare, unreadable);
 	const parent = projects[0]?.prepared.query.parent;
 	// `--parent` names one task, so only the project that has it lists children. It is refused when no
 	// project has it, and when several do, as `task view` refuses an ID several projects share. The
@@ -339,7 +348,7 @@ export async function collectSuperprojectTasks(
 			);
 		}
 	}
-	const collected = await collectRows(projects, async (project): Promise<ScopedTask[]> => {
+	const readTasks = async (project: (typeof projects)[number]): Promise<ScopedTask[]> => {
 		const { query, parentTaskId } = project.prepared;
 		if (query.parent && !parentTaskId) return [];
 		const config = await project.core.filesystem.loadConfig();
@@ -350,9 +359,11 @@ export async function collectSuperprojectTasks(
 			projectName: project.name ?? config?.projectName ?? project.id,
 			root: project.root,
 			statuses: config?.statuses ?? [],
+			dateFormat: config?.dateFormat,
 			task,
 		}));
-	});
+	};
+	const collected = await collectRows(projects, readTasks, unreadable);
 
 	const rawSort = typeof options.sort === "string" ? options.sort.trim().toLowerCase() : "";
 	let ordered = collected;
