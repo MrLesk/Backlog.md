@@ -86,8 +86,8 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 				screen.render();
 				return;
 			}
+			// Keep the field reading: once it stops, it still has the keys, and then "e" opens the external editor.
 			busy = true;
-			current.cancel();
 			try {
 				finish(await core.updateTaskFromInput(task.id, { appendComments: [comment] }));
 			} catch (err) {
@@ -104,7 +104,6 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 			input.key(["escape"], () => void cancel());
 			input.on("click", () => {
 				if (!busy) focus(input);
-				return false;
 			});
 		}
 		author.key(["enter"], () => focus(text));

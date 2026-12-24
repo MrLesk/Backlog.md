@@ -57,7 +57,6 @@ export async function openConfirmPopup(options: {
 			align: "center",
 			tags: true,
 			mouse: true,
-			autoFocus: false,
 			content: `${tuiPill(confirmPillText, true, theme)}   ${tuiFg("[N]", theme.accentText)}${tuiFg(cancelWord, theme.muted)}`,
 		}) as BoxInterface;
 

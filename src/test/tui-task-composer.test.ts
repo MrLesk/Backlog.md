@@ -1267,6 +1267,8 @@ describe("TUI task composer interaction", () => {
 			typeText(eventScreen.focused, "Release");
 
 			clickWidget(create);
+			// The button holds the keys during the save. In a text field, "e" would open the external editor.
+			expect(eventScreen.focused).toBe(create);
 			await settleComposerFocus();
 			const question = findQuestion();
 			expect(question?.getScreenLines?.().length).toBeGreaterThan(3);
