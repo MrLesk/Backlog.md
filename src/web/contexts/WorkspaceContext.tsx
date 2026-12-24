@@ -28,8 +28,8 @@ interface WorkspaceState {
 	hasArchitecture?: boolean;
 	rootName?: string;
 	refreshAll: () => void;
-	/** The loaded data by project. It is a new object after every load, for data that is read from several projects. */
-	projectData: ReadonlyMap<string, WorkspaceProjectView>;
+	/** Goes up each time the data of a project was loaded, for data that is read from several projects. */
+	dataRevision: number;
 }
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export const useWorkspace = () => useContext(WorkspaceContext);
@@ -149,8 +149,10 @@ export function WorkspaceProvider({
 		};
 	}, [updateMembership]);
 	const [externalRevision, refreshAll] = useReducer((value) => value + 1, 0);
+	const [dataRevision, increaseDataRevision] = useReducer((value) => value + 1, 0);
 	const publish = useCallback((view: WorkspaceProjectView) => {
 		setViews((current) => new Map(current).set(view.id, view));
+		increaseDataRevision();
 	}, []);
 	// The root owns tasks like any other project, but is not a child in the navigation tree.
 	const subscriptions = useMemo<WorkspaceProject[]>(() => {
@@ -171,7 +173,7 @@ export function WorkspaceProvider({
 				hasArchitecture,
 				rootName,
 				refreshAll,
-				projectData: views,
+				dataRevision,
 				projects: projectsWithRoot.filter((project) => project.id !== "."),
 				projectsWithRoot,
 			}}

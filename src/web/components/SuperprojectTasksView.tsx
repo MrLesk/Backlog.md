@@ -40,7 +40,7 @@ function SuperprojectFilterToolbar({
 	onProjectChange,
 	filterOptions,
 	leafCount,
-	milestoneFilter,
+	milestoneControl,
 }: {
 	flow: boolean;
 	search: string;
@@ -53,8 +53,8 @@ function SuperprojectFilterToolbar({
 	onProjectChange: (value: string) => void;
 	filterOptions: Array<{ id: string; label: string }>;
 	leafCount: number;
-	/** The control next to the project filter. A workspace without milestones has none. */
-	milestoneFilter: ReactNode;
+	/** The milestone filter, after the project filter. A workspace without milestones has none. */
+	milestoneControl: ReactNode;
 }) {
 	const { t } = useI18n();
 	const [open, setOpen] = useState(false);
@@ -104,7 +104,7 @@ function SuperprojectFilterToolbar({
 				triggerClassName={buttonClass({ variant: "secondary", className: "text-ink-2" })}
 				menuClassName="min-w-52 max-w-80 max-h-64"
 			/>
-			{milestoneFilter}
+			{milestoneControl}
 			{flow && (
 				<FilterButton panelId="workspace-task-filters" open={open}
 					count={Number(onlyReady) + Number(onlyWaiting)} onToggle={() => setOpen((value) => !value)} />
@@ -371,7 +371,7 @@ export default function SuperprojectTasksView({
 					onProjectChange={setProjectFilter}
 					filterOptions={filterOptions}
 					leafCount={leafRepoCount}
-					milestoneFilter={
+					milestoneControl={
 						milestones.listed.length > 0 && (
 							<WorkspaceMilestoneFilter
 								milestones={milestones.listed}

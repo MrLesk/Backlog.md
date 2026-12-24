@@ -62,19 +62,17 @@ export interface MilestoneListScope {
 	ownRecordsOnly: boolean;
 }
 
-/** Returns the project in a folder when the caller keeps it open with its current tasks. */
-type FindOpenProject = (root: string) => Core | undefined;
-
 /**
- * The rows of `milestone list` in the order of the projects, active and completed ones together. Every project that
- * `findOpenProject` does not return is read from disk.
+ * The rows of `milestone list` in the order of the projects, active and completed ones together. `openProjects` holds
+ * projects by folder that the caller keeps open. Their tasks are used as they are loaded. Every other project is read
+ * from disk.
  */
 export async function listMilestones(
 	scope: MilestoneListScope,
-	findOpenProject: FindOpenProject = () => undefined,
+	openProjects: ReadonlyMap<string, Core> = new Map(),
 ): Promise<MilestoneRow[]> {
 	const { namedFrom, root } = scope.workspace;
-	const reader = new MilestoneReader(await projectNamer(namedFrom ?? root), findOpenProject);
+	const reader = new MilestoneReader(await projectNamer(namedFrom ?? root), openProjects);
 	const milestones = await readProjects(scope, (project) => reader.readMilestones(project));
 	return await Promise.all(withoutLinked(milestones).map((milestone) => reader.toRow(milestone)));
 }
@@ -144,7 +142,7 @@ class MilestoneReader {
 
 	constructor(
 		private readonly nameProject: Awaited<ReturnType<typeof projectNamer>>,
-		private readonly findOpenProject: FindOpenProject,
+		private readonly openProjects: ReadonlyMap<string, Core>,
 	) {}
 
 	/** The active milestones of a project with their links. A link to a project whose tasks cannot be read is broken. */
@@ -206,7 +204,7 @@ class MilestoneReader {
 	}
 
 	private readProject(root: string): Promise<ProjectRecords> {
-		const records = this.projects.get(root) ?? loadProject(root, this.findOpenProject(root));
+		const records = this.projects.get(root) ?? loadProject(root, this.openProjects.get(root));
 		this.projects.set(root, records);
 		return records;
 	}

@@ -335,9 +335,7 @@ export class BacklogServer {
 			: workspaceRoot;
 		const openProjects = new Map([...this.projects.values()].map(({ core }) => [core.filesystem.rootDir, core]));
 		return await backgroundRefresh.run(true, () =>
-			listMilestones({ workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false }, (folder) =>
-				openProjects.get(folder),
-			),
+			listMilestones({ workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false }, openProjects),
 		);
 	}
 

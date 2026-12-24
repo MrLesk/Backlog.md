@@ -122,7 +122,8 @@ export function buildWorkspaceMilestoneLanes(rows: WorkspaceTaskRow[], listed: W
 				const doneCount = laneRows.filter((row) => row.stage === "completed").length;
 				return { key, tasks, progress: milestoneProgress(doneCount, tasks.length), isCompleted: false };
 			}
-			const { reference: id, title, progress, isCompleted } = milestone;
-			return { key, milestone: { id, title }, tasks, progress, isCompleted };
+			const { reference, title, progress, isCompleted } = milestone;
+			// Two projects can use the same milestone ID, so the lanes of a workspace use the reference as ID.
+			return { key, milestone: { id: reference, title }, tasks, progress, isCompleted };
 		});
 }

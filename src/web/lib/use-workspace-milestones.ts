@@ -5,17 +5,19 @@ import { useWorkspace } from "../contexts/WorkspaceContext.tsx";
 import type { WorkspaceProjectView } from "./workspace-overview.ts";
 
 /**
- * The rows of `backlog milestone list` for the open workspace, or undefined until they are loaded. They are read once
- * all projects are loaded and again each time the data of a project was loaded again. Without a change there is no
- * request.
+ * The rows of `backlog milestone list` for the open workspace, or undefined until they are loaded.
+ *
+ * The server counts the tasks that it read for the last overview of each project. It does not look for newer ones. So
+ * the rows must be read after the overviews: once all projects are loaded, and again after each later load of a project.
+ * A request at the same time as an overview would get old counts.
  */
 export function useWorkspaceMilestones(projects: WorkspaceProjectView[], scopeId?: string): MilestoneRow[] | undefined {
 	const { apiClient } = useBrowserAccess();
-	const projectData = useWorkspace()?.projectData;
+	const dataRevision = useWorkspace()?.dataRevision;
 	const areProjectsLoaded = projects.every((project) => project.error || project.overview);
 	const [rows, setRows] = useState<MilestoneRow[]>();
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new projectData means that a task or milestone may have changed.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new dataRevision means that a task or milestone may have changed.
 	useEffect(() => {
 		if (!areProjectsLoaded) return;
 		let isCurrent = true;
@@ -31,7 +33,7 @@ export function useWorkspaceMilestones(projects: WorkspaceProjectView[], scopeId
 		return () => {
 			isCurrent = false;
 		};
-	}, [apiClient, scopeId, areProjectsLoaded, projectData]);
+	}, [apiClient, scopeId, areProjectsLoaded, dataRevision]);
 
 	return rows;
 }
