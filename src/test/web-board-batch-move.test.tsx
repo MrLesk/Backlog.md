@@ -852,6 +852,46 @@ describe("Web board batch move", () => {
 });
 
 describe("Web board quick add", () => {
+	const openWithTitle = async (container: HTMLElement, status: string, title: string) => {
+		const column = getColumn(container, status);
+		await act(async () => column.querySelector<HTMLButtonElement>(`button[aria-label='Add task to ${status}']`)?.click());
+		const field = column.querySelector("textarea") as HTMLTextAreaElement;
+		await act(async () => setNativeInputValue(field, title));
+		return field;
+	};
+	const pressEnter = (field: HTMLTextAreaElement) =>
+		act(async () => {
+			field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+		});
+
+	it("keeps the cursor in the field and adds the task once", async () => {
+		const originalCreateTask = apiClient.createTask;
+		const added: string[] = [];
+		let finishSave = () => {};
+		apiClient.createTask = async ({ title }) => {
+			added.push(title);
+			await new Promise<void>((resolve) => {
+				finishSave = resolve;
+			});
+			return buildTask("TASK-4", 4000);
+		};
+		try {
+			const field = await openWithTitle(renderBoard(), "To Do", "Release");
+			const addButton = findButton(field.parentElement as HTMLElement, "Add task");
+			// A mouse click takes the cursor to the button.
+			addButton.focus();
+			await act(async () => addButton.click());
+			await pressEnter(field);
+			await act(async () => finishSave());
+
+			expect(added).toEqual(["Release"]);
+			expect(field.value).toBe("");
+			expect(document.activeElement).toBe(field);
+		} finally {
+			apiClient.createTask = originalCreateTask;
+		}
+	});
+
 	it("asks before adding a finished task with open items, keeping the title when declined", async () => {
 		const originalFetch = globalThis.fetch;
 		const requests: { title: string; status: string; force?: boolean }[] = [];
@@ -868,27 +908,20 @@ describe("Web board quick add", () => {
 					refreshes += 1;
 				},
 			});
-			const column = getColumn(container, "Done");
-			await act(async () => column.querySelector<HTMLButtonElement>("button[aria-label='Add task to Done']")?.click());
-			const title = column.querySelector("textarea") as HTMLTextAreaElement;
-			const submit = () =>
-				act(async () => {
-					title.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-				});
-			await act(async () => setNativeInputValue(title, "Release"));
+			const field = await openWithTitle(container, "Done", "Release");
 
 			window.confirm = () => false;
-			await submit();
+			await pressEnter(field);
 			expect(requests).toHaveLength(1);
-			expect(title.value).toBe("Release");
+			expect(field.value).toBe("Release");
 			expect(container.textContent).not.toContain("Unchecked items");
 			expect(refreshes).toBe(0);
 
 			window.confirm = () => true;
-			await submit();
+			await pressEnter(field);
 			expect(requests).toHaveLength(3);
 			expect(requests.at(-1)).toMatchObject({ title: "Release", status: "Done", force: true });
-			expect(title.value).toBe("");
+			expect(field.value).toBe("");
 			expect(refreshes).toBe(1);
 		} finally {
 			globalThis.fetch = originalFetch;

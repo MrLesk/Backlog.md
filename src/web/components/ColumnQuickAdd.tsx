@@ -32,10 +32,12 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 	const commitDraft = async () => {
 		const trimmed = draftTitle.trim();
 		if (!trimmed || isSubmitting) return;
+		// Clicking "Add task" moved the cursor to the button. Bring it back before the save, not after it:
+		// by then the person may be typing somewhere else.
+		textareaRef.current?.focus();
 		setIsSubmitting(true);
 		try {
 			if (await onSubmit(trimmed)) setDraftTitle("");
-			textareaRef.current?.focus();
 		} catch {
 			// Board displays the error alert; keep the draft text intact so nothing is lost.
 		} finally {
@@ -82,12 +84,13 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 				ref={textareaRef}
 				rows={2}
 				value={draftTitle}
-				disabled={isSubmitting}
+				// Not disabled while saving: a disabled field loses the cursor.
+				readOnly={isSubmitting}
 				onChange={(event) => setDraftTitle(event.target.value)}
 				onKeyDown={handleKeyDown}
 				aria-label={t("board.addTaskToColumn", { status })}
 				placeholder={t("board.quickAddPlaceholder")}
-				className="w-full resize-none bg-transparent text-[13px] leading-snug text-ink placeholder:text-ink-3 focus:outline-none disabled:opacity-60"
+				className="w-full resize-none bg-transparent text-[13px] leading-snug text-ink placeholder:text-ink-3 focus:outline-none read-only:opacity-60"
 			/>
 			<div className="mt-1.5 flex items-center justify-between gap-2 border-t border-line-soft pt-1.5">
 				<span className="truncate text-[11px] text-ink-3">{t("board.quickAddHint")}</span>
