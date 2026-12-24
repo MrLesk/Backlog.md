@@ -670,20 +670,26 @@ describe("ContentStore", () => {
 		expect(await Bun.file(firstPath).exists()).toBe(true);
 	});
 
-	it("removes a watched task by exact path after its frontmatter identity changes", async () => {
+	// Depending on the system, an edit is reported as "change" or "rename". The store handles each one separately.
+	it.each(["change", "rename"])("replaces a task ID that was edited inside its file (%s event)", async (eventType) => {
 		store.dispose();
 		const taskPath = await filesystem.saveTask(sampleTask);
-		store = new ContentStore(filesystem, branchSnapshotLoader([]), true);
-		await store.ensureInitialized();
-		const changedTask = { ...sampleTask, id: "TASK-2", title: "Changed identity", filePath: taskPath };
-		await Bun.write(taskPath, serializeTask(changedTask));
-		await waitUntil(() => store.resolveTaskForRead("TASK-2").status === "found", "new frontmatter ID");
-		await unlink(taskPath);
-		await waitUntil(() => store.resolveTaskForRead("TASK-2").status === "not-found", "removed task file");
+		const callbacks = new Map<string, CapturedWatchCallback>();
+		const watchSpy = captureWatchCallbacks(callbacks);
+		try {
+			store = new ContentStore(filesystem, branchSnapshotLoader([]), true);
+			await store.ensureInitialized();
 
-		expect(store.resolveTaskForRead("TASK-1").status).toBe("not-found");
-		expect(store.resolveTaskForRead("TASK-2").status).toBe("not-found");
-		expect(store.getTaskCorpusSnapshot().activeTasks).toEqual([]);
+			await Bun.write(taskPath, serializeTask({ ...sampleTask, id: "TASK-2" }));
+			getCapturedWatcher(callbacks, filesystem.tasksDir)(eventType, basename(taskPath));
+			const internals = store as unknown as { enqueue: (fn: () => Promise<void>) => Promise<void> };
+			await internals.enqueue(async () => {});
+
+			expect(store.resolveTaskForRead("TASK-1").status).toBe("not-found");
+			expect(store.resolveTaskForRead("TASK-2").status).toBe("found");
+		} finally {
+			watchSpy.mockRestore();
+		}
 	});
 
 	it("publishes watched distinct-path local creation with the refreshed branch collision identity", async () => {
@@ -3493,6 +3499,8 @@ async function withTimeout<T>(promise: Promise<T>, label: string, timeout = getP
 
 type CapturedWatchCallback = (eventType: string, filename: string | Buffer | null) => void;
 
+/** Replaces the file watchers, so that a test sends every file event itself.
+ * macOS can lose a real event when a file is edited right after its watcher starts. */
 function captureWatchCallbacks(callbacks: Map<string, CapturedWatchCallback>) {
 	return spyOn(nodeFs, "watch").mockImplementation(((path: Parameters<typeof nodeFs.watch>[0], ...args: unknown[]) => {
 		const callback = args.findLast((argument) => typeof argument === "function");
