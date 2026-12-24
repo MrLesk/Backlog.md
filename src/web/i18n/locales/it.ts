@@ -162,6 +162,7 @@ export const it = {
 	"superproject.filterLabel": "Filtra in tutti i repository",
 	"superproject.filterBySubproject": "Filtra per sottoprogetto",
 	"superproject.allSubprojects": "Tutti i sottoprogetti ({count})",
+	"superproject.allMilestones": "Tutte le milestone",
 	"superproject.questionBadge": "Domanda",
 	"superproject.stageInProgress": "In corso",
 	"superproject.stageReady": "Pronte a seguire",

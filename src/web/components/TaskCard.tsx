@@ -7,7 +7,7 @@ import { getAcceptanceCriteriaProgressCounts } from '../../core/task-detail';
 import AcceptanceCriteriaProgress from './AcceptanceCriteriaProgress';
 import OpenQuestionsMark from './OpenQuestionsMark';
 import PriorityBars from './PriorityBars';
-import { ProjectMark } from './ProjectMark';
+import { ProjectName } from './ProjectMark';
 import StoredDate from './StoredDate';
 import { ParentTaskLink, SubtaskBar } from './SubtaskControls';
 import SubtaskTree from './SubtaskTree';
@@ -269,15 +269,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
           </h4>
 
           <div className="mt-2 flex flex-wrap gap-1 empty:hidden">
-            {project && (
-              <span
-                title={project.name}
-                className="inline-flex max-w-40 items-center gap-1 py-0.5 pr-1.5 text-[11.5px] font-medium leading-4 text-ink-2"
-              >
-                <ProjectMark id={project.id} />
-                <span className="truncate">{project.name}</span>
-              </span>
-            )}
+            {project && <ProjectName project={project} className="py-0.5 pr-1.5" />}
             <TaskTags task={task} />
           </div>
 

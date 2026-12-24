@@ -1,27 +1,32 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { WorkspaceOverviewTask } from "../../core/workspace";
 import { collectDescendantIds, countLeafReposInSubtree, relativeLineageLabel } from "../../utils/subproject-tree";
 import { needsFeedback } from "../../utils/task-questions";
 import { isTerminalStatus } from "../../utils/terminal-status";
 import { useI18n } from "../contexts/I18nContext";
+import { NO_MILESTONE, writeTaskFilters } from "../lib/task-filters";
 import type { TaskLayout } from "../lib/task-view";
-import type { WorkspaceProjectView } from "../lib/workspace-overview";
+import { useLaneMode } from "../lib/use-lane-mode";
+import { useWorkspaceMilestones } from "../lib/use-workspace-milestones";
+import {
+	countsTask,
+	findWorkspaceMilestone,
+	hasNoMilestone,
+	readWorkspaceMilestones,
+	type WorkspaceMilestone,
+} from "../lib/workspace-milestones";
+import type { WorkspaceProjectView, WorkspaceTaskRow } from "../lib/workspace-overview";
 import AcceptanceCriteriaProgress from "./AcceptanceCriteriaProgress";
 import { OpenQuestionsIcon } from "./OpenQuestionsMark";
 import { PageHeader } from "./PageHeader";
-import { ProjectMark, TaskPrefix } from "./ProjectMark";
+import { ProjectMark, ProjectName, TaskPrefix } from "./ProjectMark";
 import StatusMark from "./StatusMark";
 import TaskFlowView from "./TaskFlowView";
 import TaskLink from "./TaskLink";
-import { FilterButton, TaskLayoutIcon } from "./TaskToolbar";
+import { FilterButton, MilestoneLanesToggle, TaskLayoutIcon } from "./TaskToolbar";
 import { Button, buttonClass, SegmentedControl, SelectPopover } from "./ui";
 import WorkspaceBoard from "./WorkspaceBoard";
-
-interface AggregatedTaskRow {
-	project: WorkspaceProjectView;
-	task: WorkspaceOverviewTask;
-	stage: "in_progress" | "ready" | "blocked" | "completed";
-}
 
 function SuperprojectFilterToolbar({
 	flow,
@@ -35,6 +40,7 @@ function SuperprojectFilterToolbar({
 	onProjectChange,
 	filterOptions,
 	leafCount,
+	milestoneControl,
 }: {
 	flow: boolean;
 	search: string;
@@ -47,6 +53,8 @@ function SuperprojectFilterToolbar({
 	onProjectChange: (value: string) => void;
 	filterOptions: Array<{ id: string; label: string }>;
 	leafCount: number;
+	/** The milestone filter, after the project filter. A workspace without milestones has none. */
+	milestoneControl: ReactNode;
 }) {
 	const { t } = useI18n();
 	const [open, setOpen] = useState(false);
@@ -96,6 +104,7 @@ function SuperprojectFilterToolbar({
 				triggerClassName={buttonClass({ variant: "secondary", className: "text-ink-2" })}
 				menuClassName="min-w-52 max-w-80 max-h-64"
 			/>
+			{milestoneControl}
 			{flow && (
 				<FilterButton panelId="workspace-task-filters" open={open}
 					count={Number(onlyReady) + Number(onlyWaiting)} onToggle={() => setOpen((value) => !value)} />
@@ -104,6 +113,57 @@ function SuperprojectFilterToolbar({
 				<div id="workspace-task-filters" className="flex basis-full flex-wrap gap-2">{toggles}</div>
 			)}
 		</div>
+	);
+}
+
+/** The milestone filter offers the milestones as `backlog milestone list` shows them, active before completed. */
+function WorkspaceMilestoneFilter({
+	milestones,
+	value,
+	selected,
+	onChange,
+}: {
+	milestones: WorkspaceMilestone[];
+	/** The reference of a milestone, NO_MILESTONE, or "" for all milestones. */
+	value: string;
+	/** The milestone of `value`. It can be a linked one, which the menu does not offer. */
+	selected?: WorkspaceMilestone;
+	onChange: (value: string) => void;
+}) {
+	const { t } = useI18n();
+	const toChoice = ({ reference, title, project }: WorkspaceMilestone) => ({
+		value: reference,
+		label: title,
+		badge: project?.name,
+	});
+	const active = milestones.filter((milestone) => !milestone.isCompleted);
+	const completed = milestones.filter((milestone) => milestone.isCompleted);
+	return (
+		<SelectPopover
+			label={t("tasks.filterByMilestone")}
+			value={value}
+			choices={[
+				{ value: "", label: t("superproject.allMilestones") },
+				{ value: NO_MILESTONE, label: t("tasks.noMilestone"), dividerAfter: true },
+				...active.map((milestone, index) => ({
+					...toChoice(milestone),
+					dividerAfter: completed.length > 0 && index === active.length - 1,
+				})),
+				...completed.map(toChoice),
+				...(selected && !milestones.includes(selected) ? [{ ...toChoice(selected), hidden: true }] : []),
+			]}
+			onChange={onChange}
+			showCaret
+			triggerClassName={buttonClass({ variant: "secondary", className: "max-w-72 text-ink-2" })}
+			menuClassName="min-w-60 max-w-80 max-h-64"
+		>
+			{selected?.project && (
+				<>
+					<span className="min-w-0 truncate">{selected.title}</span>
+					<ProjectName project={selected.project} />
+				</>
+			)}
+		</SelectPopover>
 	);
 }
 
@@ -159,6 +219,9 @@ export default function SuperprojectTasksView({
 	const [onlyReady, setOnlyReady] = useState(false);
 	const [onlyWaiting, setOnlyWaiting] = useState(false);
 
+	const [searchParams, setSearchParams] = useSearchParams();
+	const [laneMode, changeLaneMode] = useLaneMode(layout);
+
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
 	const activeProjects = useMemo(
@@ -190,8 +253,8 @@ export default function SuperprojectTasksView({
 		return descendants;
 	}, [projectFilter, projects]);
 
-	const allRows = useMemo<AggregatedTaskRow[]>(() => {
-		const list: AggregatedTaskRow[] = [];
+	const allRows = useMemo<WorkspaceTaskRow[]>(() => {
+		const list: WorkspaceTaskRow[] = [];
 		for (const project of activeProjects) {
 			const overview = project.overview;
 			if (!overview) continue;
@@ -199,7 +262,7 @@ export default function SuperprojectTasksView({
 			const inProgressSet = new Set(overview.inProgress.map((item) => item.id));
 			for (const task of project.allTasks ?? [...overview.inProgress, ...overview.upNext]) {
 				const completed = isTerminalStatus(task.status, statuses);
-				const stage: AggregatedTaskRow["stage"] = completed
+				const stage: WorkspaceTaskRow["stage"] = completed
 					? "completed"
 					: inProgressSet.has(task.id)
 						? "in_progress"
@@ -212,9 +275,26 @@ export default function SuperprojectTasksView({
 		return list;
 	}, [activeProjects]);
 
+	const milestoneRows = useWorkspaceMilestones(projects, scopeId);
+	const workspaceId = scopeId ?? ".";
+	const milestones = useMemo(() => {
+		const projectName = (project: WorkspaceProjectView) => relativeLineageLabel(project, scopeId, byId);
+		return readWorkspaceMilestones(milestoneRows ?? [], projects, projectName, workspaceId);
+	}, [milestoneRows, projects, scopeId, byId, workspaceId]);
+	const milestoneInAddress = searchParams.get("milestone")?.trim() ?? "";
+	const selectedMilestone = findWorkspaceMilestone(milestones, milestoneInAddress, workspaceId);
+	const milestoneFilter = milestoneInAddress === NO_MILESTONE ? NO_MILESTONE : (selectedMilestone?.reference ?? "");
+	const hasLanes = layout === "board" && laneMode === "milestone";
+	// Until the milestones are loaded, every task would seem to have none.
+	const isWaitingForMilestones = milestoneRows === undefined && (milestoneInAddress !== "" || hasLanes);
+
 	const filtered = useMemo(() => {
+		if (isWaitingForMilestones) return [];
 		const needle = search.trim().toLowerCase();
-		return allRows.filter(({ project, task }) => {
+		return allRows.filter((row) => {
+			const { project, task } = row;
+			if (selectedMilestone && !countsTask(selectedMilestone, row)) return false;
+			if (milestoneFilter === NO_MILESTONE && !hasNoMilestone(milestones.listed, row)) return false;
 			if (allowedFilterIds && !allowedFilterIds.has(project.id)) return false;
 			if (onlyReady && !task.isReady) return false;
 			if (onlyWaiting && !needsFeedback(task)) return false;
@@ -223,16 +303,29 @@ export default function SuperprojectTasksView({
 			const text = `${task.id} ${task.title} ${lineage} ${(task.labels ?? []).join(" ")}`.toLowerCase();
 			return text.includes(needle);
 		});
-	}, [allRows, allowedFilterIds, byId, onlyReady, onlyWaiting, scopeId, search]);
+	}, [
+		allRows,
+		allowedFilterIds,
+		byId,
+		isWaitingForMilestones,
+		milestoneFilter,
+		milestones,
+		onlyReady,
+		onlyWaiting,
+		scopeId,
+		search,
+		selectedMilestone,
+	]);
 
 	const completedTotal = allRows.filter((row) => row.stage === "completed").length;
-	const rawGroups: Array<{ key: AggregatedTaskRow["stage"]; label: string; rows: AggregatedTaskRow[] }> = [
+	const rawGroups: Array<{ key: WorkspaceTaskRow["stage"]; label: string; rows: WorkspaceTaskRow[] }> = [
 		{ key: "in_progress", label: t("superproject.stageInProgress"), rows: filtered.filter((r) => r.stage === "in_progress") },
 		{ key: "ready", label: t("superproject.stageReady"), rows: filtered.filter((r) => r.stage === "ready") },
 		{ key: "blocked", label: t("superproject.stageBlocked"), rows: filtered.filter((r) => r.stage === "blocked") },
 		{ key: "completed", label: t("superproject.stageCompleted"), rows: filtered.filter((r) => r.stage === "completed") },
 	];
 	const groups = rawGroups.filter((group) => group.rows.length > 0);
+	const isFiltered = search.trim() !== "" || onlyReady || onlyWaiting || milestoneFilter !== "";
 	// Flow leaves out finished tasks.
 	const hasNoMatches = layout === "flow" ? filtered.every((row) => row.stage === "completed") : filtered.length === 0;
 	const countLabel =
@@ -244,19 +337,28 @@ export default function SuperprojectTasksView({
 		<div className="flex min-h-full flex-col">
 			<PageHeader
 				title={t("nav.allTasks")}
-				count={countLabel}
+				count={isWaitingForMilestones ? undefined : countLabel}
 				progress={allRows.length > 0 ? { done: completedTotal, total: allRows.length } : undefined}
 			>
-				<SegmentedControl
-					label={t("tasks.layout")}
-					value={layout}
-					onChange={setLayout}
-					options={[
-						{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
-						{ value: "board", label: t("tasks.board"), icon: <TaskLayoutIcon layout="board" /> },
-						{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
-					]}
-				/>
+				<div className="flex flex-wrap items-center gap-2">
+					<SegmentedControl
+						label={t("tasks.layout")}
+						value={layout}
+						onChange={setLayout}
+						options={[
+							{ value: "list", label: t("tasks.list"), icon: <TaskLayoutIcon layout="list" /> },
+							{ value: "board", label: t("tasks.board"), icon: <TaskLayoutIcon layout="board" /> },
+							{ value: "flow", label: t("tasks.flow"), icon: <TaskLayoutIcon layout="flow" /> },
+						]}
+					/>
+					{layout === "board" && (
+						<MilestoneLanesToggle
+							laneMode={laneMode}
+							onLaneModeChange={changeLaneMode}
+							hasTasksWithMilestones={milestones.listed.some((milestone) => milestone.taskKeys.size > 0)}
+						/>
+					)}
+				</div>
 				<SuperprojectFilterToolbar
 					flow={layout === "flow"}
 					search={search}
@@ -269,6 +371,18 @@ export default function SuperprojectTasksView({
 					onProjectChange={setProjectFilter}
 					filterOptions={filterOptions}
 					leafCount={leafRepoCount}
+					milestoneControl={
+						milestones.listed.length > 0 && (
+							<WorkspaceMilestoneFilter
+								milestones={milestones.listed}
+								value={milestoneFilter}
+								selected={selectedMilestone}
+								onChange={(milestone) =>
+									setSearchParams((params) => writeTaskFilters(params, { milestone }), { replace: true })
+								}
+							/>
+						)
+					}
 				/>
 			</PageHeader>
 
@@ -290,9 +404,18 @@ export default function SuperprojectTasksView({
 					<div hidden={hasNoMatches}>
 						<WorkspaceBoard
 							projects={activeProjects.filter((project) => !allowedFilterIds || allowedFilterIds.has(project.id))}
+							rows={allRows}
 							visibleRows={filtered}
-							isFiltered={onlyReady || onlyWaiting || search.trim() !== ""}
+							isFiltered={isFiltered}
 							projectName={(project) => relativeLineageLabel(project, scopeId, byId)}
+							laneMode={laneMode}
+							milestones={milestones.listed}
+							filterKey={
+								isFiltered || projectFilter
+									? JSON.stringify([search, onlyReady, onlyWaiting, projectFilter, milestoneFilter])
+									: ""
+							}
+							focusMilestone={milestoneFilter !== ""}
 						/>
 					</div>
 				)}
@@ -314,7 +437,7 @@ export default function SuperprojectTasksView({
 						</div>
 					</section>
 				))}
-				{hasNoMatches && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
+				{hasNoMatches && !isWaitingForMilestones && <p className="text-sm text-ink-3">{t("superproject.noMatchingTasks")}</p>}
 			</div>
 		</div>
 	);

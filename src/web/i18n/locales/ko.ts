@@ -162,6 +162,7 @@ export const ko = {
 	"superproject.filterLabel": "모든 저장소에서 필터링",
 	"superproject.filterBySubproject": "하위 프로젝트별 필터",
 	"superproject.allSubprojects": "모든 하위 프로젝트 ({count})",
+	"superproject.allMilestones": "모든 마일스톤",
 	"superproject.questionBadge": "질문",
 	"superproject.stageInProgress": "진행 중",
 	"superproject.stageReady": "시작 가능",

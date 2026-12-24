@@ -128,9 +128,10 @@ export function taskLinkTarget(
 			: location.pathname;
 	const layout = taskLayoutOfPath(path.toLowerCase());
 	const tasksPath = TASK_LAYOUT_PATHS[layout ?? readRememberedTaskLayout()];
-	const query = origin.search;
+	// The page of a workspace and the page of a project give the same filter another meaning: m-0 is a milestone of each.
+	const query = layout && !overviewProject ? origin.search : "";
 	const questionHash = questionIndex === undefined ? "" : `#q${questionIndex}`;
-	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${layout ? query : ""}${questionHash}`;
+	const href = `${projectBase}${createUrlPath(tasksPath, task.id, task.title)}${query}${questionHash}`;
 	const { background, replaceOnClose } = open ? readTaskRouteState(location.state) : { background: origin };
 	const panel = taskPanelAddress(origin, task.id, overviewProject);
 	// A new selection (for example via Search) gets its own history. Only the underlying view travels with it.

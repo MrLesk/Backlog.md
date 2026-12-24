@@ -163,6 +163,7 @@ export const de = {
 	"superproject.filterLabel": "Über alle Repositories filtern",
 	"superproject.filterBySubproject": "Nach Teilprojekt filtern",
 	"superproject.allSubprojects": "Alle Teilprojekte ({count})",
+	"superproject.allMilestones": "Alle Meilensteine",
 	"superproject.questionBadge": "Frage",
 	"superproject.stageInProgress": "In Arbeit",
 	"superproject.stageReady": "Bereit als Nächstes",

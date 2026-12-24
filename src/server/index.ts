@@ -5,9 +5,11 @@ import { join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
+import { listMilestones, type MilestoneRow } from "../core/milestone-progress.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { collectSuperprojectDecisions, collectSuperprojectDocuments } from "../core/superproject-queries.ts";
+import { requireWorkspaceProject } from "../core/workspace.ts";
 import {
 	demoteWorkspaceDecision,
 	demoteWorkspaceDocument,
@@ -18,6 +20,7 @@ import {
 import { WorkspaceWatch } from "../core/workspace-watch.ts";
 import { isTaskLockError } from "../file-system/operations.ts";
 import { readWorkspaceProjects, resolveSuperprojectRoot, type WorkspaceProject } from "../file-system/workspace.ts";
+import { backgroundRefresh } from "../git/refresh.ts";
 import { runUiStartup } from "../ui/startup.ts";
 import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import {
@@ -321,6 +324,21 @@ export class BacklogServer {
 		};
 	}
 
+	/**
+	 * The rows of `backlog milestone list` for the workspace, or for the nested workspace `scope`, with the projects named
+	 * as All tasks names them. The page asks for them after it has loaded every changed project (BrowserProject.overview),
+	 * so the open projects have their current tasks and none of them is read again here.
+	 */
+	private async listWorkspaceMilestones(workspaceRoot: string, scope?: string): Promise<MilestoneRow[]> {
+		const root = scope
+			? requireWorkspaceProject(await readWorkspaceProjects(workspaceRoot), scope, workspaceRoot).path
+			: workspaceRoot;
+		const openProjects = new Map([...this.projects.values()].map(({ core }) => [core.filesystem.rootDir, core]));
+		return await backgroundRefresh.run(true, () =>
+			listMilestones({ workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false }, openProjects),
+		);
+	}
+
 	/** A tab can outlive its membership. Never send its edit to a replacement checkout. */
 	private async projectWriteConflict(project: BrowserProject): Promise<Response | undefined> {
 		if (!project.id) return;
@@ -397,6 +415,20 @@ export class BacklogServer {
 						console.error("Error getting workspace statistics:", error);
 						return Response.json(
 							{ error: error instanceof Error ? error.message : "Failed to get workspace statistics" },
+							{ status: 500 },
+						);
+					}
+				},
+			});
+			addHandlers("/workspace/api/milestones", {
+				GET: async (req) => {
+					try {
+						const scope = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
+						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, scope));
+					} catch (error) {
+						console.error("Error getting workspace milestones:", error);
+						return Response.json(
+							{ error: error instanceof Error ? error.message : "Failed to get workspace milestones" },
 							{ status: 500 },
 						);
 					}

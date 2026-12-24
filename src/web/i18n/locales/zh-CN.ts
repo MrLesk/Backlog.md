@@ -161,6 +161,7 @@ export const zhCN = {
 	"superproject.filterLabel": "跨所有仓库筛选",
 	"superproject.filterBySubproject": "按子项目筛选",
 	"superproject.allSubprojects": "全部子项目 ({count})",
+	"superproject.allMilestones": "全部里程碑",
 	"superproject.questionBadge": "问题",
 	"superproject.stageInProgress": "进行中",
 	"superproject.stageReady": "就绪待办",

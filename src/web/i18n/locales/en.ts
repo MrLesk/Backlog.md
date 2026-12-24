@@ -165,6 +165,7 @@ export const en = {
 	"superproject.filterLabel": "Filter across all repositories",
 	"superproject.filterBySubproject": "Filter by subproject",
 	"superproject.allSubprojects": "All subprojects ({count})",
+	"superproject.allMilestones": "All milestones",
 	"superproject.questionBadge": "Question",
 	"superproject.stageInProgress": "In progress",
 	"superproject.stageReady": "Ready up next",

@@ -353,6 +353,21 @@ describe("workspace browser server", () => {
 		}
 	});
 
+	it("notifies an overview when a milestone changes in a project without Git", async () => {
+		await app.core.createMilestone("Release 1.0");
+		const socket = openSocket("/projects/app/ws?view=overview");
+		const loaded = Promise.withResolvers<void>();
+		const updated = Promise.withResolvers<void>();
+		socket.onmessage = (message) => {
+			const { event }: Message = JSON.parse(String(message.data));
+			if (typeof event === "object" && event.type === "loaded") loaded.resolve();
+			if (event === "tasks-updated") updated.resolve();
+		};
+		await withTimeout(loaded.promise, "workspace socket", 3000);
+		await app.core.createMilestone("Release 2.0");
+		await withTimeout(updated.promise, "milestone notification", 3000);
+	});
+
 	it("delivers an external task edit only to the project whose file changed", async () => {
 		function listen(id: string) {
 			const socket = openSocket(`/projects/${id}/ws`);

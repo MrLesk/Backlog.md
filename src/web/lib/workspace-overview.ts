@@ -15,6 +15,13 @@ export interface WorkspaceProjectView extends WorkspaceProject {
 	overview?: ProjectOverview;
 }
 
+/** A task on the page All tasks. */
+export interface WorkspaceTaskRow {
+	project: WorkspaceProjectView;
+	task: WorkspaceOverviewTask;
+	stage: "in_progress" | "ready" | "blocked" | "completed";
+}
+
 /** Names are for display. Two checkouts of the same project may share a name, so show their manifest keys as well. */
 export function labelWorkspaceProjects(projects: WorkspaceProjectView[]): WorkspaceProjectView[] {
 	const seen = new Set<string>();

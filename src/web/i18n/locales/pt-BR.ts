@@ -162,6 +162,7 @@ export const ptBR = {
 	"superproject.filterLabel": "Filtrar em todos os repositórios",
 	"superproject.filterBySubproject": "Filtrar por subprojeto",
 	"superproject.allSubprojects": "Todos os subprojetos ({count})",
+	"superproject.allMilestones": "Todos os marcos",
 	"superproject.questionBadge": "Pergunta",
 	"superproject.stageInProgress": "Em andamento",
 	"superproject.stageReady": "Prontas a seguir",

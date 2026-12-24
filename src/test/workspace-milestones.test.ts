@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { Core } from "../core/backlog.ts";
+import type { MilestoneRow } from "../core/milestone-progress.ts";
 import { MilestoneHandlers } from "../core/milestones.ts";
+import { readWorkspaceProjects } from "../file-system/workspace.ts";
+import { BacklogServer } from "../server/index.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
 
@@ -167,6 +170,49 @@ describe("milestones of a workspace", () => {
 			...{ id: "m-0", title: "Release 1.0", dueDate: null, archived: false },
 			...{ total: 3, doneCount: 2, progress: 67, isCompleted: false },
 		});
+	});
+
+	it("tells the browser which tasks each milestone counts, also after a task changed in an open project", async () => {
+		await milestonesOf("platform/web").addMilestone({ name: "Redesign" });
+		await milestonesOf("platform/shop").addMilestone({ name: "Release 1.0", linkProjects: ["pay", "web"] });
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["shop"] });
+		await addTasks("platform", "m-0", ["Done"]);
+		await addTasks("platform/web", "m-0", ["To Do"]);
+		await addTasks("platform/shop/pay", "m-0", ["To Do", "Done"]);
+		await addTasks("platform/shop/web", "m-0", ["To Do"]);
+
+		const file = join(platform, "backlog", "config.yml");
+		const server = new BacklogServer({ root: platform, file, projects: await readWorkspaceProjects(platform) });
+		await server.start(0, false);
+		const origin = `http://127.0.0.1:${server.getPort()}`;
+		const loadPay = () => fetch(`${origin}/projects/pay/api/overview?records=true`);
+		const readRows = async (scope = ""): Promise<MilestoneRow[]> =>
+			(await fetch(`${origin}/workspace/api/milestones${scope}`)).json();
+		try {
+			await loadPay();
+			// The two projects called web both have a TASK-1. Their place in the workspace tells them apart.
+			const inShop = [
+				{ treePath: "shop/pay", ids: ["TASK-1", "TASK-2"] },
+				{ treePath: "shop/web", ids: ["TASK-1"] },
+			];
+			const withTasks = (row?: MilestoneRow) => row?.tasks.filter(({ ids }) => ids.length > 0);
+			const [release, redesign] = await readRows();
+			expect(release).toMatchObject({ treePath: ".", title: "Release 1.0", total: 4, doneCount: 2 });
+			expect(withTasks(release)).toEqual([{ treePath: ".", ids: ["TASK-1"] }, ...inShop]);
+			expect(redesign).toMatchObject({ treePath: "web", title: "Redesign", total: 1 });
+			expect(withTasks(redesign)).toEqual([{ treePath: "web", ids: ["TASK-1"] }]);
+			// A nested workspace has its own rows, with the projects named as in the whole workspace.
+			const nested = await readRows("?scope=shop");
+			expect(nested).toHaveLength(1);
+			expect(nested[0]).toMatchObject({ treePath: "shop", total: 3, doneCount: 1 });
+			expect(withTasks(nested[0])).toEqual(inShop);
+
+			await new Core(join(platform, "shop/pay")).updateTaskFromInput("TASK-1", { status: "Done" });
+			await loadPay();
+			expect((await readRows())[0]).toMatchObject({ total: 4, doneCount: 3 });
+		} finally {
+			await server.stop();
+		}
 	});
 
 	it("lists completed work under the workspace milestone and shows archived and broken links with the reason", async () => {

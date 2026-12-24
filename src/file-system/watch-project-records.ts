@@ -9,6 +9,7 @@ const recordDirectories = new Set<string>([
 	DEFAULT_DIRECTORIES.DRAFTS,
 	DEFAULT_DIRECTORIES.DOCS,
 	DEFAULT_DIRECTORIES.DECISIONS,
+	DEFAULT_DIRECTORIES.MILESTONES,
 ]);
 
 /** Watch only existing data directories. A root-level config can name a Backlog folder that has never been created. */

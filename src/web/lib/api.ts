@@ -1,5 +1,6 @@
 import { DEFAULT_DECISION_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
+import type { MilestoneRow } from "../../core/milestone-progress.ts";
 import {
 	type DemotionFailureCause,
 	type MutationProgressState,
@@ -1122,6 +1123,12 @@ export class ApiClient {
 		const response = await fetch(`/workspace/api/statistics${suffix}`);
 		if (!response.ok) throw await toApiError(response, "Failed to fetch workspace statistics");
 		return response.json();
+	}
+
+	/** The rows of `backlog milestone list` for the workspace, or for the nested workspace `scopeId`. */
+	async fetchWorkspaceMilestones(scopeId?: string): Promise<MilestoneRow[]> {
+		const query = scopeId ? `?${new URLSearchParams({ scope: scopeId })}` : "";
+		return this.fetchJson<MilestoneRow[]>(`/workspace/api/milestones${query}`);
 	}
 
 	async checkStatus(): Promise<InitializationStatus> {

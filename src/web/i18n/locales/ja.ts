@@ -162,6 +162,7 @@ export const ja = {
 	"superproject.filterLabel": "すべてのリポジトリを絞り込み",
 	"superproject.filterBySubproject": "サブプロジェクトで絞り込み",
 	"superproject.allSubprojects": "すべてのサブプロジェクト ({count})",
+	"superproject.allMilestones": "すべてのマイルストーン",
 	"superproject.questionBadge": "質問",
 	"superproject.stageInProgress": "進行中",
 	"superproject.stageReady": "着手可能",
