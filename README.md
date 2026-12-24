@@ -111,7 +111,7 @@ Run `backlog browser` for the full browser interface: **Waiting for you** inbox,
 
 ### Terminal Kanban & 9-tab TUI
 
-Stay in your shell with `backlog board` (or `backlog`). Use the arrow keys to select a task, `Enter` to open its details, `M` to move it, and `E` to edit it. Press `P` to filter by priority or `V` for Flow. Switch tabs with `Tab` or `1`-`9`, change workspace projects with `R`, and press `Ctrl+G` inside a task to view linked architecture. In a workspace, `backlog` starts on the Overview and `backlog board` shows the tasks of all projects on one read-only board, where `Enter` opens a task in its own project.
+Stay in your shell with `backlog board` (or `backlog`). Use the arrow keys to select a task, `Enter` to open its details, `M` to move it, and `E` to edit it. Press `P` to filter by priority, `G` for milestone lanes, or `V` for Flow. Switch tabs with `Tab` or `1`-`9`, change workspace projects with `R`, and press `Ctrl+G` inside a task to view linked architecture. In a workspace, `backlog` starts on the Overview and `backlog board` shows the tasks of all projects on one read-only board, where `Enter` opens a task in its own project.
 
 <p align="center">
   <picture>

@@ -120,6 +120,7 @@ interface ProjectTaskSession {
 	readinessTasks?: Task[];
 	configuredLabels: string[];
 	milestoneEntities: Milestone[];
+	archivedMilestones: Milestone[];
 	availableMilestoneTitles: string[];
 	startupWarning?: string;
 	selectedTask?: Task;
@@ -312,7 +313,8 @@ async function mountEmbeddedKanban(args: {
 	projectBadge?: string;
 	switcher?: { currentId: string; loadChoices: () => Promise<FilterPopupChoice[]> };
 	sort?: string;
-	milestoneMode?: boolean;
+	milestoneMode: boolean;
+	onMilestoneModeChange: (isOn: boolean) => void;
 	isOverlayOpen: () => boolean;
 	onSwitchSubproject: (chosen: string) => void;
 	onOpenStats: () => Promise<void>;
@@ -356,7 +358,9 @@ async function mountEmbeddedKanban(args: {
 				});
 			},
 			milestoneMode: args.milestoneMode,
+			onMilestoneModeChange: args.onMilestoneModeChange,
 			milestoneEntities: session.milestoneEntities,
+			archivedMilestones: session.archivedMilestones,
 			startupWarning: session.startupWarning,
 			dateFormat: cfg?.dateFormat,
 			hideEmptyColumns: cfg?.hideEmptyColumns ?? false,
@@ -470,6 +474,8 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 	let initialStatsConsumed = false;
 	let screenCreated = false;
 	let taskSession: ProjectTaskSession | null = null;
+	// Not in the task session, which ends when a milestone or a setting changes.
+	let milestoneMode = options.milestoneMode ?? false;
 	const closeProject = () => {
 		taskSession?.dispose();
 		taskSession = null;
@@ -559,6 +565,7 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 			readinessTasks: loaded.readinessTasks,
 			configuredLabels: cfg?.labels ?? [],
 			milestoneEntities,
+			archivedMilestones,
 			availableMilestoneTitles: milestoneModel.availableMilestoneTitles,
 			startupWarning,
 			selectedTask: useInitial ? options.selectedTask : baseTasks[0],
@@ -1046,7 +1053,10 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						projectBadge,
 						switcher,
 						sort: options.filter?.sort,
-						milestoneMode: options.milestoneMode,
+						milestoneMode,
+						onMilestoneModeChange: (isOn) => {
+							milestoneMode = isOn;
+						},
 						isOverlayOpen,
 						onSwitchSubproject,
 						onOpenStats: () => switchToTab("statistics"),
