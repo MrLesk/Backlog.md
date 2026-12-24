@@ -5510,11 +5510,22 @@ export class Core {
 			if (store === this.contentStore && snapshot.fingerprint !== this.activeBranchFingerprint)
 				await store.refreshBranchSources();
 		};
+		// On macOS all file watchers of a process share one event stream, and starting a watcher restarts it.
+		// An edit made around that moment may never be reported. A new session starts its last watchers in
+		// the first branch check, so read every record once more after that check.
+		let caughtUp = false;
+		const catchUpAfterStart = async () => {
+			if (caughtUp) return;
+			caughtUp = true;
+			await store.refreshTasks();
+			await store.refreshContentRecords();
+		};
 		let checking = false;
 		const branches = setInterval(() => {
 			if (checking) return;
 			checking = true;
 			void checkBranches()
+				.then(catchUpAfterStart)
 				.catch((error) => {
 					if (store === this.contentStore)
 						console.error("Could not check branch changes.", error instanceof Error ? error.message : error);

@@ -15,6 +15,7 @@ import {
 	initializeTestProject,
 	safeCleanup,
 	sleep,
+	waitUntil,
 	withTimeout,
 } from "./test-utils.ts";
 
@@ -409,6 +410,44 @@ describe("task watcher reconciliation", () => {
 		watcherCallback("rename", ".unrelated-atomic-write");
 		await sleep(400);
 		expect(removed).toEqual([]);
+	});
+
+	it("reads every record once more after the last watcher of a session has started", async () => {
+		await $`git init`.cwd(testDir).quiet();
+		const files = {
+			"task-7": join(core.fs.tasksDir, "task-7 - Edited.md"),
+			"doc-7": join(core.fs.docsDir, "edited.md"),
+			"decision-7": join(core.fs.decisionsDir, "edited.md"),
+		};
+		const write = (title: string) => {
+			for (const [id, path] of Object.entries(files))
+				nodeFs.writeFileSync(path, `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\n---\n`);
+		};
+		write("Before");
+		// The watchers here never report anything. Edit the files when the first branch check starts to
+		// watch the Git folder, because a new session starts its last watchers there.
+		const startWatcher = watchSpy.getMockImplementation();
+		watchSpy.mockImplementation((path: string, ...args: unknown[]) => {
+			if (basename(path) === ".git") write("After");
+			return startWatcher?.(path, ...args);
+		});
+
+		const store = await core.openLiveSession();
+		const taskReads = spyOn(store, "refreshTasks");
+		const contentReads = spyOn(store, "refreshContentRecords");
+		const titles = () =>
+			[store.getTasks(), store.getDocuments(), store.getDecisions()].map(([record]) => record?.title);
+		expect(titles()).toEqual(["Before", "Before", "Before"]);
+		await waitUntil(
+			() => titles().every((title) => title === "After"),
+			"show the edits without an event",
+			getPlatformTimeout(4000),
+		);
+
+		// An idle session does not keep reading. This is longer than the pause between two checks.
+		await sleep(1200);
+		expect(taskReads).toHaveBeenCalledTimes(1);
+		expect(contentReads).toHaveBeenCalledTimes(1);
 	});
 
 	it("reconciles an atomic CLI edit through a real filesystem watcher", async () => {
