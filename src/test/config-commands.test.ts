@@ -485,7 +485,7 @@ describe("Config commands", () => {
 	});
 
 	it("surfaces milestones in config get/list from milestone files", async () => {
-		await core.filesystem.createMilestone("Release 1");
+		await core.createMilestone("Release 1");
 
 		const milestonesOutput = await $`bun ${CLI_PATH} config get milestones`.cwd(TEST_DIR).text();
 		expect(milestonesOutput.trim()).toBe("m-0");
@@ -680,7 +680,7 @@ describe("Config commands", () => {
 
 	it("reports a rejected config value without half-applying a draft or milestone mutation", async () => {
 		await $`bun ${CLI_PATH} draft create "Draftling" --plain`.cwd(TEST_DIR).nothrow().quiet();
-		await core.filesystem.createMilestone("Mile");
+		await core.createMilestone("Mile");
 		const configPath = core.filesystem.configFilePath;
 		const baseConfig = await Bun.file(configPath).text();
 		const listFiles = async () =>

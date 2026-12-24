@@ -322,7 +322,7 @@ describe("Core.moveTasksToStatus", () => {
 		});
 
 		it("keeps an archived milestone in the lane without a milestone, where its tasks stand", async () => {
-			const fair = await core.filesystem.createMilestone("Fair");
+			const fair = await core.createMilestone("Fair");
 			await core.archiveMilestone(fair.id, false);
 			await core.createTask(buildTask("task-1", "To Do", 1000, { milestone: fair.id }), false);
 			await core.createTask(buildTask("task-2", "To Do", 2000, { milestone: fair.id }), false);
@@ -371,8 +371,8 @@ describe("Core.moveTasksToStatus", () => {
 		});
 
 		it("appends after every task that stands in the target lane, however it stores its milestone", async () => {
-			const release = await core.filesystem.createMilestone("Release 1");
-			const fair = await core.filesystem.createMilestone("Fair");
+			const release = await core.createMilestone("Release 1");
+			const fair = await core.createMilestone("Fair");
 			await core.archiveMilestone(fair.id, false);
 			await createTasks([
 				["task-1", "To Do", 1000],

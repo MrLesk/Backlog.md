@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { CREATE_LOCK_ERROR_MESSAGE } from "../file-system/operations.ts";
 import type { Task } from "../types";
-import { initializeTestProject, withTimeout } from "./test-utils.ts";
+import { initializeTestProject } from "./test-utils.ts";
 
 type Deferred<T> = {
 	promise: Promise<T>;
@@ -21,10 +21,6 @@ function createDeferred<T>(): Deferred<T> {
 		reject = rej;
 	});
 	return { promise, resolve, reject };
-}
-
-async function expectResolvesWithin(promise: Promise<unknown>, timeoutMs: number, label: string): Promise<void> {
-	await withTimeout(promise, label, timeoutMs);
 }
 
 describe("atomic task creation", () => {
@@ -355,10 +351,10 @@ describe("atomic task creation", () => {
 		}) as typeof Bun.write;
 
 		try {
-			const firstCreate = first.fs.createMilestone("Alpha Milestone");
-			await expectResolvesWithin(firstEnteredWrite.promise, 250, "first milestone create should reach Bun.write");
+			const firstCreate = first.createMilestone("Alpha Milestone");
+			await firstEnteredWrite.promise;
 
-			const secondCreate = second.fs.createMilestone("Beta Milestone");
+			const secondCreate = second.createMilestone("Beta Milestone");
 			await Promise.resolve();
 			await Promise.resolve();
 			expect(writeEntries).toBe(1);

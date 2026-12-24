@@ -29,7 +29,7 @@ groma:
 description: Parses, allocates and resolves IDs, and fails closed on ambiguity
 ---
 
-Owns ID prefixes and numbering for tasks, subtasks, drafts, docs and decisions, maps IDs to files, and resolves an ID against the working copy and other branches. Before it gives out a new number it checks the files, every branch and the linked worktrees under a lock, so parallel agents do not get the same ID. When two files claim one identity it refuses to guess and names both files. `backlog doctor` uses the duplicate detection and repair here to preview and fix duplicate task IDs.
+Owns ID prefixes and numbering for tasks, subtasks, drafts, docs, decisions and milestones, maps IDs to files, and resolves an ID against the working copy and other branches. Before it gives out a new number it checks the files, every branch and the linked worktrees under a lock, so parallel agents do not get the same ID. When two files claim one identity it refuses to guess and names both files. `backlog doctor` uses the duplicate detection and repair here to preview and fix duplicate task IDs.
 
 ## Relationships
 

@@ -77,6 +77,24 @@ describe("CLI milestone management", () => {
 		);
 	});
 
+	it("numbers a new milestone after the milestones on another branch, also when they are archived", async () => {
+		const commitAll = async (message: string) => {
+			await $`git add -A`.cwd(TEST_DIR).quiet();
+			await $`git commit -m ${message}`.cwd(TEST_DIR).quiet();
+		};
+		await commitAll("Set up the project");
+		await $`git switch -c one`.cwd(TEST_DIR).quiet();
+		expect((await backlog("milestone", "add", "Release 1.0")).stdout).toContain("(m-0)");
+		expect((await backlog("milestone", "add", "Beta")).stdout).toContain("(m-1)");
+		await backlog("milestone", "archive", "Beta");
+		await commitAll("Plan two milestones");
+
+		await $`git switch -c two main`.cwd(TEST_DIR).quiet();
+		expect(await new Core(TEST_DIR).filesystem.listMilestones()).toEqual([]);
+
+		expect((await backlog("milestone", "add", "Redesign")).stdout).toBe('Created milestone "Redesign" (m-2).\n');
+	});
+
 	it("auto-commits added milestone files when autoCommit is enabled", async () => {
 		const core = new Core(TEST_DIR);
 		const config = await core.filesystem.loadConfig();
@@ -483,7 +501,7 @@ describe("CLI milestone management", () => {
 			const core = new Core(TEST_DIR);
 			await backlog("milestone", "add", "Beta");
 			await backlog("task", "create", "Planned for Beta", "-m", "Beta");
-			// IDs ignore branches, so a merge can bring in a second file with the same ID.
+			// A merge can bring in a second file with the same ID, for example from a clone that was not pushed yet.
 			await writeFile(
 				join(TEST_DIR, "backlog", "archive", "milestones", "m-0 - other.md"),
 				'---\nid: m-0\ntitle: "Other"\n---\n\n## Description\n\nMilestone: Other\n',

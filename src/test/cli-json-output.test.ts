@@ -225,8 +225,8 @@ describe("CLI JSON output", () => {
 
 	it("lists milestone progress and pages active milestones before completed ones", async () => {
 		const core = new Core(TEST_DIR);
-		await core.filesystem.createMilestone("Shipped");
-		await core.filesystem.createMilestone("Beta", undefined, "2026-10-15");
+		await core.createMilestone("Shipped");
+		await core.createMilestone("Beta", undefined, "2026-10-15");
 		// The existing in-progress task belongs to m-1.
 		for (const [title, milestone] of [
 			["Ship", "m-0"],
@@ -263,7 +263,7 @@ describe("CLI JSON output", () => {
 
 	it("lists archived milestone metadata without progress", async () => {
 		const core = new Core(TEST_DIR);
-		const milestone = await core.filesystem.createMilestone("Alpha", "Internal notes", "2026-08-10");
+		const milestone = await core.createMilestone("Alpha", "Internal notes", "2026-08-10");
 		await core.filesystem.archiveMilestone(milestone.id);
 		const result = await runCli(["milestone", "list", "--archived", "--json"]);
 		expect(result.exitCode).toBe(0);

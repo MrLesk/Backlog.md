@@ -268,7 +268,7 @@ export class MilestoneHandlers {
 
 		await this.core.ensureConfigLoaded();
 
-		const milestone = await this.core.filesystem.createMilestone(name, args.description, dueDate);
+		const milestone = await this.core.createMilestone(name, args.description, dueDate);
 		const milestonePath = await this.core.filesystem.getMilestoneFilePath(milestone.id);
 		await this.commitMilestoneMutation(`backlog: Add milestone ${milestone.id}`, {
 			taskFilePaths: milestonePath ? [milestonePath] : [],

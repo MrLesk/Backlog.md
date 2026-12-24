@@ -2419,15 +2419,16 @@ export class Core {
 	/**
 	 * Generates the next ID for a given entity type.
 	 *
-	 * @param type - The entity type (Task, Draft, Document, Decision). Defaults to Task.
+	 * @param type - The entity type (Task, Draft, Document, Decision, Milestone). Defaults to Task.
 	 * @param parent - Optional parent ID for subtask generation (only applicable for tasks).
-	 * @returns The next available ID (e.g., "task-42", "draft-5", "doc-3")
+	 * @returns The next available ID (e.g., "task-42", "draft-5", "doc-3", "m-0")
 	 *
 	 * Folder scanning by type:
 	 * - Task: /tasks and the archived task directories, cross-branch (if enabled), remote (if enabled)
 	 * - Draft: /drafts only
 	 * - Document: /docs and the archived documents
 	 * - Decision: /decisions and the archived decisions
+	 * - Milestone: /milestones and the archived milestones
 	 */
 	async generateNextId(type: EntityType = EntityType.Task, parent?: string): Promise<string> {
 		return (await this.allocateRecord(type, parent)).id;
@@ -2444,6 +2445,11 @@ export class Core {
 			// Subtask generation (only applicable for tasks)
 			const normalizedParent = allIds.find((id) => taskIdsEqual(parent, id)) ?? normalizeTaskId(parent);
 			return { id: generateNextSubtaskId(allIds, normalizedParent, prefix, config?.zeroPaddedIds), positions };
+		}
+
+		if (type === EntityType.Milestone) {
+			// The first milestone is m-0, and milestone numbers are never padded.
+			return { id: generateNextPrefixedId(allIds, prefix, undefined, 0).toLowerCase(), positions };
 		}
 
 		const nextId = generateNextPrefixedId(allIds, prefix, config?.zeroPaddedIds);
@@ -4406,6 +4412,18 @@ export class Core {
 				return true;
 			}),
 		);
+	}
+
+	/**
+	 * Save a new milestone under the next free ID. The CLI, the terminal UI and the browser call
+	 * `MilestoneHandlers.addMilestone`, which also checks the name and commits the file.
+	 */
+	async createMilestone(title: string, description?: string, dueDate?: string): Promise<Milestone> {
+		await this.prepareAllocation(EntityType.Milestone);
+		return await this.withCreateLock(async () => {
+			const id = await this.generateNextId(EntityType.Milestone);
+			return await this.fs.createMilestoneFile(id, title, description, dueDate);
+		});
 	}
 
 	async archiveMilestone(
