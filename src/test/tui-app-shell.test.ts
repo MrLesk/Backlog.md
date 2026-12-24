@@ -136,18 +136,23 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 		input.write(Buffer.from(value, "utf8"));
 	};
 
+	const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+	/**
+	 * Waits until the predicate is true, and then one more turn of the event loop. A popup takes the keyboard, or starts
+	 * to read text, one turn after it is drawn. A key from a terminal never comes in between, but the next key of a test
+	 * would.
+	 */
 	const waitFor = async (predicate: () => boolean, timeoutMs = 2000): Promise<void> => {
-		await new Promise<void>((r) => setImmediate(r));
+		await nextTurn();
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() < deadline) {
-			rawScreen.render();
-			if (predicate()) return;
-			await Bun.sleep(15);
-		}
 		rawScreen.render();
-		if (!predicate()) {
-			throw new Error(`waitFor timed out.\nScreen:\n${getText()}`);
+		while (!predicate()) {
+			if (Date.now() >= deadline) throw new Error(`waitFor timed out.\nScreen:\n${getText()}`);
+			await Bun.sleep(15);
+			rawScreen.render();
 		}
+		await nextTurn();
 	};
 
 	const destroy = (): void => {
@@ -681,15 +686,12 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("Payment history"));
 			harness.typeText("c");
 			await harness.waitFor(() => harness.getText().includes("Add comment"));
-			// The terminal starts reading on the turn after focus so the opening key is ignored.
-			await new Promise<void>((resolve) => setImmediate(resolve));
 			harness.typeText("Checked invoices");
 			await harness.waitFor(() => harness.getText().includes("Checked invoices"));
 			harness.press("escape");
 			await harness.waitFor(() => harness.getText().includes("Keep editing"));
 			harness.typeText("n");
 			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
-			await new Promise<void>((resolve) => setImmediate(resolve));
 			harness.press("enter");
 			harness.typeText("---");
 			harness.typeText("\x13");
@@ -721,19 +723,15 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 		await core.updateTaskFromInput(task.id, { answerQuestion: { index: 1, body: "Keep them with a warning." } });
 		await core.updateTaskFromInput(task.id, { askQuestion: { body: "Which currency first?" } });
 		const harness = createHeadlessHarness();
-		// Popups take focus, and prompts start reading, on the turn after they open.
-		const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 		/** Opens the W picker on the saved task, picks the row `downPresses` below "Ask a question" and waits for its prompt. */
 		const openPrompt = async (downPresses: number, promptTitle: string) => {
 			const saved = await core.filesystem.loadTask(task.id);
 			if (!saved) throw new Error("Missing saved task");
 			const closed = editTaskQuestions(harness.screen, core, saved);
 			await harness.waitFor(() => harness.getText().includes(`${task.id} · Questions & answers`));
-			await nextTurn();
 			for (let press = 0; press < downPresses; press += 1) harness.typeText("\x1b[B");
 			harness.press("enter");
 			await harness.waitFor(() => harness.getText().includes(promptTitle));
-			await nextTurn();
 			// Wrapped so the caller gets the prompt's pending result instead of waiting for it here.
 			return { closed };
 		};
@@ -748,7 +746,6 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await typeThenEscape("Ship to Canada?");
 			harness.typeText("n");
 			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
-			await nextTurn();
 			harness.typeText("\x13");
 			expect((await ask.closed)?.questions?.[2]?.body).toBe("Ship to Canada?");
 
@@ -1882,9 +1879,10 @@ describe("The Kanban of a project with milestone lanes", () => {
 		try {
 			await harness.waitFor(() => harness.getText().includes("Clean up logs"));
 			await run(harness);
-		} finally {
+			// Not in finally: an open popup ignores Ctrl+C, so after a failed step the shell would never end.
 			harness.typeText("\x03");
 			await shell;
+		} finally {
 			harness.destroy();
 		}
 	};
