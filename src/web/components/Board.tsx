@@ -1,16 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildMilestoneLanes, COMPLETED_GROUP_KEY, createLaneMilestoneResolver, type ShownLane } from '../../core/milestone-lanes';
 import { needsCompletionOverride } from '../../core/task-completion';
 import { type Milestone, type Task } from '../../types';
 import { type ReorderTaskPayload } from '../lib/api';
-import {
-  buildLanes,
-  createLaneMilestoneResolver,
-  DEFAULT_LANE_KEY,
-  groupTasksByLaneAndStatus,
-  type LaneMode,
-  sortTasksForStatus,
-} from '../lib/lanes';
-import { collectArchivedMilestoneKeys } from '../utils/milestones';
+import { DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
 import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-status';
 import { resolveTaskById } from '../../utils/task-id';
 import { useBrowserAccess } from '../contexts/BrowserAccessContext';
@@ -100,10 +93,6 @@ const Board: React.FC<BoardProps> = ({
   const laneMilestone = useMemo(
     () => createLaneMilestoneResolver(milestoneEntities, archivedMilestones),
     [milestoneEntities, archivedMilestones]
-  );
-  const archivedMilestoneIds = useMemo(
-    () => collectArchivedMilestoneKeys(archivedMilestones, milestoneEntities),
-    [archivedMilestones, milestoneEntities]
   );
 
   const clearSelection = React.useCallback(() => {
@@ -227,22 +216,14 @@ const Board: React.FC<BoardProps> = ({
 
   // Lane order and progress come from the full board, independently of the visible columns.
   const lanes = useMemo(
-    () => buildLanes(laneMode, tasks, milestoneEntities.map((milestone) => milestone.id), milestoneEntities, {
-      archivedMilestoneIds,
-      archivedMilestones,
-    }),
-    [laneMode, tasks, milestoneEntities, archivedMilestoneIds, archivedMilestones]
+    () => laneMode === 'milestone' ? buildMilestoneLanes(tasks, statuses, milestoneEntities, archivedMilestones) : [],
+    [laneMode, tasks, statuses, milestoneEntities, archivedMilestones]
   );
 
   // Only cards that match the filters can be selected or moved.
   const visibleTasksByLane = useMemo(
-    () =>
-      groupTasksByLaneAndStatus(laneMode, lanes, statuses, visibleTasks, {
-        archivedMilestoneIds,
-        milestoneEntities,
-        archivedMilestones,
-      }),
-    [laneMode, lanes, statuses, visibleTasks, archivedMilestoneIds, milestoneEntities, archivedMilestones]
+    () => groupTasksByLaneAndStatus(laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones),
+    [laneMode, statuses, visibleTasks, milestoneEntities, archivedMilestones]
   );
 
   const getTasksForLane = (laneKey: string, status: string): Task[] => {
@@ -253,8 +234,8 @@ const Board: React.FC<BoardProps> = ({
     return statusMap.get(status) ?? [];
   };
 
-  const { active, completed, history, hiddenKeys } = useMilestoneLanes(
-    lanes, statuses, visibleTasksByLane, filterKey, focusMilestone
+  const { active, completed, isCompletedGroupOpen, hiddenKeys, setOpen } = useMilestoneLanes(
+    lanes, visibleTasksByLane, filterKey, focusMilestone
   );
 
   // A reopened lane moves out of the completed group. Transfer focus only if its header
@@ -384,20 +365,20 @@ const Board: React.FC<BoardProps> = ({
     </BoardColumnGrid>
   );
 
-  const renderLane = (lane: (typeof active)[number]) => (
+  const renderLane = (lane: ShownLane, isInCompletedGroup: boolean) => (
     <LaneSection
       key={lane.key}
       headerRef={laneHeaderRef(lane.key)}
-      label={lane.isNoMilestone ? t('board.noMilestoneLane') : lane.label}
-      count={filterKey ? tPlural(lane.count, 'milestones.matchOne', 'milestones.matchOther') : lane.count}
+      label={lane.milestone?.title ?? t('board.noMilestoneLane')}
+      count={filterKey ? tPlural(lane.visibleCount, 'milestones.matchOne', 'milestones.matchOther') : lane.visibleCount}
       progress={lane.progress}
-      nested={lane.inHistory}
+      nested={isInCompletedGroup}
       isOpen={lane.isOpen}
-      onToggle={lane.onToggle}
+      onToggle={() => setOpen(lane.key, !lane.isOpen)}
     >
       {lane.isOpen && (
         <div className="p-2 pb-4">
-          {renderColumns(lane.key, lane.milestone ?? null, lane.inHistory || Boolean(filterKey))}
+          {renderColumns(lane.key, lane.milestone?.id ?? null, isInCompletedGroup || Boolean(filterKey))}
         </div>
       )}
     </LaneSection>
@@ -455,10 +436,15 @@ const Board: React.FC<BoardProps> = ({
         <BoardLoadingSkeleton columnCount={statuses.length} />
       ) : laneMode === 'milestone' ? (
         <div className="space-y-4 pb-4">
-          {active.map(renderLane)}
+          {active.map((lane) => renderLane(lane, false))}
           {completed.length > 0 && (
-            <LaneSection label={t('milestones.completedMilestones')} count={completed.length} {...history}>
-              {history.isOpen && completed.map(renderLane)}
+            <LaneSection
+              label={t('milestones.completedMilestones')}
+              count={completed.length}
+              isOpen={isCompletedGroupOpen}
+              onToggle={() => setOpen(COMPLETED_GROUP_KEY, !isCompletedGroupOpen)}
+            >
+              {isCompletedGroupOpen && completed.map((lane) => renderLane(lane, true))}
             </LaneSection>
           )}
         </div>

@@ -13,6 +13,7 @@ if (!executablePath || !expectedVersion) {
 
 const executable = resolve(executablePath);
 const operationTimeout = process.platform === "win32" ? 16000 : 8000;
+const webKitStartTimeout = 60000;
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) {
@@ -198,8 +199,7 @@ function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
 	return fetch(url, { ...init, signal: AbortSignal.timeout(operationTimeout) });
 }
 
-async function assertTaskRendered(url: string, title: string): Promise<void> {
-	using view = new Bun.WebView({ width: 1280, height: 800 });
+async function assertTaskRendered(view: Bun.WebView, url: string, title: string): Promise<void> {
 	const waitForTitle = async () => {
 		await view.navigate(url);
 		// The static export also contains the title in a script before the app starts.
@@ -354,7 +354,11 @@ try {
 
 		// WebKit ships with macOS. Other platforms need a separate browser driver.
 		if (process.platform === "darwin") {
-			await assertTaskRendered(`${baseUrl}/tasks`, edited.task.title);
+			using view = new Bun.WebView({ width: 1280, height: 800 });
+			// WebKit's first start on a new CI machine can take many seconds. Finish it here, so the limit in
+			// assertTaskRendered covers only the Backlog pages. This longer limit only catches a start that hangs.
+			await withTimeout(view.navigate("about:blank"), "Starting WebKit", webKitStartTimeout, () => "");
+			await assertTaskRendered(view, `${baseUrl}/tasks`, edited.task.title);
 			using site = Bun.serve({
 				hostname: "127.0.0.1",
 				port: 0,
@@ -363,7 +367,7 @@ try {
 					return new Response(Bun.file(join(smokeRoot, "site", file)));
 				},
 			});
-			await assertTaskRendered(new URL("#/tasks", site.url).href, edited.task.title);
+			await assertTaskRendered(view, new URL("#/tasks", site.url).href, edited.task.title);
 		}
 	} catch (error) {
 		browserFailure = { error };

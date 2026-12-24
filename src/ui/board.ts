@@ -20,7 +20,8 @@ import { getTaskTypeValues, resolveTaskTypeValues } from "../utils/task-type-con
 import { sameTaskContent } from "../utils/task-watcher.ts";
 import { isTerminalStatus } from "../utils/terminal-status.ts";
 import { bindClickableFooterBox } from "./components/action-bar.ts";
-import { type BoardColumn, createBoardColumn, orderColumnTasks } from "./components/board-column.ts";
+import { type BoardColumn, createBoardColumn, orderColumnTasks, selectedRowStyle } from "./components/board-column.ts";
+import { type BoardView, createLaneBoard, type TaskPosition } from "./components/board-lanes.ts";
 import { openConfirmPopup } from "./components/confirm-popup.ts";
 import { createFilterHeader, type FilterHeader, type FilterState } from "./components/filter-header.ts";
 import {
@@ -250,8 +251,11 @@ export async function renderBoardTui(
 			milestoneFilter: string;
 			limit?: number;
 		}) => void;
+		/** Whether the board starts with milestone lanes. */
 		milestoneMode?: boolean;
+		onMilestoneModeChange?: (isOn: boolean) => void;
 		milestoneEntities?: Milestone[];
+		archivedMilestones?: Milestone[];
 		startupWarning?: string;
 		dateFormat?: string;
 		hideEmptyColumns?: boolean;
@@ -332,10 +336,6 @@ export async function renderBoardTui(
 			popupOpen = false;
 		};
 		let popupSyncPending = false;
-		/** Focus a column after a popup closes; the board may have lost columns while it was open. */
-		const restoreColumnFocus = (preferredIndex: number, preferredRow?: number) => {
-			focusColumn(Math.max(0, Math.min(preferredIndex, columns.length - 1)), preferredRow);
-		};
 		let currentFocus: "board" | "filters" = "board";
 		let filterPopupOpen = false;
 		let modalOpen = false;
@@ -446,10 +446,10 @@ export async function renderBoardTui(
 		// Move mode state
 		type MoveOperation = {
 			taskId: string;
-			originalStatus: string;
-			originalIndex: number;
-			targetStatus: string;
-			targetIndex: number;
+			/** Where the grabbed task was when the move started. */
+			origin: TaskPosition;
+			/** Where the previewed tasks go. Its index does not count the previewed tasks themselves. */
+			target: TaskPosition;
 			/** Tasks recruited into the move set with M; never contains the grabbed task. */
 			selectedIds: string[];
 			/**
@@ -463,6 +463,8 @@ export async function renderBoardTui(
 
 		/** Every task the operation moves on confirm: the grabbed task plus the recruited set. */
 		const getMoveSetIds = (operation: MoveOperation): string[] => [operation.taskId, ...operation.selectedIds];
+		/** The tasks that the board marks as moving. Empty without a move. */
+		const getMarkedIds = (): ReadonlySet<string> => new Set(moveOp ? getMoveSetIds(moveOp) : []);
 
 		/**
 		 * Tasks removed from their columns by the current preview. While the recruitment
@@ -487,19 +489,26 @@ export async function renderBoardTui(
 			return toBase.length;
 		};
 
-		/** The target column's real task ids minus `excludeIds`: the base the ghost inserts into. */
-		const getInsertionBase = (targetStatus: string, excludeIds: string[]): string[] => {
-			const excluded = new Set(excludeIds);
-			const column = prepareCurrentColumns(getFilteredTasks()).find((candidate) => candidate.status === targetStatus);
-			return (column?.tasks ?? []).filter((task) => !excluded.has(task.id)).map((task) => task.id);
+		/** The tasks among which a move finds its place: a whole column, or with milestone lanes one lane in the column. */
+		const getTasksAt = (columns: ColumnData[], { status, lane }: TaskPosition): Task[] => {
+			const tasks = columns.find((column) => column.status === status)?.tasks ?? [];
+			return lane ? tasks.filter((task) => laneBoard.laneKeyOf(task) === lane.key) : tasks;
 		};
 
-		/** Mutate the move selection/highlight while keeping targetIndex anchored to the same spot. */
+		/** The real task ids at the target minus `excludeIds`: the base the ghost inserts into. */
+		const getInsertionBase = (target: TaskPosition, excludeIds: string[]): string[] => {
+			const excluded = new Set(excludeIds);
+			const tasks = getTasksAt(prepareCurrentColumns(getFilteredTasks()), target);
+			return tasks.filter((task) => !excluded.has(task.id)).map((task) => task.id);
+		};
+
+		/** Mutate the move selection/highlight while keeping the target anchored to the same spot. */
 		const updateMoveSelection = (operation: MoveOperation, mutate: () => void): void => {
-			const before = getInsertionBase(operation.targetStatus, getPreviewMovingIds(operation));
+			const { target } = operation;
+			const before = getInsertionBase(target, getPreviewMovingIds(operation));
 			mutate();
-			const after = getInsertionBase(operation.targetStatus, getPreviewMovingIds(operation));
-			operation.targetIndex = mapInsertionIndex(before, after, operation.targetIndex);
+			const after = getInsertionBase(target, getPreviewMovingIds(operation));
+			operation.target = { ...target, index: mapInsertionIndex(before, after, target.index) };
 		};
 
 		/**
@@ -515,6 +524,46 @@ export async function renderBoardTui(
 			});
 			renderView();
 			return true;
+		};
+
+		/** Previews the whole move set at another position. An index after the last task there means the end. */
+		const previewMoveAt = (target: TaskPosition) => {
+			if (!moveOp) return;
+			moveOp.highlightTaskId = null;
+			const end = getInsertionBase(target, getMoveSetIds(moveOp)).length;
+			moveOp.target = { ...target, index: Math.min(target.index, end) };
+			renderView();
+		};
+
+		/** Up, Down and the wheel: past the first or last task, the move goes on in the open lane above or below. */
+		const stepMove = (direction: -1 | 1) => {
+			if (!moveOp || movePending || collapseHighlight()) return;
+			const { target } = moveOp;
+			const end = getInsertionBase(target, getPreviewMovingIds(moveOp)).length;
+			const index = Math.min(target.index, end) + direction;
+			if (index >= 0 && index <= end) {
+				previewMoveAt({ ...target, index });
+				return;
+			}
+			const lane = target.lane && laneBoard.findOpenLaneBeside(target.lane, direction);
+			if (lane) previewMoveAt({ ...target, lane, index: direction === 1 ? 0 : Number.POSITIVE_INFINITY });
+		};
+
+		/** Left and Right: to the column beside, in the same lane. */
+		const moveToColumnBeside = (direction: -1 | 1) => {
+			if (!moveOp || movePending || collapseHighlight()) return;
+			const status = currentStatuses[currentStatuses.indexOf(moveOp.target.status) + direction];
+			if (status) previewMoveAt({ ...moveOp.target, status });
+		};
+
+		/** A click during a move chooses the position. A click on the grabbed task confirms it. */
+		const clickDuringMove = (position: TaskPosition, task: Task | undefined) => {
+			if (!moveOp) return;
+			if (task?.id === moveOp.taskId) {
+				void performTaskMove();
+				return;
+			}
+			previewMoveAt(position);
 		};
 
 		const footerBox = box({
@@ -552,6 +601,7 @@ export async function renderBoardTui(
 				column.box.destroy();
 			}
 			columns = [];
+			currentColumnsData = [];
 		};
 
 		const columnWidthFor = (count: number) => Math.max(1, Math.floor(100 / Math.max(1, count)));
@@ -578,8 +628,8 @@ export async function renderBoardTui(
 				...outline,
 				dateFormat: options?.dateFormat,
 			});
-			const moving = moveOp ? new Set(getMoveSetIds(moveOp)) : undefined;
-			return tasks.map((task) => formatRow(task, moving?.has(task.id)));
+			const marked = getMarkedIds();
+			return tasks.map((task) => formatRow(task, marked.has(task.id)));
 		};
 
 		const showColumnTasks = (column: ColumnView) => {
@@ -587,8 +637,16 @@ export async function renderBoardTui(
 			column.setTitle(column.status, column.tasks.length, isTerminalStatus(column.status, configuredWorkflowStatuses));
 		};
 
-		const canHandleColumnPointer = (): boolean =>
+		const canUseBoardMouse = (): boolean =>
 			!renderingView && !movePending && !popupOpen && !filterPopupOpen && !modalOpen && !isExternalOverlayOpen();
+
+		/** Call it after the keys or the mouse selected something on the board, also when the filters had the keys before. */
+		const showBoardHasKeys = () => {
+			currentFocus = "board";
+			filterHeader?.setBorderColor(getTuiTheme().borderMuted);
+			updateFooter();
+			if (!renderingView) screen.render();
+		};
 
 		const createColumnViews = (data: ColumnData[]) => {
 			clearColumns();
@@ -606,15 +664,10 @@ export async function renderBoardTui(
 				columns.push(column);
 
 				columnBox.on("click", () => {
-					if (!canHandleColumnPointer()) return;
+					if (!canUseBoardMouse()) return;
 					if (moveOp) {
 						collapseHighlight();
-						if (moveOp.targetStatus !== column.status) {
-							const size = getTargetColumnSize(column.status);
-							moveOp.targetStatus = column.status;
-							moveOp.targetIndex = Math.min(moveOp.targetIndex, size);
-							renderView();
-						}
+						if (moveOp.target.status !== column.status) previewMoveAt({ ...moveOp.target, status: column.status });
 						return;
 					}
 					if (column.tasks.length === 0 || currentCol !== idx || currentFocus !== "board") {
@@ -629,38 +682,26 @@ export async function renderBoardTui(
 						currentCol = idx;
 					}
 					setColumnActiveState(column, true);
-					currentFocus = "board";
-					filterHeader?.setBorderColor(getTuiTheme().borderMuted);
-					updateFooter();
-					if (!renderingView) screen.render();
+					showBoardHasKeys();
 				};
 				taskList.on("focus", activateColumn);
 
-				const previewMove = (rowIndex: number) => {
-					if (!moveOp) return;
-					collapseHighlight();
-					moveOp.targetStatus = column.status;
-					moveOp.targetIndex = rowIndex;
-					renderView();
-				};
-
 				// The list updates its selection before both events. Only a row click can activate a task.
 				const onWheel = () => {
-					if (!canHandleColumnPointer() || column.tasks.length === 0) return;
-					if (moveOp) previewMove(getSelectedRowIndex(column));
+					if (!canUseBoardMouse() || column.tasks.length === 0) return;
+					if (moveOp) previewMoveAt({ status: column.status, index: getSelectedRowIndex(column) });
 					else activateColumn();
 				};
 				taskList.on("element wheelup", onWheel);
 				taskList.on("element wheeldown", onWheel);
 				taskList.on("element click", (item: unknown) => {
-					if (!canHandleColumnPointer()) return;
+					if (!canUseBoardMouse()) return;
 					const rowIndex = getSelectedRowIndex(column);
 					if (item !== taskList.items[rowIndex]) return;
 					const task = column.tasks[rowIndex];
 					if (!task) return;
 					if (moveOp) {
-						if (task.id === moveOp.taskId) void performTaskMove();
-						else previewMove(rowIndex);
+						clickDuringMove({ status: column.status, index: rowIndex }, task);
 						return;
 					}
 					activateColumn();
@@ -671,19 +712,7 @@ export async function renderBoardTui(
 		};
 
 		const setColumnActiveState = (column: ColumnView | undefined, active: boolean) => {
-			if (!column) return;
-			const theme = getTuiTheme();
-			column.setActive(
-				active,
-				moveOp ? { inverse: true, bold: false, bg: theme.accentPillBg, fg: theme.accentPillFg } : undefined,
-			);
-		};
-
-		const getSelectedTask = (): Task | undefined => {
-			const column = columns[currentCol];
-			if (!column) return undefined;
-			const selectedIndex = column.list.selected ?? 0;
-			return column.tasks[selectedIndex];
+			column?.setActive(active, selectedRowStyle(moveOp !== null));
 		};
 
 		const focusColumn = (idx: number, preferredRow?: number, activate = true) => {
@@ -713,8 +742,7 @@ export async function renderBoardTui(
 			if (!renderingView) screen.render();
 		};
 
-		const restoreSelection = (taskId?: string) => {
-			const activate = currentFocus !== "filters" && !popupOpen && !modalOpen;
+		const restoreSelection = (taskId?: string, activate = currentFocus !== "filters" && !popupOpen && !modalOpen) => {
 			if (columns.length === 0) return;
 			if (taskId) {
 				for (let colIdx = 0; colIdx < columns.length; colIdx += 1) {
@@ -744,9 +772,60 @@ export async function renderBoardTui(
 		};
 
 		const rebuildColumns = (data: ColumnData[], selectedTaskId?: string) => {
-			currentColumnsData = data;
 			createColumnViews(data);
+			currentColumnsData = data;
 			restoreSelection(selectedTaskId);
+		};
+
+		const selectRow = (index: number) => {
+			const column = columns[currentCol];
+			if (column) selectColumnRow(column, index, true);
+		};
+		const columnsView: BoardView = {
+			getSelectedTask() {
+				const column = columns[currentCol];
+				return column?.tasks[column.list.selected ?? 0];
+			},
+			getSelectedPosition() {
+				const column = columns[currentCol];
+				if (!column || column.tasks.length === 0) return undefined;
+				return { status: column.status, index: column.list.selected ?? 0 };
+			},
+			getStops() {
+				const column = columns[currentCol];
+				return { selected: column?.list.selected ?? 0, total: column?.tasks.length ?? 0 };
+			},
+			selectStop: selectRow,
+			selectPage(direction) {
+				const column = columns[currentCol];
+				if (column) selectRow((column.list.selected ?? 0) + direction * column.pageSize());
+			},
+			selectBeside: (direction) => focusColumn(currentCol + direction),
+			focus: (taskId) => restoreSelection(taskId, true),
+			blur: () => setColumnActiveState(columns[currentCol], false),
+		};
+		const laneBoard = createLaneBoard({
+			parent: boardArea,
+			milestones: options?.milestoneEntities ?? [],
+			archivedMilestones: options?.archivedMilestones ?? [],
+			dateFormat: options?.dateFormat,
+			canUseMouse: canUseBoardMouse,
+			onSelect: showBoardHasKeys,
+			onTaskClick: (task) => {
+				options?.onTaskSelect?.(task);
+				void openTaskPopup(task);
+			},
+			onMoveClick: clickDuringMove,
+			onMoveWheel: stepMove,
+		});
+		let areLanesOn = options?.milestoneMode ?? false;
+		const currentView = () => (areLanesOn ? laneBoard : columnsView);
+		const getSelectedTask = () => currentView().getSelectedTask();
+
+		/** Gives the keys to the board, for example after a popup. Selects the task with this ID if the board shows it. */
+		const focusBoard = (taskId?: string) => {
+			if (popupOpen || modalOpen || isExternalOverlayOpen()) return;
+			currentView().focus(taskId);
 		};
 
 		// Pure function to calculate the projected board state
@@ -773,15 +852,20 @@ export async function renderBoardTui(
 			// 2. Prepare columns without the moving tasks
 			const columns = prepareCurrentColumns(allTasks.filter((t) => !movingIds.has(t.id)));
 
-			// 3. Insert the moving block into the target column at the target index
-			const targetColumn = columns.find((c) => c.status === operation.targetStatus);
+			// 3. Insert the moving block above the task that has the target index now, or at the end
+			const { target } = operation;
+			const targetColumn = columns.find((c) => c.status === target.status);
 			if (targetColumn) {
-				// Create "ghost" tasks with updated status
-				const ghostTasks = blockTasks.map((task) => ({ ...task, status: operation.targetStatus }));
+				// Create "ghost" tasks with updated status, and with the milestone that puts them in the target lane
+				const ghostTasks = blockTasks.map((task) => ({
+					...task,
+					status: target.status,
+					milestone: target.lane ? target.lane.milestone?.id : task.milestone,
+				}));
 
-				// Clamp index to valid bounds
-				const safeIndex = Math.max(0, Math.min(operation.targetIndex, targetColumn.tasks.length));
-				targetColumn.tasks.splice(safeIndex, 0, ...ghostTasks);
+				const taskBelow = getTasksAt(columns, target)[target.index];
+				const insertAt = taskBelow ? targetColumn.tasks.indexOf(taskBelow) : targetColumn.tasks.length;
+				targetColumn.tasks.splice(insertAt, 0, ...ghostTasks);
 			}
 
 			return columns;
@@ -852,19 +936,17 @@ export async function renderBoardTui(
 		filterHeader.setFocusChangeHandler((focus) => {
 			if (focus !== null) {
 				currentFocus = "filters";
-				setColumnActiveState(columns[currentCol], false);
+				currentView().blur();
 				updateFooter();
 				screen.render();
 			}
 		});
 		filterHeader.setExitRequestHandler((direction) => {
-			const currentColumn = columns[currentCol];
-			const selected = currentColumn?.list.selected;
-			const currentIndex = typeof selected === "number" ? selected : undefined;
-			const totalTasks = currentColumn?.tasks.length ?? 0;
-			const targetIndex = resolveSearchExitTargetIndex(direction, pendingSearchWrap, totalTasks, currentIndex);
+			const { selected, total } = currentView().getStops();
+			const targetIndex = resolveSearchExitTargetIndex(direction, pendingSearchWrap, total, selected);
 			pendingSearchWrap = null;
-			focusColumn(currentCol, targetIndex);
+			if (targetIndex !== undefined) currentView().selectStop(targetIndex);
+			focusBoard();
 			updateFooter();
 		});
 		const syncBoardAreaLayout = () => {
@@ -901,6 +983,7 @@ export async function renderBoardTui(
 				const selected = getSelectedTask();
 				const base = getBoardFooterContent({
 					hasSelection: selected !== undefined,
+					hasLaneLine: areLanesOn && laneBoard.getSelectedLine() !== undefined,
 					hasOutline: selected && hasRelations(selected, outline),
 					hasRepoSwitcher: Boolean(options?.superprojectSwitcher),
 					hasStats: Boolean(options?.onStatisticsPress),
@@ -978,22 +1061,41 @@ export async function renderBoardTui(
 				const nextCardHeight = getTerminalWidth() <= 100 ? 2 : 1;
 				const heightChanged = nextCardHeight !== cardHeight;
 				cardHeight = nextCardHeight;
-				const projectedData = getProjectedColumns(getFilteredTasks(), moveOp);
+				const filteredTasks = getFilteredTasks();
+				const projectedData = getProjectedColumns(filteredTasks, moveOp);
 				// Track every projected status, not only the rendered ones, so hiding empty
 				// columns cannot narrow the move targets or the next projection.
 				if (projectedData.length > 0) {
 					currentStatuses = projectedData.map((column) => column.status);
 				}
-				const dataForColumns = filterVisibleColumns(projectedData, hideEmptyColumns, Boolean(moveOp));
+				const visibleData = filterVisibleColumns(projectedData, hideEmptyColumns, Boolean(moveOp));
+				const dataForColumns =
+					visibleData.length > 0 ? visibleData : [{ status: currentStatuses[0] ?? "No Status", tasks: [] }];
 
 				// If we are moving, we want to select the recruitment highlight when it is
 				// active, and the moving task's ghost otherwise
 				const selectedId =
 					preferredTaskId ?? (moveOp ? (moveOp.highlightTaskId ?? moveOp.taskId) : getSelectedTask()?.id);
 
-				if (dataForColumns.length === 0) {
-					const fallbackStatus = currentStatuses[0] ?? "No Status";
-					rebuildColumns([{ status: fallbackStatus, tasks: [] }], selectedId);
+				laneBoard.box.hidden = !areLanesOn;
+				if (areLanesOn) {
+					clearColumns();
+					const filterKey = hasActiveSharedFilters() ? JSON.stringify(sharedFilters) : "";
+					const focusMilestone = Boolean(sharedFilters.milestoneFilter);
+					laneBoard.update(
+						{
+							tasks: currentTasks,
+							columns: dataForColumns,
+							savedColumnTasks: prepareCurrentColumns(filteredTasks).flatMap((column) => column.tasks),
+							movingIds: getMarkedIds(),
+							outline,
+							filterKey,
+							focusMilestone,
+							cardHeight,
+						},
+						selectedId,
+					);
+					if (currentFocus === "board") focusBoard();
 				} else if (heightChanged || shouldRebuildColumns(currentColumnsData, dataForColumns)) {
 					rebuildColumns(dataForColumns, selectedId);
 				} else {
@@ -1003,6 +1105,12 @@ export async function renderBoardTui(
 				updateFooter();
 			} finally {
 				renderingView = false;
+			}
+			// Changed files or a search can take the lane off the board. A move never ends where the user cannot see it.
+			if (moveOp?.target.lane && !movePending && !laneBoard.isLaneOpen(moveOp.target.lane)) {
+				cancelMove();
+				showTransientFooter(" {yellow-fg}Move cancelled: the milestone lane is no longer shown.{/}");
+				return;
 			}
 			screen.render();
 		};
@@ -1067,19 +1175,6 @@ export async function renderBoardTui(
 		};
 		screen.on("resize", handleResize);
 
-		// Helper to get target column size (excluding the moving task if it's currently there)
-		const getTargetColumnSize = (status: string): number => {
-			const columnData = currentColumnsData.find((c) => c.status === status);
-			if (!columnData) return 0;
-			// If the moving task is currently in this column, we need to account for it
-			if (moveOp && moveOp.targetStatus === status) {
-				// The task is already "in" this column in the projected view
-				return columnData.tasks.length;
-			}
-			// Otherwise, the task will be added to this column
-			return columnData.tasks.length;
-		};
-
 		keys.bind(["/", "C-f"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || moveOp) return;
 			pendingSearchWrap = null;
@@ -1125,7 +1220,7 @@ export async function renderBoardTui(
 			}
 			if (!task) {
 				if (hadPendingUpdate) renderView();
-				else focusColumn(currentCol);
+				else focusBoard();
 				return;
 			}
 
@@ -1166,72 +1261,25 @@ export async function renderBoardTui(
 
 		keys.bind(["left", "h"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-			if (moveOp) {
-				if (movePending) return;
-				if (collapseHighlight()) return;
-				const currentStatusIndex = currentStatuses.indexOf(moveOp.targetStatus);
-				if (currentStatusIndex > 0) {
-					const prevStatus = currentStatuses[currentStatusIndex - 1];
-					if (prevStatus) {
-						const prevColumnSize = getTargetColumnSize(prevStatus);
-						moveOp.targetStatus = prevStatus;
-						// Clamp index to valid range for new column (0 to size, where size means append at end)
-						moveOp.targetIndex = Math.min(moveOp.targetIndex, prevColumnSize);
-						renderView();
-					}
-				}
-			} else {
-				focusColumn(currentCol - 1);
-			}
+			if (moveOp) moveToColumnBeside(-1);
+			else currentView().selectBeside(-1);
 		});
 
 		keys.bind(["right", "l"], () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-			if (moveOp) {
-				if (movePending) return;
-				if (collapseHighlight()) return;
-				const currentStatusIndex = currentStatuses.indexOf(moveOp.targetStatus);
-				if (currentStatusIndex < currentStatuses.length - 1) {
-					const nextStatus = currentStatuses[currentStatusIndex + 1];
-					if (nextStatus) {
-						const nextColumnSize = getTargetColumnSize(nextStatus);
-						moveOp.targetStatus = nextStatus;
-						// Clamp index to valid range for new column
-						moveOp.targetIndex = Math.min(moveOp.targetIndex, nextColumnSize);
-						renderView();
-					}
-				}
-			} else {
-				focusColumn(currentCol + 1);
-			}
+			if (moveOp) moveToColumnBeside(1);
+			else currentView().selectBeside(1);
 		});
 
 		const moveBoardSelection = (direction: "up" | "down", key: BoundaryNavigationKey) => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
 
-			const column = columns[currentCol];
 			if (moveOp) {
-				if (movePending) return;
-				if (collapseHighlight()) return;
-				if (direction === "up") {
-					if (moveOp.targetIndex > 0) {
-						moveOp.targetIndex--;
-						renderView();
-					}
-					return;
-				}
-				// We need to check the projected length to know if we can move down
-				// The current rendered column has the correct length including the ghost block
-				if (column && moveOp.targetIndex < column.tasks.length - getPreviewMovingIds(moveOp).length) {
-					moveOp.targetIndex++;
-					renderView();
-				}
+				stepMove(direction === "up" ? -1 : 1);
 				return;
 			}
 
-			if (!column) return;
-			const selected = column.list.selected ?? 0;
-			const total = column.tasks.length;
+			const { selected, total } = currentView().getStops();
 			const navigation = resolveListBoundaryNavigation(direction, selected, total, key);
 			if (navigation === "stay") return;
 			if (navigation === "search") {
@@ -1246,7 +1294,7 @@ export async function renderBoardTui(
 				screen.render();
 				return;
 			}
-			selectColumnRow(column, direction === "up" ? selected - 1 : selected + 1, true);
+			currentView().selectStop(direction === "up" ? selected - 1 : selected + 1);
 			screen.render();
 		};
 
@@ -1255,45 +1303,40 @@ export async function renderBoardTui(
 		keys.bind(["down"], () => moveBoardSelection("down", "arrow"));
 		keys.bind(["j"], () => moveBoardSelection("down", "vim"));
 
-		const isBoardLaneNavigationBlocked = () =>
+		const isBoardNavigationBlocked = () =>
 			popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || Boolean(moveOp);
 
 		keys.bind(["pageup", "C-u"], () => {
-			if (isBoardLaneNavigationBlocked()) return;
-			const column = columns[currentCol];
-			if (!column) return;
-			const selected = column.list.selected ?? 0;
-			const nextIndex = Math.max(0, selected - column.pageSize());
-			selectColumnRow(column, nextIndex, true);
+			if (isBoardNavigationBlocked()) return;
+			currentView().selectPage(-1);
 			screen.render();
 		});
 
 		keys.bind(["pagedown", "C-d"], () => {
-			if (isBoardLaneNavigationBlocked()) return;
-			const column = columns[currentCol];
-			if (!column) return;
-			const selected = column.list.selected ?? 0;
-			const total = column.tasks.length;
-			if (total === 0) return;
-			const nextIndex = Math.min(total - 1, selected + column.pageSize());
-			selectColumnRow(column, nextIndex, true);
+			if (isBoardNavigationBlocked()) return;
+			currentView().selectPage(1);
 			screen.render();
 		});
 
 		keys.bind(["home"], () => {
-			if (isBoardLaneNavigationBlocked()) return;
-			const column = columns[currentCol];
-			if (!column || column.tasks.length === 0) return;
-			selectColumnRow(column, 0, true);
+			if (isBoardNavigationBlocked()) return;
+			currentView().selectStop(0);
 			screen.render();
 		});
 
 		keys.bind(["end"], () => {
-			if (isBoardLaneNavigationBlocked()) return;
-			const column = columns[currentCol];
-			if (!column || column.tasks.length === 0) return;
-			selectColumnRow(column, column.tasks.length - 1, true);
+			if (isBoardNavigationBlocked()) return;
+			const view = currentView();
+			view.selectStop(view.getStops().total - 1);
 			screen.render();
+		});
+
+		keys.bind(["g", "G", "S-g"], () => {
+			if (isBoardNavigationBlocked()) return;
+			const taskId = areLanesOn ? laneBoard.getLastSelectedTaskId() : getSelectedTask()?.id;
+			areLanesOn = !areLanesOn;
+			options?.onMilestoneModeChange?.(areLanesOn);
+			renderView(taskId);
 		});
 
 		const openTaskEditor = async (task: Task) => {
@@ -1363,11 +1406,7 @@ export async function renderBoardTui(
 			const terminal = isTerminalStatus(task.status, configuredWorkflowStatuses);
 			const dismissFromPopup = () => {
 				closeOpenPopup();
-				const columnIndex = columns.findIndex((column) => column.tasks.some((candidate) => candidate.id === task.id));
-				restoreColumnFocus(
-					columnIndex === -1 ? currentCol : columnIndex,
-					columns[columnIndex]?.tasks.findIndex((candidate) => candidate.id === task.id),
-				);
+				focusBoard(task.id);
 			};
 
 			const files = options?.core?.filesystem;
@@ -1434,7 +1473,7 @@ export async function renderBoardTui(
 			const nextTask = currentTasks.find((candidate) => candidate.id === current.task.id);
 			if (!nextTask) {
 				closeOpenPopup();
-				restoreColumnFocus(currentCol);
+				focusBoard();
 				showTransientFooter(` {yellow-fg}${current.task.id} is no longer on the board; its details closed.{/}`, 6000);
 				return;
 			}
@@ -1462,7 +1501,7 @@ export async function renderBoardTui(
 				}),
 			);
 			if (openPopup) previous?.focus();
-			else restoreColumnFocus(currentCol, columns[currentCol]?.list.selected);
+			else focusBoard();
 		});
 
 		// Program normalizes carriage return to enter and line feed to linefeed.
@@ -1475,24 +1514,15 @@ export async function renderBoardTui(
 				return;
 			}
 
-			const column = columns[currentCol];
-			if (!column) return;
-			const idx = column.list.selected ?? 0;
-			if (idx < 0 || idx >= column.tasks.length) return;
-			const task = column.tasks[idx];
-			if (!task) return;
-			await openTaskPopup(task);
+			if (areLanesOn && laneBoard.toggleSelectedLine()) return;
+			const task = getSelectedTask();
+			if (task) await openTaskPopup(task);
 		});
 
 		keys.bind(["e", "E", "S-e"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-			const column = columns[currentCol];
-			if (!column) return;
-			const idx = column.list.selected ?? 0;
-			if (idx < 0 || idx >= column.tasks.length) return;
-			const task = column.tasks[idx];
-			if (!task) return;
-			await openTaskEditor(task);
+			const task = getSelectedTask();
+			if (task) await openTaskEditor(task);
 		});
 
 		// A second Enter while the confirm is writing must not start a second move.
@@ -1531,30 +1561,39 @@ export async function renderBoardTui(
 			return null;
 		};
 
+		/**
+		 * The placement that a confirm saves. Take it before any await: a watcher update replacing currentTasks while
+		 * the write is being prepared must affect the board, never the move the user confirmed.
+		 */
+		const getConfirmedPlacement = (operation: MoveOperation) => {
+			const { status, lane } = operation.target;
+			const tasksAtTarget = getTasksAt(getProjectedColumns(currentTasks, operation), operation.target);
+			return {
+				targetStatus: status,
+				// Null names the lane of the tasks without a milestone. Core decides which moved tasks change theirs.
+				targetMilestone: lane && (lane.milestone?.id ?? null),
+				orderedTaskIds: tasksAtTarget.map((task) => task.id),
+			};
+		};
+
 		/** Confirm a move with recruited tasks: the whole set lands as one block at the preview position. */
 		const performSetMove = async () => {
 			if (!moveOp || movePending) return;
 			const operation = moveOp;
+			const placement = getConfirmedPlacement(operation);
+			const { orderedTaskIds, targetStatus } = placement;
+			const taskIds = getMoveSetIds(operation);
 
-			// Snapshot the confirmed placement synchronously, before any await: a watcher
-			// update replacing currentTasks while the write is being prepared must affect
-			// the board, never the batch the user confirmed.
-			const projectedData = getProjectedColumns(currentTasks, operation);
-			const targetColumn = projectedData.find((c) => c.status === operation.targetStatus);
-
-			if (!targetColumn) {
+			// The column left the board during the move.
+			if (orderedTaskIds.length === 0) {
 				moveOp = null;
 				renderView();
 				return;
 			}
 
-			const orderedTaskIds = targetColumn.tasks.map((task) => task.id);
-			const taskIds = getMoveSetIds(operation);
-			const targetStatus = operation.targetStatus;
-
 			// No-op guard: the set already sits exactly where the preview lands it.
-			const realColumn = prepareCurrentColumns(currentTasks).find((c) => c.status === operation.targetStatus);
-			const realIds = (realColumn?.tasks ?? []).map((task) => task.id);
+			const realTasks = getTasksAt(prepareCurrentColumns(currentTasks), operation.target);
+			const realIds = realTasks.map((task) => task.id);
 			if (realIds.length === orderedTaskIds.length && realIds.every((id, index) => id === orderedTaskIds[index])) {
 				moveOp = null;
 				renderView();
@@ -1569,9 +1608,8 @@ export async function renderBoardTui(
 				const config = await core.fs.loadConfig();
 
 				const { movedTasks, changedTasks, failures } = await core.moveTasksToStatus({
+					...placement,
 					taskIds,
-					targetStatus,
-					orderedTaskIds,
 					force,
 					autoCommit: config?.autoCommit ?? false,
 				});
@@ -1617,7 +1655,9 @@ export async function renderBoardTui(
 			}
 
 			// Check if any actual change occurred
-			const noChange = moveOp.targetStatus === moveOp.originalStatus && moveOp.targetIndex === moveOp.originalIndex;
+			const { taskId, origin, target } = moveOp;
+			const noChange =
+				target.status === origin.status && target.lane?.key === origin.lane?.key && target.index === origin.index;
 
 			if (noChange) {
 				// No change, just exit move mode
@@ -1626,34 +1666,25 @@ export async function renderBoardTui(
 				return;
 			}
 
-			// Snapshot the confirmed placement synchronously, before any await: a watcher
-			// update replacing currentTasks while the write is being prepared must affect
-			// the board, never the move the user confirmed.
-			const projectedData = getProjectedColumns(currentTasks, moveOp);
-			const targetColumn = projectedData.find((c) => c.status === moveOp?.targetStatus);
-
-			if (!targetColumn) {
+			const placement = getConfirmedPlacement(moveOp);
+			// The column left the board during the move.
+			if (placement.orderedTaskIds.length === 0) {
 				moveOp = null;
 				renderView();
 				return;
 			}
 
-			const orderedTaskIds = targetColumn.tasks.map((task) => task.id);
-			const taskId = moveOp.taskId;
-			const targetStatus = moveOp.targetStatus;
-
 			const settleMoveWrite = beginMoveWrite();
 			try {
-				const force = await confirmCompletion([taskId], targetStatus);
+				const force = await confirmCompletion([taskId], placement.targetStatus);
 				if (force === null) return;
 				const core = await getCore();
 				const config = await core.fs.loadConfig();
 
 				// Persist the move using core API
 				const { updatedTask, changedTasks } = await core.reorderTask({
+					...placement,
 					taskId,
-					targetStatus,
-					orderedTaskIds,
 					force,
 					autoCommit: config?.autoCommit ?? false,
 				});
@@ -1684,10 +1715,11 @@ export async function renderBoardTui(
 			// late Escape must not make the board look canceled while the write still lands.
 			if (!moveOp || movePending) return;
 
-			// Exit move mode - pure state reset
+			// Exit move mode - pure state reset, with the grabbed task selected in its old place
+			const { taskId } = moveOp;
 			moveOp = null;
 
-			renderView();
+			renderView(taskId);
 		};
 
 		const enterMoveMode = () => {
@@ -1696,11 +1728,9 @@ export async function renderBoardTui(
 				return;
 			}
 
-			const column = columns[currentCol];
-			if (!column) return;
-			const taskIndex = column.list.selected ?? 0;
-			const task = column.tasks[taskIndex];
-			if (!task) return;
+			const task = getSelectedTask();
+			const position = currentView().getSelectedPosition();
+			if (!task || !position) return;
 
 			// Prevent move mode for cross-branch tasks
 			if (task.branch) {
@@ -1711,10 +1741,8 @@ export async function renderBoardTui(
 			// Enter move mode - store original position for cancel
 			moveOp = {
 				taskId: task.id,
-				originalStatus: column.status,
-				originalIndex: taskIndex,
-				targetStatus: column.status,
-				targetIndex: taskIndex,
+				origin: position,
+				target: position,
 				selectedIds: [],
 				highlightTaskId: null,
 			};
@@ -1723,7 +1751,7 @@ export async function renderBoardTui(
 		};
 
 		/**
-		 * Shift+Up/Down walk the recruitment highlight through the target column's tasks
+		 * Shift+Up/Down walk the recruitment highlight through the tasks at the target
 		 * without moving the grabbed task. While the highlight is active, recruited tasks
 		 * stay in their original places and the preview shows only the grabbed task's ghost.
 		 */
@@ -1739,15 +1767,15 @@ export async function renderBoardTui(
 			const recruitIndex =
 				!operation.highlightTaskId && operation.selectedIds.length > 0
 					? mapInsertionIndex(
-							getInsertionBase(operation.targetStatus, getMoveSetIds(operation)),
-							getInsertionBase(operation.targetStatus, [operation.taskId]),
-							operation.targetIndex,
+							getInsertionBase(operation.target, getMoveSetIds(operation)),
+							getInsertionBase(operation.target, [operation.taskId]),
+							operation.target.index,
 						)
-					: operation.targetIndex;
+					: operation.target.index;
 
-			// Recruitment-view rows of the target column: the column without the grabbed task,
+			// Recruitment-view rows at the target: the tasks there without the grabbed task,
 			// with its ghost spliced back in at the target position.
-			const rows = getInsertionBase(operation.targetStatus, [operation.taskId]);
+			const rows = getInsertionBase(operation.target, [operation.taskId]);
 			const ghostIndex = Math.max(0, Math.min(recruitIndex, rows.length));
 			rows.splice(ghostIndex, 0, operation.taskId);
 
@@ -1760,7 +1788,7 @@ export async function renderBoardTui(
 			if (nextId === undefined) return;
 
 			operation.highlightTaskId = nextId;
-			operation.targetIndex = recruitIndex;
+			operation.target = { ...operation.target, index: recruitIndex };
 			renderView();
 		};
 
@@ -1786,8 +1814,7 @@ export async function renderBoardTui(
 			if (operation.highlightTaskId) {
 				candidateId = operation.highlightTaskId;
 			} else {
-				const column = columns.find((candidate) => candidate.status === operation.targetStatus);
-				const rows = column?.tasks ?? [];
+				const rows = getTasksAt(getProjectedColumns(getFilteredTasks(), operation), operation.target);
 				const grabbedRow = rows.findIndex((task) => task.id === operation.taskId);
 				if (grabbedRow !== -1) {
 					const recruited = new Set(operation.selectedIds);
@@ -1846,14 +1873,8 @@ export async function renderBoardTui(
 		if (!isEmbedded) {
 			keys.bind(["tab"], async () => {
 				if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-				const column = columns[currentCol];
-				if (column) {
-					const idx = column.list.selected ?? 0;
-					if (idx >= 0 && idx < column.tasks.length) {
-						const task = column.tasks[idx];
-						if (task) options?.onTaskSelect?.(task);
-					}
-				}
+				const task = getSelectedTask();
+				if (task) options?.onTaskSelect?.(task);
 
 				if (options?.onTabPress) {
 					await closeBoard(options.onTabPress);
@@ -1905,7 +1926,7 @@ export async function renderBoardTui(
 		}
 
 		keys.bind(["v", "V"], async () => {
-			if (isBoardLaneNavigationBlocked()) return;
+			if (isBoardNavigationBlocked()) return;
 			const chosen = await runWithModalGuard(async () => openTaskFlow(screen, await getCore(), getFilteredTasks()));
 			if (chosen) await openTaskPopup(chosen);
 		});
@@ -1917,10 +1938,7 @@ export async function renderBoardTui(
 
 		keys.bind(["y"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters") return;
-			const column = columns[currentCol];
-			if (!column) return;
-			const idx = column.list.selected ?? 0;
-			const task = column.tasks[idx];
+			const task = getSelectedTask();
 			if (!task) return;
 
 			const success = await copyToClipboard(task.id, screen);
@@ -1932,17 +1950,14 @@ export async function renderBoardTui(
 		});
 
 		keys.bind(["S-y"], async () => {
-			if (isBoardLaneNavigationBlocked()) return;
+			if (isBoardNavigationBlocked()) return;
 			const task = getSelectedTask();
 			if (task) await openYankMenu(task);
 		});
 
 		keys.bind(["a", "A"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen || currentFocus === "filters" || moveOp) return;
-			const column = columns[currentCol];
-			if (!column) return;
-			const idx = column.list.selected ?? 0;
-			const task = column.tasks[idx];
+			const task = getSelectedTask();
 			if (!task) return;
 
 			await archiveFromBoard(task);
@@ -2001,7 +2016,7 @@ export async function renderBoardTui(
 		keys.bind(["escape"], async () => {
 			if (popupOpen || filterPopupOpen || modalOpen) return;
 			if (currentFocus === "filters") {
-				focusColumn(currentCol);
+				focusBoard();
 				updateFooter();
 				return;
 			}
@@ -2019,7 +2034,7 @@ export async function renderBoardTui(
 		options?.onMounted?.({
 			bindsHelpAndQuit: true,
 			isModalActive: () => popupOpen || filterPopupOpen || modalOpen || Boolean(moveOp) || currentFocus === "filters",
-			focus: () => focusColumn(currentCol),
+			focus: () => focusBoard(),
 			onResize: () => handleResize?.(),
 			getSelectedTask,
 			destroy: () => {

@@ -1,6 +1,7 @@
 /**
  * One column of a terminal board. The Kanban of a project (board.ts) and the Kanban of a workspace
- * (views/workspace-board-view.ts) draw their columns and order their tasks with this file.
+ * (views/workspace-board-view.ts) draw their columns and order their tasks with this file. The Kanban with milestone
+ * lanes (board-lanes.ts) uses the same frames, but has one list of rows for all columns.
  */
 
 import { box, list, visibleWidth } from "neo-neo-bblessed";
@@ -31,11 +32,47 @@ export function orderColumnTasks(tasks: Task[], completed: boolean): Task[] {
 	return ordered;
 }
 
+/** The frame of a column. The keys act on the column with the active frame. */
+export function createColumnFrame(options: {
+	parent: ElementInterface;
+	left: number | string;
+	width: number | string;
+	mouse: boolean;
+	active: boolean;
+}): BoxInterface {
+	const theme = getTuiTheme();
+	return box({
+		parent: options.parent,
+		left: options.left,
+		top: 0,
+		width: options.width,
+		height: "100%",
+		mouse: options.mouse,
+		border: ROUNDED_BORDER,
+		style: { bg: "default", border: { fg: options.active ? theme.borderFocus : theme.borderMuted } },
+	}) as BoxInterface;
+}
+
+/** Writes the status icon, the title and the number of tasks on a frame. A title that is too long is cut. */
+export function setColumnTitle(frame: BoxInterface, title: string, taskCount: number, completed: boolean): void {
+	const icon = `\u00A0${getStatusIcon(title, completed)} `;
+	const count = ` (${taskCount})\u00A0`;
+	// Blessed starts the text in the third cell. The last cell is the corner of the frame.
+	const room = Number(frame.width) - 3 - visibleWidth(icon + count);
+	frame.setLabel?.(icon + clipTitle(title || "No Status", room) + count);
+}
+
+/** How a board marks the selected row. During a move it has the accent colors. */
+export function selectedRowStyle(isMoving: boolean): ListSelectedStyle {
+	const theme = getTuiTheme();
+	if (isMoving) return { inverse: true, bold: false, bg: theme.accentPillBg, fg: theme.accentPillFg };
+	return { inverse: true, bold: true };
+}
+
 /** The frame of a column and the list of its rows. */
 export interface BoardColumn {
 	readonly box: BoxInterface;
 	readonly list: ListInterface;
-	/** Writes the status icon, the title and the number of tasks on the frame. A title that is too long is cut. */
 	setTitle(title: string, taskCount: number, completed: boolean): void;
 	/**
 	 * Replaces the rows and keeps the scroll position. Each row is tagged text of `rowHeight` lines. A heading row names
@@ -59,16 +96,8 @@ export function createBoardColumn(options: {
 }): BoardColumn {
 	const { rowHeight, topPadding } = options;
 	const linesAroundRows = 2 + topPadding; // The border has two lines.
-	const frame = box({
-		parent: options.parent,
-		left: options.left,
-		top: 0,
-		width: options.width,
-		height: "100%",
-		mouse: true,
-		border: ROUNDED_BORDER,
-		style: { bg: "default", border: { fg: getTuiTheme().borderMuted } },
-	}) as BoxInterface;
+	const { parent, left, width } = options;
+	const frame = createColumnFrame({ parent, left, width, mouse: true, active: false });
 	const rowList = list({
 		parent: frame,
 		top: topPadding,
@@ -113,13 +142,7 @@ export function createBoardColumn(options: {
 	return {
 		box: frame,
 		list: rowList,
-		setTitle(title, taskCount, completed) {
-			const icon = `\u00A0${getStatusIcon(title, completed)} `;
-			const count = ` (${taskCount})\u00A0`;
-			// Blessed starts the text in the third cell. The last cell is the corner of the frame.
-			const room = Number(frame.width) - 3 - visibleWidth(icon + count);
-			frame.setLabel?.(icon + clipTitle(title || "No Status", room) + count);
-		},
+		setTitle: (title, taskCount, completed) => setColumnTitle(frame, title, taskCount, completed),
 		setRows(nextRows, headingRows = new Set()) {
 			rows = nextRows;
 			headings = headingRows;
@@ -128,7 +151,7 @@ export function createBoardColumn(options: {
 			// Blessed keeps drawing the old rows after the last new one. Hide them until they are used again.
 			for (const [row, item] of rowList.items.entries()) item.hidden = row >= rows.length;
 		},
-		setActive(active, selectedStyle = { inverse: true, bold: true }) {
+		setActive(active, selectedStyle = selectedRowStyle(false)) {
 			const theme = getTuiTheme();
 			const unmarked = { inverse: false, bold: false, bg: undefined, fg: undefined };
 			Object.assign(rowList.style.selected ?? {}, unmarked, active ? selectedStyle : undefined);

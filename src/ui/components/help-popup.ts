@@ -11,6 +11,7 @@ type Shortcut = {
 
 const TASK_OUTLINE: Shortcut = { key: "O", desc: "Browse parent and subtasks in Tasks or Kanban" };
 const TASK_FLOW: Shortcut = { key: "V", desc: "Open Flow in Tasks or Kanban" };
+const MILESTONE_LANES: Shortcut = { key: "G", desc: "Turn milestone lanes on or off in Kanban" };
 const TASK_ARCHITECTURE: Shortcut = { key: "Ctrl+G", desc: "Read linked architecture in task details" };
 const TASK_YANK_MENU: Shortcut = { key: "Shift+Y", desc: "Copy a task's path or link in Tasks or Kanban" };
 
@@ -37,6 +38,7 @@ const BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "A", desc: "Archive task" },
 	{ key: "Y", desc: "Yank (Copy) task ID" },
 	TASK_YANK_MENU,
+	MILESTONE_LANES,
 	{ key: "H", desc: "Hide/show empty columns" },
 	{ key: "Mouse", desc: "Click tabs, cards, filters, or footer actions" },
 	{ key: "?", desc: "Show this help menu" },
@@ -104,6 +106,7 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "E", desc: "Edit selected record" },
 	{ key: "Y", desc: "Yank selected record ID" },
 	TASK_YANK_MENU,
+	MILESTONE_LANES,
 	{ key: "Mouse", desc: "Click any tab, row, pill, or footer action" },
 	{ key: "?", desc: "Show this help menu" },
 	{ key: "q/Esc", desc: "Quit / Close" },

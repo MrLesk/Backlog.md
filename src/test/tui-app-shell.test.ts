@@ -179,6 +179,18 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 	};
 }
 
+const [LEFT, RIGHT, UP, DOWN, HOME, END] = ["\x1b[D", "\x1b[C", "\x1b[A", "\x1b[B", "\x1b[H", "\x1b[F"];
+
+const findText = (harness: HeadlessHarness, text: string) => {
+	const y = harness.getLines().findIndex((line) => line.includes(text));
+	return { x: harness.getLine(y).indexOf(text), y };
+};
+
+const isSelected = (harness: HeadlessHarness, title: string) => {
+	const { x, y } = findText(harness, title);
+	return y !== -1 && harness.hasCellPillBg(x, y);
+};
+
 describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme", () => {
 	let testDir: string;
 	let core: Core;
@@ -1836,8 +1848,430 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 	});
 });
 
+describe("The Kanban of a project with milestone lanes", () => {
+	let testDir: string;
+	let core: Core;
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-lanes-"));
+		core = new Core(testDir);
+		await initializeFilesystemTestProject(core, "Shop Web");
+		// They get the IDs m-0, m-1 and m-2.
+		for (const title of ["Coupons", "Launch", "Speed {fast} 🚀"]) await core.filesystem.createMilestone(title);
+		await core.createTaskFromInput({ title: "Reject codes", status: "To Do", milestone: "Coupons" });
+		await core.createTaskFromInput({ title: "Explain codes", status: "To Do", milestone: "Coupons" });
+		await core.createTaskFromInput({ title: "Offer a code", status: "Done", milestone: "Coupons" });
+		await core.createTaskFromInput({ title: "Open the shop", status: "Done", milestone: "Launch" });
+		await core.createTaskFromInput({ title: "Allow {bold} text", status: "In Progress", milestone: "Speed {fast} 🚀" });
+		await core.createTaskFromInput({ title: "Clean up logs", status: "To Do" });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	const withBoard = async (milestoneMode: boolean, run: (harness: HeadlessHarness) => Promise<void>, rows = 30) => {
+		const harness = createHeadlessHarness(148, rows);
+		const shell = runBacklogTuiShell({
+			core: new Core(testDir),
+			initialTab: "kanban",
+			milestoneMode,
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		try {
+			await harness.waitFor(() => harness.getText().includes("Clean up logs"));
+			await run(harness);
+		} finally {
+			harness.typeText("\x03");
+			await shell;
+			harness.destroy();
+		}
+	};
+
+	/** The lane lines and, between them, the tasks of each line of the screen. */
+	const readLanes = (harness: HeadlessHarness): string[] => {
+		const lines = harness.getLines();
+		const board = lines.slice(lines.findIndex((line) => line.includes("To Do (")) + 1);
+		return board
+			.filter((line) => /^[├│]/.test(line))
+			.map((line) =>
+				line
+					.replace(/TASK-\d+ - /g, "")
+					.replace(/[├┤│─━╌]+/g, " ")
+					.replace(/\s+/g, " ")
+					.trim(),
+			)
+			.filter(Boolean);
+	};
+
+	it("shows the lanes with G, folds them, and has them again after a visit to another tab", async () => {
+		await withBoard(false, async (harness) => {
+			harness.typeText(DOWN);
+			await harness.waitFor(() => isSelected(harness, "Explain codes"));
+			harness.typeText("g");
+			await harness.waitFor(() => harness.getText().includes("▾ Coupons"));
+			expect(isSelected(harness, "Explain codes")).toBe(true);
+			expect(harness.getText()).toContain("To Do (3)");
+			expect(readLanes(harness)).toEqual([
+				"▾ No milestone 1 0%",
+				"Clean up logs",
+				"▾ Coupons 3 33%",
+				"Reject codes Offer a code",
+				"Explain codes",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"▸ Completed milestones 1",
+			]);
+
+			expect(harness.getText()).toContain("[M]Move");
+
+			harness.typeText(UP + UP);
+			await harness.waitFor(() => isSelected(harness, "Coupons"));
+			harness.press("enter");
+			await harness.waitFor(() => !harness.getText().includes("Reject codes"));
+			expect(isSelected(harness, "Coupons")).toBe(true);
+
+			const group = findText(harness, "Completed milestones");
+			harness.click(group.x, group.y);
+			await harness.waitFor(() => harness.getText().includes("▸ Launch"));
+			harness.typeText(DOWN);
+			await harness.waitFor(() => isSelected(harness, "Launch"));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Open the shop"));
+
+			harness.typeText("3");
+			await harness.waitFor(() => harness.isTopTabActive("[3]Tasks"));
+			harness.typeText("2");
+			await harness.waitFor(() => harness.getText().includes("▾ Coupons"));
+
+			harness.typeText("g");
+			await harness.waitFor(() => !harness.getText().includes("▾ Coupons"));
+			expect(harness.getText()).toContain("Open the shop");
+			expect(harness.getText()).toContain("Allow {bold} text");
+		});
+	});
+
+	it("opens a task with a click and with Enter and comes back to it", async () => {
+		await withBoard(true, async (harness) => {
+			expect(isSelected(harness, "Clean up logs")).toBe(true);
+			const task = findText(harness, "Offer a code");
+			// One step of the wheel is two rows: the line of the next lane and its first task.
+			harness.wheel(task.x, task.y, "down");
+			await harness.waitFor(() => isSelected(harness, "Reject codes"));
+			harness.click(task.x, task.y);
+			await harness.waitFor(() => harness.getText().includes("Acceptance Criteria"));
+			harness.press("escape");
+			await harness.waitFor(() => isSelected(harness, "Offer a code"));
+
+			// The lane has nothing in the middle column. The next lane has its only task there.
+			harness.typeText(LEFT);
+			await harness.waitFor(() => isSelected(harness, "Reject codes"));
+			harness.typeText(DOWN + DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
+			harness.typeText(RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Offer a code"));
+			harness.typeText(HOME);
+			await harness.waitFor(() => isSelected(harness, "No milestone"));
+			// The first lane has nothing in the last column. Down passes its only task and goes on in the last column.
+			harness.typeText(DOWN + DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Offer a code"));
+			harness.typeText(END + UP);
+			await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
+			harness.press("enter");
+			await harness.waitFor(() => harness.getText().includes("Acceptance Criteria"));
+			harness.press("escape");
+			await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
+		});
+	});
+
+	it("opens the lanes with matches during a search and keeps the selected task while files change", async () => {
+		await withBoard(true, async (harness) => {
+			harness.typeText("/code");
+			await harness.waitFor(() => !harness.getText().includes("Clean up logs"));
+			expect(readLanes(harness)).toEqual(["▾ Coupons 3 33%", "Reject codes Offer a code", "Explain codes"]);
+			harness.typeText("\x7f\x7f\x7f\x7fshop");
+			await harness.waitFor(() => harness.getText().includes("Open the shop"));
+			expect(readLanes(harness)).toEqual(["▾ Completed milestones 1", "▾ Launch 1 100%", "Open the shop"]);
+			harness.typeText("\x7f\x7f\x7f\x7f");
+			await harness.waitFor(() => harness.getText().includes("Clean up logs"));
+			expect(harness.getText()).toContain("▸ Completed milestones");
+			harness.press("escape");
+
+			// The search left the selection in the last column.
+			harness.typeText(HOME + DOWN + DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Offer a code"));
+			harness.typeText(LEFT + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Explain codes"));
+			await core.updateTaskFromInput("TASK-2", { status: "Done" }, false);
+			await core.updateTaskFromInput("TASK-1", { status: "Done" }, false);
+			// The lane keeps its place although its milestone is complete now.
+			await harness.waitFor(() => harness.getText().includes("▾ Coupons  3"));
+			await harness.waitFor(() => harness.getText().includes("To Do (1)"));
+			expect(readLanes(harness)[2]).toBe("▾ Coupons 3 100%");
+			expect(isSelected(harness, "Explain codes")).toBe(true);
+
+			await core.archiveTask("TASK-2", false);
+			await harness.waitFor(() => !harness.getText().includes("Explain codes"));
+			expect(["Reject codes", "Offer a code"].filter((title) => isSelected(harness, title))).toHaveLength(1);
+		});
+	});
+
+	const startMove = async (harness: HeadlessHarness) => {
+		harness.typeText("m");
+		await harness.waitFor(() => harness.getText().includes("MOVE MODE"));
+	};
+	const confirmMove = async (harness: HeadlessHarness) => {
+		harness.press("enter");
+		await harness.waitFor(() => !harness.getText().includes("MOVE MODE"));
+	};
+	const waitForLanes = async (harness: HeadlessHarness, lanes: string[]) => {
+		await harness.waitFor(() => Bun.deepEquals(readLanes(harness), lanes)).catch(() => {});
+		expect(readLanes(harness)).toEqual(lanes);
+	};
+	const loadTasks = async () => {
+		const tasks = await core.filesystem.listTasks();
+		return new Map(tasks.map((task) => [task.title, task]));
+	};
+
+	it("moves a task with the keys into the next open lane and saves its status and milestone", async () => {
+		await withBoard(true, async (harness) => {
+			for (const lane of ["Coupons", "Completed milestones", "Launch"]) {
+				const { x, y } = findText(harness, lane);
+				harness.click(x, y);
+				await harness.waitFor(() => isSelected(harness, lane));
+			}
+			harness.typeText(HOME + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Clean up logs"));
+			await startMove(harness);
+			// Coupons is folded, so the next lane is Speed. The lane without a milestone stays, although it is empty now.
+			harness.typeText(DOWN);
+			await waitForLanes(harness, [
+				"▾ No milestone 1 0%",
+				"▸ Coupons 3 33%",
+				"▾ Speed {fast} 🚀 1 0%",
+				"► Clean up logs Allow {bold} text",
+				"▾ Completed milestones 1",
+				"▾ Launch 1 100%",
+				"Open the shop",
+			]);
+			harness.typeText(RIGHT + DOWN);
+			await waitForLanes(harness, [
+				"▾ No milestone 1 0%",
+				"▸ Coupons 3 33%",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"► Clean up logs",
+				"▾ Completed milestones 1",
+				"▾ Launch 1 100%",
+				"Open the shop",
+			]);
+			// Launch is the last lane, so the second Down does nothing.
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => readLanes(harness).at(-1) === "► Clean up logs Open the shop");
+			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "To Do", milestone: undefined });
+
+			await confirmMove(harness);
+			// The milestone has open work again, so its lane leaves the completed group.
+			await waitForLanes(harness, [
+				"▸ Coupons 3 33%",
+				"▾ Launch 2 50%",
+				"Clean up logs Open the shop",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+			]);
+			expect(isSelected(harness, "Clean up logs")).toBe(true);
+			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "In Progress", milestone: "m-1" });
+
+			// The first place of the same column again, so only the lane differs.
+			await startMove(harness);
+			harness.typeText(DOWN);
+			await confirmMove(harness);
+			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "In Progress", milestone: "m-2" });
+		});
+	});
+
+	it("clears the milestone of a task from another lane, but keeps the archived one of a task selected with it", async () => {
+		const SHIFT_UP = "\x1b[1;2A";
+		const fair = await core.filesystem.createMilestone("Fair");
+		await core.createTaskFromInput({ title: "Print flyers", status: "To Do", milestone: "Fair" });
+		await core.archiveMilestone(fair.id, false);
+		await withBoard(true, async (harness) => {
+			harness.typeText(DOWN + DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Reject codes"));
+			await startMove(harness);
+			// To the end of the lane above, where Print flyers is the task next to it.
+			harness.typeText(UP);
+			await harness.waitFor(() => readLanes(harness)[3] === "► Reject codes");
+			harness.typeText(`${SHIFT_UP}M`);
+			await harness.waitFor(() => harness.getText().includes("► TASK-7"));
+			// The first Up ends the selection, the second one takes both tasks above Clean up logs.
+			harness.typeText(UP + UP);
+			await waitForLanes(harness, [
+				"▾ No milestone 2 0%",
+				"► Reject codes",
+				"► Print flyers",
+				"Clean up logs",
+				"▾ Coupons 3 33%",
+				"Explain codes Offer a code",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"▸ Completed milestones 1",
+			]);
+			await confirmMove(harness);
+			await waitForLanes(harness, [
+				"▾ No milestone 3 0%",
+				"Reject codes",
+				"Print flyers",
+				"Clean up logs",
+				"▾ Coupons 2 50%",
+				"Explain codes Offer a code",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"▸ Completed milestones 1",
+			]);
+			const tasks = await loadTasks();
+			expect(tasks.get("Reject codes")?.milestone).toBeUndefined();
+			expect(tasks.get("Print flyers")?.milestone).toBe("Fair");
+			expect(Number(tasks.get("Print flyers")?.ordinal)).toBeLessThan(Number(tasks.get("Clean up logs")?.ordinal));
+		});
+	});
+
+	it("moves tasks of several lanes as one block and writes nothing for a move that ends where it began", async () => {
+		const SHIFT_DOWN = "\x1b[1;2B";
+		await withBoard(true, async (harness) => {
+			const [lanesBefore, tasksBefore] = [readLanes(harness), await loadTasks()];
+			await startMove(harness);
+			harness.typeText(`${DOWN}M`);
+			await harness.waitFor(() => harness.getText().includes("► TASK-1"));
+			harness.press("escape");
+			await waitForLanes(harness, lanesBefore);
+			expect(isSelected(harness, "Clean up logs")).toBe(true);
+
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => isSelected(harness, "Reject codes"));
+			await startMove(harness);
+			harness.typeText(DOWN + UP);
+			await confirmMove(harness);
+			await startMove(harness);
+			harness.typeText(`${SHIFT_DOWN}M`);
+			await harness.waitFor(() => harness.getText().includes("► TASK-2"));
+			// The first Enter ends the selection, the second one confirms.
+			harness.press("enter");
+			await confirmMove(harness);
+			expect(readLanes(harness)).toEqual(lanesBefore);
+			expect(await loadTasks()).toEqual(tasksBefore);
+
+			await startMove(harness);
+			harness.typeText(UP);
+			await harness.waitFor(() => readLanes(harness)[2] === "► Reject codes");
+			harness.typeText(DOWN + SHIFT_DOWN);
+			await harness.waitFor(() => isSelected(harness, "Explain codes"));
+			harness.typeText("M");
+			// The first Up ends the selection, the second one takes both tasks to the lane above.
+			harness.typeText(UP + UP);
+			await harness.waitFor(() => readLanes(harness)[3] === "► Explain codes");
+			harness.typeText(`${UP}M`);
+			await waitForLanes(harness, [
+				"▾ No milestone 1 0%",
+				"► Reject codes",
+				"► Explain codes",
+				"► Clean up logs",
+				"▾ Coupons 3 33%",
+				"Offer a code",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"▸ Completed milestones 1",
+			]);
+			harness.typeText(DOWN + DOWN);
+			await harness.waitFor(() => readLanes(harness).includes("► Reject codes Allow {bold} text"));
+			await confirmMove(harness);
+			await waitForLanes(harness, [
+				"▾ Coupons 1 100%",
+				"Offer a code",
+				"▾ Speed {fast} 🚀 4 0%",
+				"Reject codes Allow {bold} text",
+				"Explain codes",
+				"Clean up logs",
+				"▸ Completed milestones 1",
+			]);
+			const tasks = await loadTasks();
+			for (const title of ["Reject codes", "Explain codes", "Clean up logs"]) {
+				expect(tasks.get(title)).toMatchObject({ status: "To Do", milestone: "m-2" });
+			}
+		});
+	});
+
+	it("moves a task with the mouse and does not fold a lane during the move", async () => {
+		await withBoard(true, async (harness) => {
+			const inProgress = findText(harness, "TASK-5").x;
+			await startMove(harness);
+			const coupons = findText(harness, "Coupons");
+			harness.click(coupons.x, coupons.y);
+			const explain = findText(harness, "TASK-2");
+			harness.click(explain.x, explain.y);
+			await waitForLanes(harness, [
+				"▾ No milestone 1 0%",
+				"▾ Coupons 3 33%",
+				"Reject codes Offer a code",
+				"► Clean up logs",
+				"Explain codes",
+				"▾ Speed {fast} 🚀 1 0%",
+				"Allow {bold} text",
+				"▸ Completed milestones 1",
+			]);
+			// The lane it came from has an empty row for it.
+			const { x, y } = findText(harness, "No milestone");
+			harness.click(x, y + 1);
+			await harness.waitFor(() => readLanes(harness)[1] === "► Clean up logs");
+			harness.click(inProgress, findText(harness, "TASK-2").y);
+			await harness.waitFor(() => readLanes(harness).includes("Reject codes ► Clean up logs Offer a code"));
+			harness.wheel(inProgress, coupons.y, "down");
+			await harness.waitFor(() => readLanes(harness).includes("► Clean up logs"));
+			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "To Do", milestone: undefined });
+
+			const moving = findText(harness, "► TASK-6");
+			harness.click(moving.x, moving.y);
+			await harness.waitFor(() => !harness.getText().includes("MOVE MODE"));
+			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "In Progress", milestone: "m-2" });
+		});
+	});
+
+	it("shows the name of the lane when a task moves up to its first place on a small screen", async () => {
+		await withBoard(
+			true,
+			async (harness) => {
+				harness.typeText(END + UP);
+				await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
+				expect(harness.getText()).not.toContain("No milestone");
+				await startMove(harness);
+				harness.typeText(UP + UP);
+				await waitForLanes(harness, [
+					"▾ No milestone 1 0%",
+					"Clean up logs ► Allow {bold} text",
+					"▾ Coupons 3 33%",
+					"Reject codes Offer a code",
+					"Explain codes",
+				]);
+			},
+			12,
+		);
+	});
+
+	it("ends a move when changed files take its lane off the board", async () => {
+		await withBoard(true, async (harness) => {
+			await startMove(harness);
+			harness.typeText(DOWN);
+			await harness.waitFor(() => readLanes(harness).includes("► Clean up logs Offer a code"));
+			for (const id of ["TASK-1", "TASK-2", "TASK-3"]) await core.archiveTask(id, false);
+			await harness.waitFor(() => harness.getText().includes("Move cancelled"));
+			expect(readLanes(harness).slice(0, 2)).toEqual(["▾ No milestone 1 0%", "Clean up logs"]);
+			expect(isSelected(harness, "Clean up logs")).toBe(true);
+		});
+	});
+});
+
 describe("The Kanban of a workspace shows the tasks of all projects on one board", () => {
-	const [LEFT, RIGHT, UP, DOWN, HOME, END] = ["\x1b[D", "\x1b[C", "\x1b[A", "\x1b[B", "\x1b[H", "\x1b[F"];
 	const CTRL_C = "\x03";
 	let testDir: string;
 	let shop: Core;
@@ -1910,16 +2344,6 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 	};
 
 	const readTitles = (harness: HeadlessHarness) => readColumns(harness).map(([title]) => title);
-
-	const findText = (harness: HeadlessHarness, text: string) => {
-		const y = harness.getLines().findIndex((line) => line.includes(text));
-		return { x: harness.getLine(y).indexOf(text), y };
-	};
-
-	const isSelected = (harness: HeadlessHarness, title: string) => {
-		const { x, y } = findText(harness, title);
-		return y !== -1 && harness.hasCellPillBg(x, y);
-	};
 
 	it("puts the tasks of each project under its name in the columns of all projects", async () => {
 		await createTasks();

@@ -4077,11 +4077,11 @@ function addBoardOptions(cmd: Command) {
 	return cmd
 		.addHelpText(
 			"after",
-			"\nIn a workspace, the board shows the tasks of all projects. It is read-only: press Enter to open a task in its project.\nUse --project <key> to open a project's own board.\nPress Tab to switch tabs. In task details, press Ctrl+G for linked architecture.",
+			"\nIn a workspace, the board shows the tasks of all projects. It is read-only: press Enter to open a task in its project.\nUse --project <key> to open a project's own board.\nPress Tab to switch tabs or G to turn milestone lanes on or off. In task details, press Ctrl+G for linked architecture.",
 		)
 		.option("-l, --layout <layout>", "board layout (horizontal|vertical)", "horizontal")
 		.option("--vertical", "use vertical layout (shortcut for --layout vertical)")
-		.option("-m, --milestones", "group tasks by milestone when a project's board is printed as text");
+		.option("-m, --milestones", "group the tasks of a project's board by milestone");
 }
 
 async function handleBoardView(options: { layout?: string; vertical?: boolean; milestones?: boolean }) {
