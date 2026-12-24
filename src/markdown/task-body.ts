@@ -6,10 +6,15 @@ import {
 	getStructuredSections,
 } from "./structured-sections.ts";
 
-/** A displayed row needs checklist progress even when its other sections are still deferred. */
+/** A displayed row needs its checklists even when its other sections are still deferred. */
 export function taskAcceptanceCriteria(task: Pick<Task, "bodyDeferred" | "rawContent" | "acceptanceCriteriaItems">) {
 	if (task.bodyDeferred && task.rawContent) return AcceptanceCriteriaManager.parseAllCriteria(task.rawContent);
 	return task.acceptanceCriteriaItems ?? [];
+}
+
+export function taskDefinitionOfDone(task: Pick<Task, "bodyDeferred" | "rawContent" | "definitionOfDoneItems">) {
+	if (task.bodyDeferred && task.rawContent) return DefinitionOfDoneManager.parseAllCriteria(task.rawContent);
+	return task.definitionOfDoneItems ?? [];
 }
 
 /** Expand the selected revision without reading the file again or overwriting a caller's edits. */
@@ -26,7 +31,7 @@ export function taskWithDetails(task: Task): Task {
 		finalSummary: sections.finalSummary,
 		acceptanceCriteriaItems: taskAcceptanceCriteria(task),
 		comments: body ? CommentsManager.parseAllComments(body) : [],
-		definitionOfDoneItems: body ? DefinitionOfDoneManager.parseAllCriteria(body) : [],
+		definitionOfDoneItems: taskDefinitionOfDone(task),
 	};
 }
 

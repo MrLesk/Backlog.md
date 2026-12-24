@@ -3,6 +3,7 @@ import { buildMilestoneLanes, COMPLETED_GROUP_KEY, createLaneMilestoneResolver, 
 import { needsCompletionOverride } from '../../core/task-completion';
 import { type Milestone, type Task } from '../../types';
 import { type ReorderTaskPayload } from '../lib/api';
+import { saveWithCompletionPrompt } from '../lib/completion-prompt';
 import { DEFAULT_LANE_KEY, groupTasksByLaneAndStatus, type LaneMode, sortTasksForStatus } from '../lib/lanes';
 import { createStatusResolver, getTerminalStatus } from '../../utils/terminal-status';
 import { resolveTaskById } from '../../utils/task-id';
@@ -303,18 +304,24 @@ const Board: React.FC<BoardProps> = ({
     setSelectionAnchorId((previous) => (previous && visibleIds.has(previous) ? previous : null));
   }, [canWrite, visibleTasksByLane, hiddenKeys, hasSelection]);
 
+  /** Resolves to whether the task was created: false when the person declines to finish it with open items. */
   const handleQuickCreateTask = async (status: string, title: string, targetMilestone?: string | null) => {
     setUpdateError(null);
     try {
-      await apiClient.createTask({
-        title,
-        status,
-        assignee: [],
-        labels: [],
-        dependencies: [],
-        ...(targetMilestone ? { milestone: targetMilestone } : {}),
-      });
+      const created = await saveWithCompletionPrompt(t('taskDetails.confirmIncomplete'), (force) =>
+        apiClient.createTask({
+          title,
+          status,
+          assignee: [],
+          labels: [],
+          dependencies: [],
+          ...(targetMilestone ? { milestone: targetMilestone } : {}),
+          ...(force ? { force } : {}),
+        })
+      );
+      if (!created) return false;
       await onRefreshData?.();
+      return true;
     } catch (err) {
       setUpdateError(err instanceof Error ? err.message : t('tasks.failedToLoad'));
       throw err;

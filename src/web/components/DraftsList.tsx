@@ -5,8 +5,9 @@ import { sortTasks } from "../../utils/task-sorting.ts";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
-import { isCompletionConflict, readMovedFailureState, type RecordVacancyResponse } from "../lib/api";
+import { readMovedFailureState } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
+import { saveWithCompletionPrompt } from "../lib/completion-prompt";
 import { taskLinkLabel } from "../lib/task-links.ts";
 import { NewButton, PageHeader } from "./PageHeader";
 import PriorityBars from "./PriorityBars";
@@ -92,14 +93,10 @@ export default function DraftsList({
 		setIsMutating(true);
 		setMutationError(null);
 		try {
-			let result: RecordVacancyResponse;
-			try {
-				result = await apiClient.promoteDraft(draft.id);
-			} catch (error) {
-				if (!isCompletionConflict(error)) throw error;
-				if (!window.confirm(t("taskDetails.confirmIncomplete"))) return;
-				result = await apiClient.promoteDraft(draft.id, true);
-			}
+			const result = await saveWithCompletionPrompt(t("taskDetails.confirmIncomplete"), (force) =>
+				apiClient.promoteDraft(draft.id, force),
+			);
+			if (!result) return;
 			onDependencyCleanup(draft.id, result);
 			await loadDrafts();
 			focusNeighborAfterRemoval(draft.id);

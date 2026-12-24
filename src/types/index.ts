@@ -111,6 +111,8 @@ export interface Task {
 	rowSummary?: {
 		commentCount: number;
 		acceptance: { checked: number; total: number } | null;
+		/** Whether finishing the task needs a confirmation. See `hasUncheckedItems` in `src/core/task-completion.ts`. */
+		hasUncheckedItems: boolean;
 		openQuestion?: { question: Pick<TaskQuestion, "index" | "createdDate" | "body">; more: number };
 		completionLine?: string;
 	};

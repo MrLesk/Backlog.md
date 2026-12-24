@@ -810,7 +810,8 @@ export default function TaskDetails({
       }
 
       if (isCreateMode && onSubmit) {
-        if (!isDraftMode && needsCompletionOverride(taskData, status, availableStatuses)) {
+        const checklists = { acceptanceCriteriaItems: criteria, definitionOfDoneItems: definitionOfDone };
+        if (!isDraftMode && needsCompletionOverride(checklists, status, availableStatuses)) {
           if (!window.confirm(t("taskDetails.confirmIncomplete"))) return;
           taskData.force = true;
         }

@@ -3,7 +3,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { needsCompletionOverride } from "../core/task-completion.ts";
 import { serializeTask } from "../markdown/serializer.ts";
+import { taskRow } from "../server/task-rows.ts";
 import type { Task } from "../types/index.ts";
 import { createUniqueTestDir, initializeTestProject, safeCleanup } from "./test-utils.ts";
 
@@ -60,6 +62,27 @@ describe("Core.moveTasksToStatus", () => {
 		expect((await core.fs.loadTask(open.id))?.status).toBe("To Do");
 		await core.reorderTask({ ...move, orderedTaskIds: [open.id, ready.id], force: true });
 		expect((await core.fs.loadTask(open.id))?.status).toBe("Done");
+	});
+
+	it("refuses a card whose only open item is in the Definition of Done, as its browser row shows", async () => {
+		const { task: open } = await core.createTaskFromInput({
+			title: "Open",
+			acceptanceCriteria: [{ text: "Review", checked: true }],
+			definitionOfDoneAdd: ["Tests pass"],
+		});
+		const needsOverride = async () => {
+			const [card] = await core.queryTasks({ refreshCrossBranch: false });
+			return needsCompletionOverride(taskRow(card as Task), "Done", ["To Do", "Done"], "To Do");
+		};
+		const move = { taskIds: [open.id], targetStatus: "Done", autoCommit: false };
+		expect(await needsOverride()).toBe(true);
+		const refused = await core.moveTasksToStatus(move);
+		expect(refused.movedTasks).toEqual([]);
+		expect(refused.failures[0]?.reason).toContain("Unchecked Definition of Done items: 1.");
+
+		await core.editTaskOrDraft(open.id, { checkDefinitionOfDone: [1] }, false);
+		expect(await needsOverride()).toBe(false);
+		expect((await core.moveTasksToStatus(move)).movedTasks.map((task) => task.id)).toEqual([open.id]);
 	});
 
 	it("moves every task to the target status", async () => {

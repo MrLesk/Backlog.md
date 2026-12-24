@@ -52,7 +52,8 @@ interface TaskColumnProps {
   onBatchMove?: (targetStatus: string, targetMilestone?: string | null) => void;
   isSelectionDragging?: boolean;
   onSelectionDragChange?: (active: boolean) => void;
-  onQuickCreateTask?: (status: string, title: string, targetMilestone?: string | null) => Promise<void>;
+  /** Resolves to whether the task was created. */
+  onQuickCreateTask?: (status: string, title: string, targetMilestone?: string | null) => Promise<boolean>;
 }
 
 type CreatedDateSortDirection = 'asc' | 'desc';

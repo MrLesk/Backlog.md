@@ -133,6 +133,7 @@ Use the document ID for a managed record or the exact path under the configured 
 | Check AC    | `backlog task edit 7 --check-ac 1` (marks AC #1 as done) |
 | Check DoD   | `backlog task edit 7 --check-dod 1` (marks DoD #1 as done) |
 | Check multiple ACs | `backlog task edit 7 --check-ac 1,3` or `backlog task edit 7 --check-ac 1 --check-ac 3` |
+| Check multiple DoD items | `backlog task edit 7 --check-dod 1,3` or `backlog task edit 7 --check-dod 1 --check-dod 3` |
 | Uncheck AC  | `backlog task edit 7 --uncheck-ac 3` (marks AC #3 as not done) |
 | Uncheck DoD | `backlog task edit 7 --uncheck-dod 3` (marks DoD #3 as not done) |
 | Mixed AC operations | `backlog task edit 7 --check-ac 1 --uncheck-ac 2 --remove-ac 4` |
@@ -162,9 +163,9 @@ For assignees, `-a` replaces the whole list and `--clear-assignees` removes ever
 
 Copies of a task, document or decision on different branches count as one record when they share Git history, or when they have the same ID and the same creation time to the second. A squash merge or an amended commit that also edits the file therefore keeps one record. Two separate creations or two files claiming one ID in one checkout can make a lookup ambiguous. Use `backlog doctor` to locate the files. Check each branch before choosing what to repair.
 
-The last configured status marks a task as finished. Backlog checks acceptance criteria after applying the other changes in the same command. For example, `backlog task edit 7 --check-ac 1,3 -s Done` succeeds if those are the last open criteria and Done is the final status. A refused edit leaves that task unchanged. A batch still applies to eligible tasks.
+The last configured status marks a task as finished. Backlog checks acceptance criteria and Definition of Done items after applying the other changes in the same command. For example, `backlog task edit 7 --check-ac 1,3 --check-dod 2 -s Done` succeeds if those are the last open items and Done is the final status. A refused edit leaves that task unchanged. A batch still applies to eligible tasks.
 
-To finish deliberately with open criteria, add `--force` to `task edit`, `task create`, or `draft promote`. The open criteria stay unchecked. Interactive editors and boards ask for confirmation.
+To finish deliberately with open items, add `--force` to `task edit`, `task create`, or `draft promote`. The open items stay unchecked. Interactive editors, forms and boards ask for confirmation. A task created in the final status starts with the project's Definition of Done defaults unchecked, so `task create` needs `--force` too unless you pass `--no-dod-defaults`.
 
 During periodic cleanup, Archive moves finished tasks to `backlog/completed/` (`backlog task list --completed`); Archive also moves unfinished canceled, parked, or invalid work to `backlog/archive/tasks/` (`backlog task list --archived`) at any time. Both keep the task ID, its record, and every dependency and reference to it. Off-board tasks stay readable with `backlog task view`, where the status line ends in `(archived)`, and they are read-only. A dependency on an off-board task counts as satisfied only when that task is in the final status.
 

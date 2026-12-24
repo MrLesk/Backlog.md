@@ -319,7 +319,8 @@ export const fr = {
 	"taskDetails.confirmDeleteCompleted":
 		"Supprimer définitivement la tâche terminée « {title} » de l’historique du projet ? Cette action est irréversible.",
 	"taskDetails.demoteToDraft": "Rétrograder en brouillon",
-	"taskDetails.confirmIncomplete": "Certains critères d’acceptation ne sont pas cochés. Terminer quand même ?",
+	"taskDetails.confirmIncomplete":
+		"Certains critères d’acceptation ou éléments de la définition de terminé ne sont pas cochés. Terminer quand même ?",
 	"taskDetails.confirmDemote":
 		"Rétrograder « {title} » en brouillon ? Elle sera déplacée dans le dossier des brouillons.",
 	"taskDetails.confirmArchive":

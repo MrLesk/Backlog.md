@@ -1552,7 +1552,7 @@ export async function renderBoardTui(
 				openConfirmPopup({
 					screen,
 					title: "Confirm completion",
-					message: "Some acceptance criteria are unchecked. Finish anyway?",
+					message: "Some acceptance criteria or Definition of Done items are unchecked. Finish anyway?",
 				}),
 			);
 			if (confirmed) return true;

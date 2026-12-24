@@ -73,6 +73,8 @@ export interface ElementInterface {
 	getScroll?(): number;
 	getScrollHeight?(): number;
 	getLines: () => string[];
+	/** The lines after wrapping to the width of the element. */
+	getScreenLines: () => string[];
 	width?: number | string;
 	height?: number | string;
 	top?: number | string;

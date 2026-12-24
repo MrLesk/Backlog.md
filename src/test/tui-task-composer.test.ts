@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { TaskCompletionConflict } from "../core/task-completion.ts";
 import { parseFrontmatter } from "../markdown/frontmatter.ts";
 import type { Task, TaskCreateInput } from "../types/index.ts";
 import { getCreatedTaskBoardOutcome, renderBoardTui, upsertBoardTask } from "../ui/board.ts";
@@ -69,6 +70,7 @@ type TestWidget = {
 	children?: unknown[];
 	getCursor?: () => { x: number; y: number };
 	setCursor?: (x: number, y: number) => void;
+	getScreenLines?: () => string[];
 	getValue?: () => string;
 	height?: number;
 	hidden?: boolean;
@@ -1229,6 +1231,59 @@ describe("TUI task composer interaction", () => {
 
 			expect(await withTimeout(resultPromise, "composer discard", 1000)).toBeNull();
 			expect(writes).toBe(0);
+		} finally {
+			screen.destroy();
+		}
+	});
+
+	it("asks before creating a finished task with open items and keeps the form when declined", async () => {
+		const screen = createScreen({ smartCSR: false });
+		Object.defineProperty(screen, "width", { configurable: true, value: 100, writable: true });
+		Object.defineProperty(screen, "height", { configurable: true, value: 30, writable: true });
+		const eventScreen = screen as unknown as { focused?: TestWidget; children?: unknown[] };
+		// Enough open items to wrap the question over more lines than a short one needs.
+		const openItems = Array.from({ length: 12 }, (_, index) => ({ index: index + 1, text: "Check", checked: false }));
+		const refusal = new TaskCompletionConflict(
+			task({ acceptanceCriteriaItems: openItems, definitionOfDoneItems: openItems }),
+			"Done",
+		);
+		const findQuestion = () => collectWidgets(eventScreen).find((widget) => widget.content === refusal.prompt);
+		const attempts: TaskCreateInput[] = [];
+		try {
+			const resultPromise = openTaskComposer({
+				screen,
+				statuses: ["To Do", "Done"],
+				initialStatus: "Done",
+				persist: async (input) => {
+					attempts.push(input);
+					if (!input.force) throw refusal;
+					return task({ title: input.title, status: input.status });
+				},
+			});
+			await settleComposerFocus();
+			const widgets = collectWidgets(eventScreen);
+			const title = widgets.find((widget) => widget.options?.label === " Title ");
+			const create = widgets.find((widget) => widget.content === "Create task");
+			typeText(eventScreen.focused, "Release");
+
+			clickWidget(create);
+			await settleComposerFocus();
+			const question = findQuestion();
+			expect(question?.getScreenLines?.().length).toBeGreaterThan(3);
+			expect(question?.height).toBe(question?.getScreenLines?.().length);
+			pressKey(eventScreen.focused, "n", "n");
+			await settleComposerFocus();
+			expect(findQuestion()).toBeUndefined();
+			expect(eventScreen.focused).toBe(create);
+			expect(title?.getValue?.()).toBe("Release");
+			expect(collectWidgets(eventScreen).some((widget) => widget.content === " Creating task...")).toBe(false);
+			expect(attempts).toHaveLength(1);
+
+			pressKey(eventScreen.focused, "enter", "\r");
+			await settleComposerFocus();
+			pressKey(eventScreen.focused, "y", "y");
+			expect((await withTimeout(resultPromise, "confirmed composer creation", 1000))?.status).toBe("Done");
+			expect(attempts.at(-1)).toEqual({ title: "Release", status: "Done", force: true });
 		} finally {
 			screen.destroy();
 		}
