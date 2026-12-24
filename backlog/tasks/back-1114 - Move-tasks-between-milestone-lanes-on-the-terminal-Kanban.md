@@ -1,13 +1,14 @@
 ---
 id: BACK-1114
 title: Move tasks between milestone lanes on the terminal Kanban
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24T14:53:10Z'
-updated_date: '2026-12-24T15:25:52Z'
+updated_date: '2026-12-24T15:34:21Z'
 field_updated_at:
   content: '2026-12-24T15:25:52.060Z'
+  status: '2026-12-24T15:34:21.998Z'
 labels:
   - tui
 dependencies:
@@ -30,6 +31,9 @@ workflow_history:
     status: In Progress
   - at: '2026-12-24T15:25:52Z'
     checked: {ac: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], dod: [1, 2, 3]}
+  - at: '2026-12-24T15:34:21Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
