@@ -54,6 +54,8 @@ interface TasksPageProps {
 	isLoading: boolean;
 	loadError?: Error | null;
 	hideEmptyColumns: boolean;
+	/** Each board column scrolls on its own. Milestone lanes stack several boards, so they keep scrolling together. */
+	scrollBoardColumns: boolean;
 	dateFormat?: string;
 	onOpenTask: (task: Task) => void;
 	onNewTask: () => void;
@@ -95,6 +97,7 @@ export default function TasksPage({
 	isLoading,
 	loadError,
 	hideEmptyColumns,
+	scrollBoardColumns,
 	dateFormat,
 	onOpenTask,
 	onNewTask,
@@ -269,6 +272,7 @@ export default function TasksPage({
 	const showStateTabs = layout === "list" && canWrite;
 	const showQuickChips = layout !== "flow" && !isFilterPanelOpen && !effectiveLoading && sourceTasks.length > 0;
 
+	const columnsScroll = scrollBoardColumns && layout === "board" && laneMode === "none";
 	const renderBoard = () => (
 		<Board
 			tasks={tasks}
@@ -286,6 +290,7 @@ export default function TasksPage({
 			focusMilestone={Boolean(filters.milestone)}
 			availablePriorities={availablePriorities}
 			hideEmptyColumns={hideEmptyColumns}
+			scrollColumns={columnsScroll}
 			dateFormat={dateFormat}
 			onCleanup={openCleanup}
 		/>
@@ -465,7 +470,7 @@ export default function TasksPage({
 							<p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("tasks.noTasksMatch")}</p>
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}
-						<div hidden={showsNoMatches} className="flex grow flex-col">
+						<div hidden={showsNoMatches} className={`flex grow flex-col ${columnsScroll ? "md:min-h-0" : ""}`}>
 							{layout === "flow" ? (
 								!effectiveLoading && !showsEmptyOnboarding && (
 									<TaskFlowView

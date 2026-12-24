@@ -9,17 +9,24 @@ import StatusMark from "./StatusMark";
 /** The row of columns. It scrolls sideways when the columns do not fit. */
 export function BoardColumnGrid({
 	stackOnMobile = false,
+	scrollColumns = false,
 	children,
 }: {
 	/** Puts the columns under each other on a phone. */
 	stackOnMobile?: boolean;
+	/**
+	 * From md up, keeps every column within the height of the row so its cards can scroll on their own. A window too low
+	 * for the minimum height scrolls the page instead.
+	 */
+	scrollColumns?: boolean;
 	children: ReactNode;
 }) {
 	return (
 		<div
 			className={`grid grow items-start gap-3 overflow-x-auto pb-3
 				auto-cols-[minmax(13rem,1fr)] sm:auto-cols-[minmax(15rem,1fr)] lg:auto-cols-[minmax(16.5rem,1fr)]
-				${stackOnMobile ? "grid-cols-1 sm:grid-cols-none sm:grid-flow-col" : "grid-flow-col"}`}
+				${stackOnMobile ? "grid-cols-1 sm:grid-cols-none sm:grid-flow-col" : "grid-flow-col"}
+				${scrollColumns ? "md:min-h-64 md:grid-rows-[minmax(0,1fr)] md:*:max-h-full" : ""}`}
 		>
 			{children}
 		</div>

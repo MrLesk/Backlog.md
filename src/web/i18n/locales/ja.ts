@@ -643,6 +643,7 @@ export const ja = {
 	"settings.portRangeError": "ポートは 1 から 65535 の間で指定してください",
 	"settings.autoOpenBrowser": "ブラウザを自動で開く",
 	"settings.hideEmptyColumns": "空のカラムを非表示",
+	"settings.scrollBoardColumns": "ボードのカラムを個別にスクロール",
 	"settings.advancedSection": "詳細設定",
 	"settings.maxColumnWidth": "最大カラム幅",
 	"settings.zeroPaddedIds": "ゼロ埋め ID",

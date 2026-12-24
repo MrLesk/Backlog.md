@@ -643,6 +643,7 @@ export const es = {
 	"settings.portRangeError": "El puerto debe estar entre 1 y 65535",
 	"settings.autoOpenBrowser": "Abrir navegador automáticamente",
 	"settings.hideEmptyColumns": "Ocultar columnas vacías",
+	"settings.scrollBoardColumns": "Desplazar las columnas del tablero por separado",
 	"settings.advancedSection": "Avanzado",
 	"settings.maxColumnWidth": "Ancho máximo de columna",
 	"settings.zeroPaddedIds": "IDs con ceros a la izquierda",

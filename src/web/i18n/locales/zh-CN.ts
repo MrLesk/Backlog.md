@@ -637,6 +637,7 @@ export const zhCN = {
 	"settings.portRangeError": "端口必须在 1 到 65535 之间",
 	"settings.autoOpenBrowser": "自动打开浏览器",
 	"settings.hideEmptyColumns": "隐藏空列",
+	"settings.scrollBoardColumns": "看板各列独立滚动",
 	"settings.advancedSection": "高级",
 	"settings.maxColumnWidth": "最大列宽",
 	"settings.zeroPaddedIds": "ID 前导补零",

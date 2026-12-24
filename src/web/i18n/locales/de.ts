@@ -644,6 +644,7 @@ export const de = {
 	"settings.portRangeError": "Port muss zwischen 1 und 65535 liegen",
 	"settings.autoOpenBrowser": "Browser automatisch öffnen",
 	"settings.hideEmptyColumns": "Leere Spalten ausblenden",
+	"settings.scrollBoardColumns": "Board-Spalten einzeln scrollen",
 	"settings.advancedSection": "Erweitert",
 	"settings.maxColumnWidth": "Maximale Spaltenbreite",
 	"settings.zeroPaddedIds": "IDs mit führenden Nullen",

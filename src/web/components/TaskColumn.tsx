@@ -43,6 +43,8 @@ interface TaskColumnProps {
   targetMilestone?: string | null;
   /** Stacked milestone results keep empty drop targets and their add button in a single row. */
   compactEmptyOnMobile?: boolean;
+  /** The cards scroll below the column header; the row of columns limits the height (BoardColumnGrid scrollColumns). */
+  scrollCards?: boolean;
   priorityOrder?: string[];
   dateFormat?: string;
   selectedTaskIds?: string[];
@@ -111,6 +113,7 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
   laneId,
   targetMilestone,
   compactEmptyOnMobile,
+  scrollCards = false,
   priorityOrder,
   dateFormat,
   selectedTaskIds,
@@ -355,7 +358,10 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
         </>
       }
     >
-      <div ref={cardListRef} className={`space-y-2 ${headerOnlyOnMobile ? 'max-sm:hidden' : ''}`}>
+      <div ref={cardListRef} className={`space-y-2 ${headerOnlyOnMobile ? 'max-sm:hidden' : ''} ${
+        // The padding keeps the focus outline of the cards inside the scroll area.
+        scrollCards ? 'md:-m-1 md:min-h-0 md:overflow-y-auto md:p-1' : ''
+      }`}>
         {tasks.map((task, index) => (
           <div
             key={task.id}

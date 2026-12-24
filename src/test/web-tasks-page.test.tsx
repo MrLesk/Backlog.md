@@ -110,6 +110,7 @@ const renderTaskRoutes = (options: PageOptions) => {
 			availableTypes={options.types ?? TYPES}
 			isLoading={options.isLoading ?? false}
 			hideEmptyColumns={false}
+			scrollBoardColumns={false}
 			dateFormat={options.dateFormat}
 			onOpenTask={options.onOpenTask ?? (() => {})}
 			onNewTask={() => {}}

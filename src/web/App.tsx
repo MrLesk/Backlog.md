@@ -494,6 +494,7 @@ export function AppContent({
       isLoading={isLoading}
       loadError={loadError}
       hideEmptyColumns={config?.hideEmptyColumns ?? false}
+      scrollBoardColumns={config?.scrollBoardColumns ?? false}
       dateFormat={config?.dateFormat}
       onOpenTask={handleOpenTask}
       onNewTask={handleNewTask}
