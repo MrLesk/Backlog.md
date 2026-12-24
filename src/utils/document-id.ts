@@ -5,12 +5,17 @@ const DOCUMENT_PREFIX = "doc";
 
 type DocumentIdentity = { id: string };
 
-/** Plain Markdown files use the exact path printed by the document list. */
+/**
+ * Whether a path inside the docs or decisions folder can be a record. Plain Markdown files use the
+ * exact path printed by the document list. A file or folder whose name starts with a dot is skipped,
+ * because it belongs to another tool or is a backup, such as `.trash/` or `._Guide.md`. Pass the path
+ * relative to the docs or decisions folder: the project folder itself may be called `.backlog`.
+ */
 export function isDocumentFileSelector(selector: string): boolean {
 	return (
 		/\.md$/i.test(selector) &&
 		!selector.includes("\0") &&
-		selector.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+		selector.split("/").every((part) => part !== "" && !part.startsWith("."))
 	);
 }
 

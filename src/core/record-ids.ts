@@ -11,6 +11,7 @@ import {
 } from "../git/record-reader.ts";
 import { parseMarkdown } from "../markdown/parser.ts";
 import { type BacklogConfig, EntityType } from "../types/index.ts";
+import { isDocumentFileSelector } from "../utils/document-id.ts";
 import { buildGlobPattern, extractIdFromFilename } from "../utils/prefix-config.ts";
 import { taskFolders } from "./task-loader.ts";
 
@@ -74,13 +75,20 @@ async function currentIds(
 	return records.map((record) => record.id).filter(Boolean);
 }
 
-/** Every retained file holds its ID. Only active files in the selected
+function isHiddenFile(path: string, folders: string[]): boolean {
+	const folder = folders.find((candidate) => path.startsWith(`${candidate}/`));
+	return folder !== undefined && !isDocumentFileSelector(path.slice(folder.length + 1));
+}
+
+/** Every retained file holds its ID, also a hidden one that no list shows, so an existing
+ * link to that ID never opens a new record. Only active files in the selected
  * checkout set the position of a new task on that checkout's board. */
 function reserveFiles(
 	ids: Set<string>,
 	files: RecordFile[],
 	type: EntityType,
 	prefix: string,
+	folders: string[],
 	board?: { folder: string; positions: BoardOrder },
 ) {
 	const parsed = new Map<string, number | undefined>();
@@ -96,7 +104,8 @@ function reserveFiles(
 				const ordinal = Number(frontmatter.ordinal);
 				parsed.set(file.key, Number.isFinite(ordinal) ? ordinal : undefined);
 			} catch (error) {
-				if (!filenameId) throw new Error(`Cannot check the ID in ${file.path}.`, { cause: error });
+				if (!filenameId && !isHiddenFile(file.path, folders))
+					throw new Error(`Cannot check the ID in ${file.path}.`, { cause: error });
 			}
 		}
 		if (board && filenameId && posix.dirname(file.path) === board.folder)
@@ -126,8 +135,8 @@ export class RecordIds {
 			const { base, others, hasLinks } = await reader.occupiedFiles(tips, folders);
 			const ids = new Set<string>();
 			const positions: BoardOrder = new Map();
-			reserveFiles(ids, base, type, prefix, { folder: `${this.fs.backlogDirName}/tasks`, positions });
-			reserveFiles(ids, others, type, prefix);
+			reserveFiles(ids, base, type, prefix, folders, { folder: `${this.fs.backlogDirName}/tasks`, positions });
+			reserveFiles(ids, others, type, prefix, folders);
 			this.cache = { key, ids: [...ids], positions, hasLinks };
 		}
 		return this.cache;
@@ -183,7 +192,8 @@ export class RecordIds {
 				for (const [file, ordinal] of stored.positions) positions.set(file, ordinal);
 				for (const file of changes.removed) positions.delete(file);
 			}
-			reserveFiles(ids, changes.files, type, prefix, local ? { folder: `${directory}/tasks`, positions } : undefined);
+			const board = local ? { folder: `${directory}/tasks`, positions } : undefined;
+			reserveFiles(ids, changes.files, type, prefix, folders, board);
 		}
 		return { ids: [...ids], positions };
 	}

@@ -4433,7 +4433,7 @@ function registerRecordCommands(parent: Command) {
 		],
 	})
 		.description("write guidance others can reuse across tasks")
-		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths and .. are rejected)")
+		.option("-p, --path <path>", "subdirectory under backlog/docs (absolute paths, hidden folders and .. are rejected)")
 		.option(
 			"-l, --label <labels>",
 			"set document labels (comma-separated or repeatable)",
@@ -4478,7 +4478,10 @@ function registerRecordCommands(parent: Command) {
 		.option("--title <title>", "update document title")
 		.option("--content <content>", "replace the body with nonblank Markdown")
 		.option("--clear-content", "erase the document body, cannot be combined with --content")
-		.option("-p, --path <path>", "move document under a docs-relative path (absolute paths and .. are rejected)")
+		.option(
+			"-p, --path <path>",
+			"move document under a docs-relative path (absolute paths, hidden folders and .. are rejected)",
+		)
 		.option("-l, --label <labels>", "replace all labels", createMultiValueAccumulator())
 		.option("--add-label <labels>", "add labels without replacing others", createMultiValueAccumulator())
 		.option("--remove-label <labels>", "remove specific labels", createMultiValueAccumulator())

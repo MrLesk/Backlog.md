@@ -247,7 +247,7 @@ describe("worktree task refresh", () => {
 
 	it("keeps numbers from staged, unstaged and ignored files when allocating across checkouts", async () => {
 		const { main, sibling } = await setupPair();
-		await Bun.write(join(sibling.fs.docsDir, ".hidden", "rules.MD"), "---\nid: doc-12\ntitle: Policy\n---\n");
+		await Bun.write(join(sibling.fs.docsDir, "policies", "rules.MD"), "---\nid: doc-12\ntitle: Policy\n---\n");
 		await $`git add backlog/docs`.cwd(WORKTREE_DIR).quiet();
 		await Bun.write(join(sibling.fs.decisionsDir, "data store.md"), "---\nid: decision-18\ntitle: Storage\n---\n");
 		await Bun.write(join(WORKTREE_DIR, ".gitignore"), "backlog/tasks/*.md\n");

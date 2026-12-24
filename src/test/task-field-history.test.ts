@@ -198,6 +198,12 @@ ${body}
 			join(core.fs.docsDir, "hidden.md"),
 			"---\nid: doc-7\nexclude-from-backlog: true\n---\n# Branch note\n",
 		);
+		await Bun.write(join(core.fs.docsDir, ".trash", "Design.md"), "---\nid: doc-4\ntitle: Branch backup\n---\n");
+		await Bun.write(join(core.fs.docsDir, ".trash", "broken.md"), "---\nid: [doc-5\n---\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, ".old.md"),
+			"---\nid: decision-12\ntitle: Branch backup\nstatus: accepted\n---\n",
+		);
 		await commit(3, "Done");
 		await $`git switch main`.cwd(dir).quiet();
 		const read = core.fs.listTasks;
@@ -219,7 +225,8 @@ ${body}
 		expect(await core.fs.listDocuments()).toEqual([]);
 		expect(await core.fs.listDecisions()).toEqual([]);
 		expect((await core.createDocumentFromInput({ title: "Local" })).id).toBe("doc-8");
-		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-10");
+		// No list shows the committed hidden decision-12, but its number is not given to a new record.
+		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-13");
 	});
 
 	it.skipIf(process.platform === "win32")(

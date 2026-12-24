@@ -70,13 +70,46 @@ describe("Docs recursive listing and ID generation", () => {
 		}
 	});
 
-	it("uses the filename as the title when a headerless file has no heading or stem", async () => {
+	it("skips hidden files and folders in documents and decisions, also in the archive", async () => {
 		const core = new Core(TEST_DIR);
-		const file = join(core.filesystem.docsDir, ".md");
-		await writeFile(file, "Before");
-		const saved = await core.updateDocumentFromInput({ id: "./.md", content: "After" }, false);
-		expect(saved.title).toBe(".md");
-		expect(await readFile(file, "utf8")).toBe("---\ntitle: .md\n---\nAfter");
+		const { docsDir, decisionsDir, archiveDocsDir } = core.filesystem;
+		const guide = await core.createDocumentFromInput({ title: "Guide" });
+		const choice = await core.createDecisionFromInput({ title: "Choice" });
+		const guideCopy = await readFile(join(docsDir, "Guide.md"), "utf8");
+		await mkdir(join(docsDir, ".trash"), { recursive: true });
+		await mkdir(archiveDocsDir, { recursive: true });
+		await writeFile(join(docsDir, ".Guide.md"), guideCopy);
+		await writeFile(join(docsDir, ".trash", "Guide.md"), guideCopy);
+		await writeFile(join(archiveDocsDir, ".Guide.md"), guideCopy);
+		await writeFile(join(decisionsDir, ".Choice.md"), await readFile(join(decisionsDir, "Choice.md"), "utf8"));
+		// macOS writes such binary side files next to a file on some drives.
+		await writeFile(join(docsDir, "._Guide.md"), new Uint8Array([0, 5, 22, 7, 255, 254]));
+
+		expect((await core.getDocument(guide.id))?.path).toBe("Guide.md");
+		expect((await core.getDecision(choice.id))?.path).toBe("Choice.md");
+		expect((await core.createDocumentFromInput({ title: "Next" })).id).toBe("doc-2");
+	});
+
+	it("saves a title that starts with a dot under a visible filename", async () => {
+		const core = new Core(TEST_DIR);
+		expect(await core.createDocumentFromInput({ title: ".NET upgrade guide" })).toMatchObject({
+			title: ".NET upgrade guide",
+			path: "NET-upgrade-guide.md",
+		});
+		expect(await core.createDecisionFromInput({ title: "(.NET) 10 for the backend" })).toMatchObject({
+			title: "(.NET) 10 for the backend",
+			path: "NET-10-for-the-backend.md",
+		});
+		expect((await core.createDocumentFromInput({ title: "..." })).path).toBe("untitled.md");
+	});
+
+	it("refuses to create a document in a hidden folder or move one there", async () => {
+		const core = new Core(TEST_DIR);
+		const message = "Document path cannot include the hidden folder .private.";
+		await expect(core.createDocumentFromInput({ title: "Notes", path: "team/.private" })).rejects.toThrow(message);
+		const guide = await core.createDocumentFromInput({ title: "Guide" });
+		await expect(core.updateDocumentFromInput({ id: guide.id, path: ".private" })).rejects.toThrow(message);
+		expect(await readdir(core.filesystem.docsDir)).toEqual(["Guide.md"]);
 	});
 
 	it("shows a Markdown file that starts with a horizontal rule", async () => {
@@ -276,5 +309,15 @@ External content
 		const docs = await core.filesystem.listDocuments();
 		expect(docs.some((doc) => doc.id === "doc-99")).toBe(true);
 		expect((await core.createDocumentFromInput({ title: "Next document" })).id).toBe("doc-100");
+	});
+
+	itIfSymlinks("reads a visible link to a hidden folder outside docs", async () => {
+		const core = new Core(TEST_DIR);
+		const shared = join(TEST_DIR, ".shared-docs");
+		await mkdir(shared);
+		await writeFile(join(shared, "Guide.md"), "# Shared guide\n");
+		await mkdir(core.filesystem.docsDir, { recursive: true });
+		await symlink(shared, join(core.filesystem.docsDir, "shared"));
+		expect((await core.getDocument("./shared/Guide.md"))?.title).toBe("Shared guide");
 	});
 });
