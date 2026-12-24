@@ -1,6 +1,6 @@
 import { type FSWatcher, watch } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { FileSystem } from "../file-system/operations.ts";
 import { checkoutVersion } from "../file-system/stable-read.ts";
 import { parseDecision, parseDocument } from "../markdown/parser.ts";
@@ -9,6 +9,7 @@ import type { BacklogConfig, Decision, Document, Task, TaskListFilter } from "..
 import { watchConfigFile } from "../utils/config-watcher.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
 import { documentIdsEqual, documentStoreKey, isDocumentFileSelector } from "../utils/document-id.ts";
+import { isWithin } from "../utils/path-within.ts";
 import { normalizeTaskId, taskIdsEqual } from "../utils/task-path.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { applyTaskFilters } from "../utils/task-search.ts";
@@ -79,6 +80,23 @@ function watchedDocumentPath(docsDir: string, absolutePath: string, relativePath
 		return isDocumentFileSelector(path) ? path : null;
 	} catch {
 		return null;
+	}
+}
+
+/**
+ * The paths in `directory` whose changes no watcher reports, because they lie somewhere else: links, and the Markdown
+ * files of a folder below `docsDir` that is reached through a link.
+ */
+async function linkedPaths(directory: string, docsDir: string): Promise<string[]> {
+	try {
+		const behindLink = isWithin(docsDir, directory) && !isWithin(await realpath(docsDir), await realpath(directory));
+		const entries = await readdir(directory, { withFileTypes: true });
+		return entries
+			.filter((entry) => entry.isSymbolicLink() || (behindLink && isDocumentFileSelector(entry.name)))
+			.map((entry) => join(directory, entry.name));
+	} catch {
+		// A folder such as `completed` need not exist.
+		return [];
 	}
 }
 
@@ -764,34 +782,47 @@ export class ContentStore {
 	}
 
 	/** Some systems omit rename or unlink events, especially for files created
-	 * with a hard link. Check directory membership without reopening every task. */
+	 * with a hard link. Check directory membership without reopening every task.
+	 * A watcher does not report a change behind a link, so also check the times of linked files and folders. */
 	private async checkWatchedDirectories(epoch: number): Promise<WatchHandle> {
 		const fs = this.filesystem;
 		const taskDirs = [fs.tasksDir, fs.completedTasksDir, fs.archiveTasksDir];
 		const versions = new Map<string, bigint>();
-		const changed = async (directory: string) => {
-			const time = await stat(directory, { bigint: true }).then(
-				(info) => info.mtimeNs,
+		const linked = new Map<string, string[]>();
+		const timeChanged = async (path: string) => {
+			const time = await stat(path, { bigint: true }).then(
+				// A linked file that is not Markdown holds no record. A log, for example, may change all the time.
+				(info) => (info.isDirectory() || isDocumentFileSelector(basename(path)) ? info.mtimeNs : 0n),
 				() => -1n,
 			);
-			const previous = versions.get(directory);
-			versions.set(directory, time);
+			const previous = versions.get(path);
+			versions.set(path, time);
 			return previous !== undefined && previous !== time;
 		};
-		await Promise.all([...taskDirs, fs.docsDir, fs.decisionsDir].map(changed));
+		const anyTimeChanged = async (paths: string[]) => (await Promise.all(paths.map(timeChanged))).includes(true);
+		const changed = async (directories: string[]) => {
+			const directoryChanged = await anyTimeChanged(directories);
+			// Links come and go only when a directory changes, so list them again only then. Forget every list,
+			// because a directory that is replaced by a link changes only its parent.
+			if (directoryChanged) linked.clear();
+			for (const directory of directories)
+				if (!linked.has(directory)) linked.set(directory, await linkedPaths(directory, fs.docsDir));
+			const linkedChanged = await anyTimeChanged(directories.flatMap((directory) => linked.get(directory) ?? []));
+			return directoryChanged || linkedChanged;
+		};
+		await changed([...taskDirs, fs.docsDir, fs.decisionsDir]);
 		let busy = false;
 		const timer = setInterval(() => {
 			if (busy || !this.initialized || !this.isRootWatcherCurrent(epoch)) return;
 			busy = true;
 			void this.enqueueRoot(epoch, async () => {
-				if ((await Promise.all(taskDirs.map(changed))).some(Boolean)) await this.refreshTasksFromDisk(undefined, epoch);
-				if (await changed(fs.decisionsDir)) await this.refreshDecisionsFromDisk(undefined, epoch);
+				if (await changed(taskDirs)) await this.refreshTasksFromDisk(undefined, epoch);
+				if (await changed([fs.decisionsDir])) await this.refreshDecisionsFromDisk(undefined, epoch);
 				const docs = new Set([
 					fs.docsDir,
 					...this.cachedDocuments.map((doc) => dirname(join(fs.docsDir, doc.path ?? ""))),
 				]);
-				if ((await Promise.all([...docs].map(changed))).some(Boolean))
-					await this.refreshDocumentsFromDisk(undefined, epoch);
+				if (await changed([...docs])) await this.refreshDocumentsFromDisk(undefined, epoch);
 			}).finally(() => {
 				busy = false;
 			});
