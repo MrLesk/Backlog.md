@@ -1431,6 +1431,20 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.click(1, 2);
 			await harness.waitFor(() => !harness.getText().includes("First card detailed body"));
 
+			// Click the title of the task popup and of the help popup -> popup stays open -> Escape still closes it
+			for (const [key, title] of [
+				[KEY_SEQUENCES.enter, "First Kanban card"],
+				["?", "Keyboard Shortcuts"],
+			] as const) {
+				harness.typeText(key);
+				await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
+				const { x, y } = findText(harness, title);
+				harness.click(x, y);
+				await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
+				harness.press("escape");
+				await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));
+			}
+
 			// Typing numbers into Kanban search input must NOT trigger 1-9 tab jumps
 			harness.typeText("/");
 			await harness.waitFor(() => harness.getText().includes("(Live search)"));

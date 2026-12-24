@@ -2202,6 +2202,8 @@ export async function createTaskPopup(
 		width: "100%",
 		height: "100%",
 		mouse: true,
+		// A click on the popup's border or title lands here too. It must not take the keyboard from the popup.
+		autoFocus: false,
 		style: useTranslucentDim ? { bg: "#000000", transparent: true, opacity: 0.45 } : { bg: "default" },
 	}) as BoxInterface;
 
