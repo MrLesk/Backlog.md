@@ -10,7 +10,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
-import { ApiError, type DocumentWithDetail, isAmbiguousIdConflict } from "../lib/api";
+import { ApiError, type DocumentWithDetail, isAmbiguousIdConflict, isRecordChangedError } from "../lib/api";
 import { APP_PAGES, localizedAppPage } from "../lib/app-pages";
 import { projectPageBase } from "../lib/workspace";
 import { documentUrlPath } from "../utils/urlHelpers";
@@ -19,6 +19,7 @@ import AmbiguousIdNotice from "./AmbiguousIdNotice";
 import ChipInput from "./ChipInput";
 import MarkdownEditor from "./MarkdownEditor";
 import MermaidMarkdown from "./MermaidMarkdown";
+import NewerVersionNotice from "./NewerVersionNotice";
 import { EditorFailureNotice, useOpenInEditor } from "./OpenInEditor";
 import {
 	ArchivedLabel,
@@ -49,7 +50,8 @@ interface DocumentationDetailProps {
 }
 
 type DocumentChanges = Omit<DocumentUpdateInput, "id" | "selectorKind">;
-type EditFields = Pick<DocumentChanges, "title" | "content" | "path">;
+/** The fields typed so far. `expectedRevision` is the version of the file they belong to. */
+type EditFields = Pick<DocumentChanges, "title" | "content" | "path" | "expectedRevision">;
 
 const FIELD_CLASS = "w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus-ring";
 
@@ -155,7 +157,7 @@ function DocumentSession({
 	const [moveError, setMoveError] = useState("");
 	const writing = useRef(false);
 	const mounted = useRef(false);
-	const revision = useRef(0);
+	const latestRead = useRef(0);
 	const [saveError, setSaveError] = useState("");
 	const [savedTitle, setSavedTitle] = useState("");
 	const editor = useOpenInEditor(identity);
@@ -189,12 +191,12 @@ function DocumentSession({
 
 	useEffect(() => {
 		if (creating || !identity) return;
-		const read = ++revision.current;
+		const read = ++latestRead.current;
 		let active = true;
 		apiClient
 			.fetchDoc(identity, kind)
 			.then((updated) => {
-				if (!active || read !== revision.current) return;
+				if (!active || read !== latestRead.current) return;
 				if (!matchesDocument(updated, identity, kind)) {
 					setReadError(new ApiError(documentNotFoundMessage(identity), 404));
 					return;
@@ -204,7 +206,7 @@ function DocumentSession({
 				setReadError(null);
 			})
 			.catch((error: Error) => {
-				if (!active || read !== revision.current) return;
+				if (!active || read !== latestRead.current) return;
 				// An ambiguous or missing ID must never keep an earlier record's actions on screen.
 				setReadError(error);
 			});
@@ -237,6 +239,12 @@ function DocumentSession({
 	const dirty = editing && (Object.keys(input).length > 0 || (creating && newLabels.length > 0));
 	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
 	useLinkExitGuard(mayDiscard);
+	// During a save the live update can bring this page's own change before the answer arrives.
+	const outdated = !busy && changes?.expectedRevision !== undefined && changes.expectedRevision !== record?.revision;
+
+	function changeFields(fields: EditFields) {
+		setChanges((current) => ({ expectedRevision: record?.revision, ...current, ...fields }));
+	}
 
 	async function write(input: DocumentChanges, finishEditing: boolean) {
 		if (!writable || writing.current || (!record && !creating)) return;
@@ -251,11 +259,15 @@ function DocumentSession({
 						content,
 						...(newLabels.length > 0 && { labels: newLabels }),
 					})
-				: await apiClient.updateDoc(identity, input, kind);
+				: await apiClient.updateDoc(
+						identity,
+						{ ...input, expectedRevision: changes?.expectedRevision ?? record?.revision },
+						kind,
+					);
 			// The watcher can report the same change before the request returns. A GET started
 			// before this response does not supersede the server's answer to the write.
 			if (mounted.current) {
-				revision.current++;
+				latestRead.current++;
 				onLoaded(updated);
 				setReadError(null);
 				if (finishEditing) {
@@ -265,11 +277,20 @@ function DocumentSession({
 					if (creating || (updated.kind !== "file" && input.title && location.pathname !== next)) {
 						navigate(next, { replace: !creating, state: location.state });
 					}
+				} else {
+					// The labels are part of the file, so typed text now belongs to the version with the new labels.
+					setChanges((current) =>
+						current?.expectedRevision ? { ...current, expectedRevision: updated.revision } : current,
+					);
 				}
 			}
 			await onRefreshData();
 		} catch (error) {
-			if (mounted.current) setSaveError(error instanceof Error ? error.message : String(error));
+			if (mounted.current) {
+				setSaveError(error instanceof Error ? error.message : String(error));
+				// Read the changed file now instead of waiting for the live update.
+				if (isRecordChangedError(error)) setRetry((count) => count + 1);
+			}
 		} finally {
 			writing.current = false;
 			if (mounted.current) setBusy(false);
@@ -417,7 +438,7 @@ function DocumentSession({
 			>
 				{t("common.cancel")}
 			</Button>
-			<Button variant="primary" loading={busy} disabled={!trimmedTitle} onClick={saveText}>
+			<Button variant="primary" loading={busy} disabled={!trimmedTitle || outdated} onClick={saveText}>
 				{creating ? t("common.create") : t("common.save")}
 			</Button>
 		</>
@@ -458,7 +479,7 @@ function DocumentSession({
 						placeholder={labels.length ? "" : t("common.none")}
 						value={labels}
 						suggestions={availableLabels}
-						disabled={busy || archive.isArchiving}
+						disabled={busy || archive.isArchiving || outdated}
 						onChange={(next) => {
 							if (creating) setNewLabels(next);
 							else void write({ labels: next }, false);
@@ -482,7 +503,7 @@ function DocumentSession({
 						className={FIELD_CLASS}
 						placeholder={t("docs.topLevel")}
 						value={editingPath}
-						onChange={(event) => setChanges({ ...changes, path: event.target.value })}
+						onChange={(event) => changeFields({ path: event.target.value })}
 					/>
 				) : (
 					<span className="font-mono text-xs wrap-anywhere">{folder || t("docs.topLevel")}</span>
@@ -523,7 +544,18 @@ function DocumentSession({
 					</p>
 				)}
 				{editor.failure && <EditorFailureNotice failure={editor.failure} onDismiss={editor.dismiss} />}
-				{saveError && (
+				{outdated && (
+					<div className="sticky top-3 z-10">
+						<NewerVersionNotice
+							message={t("docs.newerVersion")}
+							onRefresh={() => {
+								setChanges({});
+								setSaveError("");
+							}}
+						/>
+					</div>
+				)}
+				{saveError && !outdated && (
 					<p role="alert" className="rounded-control border border-blocked bg-blocked-bg p-3 text-sm text-blocked">
 						{saveError}
 					</p>
@@ -533,7 +565,7 @@ function DocumentSession({
 					autoFocus={creating}
 					value={title}
 					placeholder={t("docs.titlePlaceholder")}
-					onChange={(value) => setChanges({ ...changes, title: value })}
+					onChange={(value) => changeFields({ title: value })}
 				/>
 			) : (
 				<h1 className="record-title">{title}</h1>
@@ -557,7 +589,8 @@ function DocumentSession({
 			{editing ? (
 				<MarkdownEditor
 					value={content}
-					onChange={(value) => setChanges({ ...changes, content: value })}
+					onChange={(value) => changeFields({ content: value })}
+					dirty={dirty}
 					height="65vh"
 					label={t("docs.bodyLabel")}
 					placeholder={t("docs.bodyPlaceholder")}

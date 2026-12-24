@@ -174,15 +174,30 @@ export class ApiError extends Error {
 	}
 }
 
-export function isCompletionConflict(error: unknown): boolean {
+/** A 409 answer can name its reason in `code`. */
+function hasConflictCode(error: unknown, code: string): boolean {
 	return (
 		error instanceof ApiError &&
 		error.status === 409 &&
 		!!error.data &&
 		typeof error.data === "object" &&
 		"code" in error.data &&
-		error.data.code === "UNCHECKED_CRITERIA"
+		error.data.code === code
 	);
+}
+
+export function isCompletionConflict(error: unknown): boolean {
+	return hasConflictCode(error, "UNCHECKED_CRITERIA");
+}
+
+/** The server refused to save a task or draft because its file has changed since the page read it. */
+export function isTaskChangedError(error: unknown): boolean {
+	return hasConflictCode(error, "TASK_CHANGED");
+}
+
+/** The server refused to save a document or decision because its file has changed since the page read it. */
+export function isRecordChangedError(error: unknown): boolean {
+	return hasConflictCode(error, "RECORD_CHANGED");
 }
 
 export class NetworkError extends Error {
@@ -201,7 +216,7 @@ async function toApiError(response: Response, fallbackMessage: string): Promise<
 	return new ApiError(message, response.status, response.statusText, data);
 }
 
-/** The document and decision endpoints answer 409 only when an ID matches more than one file. */
+/** Reading a document or decision answers 409 only when an ID matches more than one file. */
 export function isAmbiguousIdConflict(error: unknown): error is ApiError {
 	return error instanceof ApiError && error.status === 409;
 }

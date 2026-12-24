@@ -68,6 +68,7 @@ import { decisionMatchesAnswer, formatSourceQuestion, questionOwner } from "../u
 import { getDecisionStatusValues } from "../utils/decision-status.ts";
 import {
 	documentIdKey,
+	documentKey,
 	documentNotFoundMessage,
 	findDocumentBySelector,
 	isDocumentFileSelector,
@@ -586,7 +587,7 @@ function assertDecisionInput(input: DecisionCreateInput | DecisionUpdateInput, o
 		"title",
 		"status",
 		...DECISION_SECTION_KEYS,
-		...(operation === "update" ? ["supersededBy"] : []),
+		...(operation === "update" ? ["supersededBy", "expectedRevision"] : []),
 	]);
 	for (const [key, value] of Object.entries(input)) {
 		if (!allowed.has(key) || (value !== undefined && typeof value !== "string")) {
@@ -719,6 +720,14 @@ export class ContentRecordArchivedError extends RecordRefusedError {
 			`${words.sentenceStart} ${id} is archived. Archived ${words.plural} are read-only. Restore it first: ${words.cliCommand} restore ${id}`,
 		);
 		this.name = "ContentRecordArchivedError";
+	}
+}
+
+/** The file changed after the caller read it. Saving the caller's edits could remove the newer text. */
+export class ContentRecordChangedError extends RecordRefusedError {
+	constructor(kind: ContentRecordKind, id: string) {
+		super(`${CONTENT_RECORD_WORDS[kind].sentenceStart} ${id} has changed since it was read. Nothing was saved.`);
+		this.name = "ContentRecordChangedError";
 	}
 }
 
@@ -5109,6 +5118,7 @@ export class Core {
 		autoCommit?: boolean,
 	): Promise<Decision> {
 		assertDecisionInput(input, "update");
+		const { expectedRevision, ...changes } = input;
 		const update = async () => {
 			const config = await this.fs.loadConfig();
 			const library = await this.contentReader.read(input.supersededBy ? verificationConfig(config) : config, {
@@ -5117,7 +5127,10 @@ export class Core {
 			const existing = this.selectDecision(library, decisionId, "edit");
 			if (!existing) throw new DecisionNotFoundError(decisionNotFoundMessage(decisionId));
 			if (existing.archived) throw new ContentRecordArchivedError("decision", existing.id);
-			const fields = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
+			if (expectedRevision !== undefined && expectedRevision !== existing.revision) {
+				throw new ContentRecordChangedError("decision", existing.id);
+			}
+			const fields = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
 			const updated: Decision = {
 				...existing,
 				...fields,
@@ -5744,6 +5757,9 @@ export class Core {
 		rawInput: Omit<DocumentUpdateInput, "id" | "selectorKind">,
 		autoCommit?: boolean,
 	): Promise<Document> {
+		if (rawInput.expectedRevision !== undefined && rawInput.expectedRevision !== existingDoc.revision) {
+			throw new ContentRecordChangedError("document", documentKey(existingDoc));
+		}
 		const input = normalizeValidatedDocumentUpdateChanges(rawInput);
 
 		if (existingDoc.kind === "file") {

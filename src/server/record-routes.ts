@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { ASSET_MIME_TYPES } from "../core/assets.ts";
 import {
 	CONTENT_RECORD_WORDS,
+	ContentRecordChangedError,
 	type Core,
 	DecisionNotFoundError,
 	DocumentNotFoundError,
@@ -300,6 +301,7 @@ export class BrowserRecords {
 			const document = await core.updateDocumentFromInput({
 				id: docId,
 				selectorKind,
+				expectedRevision: body.expectedRevision,
 				content: body.content,
 				clearContent: body.clearContent,
 				title: body.title,
@@ -313,6 +315,9 @@ export class BrowserRecords {
 		} catch (error) {
 			if (error instanceof SyntaxError) {
 				return Response.json({ error: "Invalid request payload" }, { status: 400 });
+			}
+			if (error instanceof ContentRecordChangedError) {
+				return Response.json({ error: error.message, code: "RECORD_CHANGED" }, { status: 409 });
 			}
 			if (isAmbiguousIdError(error) || isTaskLockError(error)) {
 				return Response.json({ error: error.message }, { status: 409 });
@@ -439,6 +444,9 @@ export class BrowserRecords {
 	private decisionMutationError(error: unknown, fallbackMessage: string): Response {
 		if (error instanceof SyntaxError) {
 			return Response.json({ error: "Invalid JSON decision update" }, { status: 400 });
+		}
+		if (error instanceof ContentRecordChangedError) {
+			return Response.json({ error: error.message, code: "RECORD_CHANGED" }, { status: 409 });
 		}
 		if (isAmbiguousIdError(error) || isTaskLockError(error) || error instanceof AmbiguousDecisionSectionError) {
 			return Response.json({ error: error.message }, { status: 409 });

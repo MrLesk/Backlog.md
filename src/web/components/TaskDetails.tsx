@@ -14,7 +14,7 @@ import { type TaskDetail, taskDependencyGraph } from "../../core/task-detail";
 import { getTaskCapabilities, isDraftTaskRecord } from "../../core/task-lifecycle";
 import { commentInputError } from "../../utils/task-comment";
 import { isExpandedCombobox } from "./Modal";
-import { ApiError, type BrowserTaskDetail, isCompletionConflict, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
+import { ApiError, type BrowserTaskDetail, isCompletionConflict, isTaskChangedError, type TaskUpdateRequest, NetworkError, readDemotionFailureCause, readMovedFailureState } from "../lib/api";
 import type { ReportDependencyCleanup } from "../hooks/useDependencyCleanupNotice";
 import { useTheme } from "../contexts/ThemeContext";
 import { useI18n } from "../contexts/I18nContext";
@@ -22,6 +22,7 @@ import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useRecordLinkIndices } from "../contexts/TaskIdIndexContext";
 import { TaskChecklistSection, TaskComments, TaskTextSection } from "./TaskSections";
 import { ProgressRing } from "./AcceptanceCriteriaProgress";
+import NewerVersionNotice from "./NewerVersionNotice";
 import type { MenuAction } from "./ActionsMenu";
 import { ReplacementDecisionLink } from "./DecisionStatus";
 import OpenQuestionsMark from "./OpenQuestionsMark";
@@ -33,7 +34,7 @@ import TaskReferences from "./TaskReferences";
 import TaskFileViewer from "./TaskFileViewer";
 import { useOpenTask } from "./TaskLink";
 import TaskPageLayout, { TaskSection } from "./TaskPageLayout";
-import { Button, EditPencilIcon, SpinnerIcon } from "./ui";
+import { Button, EditPencilIcon } from "./ui";
 import { summarizeSubtaskProgress } from "../../utils/task-subtasks.ts";
 import { createUnfilteredNesting, useSubtaskLevels } from "../lib/task-nesting.ts";
 import { type TaskPresentation, taskTextTarget, viewedFileOf } from "../lib/task-links.ts";
@@ -92,10 +93,6 @@ const EMPTY_STATUSES: string[] = [];
 const EMPTY_TASKS: Task[] = [];
 
 const areJsonEqual = (first: unknown, second: unknown): boolean => JSON.stringify(first) === JSON.stringify(second);
-
-const isTaskChangedError = (error: unknown): boolean =>
-  error instanceof ApiError && error.status === 409 && typeof error.data === "object" &&
-  error.data !== null && "code" in error.data && error.data.code === "TASK_CHANGED";
 
 const isEditableKeyboardTarget = (target: EventTarget | null): boolean =>
   ((target as Element | null)?.closest?.('input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])') ?? null) !== null;
@@ -1392,19 +1389,11 @@ export default function TaskDetails({
       })}
       {demoting && <p role="status" className="text-sm text-ink-2">{t("taskDetails.movingToDrafts")}</p>}
       {newVersionAvailable && mode === "edit" && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-you-bg px-3 py-2.5 text-sm text-you">
-          <span>{t("taskDetails.newerVersion")}</span>
-          <button
-            type="button"
-            onClick={() => void handleRefreshTask()}
-            disabled={refreshing}
-            aria-busy={refreshing || undefined}
-            className="inline-flex items-center gap-1.5 rounded-control border border-you px-3 py-1.5 font-medium transition-opacity duration-200 hover:opacity-80 focus-ring disabled:opacity-50"
-          >
-            {refreshing && <SpinnerIcon className="size-3.5 shrink-0" />}
-            {refreshing ? t("taskDetails.refreshing") : t("taskDetails.refreshAndDiscard")}
-          </button>
-        </div>
+        <NewerVersionNotice
+          message={t("taskDetails.newerVersion")}
+          refreshing={refreshing}
+          onRefresh={() => void handleRefreshTask()}
+        />
       )}
       {/* One note for every task that cannot be changed; only the reason differs. */}
       {task && isReadOnlyRecord && (

@@ -184,6 +184,7 @@ export function parseDecision(content: string): Decision {
 	const pendingPromotion = readPendingPromotion(frontmatter.promotion_pending);
 
 	return {
+		revision: getTaskRevision(content),
 		id: String(frontmatter.id || ""),
 		title: String(frontmatter.title || ""),
 		date: normalizeDate(frontmatter.date),
@@ -204,17 +205,23 @@ export function parseDecision(content: string): Decision {
 }
 
 export function parseDocument(content: string, path?: string): Document {
+	const revision = getTaskRevision(content);
 	const header = path === undefined ? "" : markdownHeader(content);
 	if (path !== undefined && !header) {
-		return readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "");
+		return { revision, ...readMarkdownFile(content.replace(/^\uFEFF/, ""), path, "") };
 	}
 	const { frontmatter, content: rawContent } = parseMarkdown(content, ["created_date", "updated_date"]);
 	const exclusion = frontmatter[DOCUMENT_EXCLUSION_FIELD] === true ? { excludedFromBacklog: true } : {};
 	if (path !== undefined && !Object.hasOwn(frontmatter, "id")) {
-		return { ...readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || "")), ...exclusion };
+		return {
+			revision,
+			...readMarkdownFile(content.slice(header.length), path, String(frontmatter.title || "")),
+			...exclusion,
+		};
 	}
 	const pendingPromotion = readPendingPromotion(frontmatter.promotion_pending);
 	return {
+		revision,
 		...exclusion,
 		...(path !== undefined && { path }),
 		id: String(frontmatter.id || ""),

@@ -426,6 +426,7 @@ export const ko = {
 	"docs.openFile": "파일 {path} 열기: {title}",
 	"docs.provideRelativePath": "Docs 폴더 기준의 정확한 Markdown 상대 경로를 입력하세요.",
 	"docs.savedSuccess": '문서 "{title}"이(가) 저장되었습니다!',
+	"docs.newerVersion": "이 문서의 새 버전을 사용할 수 있습니다.",
 
 	"decisions.logLabel": "의사결정 기록",
 	"decisions.newDecision": "새 의사결정",
@@ -458,6 +459,7 @@ export const ko = {
 	"decisions.moveToWorkspace": "워크스페이스로 이동",
 	"decisions.confirmMoveToWorkspace": "“{title}”을(를) 워크스페이스로 이동하시겠습니까? 현재 프로젝트에서 제외됩니다.",
 	"decisions.savedSuccess": '의사결정 "{title}"이(가) 저장되었습니다!',
+	"decisions.newerVersion": "이 결정의 새 버전을 사용할 수 있습니다.",
 	"decisions.section.context": "배경",
 	"decisions.section.decision": "결정 사항",
 	"decisions.section.consequences": "결과 및 영향",

@@ -320,6 +320,8 @@ export interface DecisionCreateInput {
 }
 
 export interface DecisionUpdateInput {
+	/** The revision the caller read. The update is refused when the file has another one by now. */
+	expectedRevision?: string;
 	title?: string;
 	status?: string;
 	/** Empty text clears the replacement link; omission preserves it. */
@@ -344,6 +346,8 @@ export interface PendingPromotion {
 }
 
 export interface Decision {
+	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	revision?: string;
 	recordSource?: RecordSource;
 	/** Shared with the answered question when its project decision is published. */
 	promotionId?: string;
@@ -418,6 +422,8 @@ export type MarkdownDocumentFile = DocumentFields & { kind: "file"; id: ""; path
 export type Document = ManagedDocument | MarkdownDocumentFile;
 
 interface DocumentFields {
+	/** Revision of the file read or written; conditional edits use it, and Markdown never stores it. */
+	revision?: string;
 	recordSource?: RecordSource;
 	/** Excluded files still own their IDs on disk. */
 	excludedFromBacklog?: boolean;
@@ -448,6 +454,8 @@ export type DocumentSelectorKind = "managed" | "file";
 export interface DocumentUpdateInput {
 	id: string;
 	selectorKind?: DocumentSelectorKind;
+	/** The revision the caller read. The update is refused when the file has another one by now. */
+	expectedRevision?: string;
 	content?: string;
 	clearContent?: boolean;
 	title?: string;

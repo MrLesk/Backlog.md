@@ -70,6 +70,11 @@ groma:
     - scanner: typescript
       file: src/web/components/ChipInput.tsx
       symbol: ChipInput
+    - scanner: react
+      file: src/web/components/NewerVersionNotice.tsx
+    - scanner: typescript
+      file: src/web/components/NewerVersionNotice.tsx
+      symbol: NewerVersionNotice
 description: Buttons, menus, drawers, dialogs and fields used on every page
 ---
 

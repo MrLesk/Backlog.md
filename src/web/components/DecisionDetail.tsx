@@ -264,6 +264,7 @@ function DecisionPage({ id, decisions, listedDecision, onRefreshData, onDependen
 					else navigate("/decisions");
 				}}
 				onSaved={finishSave}
+				onRecordChanged={() => setReadVersion((version) => version + 1)}
 			/>
 		);
 	}

@@ -5,9 +5,11 @@ import type { Decision, DecisionUpdateInput } from "../../types";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { TranslationKey } from "../i18n";
+import { isRecordChangedError } from "../lib/api";
 import DecisionPageLayout from "./DecisionPageLayout";
 import { configuredDecisionStatus, DecisionStatusSelect, useDecisionStatuses } from "./DecisionStatus";
 import MarkdownEditor from "./MarkdownEditor";
+import NewerVersionNotice from "./NewerVersionNotice";
 import { RecordTitleField } from "./RecordPage";
 import { Button } from "./ui";
 
@@ -28,17 +30,21 @@ interface DecisionEditorProps {
 	dateFormat?: string;
 	onCancel: () => void;
 	onSaved: (record: Pick<Decision, "id" | "title">) => void;
+	/** The server refused the save because the file has changed. The caller must read the decision again. */
+	onRecordChanged: () => void;
 }
 
 /**
  * The decision page while a decision is edited or created: one edit session in the page's frame. DecisionReader is the
  * same page while it is read. Only the fields changed since opening the session belong in an update.
  */
-export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }: DecisionEditorProps) {
+export default function DecisionEditor({ record, dateFormat, onCancel, onSaved, onRecordChanged }: DecisionEditorProps) {
 	const { apiClient } = useBrowserAccess();
 	const { t } = useI18n();
 	const { statuses, error: statusListError } = useDecisionStatuses();
-	const [initial] = useState(() => decisionFields(record));
+	// The version being edited. `record` moves on when the file changes.
+	const [opened, setOpened] = useState(record);
+	const initial = decisionFields(opened);
 	const [fields, setFields] = useState(initial);
 	const [saveError, setSaveError] = useState("");
 	const [saving, setSaving] = useState(false);
@@ -67,7 +73,9 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 		if (fields[key] !== initial[key]) changes[key] = fields[key];
 	}
 	const dirty = Object.keys(changes).length > 0;
-	const canSave = Boolean(fields.title.trim()) && dirty && !saving;
+	// During a save the live update can bring this page's own change before the answer arrives.
+	const outdated = !saving && record?.revision !== opened?.revision;
+	const canSave = Boolean(fields.title.trim()) && dirty && !saving && !outdated;
 	const mayDiscard = () => !dirty || window.confirm(t("taskDetails.discardUnsaved"));
 	useLinkExitGuard(mayDiscard);
 	function cancel() {
@@ -83,18 +91,27 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 		try {
 			let saved: Pick<Decision, "id" | "title">;
 			if (record) {
-				await apiClient.updateDecision(record.id, changes);
+				await apiClient.updateDecision(record.id, { ...changes, expectedRevision: opened?.revision });
 				saved = { id: record.id, title: fields.title };
 			} else {
 				saved = await apiClient.createDecision({ ...changes, title: fields.title });
 			}
 			if (active.current) onSaved(saved);
 		} catch (error) {
-			if (active.current) setSaveError(error instanceof Error ? error.message : "Could not save the decision.");
+			if (active.current) {
+				setSaveError(error instanceof Error ? error.message : "Could not save the decision.");
+				if (isRecordChangedError(error)) onRecordChanged();
+			}
 		} finally {
 			saveInFlight.current = false;
 			if (active.current) setSaving(false);
 		}
+	}
+
+	function refresh() {
+		setOpened(record);
+		setFields(decisionFields(record));
+		setSaveError("");
 	}
 
 	function change(key: keyof typeof fields, value: string) {
@@ -140,6 +157,7 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 							compact
 							value={fields[key]}
 							onChange={(value) => change(key, value)}
+							dirty={dirty}
 							height={220}
 							label={sectionTitle}
 						/>
@@ -175,7 +193,12 @@ export default function DecisionEditor({ record, dateFormat, onCancel, onSaved }
 					title={titleField}
 					status={statusField}
 				>
-					{saveError && (
+					{outdated && (
+						<div className="sticky top-3 z-10">
+							<NewerVersionNotice message={t("decisions.newerVersion")} onRefresh={refresh} />
+						</div>
+					)}
+					{saveError && !outdated && (
 						<p
 							ref={saveErrorAlert}
 							role="alert"

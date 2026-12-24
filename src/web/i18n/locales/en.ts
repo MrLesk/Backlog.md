@@ -429,6 +429,7 @@ export const en = {
 	"docs.openFile": "Open file {path}: {title}",
 	"docs.provideRelativePath": "Provide an exact Markdown path relative to the Docs folder.",
 	"docs.savedSuccess": 'Document "{title}" saved successfully!',
+	"docs.newerVersion": "A newer version of this document is available.",
 
 	"decisions.logLabel": "Decision log",
 	"decisions.newDecision": "New decision",
@@ -461,6 +462,7 @@ export const en = {
 	"decisions.moveToWorkspace": "Move to workspace",
 	"decisions.confirmMoveToWorkspace": "Move “{title}” to the workspace? It will leave this project.",
 	"decisions.savedSuccess": 'Decision "{title}" saved successfully!',
+	"decisions.newerVersion": "A newer version of this decision is available.",
 	"decisions.section.context": "Context",
 	"decisions.section.decision": "Decision",
 	"decisions.section.consequences": "Consequences",

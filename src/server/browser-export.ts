@@ -145,8 +145,8 @@ async function loadBrowserSnapshot(
 		tasks: taskData?.tasks,
 		archivedDependencyStatuses: taskData?.archivedDependencyStatuses,
 		taskLinks: taskData && (await publishedTaskLinks(core, taskData.activeTasks, config.statuses, docs, decisions)),
-		docs: docs?.map(({ recordSource: _, ...doc }) => doc),
-		decisions: decisions?.map(({ recordSource: _, ...decision }) => decision),
+		docs: docs?.map(({ recordSource: _, revision: _revision, ...doc }) => doc),
+		decisions: decisions?.map(({ recordSource: _, revision: _revision, ...decision }) => decision),
 		milestones,
 	};
 }
