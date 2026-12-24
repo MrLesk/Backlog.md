@@ -1,13 +1,14 @@
 ---
 id: BACK-1117
 title: Let each column of the web board scroll on its own
-status: In Progress
+status: Done
 assignee:
   - '@rahuldhangar'
 created_date: '2026-12-24T12:35:12Z'
-updated_date: '2026-12-24T18:01:01Z'
+updated_date: '2026-12-24T18:11:33Z'
 field_updated_at:
-  content: '2026-12-24T18:01:01.171Z'
+  content: '2026-12-24T18:11:33.530Z'
+  status: '2026-12-24T18:11:33.530Z'
 labels: []
 dependencies: []
 references:
@@ -21,6 +22,9 @@ workflow_history:
     checked: {ac: [1, 2, 3, 4], dod: [1, 2, 3]}
   - at: '2026-12-24T17:22:03Z'
     checked: {ac: [1, 2, 3]}
+  - at: '2026-12-24T18:11:33Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -63,3 +67,9 @@ The mouse wheel no longer scrolls anything over a short column or blank space. T
 
 Only the cards give up height in a long column. Without that rule, a heading of several lines shrank to 32 px and overlapped the first card, and the Add task button shrank from 28 to 16 px. Both keep their full height now, checked with a three-line status name at 1440x900 and 1024x768.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Each column of the web board now scrolls on its own, so every column heading stays visible and a card from a long column can be dropped into a short one. Milestone lanes, narrow screens and the board of all workspace projects still scroll as one page. There is no setting for this.
+<!-- SECTION:FINAL_SUMMARY:END -->
