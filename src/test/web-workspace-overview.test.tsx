@@ -544,6 +544,10 @@ it("lists all milestones of a workspace, and creates and edits one with its proj
 			if (isServerFailing) return Response.json({ error: "Cannot read the milestones" }, { status: 400 });
 			return Response.json(url.searchParams.get("archived") === "true" ? archivedRows : rows);
 		}
+		if (url.pathname === "/projects/@root/api/milestones/m-2/delete") {
+			archivedRows.shift();
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
+		}
 		if (options?.method) {
 			saved.push({ request: `${options.method} ${url.pathname}`, body: JSON.parse(String(options.body)) });
 			return Response.json({ success: true });
@@ -601,6 +605,10 @@ it("lists all milestones of a workspace, and creates and edits one with its proj
 		// Only the milestones of the workspace itself can be changed here.
 		expect(all('button[aria-label="More actions"]')).toHaveLength(2);
 		expect(all("button").filter((button) => button.textContent === "Restore")).toHaveLength(1);
+		// The server does not announce a change in the archive, so the page has to read the rows again by itself.
+		window.confirm = () => true;
+		await click(main(), "Delete");
+		await waitFor(() => !lines().includes("m-2Old plan"));
 
 		await click(main(), "New milestone");
 		expect(projectBoxes().map(({ label }) => label)).toEqual(["- Web app"]);

@@ -259,7 +259,12 @@ describe("milestones of a workspace", () => {
 
 		await createProject("platform", "Platform", { projects: ["./web", "./shop"] });
 		expect(await linesOf("milestone", "list")).toContain("    [billing] m-0: The project is not in this workspace.");
-		expect(await linesOf("milestone", "unlink", "Release 1.0", "shop", "billing", "web")).toHaveLength(3);
+		// The key in the link names billing, although another project is called the same now.
+		await createProject("platform/web", "Billing");
+		expect(await linesOf("milestone", "unlink", "Release 1.0", "billing")).toEqual([
+			"Unlinked billing: milestone m-0. The project itself is not changed.",
+		]);
+		expect(await linesOf("milestone", "unlink", "Release 1.0", "shop", "web")).toHaveLength(2);
 		expect((await linesOf("milestone", "list")).slice(0, 3)).toEqual([
 			"Active milestones (1):",
 			"  [.] m-0: Release 1.0 (0/0 done)",

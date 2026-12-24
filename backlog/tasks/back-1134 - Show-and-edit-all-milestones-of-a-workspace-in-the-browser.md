@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24T21:27:34Z'
-updated_date: '2026-12-24T21:54:29Z'
+updated_date: '2026-12-24T22:16:43Z'
 field_updated_at:
-  content: '2026-12-24T21:54:29.625Z'
   status: '2026-12-24T21:54:29.625Z'
+  content: '2026-12-24T22:16:43.983Z'
 labels: []
 dependencies: []
 references:
@@ -110,6 +110,10 @@ An error in the middle of an edit now ends with "Try again to finish." instead o
 Limit: when another program deletes a milestone from the archive, the open page shows it until the next change or a reload. The archive folder is not watched. This is the same on the Milestones page of a project.
 
 The dialogs, menus and questions of the Milestones page of a project were compared with a build from before this change. Their HTML is identical.
+
+The key in a link names its project first (`linksToProject` in src/core/milestones.ts). Before, a project with the display name "Billing" could lose its link when someone unlinked the project with the key `billing`. This also happened with `milestone unlink` in the command line.
+
+The page reads its rows again after each action, although the server announces changes. A delete in the archive is not announced, because the archive folder is not watched.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

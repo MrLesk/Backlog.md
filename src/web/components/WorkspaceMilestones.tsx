@@ -43,6 +43,8 @@ export default function WorkspaceMilestones({ projects, scopeId }: WorkspaceMile
 	const actions = useMilestoneActions({
 		apiClient,
 		milestones: (rows ?? []).filter(isOwn),
+		// The server announces changes in the project folders, but not in their archives. So without this, a milestone that
+		// is deleted from the archive would stay on the page.
 		onChanged: async () => reload(),
 	});
 	const dateFormat = projects.find((project) => project.id === workspaceId)?.overview?.dateFormat;

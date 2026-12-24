@@ -197,18 +197,23 @@ function requireProjectToLink(projects: WorkspaceProject[], selector: string, wo
 	}
 }
 
-/** The links to the project that `selector` names. A project that left the workspace is named by the key in the link. */
+/**
+ * The links to the project that `selector` names. The key in a link goes first: it is the only name of a project that
+ * left the workspace, and another project can be called the same.
+ */
 function linksToProject(
 	references: string[],
 	projects: WorkspaceProject[],
 	selector: string,
 	workspaceRoot: string,
 ): string[] {
+	const keyOf = (reference: string) => splitProjectReference(reference).project ?? "";
+	const withThisKey = references.filter((reference) => keyOf(reference) === selector.toLowerCase());
+	if (withThisKey.length > 0) return withThisKey;
+
 	const project = findWorkspaceProject(projects, selector, workspaceRoot);
-	return references.filter((reference) => {
-		const key = splitProjectReference(reference).project ?? "";
-		return key === selector.toLowerCase() || (project && findLinkedProject(projects, key) === project);
-	});
+	if (!project) return [];
+	return references.filter((reference) => findLinkedProject(projects, keyOf(reference)) === project);
 }
 
 function formatTaskIdList(taskIds: string[], limit = 20): string {
@@ -416,7 +421,6 @@ export class MilestoneHandlers {
 		const removed = new Set<string>();
 		const messages: string[] = [];
 		for (const selector of args.projects) {
-			const project = findWorkspaceProject(projects, selector, root);
 			const references = linksToProject(milestone.projectMilestones ?? [], projects, selector, root);
 			if (references.length === 0) {
 				// Refuses a name that is neither linked nor a project of the workspace.
@@ -424,9 +428,10 @@ export class MilestoneHandlers {
 				messages.push(`${treePath} is not linked.`);
 			}
 			for (const reference of references) {
-				const { id } = splitProjectReference(reference);
+				const { project: key = "", id } = splitProjectReference(reference);
+				const name = findLinkedProject(projects, key)?.treePath ?? key;
 				removed.add(reference);
-				messages.push(`Unlinked ${project?.treePath ?? selector}: milestone ${id}. The project itself is not changed.`);
+				messages.push(`Unlinked ${name}: milestone ${id}. The project itself is not changed.`);
 			}
 		}
 		if (removed.size > 0) {
@@ -552,6 +557,7 @@ export class MilestoneHandlers {
 		const { kept, unlinked, added } = await this.compareLinks(projectMilestones, linkedProjects);
 		if (unlinked.length === 0 && added.length === 0) return await this.renameMilestone(rename);
 
+		// These two only check: they throw when a project refuses the edit. The steps below plan again.
 		await this.planLinkedRenames({ ...plan, source: { ...plan.source, projectMilestones: kept } });
 		if (added.length > 0) {
 			const target = { title: plan.title, projectMilestones: kept };
@@ -570,7 +576,10 @@ export class MilestoneHandlers {
 		}
 	}
 
-	/** Compares the links of a milestone with the projects it should have. `unlinked` holds the keys of the links. */
+	/**
+	 * Compares the links of a milestone with the projects it should have. `kept` are the links to keep, `unlinked` the
+	 * project keys of the other links, and `added` the selectors of the projects that have no link yet.
+	 */
 	private async compareLinks(references: string[], selectors: string[]) {
 		const root = this.core.filesystem.rootDir;
 		const projects = await resolveSubprojectTree(root);
