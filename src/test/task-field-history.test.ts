@@ -229,6 +229,23 @@ ${body}
 		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-13");
 	});
 
+	it("loads branch documents and decisions when the project folder itself is called .backlog", async () => {
+		await $`git mv backlog .backlog`.cwd(dir).quiet();
+		await $`git commit -m folder`.cwd(dir).quiet();
+		await $`git switch -c records`.cwd(dir).quiet();
+		core = new Core(dir);
+		await Bun.write(join(core.fs.docsDir, "guide.md"), "---\nid: doc-4\ntitle: Branch guide\n---\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, "choice.md"),
+			"---\nid: decision-9\ntitle: Branch rule\nstatus: accepted\n---\n",
+		);
+		await $`git add .backlog`.cwd(dir).quiet();
+		await $`git commit -m records`.cwd(dir).quiet();
+		await $`git switch feature`.cwd(dir).quiet();
+		expect((await core.listDocuments()).map((doc) => doc.path)).toEqual(["guide.md"]);
+		expect((await core.listDecisions()).map((dec) => dec.path)).toEqual(["choice.md"]);
+	});
+
 	it.skipIf(process.platform === "win32")(
 		"reserves a linked document only in the Git trees that contain the link",
 		async () => {

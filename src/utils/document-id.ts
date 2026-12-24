@@ -6,16 +6,23 @@ const DOCUMENT_PREFIX = "doc";
 type DocumentIdentity = { id: string };
 
 /**
+ * Whether a file or folder inside a record folder, such as docs or decisions, is hidden. Hidden names
+ * are skipped, because they belong to another tool or are a backup, such as `.trash/` or `._Guide.md`.
+ */
+export function isHiddenName(name: string): boolean {
+	return name.startsWith(".");
+}
+
+/**
  * Whether a path inside the docs or decisions folder can be a record. Plain Markdown files use the
- * exact path printed by the document list. A file or folder whose name starts with a dot is skipped,
- * because it belongs to another tool or is a backup, such as `.trash/` or `._Guide.md`. Pass the path
- * relative to the docs or decisions folder: the project folder itself may be called `.backlog`.
+ * exact path printed by the document list. Pass the path relative to the docs or decisions folder:
+ * the project folder itself may be called `.backlog`, and that must not hide its records.
  */
 export function isDocumentFileSelector(selector: string): boolean {
 	return (
 		/\.md$/i.test(selector) &&
 		!selector.includes("\0") &&
-		selector.split("/").every((part) => part !== "" && !part.startsWith("."))
+		selector.split("/").every((part) => part !== "" && !isHiddenName(part))
 	);
 }
 

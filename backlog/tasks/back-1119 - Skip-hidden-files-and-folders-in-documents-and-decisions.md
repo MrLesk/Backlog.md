@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24T17:30:41Z'
-updated_date: '2026-12-24T17:45:41Z'
+updated_date: '2026-12-24T18:28:43Z'
 field_updated_at:
-  content: '2026-12-24T17:45:41.086Z'
   status: '2026-12-24T17:45:41.086Z'
+  content: '2026-12-24T18:28:43.493Z'
 labels: []
 dependencies: []
 references:
@@ -27,6 +27,7 @@ modified_files:
   - src/test/docs-recursive.test.ts
   - src/test/task-field-history.test.ts
   - src/test/worktree-refresh.test.ts
+  - src/guidelines/cli-instructions/records.md
 priority: high
 type: bug
 ordinal: 687000
@@ -86,13 +87,15 @@ Choices made during the work:
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Documents and decisions skip names that start with a dot again, as tasks, drafts and milestones do. One rule, isDocumentFileSelector, now covers the scanner, the live watchers, the server, the browser and the reader for files on other branches. doctor no longer sees hidden copies, so it cannot rename the visible file.
+Documents and decisions skip names that start with a dot again, as tasks, drafts and milestones do. One function, isHiddenName in src/utils/document-id.ts, says what is hidden. The document scan, the live watchers, the server, the browser, the reader for files on other branches, the ID check and the -p check use it. The decision scan gets the same result from its glob. doctor no longer sees hidden copies, so it cannot rename the visible file.
 
 New records never get a hidden filename. The title ".NET upgrade guide" is saved as NET-upgrade-guide.md, and doc create and doc edit refuse a hidden folder.
 
-Upgrade: no file is changed. A document or decision that 2.0.0 to 2.0.6 saved under a hidden name leaves the lists. To bring it back, remove the dot from its filename. Its ID and links then work again. Once the hidden file is committed, no new record gets its ID.
+Upgrade: no file is changed. A document or decision that 2.0.0 to 2.0.6 saved under a hidden name leaves the lists. To bring it back, remove the dot from its filename. Its ID and links then work again. Once the hidden file is committed, no new record gets its ID. An uncommitted hidden file does not hold its ID, so a new record can get the same one before the dot is removed.
 
-Verified with the built binary in scratch projects: hidden copies of a document and a decision, doctor --fix, a 2.0.6 project after the update, another branch, a .backlog project folder, links and loops, and a live browser session with automatic IDs. The type check and Biome pass. The full test suite passed before the rebase onto bb4d347b. After it, all tests passed except the one below.
+An independent review found nothing blocking. It led to the shared isHiddenName check, the rule in the shipped records guide, and a test for records on another branch when the project folder is .backlog. Without that test, a one-word mistake could hide all of them unnoticed.
+
+Verified with the built binary in scratch projects: hidden copies of a document and a decision, doctor --fix, a 2.0.6 project after the update, another branch, a .backlog project folder, links and loops, and a live browser session with automatic IDs. The type check and Biome pass. The full test suite passed before the rebase onto bb4d347b. After it, all tests passed except the one below. After the review fixes, the 350 tests in the 12 affected test files pass.
 
 Not part of this change: on macOS a live session can miss a file edit made right after it starts. The test "hides marked documents from live reads and search" fails now and then because of it. It fails on main without this change as often: 10 of 115 runs there and 11 of 115 here.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -50,6 +50,7 @@ import {
 	documentNotFoundMessage,
 	findDocumentBySelector,
 	isDocumentFileSelector,
+	isHiddenName,
 	normalizeDocumentId,
 } from "../utils/document-id.ts";
 import {
@@ -2289,7 +2290,7 @@ export class FileSystem {
 
 	/**
 	 * Reads the decision files directly inside `directory`. Decisions are stored flat, so no subfolder
-	 * is read. The glob skips hidden files, the same rule as `isDocumentFileSelector`. `path` on each
+	 * is read. The glob skips hidden files, the same rule as `isHiddenName`. `path` on each
 	 * decision is its file name.
 	 */
 	private async readDecisionsIn(directory: string, unreadable?: string[]): Promise<Decision[]> {
@@ -2433,7 +2434,7 @@ export class FileSystem {
 			}
 			// Sorted, so that of two equally short paths to one folder the same one is taken every time.
 			for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-				if (entry.name.startsWith(".")) continue;
+				if (isHiddenName(entry.name)) continue;
 				const relativePath = relativeFolder ? `${relativeFolder}/${entry.name}` : entry.name;
 				const path = join(folder, entry.name);
 				const linkTarget = entry.isSymbolicLink() ? await realpath(path).catch(() => null) : null;

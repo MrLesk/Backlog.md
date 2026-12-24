@@ -11,7 +11,7 @@ import {
 } from "../git/record-reader.ts";
 import { parseMarkdown } from "../markdown/parser.ts";
 import { type BacklogConfig, EntityType } from "../types/index.ts";
-import { isDocumentFileSelector } from "../utils/document-id.ts";
+import { isHiddenName } from "../utils/document-id.ts";
 import { buildGlobPattern, extractIdFromFilename } from "../utils/prefix-config.ts";
 import { taskFolders } from "./task-loader.ts";
 
@@ -75,14 +75,18 @@ async function currentIds(
 	return records.map((record) => record.id).filter(Boolean);
 }
 
+/** Whether a file is hidden, or is in a hidden folder, inside one of the record `folders`. */
 function isHiddenFile(path: string, folders: string[]): boolean {
 	const folder = folders.find((candidate) => path.startsWith(`${candidate}/`));
-	return folder !== undefined && !isDocumentFileSelector(path.slice(folder.length + 1));
+	if (!folder) return false;
+	const pathInFolder = path.slice(folder.length + 1);
+	return pathInFolder.split("/").some((name) => isHiddenName(name));
 }
 
-/** Every retained file holds its ID, also a hidden one that no list shows, so an existing
- * link to that ID never opens a new record. Only active files in the selected
- * checkout set the position of a new task on that checkout's board. */
+/** Every given file holds its ID, also a hidden one that no list shows, so an existing link to that
+ * ID never opens a new record. For documents and decisions the given files are committed ones: a
+ * hidden file that was never committed holds no ID. Only active files in the selected checkout set
+ * the position of a new task on that checkout's board. */
 function reserveFiles(
 	ids: Set<string>,
 	files: RecordFile[],
