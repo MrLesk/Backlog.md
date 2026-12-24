@@ -61,6 +61,11 @@ export function milestoneKey(name?: string | null): string {
 	return normalizeMilestoneName(name ?? "").toLowerCase();
 }
 
+/** Identifies a milestone by its project folder and ID, wherever it is linked from. */
+export function milestoneLinkKey(root: string, milestoneId: string): string {
+	return `${root}::${milestoneKey(milestoneId)}`;
+}
+
 function looksLikeMilestoneIdAlias(value: string): boolean {
 	return /^\d+$/.test(value) || /^m-\d+$/i.test(value);
 }

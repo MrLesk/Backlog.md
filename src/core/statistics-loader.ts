@@ -7,9 +7,12 @@ import { resolveBacklogDirectory } from "../utils/backlog-directory.ts";
 import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
 import { Core } from "./backlog.ts";
 import type { TaskCorpusSnapshot } from "./content-store.ts";
+import { milestoneLinkKey } from "./milestone-lifecycle.ts";
+import { countedMilestones, readMilestoneLinks } from "./milestone-links.ts";
 import {
 	computeProjectStatistics,
 	computeWorkspaceStatistics,
+	type MilestoneTaskSource,
 	type ProjectStatisticsInput,
 	type StatisticsSnapshot,
 	type WorkspaceNodeInput,
@@ -214,6 +217,9 @@ async function readStatisticsTree(
 		}
 	}
 
+	const projectInputs = [rootInput, ...nodes.map((node) => node.projectInput)];
+	const milestoneTaskSources = await readMilestoneTaskSources(projectInputs.filter((project) => project !== undefined));
+
 	return {
 		kind: "workspace",
 		input: {
@@ -222,10 +228,39 @@ async function readStatisticsTree(
 			scopePath,
 			rootInput,
 			nodes,
+			milestoneTaskSources,
 			windowDays: options.windowDays,
 			referenceDate: options.referenceDate,
 		},
 	};
+}
+
+/**
+ * Follows the links of all milestones for {@link WorkspaceStatisticsInput.milestoneTaskSources}. Most linked projects
+ * are in `projects` already, so their tasks are not read again.
+ */
+async function readMilestoneTaskSources(
+	projects: readonly ProjectStatisticsInput[],
+): Promise<Map<string, MilestoneTaskSource[]>> {
+	const inputs = new Map(projects.map((project) => [project.projectPath, Promise.resolve(project)]));
+	const readProject = (root: string) => {
+		const input = inputs.get(root) ?? readProjectStatisticsInput(new Core(root));
+		inputs.set(root, input);
+		return input;
+	};
+	const sourcesByMilestone = new Map<string, MilestoneTaskSource[]>();
+	for (const { projectPath = "", milestones = [] } of projects) {
+		for (const milestone of milestones) {
+			const links = await readMilestoneLinks(projectPath, milestone, { checkProject: readProject });
+			if (links.length === 0) continue;
+			const sources: MilestoneTaskSource[] = [];
+			for (const counted of countedMilestones(projectPath, milestone, links)) {
+				sources.push({ project: await readProject(counted.root), milestone: counted.milestone });
+			}
+			sourcesByMilestone.set(milestoneLinkKey(projectPath, milestone.id), sources);
+		}
+	}
+	return sourcesByMilestone;
 }
 
 export function computeStatisticsFromLoadedInput(

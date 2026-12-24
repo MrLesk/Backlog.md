@@ -11,7 +11,7 @@ import { FileSystem } from "../file-system/operations.ts";
 import { mapWorkspaceProjects, resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Milestone } from "../types/index.ts";
 import { splitProjectReference } from "../utils/record-reference.ts";
-import { milestoneKey } from "./milestone-lifecycle.ts";
+import { type MilestoneRef, milestoneKey, milestoneLinkKey } from "./milestone-lifecycle.ts";
 
 /** One entry of `project_milestones`. */
 export interface MilestoneLink {
@@ -37,11 +37,6 @@ interface ReadLinksOptions {
 	ownerPath?: string;
 	/** Fails for a project folder the caller cannot use. The link then has the error and is not followed. */
 	checkProject?: (root: string) => Promise<unknown>;
-}
-
-/** Identifies a milestone by its project folder and ID, wherever it is linked from. */
-export function milestoneLinkKey(root: string, milestoneId: string): string {
-	return `${root}::${milestoneKey(milestoneId)}`;
 }
 
 /** The project a stored link names. A project that cannot be read never hides a readable one with the same key. */
@@ -88,6 +83,24 @@ export function uniqueMilestoneLinks(links: MilestoneLink[]): MilestoneLink[] {
 		if (!found.has(link.key)) found.set(link.key, link);
 	}
 	return [...found.values()];
+}
+
+interface CountedMilestone {
+	root: string;
+	milestone: MilestoneRef;
+	/** The link that leads to it. Missing for the milestone whose links were read. */
+	link?: MilestoneLink;
+}
+
+/**
+ * Every milestone that `milestone` counts: itself and the milestones its links lead to, on every level. A link that
+ * cannot be followed counts nothing.
+ */
+export function countedMilestones(root: string, milestone: MilestoneRef, links: MilestoneLink[]): CountedMilestone[] {
+	const linked = uniqueMilestoneLinks(links).flatMap((link) =>
+		"error" in link.target ? [] : [{ root: link.target.root, milestone: link.target.milestone, link }],
+	);
+	return [{ root, milestone }, ...linked];
 }
 
 async function readLinkTarget(

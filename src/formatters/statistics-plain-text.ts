@@ -1,5 +1,6 @@
 import {
 	formatDurationHoursOrDays,
+	type MilestoneStatisticsRow,
 	type StatisticsSection,
 	type StatisticsSnapshot,
 	type StatisticsTaskRef,
@@ -91,17 +92,20 @@ function joinPlainList<T>(
 	return plainListEntries(items, defaultMaxCount, window, formatItem).join(separator);
 }
 
+/** The tag of a project in front of its records. It is empty in the statistics of a single project. */
+function projectTagger(snapshot: StatisticsSnapshot): (projectId?: string) => string {
+	if (snapshot.scope.kind !== "workspace") return () => "";
+	const paths = new Map(snapshot.portfolio?.nodes.map((node) => [node.id, node.treePath]));
+	return (projectId) => (projectId ? `[${paths.get(projectId) ?? projectId}] ` : "");
+}
+
 function appendActionsSections(
 	lines: string[],
 	snapshot: StatisticsSnapshot,
 	options?: FormatStatisticsPlainTextOptions,
 ): void {
 	const { summary, waiting, bottlenecks, rigor } = snapshot;
-	const paths = new Map(snapshot.portfolio?.nodes.map((node) => [node.id, node.treePath]));
-	function projectTag(projectId?: string): string {
-		if (snapshot.scope.kind !== "workspace" || !projectId) return "";
-		return `[${paths.get(projectId) ?? projectId}] `;
-	}
+	const projectTag = projectTagger(snapshot);
 	function formatTaskAttribution(ref: Pick<StatisticsTaskRef, "id" | "projectId">): string {
 		return projectTag(ref.projectId) + ref.id;
 	}
@@ -349,6 +353,8 @@ function appendFlowSection(
 	}
 
 	if (delivery.milestones.length > 0) {
+		const projectTag = projectTagger(snapshot);
+		const nameOf = (m: MilestoneStatisticsRow) => `${projectTag(m.projectId)}${m.title} (${m.id})`;
 		lines.push("", "Milestones:");
 		const populated = delivery.milestones.filter((m) => m.total > 0);
 		const empty = delivery.milestones.filter((m) => m.total === 0);
@@ -356,11 +362,11 @@ function appendFlowSection(
 			const due = m.dueDate ? ` · due ${m.dueDate}` : "";
 			const risk = m.isOverdue ? " [OVERDUE]" : m.atRisk ? " [AT RISK]" : "";
 			lines.push(
-				`  ${m.title} (${m.id}): ${m.done}/${m.total} (${m.progressPercentage}%) · ${m.inProgress} active · ${m.blocked} blocked${due}${risk}`,
+				`  ${nameOf(m)}: ${m.done}/${m.total} (${m.progressPercentage}%) · ${m.inProgress} active · ${m.blocked} blocked${due}${risk}`,
 			);
 		}
 		if (empty.length > 0) {
-			lines.push(`  No Assigned Tasks: ${empty.map((m) => `${m.title} (${m.id})`).join(", ")}`);
+			lines.push(`  No Assigned Tasks: ${empty.map(nameOf).join(", ")}`);
 		}
 	}
 

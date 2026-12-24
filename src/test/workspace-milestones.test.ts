@@ -6,8 +6,12 @@ import { BACKLOG_DATA_VERSION } from "../constants/index.ts";
 import { Core } from "../core/backlog.ts";
 import type { MilestoneRow } from "../core/milestone-progress.ts";
 import { MilestoneHandlers } from "../core/milestones.ts";
+import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
+import { collectSuperprojectTasks } from "../core/superproject-queries.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
+import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
 import { BacklogServer } from "../server/index.ts";
+import { buildDeliveryGridRows } from "../ui/statistics-tui-model.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
 
@@ -259,6 +263,84 @@ describe("milestones of a workspace", () => {
 			"",
 		]);
 		expect((await linesOf("milestone", "list", "--archived")).slice(1)).toEqual(["  [web] m-0: Release 1.0"]);
+	});
+
+	it("filters tasks and counts statistics by a workspace milestone and all milestones it is linked to", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web", "shop", "billing"] });
+		await milestonesOf("platform/shop").linkMilestone({ name: "Release 1.0", projects: ["pay", "web"] });
+		await milestonesOf("billing").renameMilestone({ from: "m-0", to: "Invoices" });
+		await milestonesOf("billing").addMilestone({ name: "Release 2.0" });
+		await milestonesOf("billing").addMilestone({ name: "Audit" });
+		await milestonesOf("platform").addMilestone({ name: "Security review" });
+		await addTasks("platform", "Security review", ["Done"]);
+		await addTasks("platform/web", "m-0", ["To Do", "Done"]);
+		await addTasks("platform/shop/pay", "m-0", ["Done"]);
+		await addTasks("platform/shop/web", "m-0", ["To Do"]);
+		await addTasks("billing", "Invoices", ["To Do", "Shipped"]);
+		await addTasks("billing", "Release 2.0", ["To Do"]);
+		await milestonesOf("platform/web").archiveMilestone({ name: "m-0" });
+
+		// Billing's milestone has another title, so its tasks are found through the link. Release 2.0 is not a typo.
+		// The list leaves out shop/web, because the workspace already has a project called web.
+		const linkedTasks = [
+			"[web] TASK-1 - platform/web work (To Do)",
+			"[web] TASK-2 - platform/web work (Done)",
+			"[shop/pay] TASK-1 - platform/shop/pay work (Done)",
+			"[billing] TASK-1 - billing work (To Do)",
+			"[billing] TASK-2 - billing work (Shipped)",
+		];
+		expect(await linesOf("task", "list", "-m", "Release 1.0", "--plain")).toEqual(linkedTasks);
+		expect(await linesOf("task", "list", "-m", "Release 1.0", "--ready", "--plain")).toEqual([
+			"[web] TASK-1 - platform/web work (To Do)",
+			"[billing] TASK-1 - billing work (To Do)",
+		]);
+		// No project has this title, so each one uses its closest title. In Billing that is Release 2.0.
+		const withTypo = await linesOf("task", "list", "-m", "Relese 1.0", "--plain");
+		expect(withTypo).toEqual([...linkedTasks, "[billing] TASK-3 - billing work (To Do)"]);
+		expect(await linesOf("--project", "shop", "task", "list", "-m", "Release 1.0", "--plain")).toEqual([
+			"[shop/pay] TASK-1 - platform/shop/pay work (Done)",
+			"[shop/web] TASK-1 - platform/shop/web work (To Do)",
+		]);
+		const inBilling = { subprojectFilter: "billing" };
+		const narrowed = await collectSuperprojectTasks({ root: platform }, { milestone: "Release 1.0" }, inBilling);
+		expect(narrowed.map(({ task }) => task.id)).toEqual(["TASK-1", "TASK-2"]);
+		const flow = JSON.parse((await linesOf("task", "flow", "-m", "Release 1.0", "--json")).join("\n"));
+		const openTasks = flow.projects.map(({ project, nodes }: { project: string; nodes: { id: string }[] }) => [
+			project,
+			nodes.map(({ id }) => id),
+		]);
+		expect(openTasks).toEqual([
+			[".", []],
+			["web", ["TASK-1"]],
+			["shop", []],
+			["pay", []],
+			["billing", ["TASK-1"]],
+		]);
+
+		const statistics = await loadWorkspaceStatistics(platform);
+		const [release, security] = statistics.delivery.milestones;
+		// The numbers include shop/web, as in the milestone list. Web, Pay and Billing finished one of these tasks each this
+		// week. The workspace finished one too, but for another milestone, so it does not count for the forecast.
+		expect(release).toMatchObject({ total: 6, done: 3, ready: 3, projectedWeeksRemaining: 1 });
+		expect(security).toMatchObject({ total: 1, done: 1 });
+		expect(statistics.summary.totalTasks).toBe(7);
+		// Shop has only a milestone and no tasks.
+		const plain = formatStatisticsPlainText(statistics);
+		expect(plain).toContain("  [.] Release 1.0 (m-0): 3/6 (50%)");
+		expect(plain).toContain("  [shop] Release 1.0 (m-0): 1/2 (50%)");
+		expect(plain).toContain("  No Assigned Tasks: [billing] Audit (m-2)");
+		const { rows, emptyMilestoneLabels } = buildDeliveryGridRows(statistics);
+		expect(rows.map((row) => row.title)).toContain("[billing] Invoices (m-0)");
+		expect(emptyMilestoneLabels).toEqual(["[billing] Audit (m-2)"]);
+	});
+
+	it("does not use the closest title when a project has the milestone only as a value in its tasks", async () => {
+		await milestonesOf("billing").addMilestone({ name: "Release 2.0" });
+		await addTasks("billing", "Release 2.0", ["To Do"]);
+		const web = new Core(join(platform, "web"));
+		const { task } = await web.createTaskFromInput({ title: "Old value" }, false);
+		await web.filesystem.saveTask({ ...task, milestone: "Release 1.0" });
+		expect(await linesOf("task", "list", "-m", "Release 1.0", "--plain")).toEqual(["[web] TASK-1 - Old value (To Do)"]);
 	});
 
 	it("renames the linked milestones that still have the old title or date, each in a commit of its project", async () => {

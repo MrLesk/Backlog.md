@@ -541,12 +541,23 @@ export interface WorkspaceNodeInput extends SubprojectTreeNode {
 	projectInput?: ProjectStatisticsInput;
 }
 
+/** A milestone whose tasks a row counts, and the project that has it. */
+export interface MilestoneTaskSource {
+	project: ProjectStatisticsInput;
+	milestone: Pick<Milestone, "id" | "title">;
+}
+
 export interface WorkspaceStatisticsInput {
 	scopeId?: string;
 	scopeName: string;
 	scopePath: string;
 	rootInput?: ProjectStatisticsInput;
 	nodes: WorkspaceNodeInput[];
+	/**
+	 * For each milestone with links, by its `milestoneLinkKey`: the milestone itself and the ones it is linked to.
+	 * Every other milestone counts only its own tasks.
+	 */
+	milestoneTaskSources?: ReadonlyMap<string, MilestoneTaskSource[]>;
 	windowDays?: number | null;
 	referenceDate?: Date;
 }
