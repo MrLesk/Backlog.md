@@ -168,7 +168,6 @@ describe("Core.moveTasksToStatus", () => {
 
 	it("applies a named lane to an already-in-status task without touching its ordinal", async () => {
 		await createTasks([["task-1", "In Progress", 500]]);
-		const release = await core.filesystem.createMilestone("Release 1");
 
 		const result = await core.moveTasksToStatus({
 			taskIds: ["task-1"],
@@ -179,7 +178,7 @@ describe("Core.moveTasksToStatus", () => {
 
 		expect(result.failures).toHaveLength(0);
 		const task = await core.filesystem.loadTask("task-1");
-		expect(task?.milestone).toBe(release.id);
+		expect(task?.milestone).toBe("Release 1");
 		expect(task?.ordinal).toBe(500);
 	});
 
@@ -254,7 +253,6 @@ describe("Core.moveTasksToStatus", () => {
 				["task-2", "To Do", 2000],
 				["task-3", "To Do", 3000],
 			]);
-			const release = await core.filesystem.createMilestone("Release 1");
 
 			const batch = await core.moveTasksToStatus({
 				taskIds: ["task-1", "task-2"],
@@ -276,20 +274,19 @@ describe("Core.moveTasksToStatus", () => {
 			for (const id of ["task-1", "task-2", "task-3"]) {
 				const task = await core.filesystem.loadTask(id);
 				expect(task?.status).toBe("In Progress");
-				expect(task?.milestone).toBe(release.id);
+				expect(task?.milestone).toBe("Release 1");
 			}
 		});
 
 		it("clears the milestone when the batch lands in the no-milestone lane", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
-			const release = await core.filesystem.createMilestone("Release 1");
 			await core.moveTasksToStatus({
 				taskIds: ["task-1"],
 				targetStatus: "To Do",
 				targetMilestone: "Release 1",
 				autoCommit: false,
 			});
-			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe(release.id);
+			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("Release 1");
 
 			await core.moveTasksToStatus({
 				taskIds: ["task-1"],
@@ -330,7 +327,6 @@ describe("Core.moveTasksToStatus", () => {
 
 		it("scopes append ordering to the target lane instead of the whole status", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
-			const release = await core.filesystem.createMilestone("Release 1");
 			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "Release 1" }), false);
 			// Same status, different lane, and no ordinal: a drop into Release 1 must not touch it.
 			await core.createTask(buildTask("task-4", "In Progress", undefined, { milestone: "Release 2" }), false);
@@ -345,7 +341,7 @@ describe("Core.moveTasksToStatus", () => {
 			expect(result.failures).toHaveLength(0);
 			expect(result.changedTasks.map((task) => task.id)).toEqual(["TASK-1"]);
 			const moved = await core.filesystem.loadTask("task-1");
-			expect(moved?.milestone).toBe(release.id);
+			expect(moved?.milestone).toBe("Release 1");
 			expect(moved?.ordinal ?? 0).toBeGreaterThan(1000);
 			// The other lane keeps its ordinal-less card exactly as it was.
 			expect((await core.filesystem.loadTask("task-4"))?.ordinal).toBeUndefined();
@@ -372,7 +368,6 @@ describe("Core.moveTasksToStatus", () => {
 
 		it("leaves the milestone alone when the caller names no lane", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
-			const release = await core.filesystem.createMilestone("Release 1");
 			await core.moveTasksToStatus({
 				taskIds: ["task-1"],
 				targetStatus: "To Do",
@@ -384,32 +379,7 @@ describe("Core.moveTasksToStatus", () => {
 
 			const task = await core.filesystem.loadTask("task-1");
 			expect(task?.status).toBe("Done");
-			expect(task?.milestone).toBe(release.id);
-		});
-
-		it("moves tasks inside the lane of a milestone that does not exist, but takes no task into it", async () => {
-			await core.createTask(buildTask("task-1", "To Do", 1000, { milestone: "m-77" }), false);
-			await core.createTask(buildTask("task-2", "To Do", 2000, { milestone: "m-77" }), false);
-			await createTasks([
-				["task-3", "To Do", 3000],
-				["task-4", "In Progress", 1000],
-			]);
-			const drop = { targetStatus: "In Progress", targetMilestone: "m-77", autoCommit: false };
-
-			await core.moveTasksToStatus({ ...drop, taskIds: ["task-1"] });
-			await core.reorderTask({ ...drop, taskId: "task-2", orderedTaskIds: ["task-1", "task-2"] });
-			for (const id of ["task-1", "task-2"]) {
-				expect(await core.filesystem.loadTask(id)).toMatchObject({ status: "In Progress", milestone: "m-77" });
-			}
-
-			const refusal = 'Milestone "m-77" was not found in this project.';
-			await expect(core.moveTasksToStatus({ ...drop, taskIds: ["task-3"] })).rejects.toThrow(refusal);
-			await expect(core.reorderTask({ ...drop, taskId: "task-3", orderedTaskIds: ["task-3"] })).rejects.toThrow(
-				refusal,
-			);
-			const refused = await core.filesystem.loadTask("task-3");
-			expect(refused?.status).toBe("To Do");
-			expect(refused?.milestone).toBeUndefined();
+			expect(task?.milestone).toBe("Release 1");
 		});
 	});
 

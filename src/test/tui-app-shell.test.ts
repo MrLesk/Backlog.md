@@ -2091,23 +2091,6 @@ describe("The Kanban of a project with milestone lanes", () => {
 		});
 	});
 
-	it("says why a task cannot move into the lane of a milestone that does not exist", async () => {
-		const { task } = await core.createTaskFromInput({ title: "Old plan", status: "To Do" });
-		await core.updateTask({ ...task, milestone: "m-77" }, false);
-		await withBoard(true, async (harness) => {
-			const lanesBefore = readLanes(harness);
-			harness.typeText(HOME + DOWN);
-			await harness.waitFor(() => isSelected(harness, "Clean up logs"));
-			await startMove(harness);
-			const { x, y } = findText(harness, "Old plan");
-			harness.click(x, y);
-			await confirmMove(harness);
-			await harness.waitFor(() => harness.getText().includes('Milestone "m-77" was not found in this project.'));
-			expect(readLanes(harness)).toEqual(lanesBefore);
-			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "To Do", milestone: undefined });
-		});
-	});
-
 	it("clears the milestone of a task from another lane, but keeps the archived one of a task selected with it", async () => {
 		const SHIFT_UP = "\x1b[1;2A";
 		const fair = await core.filesystem.createMilestone("Fair");

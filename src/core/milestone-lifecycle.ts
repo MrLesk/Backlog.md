@@ -187,7 +187,7 @@ export function findActiveMilestoneByAlias<T extends MilestoneRef>(name: string,
  * Resolve user or task milestone input (ID, numeric alias, or unique title) to the stored milestone ID.
  * Active milestones take precedence over archived milestones, and ambiguous active titles are left unresolved.
  * Input that names no milestone comes back as it is, so an old value in a task can still be shown and compared.
- * To save a milestone in a task, use {@link requireMilestoneId}.
+ * To create or edit a task or draft, use {@link requireMilestoneId}.
  */
 export function resolveMilestoneId(
 	value: string | null | undefined,
@@ -233,8 +233,8 @@ export function resolveMilestoneId(
 }
 
 /**
- * The ID to save in a task or draft for milestone input. It follows the lookup of {@link resolveMilestoneId}, but
- * refuses input that does not name exactly one existing milestone.
+ * The milestone ID to save when a task or draft is created or edited. It follows the lookup of
+ * {@link resolveMilestoneId}, but refuses input that does not name exactly one existing milestone.
  */
 export function requireMilestoneId(
 	value: string,

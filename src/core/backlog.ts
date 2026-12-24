@@ -520,6 +520,16 @@ function crossBranchMoveReason(task: Task, verb: "reordered" | "moved"): string 
 	return `Task ${task.id} exists in branch "${task.branch}" and cannot be ${verb} from the current branch. Switch to that branch to modify it.`;
 }
 
+/**
+ * Normalize the milestone a board move targets. A named lane stores its trimmed name, while the
+ * board's no-milestone lane arrives as null or a blank string and clears the field.
+ */
+function normalizeTargetMilestone(targetMilestone: string | null | undefined): string | undefined {
+	if (typeof targetMilestone !== "string") return undefined;
+	const trimmed = targetMilestone.trim();
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
 /** Takes the milestone of a moved task and returns the one it has after the move. */
 type MilestoneAfterDrop = (milestone: string | undefined) => string | undefined;
 
@@ -1474,8 +1484,9 @@ export class Core {
 	}
 
 	/**
-	 * The milestone ID to store when someone sets the milestone of a task or draft, or undefined for a blank value,
-	 * which clears it. Every interface sets milestones through this check, so none of them needs its own.
+	 * The milestone ID to store when a task or draft is created or edited, or undefined for a blank value, which
+	 * clears it. The CLI, the terminal UI and the browser all get this check from core, so none of them needs its own.
+	 * A board move does not use it. It takes the milestone of the target lane, see {@link resolveMilestoneAfterDrop}.
 	 */
 	private async normalizeMilestone(value: string | null | undefined): Promise<string | undefined> {
 		if (!value?.trim()) return undefined;
@@ -3831,26 +3842,16 @@ export class Core {
 	 * The milestone rule of every board move. The target milestone names the lane of the drop, so only a task from
 	 * another lane gets it. A task of an archived milestone stands in the lane without a milestone, and a move inside
 	 * that lane must not clear its milestone. Without a target milestone, every task keeps its own.
-	 *
-	 * Old tasks can stand in the lane of a milestone that does not exist, and they can still move inside it. Moving a
-	 * task into that lane is refused, like every other edit that sets such a milestone.
 	 */
-	private async resolveMilestoneAfterDrop(
-		targetMilestone: string | null | undefined,
-		movedTasks: Task[],
-	): Promise<MilestoneAfterDrop> {
+	private async resolveMilestoneAfterDrop(targetMilestone: string | null | undefined): Promise<MilestoneAfterDrop> {
 		if (targetMilestone === undefined) return (milestone) => milestone;
 		const laneMilestone = createLaneMilestoneResolver(
 			await this.fs.listMilestones(),
 			await this.fs.listArchivedMilestones(),
 		);
-		const targetLaneKey = laneKeyFromMilestone(laneMilestone(targetMilestone));
-		const isInTargetLane = (milestone: string | undefined) =>
-			laneKeyFromMilestone(laneMilestone(milestone)) === targetLaneKey;
-		// Only a task that enters the lane gets its milestone, so only then does that milestone have to exist.
-		const entersLane = movedTasks.some((task) => !isInTargetLane(task.milestone));
-		const target = entersLane ? await this.normalizeMilestone(targetMilestone) : targetMilestone?.trim() || undefined;
-		return (milestone) => (isInTargetLane(milestone) ? milestone : target);
+		const laneKeyOf = (milestone: string | undefined) => laneKeyFromMilestone(laneMilestone(milestone));
+		const target = normalizeTargetMilestone(targetMilestone);
+		return (milestone) => (laneKeyOf(milestone) === laneKeyOf(target) ? milestone : target);
 	}
 
 	async reorderTask(params: {
@@ -3905,7 +3906,7 @@ export class Core {
 			throw new Error(crossBranchReason);
 		}
 
-		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone, [movedTask]);
+		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone);
 
 		// Calculate target index within the valid tasks list
 		const validOrderedIds = orderedTaskIds.filter((id) => validTasks.some((t) => t.id === id));
@@ -4023,7 +4024,7 @@ export class Core {
 			return { movedTasks: [], changedTasks: [], failures };
 		}
 
-		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone, tasksToMove);
+		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone);
 
 		const movedIds = new Set(tasksToMove.map((task) => task.id));
 		const applyMove = (task: Task): Task => ({
