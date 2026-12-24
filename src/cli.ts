@@ -5472,7 +5472,7 @@ addHelpSchema(configCmd.command("list"), {
 	});
 addHelpSchema(program.command("doctor"), {
 	notes: [
-		"Inspects tasks, documents, decisions, drafts, and dependencies. With --fix, atomically renames duplicate IDs and updates their frontmatter IDs while reporting text references for human review.",
+		"Inspects tasks, documents, and decisions, including completed and archived ones, plus drafts and dependencies. With --fix, atomically renames duplicate IDs and updates their frontmatter IDs while reporting text references for human review.",
 	],
 	examples: ["backlog doctor", "backlog doctor --fix", "backlog doctor --fix --yes"],
 })
