@@ -38,3 +38,10 @@ export function parseStoredUtcDate(dateStr: string | undefined): Date | null {
 	const date = new Date(`${wallTime}${offset}`);
 	return Number.isNaN(date.getTime()) ? null : date;
 }
+
+/** The UTC second a record was created. A calendar date or an unreadable value has none, so it cannot identify a record. */
+export function creationSecond(createdDate: string | undefined): number | undefined {
+	if (!createdDate?.includes(":")) return undefined;
+	const date = parseStoredUtcDate(createdDate);
+	return date ? Math.floor(date.getTime() / 1000) : undefined;
+}

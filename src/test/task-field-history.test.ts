@@ -311,17 +311,92 @@ ${body}
 		await check();
 	});
 
+	it("keeps one task, document and decision when the squash commit also edits them", async () => {
+		const { task } = await core.createTaskFromInput({ title: "Squashed" }, false);
+		const doc = await core.createDocumentFromInput({ title: "Notes" }, false);
+		const decision = await core.createDecisionFromInput({ title: "Policy" }, false);
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --squash feature`.cwd(dir).quiet();
+		await core.updateTaskFromInput(task.id, { title: "Merged task", status: "Done" }, false);
+		await core.updateDocumentFromInput({ id: doc.id, title: "Merged notes" }, false);
+		await core.updateDecisionFromInput(decision.id, { title: "Merged policy" }, false);
+		const { task: next } = await core.createTaskFromInput({ title: "Next", dependencies: [task.id] }, false);
+		const check = async () => {
+			expect(await core.getTask(task.id)).toMatchObject({ title: "Merged task", status: "Done" });
+			expect((await core.listDocuments()).map((item) => item.title)).toEqual(["Merged notes"]);
+			expect((await core.getDocument(doc.id))?.title).toBe("Merged notes");
+			expect((await core.listDecisions()).map((item) => item.title)).toEqual(["Merged policy"]);
+			expect((await core.getDecision(decision.id))?.title).toBe("Merged policy");
+		};
+		await check();
+		await commit(2, "To Do");
+		await check();
+		const project = await readProjectTaskList(core);
+		expect(project.tasks.find((item) => item.id === next.id)?.isReady).toBe(true);
+		await $`git switch feature`.cwd(dir).quiet();
+		await check();
+	});
+
+	it("shows values changed by hand in the squash commit although their old timestamps stay in the files", async () => {
+		const created = "2025-02-01T09:00:00Z";
+		const updated = "2025-02-01T10:00:00Z";
+		const write = async (number: number, status: string, title: string) => {
+			await Bun.write(
+				join(core.fs.tasksDir, `task-${number} - Item.md`),
+				`---\nid: TASK-${number}\ntitle: ${title}\nstatus: ${status}\ncreated_date: '${created}'\nfield_updated_at:\n  status: '${updated}'\n  content: '${updated}'\n---\n`,
+			);
+			await Bun.write(
+				join(core.fs.docsDir, `item-${number}.md`),
+				`---\nid: doc-${number}\ntitle: ${title}\ncreated_date: '${created}'\nupdated_date: '${updated}'\n---\n`,
+			);
+			await Bun.write(
+				join(core.fs.decisionsDir, `item-${number}.md`),
+				`---\nid: decision-${number}\ntitle: ${title}\nstatus: proposed\ndate: '${created}'\nupdated_date: '${updated}'\n---\n`,
+			);
+		};
+		const edited = [2, 3, 4];
+		const untouched = 5;
+		for (const number of [...edited, untouched]) await write(number, "In Progress", "Branch title");
+		await commit(1, "To Do");
+		await $`git switch main`.cwd(dir).quiet();
+		await $`git merge --squash feature`.cwd(dir).quiet();
+		for (const number of edited) await write(number, "Done", "Hand edited");
+		const check = async () => {
+			for (const number of edited) {
+				expect(await core.getTask(`${number}`)).toMatchObject({ title: "Hand edited", status: "Done" });
+				expect((await core.getDocument(`${number}`))?.title).toBe("Hand edited");
+				expect((await core.getDecision(`${number}`))?.title).toBe("Hand edited");
+			}
+		};
+		await check();
+		await commit(2, "To Do");
+		await check();
+		await $`git switch feature`.cwd(dir).quiet();
+		await check();
+		// A copy that is identical on both branches stays editable on either one.
+		await core.updateTaskFromInput(`${untouched}`, { description: "Edited on feature" }, false);
+		await core.updateDocumentFromInput({ id: `${untouched}`, title: "Edited on feature" }, false);
+		await core.updateDecisionFromInput(`${untouched}`, { title: "Edited on feature" }, false);
+	});
+
 	it("detects unrelated creations instead of editing the local claimant of a duplicate ID or path", async () => {
 		const doc = join(core.fs.docsDir, "design.md");
 		const choice = join(core.fs.decisionsDir, "policy.md");
 		const loose = join(core.fs.docsDir, "README.md");
-		await Bun.write(doc, "---\nid: doc-4\ntitle: Notes on feature\n---\n");
-		await Bun.write(choice, "---\nid: decision-9\ntitle: Feature policy\nstatus: proposed\n---\n");
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Notes on feature\ncreated_date: '2025-02-01T09:00:00Z'\n---\n");
+		await Bun.write(
+			choice,
+			"---\nid: decision-9\ntitle: Feature policy\nstatus: proposed\ndate: '2025-02-01T09:00:00Z'\n---\n",
+		);
 		await Bun.write(loose, "# Feature\n");
 		await commit(1, "To Do");
 		await $`git switch main`.cwd(dir).quiet();
-		await Bun.write(doc, "---\nid: doc-4\ntitle: Other notes\n---\n");
-		await Bun.write(choice, "---\nid: decision-9\ntitle: Local policy\nstatus: proposed\n---\n");
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Other notes\ncreated_date: '2025-02-01T09:00:01Z'\n---\n");
+		await Bun.write(
+			choice,
+			"---\nid: decision-9\ntitle: Local policy\nstatus: proposed\ndate: '2025-02-01T09:00:01Z'\n---\n",
+		);
 		await Bun.write(loose, "# Local\n");
 		await commit(2, "To Do");
 		await expect(core.getDecision("9")).rejects.toThrow(/ambiguous/i);
@@ -346,8 +421,11 @@ ${body}
 	it("keeps copied documents and decisions ambiguous even when the originals did not change", async () => {
 		const doc = join(core.fs.docsDir, "Note.md");
 		const choice = join(core.fs.decisionsDir, "Original.md");
-		await Bun.write(doc, "---\nid: doc-4\ntitle: Shared note\n---\n");
-		await Bun.write(choice, "---\nid: decision-9\ntitle: Shared choice\nstatus: accepted\n---\n");
+		await Bun.write(doc, "---\nid: doc-4\ntitle: Shared note\ncreated_date: '2025-02-01T09:00:00Z'\n---\n");
+		await Bun.write(
+			choice,
+			"---\nid: decision-9\ntitle: Shared choice\nstatus: accepted\ndate: '2025-02-01T09:00:00Z'\n---\n",
+		);
 		await commit(1, "To Do");
 		await $`git branch -f main HEAD`.cwd(dir).quiet();
 		await Bun.write(join(core.fs.docsDir, "Copy.md"), await Bun.file(doc).text());

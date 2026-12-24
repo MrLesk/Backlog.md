@@ -160,7 +160,7 @@ For assignees, `-a` replaces the whole list and `--clear-assignees` removes ever
 
 `backlog task edit 7 --title "New title"` updates the Markdown title and renames the file to match. Its ID and creation time stay the same, so dependencies and links by ID keep working. Use `backlog task view 7 --plain` to see the path, or read `.task.path` from `backlog task view 7 --json`.
 
-Backlog checks shared history and creation evidence when branches use different paths for the same task. Two independent creations or two files claiming one ID in one checkout can make a lookup ambiguous. Use `backlog doctor` to locate the files. Check each branch before choosing what to repair.
+Copies of a task, document or decision on different branches count as one record when they share Git history, or when they have the same ID and the same creation time to the second. A squash merge or an amended commit that also edits the file therefore keeps one record. Two separate creations or two files claiming one ID in one checkout can make a lookup ambiguous. Use `backlog doctor` to locate the files. Check each branch before choosing what to repair.
 
 The last configured status marks a task as finished. Backlog checks acceptance criteria after applying the other changes in the same command. For example, `backlog task edit 7 --check-ac 1,3 -s Done` succeeds if those are the last open criteria and Done is the final status. A refused edit leaves that task unchanged. A batch still applies to eligible tasks.
 

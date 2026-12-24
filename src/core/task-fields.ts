@@ -150,6 +150,8 @@ type Candidate = TaskIdentityRecord & { task: Task };
 
 interface FieldChange {
 	time: number;
+	/** When the commit or file with this value was written. A hand edit can leave the stored timestamp unchanged. */
+	recorded: number;
 	/** Git only stores seconds. Count edits to this field within the same tick along an ancestry path. */
 	sequence: number;
 	/** The version that changed this field, independent of later edits to other fields. */
@@ -165,12 +167,19 @@ export interface TaskVersion {
 
 function compareChanges(a: FieldChange, b: FieldChange): number {
 	if (a.time !== b.time) return a.time - b.time;
+	if (a.recorded !== b.recorded) return a.recorded - b.recorded;
 	if (a.sequence !== b.sequence) return a.sequence - b.sequence;
 	return a.revision === b.revision ? 0 : a.revision < b.revision ? 1 : -1;
 }
 
 /** Attribute each value to the parent which supplied it, or to this edit. */
-function version(task: Task, parents: TaskVersion[], at: number, revision = task.revision ?? ""): TaskVersion {
+function version(
+	task: Task,
+	parents: TaskVersion[],
+	at: number,
+	revision = task.revision ?? "",
+	recorded = at,
+): TaskVersion {
 	const fields = {} as TaskVersion["fields"];
 	for (const field of TASK_FIELDS) {
 		const stamp = storedTime(task, field);
@@ -192,7 +201,7 @@ function version(task: Task, parents: TaskVersion[], at: number, revision = task
 			const prior = parent.fields[field];
 			if (time && prior.time === time) sequence = Math.max(sequence, prior.sequence + 1);
 		}
-		fields[field] = { time, sequence, revision };
+		fields[field] = { time, recorded, sequence, revision };
 	}
 	return { task, fields };
 }
@@ -214,14 +223,10 @@ function evidence(record: Candidate, committed: TaskVersion | undefined, baselin
 	const { task } = record;
 	if (committed && task.revision === committed.task.revision) return committed;
 	const parent = committed ?? (baseline ? version(baseline, [], 0) : undefined);
+	const written = record.lastModified.getTime() || 0;
 	const fallback =
 		!parent && record.workingCopy && task.updatedDate ? parseStoredUtcDate(task.updatedDate)?.getTime() : undefined;
-	return version(
-		task,
-		parent ? [parent] : [],
-		fallback ?? (record.lastModified.getTime() || 0),
-		task.revision ?? record.branch,
-	);
+	return version(task, parent ? [parent] : [], fallback ?? written, task.revision ?? record.branch, written);
 }
 
 /** Resolve independently edited fields without ever making the combined row a mutation target. */
@@ -238,6 +243,7 @@ export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefin
 		const version = row.workingCopy ? evidence(row, head, common) : evidence(row, row.committed, row.baseline);
 		return { row, version };
 	});
+	const localFields = versions.find(({ row }) => row === local)?.version.fields;
 	const times: TaskFieldTimes = {};
 	const sources: Task["fieldSources"] = {};
 	const winners = new Map<TaskField, Candidate>();
@@ -247,12 +253,13 @@ export function resolveTaskFields(records: TaskIdentityRecord[]): Task | undefin
 		let best: FieldChange | undefined;
 		for (const { row, version } of versions) {
 			const change = version.fields[field];
-			const order = best ? compareChanges(change, best) : 1;
-			if (order < 0 || (order === 0 && !row.workingCopy)) continue;
+			if (best && compareChanges(change, best) <= 0) continue;
 			winner = row;
 			best = change;
 		}
 		if (!winner || !best) continue;
+		// Prefer the editable copy over an identical value, so an unchanged file stays editable here.
+		if (local && localFields?.[field].time === best.time && sameField(local.task, winner.task, field)) winner = local;
 		winners.set(field, winner);
 		if (winner.source) sources[field] = winner.source;
 		if (best.time > 0) {
