@@ -43,6 +43,12 @@ export function stripBlessedFgTags(value: string): string {
 		output += value.slice(cursor, start);
 		cursor = start + tag.length;
 
+		// An escaped brace is text and has no closing tag.
+		if (tag === "{open}" || tag === "{close}") {
+			output += tag;
+			continue;
+		}
+
 		const closeTag = parseCloseTag(tag);
 		if (closeTag !== null) {
 			const openTag = stack.pop();

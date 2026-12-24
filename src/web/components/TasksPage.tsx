@@ -1,6 +1,7 @@
 import { useTaskTextSearch } from "../lib/use-task-text-search";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { createLaneMilestoneResolver } from "../../core/milestone-lanes.ts";
 import type { Milestone, Task } from "../../types";
 import { collectAvailableLabels } from "../../utils/label-filter.ts";
 import { applyTaskFilters } from "../../utils/task-search.ts";
@@ -11,7 +12,7 @@ import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { APP_PAGES } from "../lib/app-pages.ts";
-import { createLaneMilestoneResolver, type LaneMode } from "../lib/lanes.ts";
+import type { LaneMode } from "../lib/lanes.ts";
 import {
 	countActiveFilters,
 	isFiltered,

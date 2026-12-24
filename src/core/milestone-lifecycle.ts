@@ -478,7 +478,8 @@ function countMilestoneTitles(milestones: Milestone[], excludedKeys?: Set<string
 	return counts;
 }
 
-function buildMilestoneAliasMap(
+/** Maps every way to write a milestone (its ID, "3" or "m-03" for "m-3", and its title if that is unique) to its ID. */
+export function buildMilestoneAliasMap(
 	milestoneEntities: Milestone[],
 	archivedMilestones: Milestone[] = [],
 ): Map<string, string> {
@@ -523,7 +524,8 @@ function buildMilestoneAliasMap(
 	return aliasMap;
 }
 
-function canonicalizeMilestoneValue(value: string | null | undefined, aliasMap: Map<string, string>): string {
+/** The ID of the milestone that a task names, or the value itself when no milestone matches it. */
+export function canonicalizeMilestoneValue(value: string | null | undefined, aliasMap: Map<string, string>): string {
 	const normalized = normalizeMilestoneName(value ?? "");
 	if (!normalized) return "";
 	const direct = aliasMap.get(milestoneKey(normalized));

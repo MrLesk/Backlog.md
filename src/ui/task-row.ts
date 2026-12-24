@@ -8,6 +8,9 @@ import { formatPriorityMarker } from "./priority-marker.ts";
 import { formatColoredStatus, getStatusStyle, wrapStatusColor } from "./status-icon.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
 
+/** Shows braces in a title or name as text and not as a blessed tag. */
+const escapeTags = blessed.helpers.escape;
+
 function widestSegment(tasks: Task[], segment: (task: Task) => string): number {
 	return tasks.reduce((widest, task) => Math.max(widest, visibleWidth(segment(task))), 0);
 }
@@ -19,9 +22,9 @@ function pad(segment: string, width: number): string {
 
 function taskContext(task: Task): string {
 	const owner = task.assignee?.[0];
-	const assignee = owner ? ` {cyan-fg}${owner.startsWith("@") ? owner : `@${owner}`}{/}` : "";
-	const labels = task.labels?.length ? ` {yellow-fg}[${task.labels.join(", ")}]{/}` : "";
-	const branch = task.branch ? ` {green-fg}(${task.branch}){/}` : "";
+	const assignee = owner ? ` {cyan-fg}${escapeTags(owner.startsWith("@") ? owner : `@${owner}`)}{/}` : "";
+	const labels = task.labels?.length ? ` {yellow-fg}[${escapeTags(task.labels.join(", "))}]{/}` : "";
+	const branch = task.branch ? ` {green-fg}(${escapeTags(task.branch)}){/}` : "";
 	return assignee + labels + branch;
 }
 
@@ -40,8 +43,9 @@ export function clipTitle(title: string, width: number): string {
 
 function titleWithContext(task: Task, title: string, room: number): string {
 	const context = taskContext(task);
-	if (context && blessed.unicode.stringDisplayWidth(title) + visibleWidth(context) <= room) return title + context;
-	return clipTitle(title, room);
+	const hasRoom = blessed.unicode.stringDisplayWidth(title) + visibleWidth(context) <= room;
+	if (hasRoom) return escapeTags(title) + context;
+	return escapeTags(clipTitle(title, room));
 }
 
 function twoLineCard(
@@ -65,7 +69,7 @@ function twoLineCard(
 	const id = `${marker}{bold}${task.id}{/bold}`;
 	const extra = visibleWidth(metadata) + blessed.unicode.stringDisplayWidth(tail) <= room ? metadata : "";
 	const second = titleWithContext(task, tail, room - visibleWidth(extra)) + extra;
-	return `${pad(id, left)}${arrow}${head.trimEnd()}\n${pad(counts, left)}${second}`;
+	return `${pad(id, left)}${arrow}${escapeTags(head.trimEnd())}\n${pad(counts, left)}${second}`;
 }
 
 /** Keep IDs aligned and leave room for the start of the title before spending cells on metadata. */
