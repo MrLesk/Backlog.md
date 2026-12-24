@@ -347,6 +347,25 @@ describe("Core.moveTasksToStatus", () => {
 			expect((await core.filesystem.loadTask("task-4"))?.ordinal).toBeUndefined();
 		});
 
+		it("appends after every task that stands in the target lane, however it stores its milestone", async () => {
+			const release = await core.filesystem.createMilestone("Release 1");
+			const fair = await core.filesystem.createMilestone("Fair");
+			await core.archiveMilestone(fair.id, false);
+			await createTasks([
+				["task-1", "To Do", 1000],
+				["task-2", "To Do", 2000],
+			]);
+			await core.createTask(buildTask("task-3", "In Progress", 5000, { milestone: "Release 1" }), false);
+			await core.createTask(buildTask("task-4", "In Progress", 6000, { milestone: fair.id }), false);
+
+			const drop = { targetStatus: "In Progress", autoCommit: false };
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-1"], targetMilestone: release.id });
+			await core.moveTasksToStatus({ ...drop, taskIds: ["task-2"], targetMilestone: null });
+
+			expect((await core.filesystem.loadTask("task-1"))?.ordinal).toBeGreaterThan(5000);
+			expect((await core.filesystem.loadTask("task-2"))?.ordinal).toBeGreaterThan(6000);
+		});
+
 		it("leaves the milestone alone when the caller names no lane", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
 			await core.moveTasksToStatus({

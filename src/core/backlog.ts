@@ -4142,9 +4142,8 @@ export class Core {
 				// scope regardless, because a named lane still has to be applied to them.
 				const sanitizeOrdinal = (task: Task): Task =>
 					task.ordinal === undefined || Number.isFinite(task.ordinal) ? task : { ...task, ordinal: undefined };
-				const inTargetLane = (task: Task): boolean =>
-					params.targetMilestone === undefined ||
-					(task.milestone?.trim() || "") === (normalizeTargetMilestone(params.targetMilestone) ?? "");
+				// A drop changes the milestone of every task from another lane, so a task that would keep its own is in this one.
+				const inTargetLane = (task: Task): boolean => milestoneAfterDrop(task.milestone) === task.milestone;
 				const columnTasks = sortByOrdinal(
 					store
 						.getTasks({ status: targetStatus })
