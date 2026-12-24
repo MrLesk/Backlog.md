@@ -153,6 +153,7 @@ import {
 	previewDuplicateContentIdRepair,
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
+import { createLaneMilestoneResolver, laneKeyFromMilestone } from "./milestone-lanes.ts";
 import { deletedMilestoneRemover } from "./milestone-lifecycle.ts";
 import { attachMutationState, type DemotionFailureCause, type MutationStateKey } from "./mutation-state.ts";
 import { computeRecordBacklinks } from "./record-backlinks.ts";
@@ -528,6 +529,9 @@ function normalizeTargetMilestone(targetMilestone: string | null | undefined): s
 	const trimmed = targetMilestone.trim();
 	return trimmed.length > 0 ? trimmed : undefined;
 }
+
+/** Takes the milestone of a moved task and returns the one it has after the move. */
+type MilestoneAfterDrop = (milestone: string | undefined) => string | undefined;
 
 /**
  * Structured-section input that contains its own sentinel marker as a whole
@@ -3743,7 +3747,7 @@ export class Core {
 	private async saveBoardChanges(
 		tasks: Task[],
 		movedIds: Set<string>,
-		setMilestone: boolean,
+		milestoneAfterDrop: MilestoneAfterDrop,
 		force: boolean | undefined,
 		commitMessage: string,
 		autoCommit?: boolean,
@@ -3761,7 +3765,7 @@ export class Core {
 					if (movedIds.has(row.id)) {
 						input.status = fresh.status = row.status;
 						this.checkTaskCompletion(fresh, statuses, force, { original, visible });
-						if (setMilestone) fresh.milestone = row.milestone;
+						fresh.milestone = milestoneAfterDrop(original.milestone);
 					}
 					return { row, fresh, original, visible, input };
 				});
@@ -3830,6 +3834,22 @@ export class Core {
 		return { store, resolutions };
 	}
 
+	/**
+	 * The milestone rule of every board move. The target milestone names the lane of the drop, so only a task from
+	 * another lane gets it. A task of an archived milestone stands in the lane without a milestone, and a move inside
+	 * that lane must not clear its milestone. Without a target milestone, every task keeps its own.
+	 */
+	private async resolveMilestoneAfterDrop(targetMilestone: string | null | undefined): Promise<MilestoneAfterDrop> {
+		if (targetMilestone === undefined) return (milestone) => milestone;
+		const laneMilestone = createLaneMilestoneResolver(
+			await this.fs.listMilestones(),
+			await this.fs.listArchivedMilestones(),
+		);
+		const laneKeyOf = (milestone: string | undefined) => laneKeyFromMilestone(laneMilestone(milestone));
+		const target = normalizeTargetMilestone(targetMilestone);
+		return (milestone) => (laneKeyOf(milestone) === laneKeyOf(target) ? milestone : target);
+	}
+
 	async reorderTask(params: {
 		taskId: string;
 		targetStatus: string;
@@ -3882,8 +3902,7 @@ export class Core {
 			throw new Error(crossBranchReason);
 		}
 
-		const hasTargetMilestone = params.targetMilestone !== undefined;
-		const normalizedTargetMilestone = normalizeTargetMilestone(params.targetMilestone);
+		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone);
 
 		// Calculate target index within the valid tasks list
 		const validOrderedIds = orderedTaskIds.filter((id) => validTasks.some((t) => t.id === id));
@@ -3905,7 +3924,7 @@ export class Core {
 		const updatedMoved: Task = {
 			...movedTask,
 			status: targetStatus,
-			...(hasTargetMilestone ? { milestone: normalizedTargetMilestone } : {}),
+			milestone: milestoneAfterDrop(movedTask.milestone),
 			ordinal: newOrdinal,
 		};
 
@@ -3939,7 +3958,7 @@ export class Core {
 			await this.saveBoardChanges(
 				changedTasks,
 				new Set([movedTask.id]),
-				hasTargetMilestone,
+				milestoneAfterDrop,
 				params.force,
 				params.commitMessage ?? `Reorder tasks in ${targetStatus}`,
 				params.autoCommit,
@@ -4001,17 +4020,13 @@ export class Core {
 			return { movedTasks: [], changedTasks: [], failures };
 		}
 
-		// A drop into a milestone lane means the lane as much as the column, so the batch carries the
-		// same milestone semantics as a single-task reorder: the field is only touched when the caller
-		// names a lane, and the board's no-milestone lane clears it.
-		const hasTargetMilestone = params.targetMilestone !== undefined;
-		const normalizedTargetMilestone = normalizeTargetMilestone(params.targetMilestone);
+		const milestoneAfterDrop = await this.resolveMilestoneAfterDrop(params.targetMilestone);
 
 		const movedIds = new Set(tasksToMove.map((task) => task.id));
 		const applyMove = (task: Task): Task => ({
 			...task,
 			status: targetStatus,
-			...(hasTargetMilestone ? { milestone: normalizedTargetMilestone } : {}),
+			milestone: milestoneAfterDrop(task.milestone),
 		});
 
 		let movedTasks: Task[];
@@ -4128,7 +4143,8 @@ export class Core {
 				const sanitizeOrdinal = (task: Task): Task =>
 					task.ordinal === undefined || Number.isFinite(task.ordinal) ? task : { ...task, ordinal: undefined };
 				const inTargetLane = (task: Task): boolean =>
-					!hasTargetMilestone || (task.milestone?.trim() || "") === (normalizedTargetMilestone ?? "");
+					params.targetMilestone === undefined ||
+					(task.milestone?.trim() || "") === (normalizeTargetMilestone(params.targetMilestone) ?? "");
 				const columnTasks = sortByOrdinal(
 					store
 						.getTasks({ status: targetStatus })
@@ -4170,7 +4186,7 @@ export class Core {
 			await this.saveBoardChanges(
 				changedTasks,
 				movedIds,
-				hasTargetMilestone,
+				milestoneAfterDrop,
 				params.force,
 				params.commitMessage ?? `Move ${changedTasks.length} tasks to ${targetStatus}`,
 				params.autoCommit,

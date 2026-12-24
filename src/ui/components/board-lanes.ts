@@ -3,6 +3,7 @@
  *
  * The rows and the ways through them are in lane-rows.ts. Which lanes there are and which of them are open is decided
  * in core/milestone-lanes.ts. This file keeps the selected place in the rows and draws the rows that fit on the screen.
+ * A move of tasks belongs to board.ts: it asks this file about the lanes, and gets the mouse from it.
  */
 
 import blessed, { box, visibleWidth } from "neo-neo-bblessed";
@@ -13,6 +14,7 @@ import {
 	createLaneKeyResolver,
 	followLanes,
 	forgetFilterFolds,
+	type MilestoneLane,
 	NEW_LANE_VISIT,
 	setLaneOpen,
 } from "../../core/milestone-lanes.ts";
@@ -23,13 +25,14 @@ import { clipTitle, createTaskRowFormatter } from "../task-row.ts";
 import { getTuiTheme, tuiFg } from "../theme.ts";
 import type { BoxInterface, ElementInterface, MouseEventData } from "../tui.ts";
 import { stripBlessedFgTags } from "../utils/strip-tags.ts";
-import { createColumnFrame, setColumnTitle } from "./board-column.ts";
+import { createColumnFrame, selectedRowStyle, setColumnTitle } from "./board-column.ts";
 import {
 	buildLaneRows,
 	findTask,
 	findTaskBeside,
 	type LaneLine,
 	type LaneRow,
+	listOpenLanes,
 	listStops,
 	type Place,
 } from "./lane-rows.ts";
@@ -37,10 +40,22 @@ import type { TaskOutline } from "./task-outline.ts";
 
 const PROGRESS_BAR_WIDTH = 10;
 
+/** Where a task stands on the Kanban, or where a move puts it. */
+export interface TaskPosition {
+	/** The column. */
+	readonly status: string;
+	/** Missing without milestone lanes. */
+	readonly lane?: MilestoneLane;
+	/** Counts the tasks of the column, or only those of the lane in that column. */
+	readonly index: number;
+}
+
 /** What the keys of the Kanban act on. The columns in board.ts and the lanes both offer it, so each key works in both. */
 export interface BoardView {
 	/** There is none in an empty column and on a lane line. */
 	getSelectedTask(): Task | undefined;
+	/** The position of the selected task. */
+	getSelectedPosition(): TaskPosition | undefined;
 	/** The places where Up and Down stop. */
 	getStops(): { selected: number; total: number };
 	/** An index outside of the stops selects the first or last one. */
@@ -60,6 +75,10 @@ export interface LaneBoardContent {
 	tasks: Task[];
 	/** The columns of the board without lanes, with the tasks that match the search and filters. */
 	columns: { status: string; tasks: Task[] }[];
+	/** The same tasks as in the columns before a move. They decide which lanes are shown, so a move takes no lane away. */
+	savedColumnTasks: Task[];
+	/** The tasks that a move marks. Empty without a move. */
+	movingIds: ReadonlySet<string>;
 	outline: TaskOutline;
 	/** Changes with the search and filters. Empty without them. */
 	filterKey: string;
@@ -78,6 +97,11 @@ export interface LaneBoard extends BoardView {
 	toggleSelectedLine(): boolean;
 	/** The task to select when the lanes are turned off, also while a lane line is selected. */
 	getLastSelectedTaskId(): string | undefined;
+	laneKeyOf(task: Task): string;
+	/** Whether the board shows the tasks of a lane. */
+	isLaneOpen(lane: MilestoneLane): boolean;
+	/** The next open lane above or below an open lane. */
+	findOpenLaneBeside(lane: MilestoneLane, direction: -1 | 1): MilestoneLane | undefined;
 }
 
 export function createLaneBoard(options: {
@@ -90,13 +114,18 @@ export function createLaneBoard(options: {
 	/** Called after the keys or the mouse selected something. */
 	onSelect: () => void;
 	onTaskClick: (task: Task) => void;
+	/** A click on a task or an empty cell during a move. A click on a lane line does nothing then. */
+	onMoveClick: (position: TaskPosition, task: Task | undefined) => void;
+	onMoveWheel: (direction: -1 | 1) => void;
 }): LaneBoard {
-	const { milestones, archivedMilestones, canUseMouse, onSelect, onTaskClick } = options;
+	const { milestones, archivedMilestones, canUseMouse, onSelect, onTaskClick, onMoveClick, onMoveWheel } = options;
 	const laneKeyOf = createLaneKeyResolver(milestones, archivedMilestones);
 
 	let content: LaneBoardContent = {
 		tasks: [],
 		columns: [],
+		savedColumnTasks: [],
+		movingIds: new Set(),
 		outline: { hierarchy: createTaskHierarchy([]), statuses: [] },
 		filterKey: "",
 		focusMilestone: false,
@@ -124,10 +153,19 @@ export function createLaneBoard(options: {
 
 	// The selection
 
-	const getSelectedTask = () => {
-		const row = rows[place.row];
-		return row?.kind === "tasks" ? row.cells[place.column] : undefined;
+	const getTask = ({ row, column }: Place) => {
+		const laneRow = rows[row];
+		return laneRow?.kind === "tasks" ? laneRow.cells[column] : undefined;
 	};
+	const getSelectedTask = () => getTask(place);
+	/** There is none on a lane line. */
+	const positionOf = ({ row, column }: Place): TaskPosition | undefined => {
+		const laneRow = rows[row];
+		const status = content.columns[column]?.status;
+		if (laneRow?.kind !== "tasks" || status === undefined) return undefined;
+		return { status, lane: laneRow.lane, index: laneRow.index };
+	};
+	const isMoving = () => content.movingIds.size > 0;
 	const getSelectedLine = () => {
 		const row = rows[place.row];
 		return row?.kind === "line" ? row : undefined;
@@ -165,10 +203,11 @@ export function createLaneBoard(options: {
 	const rebuildRows = (taskId?: string) => {
 		const selectedLine = getSelectedLine();
 		const columns = content.columns.map((column) => Map.groupBy(column.tasks, laneKeyOf));
+		const savedTasks = Map.groupBy(content.savedColumnTasks, laneKeyOf);
 		const lanes = buildMilestoneLanes(content.tasks, [...content.outline.statuses], milestones, archivedMilestones);
 		visit = followLanes(visit, lanes);
 		const arrangement = arrangeLanes(lanes, visit, {
-			countVisible: (key) => columns.reduce((count, column) => count + (column.get(key)?.length ?? 0), 0),
+			countVisible: (key) => savedTasks.get(key)?.length ?? 0,
 			isFiltering: content.filterKey !== "",
 			focusMilestone: content.focusMilestone,
 		});
@@ -218,8 +257,11 @@ export function createLaneBoard(options: {
 			}
 			return first;
 		};
+		// The first task of a lane comes with its lane line, which names the lane.
+		const selected = rows[place.row];
+		const top = selected?.kind === "tasks" && selected.index === 0 ? place.row - 1 : place.row;
 		const highest = firstRowWhenLastIs(place.row);
-		const lowest = Math.min(place.row, firstRowWhenLastIs(Math.max(0, rows.length - 1)));
+		const lowest = Math.min(top, firstRowWhenLastIs(Math.max(0, rows.length - 1)));
 		const first = Math.max(highest, Math.min(shownRows[0]?.row ?? 0, lowest));
 		shownRows = [];
 		for (let row = first, line = 0; row < rows.length && line < lineCount; row += 1) {
@@ -230,7 +272,7 @@ export function createLaneBoard(options: {
 	};
 
 	const drawColumn = (column: LaneBoardContent["columns"][number], index: number) => {
-		const { outline, cardHeight, columns } = content;
+		const { outline, cardHeight, columns, movingIds } = content;
 		const active = hasKeys && index === place.column && getSelectedTask() !== undefined;
 		// The last column takes the rest of the width, so that its frame ends where the lane lines end.
 		const columnWidth = Math.floor(Number(area.width) / columns.length);
@@ -252,7 +294,7 @@ export function createLaneBoard(options: {
 			const laneRow = rows[row];
 			const task = laneRow?.kind === "tasks" ? laneRow.cells[index] : undefined;
 			if (!task) continue;
-			const text = formatTask(task);
+			const text = formatTask(task, movingIds.has(task.id));
 			const isSelected = active && row === place.row;
 			box({
 				parent: frame,
@@ -263,7 +305,7 @@ export function createLaneBoard(options: {
 				tags: true,
 				// The selection inverts the task, so the task must not bring its own colors.
 				content: isSelected ? stripBlessedFgTags(text) : text,
-				style: { bg: "default", inverse: isSelected, bold: isSelected },
+				style: { bg: "default", ...(isSelected ? selectedRowStyle(isMoving()) : {}) },
 			});
 		}
 		return frame;
@@ -322,25 +364,36 @@ export function createLaneBoard(options: {
 		const clickedLine = mouse.y - Number(area.atop) - 1;
 		const row = shownRows.find(({ line, height }) => clickedLine >= line && clickedLine < line + height)?.row ?? -1;
 		const laneRow = rows[row];
+		const column = frames.findLastIndex((frame) => mouse.x >= Number(frame.aleft));
+		if (isMoving()) {
+			onSelect();
+			const position = positionOf({ row, column });
+			if (position) onMoveClick(position, getTask({ row, column }));
+			return;
+		}
 		if (laneRow?.kind === "line") {
 			select({ row, column: upDownColumn });
 			toggleSelectedLine();
 			return;
 		}
-		const column = frames.findLastIndex((frame) => mouse.x >= Number(frame.aleft));
-		const task = laneRow?.cells[column];
+		const task = getTask({ row, column });
 		if (task) select({ row, column });
 		onSelect();
 		if (task) onTaskClick(task);
 	});
-	const onWheel = (stops: number) => () => {
+	const onWheel = (direction: -1 | 1) => () => {
 		if (!canUseMouse()) return;
 		takeKeys();
-		selectStop(getStops().selected + stops);
+		if (isMoving()) {
+			onSelect();
+			onMoveWheel(direction);
+			return;
+		}
+		// Two stops, like the lists of the other views.
+		selectStop(getStops().selected + 2 * direction);
 	};
-	// Two stops, like the lists of the other views.
-	area.on("wheelup", onWheel(-2));
-	area.on("wheeldown", onWheel(2));
+	area.on("wheelup", onWheel(-1));
+	area.on("wheeldown", onWheel(1));
 
 	return {
 		box: area,
@@ -350,8 +403,15 @@ export function createLaneBoard(options: {
 			rebuildRows(taskId);
 		},
 		getSelectedTask,
+		getSelectedPosition: () => (getSelectedTask() ? positionOf(place) : undefined),
 		getSelectedLine,
 		getLastSelectedTaskId: () => lastSelectedTaskId,
+		laneKeyOf,
+		isLaneOpen: ({ key }) => listOpenLanes(rows).some((lane) => lane.key === key),
+		findOpenLaneBeside({ key }, direction) {
+			const lanes = listOpenLanes(rows);
+			return lanes[lanes.findIndex((lane) => lane.key === key) + direction];
+		},
 		toggleSelectedLine,
 		getStops,
 		selectStop,

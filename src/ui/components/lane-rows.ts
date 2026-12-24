@@ -3,7 +3,12 @@
  * a single list of rows: a lane line, or one task per column. board-lanes.ts draws them and keeps the selected place.
  */
 
-import { COMPLETED_GROUP_KEY, type LaneArrangement, type ShownLane } from "../../core/milestone-lanes.ts";
+import {
+	COMPLETED_GROUP_KEY,
+	type LaneArrangement,
+	type MilestoneLane,
+	type ShownLane,
+} from "../../core/milestone-lanes.ts";
 import type { Task } from "../../types/index.ts";
 import { NO_MILESTONE_FILTER_LABEL } from "../../utils/milestone-filter.ts";
 
@@ -23,7 +28,9 @@ export interface LaneLine {
 /** Tasks of one lane that stand side by side: one cell per column. */
 interface TaskRow {
 	kind: "tasks";
-	laneKey: string;
+	lane: MilestoneLane;
+	/** The first row below the lane line has the index 0. */
+	index: number;
 	cells: (Task | undefined)[];
 }
 
@@ -35,7 +42,10 @@ export interface Place {
 	column: number;
 }
 
-/** The rows from top to bottom. `columns` has, for each column, its visible tasks by lane key. */
+/**
+ * The rows from top to bottom. `columns` has, for each column, its visible tasks by lane key. An open lane always has a
+ * row, also when a move took its only task out of it, so that the task can be put back there.
+ */
 export function buildLaneRows(arrangement: LaneArrangement, columns: Map<string, Task[]>[]): LaneRow[] {
 	const { active, completed, isCompletedGroupOpen } = arrangement;
 	const rowsOf = (lane: ShownLane, isInCompletedGroup: boolean): LaneRow[] => {
@@ -44,9 +54,9 @@ export function buildLaneRows(arrangement: LaneArrangement, columns: Map<string,
 		const line: LaneLine = { kind: "line", key, label, count, progress, isOpen, isInCompletedGroup };
 		if (!isOpen) return [line];
 		const tasks = columns.map((column) => column.get(key) ?? []);
-		const height = Math.max(...tasks.map((cells) => cells.length));
+		const height = Math.max(1, ...tasks.map((cells) => cells.length));
 		const taskRows = Array.from({ length: height }, (_, index): TaskRow => {
-			return { kind: "tasks", laneKey: key, cells: tasks.map((cells) => cells[index]) };
+			return { kind: "tasks", lane, index, cells: tasks.map((cells) => cells[index]) };
 		});
 		return [line, ...taskRows];
 	};
@@ -62,6 +72,11 @@ export function buildLaneRows(arrangement: LaneArrangement, columns: Map<string,
 		isInCompletedGroup: false,
 	};
 	return [...rows, group, ...(isCompletedGroupOpen ? completed.flatMap((lane) => rowsOf(lane, true)) : [])];
+}
+
+/** The lanes that show their tasks, from top to bottom. */
+export function listOpenLanes(rows: LaneRow[]): MilestoneLane[] {
+	return rows.flatMap((row) => (row.kind === "tasks" && row.index === 0 ? [row.lane] : []));
 }
 
 export function findTask(rows: LaneRow[], taskId: string): Place | undefined {
@@ -107,10 +122,10 @@ export function findTaskBeside(rows: LaneRow[], from: Place, direction: -1 | 1):
 		return content.cells.flatMap((task, column) => {
 			const columnsAway = (column - from.column) * direction;
 			if (!task || columnsAway <= 0) return [];
-			return [{ row, column, columnsAway, rowsAway: Math.abs(row - from.row), laneKey: content.laneKey }];
+			return [{ row, column, columnsAway, rowsAway: Math.abs(row - from.row), laneKey: content.lane.key }];
 		});
 	});
-	const inSameLane = beside.filter(({ laneKey }) => laneKey === current.laneKey);
+	const inSameLane = beside.filter(({ laneKey }) => laneKey === current.lane.key);
 	const candidates = inSameLane.length > 0 ? inSameLane : beside;
 	const [closest] = candidates.sort((a, b) => a.columnsAway - b.columnsAway || a.rowsAway - b.rowsAway);
 	return closest && { row: closest.row, column: closest.column };
