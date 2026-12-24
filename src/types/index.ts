@@ -646,8 +646,6 @@ export interface BacklogConfig {
 	browserHostname?: string;
 	/** When true, hide board columns whose status has no tasks. Columns reappear while a task is being dragged so they remain valid drop targets. Defaults to false. */
 	hideEmptyColumns?: boolean;
-	/** When true, each column of the browser board scrolls on its own on wide screens. Milestone lanes still scroll together. Defaults to false. */
-	scrollBoardColumns?: boolean;
 	remoteOperations?: boolean;
 	autoCommit?: boolean;
 	/** Disable all Git integration for filesystem-only projects. */

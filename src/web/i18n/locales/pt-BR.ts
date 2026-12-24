@@ -643,7 +643,6 @@ export const ptBR = {
 	"settings.portRangeError": "A porta deve estar entre 1 e 65535",
 	"settings.autoOpenBrowser": "Abrir navegador automaticamente",
 	"settings.hideEmptyColumns": "Ocultar colunas vazias",
-	"settings.scrollBoardColumns": "Rolar as colunas do quadro separadamente",
 	"settings.advancedSection": "Avançado",
 	"settings.maxColumnWidth": "Largura máxima da coluna",
 	"settings.zeroPaddedIds": "IDs preenchidos com zeros",

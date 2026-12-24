@@ -3169,7 +3169,6 @@ ${description || `Milestone: ${title}`}`,
 		config.defaultEditor = readString("default_editor");
 		config.autoOpenBrowser = readBoolean("auto_open_browser");
 		config.hideEmptyColumns = readBoolean("hide_empty_columns");
-		config.scrollBoardColumns = readBoolean("scroll_board_columns");
 		config.defaultPort = readNumber("default_port");
 		config.remoteOperations = readBoolean("remote_operations");
 		config.autoCommit = readBoolean("auto_commit");
@@ -3204,7 +3203,6 @@ ${description || `Milestone: ${title}`}`,
 			defaultEditor: config.defaultEditor,
 			autoOpenBrowser: config.autoOpenBrowser,
 			hideEmptyColumns: config.hideEmptyColumns,
-			scrollBoardColumns: config.scrollBoardColumns,
 			defaultPort: config.defaultPort,
 			browserHostname: config.browserHostname,
 			remoteOperations: config.remoteOperations,

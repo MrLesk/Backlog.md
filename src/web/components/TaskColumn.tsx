@@ -359,8 +359,9 @@ const TaskColumn: React.FC<TaskColumnProps> = ({
       }
     >
       <div ref={cardListRef} className={`space-y-2 ${headerOnlyOnMobile ? 'max-sm:hidden' : ''} ${
-        // The padding keeps the focus outline of the cards inside the scroll area.
-        scrollCards ? 'md:-m-1 md:min-h-0 md:overflow-y-auto md:p-1' : ''
+        // The padding keeps the focus outline of the cards inside the scroll area. Sideways overflow is hidden, because a
+        // dragged card is tilted and would otherwise open a second scroll bar.
+        scrollCards ? 'md:-m-1 md:min-h-0 md:overflow-x-hidden md:overflow-y-auto md:p-1' : ''
       }`}>
         {tasks.map((task, index) => (
           <div

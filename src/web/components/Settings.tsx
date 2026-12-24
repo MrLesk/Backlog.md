@@ -356,12 +356,6 @@ const Settings = () => {
 							checked={config.hideEmptyColumns}
 							onChange={(checked) => handleInputChange("hideEmptyColumns", checked)}
 						/>
-						<CheckboxSetting
-							id="scrollBoardColumns"
-							label={t("settings.scrollBoardColumns")}
-							checked={config.scrollBoardColumns}
-							onChange={(checked) => handleInputChange("scrollBoardColumns", checked)}
-						/>
 					</SettingRows>
 				</SettingsSection>
 
@@ -458,9 +452,6 @@ function PublishedSettings({ config, statuses }: { config: BacklogConfig; status
 					</SettingRow>
 					<SettingRow label={t("settings.hideEmptyColumns")}>
 						<SettingValue value={config.hideEmptyColumns ? t("common.yes") : t("common.no")} />
-					</SettingRow>
-					<SettingRow label={t("settings.scrollBoardColumns")}>
-						<SettingValue value={config.scrollBoardColumns ? t("common.yes") : t("common.no")} />
 					</SettingRow>
 				</SettingRows>
 			</SettingsSection>

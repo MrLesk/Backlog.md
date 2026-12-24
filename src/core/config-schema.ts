@@ -23,7 +23,6 @@ export const CONFIG_GET_KEYS = [
 	"defaultPort",
 	"autoOpenBrowser",
 	"hideEmptyColumns",
-	"scrollBoardColumns",
 	"remoteOperations",
 	"autoCommit",
 	"filesystemOnly",
@@ -43,7 +42,6 @@ export const CONFIG_SET_KEYS = [
 	"maxColumnWidth",
 	"autoOpenBrowser",
 	"hideEmptyColumns",
-	"scrollBoardColumns",
 	"defaultPort",
 	"remoteOperations",
 	"autoCommit",
@@ -65,7 +63,6 @@ export const BROWSER_MUTABLE_CONFIG_KEYS = [
 	"defaultPort",
 	"autoOpenBrowser",
 	"hideEmptyColumns",
-	"scrollBoardColumns",
 	"maxColumnWidth",
 	"zeroPaddedIds",
 ] as const;
@@ -91,7 +88,6 @@ export const CONFIG_SCHEMA: Record<string, ConfigKeyDescriptor> = {
 	defaultPort: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
 	autoOpenBrowser: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
 	hideEmptyColumns: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
-	scrollBoardColumns: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
 	remoteOperations: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
 	autoCommit: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
 	zeroPaddedIds: { tier: "browser-safe", cliReadable: true, cliMutable: true, browserMutable: true },
@@ -204,8 +200,6 @@ export function formatConfigGetValue(
 			return { ok: true, output: config.autoOpenBrowser?.toString() || "" };
 		case "hideEmptyColumns":
 			return { ok: true, output: config.hideEmptyColumns?.toString() || "false" };
-		case "scrollBoardColumns":
-			return { ok: true, output: String(config.scrollBoardColumns ?? false) };
 		case "remoteOperations":
 			return { ok: true, output: config.remoteOperations?.toString() || "" };
 		case "autoCommit":
@@ -254,7 +248,6 @@ export function formatConfigListLines(config: BacklogConfig, options: { mileston
 		`  maxColumnWidth: ${config.maxColumnWidth || "(not set)"}`,
 		`  autoOpenBrowser: ${config.autoOpenBrowser ?? "(not set)"}`,
 		`  hideEmptyColumns: ${config.hideEmptyColumns ?? "(not set)"}`,
-		`  scrollBoardColumns: ${config.scrollBoardColumns ?? "(not set)"}`,
 		`  defaultPort: ${config.defaultPort ?? "(not set)"}`,
 		`  remoteOperations: ${config.remoteOperations ?? "(not set)"}`,
 		`  autoCommit: ${config.autoCommit ?? "(not set)"}`,
@@ -325,7 +318,6 @@ export type CliConfigSetResult =
 const CLI_BOOLEAN_FIELDS = [
 	"autoOpenBrowser",
 	"hideEmptyColumns",
-	"scrollBoardColumns",
 	"remoteOperations",
 	"autoCommit",
 	"bypassGitHooks",
@@ -421,7 +413,6 @@ function isValidBrowserConfigField(field: BrowserMutableConfigKey, value: unknow
 		case "remoteOperations":
 		case "autoOpenBrowser":
 		case "hideEmptyColumns":
-		case "scrollBoardColumns":
 			return typeof value === "boolean";
 	}
 }

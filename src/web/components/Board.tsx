@@ -38,8 +38,6 @@ interface BoardProps {
   focusMilestone?: boolean;
   availablePriorities?: string[];
   hideEmptyColumns?: boolean;
-  /** Each column scrolls on its own inside the height of the page, instead of all columns together. */
-  scrollColumns?: boolean;
   dateFormat?: string;
   /** Opens the cleanup dialog from the final column; absent without write access. */
   onCleanup?: () => void;
@@ -68,7 +66,6 @@ const Board: React.FC<BoardProps> = ({
   focusMilestone = false,
   availablePriorities,
   hideEmptyColumns = false,
-  scrollColumns = false,
   dateFormat,
   onCleanup,
 }) => {
@@ -339,6 +336,9 @@ const Board: React.FC<BoardProps> = ({
     onSelectionDragChange: setIsSelectionDragging,
     onQuickCreateTask: handleQuickCreateTask,
   } : undefined;
+
+  // Each column scrolls on its own. Milestone lanes stack several boards, so there the page scrolls instead.
+  const scrollColumns = laneMode !== 'milestone';
 
   // On a phone, a search result or a completed card can otherwise be several empty columns off screen.
   const renderColumns = (laneKey: string, targetMilestone?: string | null, stackOnMobile = false) => (

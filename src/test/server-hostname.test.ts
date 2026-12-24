@@ -279,7 +279,6 @@ describe("BacklogServer loopback binding", () => {
 				defaultPort: 6430,
 				autoOpenBrowser: false,
 				hideEmptyColumns: true,
-				scrollBoardColumns: true,
 				// Wider than the Settings input suggests. The CLI accepts it, so the browser does too.
 				maxColumnWidth: 250,
 				zeroPaddedIds: 4,
@@ -296,7 +295,6 @@ describe("BacklogServer loopback binding", () => {
 		expect(stored?.defaultPort).toBe(6430);
 		expect(stored?.autoOpenBrowser).toBe(false);
 		expect(stored?.hideEmptyColumns).toBe(true);
-		expect(stored?.scrollBoardColumns).toBe(true);
 		expect(stored?.maxColumnWidth).toBe(250);
 		expect(stored?.zeroPaddedIds).toBe(4);
 		expect(stored?.definitionOfDone).toEqual([]);

@@ -33,7 +33,6 @@ function publishedConfig(config: BacklogConfig, sections: BrowserExportSections)
 		defaultStatus: config.defaultStatus,
 		definitionOfDone: config.definitionOfDone,
 		hideEmptyColumns: config.hideEmptyColumns,
-		scrollBoardColumns: config.scrollBoardColumns,
 		maxColumnWidth: config.maxColumnWidth,
 		zeroPaddedIds: config.zeroPaddedIds,
 		prefixes: config.prefixes,

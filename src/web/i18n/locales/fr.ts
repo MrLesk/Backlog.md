@@ -643,7 +643,6 @@ export const fr = {
 	"settings.portRangeError": "Le port doit être compris entre 1 et 65535",
 	"settings.autoOpenBrowser": "Ouvrir le navigateur automatiquement",
 	"settings.hideEmptyColumns": "Masquer les colonnes vides",
-	"settings.scrollBoardColumns": "Faire défiler les colonnes du tableau séparément",
 	"settings.advancedSection": "Avancé",
 	"settings.maxColumnWidth": "Largeur maximale des colonnes",
 	"settings.zeroPaddedIds": "ID avec zéros initiaux",

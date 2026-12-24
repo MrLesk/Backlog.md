@@ -643,7 +643,6 @@ export const it = {
 	"settings.portRangeError": "La porta deve essere compresa tra 1 e 65535",
 	"settings.autoOpenBrowser": "Apri browser automaticamente",
 	"settings.hideEmptyColumns": "Nascondi colonne vuote",
-	"settings.scrollBoardColumns": "Scorri le colonne della bacheca separatamente",
 	"settings.advancedSection": "Avanzate",
 	"settings.maxColumnWidth": "Larghezza massima colonne",
 	"settings.zeroPaddedIds": "ID con zeri iniziali",

@@ -641,7 +641,6 @@ export const ko = {
 	"settings.portRangeError": "포트는 1에서 65535 사이여야 합니다",
 	"settings.autoOpenBrowser": "브라우저 자동 열기",
 	"settings.hideEmptyColumns": "빈 열 숨기기",
-	"settings.scrollBoardColumns": "보드 열을 개별적으로 스크롤",
 	"settings.advancedSection": "고급",
 	"settings.maxColumnWidth": "최대 열 너비",
 	"settings.zeroPaddedIds": "0으로 채운 ID",
