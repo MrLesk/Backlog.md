@@ -430,6 +430,7 @@ export const de = {
 	"docs.openFile": "Datei {path} öffnen: {title}",
 	"docs.provideRelativePath": "Gib einen exakten Markdown-Pfad relativ zum Docs-Ordner an.",
 	"docs.savedSuccess": "Dokument „{title}“ erfolgreich gespeichert!",
+	"docs.newerVersion": "Eine neuere Version dieses Dokuments ist verfügbar.",
 
 	"decisions.logLabel": "Entscheidungsprotokoll",
 	"decisions.newDecision": "Neue Entscheidung",
@@ -462,6 +463,7 @@ export const de = {
 	"decisions.moveToWorkspace": "In den Arbeitsbereich verschieben",
 	"decisions.confirmMoveToWorkspace": "„{title}“ in den Arbeitsbereich verschieben? Sie wird dieses Projekt verlassen.",
 	"decisions.savedSuccess": "Entscheidung „{title}“ erfolgreich gespeichert!",
+	"decisions.newerVersion": "Eine neuere Version dieser Entscheidung ist verfügbar.",
 	"decisions.section.context": "Kontext",
 	"decisions.section.decision": "Entscheidung",
 	"decisions.section.consequences": "Konsequenzen",

@@ -1893,11 +1893,9 @@ export class FileSystem {
 		if (originalContent !== undefined && !decisionIdsEqual(parseDecision(originalContent).id, decision.id)) {
 			throw new Error(`Cannot save ${decision.id}. The file at ${decision.path} has a different ID.`);
 		}
-		const movedFrom = await this.writeRecordFile(
-			filepath,
-			serializeDecision(decision, originalContent),
-			loadedFromPath,
-		);
+		const content = serializeDecision(decision, originalContent);
+		const movedFrom = await this.writeRecordFile(filepath, content, loadedFromPath);
+		decision.revision = getTaskRevision(content);
 
 		return { filepath, movedFrom };
 	}
@@ -1953,13 +1951,11 @@ export class FileSystem {
 		}
 
 		normalizeRecordTimestamps(document);
-		const movedFrom = await this.writeRecordFile(
-			filepath,
-			serializeDocument(document, originalContent),
-			loadedFromPath,
-		);
+		const content = serializeDocument(document, originalContent);
+		const movedFrom = await this.writeRecordFile(filepath, content, loadedFromPath);
 
 		document.path = relativePath;
+		document.revision = getTaskRevision(content);
 		return { relativePath, movedFrom };
 	}
 

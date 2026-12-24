@@ -423,6 +423,7 @@ export const zhCN = {
 	"docs.openFile": "打开文件 {path}: {title}",
 	"docs.provideRelativePath": "请提供相对于 Docs 目录的精确 Markdown 路径。",
 	"docs.savedSuccess": "文档“{title}”保存成功！",
+	"docs.newerVersion": "此文档已有更新版本。",
 
 	"decisions.logLabel": "决策记录",
 	"decisions.newDecision": "新建决策",
@@ -455,6 +456,7 @@ export const zhCN = {
 	"decisions.moveToWorkspace": "移至工作区",
 	"decisions.confirmMoveToWorkspace": "将“{title}”移至工作区吗？它将离开当前项目。",
 	"decisions.savedSuccess": "决策“{title}”保存成功！",
+	"decisions.newerVersion": "此决策已有更新版本。",
 	"decisions.section.context": "背景",
 	"decisions.section.decision": "决定",
 	"decisions.section.consequences": "后果与影响",

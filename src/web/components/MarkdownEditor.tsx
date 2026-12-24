@@ -167,7 +167,7 @@ function RecordHoverCard({
  * and unsaved-changes tab unload protection.
  */
 export default function MarkdownEditor({
-	value,
+	value: givenValue,
 	onChange,
 	height,
 	label,
@@ -176,6 +176,8 @@ export default function MarkdownEditor({
 	defaultMode,
 	compact = false,
 }: MarkdownEditorProps) {
+	// CodeMirror turns every line ending into \n. Convert the text first, so that this alone does not count as an edit.
+	const value = givenValue.replace(/\r\n?/g, "\n");
 	const { theme } = useTheme();
 	const { canWrite, apiClient, projectId, workspaceRecords } = useBrowserAccess();
 	const { t, locale } = useI18n();
@@ -232,6 +234,8 @@ export default function MarkdownEditor({
 	}
 
 	function applyNextValue(next: string) {
+		// CodeMirror also reports text that came in through `value`. Only other text is an edit.
+		if (next === latestValueRef.current) return;
 		latestValueRef.current = next;
 		onChange(next);
 	}

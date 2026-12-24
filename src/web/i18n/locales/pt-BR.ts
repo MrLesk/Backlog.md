@@ -429,6 +429,7 @@ export const ptBR = {
 	"docs.openFile": "Abrir arquivo {path}: {title}",
 	"docs.provideRelativePath": "Forneça um caminho Markdown exato relativo à pasta Docs.",
 	"docs.savedSuccess": 'Documento "{title}" salvo com sucesso!',
+	"docs.newerVersion": "Uma versão mais recente deste documento está disponível.",
 
 	"decisions.logLabel": "Registro de decisões",
 	"decisions.newDecision": "Nova decisão",
@@ -461,6 +462,7 @@ export const ptBR = {
 	"decisions.moveToWorkspace": "Mover para o espaço de trabalho",
 	"decisions.confirmMoveToWorkspace": "Mover “{title}” para o espaço de trabalho? Ela sairá deste projeto.",
 	"decisions.savedSuccess": 'Decisão "{title}" salva com sucesso!',
+	"decisions.newerVersion": "Uma versão mais recente desta decisão está disponível.",
 	"decisions.section.context": "Contexto",
 	"decisions.section.decision": "Decisão",
 	"decisions.section.consequences": "Consequências",

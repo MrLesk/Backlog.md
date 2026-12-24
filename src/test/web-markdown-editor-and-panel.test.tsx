@@ -291,7 +291,7 @@ describe("CodeMirror 6 MarkdownEditor and right-panel Back stack", () => {
 
 	it.each([undefined, FIXTURE_DECISIONS[0]])("offers formatting and attachments on all compact decision sections", async (record) => {
 		globalThis.fetch = (async () => Response.json(["proposed", "accepted"])) as unknown as typeof fetch;
-		await mountApp(<DecisionEditor record={record} onSaved={() => {}} onCancel={() => {}} />, "/decisions/new");
+		await mountApp(<DecisionEditor record={record} onSaved={() => {}} onCancel={() => {}} onRecordChanged={() => {}} />, "/decisions/new");
 		expect(container.querySelectorAll('button[aria-label^="Aa ·"]')).toHaveLength(4);
 		expect(container.querySelectorAll('button[aria-label="Attach image or PDF"]')).toHaveLength(4);
 	});

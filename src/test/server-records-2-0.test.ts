@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Core } from "../core/backlog.ts";
 import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { BacklogServer } from "../server/index.ts";
@@ -235,6 +235,42 @@ describe("Backlog 2.0 server records, assets, and workspace routes", () => {
 			},
 		]);
 	});
+
+	it.each([
+		["document", "docs/doc-1", "content", "docs/guide.md", "---\nid: doc-1\ntitle: Guide\n---\n\nFirst line.\n"],
+		["Markdown file", "document-files?path=notes.md", "content", "docs/notes.md", "First line.\n"],
+		[
+			"decision",
+			"decisions/decision-1",
+			"context",
+			"decisions/use-utc.md",
+			"---\nid: decision-1\ntitle: Use UTC\nstatus: proposed\n---\n\n## Context\n\nFirst line.\n",
+		],
+	])(
+		"refuses an outdated save of a %s and accepts saves of the current version",
+		async (kind, endpoint, field, file, text) => {
+			const path = join(apiDir, "backlog", file);
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(path, text);
+			const url = `/projects/api/api/${endpoint}`;
+			const readRevision = async () => (await (await jsonRequest(url, "GET")).json()).revision;
+			const opened = await readRevision();
+			await appendFile(path, "Added outside.\n");
+
+			const refused = await jsonRequest(url, "PUT", { [field]: "Typed in the browser.", expectedRevision: opened });
+			expect(refused.status).toBe(409);
+			expect((await refused.json()).code).toBe("RECORD_CHANGED");
+			expect(await readFile(path, "utf8")).toBe(`${text}Added outside.\n`);
+
+			for (const typed of ["Second version.", "Third version."]) {
+				const saved = await jsonRequest(url, "PUT", { [field]: typed, expectedRevision: await readRevision() });
+				expect(saved.status).toBe(200);
+				// The document page saves again with the revision in this answer. The decision page reads the decision first.
+				if (kind !== "decision") expect((await saved.json()).revision).toBe(await readRevision());
+			}
+			expect(await readFile(path, "utf8")).toContain("Third version.");
+		},
+	);
 
 	it("answers Decision not found only for a missing decision, not for a failure whose reason says not found", async () => {
 		const missing = await jsonRequest("/projects/api/api/decisions/decision-99/supersede", "POST", { title: "Next" });

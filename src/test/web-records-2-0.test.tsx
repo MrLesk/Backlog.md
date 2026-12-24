@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { EditorView } from "@codemirror/view";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -294,7 +295,7 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		window.confirm = () => { prompts++; return false; };
 		globalThis.fetch = (async () => Response.json(["Proposed", "Accepted"])) as unknown as typeof fetch;
 		const record: Decision = { id: "decision-1", title: "Use traces", date: "2026-01-01", status: "Proposed", context: "", decision: "", consequences: "", rawContent: "" };
-		await mount(<><a href="/tasks">Tasks</a><DecisionEditor record={record} onCancel={() => { cancels++; }} onSaved={() => {}} /></>, "/decisions/1");
+		await mount(<><a href="/tasks">Tasks</a><DecisionEditor record={record} onCancel={() => { cancels++; }} onSaved={() => {}} onRecordChanged={() => {}} /></>, "/decisions/1");
 		const title = container.querySelector<HTMLInputElement>("input[required]")!;
 		await act(async () => setNativeInputValue(title, "Keep this title"));
 		await act(async () => {
@@ -549,6 +550,140 @@ describe("Backlog 2.0 Web UI docs, decisions, assets, and governance", () => {
 		);
 		await act(async () => findButton("Delete")?.click());
 		expect(reported).toEqual([["doc-7", { success: true, cleanedRecordIds: ["TASK-3"], notCleaned: [] }]]);
+	});
+
+	describe("a file that changes while its page is in edit mode", () => {
+		let stored: DocumentWithDetail | DecisionWithDetail;
+		let saves: object[];
+		let refreshVersion = 0;
+
+		// Like the real server, this one holds one version of the record and refuses a save made on another version.
+		beforeEach(() => {
+			saves = [];
+			globalThis.fetch = (async (input, init) => {
+				if (String(input).endsWith("/api/decision-statuses")) return Response.json(["proposed", "accepted"]);
+				if (init?.method !== "PUT") return Response.json(stored);
+				const { expectedRevision, ...changes } = JSON.parse(String(init.body));
+				if (expectedRevision !== stored.revision) {
+					return Response.json({ error: "The file has changed.", code: "RECORD_CHANGED" }, { status: 409 });
+				}
+				saves.push(changes);
+				const rawContent = changes.content ?? stored.rawContent;
+				stored = { ...stored, ...changes, rawContent, revision: `${stored.revision}, saved` };
+				return Response.json({ success: true, ...stored });
+			}) as typeof fetch;
+		});
+
+		const documentVersion = (revision: string, rawContent: string): DocumentWithDetail => ({
+			id: "doc-1", title: "Guide", path: "guide.md", createdDate: "2026-01-01", labels: ["ops"], rawContent, revision,
+		});
+		const decisionVersion = (revision: string, context: string): DecisionWithDetail => ({
+			id: "decision-1", title: "Use UTC", date: "2026-01-01", status: "proposed",
+			context, decision: "", consequences: "", rawContent: "", revision,
+		});
+
+		/** The first call opens the page. Later calls bring a live update to the open page. */
+		async function show(url: string) {
+			refreshVersion += 1;
+			await mount(
+				<Routes>
+					<Route
+						path="/documentation/:id/:title?"
+						element={
+							<DocumentationDetail refreshVersion={refreshVersion} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />
+						}
+					/>
+					<Route
+						path="/decisions/:id/:title?"
+						element={
+							<DecisionDetail decisions={[{ ...(stored as Decision) }]} onRefreshData={async () => {}} onDependencyCleanup={() => {}} />
+						}
+					/>
+				</Routes>,
+				url,
+			);
+		}
+		const click = (label: string) => act(async () => findButton(label)!.click());
+		const editorOf = (label: string) =>
+			EditorView.findFromDOM(container.querySelector<HTMLElement>(`[role="textbox"][aria-label="${label}"]`)!)!;
+		const textOf = (label: string) => editorOf(label).state.doc.toString();
+		const typeAtStart = (label: string, text: string) =>
+			act(async () => editorOf(label).dispatch({ changes: { from: 0, insert: text } }));
+		const warnsOnReload = () => !window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }));
+		const hasNotice = () => container.querySelector('[role="alert"]')?.textContent?.includes("A newer version of this") ?? false;
+
+		for (const { kind, url, label, field, version } of [
+			{ kind: "document", url: "/documentation/1", label: "Document text", field: "content", version: documentVersion },
+			{ kind: "decision", url: "/decisions/1", label: "Context", field: "context", version: decisionVersion },
+		]) {
+			it.each(["live update", "refused save"])(`keeps typed ${kind} text after a %s and asks to refresh`, async (cause) => {
+				stored = version("v1", "First line.");
+				await show(url);
+				await click("Edit");
+				await typeAtStart(label, "Typed. ");
+
+				stored = version("v2", "First line. Added outside.");
+				if (cause === "live update") await show(url);
+				else await click("Save");
+				expect(hasNotice()).toBe(true);
+				expect(textOf(label)).toBe("Typed. First line.");
+				expect(findButton("Save")!.disabled).toBe(true);
+				expect(warnsOnReload()).toBe(true);
+
+				await click("Refresh and discard edits");
+				expect(warnsOnReload()).toBe(false);
+				await typeAtStart(label, "Second. ");
+				await click("Save");
+				await click("Edit");
+				await typeAtStart(label, "Third. ");
+				await click("Save");
+				expect(hasNotice()).toBe(false);
+				expect(saves).toEqual([
+					{ [field]: "Second. First line. Added outside." },
+					{ [field]: "Third. Second. First line. Added outside." },
+				]);
+			});
+		}
+
+		it("shows no notice after a label change while document text is typed", async () => {
+			stored = documentVersion("v1", "First line.");
+			await show("/documentation/1");
+			await click("Edit");
+			await typeAtStart("Document text", "Typed. ");
+			await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove ops"]')!.click());
+			await show("/documentation/1");
+			expect(hasNotice()).toBe(false);
+			await click("Save");
+			expect(saves).toEqual([{ labels: [] }, { content: "Typed. First line." }]);
+		});
+
+		it.each([
+			["Unix", "\n"],
+			["Windows", "\r\n"],
+		])("follows a document with %s line endings while nothing is typed", async (_name, lineEnding) => {
+			stored = documentVersion("v1", `First version.${lineEnding}More.`);
+			await show("/documentation/1");
+			await click("Edit");
+			expect(warnsOnReload()).toBe(false);
+			for (const version of ["Second version.", "Third version."]) {
+				stored = documentVersion(version, `${version}${lineEnding}More.`);
+				await show("/documentation/1");
+				expect(textOf("Document text")).toBe(`${version}\nMore.`);
+				expect(hasNotice()).toBe(false);
+			}
+		});
+
+		it("keeps typed decision text when Save is refused because two files have the same ID", async () => {
+			stored = decisionVersion("v1", "First line.");
+			await show("/decisions/1");
+			await click("Edit");
+			await typeAtStart("Context", "Typed. ");
+			const refusal = { error: "Two files have this ID." };
+			globalThis.fetch = (async () => Response.json(refusal, { status: 409 })) as unknown as typeof fetch;
+			await click("Save");
+			expect(textOf("Context")).toBe("Typed. First line.");
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain(refusal.error);
+		});
 	});
 
 	it.each(["api", "store"])("checks the answer owner in an old link when %s uses the same IDs", async (owner) => {

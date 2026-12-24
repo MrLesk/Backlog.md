@@ -428,6 +428,7 @@ export const ja = {
 	"docs.openFile": "ファイル {path} を開く: {title}",
 	"docs.provideRelativePath": "Docs フォルダからの正確な Markdown 相対パスを指定してください。",
 	"docs.savedSuccess": "ドキュメント「{title}」を保存しました！",
+	"docs.newerVersion": "このドキュメントの新しいバージョンがあります。",
 
 	"decisions.logLabel": "意思決定ログ",
 	"decisions.newDecision": "新規の意思決定",
@@ -460,6 +461,7 @@ export const ja = {
 	"decisions.moveToWorkspace": "ワークスペースへ移動",
 	"decisions.confirmMoveToWorkspace": "「{title}」をワークスペースへ移動しますか？ このプロジェクトからは外れます。",
 	"decisions.savedSuccess": "意思決定「{title}」を保存しました！",
+	"decisions.newerVersion": "この決定の新しいバージョンがあります。",
 	"decisions.section.context": "背景・コンテキスト",
 	"decisions.section.decision": "決定事項",
 	"decisions.section.consequences": "影響・結果",
