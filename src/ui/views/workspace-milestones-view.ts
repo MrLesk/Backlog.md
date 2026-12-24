@@ -43,6 +43,8 @@ interface WorkspaceMilestones {
 	archivedRows: ArchivedMilestoneRow[];
 	/** All projects of the workspace, without the workspace itself. */
 	projects: WorkspaceProject[];
+	/** Names a project as the list Switch Project does: `Shop / Storefront`. */
+	nameOf: (project: WorkspaceProject) => string;
 }
 
 type MilestoneRow = MilestoneRowWithTasks | BrokenMilestoneLinkRow | ArchivedMilestoneRow;
@@ -86,12 +88,6 @@ interface ProjectNames {
 	short: string;
 }
 
-/** Names projects as the list Switch Project does: `Shop / Storefront`. */
-function projectNamer(projects: WorkspaceProject[]) {
-	const byId = new Map(projects.map((project) => [project.id, project]));
-	return (project: WorkspaceProject) => relativeLineageLabel(project, undefined, byId);
-}
-
 /** One column stays empty. Blessed breaks a row that fills the whole list and ends in a color. */
 function rowWidth(list: ListInterface): number {
 	return Number(list.width) - 1;
@@ -125,6 +121,7 @@ function formatTaskRow({ project, task }: TaskEntry, width: number): string {
 	return start + escapeTags(title) + status;
 }
 
+/** `ctx.core` is the core of the workspace at `workspaceRoot`, so the actions change the milestones of the workspace. */
 export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot: string): MountedTabController {
 	const theme = getTuiTheme();
 	const panes = createMilestonePanes(ctx);
@@ -150,8 +147,8 @@ export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot:
 	/** The names of a row's project. The workspace itself and a project that is not in it any more have only one name. */
 	const nameProject = (row: Pick<MilestoneRow, "treePath" | "projectName">): ProjectNames => {
 		const project = findProject(row);
-		if (!project) return { full: row.projectName, short: row.projectName };
-		return { full: projectNamer(workspace?.projects ?? [])(project), short: project.name ?? project.id };
+		if (!workspace || !project) return { full: row.projectName, short: row.projectName };
+		return { full: workspace.nameOf(project), short: project.name ?? project.id };
 	};
 
 	// --- What the panes show ---
@@ -283,7 +280,9 @@ export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot:
 		]);
 		// A later refresh has newer records, and a closed tab has nothing to show them in.
 		if (thisRefresh !== latestRefresh) return;
-		workspace = { rows, archivedRows, projects };
+		const projectsById = new Map(projects.map((project) => [project.id, project]));
+		const nameOf = (project: WorkspaceProject) => relativeLineageLabel(project, undefined, projectsById);
+		workspace = { rows, archivedRows, projects, nameOf };
 		showMilestones();
 		showSelectedMilestone();
 	};
@@ -300,8 +299,9 @@ export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot:
 
 	/** The question which projects a milestone is linked to, or undefined when there is no project to link. */
 	const projectQuestion = (links: MilestoneRowWithTasks["linkedMilestones"] = []): AskLinkedProjects | undefined => {
-		const projects = workspace?.projects ?? [];
-		const { choices, linked } = milestoneProjectField(projects, links, { nameOf: projectNamer(projects) });
+		if (!workspace) return undefined;
+		const { projects, nameOf } = workspace;
+		const { choices, linked } = milestoneProjectField(projects, links, { nameOf });
 		if (choices.length === 0) return undefined;
 		return () =>
 			openMultiSelectFilterPopup({
@@ -351,8 +351,9 @@ export function mountWorkspaceMilestonesTab(ctx: ShellTabContext, workspaceRoot:
 		// The task is counted through a link, but the workspace cannot open its project, for example a second `web`.
 		const reason = findProject(project)?.error;
 		if (reason) {
+			// It runs as an action, so that the keys of this tab do nothing while the message is open.
 			void actions.run(async () => {
-				throw new Error(reason);
+				await showMessage(reason, theme.danger);
 			});
 			return;
 		}
