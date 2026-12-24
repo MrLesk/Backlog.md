@@ -32,7 +32,7 @@ export function readMarkdownFile(body: string, path: string, frontmatterTitle: s
 	const heading =
 		!frontmatterTitle && fromMarkdown(body).children.find((node) => node.type === "heading" && node.depth === 1);
 	const filename = path.slice(path.lastIndexOf("/") + 1);
-	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "") || filename;
+	const title = frontmatterTitle || (heading && markdownText(heading)) || filename.replace(/\.md$/i, "");
 	return { kind: "file", id: "", path, title, rawContent: body, createdDate: "" };
 }
 

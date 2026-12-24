@@ -50,6 +50,7 @@ import {
 	documentNotFoundMessage,
 	findDocumentBySelector,
 	isDocumentFileSelector,
+	isHiddenName,
 	normalizeDocumentId,
 } from "../utils/document-id.ts";
 import {
@@ -1841,6 +1842,12 @@ export class FileSystem {
 		return { duplicates, unreadable, drifted };
 	}
 
+	/** The filename for a new document or decision. A leading dot, as in ".NET guide", is left out,
+	 * because it would hide the file from every list. */
+	private newContentRecordName(title: string): string {
+		return `${this.sanitizeFilename(title).replace(/^[.-]+/, "") || "untitled"}.md`;
+	}
+
 	/** A generated name has no identity role. Claim it with an exclusive write,
 	 * even after checking for an available suffix under the allocation lock. */
 	private async availableName(directory: string, preferred: string): Promise<string> {
@@ -1875,7 +1882,7 @@ export class FileSystem {
 		const loadedFromPath = decision.path ? this.contentRecordFilePath("decision", decision) : undefined;
 		const filepath =
 			loadedFromPath ??
-			join(decisionsDir, await this.availableName(decisionsDir, `${this.sanitizeFilename(decision.title)}.md`));
+			join(decisionsDir, await this.availableName(decisionsDir, this.newContentRecordName(decision.title)));
 		// Keep a BOM and refuse invalid UTF-8 rather than silently replacing bytes during a save.
 		const bytes = loadedFromPath ? await readFile(loadedFromPath) : undefined;
 		const originalContent = bytes?.toString("utf8");
@@ -1934,7 +1941,7 @@ export class FileSystem {
 		const directory = join(docsDir, normalizedSubPath);
 		const filename = loadedFromPath
 			? basename(loadedFromPath)
-			: await this.availableName(directory, `${this.sanitizeFilename(document.title)}.md`);
+			: await this.availableName(directory, this.newContentRecordName(document.title));
 		const relativePath = normalizedSubPath ? `${normalizedSubPath}/${filename}` : filename;
 		const filepath = join(directory, filename);
 		const originalContent = loadedFromPath ? await this.readDocumentSource(document) : undefined;
@@ -2283,12 +2290,13 @@ export class FileSystem {
 
 	/**
 	 * Reads the decision files directly inside `directory`. Decisions are stored flat, so no subfolder
-	 * is read. `path` on each decision is its file name.
+	 * is read. The glob skips hidden files, the same rule as `isHiddenName`. `path` on each
+	 * decision is its file name.
 	 */
 	private async readDecisionsIn(directory: string, unreadable?: string[]): Promise<Decision[]> {
 		try {
 			const decisionFiles = await Array.fromAsync(
-				new Bun.Glob("*.[mM][dD]").scan({ cwd: directory, followSymlinks: true, dot: true }),
+				new Bun.Glob("*.[mM][dD]").scan({ cwd: directory, followSymlinks: true }),
 			);
 			const decisions: Decision[] = [];
 			for (const file of decisionFiles) {
@@ -2364,8 +2372,9 @@ export class FileSystem {
 
 	/**
 	 * Finds the Markdown files under one of the two document folders, as paths relative to
-	 * `directory` with forward slashes. The same extension rule applies inside hidden folders.
-	 * A folder that cannot be read is collected in `unreadable`, as its relative path.
+	 * `directory` with forward slashes. Hidden files and folders are skipped, see
+	 * `isDocumentFileSelector`. A folder that cannot be read is collected in `unreadable`, as its
+	 * relative path.
 	 *
 	 * The rule for folder links: a folder inside `directory` is read under its own path and never
 	 * through a link, and a folder outside it is read once.
@@ -2425,6 +2434,7 @@ export class FileSystem {
 			}
 			// Sorted, so that of two equally short paths to one folder the same one is taken every time.
 			for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+				if (isHiddenName(entry.name)) continue;
 				const relativePath = relativeFolder ? `${relativeFolder}/${entry.name}` : entry.name;
 				const path = join(folder, entry.name);
 				const linkTarget = entry.isSymbolicLink() ? await realpath(path).catch(() => null) : null;

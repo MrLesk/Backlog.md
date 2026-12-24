@@ -22,7 +22,7 @@ import {
 	type Task,
 } from "../types/index.ts";
 import { decisionIdKey } from "../utils/decision-id.ts";
-import { documentIdKey } from "../utils/document-id.ts";
+import { documentIdKey, isDocumentFileSelector } from "../utils/document-id.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
@@ -58,6 +58,7 @@ function parseFile(file: RecordFile, roots: string[]): RecordItem | undefined {
 	const folder = roots[dir];
 	if (!folder) return;
 	const path = file.path.slice(folder.length + 1);
+	if (!isDocumentFileSelector(path)) return;
 	const archived = dir === 1 || dir === 3;
 	if (dir < 2) {
 		const doc = parseDocument(file.content, path);

@@ -136,8 +136,8 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		}
 	});
 
-	it("assigns IDs to stable Markdown at startup and after creation without changing invalid IDs", async () => {
-		const notes = join(core.fs.docsDir, ".notes");
+	it("assigns IDs to stable Markdown at startup and after creation without changing invalid IDs or hidden files", async () => {
+		const notes = join(core.fs.docsDir, "notes");
 		await mkdir(notes, { recursive: true });
 		const existing = join(notes, "hello.md");
 		await writeFile(existing, "# Hello");
@@ -146,24 +146,27 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		const excluded = join(notes, "directory.md");
 		const guide = "---\nexclude-from-backlog: true\n---\n# Directory";
 		await writeFile(excluded, guide);
+		const hidden = join(core.fs.docsDir, ".scratch.md");
+		await writeFile(hidden, "# Private");
 		const session = new Core(testDir, { enableWatchers: true });
 		try {
 			const store = await session.getContentStore();
-			const read = () => core.getDocument("./.notes/hello.md");
+			const read = () => core.getDocument("./notes/hello.md");
 			await waitUntil(
-				() => store.getDocuments().some((doc) => doc.path === ".notes/hello.md" && !!doc.id),
+				() => store.getDocuments().some((doc) => doc.path === "notes/hello.md" && !!doc.id),
 				"adopt existing Markdown",
 			);
 			expect((await read())?.id).toBe("doc-1");
 			const created = join(notes, "README.MD");
 			await writeFile(created, "# New");
 			await waitUntil(
-				() => store.getDocuments().some((doc) => doc.path === ".notes/README.MD" && !!doc.id),
+				() => store.getDocuments().some((doc) => doc.path === "notes/README.MD" && !!doc.id),
 				"adopt new Markdown",
 			);
-			expect((await core.getDocument("doc-2"))?.path).toBe(".notes/README.MD");
+			expect((await core.getDocument("doc-2"))?.path).toBe("notes/README.MD");
 			expect(await readFile(invalid, "utf8")).toBe("---\nid: ''\n---\nFix me");
 			expect(await readFile(excluded, "utf8")).toBe(guide);
+			expect(await readFile(hidden, "utf8")).toBe("# Private");
 		} finally {
 			session.disposeContentStore();
 		}
@@ -199,20 +202,20 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 		}
 	});
 
-	it("retains a BOM, custom fields, line endings and links when giving a hidden README an ID", async () => {
-		const folder = join(core.fs.docsDir, ".notes");
+	it("retains a BOM, custom fields, line endings and links when giving a README an ID", async () => {
+		const folder = join(core.fs.docsDir, "notes");
 		await mkdir(folder, { recursive: true });
 		const path = join(folder, "README.MD");
 		const raw =
 			"\uFEFF---\r\n# My notes\r\nowner: 'Alex'  # preserve\r\nlabels: [team]\r\n---\r\n# Hello\r\n\r\n[Link](../a.md)";
 		await writeFile(path, raw);
-		const doc = await core.adoptDocument("./.notes/README.MD");
-		expect(doc).toMatchObject({ title: "Hello", id: "doc-1", labels: ["team"], path: ".notes/README.MD" });
+		const doc = await core.adoptDocument("./notes/README.MD");
+		expect(doc).toMatchObject({ title: "Hello", id: "doc-1", labels: ["team"], path: "notes/README.MD" });
 		expect((await readFile(path, "utf8")).replace("id: doc-1\r\n", "")).toBe(raw);
 		await core.archiveContentRecord("document", doc.id, false);
 		expect((await core.getDocument("doc-1"))?.archived).toBe(true);
 		await core.restoreContentRecord("document", doc.id, false);
-		expect((await core.getDocument("./.notes/README.MD"))?.id).toBe(doc.id);
+		expect((await core.getDocument("./notes/README.MD"))?.id).toBe(doc.id);
 	});
 
 	it("preserves spaces in the stored path when editing a document after adoption", async () => {
@@ -230,11 +233,11 @@ describe("Core document lifecycle, adoption, and unified validation", () => {
 	});
 
 	it("reads arbitrary decision names and keeps the filename independent of title and ID", async () => {
-		const path = join(core.fs.decisionsDir, ".Choice.MD");
+		const path = join(core.fs.decisionsDir, "Choice.MD");
 		await writeFile(path, "---\nid: decision-54\ntitle: Before\nstatus: proposed\n---\n## Decision\nChoose one.\n");
 		expect((await core.getDecision("54"))?.title).toBe("Before");
 		const edited = await core.updateDecisionFromInput("decision-54", { title: "After" }, false);
-		expect(edited.path).toBe(".Choice.MD");
+		expect(edited.path).toBe("Choice.MD");
 		const created = await core.createDecisionFromInput({ title: "After", context: "Work", decision: "New" });
 		expect(created).toMatchObject({ id: "decision-55", path: "After.md" });
 		expect(await Bun.file(path).text()).toContain("title: After");

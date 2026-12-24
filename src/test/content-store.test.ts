@@ -2512,29 +2512,28 @@ describe("ContentStore", () => {
 		expect(store.getDecisions()[0]?.title).toBe("Decision collection retry");
 	});
 
-	it("lists new hidden Markdown files with their exact paths in live updates", async () => {
+	it("lists new Markdown files with their exact paths and skips hidden ones in live updates", async () => {
 		store.dispose();
 		store = new ContentStore(filesystem, undefined, true);
 		const visible = " guides/doc-check.md";
 		await mkdir(join(filesystem.docsDir, ".hidden"));
 		await mkdir(join(filesystem.docsDir, " guides"));
 		await store.ensureInitialized();
-		const hidden = ".hidden/.guide.MD";
-		await writeFile(join(filesystem.docsDir, hidden), "# Hidden");
+		await writeFile(join(filesystem.docsDir, ".guide.MD"), "# Hidden");
+		await writeFile(join(filesystem.docsDir, ".hidden", "guide.md"), "# In a hidden folder");
 		await writeFile(join(filesystem.docsDir, visible), "# Visible");
+		const decision = "---\nid: decision-7\ntitle: Rule\nstatus: proposed\n---\n";
+		await writeFile(join(filesystem.decisionsDir, ".rule.md"), decision.replace("decision-7", "decision-8"));
+		await writeFile(join(filesystem.decisionsDir, "rule.md"), decision);
 		await waitForContentState(
 			store,
 			(content) =>
 				content.documents.some((doc) => doc.title === "Visible") &&
-				content.documents.some((doc) => doc.title === "Hidden"),
-			"visible and hidden Markdown file additions",
+				content.decisions.some((row) => row.id === "decision-7"),
+			"visible Markdown file additions",
 		);
-		expect(
-			store
-				.getDocuments()
-				.map((doc) => doc.path)
-				.sort(),
-		).toEqual([visible, hidden]);
+		expect(store.getDocuments().map((doc) => doc.path)).toEqual([visible]);
+		expect(store.getDecisions().map((row) => row.path)).toEqual(["rule.md"]);
 	});
 
 	it("updates documents when new files are added", async () => {

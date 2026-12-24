@@ -1,3 +1,5 @@
+import { isHiddenName } from "./document-id.ts";
+
 const WINDOWS_ABSOLUTE_PATH = /^[a-zA-Z]:[\\/]/;
 
 function hasAbsolutePrefix(value: string): boolean {
@@ -20,6 +22,10 @@ export function normalizeDocumentSubPath(path?: string | null): string {
 		.filter((segment) => segment.length > 0 && segment !== ".");
 	if (segments.some((segment) => segment === "..")) {
 		throw new Error("Document path cannot include traversal segments.");
+	}
+	const hidden = segments.find((segment) => isHiddenName(segment));
+	if (hidden) {
+		throw new Error(`Document path cannot include the hidden folder ${hidden}. Backlog.md skips hidden folders.`);
 	}
 
 	return segments.join("/");

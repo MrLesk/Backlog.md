@@ -198,6 +198,12 @@ ${body}
 			join(core.fs.docsDir, "hidden.md"),
 			"---\nid: doc-7\nexclude-from-backlog: true\n---\n# Branch note\n",
 		);
+		await Bun.write(join(core.fs.docsDir, ".trash", "Design.md"), "---\nid: doc-4\ntitle: Branch backup\n---\n");
+		await Bun.write(join(core.fs.docsDir, ".trash", "broken.md"), "---\nid: [doc-5\n---\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, ".old.md"),
+			"---\nid: decision-12\ntitle: Branch backup\nstatus: accepted\n---\n",
+		);
 		await commit(3, "Done");
 		await $`git switch main`.cwd(dir).quiet();
 		const read = core.fs.listTasks;
@@ -219,7 +225,25 @@ ${body}
 		expect(await core.fs.listDocuments()).toEqual([]);
 		expect(await core.fs.listDecisions()).toEqual([]);
 		expect((await core.createDocumentFromInput({ title: "Local" })).id).toBe("doc-8");
-		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-10");
+		// No list shows the committed hidden decision-12, but its number is not given to a new record.
+		expect((await core.createDecisionFromInput({ title: "Here" })).id).toBe("decision-13");
+	});
+
+	it("loads branch documents and decisions when the project folder itself is called .backlog", async () => {
+		await $`git mv backlog .backlog`.cwd(dir).quiet();
+		await $`git commit -m folder`.cwd(dir).quiet();
+		await $`git switch -c records`.cwd(dir).quiet();
+		core = new Core(dir);
+		await Bun.write(join(core.fs.docsDir, "guide.md"), "---\nid: doc-4\ntitle: Branch guide\n---\n");
+		await Bun.write(
+			join(core.fs.decisionsDir, "choice.md"),
+			"---\nid: decision-9\ntitle: Branch rule\nstatus: accepted\n---\n",
+		);
+		await $`git add .backlog`.cwd(dir).quiet();
+		await $`git commit -m records`.cwd(dir).quiet();
+		await $`git switch feature`.cwd(dir).quiet();
+		expect((await core.listDocuments()).map((doc) => doc.path)).toEqual(["guide.md"]);
+		expect((await core.listDecisions()).map((dec) => dec.path)).toEqual(["choice.md"]);
 	});
 
 	it.skipIf(process.platform === "win32")(
