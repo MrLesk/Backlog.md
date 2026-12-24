@@ -336,18 +336,17 @@ describe("Git Operations", () => {
 			try {
 				await writeFile(
 					scriptPath,
-					`#!/bin/sh
-trap '' TERM
+					`trap '' TERM
 (trap '' TERM; sleep 30) &
 child_pid=$!
 printf '%s\\n' "$child_pid" > "$BACKLOG_TIMEOUT_PID_FILE"
 wait "$child_pid"
 `,
-					{ mode: 0o755 },
 				);
 
+				// Run with sh: macOS scans a new executable file before its first start, and that can exceed the limit.
 				await expect(
-					internals.execGit(["-c", `alias.hang=!${scriptPath}`, "hang"], {
+					internals.execGit(["-c", `alias.hang=!sh ${scriptPath}`, "hang"], {
 						timeoutMs: 500,
 						env: { BACKLOG_TIMEOUT_PID_FILE: pidPath },
 					}),
