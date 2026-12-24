@@ -2102,7 +2102,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 			const { x, y } = findText(harness, "Old plan");
 			harness.click(x, y);
 			await confirmMove(harness);
-			await harness.waitFor(() => harness.getText().includes('Milestone "m-77" does not exist.'));
+			await harness.waitFor(() => harness.getText().includes('Milestone "m-77" was not found in this project.'));
 			expect(readLanes(harness)).toEqual(lanesBefore);
 			expect((await loadTasks()).get("Clean up logs")).toMatchObject({ status: "To Do", milestone: undefined });
 		});

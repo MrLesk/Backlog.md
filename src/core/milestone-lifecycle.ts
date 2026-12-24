@@ -255,7 +255,7 @@ export function requireMilestoneId(
 		);
 	}
 	throw new RecordRefusedError(
-		`Milestone "${name}" does not exist. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`,
+		`Milestone "${name}" was not found in this project. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`,
 	);
 }
 

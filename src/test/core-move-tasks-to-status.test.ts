@@ -402,7 +402,7 @@ describe("Core.moveTasksToStatus", () => {
 				expect(await core.filesystem.loadTask(id)).toMatchObject({ status: "In Progress", milestone: "m-77" });
 			}
 
-			const refusal = 'Milestone "m-77" does not exist.';
+			const refusal = 'Milestone "m-77" was not found in this project.';
 			await expect(core.moveTasksToStatus({ ...drop, taskIds: ["task-3"] })).rejects.toThrow(refusal);
 			await expect(core.reorderTask({ ...drop, taskId: "task-3", orderedTaskIds: ["task-3"] })).rejects.toThrow(
 				refusal,

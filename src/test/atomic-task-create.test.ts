@@ -155,7 +155,7 @@ describe("atomic task creation", () => {
 		for (const id of ["TASK-1", "DRAFT-1"]) {
 			const result = await core.editTaskInTui(id, undefined);
 			expect(result).toMatchObject({ changed: false, reason: "unsaved" });
-			expect(result.error).toStartWith('Milestone "m-77" does not exist.');
+			expect(result.error).toStartWith('Milestone "m-77" was not found in this project.');
 			if (!result.recoveryPath) throw new Error("Missing recovery copy");
 			expect(await Bun.file(result.recoveryPath).text()).toContain("milestone: m-77");
 			await rm(dirname(result.recoveryPath), { recursive: true });

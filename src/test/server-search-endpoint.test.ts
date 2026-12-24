@@ -541,7 +541,7 @@ describe("BacklogServer search endpoint", () => {
 			await send("POST", "/api/tasks/move", { ...move, taskIds: [existing.id] }),
 		]) {
 			expect(response.status).toBe(400);
-			expect((await response.json()).error).toStartWith('Milestone "m-77" does not exist. Run ');
+			expect((await response.json()).error).toStartWith('Milestone "m-77" was not found in this project. Run ');
 		}
 
 		expect(await filesystem.listTasks()).toHaveLength(taskCount);

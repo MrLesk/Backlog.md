@@ -326,7 +326,7 @@ describe("CLI milestone management", () => {
 
 	describe("saving a milestone that does not exist", () => {
 		const unknownMilestone = (value: string) =>
-			`Milestone "${value}" does not exist. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`;
+			`Milestone "${value}" was not found in this project. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`;
 
 		it("refuses to create a task or draft with it and writes nothing", async () => {
 			const core = new Core(TEST_DIR);
