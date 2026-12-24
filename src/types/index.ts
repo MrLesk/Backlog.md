@@ -18,6 +18,7 @@ export enum EntityType {
 	Draft = "draft",
 	Document = "document",
 	Decision = "decision",
+	Milestone = "milestone",
 }
 
 // Structured Acceptance Criterion (domain-level)

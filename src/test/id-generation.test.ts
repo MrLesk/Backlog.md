@@ -91,7 +91,7 @@ describe("Task ID Generation with Archives", () => {
 		expect((await core.getTask("task-7"))?.source).toBe("archived");
 	});
 
-	it("reserves the number in an archived file's name when the file cannot be read as a task", async () => {
+	it("reserves the number in an archived file's name when the file cannot be read", async () => {
 		// This project is outside a Git repository, so no worktree list leads to these files.
 		await mkdir(core.fs.archiveTasksDir, { recursive: true });
 		await Bun.write(join(core.fs.archiveTasksDir, "task-5 - Damaged.md"), "not a task file");
@@ -105,6 +105,9 @@ describe("Task ID Generation with Archives", () => {
 
 		const afterLeftoverFolder = await core.createTaskFromInput({ title: "After the completed folder" }, false);
 		expect(afterLeftoverFolder.task.id).toBe("TASK-10");
+
+		await Bun.write(join(core.fs.archiveMilestonesDir, "m-4 - Damaged.md"), "not a milestone file");
+		expect((await core.createMilestone("After the damaged milestone")).id).toBe("m-5");
 	});
 
 	it("keeps archived parent and subtask IDs reserved", async () => {
@@ -149,6 +152,14 @@ describe("Task ID Generation with Archives", () => {
 
 		const result = await core.createTaskFromInput({ title: "Task 2" }, false);
 		expect(result.task.id).toBe("TASK-002");
+	});
+
+	it("never zero-pads milestone IDs", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Expected test project config to exist");
+		await core.fs.saveConfig({ ...config, zeroPaddedIds: 3 });
+
+		expect((await core.createMilestone("Release")).id).toBe("m-0");
 	});
 
 	it("should detect existing subtasks with different casing (legacy data)", async () => {

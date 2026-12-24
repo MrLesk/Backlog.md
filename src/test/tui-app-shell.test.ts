@@ -502,7 +502,7 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			title: "Explore custom keybindings",
 			status: "Draft",
 		});
-		await core.filesystem.createMilestone("v2.0 Launch", "Unified 9-tab TUI release");
+		await core.createMilestone("v2.0 Launch", "Unified 9-tab TUI release");
 		await core.updateTaskFromInput(taskRes.task.id, { milestone: "m-0" }, false, { includeCrossBranch: false });
 		await core.createDocumentFromInput({
 			title: "TUI Architecture",
@@ -1634,7 +1634,7 @@ describe("Milestones tab row for tasks without a milestone", () => {
 	});
 
 	it("lists the row first only while some task has no milestone, as the browser does", async () => {
-		const milestone = await core.filesystem.createMilestone("Spring Storefront");
+		const milestone = await core.createMilestone("Spring Storefront");
 		await core.createTaskFromInput({ title: "Checkout", milestone: milestone.id });
 		const harness = createHeadlessHarness(120, 30);
 		const shell = runBacklogTuiShell({ core, initialTab: "milestones", screen: harness.screen, exitOnQuit: false });
@@ -1857,7 +1857,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 		core = new Core(testDir);
 		await initializeFilesystemTestProject(core, "Shop Web");
 		// They get the IDs m-0, m-1 and m-2.
-		for (const title of ["Coupons", "Launch", "Speed {fast} 🚀"]) await core.filesystem.createMilestone(title);
+		for (const title of ["Coupons", "Launch", "Speed {fast} 🚀"]) await core.createMilestone(title);
 		await core.createTaskFromInput({ title: "Reject codes", status: "To Do", milestone: "Coupons" });
 		await core.createTaskFromInput({ title: "Explain codes", status: "To Do", milestone: "Coupons" });
 		await core.createTaskFromInput({ title: "Offer a code", status: "Done", milestone: "Coupons" });
@@ -2093,7 +2093,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 
 	it("clears the milestone of a task from another lane, but keeps the archived one of a task selected with it", async () => {
 		const SHIFT_UP = "\x1b[1;2A";
-		const fair = await core.filesystem.createMilestone("Fair");
+		const fair = await core.createMilestone("Fair");
 		await core.createTaskFromInput({ title: "Print flyers", status: "To Do", milestone: "Fair" });
 		await core.archiveMilestone(fair.id, false);
 		await withBoard(true, async (harness) => {

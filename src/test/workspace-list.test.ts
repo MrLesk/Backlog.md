@@ -561,7 +561,7 @@ describe("workspace list and recursive discovery", () => {
 		const shopBe = await createProject("commerce/checkout/shop-be", ["To Do", "Done"]);
 		const authB = await createProject("identity/auth-api", ["To Do", "Done"]);
 
-		const launch = await shopFe.filesystem.createMilestone("Storefront launch");
+		const launch = await shopFe.createMilestone("Storefront launch");
 		const parentFe = (
 			await shopFe.createTaskFromInput({
 				title: "Checkout container",
@@ -922,7 +922,7 @@ describe("workspace filters", () => {
 		const web = await createProject("web", ["To Do", "Done"]);
 		await addConfiguredSubprojects(root, ["./api", "./web"]);
 
-		const apiSpring = await api.filesystem.createMilestone("Spring refresh");
+		const apiSpring = await api.createMilestone("Spring refresh");
 		const { task: pricing } = await api.createTaskFromInput({
 			title: "Cart pricing",
 			priority: "high",
@@ -947,7 +947,7 @@ describe("workspace filters", () => {
 		const { task: rollout } = await api.createTaskFromInput({ title: "Cart rollout" });
 		await api.createTaskFromInput({ title: "Rollout checklist", parentTaskId: rollout.id });
 
-		const webSpring = await web.filesystem.createMilestone("Spring refresh");
+		const webSpring = await web.createMilestone("Spring refresh");
 		await web.createTaskFromInput({
 			title: "Cart badge",
 			priority: "medium",

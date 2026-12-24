@@ -502,7 +502,7 @@ describe("CLI Integration", () => {
 
 		it("should combine search, labels, and existing task list filters", async () => {
 			const core = new Core(TEST_DIR);
-			const milestone = await core.filesystem.createMilestone("Release Filters");
+			const milestone = await core.createMilestone("Release Filters");
 
 			await core.createTask(
 				{
