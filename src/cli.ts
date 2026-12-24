@@ -1699,7 +1699,8 @@ taskCmd.hook("preSubcommand", (command, subcommand) => {
 	}
 });
 
-const FORCE_COMPLETION_HELP = "allow the final status with unchecked acceptance criteria, leaving them unchecked";
+const FORCE_COMPLETION_HELP =
+	"allow the final status with unchecked acceptance criteria or Definition of Done items, leaving them unchecked";
 
 async function saveTaskWizard<T>(save: (force: boolean) => Promise<T>): Promise<T | undefined> {
 	try {
@@ -1898,7 +1899,9 @@ addHelpSchema(taskCmd.command("create [title]"), {
 			console.log(`Created task ${task.id}`);
 			console.log(`File: ${filePath}`);
 		} catch (error) {
-			console.error(error instanceof Error ? error.message : String(error));
+			// This command cannot check items, so it does not repeat the --check-* advice of the message.
+			if (error instanceof TaskCompletionConflict) console.error(`${error.reason} Use --force to create it anyway.`);
+			else console.error(error instanceof Error ? error.message : String(error));
 			process.exitCode = 1;
 		}
 	});
@@ -2640,6 +2643,11 @@ async function runEditCommand(target: EditCommandTarget, requestedIds: string[] 
 	}
 }
 
+/** --check-ac and --check-dod take repeated flags and comma-separated numbers, as a refused completion prints them. */
+function parseCheckedItems(value: unknown): number[] {
+	return parsePositiveIndexList(toStringArray(value).flatMap((entry) => entry.split(",")));
+}
+
 async function performEdit(target: EditCommandTarget, requestedIds: string[] | undefined, options: OptionValues) {
 	// Listing the same task twice is a slip, not a request to edit it twice, so identities that
 	// compare equal collapse to the first spelling the user typed. Canonical identity keeps a bare
@@ -2848,7 +2856,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		if (removes.length > 0) {
 			removeCriteria = removes;
 		}
-		const checks = parsePositiveIndexList(toStringArray(options.checkAc).flatMap((value) => value.split(",")));
+		const checks = parseCheckedItems(options.checkAc);
 		if (checks.length > 0) {
 			checkCriteria = checks;
 		}
@@ -2860,7 +2868,7 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		if (dodRemoves.length > 0) {
 			removeDod = dodRemoves;
 		}
-		const dodChecks = parsePositiveIndexList(options.checkDod);
+		const dodChecks = parseCheckedItems(options.checkDod);
 		if (dodChecks.length > 0) {
 			checkDod = dodChecks;
 		}
@@ -3155,7 +3163,7 @@ function configureEditCommand(cmd: Command) {
 		)
 		.option(
 			"--check-dod <index>",
-			"check Definition of Done item by 1-based index (repeatable)",
+			"check Definition of Done items by 1-based index (repeatable or comma-separated)",
 			createMultiValueAccumulator(),
 		)
 		.option(

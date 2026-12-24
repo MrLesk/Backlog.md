@@ -78,32 +78,59 @@ describe("task workflow history", () => {
 		]);
 	});
 
-	it("checks the resulting criteria before recording completion in a custom workflow", async () => {
+	it("checks the resulting checklists before recording completion in a custom workflow", async () => {
 		const config = await core.fs.loadConfig();
 		if (!config) throw new Error("Missing configuration");
 		await core.fs.saveConfig({ ...config, statuses: ["To Do", "Done", "Shipped"] });
-		const id = await createChecklistTask("Release", ["One", "Two", "Three"], ["Tests"]);
+		const id = await createChecklistTask("Release", ["One", "Two", "Three"], ["Tests", "Docs"]);
 		await runCli("task", "edit", id, "-s", "Done");
 
-		await expect(runCli("task", "edit", id, "--check-ac", "1,2", "-s", "Shipped")).rejects.toThrow("--force");
+		await expect(runCli("task", "edit", id, "--check-ac", "1,2", "-s", "Shipped")).rejects.toThrow(
+			"Unchecked acceptance criteria: 3. Unchecked Definition of Done items: 1, 2. Check them with --check-ac 3 --check-dod 1,2 or use --force to finish anyway.",
+		);
+		await expect(runCli("task", "edit", id, "--check-ac", "1,2,3", "-s", "Shipped")).rejects.toThrow("--check-dod 1,2");
 		expect(changes(await savedHistory(id))).toEqual([{ status: "To Do" }, { from: "To Do", status: "Done" }]);
 
-		await runCli("task", "edit", id, "--check-ac", "1,2", "--check-ac", "3", "-s", "Shipped");
+		await runCli("task", "edit", id, "--check-ac", "1,2", "--check-ac", "3", "--check-dod", "1,2", "-s", "Shipped");
 		expect(changes(await savedHistory(id)).at(-1)).toEqual({
 			from: "Done",
 			status: "Shipped",
-			checked: { ac: [1, 2, 3] },
+			checked: { ac: [1, 2, 3], dod: [1, 2] },
 		});
 	});
 
 	it("rejects malformed index lists and keeps unfinished work visible after a forced completion", async () => {
-		const id = await createChecklistTask("Release", ["One", "Two"], []);
+		const id = await createChecklistTask("Release", ["One", "Two"], ["Tests", "Docs"]);
 		await expect(runCli("task", "edit", id, "--check-ac", "1,2x")).rejects.toThrow("Invalid index");
+		await expect(runCli("task", "edit", id, "--check-ac", "1", "--check-dod", "1,2x")).rejects.toThrow("Invalid index");
 		await runCli("task", "edit", id, "-s", "Done", "--force");
 		await runCli("task", "edit", id, "--append-notes", "Pending review");
 		const task = await core.fs.loadTask(id);
 		expect(task?.acceptanceCriteriaItems?.map((item) => item.checked)).toEqual([false, false]);
+		expect(task?.definitionOfDoneItems?.map((item) => item.checked)).toEqual([false, false]);
 		expect(changes(task?.workflowHistory)).toEqual([{ status: "To Do" }, { from: "To Do", status: "Done" }]);
+	});
+
+	it("counts the project Definition of Done defaults when a task is created in the final status", async () => {
+		const config = await core.fs.loadConfig();
+		if (!config) throw new Error("Missing configuration");
+		await core.fs.saveConfig({ ...config, definitionOfDone: ["Tests pass", "Docs updated"] });
+		const createDone = (...args: string[]) => runCli("task", "create", "Release", "-s", "Done", ...args);
+
+		const refusal = await createDone().then(
+			() => "",
+			(error: Error) => error.message,
+		);
+		expect(refusal).toContain("Unchecked Definition of Done items: 1, 2.");
+		expect(refusal).toContain("--force");
+		// The create command has no option that checks an item.
+		expect(refusal).not.toContain("--check-");
+		expect(await core.fs.listTasks()).toEqual([]);
+
+		await createDone("--force");
+		await createDone("--no-dod-defaults");
+		const created = await core.fs.listTasks();
+		expect(created.map((task) => task.status)).toEqual(["Done", "Done"]);
 	});
 
 	it("records the same history for the same changes made from the CLI and from the browser", async () => {

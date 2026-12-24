@@ -8,7 +8,8 @@ interface ColumnQuickAddProps {
 	isOpen: boolean;
 	onOpen: () => void;
 	onClose: () => void;
-	onSubmit: (title: string) => Promise<void>;
+	/** Resolves to whether the task was created. The typed title stays when it was not. */
+	onSubmit: (title: string) => Promise<boolean>;
 }
 
 /**
@@ -33,8 +34,7 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 		if (!trimmed || isSubmitting) return;
 		setIsSubmitting(true);
 		try {
-			await onSubmit(trimmed);
-			setDraftTitle("");
+			if (await onSubmit(trimmed)) setDraftTitle("");
 			textareaRef.current?.focus();
 		} catch {
 			// Board displays the error alert; keep the draft text intact so nothing is lost.

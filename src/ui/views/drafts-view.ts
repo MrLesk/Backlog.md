@@ -1,11 +1,10 @@
-import blessed, { box, list, markdownview } from "neo-neo-bblessed";
-import type { TaskEditResult } from "../../core/backlog.ts";
-import { TaskCompletionConflict } from "../../core/task-completion.ts";
+import { box, list, markdownview } from "neo-neo-bblessed";
 import type { Task } from "../../types/index.ts";
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { formatVacatedIdCleanupMessage } from "../../utils/task-links.ts";
 import { sortTasks } from "../../utils/task-sorting.ts";
 import { ActionBar, createInlineActionStrip } from "../components/action-bar.ts";
+import { saveWithCompletionPrompt } from "../components/completion-prompt.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
 import { openTaskComposer } from "../components/task-composer.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
@@ -280,19 +279,9 @@ export async function mountDraftsTab(
 		runModal(async () => {
 			const current = selectedDraft();
 			if (!current || showArchived) return;
-			let promoted: TaskEditResult | null;
-			try {
-				promoted = await ctx.core.promoteDraft(current.id);
-			} catch (error) {
-				if (!(error instanceof TaskCompletionConflict)) throw error;
-				const confirmed = await openConfirmPopup({
-					screen: ctx.screen,
-					title: "Confirm completion",
-					message: blessed.helpers.escape(error.prompt),
-				});
-				if (!confirmed) return;
-				promoted = await ctx.core.promoteDraft(current.id, undefined, { force: true });
-			}
+			const promoted = await saveWithCompletionPrompt(ctx.screen, (force) =>
+				ctx.core.promoteDraft(current.id, undefined, { force }),
+			);
 			if (promoted) {
 				ctx.onDataChanged?.();
 				await reload();

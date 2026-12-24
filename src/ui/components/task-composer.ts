@@ -6,6 +6,7 @@ import { getPriorityOptions } from "../../utils/priority-config.ts";
 import { getTaskTypeValues } from "../../utils/task-type-config.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
 import type { BoxInterface, ScreenInterface, TextboxInterface } from "../tui.ts";
+import { saveWithCompletionPrompt } from "./completion-prompt.ts";
 import { bindComposerInput, type ComposerInput } from "./composer-input.ts";
 import { confirmDiscard } from "./confirm-popup.ts";
 import {
@@ -226,7 +227,8 @@ export class TaskComposerController {
 		);
 	}
 
-	async create(persist: (input: TaskCreateInput) => Promise<Task>): Promise<Task | null> {
+	/** Resolves null when nothing was created. `error` then says why, or is empty when `persist` was declined. */
+	async create(persist: (input: TaskCreateInput) => Promise<Task | undefined>): Promise<Task | null> {
 		if (this.submitting) return null;
 		this.error = "";
 		let input: TaskCreateInput;
@@ -239,7 +241,7 @@ export class TaskComposerController {
 
 		this.submitting = true;
 		try {
-			return await persist(input);
+			return (await persist(input)) ?? null;
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : "Task creation failed.";
 			return null;
@@ -268,7 +270,8 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		const theme = getTuiTheme();
 		const controller = new TaskComposerController(options.statuses, options.initialStatus);
 		let settled = false;
-		// A picker or the discard question is open over the composer and owns the keys.
+		// A picker or a question is open over the composer and owns the keys. This includes a running save, which can ask
+		// about unchecked items.
 		let childPopupOpen = false;
 		let activeField: TaskComposerField = "title";
 		let cancel: () => Promise<void> = async () => {};
@@ -580,7 +583,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			if (!childPopupOpen) applyLayout();
 			options.screen.render();
 		};
-		/** Gives the keys back to the composer when a picker or the discard question closes. */
+		/** Gives the keys back to the composer when a picker or a question closes, or when a save created nothing. */
 		const returnFromChildPopup = (field: TaskComposerField) => {
 			childPopupOpen = false;
 			applyLayout();
@@ -607,23 +610,27 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 
 		const submit = async () => {
-			if (childPopupOpen || controller.submitting) return;
+			if (childPopupOpen) return;
 			syncInputs();
 			errorBox.setContent(" Creating task...");
 			options.screen.render();
-			const task = await controller.create(options.persist);
+			childPopupOpen = true;
+			stopReadingText();
+			const task = await controller.create((input) =>
+				saveWithCompletionPrompt(options.screen, (force) => options.persist({ ...input, ...(force && { force }) })),
+			);
 			if (task) {
 				finish(task);
 				return;
 			}
 			showError();
-			if (controller.error.startsWith("Due date")) focusField("dueDate");
-			else if (!controller.values.title.trim()) focusField("title");
-			else focusField("create");
+			if (controller.error.startsWith("Due date")) returnFromChildPopup("dueDate");
+			else if (!controller.values.title.trim()) returnFromChildPopup("title");
+			else returnFromChildPopup("create");
 		};
 
 		const openPicker = async (field: "status" | "type" | "priority") => {
-			if (childPopupOpen || controller.submitting) return;
+			if (childPopupOpen) return;
 			syncInputs();
 			childPopupOpen = true;
 			const currentValue = controller.values[field];
@@ -651,7 +658,7 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 		};
 
 		cancel = async () => {
-			if (childPopupOpen || controller.submitting) return;
+			if (childPopupOpen) return;
 			syncInputs();
 			if (controller.hasUnsavedInput()) {
 				childPopupOpen = true;

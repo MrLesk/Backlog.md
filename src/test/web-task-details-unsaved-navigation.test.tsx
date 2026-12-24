@@ -92,7 +92,13 @@ function LocationProbe() {
 // The task view inside the app's router, with a link outside it that stands for the sidebar.
 const renderTask = async (
 	shownTask: Task | undefined,
-	options: { availableTasks?: Task[]; onClose?: () => void; onSubmit?: () => Promise<void> } = {},
+	options: {
+		availableStatuses?: string[];
+		availableTasks?: Task[];
+		definitionOfDoneDefaults?: string[];
+		onClose?: () => void;
+		onSubmit?: (created: Partial<Task>) => Promise<void>;
+	} = {},
 ): Promise<HTMLElement> => {
 	setupDom();
 	currentPath = "";
@@ -112,6 +118,8 @@ const renderTask = async (
 							onClose={options.onClose ?? (() => {})}
 							onSubmit={options.onSubmit}
 							availableTasks={options.availableTasks ?? [task, dependency]}
+							availableStatuses={options.availableStatuses}
+							definitionOfDoneDefaults={options.definitionOfDoneDefaults}
 						/>
 					</TaskIdIndexProvider>
 				</ThemeProvider>
@@ -239,6 +247,31 @@ it("restores the displayed status when completion is declined and forces only a 
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+it("asks before creating a finished task with unchecked Definition of Done defaults", async () => {
+	const created: Partial<Task>[] = [];
+	const container = await renderTask(undefined, {
+		availableStatuses: ["To Do", "Done"],
+		definitionOfDoneDefaults: ["Tests pass"],
+		onSubmit: async (input) => {
+			created.push(input);
+		},
+	});
+	const title = container.querySelector<HTMLInputElement>("input[aria-label='Title']")!;
+	const create = headerButtons(container).find((button) => button.textContent === "Create")!;
+	await typeInto(title, "Release");
+	await selectComboboxOption(findCombobox(container, "Task status"), "Done");
+
+	const prompts = declineOnConfirm();
+	await click(create);
+	expect(prompts).toHaveLength(1);
+	expect(created).toEqual([]);
+	expect(title.value).toBe("Release");
+
+	window.confirm = () => true;
+	await click(create);
+	expect(created).toMatchObject([{ title: "Release", status: "Done", force: true }]);
 });
 
 it("restores the current assignee when cancelled and confirms only the reviewed assignment", async () => {

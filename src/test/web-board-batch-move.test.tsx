@@ -7,7 +7,7 @@ import type { Milestone, Task } from "../types/index.ts";
 import Board from "../web/components/Board.tsx";
 import { apiClient, type MoveTasksPayload } from "../web/lib/api.ts";
 import { createUnfilteredNesting } from "../web/lib/task-nesting.ts";
-import { selectComboboxOption } from "./react-dom-input.ts";
+import { selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
 
 const STATUSES = ["To Do", "In Progress", "Done"];
 
@@ -847,6 +847,51 @@ describe("Web board batch move", () => {
 			expect(container.textContent).toContain("Could not move 1 of 2 tasks");
 		} finally {
 			apiClient.moveTasks = originalMoveTasks;
+		}
+	});
+});
+
+describe("Web board quick add", () => {
+	it("asks before adding a finished task with open items, keeping the title when declined", async () => {
+		const originalFetch = globalThis.fetch;
+		const requests: { title: string; status: string; force?: boolean }[] = [];
+		globalThis.fetch = (async (_input, options) => {
+			const request = JSON.parse(String(options?.body));
+			requests.push(request);
+			if (request.force) return Response.json({ ...buildTask("TASK-4", 4000), ...request }, { status: 201 });
+			return Response.json({ code: "UNCHECKED_CRITERIA", error: "Unchecked items" }, { status: 409 });
+		}) as typeof fetch;
+		let refreshes = 0;
+		try {
+			const container = renderBoard(undefined, {
+				onRefreshData: async () => {
+					refreshes += 1;
+				},
+			});
+			const column = getColumn(container, "Done");
+			await act(async () => column.querySelector<HTMLButtonElement>("button[aria-label='Add task to Done']")?.click());
+			const title = column.querySelector("textarea") as HTMLTextAreaElement;
+			const submit = () =>
+				act(async () => {
+					title.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+				});
+			await act(async () => setNativeInputValue(title, "Release"));
+
+			window.confirm = () => false;
+			await submit();
+			expect(requests).toHaveLength(1);
+			expect(title.value).toBe("Release");
+			expect(container.textContent).not.toContain("Unchecked items");
+			expect(refreshes).toBe(0);
+
+			window.confirm = () => true;
+			await submit();
+			expect(requests).toHaveLength(3);
+			expect(requests.at(-1)).toMatchObject({ title: "Release", status: "Done", force: true });
+			expect(title.value).toBe("");
+			expect(refreshes).toBe(1);
+		} finally {
+			globalThis.fetch = originalFetch;
 		}
 	});
 });

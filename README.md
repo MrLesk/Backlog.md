@@ -78,7 +78,7 @@ Afterwards, finished tasks stay in Git as a clear history of what was built and 
 - <img src=".github/assets/features/architecture.svg" width="20" height="20" alt=""> **Embedded Groma architecture map.** View a live C4 map directly inside the Web UI sidebar with two-way links between tasks and the code components they touch.
 - <img src=".github/assets/features/tui.svg" width="20" height="20" alt=""> **Terminal Kanban & 9-tab TUI.** Run `backlog board` or `backlog` for a keyboard-first terminal interface with Overview, Kanban, Tasks, Milestones, Drafts, Docs, ADRs, Statistics, and Settings.
 - <img src=".github/assets/features/statistics.svg" width="20" height="20" alt=""> **Statistics & 9 UI languages.** Track project health, bottlenecks, and open-task breakdowns in Light or Dark mode across EN, ES, FR, DE, PT-BR, IT, JA, ZH-CN, and KO.
-- <img src=".github/assets/features/markdown.svg" width="20" height="20" alt=""> **CLI & JSON output.** Humans, scripts, and agents share one CLI with `--json` output, live `--watch` updates, unchecked-AC protection (`--force`), and separate `completed/` and `archive/` folders.
+- <img src=".github/assets/features/markdown.svg" width="20" height="20" alt=""> **CLI & JSON output.** Humans, scripts, and agents share one CLI with `--json` output, live `--watch` updates, unchecked-item protection (`--force`), and separate `completed/` and `archive/` folders.
 - <img src=".github/assets/features/local.svg" width="20" height="20" alt=""> **Static HTML export & zero lock-in.** Export a standalone read-only website with `backlog browser export`. Everything stays plain YAML-frontmatter Markdown in Git (or `--no-git`).
 
 ---

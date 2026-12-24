@@ -52,6 +52,7 @@ import type {
 	SearchResult,
 	SearchResultType,
 	Task,
+	TaskCreateInput,
 	TaskRecordState,
 	TaskStatus,
 	TaskUpdateInput,
@@ -504,7 +505,7 @@ export class ApiClient {
 		return this.fetchJson<BrowserTaskDetail>(`${API_BASE}/task/${encodeURIComponent(id)}`);
 	}
 
-	async createTask(task: Omit<Task, "id" | "createdDate">): Promise<Task> {
+	async createTask(task: Omit<Task, "id" | "createdDate"> & Pick<TaskCreateInput, "force">): Promise<Task> {
 		return this.fetchJson<Task>(`${API_BASE}/tasks`, {
 			method: "POST",
 			body: JSON.stringify(task),

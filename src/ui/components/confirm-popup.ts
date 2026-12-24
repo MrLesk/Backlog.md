@@ -3,6 +3,11 @@ import { getTuiTheme, tuiFg, tuiPill } from "../theme.ts";
 import type { BoxInterface, ScreenInterface } from "../tui.ts";
 import { createPopupChrome } from "./filter-popup.ts";
 
+const POPUP_WIDTH = 44;
+/** Everything around the message: borders, spacing, the buttons and the help row. */
+const POPUP_ROWS_AROUND_MESSAGE = 7;
+const MIN_MESSAGE_ROWS = 3;
+
 export async function openConfirmPopup(options: {
 	screen: ScreenInterface;
 	title: string;
@@ -14,12 +19,12 @@ export async function openConfirmPopup(options: {
 		const theme = getTuiTheme();
 		let settled = false;
 		let finish: (value: boolean) => void = () => {};
-		const { popup, close } = createPopupChrome({
+		const { popup, close, reflow } = createPopupChrome({
 			screen: options.screen,
 			title: options.title,
 			helpText: ` ${tuiFg("[Enter/y]", theme.accentText)}Yes | ${tuiFg("[Esc/n]", theme.accentText)}No`,
-			width: 44,
-			height: 10,
+			width: POPUP_WIDTH,
+			height: POPUP_ROWS_AROUND_MESSAGE + MIN_MESSAGE_ROWS,
 			onDismiss: () => finish(false),
 		});
 
@@ -28,11 +33,14 @@ export async function openConfirmPopup(options: {
 			top: 1,
 			left: 1,
 			right: 1,
-			height: 3,
+			bottom: 4,
 			align: "center",
 			content: options.message,
 			tags: true,
 		}) as BoxInterface;
+		// A refused completion can list many items before its question, so a long message makes the popup taller.
+		const messageRows = Math.max(MIN_MESSAGE_ROWS, content.getScreenLines().length);
+		reflow(POPUP_WIDTH, POPUP_ROWS_AROUND_MESSAGE + messageRows);
 
 		const confirmWord = options.confirmLabel ?? "Yes";
 		const cancelWord = options.cancelLabel ?? "No";

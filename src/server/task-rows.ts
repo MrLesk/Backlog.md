@@ -1,5 +1,6 @@
 import { firstSummaryLine } from "../core/overview.ts";
 import type { StatisticsSnapshot } from "../core/statistics-model.ts";
+import { hasUncheckedItems } from "../core/task-completion.ts";
 import { getAcceptanceCriteriaProgressCounts, type TaskListItem } from "../core/task-detail.ts";
 import { CommentsManager, extractStructuredSection } from "../markdown/structured-sections.ts";
 import type { Task } from "../types/index.ts";
@@ -37,6 +38,7 @@ export function taskRow(task: Task & Partial<TaskListItem>) {
 		rowSummary: {
 			commentCount: comments?.length ?? 0,
 			acceptance: getAcceptanceCriteriaProgressCounts(task),
+			hasUncheckedItems: hasUncheckedItems(task),
 			openQuestion: open && {
 				question: { index: open.question.index, createdDate: open.question.createdDate, body: open.question.body },
 				more: open.more,

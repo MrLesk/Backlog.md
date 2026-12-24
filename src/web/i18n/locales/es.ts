@@ -320,7 +320,8 @@ export const es = {
 	"taskDetails.confirmDeleteCompleted":
 		"¿Eliminar definitivamente la tarea completada «{title}» del historial del proyecto? Esta acción no se puede deshacer.",
 	"taskDetails.demoteToDraft": "Convertir en borrador",
-	"taskDetails.confirmIncomplete": "Hay criterios de aceptación sin marcar. ¿Finalizar de todos modos?",
+	"taskDetails.confirmIncomplete":
+		"Hay criterios de aceptación o elementos de la Definición de terminado sin marcar. ¿Finalizar de todos modos?",
 	"taskDetails.confirmDemote": '¿Convertir "{title}" en borrador? Se moverá a la carpeta de borradores.',
 	"taskDetails.confirmArchive":
 		'¿Archivar "{title}"? Saldrá del tablero. Se conservan su ID, registro, dependencias y referencias.',
