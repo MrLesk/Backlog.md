@@ -144,26 +144,30 @@ describe("ContentStore", () => {
 	it("includes a new untracked task saved by another process during the initial scan", async () => {
 		store.dispose();
 		const gate = createDeferredGate();
-		store = new ContentStore(
-			filesystem,
-			async () => {
-				const tasks = await filesystem.listTasks();
-				gate.markStarted();
-				await gate.waitForRelease;
-				return tasks;
-			},
-			true,
-		);
-		const first = store.ensureInitialized();
-		await withTimeout(gate.started, "initial scan");
+		const callbacks = new Map<string, CapturedWatchCallback>();
+		const watchSpy = captureWatchCallbacks(callbacks);
 		try {
-			await new FileSystem(TEST_DIR).saveTask(sampleTask);
-			// Give the OS time to deliver notifications while the scan is still held.
-			await sleep(150);
-		} finally {
+			store = new ContentStore(
+				filesystem,
+				async () => {
+					const tasks = await filesystem.listTasks();
+					gate.markStarted();
+					await gate.waitForRelease;
+					return tasks;
+				},
+				true,
+			);
+			const first = store.ensureInitialized();
+			await withTimeout(gate.started, "initial scan");
+
+			const taskPath = await new FileSystem(TEST_DIR).saveTask(sampleTask);
+			getCapturedWatcher(callbacks, filesystem.tasksDir)("rename", basename(taskPath));
 			gate.release();
+
+			expect((await first).tasks.map((task) => task.id)).toEqual(["TASK-1"]);
+		} finally {
+			watchSpy.mockRestore();
 		}
-		expect((await first).tasks.map((task) => task.id)).toEqual(["TASK-1"]);
 	});
 
 	it("propagates content load failures during initialization", async () => {
