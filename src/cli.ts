@@ -25,6 +25,7 @@ import {
 	taskType,
 } from "./commands/help-schema.ts";
 import { registerInstructionsCommand } from "./commands/instructions.ts";
+import { runMilestoneList } from "./commands/milestone-list.ts";
 import { reportRefusal } from "./commands/report-refusal.ts";
 import {
 	commandWorkspaceRead,
@@ -66,7 +67,6 @@ import {
 } from "./core/duplicate-task-repair.ts";
 import { defaultProjectName, initializeProject } from "./core/init.ts";
 import {
-	buildMilestoneBuckets,
 	collectArchivedMilestoneKeys,
 	MilestoneHandlers,
 	type MilestoneRemoveArgs,
@@ -108,7 +108,6 @@ import {
 	documentViewJson,
 	draftListJson,
 	formatJson,
-	milestoneListJson,
 	printJson,
 	searchJson,
 	taskListJson,
@@ -184,7 +183,6 @@ import {
 	formatListWindowFooter,
 	type ListWindow,
 	type ListWindowOptions,
-	milestoneSectionsInWindow,
 	printListWindow,
 	quoteShellArgument,
 	readListWindow,
@@ -441,9 +439,7 @@ function printDependencyDefectsReport(defects: DependencyDefects): void {
 async function runMilestoneMutation(
 	action: (handlers: MilestoneHandlers) => Promise<{ message: string }>,
 ): Promise<void> {
-	const cwd = await requireProjectRoot();
-	const core = new Core(cwd);
-	const handlers = new MilestoneHandlers(core);
+	const handlers = new MilestoneHandlers(await openSelectedRecords());
 
 	try {
 		const result = await action(handlers);
@@ -806,6 +802,19 @@ async function requireProjectRoot(): Promise<string> {
 	process.exit(1);
 }
 
+/**
+ * Opens the project whose documents, decisions or milestones a command changes: the one `--project` names, otherwise
+ * the project or workspace around the current folder. At a workspace root these are the workspace's own records.
+ */
+async function openSelectedRecords(): Promise<Core> {
+	const context = await findBacklogContext(await requireRuntimeCwd());
+	if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
+	if (process.env.BACKLOG_SUPERPROJECT_ROOT && process.env.BACKLOG_ACTIVE_SUBPROJECT === ".") {
+		return await openWorkspaceRecords(process.env.BACKLOG_SUPERPROJECT_ROOT);
+	}
+	return new Core(await requireProjectRoot());
+}
+
 async function requireProjectOrSuperprojectRoot(): Promise<string> {
 	const context = await findBacklogContext(await requireRuntimeCwd());
 	if (context) return context.root;
@@ -1041,6 +1050,7 @@ function handlesWorkspace(top: Command, command: Command, projectSelected: boole
 			"agent-instructions",
 			"doc",
 			"decision",
+			"milestone",
 			"config",
 			"search",
 			"completion",
@@ -3869,98 +3879,68 @@ addListWindowOptions(milestoneListCommand)
 	.action(async (options: ListWindowOptions & { showCompleted?: boolean; archived?: boolean; plain?: boolean }) => {
 		const listOutput = await resolveListOutput(options, milestoneListCommand, { alwaysText: true });
 		if (!listOutput) return;
-		const { outputMode, listWindow } = listOutput;
-		const cwd = await requireProjectRoot();
-		const core = new Core(cwd);
-		await core.ensureConfigLoaded();
-
-		if (options.archived) {
-			const archivedMilestones = await core.filesystem.listArchivedMilestones();
-			if (outputMode === "json") {
-				const page = selectListWindow(archivedMilestones, listWindow);
-				const rows = page.items.map(({ id, title, dueDate }) => ({ id, title, dueDate: dueDate ?? null }));
-				printJson(milestoneListJson(rows, page));
-				return;
-			}
-			const formatArchivedMilestone = (milestone: (typeof archivedMilestones)[number]) => {
-				const dueDate = milestone.dueDate ? `, due ${formatUtcDateForDisplay(milestone.dueDate)}` : "";
-				return `  ${milestone.id}: ${milestone.title}${dueDate}`;
-			};
-			printListWindow(archivedMilestones, listWindow, (listed) => {
-				const rows = archivedMilestones.length === 0 ? ["  (none)"] : listed.map(formatArchivedMilestone);
-				console.log([`Archived milestones (${archivedMilestones.length}):`, ...rows].join("\n"));
-			});
-			return;
-		}
-
-		const [tasks, milestones, archivedMilestones, config] = await Promise.all([
-			core.queryTasks(),
-			core.filesystem.listMilestones(),
-			core.filesystem.listArchivedMilestones(),
-			core.filesystem.loadConfig(),
-		]);
-
-		const statuses = config?.statuses ?? ["To Do", "In Progress", "Done"];
-		const archivedMilestoneIds = collectArchivedMilestoneKeys(archivedMilestones, milestones);
-		const buckets = buildMilestoneBuckets(tasks, milestones, statuses, { archivedMilestoneIds, archivedMilestones });
-		const active = buckets.filter((bucket) => !bucket.isNoMilestone && !bucket.isCompleted);
-		const completed = buckets.filter((bucket) => !bucket.isNoMilestone && bucket.isCompleted);
-
-		const milestoneFiles = [...milestones, ...archivedMilestones];
-		const summarizeBucket = (bucket: (typeof buckets)[number]) => {
-			const id = bucket.milestone ?? bucket.label;
-			const milestone = milestoneFiles.find((candidate) => milestoneKey(candidate.id) === bucket.key);
-			const { label: title, total, doneCount, progress, isCompleted } = bucket;
-			return { id, title, dueDate: milestone?.dueDate ?? null, total, doneCount, progress, isCompleted };
-		};
-
-		const showCompleted = Boolean(options.showCompleted || process.argv.includes("--show-completed"));
-		const listedMilestones = showCompleted ? [...active, ...completed] : active;
-		if (outputMode === "json") {
-			const page = selectListWindow(listedMilestones, listWindow);
-			printJson(milestoneListJson(page.items.map(summarizeBucket), page));
-			return;
-		}
-
-		const formatBucket = (bucket: (typeof buckets)[number]) => {
-			const { id, title, dueDate, doneCount, total } = summarizeBucket(bucket);
-			const due = dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : "";
-			return `  ${id}: ${title} (${doneCount}/${total} done${due})`;
-		};
-		// Section headings keep their full counts.
-		printListWindow(listedMilestones, listWindow, (listed, page) => {
-			const prints = milestoneSectionsInWindow(page, active.length, showCompleted && completed.length > 0);
-			const sections: string[] = [];
-			if (prints.active) {
-				const activeRows =
-					active.length === 0 ? ["  (none)"] : listed.filter((bucket) => !bucket.isCompleted).map(formatBucket);
-				sections.push([`Active milestones (${active.length}):`, ...activeRows].join("\n"));
-			}
-			if (prints.completed) {
-				const completedRows =
-					completed.length === 0
-						? ["  (none)"]
-						: showCompleted
-							? listed.filter((bucket) => bucket.isCompleted).map(formatBucket)
-							: ["  (collapsed, use --show-completed to list)"];
-				sections.push([`Completed milestones (${completed.length}):`, ...completedRows].join("\n"));
-			}
-			console.log(sections.join("\n\n"));
-		});
+		const context = await findBacklogContext(await requireRuntimeCwd());
+		const isWorkspace = context?.kind === "workspace";
+		const root = isWorkspace ? context.root : await requireProjectRoot();
+		const scope = { workspace: commandWorkspaceRead(root), ownRecordsOnly: !isWorkspace };
+		await runMilestoneList(scope, options, listOutput);
 	});
 
 addHelpSchema(milestoneCmd.command("add <name>"), {
 	arguments: [{ name: "name", description: "Milestone title" }],
 	markdownFlag: "description",
-	examples: ['backlog milestone add "Release 1.0"', 'backlog milestone add "Beta" --description "Beta scope"'],
+	examples: [
+		'backlog milestone add "Release 1.0"',
+		'backlog milestone add "Beta" --description "Beta scope"',
+		'backlog milestone add "Release 1.0" --link web,api',
+	],
 })
 	.description("add a milestone file")
 	.option("-d, --description <text>", "milestone description")
 	.option("--due-date <date>", "set due date (YYYY-MM-DD)")
-	.action(async (name: string, options: { description?: string; dueDate?: string }) => {
-		await runMilestoneMutation((handlers) =>
-			handlers.addMilestone({ name, description: options.description, dueDate: options.dueDate }),
-		);
+	.option(
+		"--link <projects>",
+		"in a workspace, link the milestone with the same title in these projects, or create it there (comma-separated or repeated)",
+		createMultiValueAccumulator(),
+	)
+	.action(async (name: string, options: { description?: string; dueDate?: string; link?: string[] }) => {
+		const blankLink = validateListValues(options.link, "--link", "linked projects");
+		if (blankLink) {
+			console.error(blankLink);
+			process.exitCode = 1;
+			return;
+		}
+		const linkProjects = parseDelimitedStringList(options.link);
+		const { description, dueDate } = options;
+		await runMilestoneMutation((handlers) => handlers.addMilestone({ name, description, dueDate, linkProjects }));
+	});
+
+const LINK_ARGUMENTS = [
+	{ name: "milestone", description: "Active milestone ID or title in the workspace" },
+	{ name: "projects", description: "Projects of the workspace, named as for --project" },
+];
+
+addHelpSchema(milestoneCmd.command("link <milestone> <projects...>"), {
+	arguments: LINK_ARGUMENTS,
+	notes: [
+		"Links the active milestone with the same title in each project, or creates it with the same title and due date.",
+		"The progress of the workspace milestone then includes the tasks of the linked milestones. Tasks keep using the milestone of their own project.",
+	],
+	examples: ['backlog milestone link "Release 1.0" web api'],
+})
+	.description("add projects to a workspace milestone")
+	.action(async (name: string, projects: string[]) => {
+		await runMilestoneMutation((handlers) => handlers.linkMilestone({ name, projects }));
+	});
+
+addHelpSchema(milestoneCmd.command("unlink <milestone> <projects...>"), {
+	arguments: LINK_ARGUMENTS,
+	notes: ["Each project keeps its milestone and its tasks."],
+	examples: ['backlog milestone unlink "Release 1.0" api'],
+})
+	.description("remove projects from a workspace milestone")
+	.action(async (name: string, projects: string[]) => {
+		await runMilestoneMutation((handlers) => handlers.unlinkMilestone({ name, projects }));
 	});
 
 addHelpSchema(milestoneCmd.command("rename <from> <to>"), {
@@ -3971,6 +3951,9 @@ addHelpSchema(milestoneCmd.command("rename <from> <to>"), {
 	examples: [
 		'backlog milestone rename "Release 1.0" "Release 2.0"',
 		'backlog milestone rename m-1 "Release 2.0" --no-update-tasks',
+	],
+	notes: [
+		"A workspace milestone also changes its linked milestones that still have the old title or the old due date. Its output lists each of them.",
 	],
 })
 	.description("rename a milestone file and update local tasks by default")
@@ -4299,15 +4282,6 @@ boardCmd
 function registerRecordCommands(parent: Command) {
 	const docCmd = parent.command("doc").description("maintain reusable project guides, specifications, and conventions");
 	const decisionCmd = parent.command("decision").description("record project decisions that guide future work");
-	async function getCore() {
-		const context = await findBacklogContext(await requireRuntimeCwd());
-		if (context?.kind === "workspace") return await openWorkspaceRecords(context.root);
-		if (process.env.BACKLOG_SUPERPROJECT_ROOT && process.env.BACKLOG_ACTIVE_SUBPROJECT === ".") {
-			return await openWorkspaceRecords(process.env.BACKLOG_SUPERPROJECT_ROOT);
-		}
-		return new Core(await requireProjectRoot());
-	}
-
 	// Record moves run from the workspace. The selector names the source or destination.
 	function moveExample(command: string) {
 		return () => {
@@ -4436,7 +4410,7 @@ function registerRecordCommands(parent: Command) {
 		// Accepted so agent guidance that always passes --plain works; create output is already plain text.
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const document = await core.createDocumentFromInput({
 				title: title as string,
 				path: options.path,
@@ -4480,7 +4454,7 @@ function registerRecordCommands(parent: Command) {
 		.option("--clear-labels", "remove all labels")
 		.option("--plain", "use plain text output")
 		.action(async (docId: string, options) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const document = await core.updateDocumentFromInput({
 				id: docId,
 				title: options.title,
@@ -4506,7 +4480,7 @@ function registerRecordCommands(parent: Command) {
 		.description("hide a Markdown file from Docs, search and automatic ID assignment")
 		.option("--undo", "remove the marker and show the file again")
 		.action(async (docId: string, options) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const document = await core.setDocumentExcluded(docId, !options.undo);
 			console.log(`${options.undo ? "Included" : "Excluded"} document ${documentSelector(document)}`);
 		});
@@ -4540,7 +4514,7 @@ function registerRecordCommands(parent: Command) {
 		.addOption(olderLabelsSpelling())
 		.option("--plain", "use plain text output")
 		.action(async (filePath: string | undefined, options) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const labels = parseClearableStringList(labelOptionValues(options));
 			if (options.all) {
 				if (filePath || options.title !== undefined || labels !== undefined)
@@ -4578,7 +4552,7 @@ function registerRecordCommands(parent: Command) {
 		operation: "archive" | "restore" | "delete",
 		id: string,
 	): Promise<void> {
-		const core = await getCore();
+		const core = await openSelectedRecords();
 		let lines: string[] | null;
 		if (operation === "delete") {
 			const result = await core.deleteContentRecord(kind, id);
@@ -4672,7 +4646,7 @@ function registerRecordCommands(parent: Command) {
 				return;
 			}
 			const { outputMode, listWindow } = listOutput;
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			let docs = options.archived ? await core.listArchivedDocuments() : await core.listDocuments();
 			const wantedLabels = parseDelimitedStringList(options.labels) ?? [];
 			if (wantedLabels.length > 0) {
@@ -4753,7 +4727,7 @@ function registerRecordCommands(parent: Command) {
 			}
 			const { outputMode, listWindow } = listOutput;
 
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const results = (
 				await core.searchRecords({
 					query: normalizedQuery,
@@ -4833,7 +4807,7 @@ function registerRecordCommands(parent: Command) {
 					return;
 				}
 
-				const core = await getCore();
+				const core = await openSelectedRecords();
 				if (options.json) {
 					const detail = await core.getDocumentDetail(docId);
 					if (!detail) {
@@ -4886,7 +4860,7 @@ function registerRecordCommands(parent: Command) {
 		.option("-s, --status <status>", "set decision status")
 		.option("--plain", "use plain text output")
 		.action(async (title: string, options) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const decision = await core.createDecisionFromInput({
 				title,
 				status: options.status,
@@ -4937,7 +4911,7 @@ function registerRecordCommands(parent: Command) {
 				process.exitCode = 1;
 				return;
 			}
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const decision = await core.updateDecisionFromInput(decisionId, input);
 			console.log(`Updated decision ${decision.id}`);
 		});
@@ -4950,7 +4924,7 @@ function registerRecordCommands(parent: Command) {
 		.description("transition an active decision to accepted")
 		.option("--plain", "use plain text output")
 		.action(async (decisionId: string) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const decision = await core.acceptDecision(decisionId);
 			console.log(`Accepted decision ${decision.id}`);
 		});
@@ -4963,7 +4937,7 @@ function registerRecordCommands(parent: Command) {
 		.description("transition an active decision to rejected")
 		.option("--plain", "use plain text output")
 		.action(async (decisionId: string) => {
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const decision = await core.rejectDecision(decisionId);
 			console.log(`Rejected decision ${decision.id}`);
 		});
@@ -5019,7 +4993,7 @@ function registerRecordCommands(parent: Command) {
 				process.exitCode = 1;
 				return;
 			}
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const result =
 				options.with !== undefined
 					? await core.supersedeDecision(decisionId, { existingId: String(options.with) })
@@ -5075,7 +5049,7 @@ function registerRecordCommands(parent: Command) {
 				}
 				return;
 			}
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const detail = await core.getDecisionDetail(decisionId);
 			if (!detail) {
 				console.error(`Decision ${decisionId} not found.`);
@@ -5148,7 +5122,7 @@ function registerRecordCommands(parent: Command) {
 				return;
 			}
 			const { outputMode, listWindow } = listOutput;
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			let decisions = options.archived ? await core.listArchivedDecisions() : await core.listDecisions();
 			const wantedStatuses = (parseDelimitedStringList(options.status) ?? []).map((s) => s.toLowerCase());
 			if (wantedStatuses.length > 0) {
@@ -5242,7 +5216,7 @@ function registerRecordCommands(parent: Command) {
 				return;
 			}
 			const { outputMode, listWindow } = listOutput;
-			const core = await getCore();
+			const core = await openSelectedRecords();
 			const wantedStatuses = (parseDelimitedStringList(options.status) ?? []).map((s) => s.toLowerCase());
 			let results = (
 				await core.searchRecords({

@@ -154,7 +154,12 @@ import {
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
 import { createLaneMilestoneResolver, laneKeyFromMilestone } from "./milestone-lanes.ts";
-import { deletedMilestoneRemover, requireMilestoneId } from "./milestone-lifecycle.ts";
+import {
+	deletedMilestoneRemover,
+	milestoneKey,
+	requireMilestoneId,
+	UnknownMilestoneError,
+} from "./milestone-lifecycle.ts";
 import { attachMutationState, type DemotionFailureCause, type MutationStateKey } from "./mutation-state.ts";
 import { computeRecordBacklinks } from "./record-backlinks.ts";
 import { RecordIds } from "./record-ids.ts";
@@ -1490,7 +1495,27 @@ export class Core {
 	 */
 	private async normalizeMilestone(value: string | null | undefined): Promise<string | undefined> {
 		if (!value?.trim()) return undefined;
-		return requireMilestoneId(value, await this.fs.listMilestones(), await this.fs.listArchivedMilestones());
+		try {
+			return requireMilestoneId(value, await this.fs.listMilestones(), await this.fs.listArchivedMilestones());
+		} catch (error) {
+			if (error instanceof UnknownMilestoneError) await this.refuseWorkspaceMilestone(value);
+			throw error;
+		}
+	}
+
+	/**
+	 * Refuses a milestone that only the workspace has, naming the command that adds it to this project. Does nothing
+	 * when the project was opened on its own, because a project does not know its workspace.
+	 */
+	private async refuseWorkspaceMilestone(value: string): Promise<void> {
+		const workspace = await this.recordWorkspace();
+		if (!workspace || workspace.current === ".") return;
+		const milestones = (await workspace.open(".")?.fs.listMilestones()) ?? [];
+		const shared = milestones.find((milestone) => milestoneKey(milestone.title) === milestoneKey(value));
+		if (!shared) return;
+		throw new UnknownMilestoneError(
+			`Milestone "${shared.title}" was not found in this project, but its workspace has it. Run 'backlog milestone link "${shared.title}" ${workspace.current}' in the workspace to add this project to it.`,
+		);
 	}
 
 	private async normalizePriority(value: string | undefined): Promise<string | undefined> {
@@ -4418,11 +4443,16 @@ export class Core {
 	 * Save a new milestone under the next free ID. The CLI, the terminal UI and the browser call
 	 * `MilestoneHandlers.addMilestone`, which also checks the name and commits the file.
 	 */
-	async createMilestone(title: string, description?: string, dueDate?: string): Promise<Milestone> {
+	async createMilestone(
+		title: string,
+		description?: string,
+		dueDate?: string,
+		projectMilestones?: string[],
+	): Promise<Milestone> {
 		await this.prepareAllocation(EntityType.Milestone);
 		return await this.withCreateLock(async () => {
 			const id = await this.generateNextId(EntityType.Milestone);
-			return await this.fs.createMilestoneFile(id, title, description, dueDate);
+			return await this.fs.createMilestoneFile(id, title, description, dueDate, projectMilestones);
 		});
 	}
 

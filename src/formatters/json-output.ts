@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
+import type { ArchivedMilestoneRow, LinkedMilestoneRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import {
 	getAcceptanceCriteriaProgressCounts,
@@ -156,11 +157,16 @@ export type DecisionSummaryJson = {
 };
 
 type MilestoneMetadataJson = { id: string; title: string; dueDate: string | null };
+/** A link that cannot be followed has only the ID and the reason. */
+type LinkedMilestoneJson = WorkspaceProjectJson &
+	((MilestoneSummaryJson & { archived: boolean }) | { id: string; error: string });
 type MilestoneSummaryJson = MilestoneMetadataJson & {
 	total: number;
 	doneCount: number;
 	progress: number;
 	isCompleted: boolean;
+	/** Only for a workspace milestone that is linked to milestones of projects. */
+	linkedMilestones?: LinkedMilestoneJson[];
 };
 
 type SearchResultJson =
@@ -349,6 +355,23 @@ export function toSearchResultJson(result: SearchListItem, projectRoot: string, 
 		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
 	}
 	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
+}
+
+function toLinkedMilestoneJson(link: LinkedMilestoneRow): LinkedMilestoneJson {
+	if ("error" in link) return toWorkspaceEntryJson(link, { id: link.id, error: link.error });
+	return toWorkspaceEntryJson(link, { ...toMilestoneSummaryJson(link), archived: link.archived });
+}
+
+/** A milestone in `milestone list --archived`. */
+export function toMilestoneMetadataJson({ id, title, dueDate }: ArchivedMilestoneRow): MilestoneMetadataJson {
+	return { id, title, dueDate: dueDate ?? null };
+}
+
+export function toMilestoneSummaryJson(milestone: MilestoneRow): MilestoneSummaryJson {
+	const { total, doneCount, progress, isCompleted, linkedMilestones } = milestone;
+	const summary = { ...toMilestoneMetadataJson(milestone), total, doneCount, progress, isCompleted };
+	if (linkedMilestones.length === 0) return summary;
+	return { ...summary, linkedMilestones: linkedMilestones.map(toLinkedMilestoneJson) };
 }
 
 /** A project's list entry with its workspace project in front, for a list printed across a workspace. */

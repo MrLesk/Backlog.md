@@ -146,7 +146,7 @@ export function requireWorkspaceProject(
 }
 
 /** Matches a project key, tree path, relative path, folder or project name. Refuses a name several projects share. */
-function findWorkspaceProject(
+export function findWorkspaceProject(
 	projects: readonly WorkspaceProject[],
 	selector: string,
 	superprojectRoot?: string,

@@ -232,6 +232,9 @@ export function resolveMilestoneId(
 	return archivedMatch?.id ?? normalized;
 }
 
+/** Refuses a value that names no milestone of the project. */
+export class UnknownMilestoneError extends RecordRefusedError {}
+
 /**
  * The milestone ID to save when a task or draft is created or edited. It follows the lookup of
  * {@link resolveMilestoneId}, but refuses input that does not name exactly one existing milestone.
@@ -254,7 +257,7 @@ export function requireMilestoneId(
 			`Several milestones have the title "${name}": ${ids}. Use the ID of the one you mean.`,
 		);
 	}
-	throw new RecordRefusedError(
+	throw new UnknownMilestoneError(
 		`Milestone "${name}" was not found in this project. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`,
 	);
 }
@@ -630,6 +633,11 @@ export function getMilestoneLabel(milestoneId: string | undefined, milestoneEnti
 	return entity?.title || milestoneId;
 }
 
+/** The percentage of tasks done, rounded. Without tasks it is 0. */
+export function milestoneProgress(doneCount: number, total: number): number {
+	return total > 0 ? Math.round((doneCount / total) * 100) : 0;
+}
+
 export function summarizeMilestoneTasks(tasks: Task[], statuses: string[]) {
 	const statusCounts: Record<string, number> = Object.fromEntries(statuses.map((status) => [status, 0]));
 	const resolveStatus = createStatusResolver(statuses);
@@ -641,7 +649,7 @@ export function summarizeMilestoneTasks(tasks: Task[], statuses: string[]) {
 	}
 
 	const total = tasks.length;
-	return { statusCounts, total, doneCount, progress: total > 0 ? Math.round((doneCount / total) * 100) : 0 };
+	return { statusCounts, total, doneCount, progress: milestoneProgress(doneCount, total) };
 }
 
 function createBucket(

@@ -46,6 +46,7 @@ Write tasks so a teammate or future agent can understand why the work matters an
   - `backlog task delete {{TASK_ID:123}}` permanently deletes an off-board task (requiring `--force` for completed records in `backlog/completed/`) and releases its ID once no branch or worktree holds it (`doc`, `decision`, `milestone`, and `draft` follow the same `archive -> restore / delete` lifecycle).
 - **Workspaces:**
   - Mount child projects with `backlog workspace add ./apps/web ./services/api`, inspect with `backlog workspace list --plain`, and target one project with `--project <project>` (or `--project .` for workspace-root records).
+  - Share a milestone with `backlog milestone add "Release 2.0" --link web,api` in the workspace. `backlog milestone list` shows the progress of all linked projects together.
 
 ## More instructions
 
