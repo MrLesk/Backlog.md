@@ -5,9 +5,9 @@ status: In Progress
 assignee:
   - '@rahuldhangar'
 created_date: '2026-12-24T12:35:12Z'
-updated_date: '2026-12-24T17:22:03Z'
+updated_date: '2026-12-24T18:01:01Z'
 field_updated_at:
-  content: '2026-12-24T17:22:03.608Z'
+  content: '2026-12-24T18:01:01.171Z'
 labels: []
 dependencies: []
 references:
@@ -60,4 +60,6 @@ Windows, first version with a setting: at 1440x900 only the column under the poi
 macOS, this version: a card from To Do, scrolled down 3000 px, dropped into In Progress and To Do kept its position. Reordering inside the scrolled column works, and holding a card near the bottom of the cards scrolls the column. A dragged card is tilted, which opened a sideways scroll bar in its column, so the card list hides sideways overflow. Milestone lanes and 390x844 measure the same as main. A window 380 px high keeps a minimum board height and scrolls the page as well.
 
 The mouse wheel no longer scrolls anything over a short column or blank space. The board of all workspace projects still scrolls as one page. Not checked: Firefox, Safari, Linux and touch input.
+
+Only the cards give up height in a long column. Without that rule, a heading of several lines shrank to 32 px and overlapped the first card, and the Add task button shrank from 28 to 16 px. Both keep their full height now, checked with a three-line status name at 1440x900 and 1024x768.
 <!-- SECTION:NOTES:END -->

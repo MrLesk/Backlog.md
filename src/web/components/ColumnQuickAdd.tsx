@@ -68,7 +68,7 @@ export default function ColumnQuickAdd({ status, isOpen, onOpen, onClose, onSubm
 			<button
 				type="button"
 				onClick={onOpen}
-				className="flex h-7 w-full items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink focus-ring"
+				className="flex h-7 w-full shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink focus-ring"
 			>
 				<PlusIcon />
 				<span>{t("board.addTask")}</span>

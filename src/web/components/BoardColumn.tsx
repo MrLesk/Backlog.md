@@ -70,8 +70,9 @@ export function BoardColumnFrame({
 			}`}
 			{...dropEvents}
 		>
-			{/* At least as high as its buttons. A title that needs several lines makes it higher. */}
-			<div className="relative flex min-h-8 items-center gap-1.5 px-1">
+			{/* At least as high as its buttons. A title that needs several lines makes it higher, and a long column shrinks
+			    only its cards, never the header. */}
+			<div className="relative flex min-h-8 shrink-0 items-center gap-1.5 px-1">
 				<StatusMark status={title} statuses={columnTitles} decorative />
 				<h3 id={headingId} className="min-w-0 text-[13px] font-semibold text-ink wrap-anywhere">
 					{breakAfterSlashes(title)}
