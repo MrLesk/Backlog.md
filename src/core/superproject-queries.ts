@@ -166,7 +166,7 @@ type ProjectName = Pick<ReadableSubprojectScope, "id" | "treePath">;
  * when that workspace does not mount the folder (its own root, or no `namedFrom`). Folders are
  * compared by their real path, so a project mounted through a symbolic link is still found.
  */
-async function projectNamer(namedFrom: string | undefined) {
+export async function projectNamer(namedFrom: string | undefined) {
 	const names = new Map<string, ProjectName>();
 	for (const entry of namedFrom ? await resolveSubprojectTree(namedFrom) : []) {
 		names.set(await realFolder(entry.path), { id: entry.id, treePath: entry.treePath ?? entry.id });
@@ -242,7 +242,7 @@ function warnUnreadable(scope: ReadableSubprojectScope, error: unknown): void {
 
 /** Overviews can show available projects with a warning. A single-record
  * lookup needs to establish uniqueness in every selected project. */
-async function collectRows<T, S extends ReadableSubprojectScope = ReadableSubprojectScope>(
+export async function collectRows<T, S extends ReadableSubprojectScope = ReadableSubprojectScope>(
 	scopes: S[],
 	read: (scope: S) => Promise<T[]>,
 	unreadable: UnreadableProject = "warn",

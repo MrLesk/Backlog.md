@@ -1,10 +1,11 @@
 /**
- * The plain-text row of each record that `task list`, `draft list`, `search`, `doc list`,
+ * The plain-text row of each record that `task list`, `draft list`, `milestone list`, `search`, `doc list`,
  * `doc search`, `decision list` and `decision search` print. In a project a command prints the row
  * as it is or indented under a heading. At a workspace root the same command prints the same row
  * after the project tag (and, in `search`, the record type), so a row shows the same facts at both
  * levels.
  */
+import type { MilestoneProgressRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type {
 	Decision,
 	DecisionSearchResult,
@@ -30,6 +31,18 @@ export function formatTaskListRow(task: Task, options: { includeStatus?: boolean
 export function formatDraftListRow(draft: Task): string {
 	const priorityIndicator = draft.priority ? `[${draft.priority.toUpperCase()}] ` : "";
 	return `${priorityIndicator}${draft.id} - ${draft.title}`;
+}
+
+/** A row of `milestone list`, or of a linked milestone, which can be archived. */
+export function formatMilestoneListRow(milestone: MilestoneProgressRow): string {
+	const { id, title, doneCount, total, dueDate, archived } = milestone;
+	const due = dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : "";
+	return `${id}: ${title} (${doneCount}/${total} done${due}${archived ? ", archived" : ""})`;
+}
+
+/** A row of `milestone list --archived`, which shows no progress. */
+export function formatArchivedMilestoneListRow({ id, title, dueDate }: MilestoneRow): string {
+	return `${id}: ${title}${dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : ""}`;
 }
 
 /** A document row, named by the selector `doc view` takes. */

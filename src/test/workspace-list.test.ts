@@ -100,6 +100,8 @@ describe("workspace list and recursive discovery", () => {
 		{ args: ["task", "list", "--json", "--archived"], key: "tasks" },
 		{ args: ["draft", "list", "--json"], key: "drafts" },
 		{ args: ["draft", "list", "--json", "--archived"], key: "drafts" },
+		{ args: ["milestone", "list", "--json"], key: "milestones" },
+		{ args: ["milestone", "list", "--json", "--archived"], key: "milestones" },
 		{ args: ["search", "cart", "--json"], key: "results" },
 		{ args: ["doc", "list", "--json"], key: "documents" },
 		{ args: ["doc", "search", "cart", "--json"], key: "results" },
@@ -127,6 +129,9 @@ describe("workspace list and recursive discovery", () => {
 			await api.createTaskFromInput({ title: "Cart experiment", status: "Draft" });
 			const oldDraft = await api.createTaskFromInput({ title: "Old cart idea", status: "Draft" });
 			await api.archiveDraft(oldDraft.task.id);
+			await api.createMilestone("Cart launch");
+			const oldMilestone = await api.createMilestone("Cart beta");
+			await api.archiveMilestone(oldMilestone.id);
 			await api.createDocumentFromInput({ title: "Cart guide", content: "How the cart works." });
 			await api.createDecisionFromInput({ title: "Keep the cart client side" });
 			await web.createTaskFromInput({ title: "Cart badge" });

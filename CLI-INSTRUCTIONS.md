@@ -249,6 +249,8 @@ Milestone lists include `id`, `title`, and `dueDate` (`YYYY-MM-DD` or `null`). C
 
 By default, `milestone list --json` lists active milestones. Add `--show-completed` to include completed milestones after them. Use `--archived` to list only archived milestones with just `id`, `title`, and `dueDate`.
 
+A workspace milestone that is linked to milestones of projects also has `linkedMilestones`, and its counts include their tasks. Each linked milestone has `project`, `treePath`, `projectName`, the fields of a current milestone, `archived`, and its own `linkedMilestones` if it has links. A link that cannot be followed has only the project fields, `id`, and `error` with the reason. A workspace milestone with such a link is not complete.
+
 Task lists and task search results include `id`, `title`, `status`, `archived`, `type`, `priority`, `assignees`, `reporter`, `labels`, `milestone`, `parentTaskId`, `acceptanceCriteriaCompleted`, `acceptanceCriteriaCount`, `dependencies`, `references`, `modifiedFiles`, `ordinal`, `createdAt`, `updatedAt`, `dueDate`, `isReady` and `isBlocked`. `archived` is `true` for a task in the archive, which is read-only, and `false` for a task on the board. `acceptanceCriteriaCompleted` counts checked acceptance criteria and `acceptanceCriteriaCount` counts all criteria. Both are `0` when the task has no acceptance criteria. `dependencies` contains the stored direct dependency IDs, or `[]` when none are recorded.
 
 Task list, search and view compute two flags from all visible tasks, including dependencies hidden by filters. Draft lists omit both flags.
@@ -266,9 +268,9 @@ In task view, `readiness` explains the top-level `isReady` and `isBlocked` field
 
 Search keeps relevance order and discriminates every result with `type` and `data`. Task data uses the compact task fields. Document data contains `id`, `title`, `path`, `labels`, `createdAt`, and `updatedAt`. Decision data contains `id`, `title`, `status`, and `date`. Search scores are not part of the version 2 public contract.
 
-`task list`, `draft list`, `search`, `doc list`, `doc search`, `decision list`, and `decision search` print the envelope from the table above, in a project and at a workspace root alike. At a workspace root, each entry is the entry the same command prints in the record's project, with `project`, `treePath`, and `projectName` added in front to name that project. Only a command run across a workspace adds these fields, so they mark a workspace result.
+`task list`, `draft list`, `milestone list`, `search`, `doc list`, `doc search`, `decision list`, and `decision search` print the envelope from the table above, in a project and at a workspace root alike. At a workspace root, each entry is the entry the same command prints in the record's project, with `project`, `treePath`, and `projectName` added in front to name that project. Only a command run across a workspace adds these fields, so they mark a workspace result.
 
-When `--max-count` or `--skip` cuts the result of any of these commands or `milestone list --json`, the envelope also contains `total`, the number of items before the window, and `nextSkip`, the `--skip` value for the following items or `null` when none follow. Output that is not cut has neither field.
+When `--max-count` or `--skip` cuts the result of any of these commands, the envelope also contains `total`, the number of items before the window, and `nextSkip`, the `--skip` value for the following items or `null` when none follow. Output that is not cut has neither field.
 
 Absent scalar fields are `null`, and absent collections are `[]`. Date-only values remain `YYYY-MM-DD`; UTC date-times use RFC 3339. Internal fields, absolute paths, raw Markdown source objects, branch metadata, and search implementation details are not exposed.
 
@@ -393,11 +395,34 @@ Milestones are managed through milestone files. Use CLI commands instead of edit
 | Archive; tasks keep the milestone | `backlog milestone archive m-1` |
 | Restore archived milestone | `backlog milestone restore m-1` |
 | Permanently delete archived milestone | `backlog milestone delete m-1` |
+| Share a new milestone with projects | `backlog milestone add "Release 1.0" --link web,api` |
+| Add projects to a workspace milestone | `backlog milestone link "Release 1.0" web api` |
+| Remove projects from a workspace milestone | `backlog milestone unlink "Release 1.0" api` |
 
 - `milestone archive` moves the milestone file to the archive. Tasks keep the milestone.
 - `milestone remove` archives the same way and changes tasks on the board only. Completed and archived tasks and drafts keep the milestone. Task handling modes are `clear` (default), `keep`, and `reassign`. `--reassign-to` is required with `reassign` and must name an active milestone.
 - `milestone restore` brings an archived milestone back. It does not undo task changes made by `remove`.
 - `milestone delete` permanently deletes an archived milestone; it cannot be restored. It removes the milestone from the tasks and drafts that name it, by ID or title, and prints them.
+
+### Milestones of a workspace
+
+At a workspace root, `milestone list` reads every project. The other milestone commands work on the workspace's own milestones. Pass `--project <project>` to work on a project's milestones.
+
+A workspace milestone can be linked to one milestone in each project. `milestone link` and `milestone add --link` use the project's active milestone with the same title or create one with the same title and due date. Tasks always use the milestone of their own project.
+
+```text
+Active milestones (2):
+  [.] m-0: Release 1.0 (5/12 done, due 2027-01-15)
+    [web] m-1: Release 1.0 (3/5 done, due 2027-01-15)
+    [api] m-0: Release 1.0 (2/7 done, due 2027-01-20)
+  [docs-site] m-0: Redesign (0/4 done)
+```
+
+- The progress of a workspace milestone counts its own tasks and those of its linked milestones, each task once. A linked milestone still counts after its project archives it.
+- A link that cannot be followed, for example because the project folder is missing, stays in the list with the reason. The workspace milestone is not complete until the link works again or is removed.
+- `milestone rename` on a workspace milestone also changes its linked milestones that still have the old title or the old due date. A title or date that a project changed itself stays. Archived linked milestones do not change.
+- `milestone unlink` and archiving, restoring or deleting a workspace milestone change nothing in the projects.
+- The links are stored only in the workspace milestone, as `project_milestones`. The browser, the terminal UI and the other commands do not show them yet and count only the tasks of the milestone's own project. A rename in the browser or the terminal UI also changes linked milestones.
 
 ## Search
 

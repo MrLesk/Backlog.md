@@ -1,9 +1,11 @@
 import { rename as moveFile } from "node:fs/promises";
+import { resolveSubprojectTree, type WorkspaceProject } from "../file-system/workspace.ts";
 import type { Milestone, Task } from "../types/index.ts";
 import { normalizeDueDate } from "../utils/due-date.ts";
+import { projectReference, splitProjectReference } from "../utils/record-reference.ts";
 import { formatVacatedIdCleanupMessage, type VacatedIdCleanupReport } from "../utils/task-links.ts";
 import { formatUtcDateForDisplay } from "../utils/utc-date-display.ts";
-import type { Core } from "./backlog.ts";
+import { Core } from "./backlog.ts";
 import {
 	buildTaskMatchKeysForMilestone,
 	findActiveMilestoneByAlias,
@@ -12,6 +14,8 @@ import {
 	milestoneKey,
 	normalizeMilestoneName,
 } from "./milestone-lifecycle.ts";
+import { findLinkedProject, readAllMilestoneLinks } from "./milestone-links.ts";
+import { findWorkspaceProject, requireWorkspaceProject } from "./workspace.ts";
 
 export {
 	buildMilestoneBuckets,
@@ -61,6 +65,14 @@ export type MilestoneAddArgs = {
 	name: string;
 	description?: string;
 	dueDate?: string;
+	/** Projects of this workspace to link, named as `--project` names them. */
+	linkProjects?: string[];
+};
+
+export type MilestoneLinkArgs = {
+	name: string;
+	/** Named as `--project` names them. */
+	projects: string[];
 };
 
 export type MilestoneRenameArgs = {
@@ -114,11 +126,65 @@ export interface MilestoneLifecycleResult {
 	message: string;
 }
 
+/** A rename in one project that passed its checks and can be written. */
+interface RenamePlan {
+	source: Milestone;
+	title: string;
+	dueDate?: string;
+	titleChanged: boolean;
+	dueDateChanged: boolean;
+	/** Every way a task can name the milestone. */
+	taskKeys: Set<string>;
+	updateTasks: boolean;
+}
+
+/** What a rename does to one linked milestone. `write` is missing when the linked milestone stays as it is. */
+interface LinkedRename {
+	treePath: string;
+	message: string;
+	write?: () => Promise<unknown>;
+}
+
+/** A project to link: `linkedId` when the milestone already has a link there, otherwise the milestone found there. */
+interface PlannedLink {
+	project: WorkspaceProject;
+	linkedId?: string;
+	existing?: Milestone;
+}
+
+/** Runs one step of a change over several projects. Its error names the project. */
+async function inProject<T>(treePath: string, step: () => Promise<T>, errorHint = ""): Promise<T> {
+	try {
+		return await step();
+	} catch (error) {
+		const message = `[${treePath}] ${error instanceof Error ? error.message : String(error)}${errorHint}`;
+		if (error instanceof MilestoneOperationError) throw new MilestoneOperationError(message, error.code, error.reason);
+		throw new MilestoneOperationError(message, "INTERNAL_ERROR");
+	}
+}
+
+/** For an error while the projects are written. Running the command again leaves the finished ones as they are. */
+const FINISH_HINT = " Other projects may already be changed. Run the command again to finish.";
+
 function formatTaskIdList(taskIds: string[], limit = 20): string {
 	if (taskIds.length === 0) return "";
 	const shown = taskIds.slice(0, limit);
 	const suffix = taskIds.length > limit ? ` (and ${taskIds.length - limit} more)` : "";
 	return `${shown.join(", ")}${suffix}`;
+}
+
+/** Says what a linked milestone takes over from the rename `plan` and what it keeps, because its project changed it. */
+function describeLinkedRename(plan: RenamePlan, linkedPlan: RenamePlan): string {
+	const { source, titleChanged, dueDateChanged } = linkedPlan;
+	const outcomes: string[] = [];
+	if (plan.titleChanged) {
+		outcomes.push(titleChanged ? `renamed to "${linkedPlan.title}"` : `keeps its own title "${source.title}"`);
+	}
+	if (plan.dueDateChanged) {
+		const dueDate = linkedPlan.dueDate ? formatUtcDateForDisplay(linkedPlan.dueDate) : "none";
+		outcomes.push(dueDateChanged ? `due date changed to ${dueDate}` : `keeps its own due date (${dueDate})`);
+	}
+	return `${outcomes.join(", ")}.`;
 }
 
 function formatRollbackSuffix(details: string[]): string {
@@ -268,20 +334,208 @@ export class MilestoneHandlers {
 
 		await this.core.ensureConfigLoaded();
 
-		const milestone = await this.core.createMilestone(name, args.description, dueDate);
+		// The projects come first. When one of them fails, this milestone does not exist yet, so the same command
+		// can run again and links what the first run created.
+		const plannedLinks = args.linkProjects?.length
+			? await this.planLinks(await this.requireWorkspaceProjects(), { title: name }, args.linkProjects)
+			: [];
+		const { references, messages } = await this.writeLinkedMilestones(plannedLinks, { title: name, dueDate });
+		const milestone = await this.core.createMilestone(name, args.description, dueDate, references);
 		const milestonePath = await this.core.filesystem.getMilestoneFilePath(milestone.id);
 		await this.commitMilestoneMutation(`backlog: Add milestone ${milestone.id}`, {
 			taskFilePaths: milestonePath ? [milestonePath] : [],
 		});
 
-		const dueLine = milestone.dueDate ? `\nDue: ${formatUtcDateForDisplay(milestone.dueDate)}` : "";
-		return {
-			milestone,
-			message: `Created milestone "${milestone.title}" (${milestone.id}).${dueLine}`,
-		};
+		const summaryLines = [`Created milestone "${milestone.title}" (${milestone.id}).`];
+		if (milestone.dueDate) summaryLines.push(`Due: ${formatUtcDateForDisplay(milestone.dueDate)}`);
+		return { milestone, message: [...summaryLines, ...messages].join("\n") };
 	}
 
+	/** Links a milestone of this workspace to the milestone with the same title in each project, creating missing ones. */
+	async linkMilestone(args: MilestoneLinkArgs): Promise<{ message: string }> {
+		const projects = await this.requireWorkspaceProjects();
+		const milestone = await this.requireActiveMilestone(args.name);
+		const plannedLinks = await this.planLinks(projects, milestone, args.projects);
+		const { references, messages } = await this.writeLinkedMilestones(plannedLinks, milestone);
+		if (references.length > 0) {
+			await this.changeLinks(milestone, "Link", (current) => [...new Set([...current, ...references])]);
+		}
+		return { message: messages.join("\n") };
+	}
+
+	/** Removes the links to the projects. A project that left the workspace is named by the key in the link. */
+	async unlinkMilestone(args: MilestoneLinkArgs): Promise<{ message: string }> {
+		const milestone = await this.requireActiveMilestone(args.name);
+		const root = this.core.filesystem.rootDir;
+		const projects = await resolveSubprojectTree(root);
+		const removed = new Set<string>();
+		const messages: string[] = [];
+		for (const selector of args.projects) {
+			const project = findWorkspaceProject(projects, selector, root);
+			const references = (milestone.projectMilestones ?? []).filter((reference) => {
+				const key = splitProjectReference(reference).project ?? "";
+				return key === selector.toLowerCase() || (project && findLinkedProject(projects, key) === project);
+			});
+			if (references.length === 0) {
+				messages.push(`${requireWorkspaceProject(projects, selector, root).treePath} is not linked.`);
+			}
+			for (const reference of references) {
+				const { id } = splitProjectReference(reference);
+				removed.add(reference);
+				messages.push(`Unlinked ${project?.treePath ?? selector}: milestone ${id}. The project itself is not changed.`);
+			}
+		}
+		if (removed.size > 0) {
+			await this.changeLinks(milestone, "Unlink", (current) => current.filter((link) => !removed.has(link)));
+		}
+		return { message: messages.join("\n") };
+	}
+
+	private async requireActiveMilestone(value: string): Promise<Milestone> {
+		const name = normalizeMilestoneName(value);
+		const milestone = findActiveMilestoneByAlias(name, await this.listFileMilestones());
+		if (!milestone) throw new MilestoneOperationError(`Milestone not found: "${name}"`, "NOT_FOUND");
+		return milestone;
+	}
+
+	private async requireWorkspaceProjects(): Promise<WorkspaceProject[]> {
+		const projects = await resolveSubprojectTree(this.core.filesystem.rootDir);
+		if (projects.length > 0) return projects;
+		throw new MilestoneOperationError(
+			"Only a milestone of a workspace can be linked, and this project is not a workspace. Run 'backlog workspace add <path>' to add projects to it.",
+			"VALIDATION_ERROR",
+		);
+	}
+
+	/** Checks every project before anything is written, so a refused project leaves all of them unchanged. */
+	private async planLinks(
+		projects: WorkspaceProject[],
+		milestone: Pick<Milestone, "title" | "projectMilestones">,
+		selectors: string[],
+	): Promise<PlannedLink[]> {
+		const root = this.core.filesystem.rootDir;
+		const selected = new Set(selectors.map((selector) => requireWorkspaceProject(projects, selector, root)));
+		const links = (milestone.projectMilestones ?? []).map(splitProjectReference);
+		const plannedLinks: PlannedLink[] = [];
+		for (const project of selected) {
+			const linkedId = links.find((link) => link.project === project.id)?.id;
+			const existing = linkedId ? undefined : await this.findMilestoneToLink(project, milestone.title);
+			plannedLinks.push({ project, linkedId, existing });
+		}
+		return plannedLinks;
+	}
+
+	/** The project's active milestone with this title, or undefined when it can be created there. */
+	private async findMilestoneToLink(project: WorkspaceProject, title: string): Promise<Milestone | undefined> {
+		const milestones = await new Core(project.path).filesystem.listMilestones();
+		const matches = milestones.filter((milestone) => milestoneKey(milestone.title) === milestoneKey(title));
+		if (matches.length === 1) return matches[0];
+		const conflict = findMilestoneAliasConflict(title, milestones);
+		if (!conflict) return undefined;
+		const reason =
+			matches.length > 1
+				? `Several milestones have the title "${title}": ${matches.map(({ id }) => id).join(", ")}. Rename all but one first.`
+				: `Milestone alias conflict: "${title}" matches existing milestone "${conflict.title}" (${conflict.id}).`;
+		throw new MilestoneOperationError(
+			`[${project.treePath ?? project.id}] ${reason}`,
+			"VALIDATION_ERROR",
+			"alias-conflict",
+		);
+	}
+
+	/** Creates the missing milestones in their projects and returns the links to store in this workspace. */
+	private async writeLinkedMilestones(
+		plannedLinks: PlannedLink[],
+		{ title, dueDate }: Pick<Milestone, "title" | "dueDate">,
+	): Promise<{ references: string[]; messages: string[] }> {
+		const references: string[] = [];
+		const messages: string[] = [];
+		for (const { project, linkedId, existing } of plannedLinks) {
+			const name = project.treePath ?? project.id;
+			if (linkedId) {
+				messages.push(`${name} is already linked: milestone ${linkedId}.`);
+				continue;
+			}
+			const create = async () =>
+				(await new MilestoneHandlers(new Core(project.path)).addMilestone({ name: title, dueDate })).milestone;
+			const { id } = existing ?? (await inProject(name, create, FINISH_HINT));
+			references.push(projectReference(project.id, id));
+			messages.push(`Linked ${name}: ${existing ? "existing" : "created"} milestone ${id}.`);
+		}
+		return { references, messages };
+	}
+
+	private async changeLinks(
+		milestone: Milestone,
+		action: "Link" | "Unlink",
+		change: (references: string[]) => string[],
+	): Promise<void> {
+		const filePath = await this.core.filesystem.updateMilestoneLinks(milestone.id, change);
+		await this.commitMilestoneMutation(`backlog: ${action} milestone ${milestone.id}`, { taskFilePaths: [filePath] });
+	}
+
+	/**
+	 * Renames a milestone or changes its due date. The milestones it is linked to follow where they still have the old
+	 * title or the old date. All projects are checked before the first one is written, and this milestone is written
+	 * last, so after a failure the same command can run again.
+	 */
 	async renameMilestone(args: MilestoneRenameArgs): Promise<MilestoneRenameResult> {
+		const plan = await this.planRename(args);
+		const { source } = plan;
+		if (!plan.titleChanged && !plan.dueDateChanged) {
+			return {
+				milestone: source,
+				previousTitle: source.title,
+				updatedTaskIds: [],
+				changed: false,
+				message: `Milestone "${source.title}" (${source.id}) is already named "${source.title}". No changes made.`,
+			};
+		}
+		const linkedRenames = await this.planLinkedRenames(plan);
+		for (const { treePath, write } of linkedRenames) {
+			if (write) await inProject(treePath, write, FINISH_HINT);
+		}
+		const result = await this.writeRename(plan);
+		return { ...result, message: [result.message, ...linkedRenames.map(({ message }) => message)].join("\n") };
+	}
+
+	private async planLinkedRenames(plan: RenamePlan): Promise<LinkedRename[]> {
+		const linkedRenames: LinkedRename[] = [];
+		for (const link of await readAllMilestoneLinks(this.core.filesystem.rootDir, plan.source)) {
+			const { treePath, target } = link;
+			const label = `[${treePath}] ${link.milestoneId}:`;
+			if ("error" in target) {
+				linkedRenames.push({ treePath, message: `${label} not changed. ${target.error}` });
+				continue;
+			}
+			if (target.archived) {
+				linkedRenames.push({ treePath, message: `${label} not changed, because it is archived.` });
+				continue;
+			}
+			const { milestone } = target;
+			const hasOldTitle = milestoneKey(milestone.title) === milestoneKey(plan.source.title);
+			const hasOldDueDate = milestone.dueDate === plan.source.dueDate;
+			const handlers = new MilestoneHandlers(new Core(target.root));
+			const linkedPlan = await inProject(treePath, () =>
+				handlers.planRename({
+					from: milestone.id,
+					to: plan.titleChanged && hasOldTitle ? plan.title : milestone.title,
+					dueDate: hasOldDueDate ? (plan.dueDate ?? null) : undefined,
+					updateTasks: plan.updateTasks,
+				}),
+			);
+			const changes = linkedPlan.titleChanged || linkedPlan.dueDateChanged;
+			linkedRenames.push({
+				treePath,
+				message: `${label} ${describeLinkedRename(plan, linkedPlan)}`,
+				write: changes ? () => handlers.writeRename(linkedPlan) : undefined,
+			});
+		}
+		return linkedRenames;
+	}
+
+	/** Makes every check of a rename in this project. */
+	private async planRename(args: MilestoneRenameArgs): Promise<RenamePlan> {
 		const fromName = normalizeMilestoneName(args.from);
 		const toName = normalizeMilestoneName(args.to);
 		if (!fromName || !toName) {
@@ -306,17 +560,10 @@ export class MilestoneHandlers {
 
 		const titleChanged = toName !== sourceMilestone.title.trim();
 		const dueDateChanged = requestedDueDate !== sourceMilestone.dueDate;
-		if (!titleChanged && !dueDateChanged) {
-			return {
-				milestone: sourceMilestone,
-				previousTitle: sourceMilestone.title,
-				updatedTaskIds: [],
-				changed: false,
-				message: `Milestone "${sourceMilestone.title}" (${sourceMilestone.id}) is already named "${sourceMilestone.title}". No changes made.`,
-			};
-		}
-
-		const aliasConflict = findMilestoneAliasConflict(toName, fileMilestones, sourceMilestone.id);
+		const aliasConflict =
+			titleChanged || dueDateChanged
+				? findMilestoneAliasConflict(toName, fileMilestones, sourceMilestone.id)
+				: undefined;
 		if (aliasConflict) {
 			throw new MilestoneOperationError(
 				`Milestone alias conflict: "${toName}" matches existing milestone "${aliasConflict.title}" (${aliasConflict.id}).`,
@@ -325,18 +572,34 @@ export class MilestoneHandlers {
 			);
 		}
 
-		const shouldUpdateTasks = titleChanged && (args.updateTasks ?? true);
 		const hasTitleCollision = hasMilestoneTitleAliasCollision(sourceMilestone, [
 			...fileMilestones,
 			...archivedMilestones,
 		]);
-		const matchKeys = shouldUpdateTasks
-			? buildTaskMatchKeysForMilestone(fromName, sourceMilestone, !hasTitleCollision)
-			: new Set<string>();
-		const tasks = shouldUpdateTasks ? await this.listLocalTasks() : [];
-		const matches = shouldUpdateTasks ? tasks.filter((task) => matchKeys.has(milestoneKey(task.milestone ?? ""))) : [];
+		return {
+			source: sourceMilestone,
+			title: toName,
+			dueDate: requestedDueDate,
+			titleChanged,
+			dueDateChanged,
+			taskKeys: buildTaskMatchKeysForMilestone(fromName, sourceMilestone, !hasTitleCollision),
+			updateTasks: args.updateTasks ?? true,
+		};
+	}
 
-		const renameResult = await this.core.renameMilestone(sourceMilestone.id, toName, false, args.dueDate);
+	/** Writes and commits a planned rename in this project, with the tasks that name the milestone. */
+	private async writeRename(plan: RenamePlan): Promise<MilestoneRenameResult> {
+		const { source: sourceMilestone, titleChanged, dueDateChanged } = plan;
+		const shouldUpdateTasks = titleChanged && plan.updateTasks;
+		const tasks = shouldUpdateTasks ? await this.listLocalTasks() : [];
+		const matches = tasks.filter((task) => plan.taskKeys.has(milestoneKey(task.milestone ?? "")));
+
+		const renameResult = await this.core.renameMilestone(
+			sourceMilestone.id,
+			plan.title,
+			false,
+			dueDateChanged ? (plan.dueDate ?? null) : undefined,
+		);
 		if (!renameResult.success || !renameResult.milestone) {
 			throw new MilestoneOperationError(`Failed to rename milestone "${sourceMilestone.title}".`, "INTERNAL_ERROR");
 		}

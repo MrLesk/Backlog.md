@@ -2588,11 +2588,13 @@ export class FileSystem {
 		return requireRecordFilename(`${id} - ${safeTitle}.md`, "Milestone");
 	}
 
-	private serializeMilestoneContent(id: string, title: string, rawContent: string, dueDate?: string): string {
+	private serializeMilestoneContent(milestone: Omit<Milestone, "description">): string {
+		const { id, title, dueDate, projectMilestones = [], rawContent } = milestone;
+		const links = projectMilestones.map((reference) => `  - ${reference}\n`).join("");
 		return `---
 id: ${id}
 title: "${title.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"
-${dueDate ? `due_date: "${dueDate}"\n` : ""}---
+${dueDate ? `due_date: "${dueDate}"\n` : ""}${links ? `project_milestones:\n${links}` : ""}---
 
 ${rawContent.trim()}
 `;
@@ -2755,15 +2757,22 @@ ${rawContent.trim()}
 	}
 
 	/** Writes the file of a new milestone. Use `Core.createMilestone`, which picks a free ID under the create lock. */
-	async createMilestoneFile(id: string, title: string, description?: string, dueDate?: string): Promise<Milestone> {
-		const content = this.serializeMilestoneContent(
+	async createMilestoneFile(
+		id: string,
+		title: string,
+		description?: string,
+		dueDate?: string,
+		projectMilestones?: string[],
+	): Promise<Milestone> {
+		const content = this.serializeMilestoneContent({
 			id,
 			title,
-			`## Description
+			dueDate: normalizeDueDate(dueDate, "Due date"),
+			projectMilestones,
+			rawContent: `## Description
 
 ${description || `Milestone: ${title}`}`,
-			normalizeDueDate(dueDate, "Due date"),
-		);
+		});
 		const milestonesDir = await this.getMilestonesDir();
 		await mkdir(milestonesDir, { recursive: true });
 		await Bun.write(join(milestonesDir, this.buildMilestoneFilename(id, title)), content);
@@ -2811,8 +2820,12 @@ ${description || `Milestone: ${title}`}`,
 				milestone.title,
 				normalizedTitle,
 			);
-			const nextDueDate = dueDate === undefined ? milestone.dueDate : normalizedDueDate;
-			const updatedContent = this.serializeMilestoneContent(milestone.id, normalizedTitle, nextRawContent, nextDueDate);
+			const updatedContent = this.serializeMilestoneContent({
+				...milestone,
+				title: normalizedTitle,
+				dueDate: dueDate === undefined ? milestone.dueDate : normalizedDueDate,
+				rawContent: nextRawContent,
+			});
 
 			if (sourcePath !== targetPath) {
 				if (await Bun.file(targetPath).exists()) {
@@ -2849,6 +2862,21 @@ ${description || `Milestone: ${title}`}`,
 			}
 			return { success: false };
 		}
+	}
+
+	/**
+	 * Changes the project milestones an active milestone is linked to and returns the path of its file. The links are
+	 * read under the lock, so two commands that link different projects at the same time both keep their link.
+	 */
+	async updateMilestoneLinks(id: string, change: (references: string[]) => string[]): Promise<string> {
+		return await this.withCreateLock(async () => {
+			const match = await this.findMilestoneFile(id, "active");
+			if (!match) throw new Error(`Milestone not found: ${id}`);
+			const { milestone, filepath } = match;
+			const projectMilestones = change(milestone.projectMilestones ?? []);
+			await Bun.write(filepath, this.serializeMilestoneContent({ ...milestone, projectMilestones }));
+			return filepath;
+		});
 	}
 
 	async loadArchivedMilestone(id: string): Promise<Milestone | null> {

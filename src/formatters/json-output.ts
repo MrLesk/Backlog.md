@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
+import type { LinkedMilestoneRow, MilestoneProgressRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import {
 	getAcceptanceCriteriaProgressCounts,
@@ -155,7 +156,16 @@ export type DecisionSummaryJson = {
 	supersededBy: string | null;
 };
 
-type MilestoneMetadataJson = { id: string; title: string; dueDate: string | null };
+type MilestoneMetadataJson = {
+	id: string;
+	title: string;
+	dueDate: string | null;
+	/** Only for a workspace milestone that is linked to milestones of projects. */
+	linkedMilestones?: LinkedMilestoneJson[];
+};
+/** A link that cannot be followed has only the ID and the reason. */
+type LinkedMilestoneJson = WorkspaceProjectJson &
+	((MilestoneSummaryJson & { archived: boolean }) | { id: string; error: string });
 type MilestoneSummaryJson = MilestoneMetadataJson & {
 	total: number;
 	doneCount: number;
@@ -349,6 +359,27 @@ export function toSearchResultJson(result: SearchListItem, projectRoot: string, 
 		return { type: "document", data: toDocumentSummaryJson(result.document, projectRoot, docsDir) };
 	}
 	return { type: "decision", data: toDecisionSummaryJson(result.decision) };
+}
+
+function toLinkedMilestoneJson(link: LinkedMilestoneRow): LinkedMilestoneJson {
+	if ("error" in link) return toWorkspaceEntryJson(link, { id: link.id, error: link.error });
+	return toWorkspaceEntryJson(link, { ...toMilestoneSummaryJson(link), archived: link.archived });
+}
+
+function linkedMilestonesJson(links: LinkedMilestoneRow[]): Pick<MilestoneMetadataJson, "linkedMilestones"> {
+	return links.length > 0 ? { linkedMilestones: links.map(toLinkedMilestoneJson) } : {};
+}
+
+/** A milestone in `milestone list --archived`, which shows no progress of its own. */
+export function toMilestoneMetadataJson(milestone: MilestoneRow): MilestoneMetadataJson {
+	const { id, title, dueDate, linkedMilestones } = milestone;
+	return { id, title, dueDate: dueDate ?? null, ...linkedMilestonesJson(linkedMilestones) };
+}
+
+export function toMilestoneSummaryJson(milestone: MilestoneProgressRow): MilestoneSummaryJson {
+	const { id, title, dueDate, total, doneCount, progress, isCompleted, linkedMilestones } = milestone;
+	const summary = { id, title, dueDate: dueDate ?? null, total, doneCount, progress, isCompleted };
+	return { ...summary, ...linkedMilestonesJson(linkedMilestones) };
 }
 
 /** A project's list entry with its workspace project in front, for a list printed across a workspace. */
