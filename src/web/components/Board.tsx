@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { buildMilestoneLanes, COMPLETED_GROUP_KEY, createLaneMilestoneResolver, type ShownLane } from '../../core/milestone-lanes';
+import { buildMilestoneLanes, createLaneMilestoneResolver } from '../../core/milestone-lanes';
 import { needsCompletionOverride } from '../../core/task-completion';
 import { type Milestone, type Task } from '../../types';
 import { type ReorderTaskPayload } from '../lib/api';
@@ -11,8 +11,7 @@ import { useBrowserAccess } from '../contexts/BrowserAccessContext';
 import { useI18n } from '../contexts/I18nContext';
 import { type TaskNesting, useSubtaskLevels } from '../lib/task-nesting';
 import { useMilestoneLanes } from '../lib/use-milestone-lanes';
-import { ChevronRightIcon } from './ui/icons';
-import MilestoneProgress from './MilestoneProgress';
+import MilestoneLanes from './MilestoneLanes';
 import TaskColumn from './TaskColumn';
 import { BoardColumnGrid } from './BoardColumn';
 import { BoardLoadingSkeleton } from './BoardLoadingSkeleton';
@@ -72,7 +71,7 @@ const Board: React.FC<BoardProps> = ({
 }) => {
   const { apiClient, canWrite } = useBrowserAccess();
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const { t, tPlural } = useI18n();
+  const { t } = useI18n();
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   // True while a drag that moves the whole selection is in flight, so every selected card can
@@ -232,23 +231,8 @@ const Board: React.FC<BoardProps> = ({
     return statusMap.get(status) ?? [];
   };
 
-  const { active, completed, isCompletedGroupOpen, hiddenKeys, setOpen } = useMilestoneLanes(
-    lanes, visibleTasksByLane, filterKey, focusMilestone
-  );
-
-  // A reopened lane moves out of the completed group. Transfer focus only if its header
-  // was focused and is replaced in the same render. Never take focus from the search field.
-  const movingHeader = useRef<string | null>(null);
-  React.useLayoutEffect(() => {
-    movingHeader.current = null;
-  });
-  const laneHeaderRef = (key: string) => (button: HTMLButtonElement | null) => {
-    if (!button) return;
-    if (movingHeader.current === key && document.activeElement === document.body) button.focus();
-    return () => {
-      if (button === document.activeElement) movingHeader.current = key;
-    };
-  };
+  const shownLanes = useMilestoneLanes(lanes, visibleTasksByLane, filterKey, focusMilestone);
+  const { hiddenKeys } = shownLanes;
 
   const visibleStatuses = useMemo(() => {
     // Empty columns are still drop targets while dragging.
@@ -347,7 +331,6 @@ const Board: React.FC<BoardProps> = ({
   // Each column scrolls on its own. Milestone lanes stack several boards, so there the page scrolls instead.
   const scrollColumns = laneMode !== 'milestone';
 
-  // On a phone, a search result or a completed card can otherwise be several empty columns off screen.
   const renderColumns = (laneKey: string, targetMilestone?: string | null, stackOnMobile = false) => (
     <BoardColumnGrid stackOnMobile={stackOnMobile} scrollColumns={scrollColumns}>
       {visibleStatuses.map((status) => (
@@ -370,25 +353,6 @@ const Board: React.FC<BoardProps> = ({
         />
       ))}
     </BoardColumnGrid>
-  );
-
-  const renderLane = (lane: ShownLane, isInCompletedGroup: boolean) => (
-    <LaneSection
-      key={lane.key}
-      headerRef={laneHeaderRef(lane.key)}
-      label={lane.milestone?.title ?? t('board.noMilestoneLane')}
-      count={filterKey ? tPlural(lane.visibleCount, 'milestones.matchOne', 'milestones.matchOther') : lane.visibleCount}
-      progress={lane.progress}
-      nested={isInCompletedGroup}
-      isOpen={lane.isOpen}
-      onToggle={() => setOpen(lane.key, !lane.isOpen)}
-    >
-      {lane.isOpen && (
-        <div className="p-2 pb-4">
-          {renderColumns(lane.key, lane.milestone?.id ?? null, isInCompletedGroup || Boolean(filterKey))}
-        </div>
-      )}
-    </LaneSection>
   );
 
   return (
@@ -442,63 +406,14 @@ const Board: React.FC<BoardProps> = ({
       {isLoading ? (
         <BoardLoadingSkeleton columnCount={statuses.length} />
       ) : laneMode === 'milestone' ? (
-        <div className="space-y-4 pb-4">
-          {active.map((lane) => renderLane(lane, false))}
-          {completed.length > 0 && (
-            <LaneSection
-              label={t('milestones.completedMilestones')}
-              count={completed.length}
-              isOpen={isCompletedGroupOpen}
-              onToggle={() => setOpen(COMPLETED_GROUP_KEY, !isCompletedGroupOpen)}
-            >
-              {isCompletedGroupOpen && completed.map((lane) => renderLane(lane, true))}
-            </LaneSection>
-          )}
-        </div>
+        <MilestoneLanes
+          lanes={shownLanes}
+          isFiltering={Boolean(filterKey)}
+          renderColumns={(lane, stackOnMobile) => renderColumns(lane.key, lane.milestone?.id ?? null, stackOnMobile)}
+        />
       ) : renderColumns(DEFAULT_LANE_KEY)}
     </div>
   );
 };
-
-interface LaneSectionProps {
-  label: string;
-  headerRef?: React.Ref<HTMLButtonElement>;
-  count: number | string;
-  progress?: number;
-  nested?: boolean;
-  isOpen: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-}
-
-/** One disclosure for a lane or the group of completed lanes. Closed sections do not mount their cards. */
-function LaneSection({ label, headerRef, count, progress, nested, isOpen, onToggle, children }: LaneSectionProps) {
-  const contentId = React.useId();
-  const Heading = nested ? 'h3' : 'h2';
-  const sectionStyle = nested ? 'border-b border-line last:border-b-0' : 'overflow-hidden rounded-panel border border-line';
-  const headerStyle = nested ? 'pl-7 font-medium' : 'bg-surface-2 pl-3 font-semibold';
-  return (
-    <div role="group" aria-label={label} className={sectionStyle}>
-      <Heading>
-        <button
-          ref={headerRef}
-          type="button"
-          onClick={onToggle}
-          aria-expanded={isOpen}
-          aria-controls={contentId}
-          className={`flex w-full items-center gap-2 py-2.5 pr-3 text-left text-sm text-ink
-            transition-colors duration-200 hover:bg-hover focus-ring focus-visible:-outline-offset-2
-            ${headerStyle} ${isOpen ? 'border-b border-line' : ''}`}
-        >
-          <ChevronRightIcon className={`size-3.5 shrink-0 text-ink-3 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-          <span className="min-w-0 wrap-anywhere">{label}</span>
-          <span className="mr-auto shrink-0 font-mono text-[11.5px] font-medium text-ink-3">{count}</span>
-          {progress !== undefined && <MilestoneProgress progress={progress} />}
-        </button>
-      </Heading>
-      <div id={contentId} hidden={!isOpen}>{children}</div>
-    </div>
-  );
-}
 
 export default Board;

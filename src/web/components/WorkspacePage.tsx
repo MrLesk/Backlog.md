@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
 	countLeafReposInSubtree,
 	descendantProjectsOfScope,
@@ -7,6 +7,7 @@ import {
 	subtreeProjectsOfScope,
 } from "../../utils/subproject-tree";
 import { AppContent } from "../App";
+import { AddressBarLocationProvider } from "../contexts/AddressBarLocationContext";
 import { BrowserAccessProvider, useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { I18nProvider, useI18n } from "../contexts/I18nContext";
 import { ThemeProvider } from "../contexts/ThemeContext";
@@ -89,7 +90,9 @@ export default function WorkspacePage({
 						workspaceRecords={workspaceRecords}
 						projectId={workspaceRecords ? scopeId : undefined}
 					>
-						<OverviewScreen scopeId={scopeId} />
+						<AddressBarLocationProvider>
+							<OverviewScreen scopeId={scopeId} />
+						</AddressBarLocationProvider>
 					</BrowserAccessProvider>
 				</ThemeProvider>
 			</I18nProvider>
@@ -174,7 +177,9 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 						{workspaceRecords ? (
 							<WorkspaceRecords onDependencyCleanup={onDependencyCleanup} />
 						) : isAllTasks ? (
-							<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />
+							<Routes location={page}>
+								<Route path="*" element={<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />} />
+							</Routes>
 						) : isArchitecture ? (
 							<ArchitecturePage projectId={scopeId} />
 						) : isStatistics ? (

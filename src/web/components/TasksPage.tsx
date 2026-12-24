@@ -12,7 +12,6 @@ import { useAddressBarLocation } from "../contexts/AddressBarLocationContext.tsx
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import { APP_PAGES } from "../lib/app-pages.ts";
-import type { LaneMode } from "../lib/lanes.ts";
 import {
 	countActiveFilters,
 	isFiltered,
@@ -24,7 +23,8 @@ import {
 } from "../lib/task-filters.ts";
 import { taskRouteOf } from "../lib/task-links.ts";
 import type { TaskNesting } from "../lib/task-nesting.ts";
-import { readLaneMode, rememberLaneMode, rememberTaskLayout, type TaskLayout } from "../lib/task-view.ts";
+import { rememberTaskLayout, type TaskLayout } from "../lib/task-view.ts";
+import { useLaneMode } from "../lib/use-lane-mode.ts";
 import Board from "./Board";
 import CleanupModal from "./CleanupModal";
 import EmptyProjectBanner from "./EmptyProjectBanner";
@@ -200,24 +200,7 @@ export default function TasksPage({
 		rememberTaskLayout(layout);
 	}, [layout]);
 
-	const laneMode = readLaneMode(searchParams);
-	useEffect(() => {
-		if (layout === "board") rememberLaneMode(laneMode);
-	}, [layout, laneMode]);
-
-	const changeLaneMode = (mode: LaneMode) => {
-		// Remembered first: "none" leaves the URL without a lane, and readLaneMode then reads the remembered mode.
-		rememberLaneMode(mode);
-		setSearchParams(
-			(params) => {
-				const next = new URLSearchParams(params);
-				if (mode === "none") next.delete("lane");
-				else next.set("lane", mode);
-				return next;
-			},
-			{ replace: true },
-		);
-	};
+	const [laneMode, changeLaneMode] = useLaneMode(layout);
 
 	const search = useTaskTextSearch(sourceTasks, filters.search, recordState, refreshVersion);
 	const allMilestones = useMemo(

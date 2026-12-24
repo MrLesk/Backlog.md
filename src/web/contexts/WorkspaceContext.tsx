@@ -28,6 +28,8 @@ interface WorkspaceState {
 	hasArchitecture?: boolean;
 	rootName?: string;
 	refreshAll: () => void;
+	/** The loaded data by project. It is a new object after every load, for data that is read from several projects. */
+	projectData: ReadonlyMap<string, WorkspaceProjectView>;
 }
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export const useWorkspace = () => useContext(WorkspaceContext);
@@ -169,6 +171,7 @@ export function WorkspaceProvider({
 				hasArchitecture,
 				rootName,
 				refreshAll,
+				projectData: views,
 				projects: projectsWithRoot.filter((project) => project.id !== "."),
 				projectsWithRoot,
 			}}

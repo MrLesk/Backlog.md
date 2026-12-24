@@ -335,7 +335,7 @@ export default function SelectPopover({
 									{choice.icon && <span className="flex shrink-0 items-center">{choice.icon}</span>}
 									<span className="min-w-0 flex-1 truncate">{choice.label}</span>
 									{choice.badge && (
-										<span className="shrink-0 font-mono text-[11px] font-normal text-ink-3">{choice.badge}</span>
+										<span className="max-w-1/2 shrink-0 truncate font-mono text-[11px] font-normal text-ink-3">{choice.badge}</span>
 									)}
 								</div>
 								{choice.dividerAfter && <div className="my-1 border-t border-line-soft" role="separator" />}

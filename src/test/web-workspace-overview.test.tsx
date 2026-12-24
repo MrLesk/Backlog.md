@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { MilestoneRow } from "../core/milestone-progress.ts";
 import { withReadiness } from "../core/task-detail.ts";
 import type { TaskQuestion } from "../types";
 import SuperprojectTasksView from "../web/components/SuperprojectTasksView";
@@ -14,6 +15,7 @@ import { overviewTaskProject } from "../web/lib/task-links";
 import { projectIdFromPath } from "../web/lib/workspace";
 import { labelWorkspaceProjects, readWorkspaceProject, type WorkspaceProjectView } from "../web/lib/workspace-overview";
 import { findCombobox, readComboboxChoices, selectComboboxOption, setNativeInputValue } from "./react-dom-input.ts";
+import { waitUntil } from "./test-utils.ts";
 
 const originalFetch = globalThis.fetch;
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -32,9 +34,10 @@ function localDaysAgo(days: number): string {
 	return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** An empty browser page at the address of All tasks, with the globals that WorkspacePage reads. */
-function openAllTasksPage() {
-	const dom = new JSDOM("<div id='app'></div>", { url: "http://localhost/tasks" });
+/** An empty browser page at an address of All tasks, with the globals that WorkspacePage reads. */
+function openAllTasksPage(address = "/tasks") {
+	const dom = new JSDOM("<div id='app'></div>", { url: `http://localhost${address}` });
+	const sockets: Array<{ onmessage?: (message: { data: string }) => void }> = [];
 	const previous = {
 		window: globalThis.window,
 		document: globalThis.document,
@@ -54,13 +57,24 @@ function openAllTasksPage() {
 		CustomEvent: dom.window.CustomEvent,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		localStorage: dom.window.localStorage,
-		WebSocket: class { close() {} },
+		WebSocket: class {
+			onmessage?: (message: { data: string }) => void;
+			constructor() {
+				sockets.push(this);
+			}
+			close() {}
+		},
 	});
 	const mount = document.getElementById("app")!;
 	const root = createRoot(mount);
 	return {
 		mount,
 		root,
+		/** Tells the page that the tasks of a project changed, as the server does. */
+		announceTasksOf: (projectId: string) => {
+			const data = JSON.stringify({ projectId, event: "tasks-updated" });
+			for (const socket of sockets) socket.onmessage?.({ data });
+		},
 		close: () => {
 			act(() => root.unmount());
 			Object.assign(globalThis, previous);
@@ -184,6 +198,7 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input), "http://localhost");
 		if (url.pathname === "/api/workspace") return Response.json({ mode: "workspace", rootName: "Platform", projects });
+		if (url.pathname === "/workspace/api/milestones") return Response.json([]);
 		if (!url.pathname.endsWith("/api/overview")) return Response.json({});
 		const name = projectIdFromPath(url.pathname) === "root" ? "Child" : "Platform";
 		const statuses = ["To Do", "Done"];
@@ -358,6 +373,141 @@ it("shows the tasks of all projects on one read-only board with merged columns",
 		await click(launchCard("Api"));
 		expect(overviewTaskProject(window.location)).toBe("Api");
 		expect(new URLSearchParams(window.location.search).get("task")).toBe("TASK-1");
+	} finally {
+		close();
+	}
+});
+
+it("filters All tasks by milestone and groups the board in milestone lanes", async () => {
+	const { mount, root, announceTasksOf, close } = openAllTasksPage("/tasks?milestone=shop::m-0");
+	// Every project has a TASK-1. The page must follow the rows of the core and not the milestone stored in a task.
+	const task = (id: string, status: string) => ({ id, status, title: `Task ${id}`, milestone: "Release 1.0" });
+	const records: Record<string, ReturnType<typeof task>[]> = {
+		".": [task("TASK-1", "To Do"), task("TASK-2", "Done")],
+		web: [task("TASK-1", "To Do"), task("TASK-2", "Done")],
+		shop: [task("TASK-1", "To Do")],
+		pay: [task("TASK-1", "Done"), task("TASK-2", "To Do")],
+	};
+	const children = [
+		{ id: "web", path: "./web", treePath: "web" },
+		{ id: "shop", path: "./shop", treePath: "shop", isSuperproject: true, hasOwnRecords: true },
+		{ id: "pay", path: "./shop/pay", treePath: "shop/pay", parentId: "shop" },
+	];
+	const row = (treePath: string, id: string, title: string, changes: Partial<MilestoneRow>): MilestoneRow => ({
+		...{ treePath, id, title, subproject: treePath, projectName: treePath, archived: false, linkedMilestones: [] },
+		...{ tasks: [], total: 0, doneCount: 0, progress: 0, isCompleted: false, ...changes },
+	});
+	const payments = row("shop/pay", "m-3", "Payments", { tasks: [{ treePath: "shop/pay", ids: ["TASK-1"] }] });
+	let rows = [
+		row(".", "m-0", "Release 1.0", {
+			tasks: [{ treePath: ".", ids: ["TASK-1"] }, { treePath: "shop/pay", ids: ["TASK-1"] }],
+			linkedMilestones: [payments],
+			progress: 50,
+		}),
+		row("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-2"] }], progress: 100, isCompleted: true }),
+		row("shop", "m-0", "Release 1.0", { tasks: [{ treePath: "shop", ids: ["TASK-1"] }] }),
+	];
+	let milestoneRequests = 0;
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input), "http://localhost");
+		if (url.pathname === "/api/workspace") {
+			return Response.json({ mode: "workspace", rootName: "Platform", projects: children });
+		}
+		if (url.pathname === "/workspace/api/milestones") {
+			milestoneRequests++;
+			return Response.json(rows);
+		}
+		if (!url.pathname.endsWith("/api/overview")) return new Promise<Response>(() => {});
+		const id = projectIdFromPath(url.pathname) ?? ".";
+		const statuses = ["To Do", "Done"];
+		const tasks = records[id]!.map((record) => ({
+			...record, labels: [], assignee: [], dependencies: [], createdDate: localDaysAgo(1),
+		}));
+		return Response.json({
+			config: { projectName: id === "." ? "Platform" : id, statuses },
+			openTasks: tasks.length,
+			statusCounts: statuses.map((status) => [status, 0]),
+			tasks: withReadiness(tasks, { tasks, statuses, archivedTasks: [] }),
+			decisions: [],
+			drafts: [],
+		});
+	}) as typeof fetch;
+
+	/** The project and ID of each task link in a part of the page. */
+	const tasksIn = (scope: ParentNode, links: string) =>
+		[...scope.querySelectorAll<HTMLAnchorElement>(links)].map((link) => {
+			const address = new URL(link.href);
+			return `${overviewTaskProject(address)} ${address.searchParams.get("task") ?? address.pathname.match(/TASK-\d+/)?.[0]}`;
+		});
+	const listed = () => tasksIn(mount, "main .overview-card a").sort();
+	const filter = () => findCombobox(mount, "Filter by milestone");
+	const buttonNamed = (text: string) =>
+		[...mount.querySelectorAll<HTMLButtonElement>("main button")].find((button) => button.textContent?.startsWith(text))!;
+	const click = (element: HTMLElement) => act(async () => element.click());
+	/** The page asks for the milestones after it has loaded the projects, so they appear a moment later. */
+	const waitFor = (isShown: () => boolean) => act(() => waitUntil(isShown, "the milestones to appear", 2000));
+	/** Each lane as its name, whether it is open, and the tasks on its cards. */
+	const lanes = () =>
+		[...mount.querySelectorAll<HTMLElement>('main [role="group"]:has(> :is(h2, h3) > button[aria-expanded])')].map(
+			(lane) => [
+				lane.getAttribute("aria-label"),
+				lane.querySelector("button")!.getAttribute("aria-expanded"),
+				...tasksIn(lane, "h4 a").sort(),
+			],
+		);
+
+	try {
+		await act(async () => {
+			root.render(
+				<WorkspaceProvider rootName="Platform" projects={children}>
+					<WorkspacePage />
+				</WorkspaceProvider>,
+			);
+		});
+		await waitFor(() => listed().length > 0);
+		expect(listed()).toEqual(["shop TASK-1"]);
+		expect(filter().textContent).toBe("Release 1.0shop");
+		// The linked milestone is no choice, and the completed one comes last.
+		expect(readComboboxChoices(filter())).toEqual([
+			{ value: "", label: "All milestones" },
+			{ value: "__none", label: "No milestone" },
+			{ value: "m-0", label: "Release 1.0" },
+			{ value: "shop::m-0", label: "Release 1.0" },
+			{ value: "web::m-0", label: "Old site" },
+		]);
+
+		await selectComboboxOption(filter(), "m-0");
+		expect(window.location.search).toBe("?milestone=m-0");
+		expect(listed()).toEqual([". TASK-1", "pay TASK-1"]);
+		// In the project of a task, m-0 is another milestone, so the link to the task's own page leaves it out.
+		expect([...mount.querySelectorAll<HTMLAnchorElement>("main .overview-card a")].map((link) => link.search)).toEqual(["", ""]);
+		await selectComboboxOption(filter(), "__none");
+		expect(listed()).toEqual([". TASK-2", "pay TASK-2", "web TASK-1"]);
+		await selectComboboxOption(filter(), "");
+		expect(window.location.search).toBe("");
+
+		await click(buttonNamed("Board"));
+		await click(buttonNamed("Milestone lanes"));
+		expect(lanes()).toEqual([
+			["No milestone", "true", ". TASK-2", "pay TASK-2", "web TASK-1"],
+			["Release 1.0", "true", ". TASK-1", "pay TASK-1"],
+			["Release 1.0, shop", "true", "shop TASK-1"],
+			["Completed milestones", "false"],
+		]);
+		expect(mount.querySelector('main [draggable="true"]')).toBeNull();
+		// The filter shows the open lane of a completed milestone and hides the lanes without a match.
+		await selectComboboxOption(filter(), "web::m-0");
+		expect(lanes()).toEqual([["Old site, web", "true", "web TASK-2"]]);
+
+		// Nothing changed, so checking the workspace again must not load the milestones again.
+		await act(async () => window.dispatchEvent(new Event("focus")));
+		expect(milestoneRequests).toBe(1);
+		// A task that moves to another milestone moves on the open page too.
+		rows = [row("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-1", "TASK-2"] }], progress: 50 })];
+		await act(async () => announceTasksOf("web"));
+		await waitFor(() => lanes()[0]!.includes("web TASK-1"));
+		expect(milestoneRequests).toBe(2);
+		expect(lanes()).toEqual([["Old site, web", "true", "web TASK-1", "web TASK-2"]]);
 	} finally {
 		close();
 	}

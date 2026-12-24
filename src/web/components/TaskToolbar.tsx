@@ -7,7 +7,7 @@ import { TASK_LAYOUT_PATHS, type TaskLayout } from "../lib/task-view.ts";
 import { NewButton } from "./PageHeader";
 import { Button, SegmentedNav } from "./ui";
 
-interface TaskToolbarProps {
+interface TaskToolbarProps extends MilestoneLanesToggleProps {
 	layout: TaskLayout;
 	ready: boolean;
 	onToggleReady: () => void;
@@ -21,12 +21,15 @@ interface TaskToolbarProps {
 	/** True while the search or a filter narrows the tasks; Clear filters shows only then. */
 	isFiltered: boolean;
 	onClearFilters: () => void;
+	/** Absent without write access. */
+	onNewTask?: () => void;
+}
+
+interface MilestoneLanesToggleProps {
 	laneMode: LaneMode;
 	onLaneModeChange: (mode: LaneMode) => void;
 	/** Milestone lanes need at least one task with a milestone. */
 	hasTasksWithMilestones: boolean;
-	/** Absent without write access. */
-	onNewTask?: () => void;
 }
 
 const LAYOUT_LINKS: Array<{ layout: TaskLayout; labelKey: TranslationKey }> = [
@@ -100,6 +103,26 @@ export function FilterButton({ ref, panelId, open, count, onToggle }: {
 	);
 }
 
+/** The switch between a board with and without milestone lanes. */
+export function MilestoneLanesToggle({ laneMode, onLaneModeChange, hasTasksWithMilestones }: MilestoneLanesToggleProps) {
+	const { t } = useI18n();
+	// Lanes that are on can always be turned off, even after the last task with a milestone lost it.
+	const canToggleLanes = hasTasksWithMilestones || laneMode === "milestone";
+	return (
+		<Button
+			variant="quiet"
+			active={laneMode === "milestone"}
+			aria-pressed={laneMode === "milestone"}
+			disabled={!canToggleLanes}
+			title={canToggleLanes ? undefined : t("tasks.milestoneLanesDisabled")}
+			leadingIcon={<ToolbarIcon path="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />}
+			onClick={() => onLaneModeChange(laneMode === "milestone" ? "none" : "milestone")}
+		>
+			{t("tasks.milestoneLanes")}
+		</Button>
+	);
+}
+
 /**
  * The controls of the Tasks page in two groups. On the left, the layout switch, Ready outside Flow and the board's Milestone lanes
  * toggle; on the right, Clear filters, the search, Filter and New task. The right group keeps to the right edge and
@@ -130,9 +153,6 @@ export default function TaskToolbar({
 	const { t } = useI18n();
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 
-	// Lanes that are on can always be turned off, even after the last task with a milestone lost it.
-	const canToggleLanes = hasTasksWithMilestones || laneMode === "milestone";
-
 	return (
 		<div className="flex flex-wrap items-center gap-2 @container">
 			<div className="flex flex-wrap items-center gap-2">
@@ -148,17 +168,11 @@ export default function TaskToolbar({
 				/>
 				{layout !== "flow" && <ReadyFilter ready={ready} onToggle={onToggleReady} />}
 				{layout === "board" && (
-					<Button
-						variant="quiet"
-						active={laneMode === "milestone"}
-						aria-pressed={laneMode === "milestone"}
-						disabled={!canToggleLanes}
-						title={canToggleLanes ? undefined : t("tasks.milestoneLanesDisabled")}
-						leadingIcon={<ToolbarIcon path="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />}
-						onClick={() => onLaneModeChange(laneMode === "milestone" ? "none" : "milestone")}
-					>
-						{t("tasks.milestoneLanes")}
-					</Button>
+					<MilestoneLanesToggle
+						laneMode={laneMode}
+						onLaneModeChange={onLaneModeChange}
+						hasTasksWithMilestones={hasTasksWithMilestones}
+					/>
 				)}
 			</div>
 

@@ -161,6 +161,7 @@ export const fr = {
 	"superproject.filterLabel": "Filtrer dans tous les dépôts",
 	"superproject.filterBySubproject": "Filtrer par sous-projet",
 	"superproject.allSubprojects": "Tous les sous-projets ({count})",
+	"superproject.allMilestones": "Tous les jalons",
 	"superproject.questionBadge": "Question",
 	"superproject.stageInProgress": "En cours",
 	"superproject.stageReady": "Prêtes à suivre",
