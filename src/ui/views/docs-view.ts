@@ -7,7 +7,7 @@ import { copyToClipboard } from "../../utils/clipboard.ts";
 import { documentNotFoundMessage } from "../../utils/document-id.ts";
 import { ActionBar, createInlineActionStrip, type InlineActionPill } from "../components/action-bar.ts";
 import { openConfirmPopup } from "../components/confirm-popup.ts";
-import { openMultiSelectFilterPopup } from "../components/filter-popup.ts";
+import { openMultiSelectFilterPopup, textChoices } from "../components/filter-popup.ts";
 import { openTextPromptPopup } from "../components/text-prompt-popup.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
 import { formatDeletionNotice } from "../task-lifecycle.ts";
@@ -291,8 +291,8 @@ export async function mountDocsTab(
 			const chosen = await openMultiSelectFilterPopup({
 				screen: ctx.screen,
 				title: "Filter Docs by Label",
-				items: allAvailableLabels,
-				selectedItems: labelFilter,
+				choices: textChoices(allAvailableLabels),
+				selectedValues: labelFilter,
 			});
 			if (chosen === null) return;
 			labelFilter = chosen;

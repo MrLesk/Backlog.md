@@ -1,7 +1,7 @@
 import { type FormEvent, useRef, useState } from "react";
 import type { Milestone } from "../../types";
+import type { ProjectField } from "../../utils/milestone-projects";
 import { useI18n } from "../contexts/I18nContext";
-import type { ProjectField } from "../lib/workspace-milestones";
 import Modal from "./Modal";
 import { ProjectMark } from "./ProjectMark";
 import { Button } from "./ui";

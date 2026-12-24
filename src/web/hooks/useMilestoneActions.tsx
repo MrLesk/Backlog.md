@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { Milestone } from "../../types";
+import type { ProjectField } from "../../utils/milestone-projects";
 import { formatVacatedIdCleanupMessage } from "../../utils/task-links";
 import MilestoneDialog, { type MilestoneFields } from "../components/MilestoneDialog";
 import Modal from "../components/Modal";
@@ -8,7 +9,6 @@ import { Button, CloseIcon, IconButton, SelectPopover } from "../components/ui";
 import { useBrowserAccess } from "../contexts/BrowserAccessContext";
 import { useI18n } from "../contexts/I18nContext";
 import type { ApiClient } from "../lib/api";
-import type { ProjectField } from "../lib/workspace-milestones";
 import { findMilestoneAliasConflict, milestoneKey } from "../utils/milestones";
 
 export type EditableMilestone = Pick<Milestone, "id" | "title" | "dueDate">;

@@ -20,7 +20,7 @@ import { type BoardColumn, createBoardColumn, orderColumnTasks } from "../compon
 import { createFilterHeader } from "../components/filter-header.ts";
 import type { BoundaryNavigationKey } from "../components/generic-list.ts";
 import { formatShellKeyHints } from "../footer-content.ts";
-import { clipTitle, createTaskRowFormatter } from "../task-row.ts";
+import { createTaskRowFormatter, formatProjectHeading } from "../task-row.ts";
 import {
 	type PendingSearchWrap,
 	resolveListBoundaryNavigation,
@@ -113,17 +113,12 @@ function buildColumns(projects: BoardProject[], filters: TaskFilterOptions): Col
 
 /** The one place that decides which row a card has. Clicks, the wheel and the selection use its `cardRows`. */
 function formatRows(cards: Card[], width: number): ColumnRows {
-	const theme = getTuiTheme();
 	const texts: string[] = [];
 	const headingRows = new Set<number>();
 	const cardRows: number[] = [];
 	for (const [project, projectCards] of Map.groupBy(cards, (card) => card.project)) {
-		const name = clipTitle(project.name, width);
-		const line = "─".repeat(Math.max(0, width - blessed.unicode.stringDisplayWidth(name) - 1));
 		headingRows.add(texts.length);
-		texts.push(
-			`\n${tuiFg(blessed.helpers.escape(name), theme.accentText, { bold: true })} ${tuiFg(line, theme.borderMuted)}`,
-		);
+		texts.push(`\n${formatProjectHeading(project.name, width)}`);
 
 		const tasks = projectCards.map((card) => card.task);
 		const formatTask = createTaskRowFormatter(tasks, {

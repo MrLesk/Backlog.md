@@ -9,6 +9,13 @@ groma:
     - scanner: typescript
       file: src/ui/views/milestones-view.ts
       symbol: mountMilestonesTab
+    - scanner: typescript
+      file: src/ui/views/milestone-actions.ts
+    - scanner: typescript
+      file: src/ui/views/milestone-panes.ts
+    - scanner: typescript
+      file: src/ui/views/workspace-milestones-view.ts
+      symbol: mountWorkspaceMilestonesTab
   technology: neo-neo-bblessed
 description: Milestones tab of the terminal app
 ---

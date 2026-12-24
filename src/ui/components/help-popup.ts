@@ -1,8 +1,8 @@
 import { getTuiTheme, tuiFg } from "../theme.ts";
 import type { ScreenInterface } from "../tui.ts";
-import { createPopupChrome, createScrollableViewport } from "./filter-popup.ts";
+import { openTextPopup } from "./text-popup.ts";
 
-export type HelpPopupContext = "board" | "workspace-board" | "task-list" | "shell";
+export type HelpPopupContext = "board" | "workspace-board" | "workspace-milestones" | "task-list" | "shell";
 
 type Shortcut = {
 	key: string;
@@ -61,6 +61,25 @@ const WORKSPACE_BOARD_SHORTCUTS: Shortcut[] = [
 	{ key: "q", desc: "Quit" },
 ];
 
+const WORKSPACE_MILESTONES_SHORTCUTS: Shortcut[] = [
+	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
+	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
+	{ key: "Tab", desc: "Next Top Tab (Shift+Tab for previous)" },
+	{ key: "C-p", desc: "Open Command Palette" },
+	{ key: "V", desc: "Show active, completed or archived milestones" },
+	{ key: "↑↓", desc: "Navigate milestones or tasks" },
+	{ key: "←→", desc: "Switch between milestones and tasks" },
+	{ key: "Enter", desc: "Open the task in its project" },
+	{ key: "N", desc: "Create a milestone of the workspace" },
+	{ key: "E", desc: "Edit title, due date and linked projects" },
+	{ key: "A", desc: "Archive milestone" },
+	{ key: "X", desc: "Remove milestone, or delete when archived" },
+	{ key: "R", desc: "Switch Project, or restore when archived" },
+	{ key: "Mouse", desc: "Click tabs, rows, pills or footer actions" },
+	{ key: "?", desc: "Show this help menu" },
+	{ key: "q", desc: "Quit" },
+];
+
 const TASK_LIST_SHORTCUTS: Shortcut[] = [
 	{ key: "1-9", desc: "Jump directly to Top Tab 1..9" },
 	{ key: "0", desc: "Toggle Backlog.md Splash & Guides" },
@@ -112,105 +131,22 @@ const SHELL_SHORTCUTS: Shortcut[] = [
 	{ key: "q/Esc", desc: "Quit / Close" },
 ];
 
-export function getHelpShortcuts(context: HelpPopupContext = "board"): Shortcut[] {
-	if (context === "workspace-board") return WORKSPACE_BOARD_SHORTCUTS;
-	if (context === "task-list") return TASK_LIST_SHORTCUTS;
-	if (context === "shell") return SHELL_SHORTCUTS;
-	return BOARD_SHORTCUTS;
-}
-
-const HELP_POPUP_CHROME_ROWS = 4;
-const HELP_POPUP_WIDTH = 62;
-
-function getHelpText(scrolls: boolean): string {
-	const theme = getTuiTheme();
-	return scrolls
-		? ` ${tuiFg("[↑↓/Wheel]", theme.accentText)}Scroll | ${tuiFg("[Esc/q]", theme.accentText)}Close Help`
-		: ` ${tuiFg("[Esc/q]", theme.accentText)}Close Help`;
-}
-
-function getHelpPopupHeight(shortcutCount: number, screenHeight: number): number {
-	const boundedScreenHeight = Math.max(1, screenHeight);
-	const preferredHeight = Math.max(5, Math.min(shortcutCount + HELP_POPUP_CHROME_ROWS, boundedScreenHeight - 2));
-	return Math.min(boundedScreenHeight, preferredHeight);
-}
+const SHORTCUTS: Record<HelpPopupContext, Shortcut[]> = {
+	board: BOARD_SHORTCUTS,
+	"workspace-board": WORKSPACE_BOARD_SHORTCUTS,
+	"workspace-milestones": WORKSPACE_MILESTONES_SHORTCUTS,
+	"task-list": TASK_LIST_SHORTCUTS,
+	shell: SHELL_SHORTCUTS,
+};
 
 export async function openHelpPopup(screen: ScreenInterface, context: HelpPopupContext = "board"): Promise<void> {
-	return new Promise<void>((resolve) => {
-		const theme = getTuiTheme();
-		let settled = false;
-		let finish: () => void = () => {};
-		const shortcuts = getHelpShortcuts(context);
-		let popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
-		const { popup, close, reflow } = createPopupChrome({
-			screen,
-			title: "Keyboard Shortcuts",
-			helpText: getHelpText(false),
-			width: HELP_POPUP_WIDTH,
-			height: popupHeight,
-			onDismiss: () => finish(),
-		});
-
-		const content = shortcuts.map((s) => `${tuiFg(`[${s.key.padStart(7)}]`, theme.accentText)} ${s.desc}`).join("\n");
-
-		const contentBox = createScrollableViewport({
-			parent: popup,
-			top: 1,
-			left: 2,
-			right: 2,
-			bottom: 1,
-			content,
-			tags: true,
-			mouse: true,
-		});
-		const getMaxScrollOffset = () => {
-			const visibleRows =
-				typeof contentBox.height === "number" ? contentBox.height : popupHeight - HELP_POPUP_CHROME_ROWS;
-			return Math.max(0, contentBox.getScrollHeight() - Math.max(1, visibleRows));
-		};
-		const applyLayout = () => {
-			popupHeight = getHelpPopupHeight(shortcuts.length, screen.height);
-			reflow(HELP_POPUP_WIDTH, popupHeight);
-			screen.render();
-			const maxOffset = getMaxScrollOffset();
-			contentBox.childBase = Math.min(maxOffset, Math.max(0, contentBox.childBase));
-			reflow(HELP_POPUP_WIDTH, popupHeight, getHelpText(maxOffset > 0));
-			screen.render();
-		};
-		const onResize = () => {
-			if (!settled) applyLayout();
-		};
-
-		finish = () => {
-			if (settled) return;
-			settled = true;
-			screen.removeListener?.("resize", onResize);
-			close();
-			screen.render();
-			resolve();
-		};
-
-		popup.key(["escape", "q", "Q", "?"], () => {
-			finish();
-			return false;
-		});
-
-		const scrollBy = (delta: number) => {
-			const maxOffset = getMaxScrollOffset();
-			contentBox.childBase = Math.min(maxOffset, Math.max(0, contentBox.childBase + delta));
-			screen.render();
-			return false;
-		};
-		popup.key(["up", "k"], () => scrollBy(-1));
-		popup.key(["down", "j"], () => scrollBy(1));
-		contentBox.on("wheelup", () => scrollBy(-2));
-		contentBox.on("wheeldown", () => scrollBy(2));
-		screen.on("resize", onResize);
-
-		setImmediate(() => {
-			if (settled) return;
-			popup.focus();
-			applyLayout();
-		});
+	const theme = getTuiTheme();
+	const lines = SHORTCUTS[context].map(({ key, desc }) => `${tuiFg(`[${key.padStart(7)}]`, theme.accentText)} ${desc}`);
+	await openTextPopup({
+		screen,
+		title: "Keyboard Shortcuts",
+		text: lines.join("\n"),
+		closeLabel: "Close Help",
+		closeKeys: ["?"],
 	});
 }

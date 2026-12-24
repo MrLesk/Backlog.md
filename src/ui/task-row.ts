@@ -7,6 +7,7 @@ import { formatAcceptanceCriteriaProgress } from "./acceptance-criteria-progress
 import { formatPriorityMarker } from "./priority-marker.ts";
 import { formatColoredStatus, getStatusStyle, wrapStatusColor } from "./status-icon.ts";
 import { formatTaskTypeBadge } from "./task-type.ts";
+import { getTuiTheme, tuiFg } from "./theme.ts";
 
 /** Shows braces in a title or name as text and not as a blessed tag. */
 const escapeTags = blessed.helpers.escape;
@@ -39,6 +40,14 @@ export function clipTitle(title: string, width: number): string {
 	if (width <= 0) return "";
 	if (blessed.unicode.stringDisplayWidth(title) <= width) return title;
 	return `${blessed.unicode.sliceByDisplayWidth(title, width - 1).text.trimEnd()}…`;
+}
+
+/** The name of a project above its tasks, with a line up to `width`. */
+export function formatProjectHeading(name: string, width: number): string {
+	const theme = getTuiTheme();
+	const title = clipTitle(name, width);
+	const line = "─".repeat(Math.max(0, width - blessed.unicode.stringDisplayWidth(title) - 1));
+	return `${tuiFg(escapeTags(title), theme.accentText, { bold: true })} ${tuiFg(line, theme.borderMuted)}`;
 }
 
 function titleWithContext(task: Task, title: string, room: number): string {

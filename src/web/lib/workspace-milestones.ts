@@ -8,6 +8,7 @@
 import { laneKeyFromMilestone, type MilestoneLane } from "../../core/milestone-lanes.ts";
 import { milestoneProgress } from "../../core/milestone-lifecycle.ts";
 import type { LinkedMilestoneRow, MilestoneRow } from "../../core/milestone-progress.ts";
+import { milestoneProjectField, type ProjectField } from "../../utils/milestone-projects.ts";
 import { projectReference, splitProjectReference } from "../../utils/record-reference.ts";
 import { relativeLineageLabel } from "../../utils/subproject-tree.ts";
 import { milestoneKey } from "../utils/milestones.ts";
@@ -149,54 +150,20 @@ export function buildWorkspaceMilestoneLanes(rows: WorkspaceTaskRow[], listed: W
 		});
 }
 
-/** The field "Projects" of the milestone dialog. */
-export interface ProjectField {
-	choices: ProjectChoice[];
-	/** The values of the choices that the milestone is linked to. */
-	linked: string[];
-}
-
-export interface ProjectChoice {
-	/** Names the project in a request. */
-	value: string;
-	/** The project's key, for its color. */
-	id: string;
-	name: string;
-}
-
-/**
- * The projects that a milestone of the open workspace can be linked to, and those it is linked to, also when the link is
- * broken. `links` are the linked milestones of its row.
- *
- * The server finds a project in the workspace that owns the milestone. There, a key or a tree path can name another
- * project than on this page: `shop/web` is `web` in the workspace `shop`. The folder of a project is the same in both,
- * so the folder names it. Only a link to a project that is not in the workspace any more has no folder, so its key is
- * used.
- */
+/** The field "Projects" of the milestone dialog. `links` are the linked milestones of the milestone's row. */
 export function projectField(
 	projects: WorkspaceProjectView[],
 	scopeId?: string,
 	links: LinkedMilestoneRow[] = [],
 ): ProjectField {
-	const projectName = projectNamer(projects, scopeId);
-	const projectOf = (link: LinkedMilestoneRow) => projects.find((project) => project.treePath === link.treePath);
-	const linkedProjects = new Set(links.map(projectOf));
 	// Two levels can have a project with the same key, and a page of a nested workspace has both among its projects: only
 	// the one below the nested workspace can be linked. A project that both workspaces list is one project. It is not
 	// below the nested one but can be linked, so this looks for a second project with the same key.
 	const isBelowScope = ({ ancestors }: WorkspaceProjectView) => ancestors?.some(({ id }) => id === scopeId);
 	const isOfAnotherLevel = (project: WorkspaceProjectView) =>
 		!isBelowScope(project) && projects.some((other) => other.id === project.id && isBelowScope(other));
-	const canBeLinked = (project: WorkspaceProjectView) =>
-		!project.error && project.id !== (scopeId ?? ".") && !isOfAnotherLevel(project);
-	const choices = projects
-		.filter((project) => linkedProjects.has(project) || canBeLinked(project))
-		.map((project) => ({ value: project.path, id: project.id, name: projectName(project) }));
-	const withoutProject = links
-		.filter((link) => !projectOf(link))
-		.map(({ subproject, projectName: name }) => ({ value: subproject, id: subproject, name }));
-	return {
-		choices: [...choices, ...withoutProject],
-		linked: links.map((link) => projectOf(link)?.path ?? link.subproject),
-	};
+	return milestoneProjectField(projects, links, {
+		nameOf: projectNamer(projects, scopeId),
+		cannotBeLinked: (project) => project.id === (scopeId ?? ".") || isOfAnotherLevel(project),
+	});
 }

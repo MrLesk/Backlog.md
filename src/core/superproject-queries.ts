@@ -182,7 +182,7 @@ async function realFolder(folder: string): Promise<string> {
 }
 
 /** What a list does with a project that cannot be read: print a warning for it, or only leave it out. */
-type UnreadableProject = "warn" | "skip";
+export type UnreadableProject = "warn" | "skip";
 
 /**
  * The projects a workspace read covers: the workspace's own records first, then its mounted projects
