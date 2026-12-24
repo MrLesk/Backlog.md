@@ -217,13 +217,24 @@ whole description.
 Do not manually bump the root `package.json` version or start a release with a raw tag push.
 
 <!-- BACKLOG.MD GUIDELINES START -->
+<!-- backlog.md-instructions-version: 2.0.0 -->
 ## Backlog.md
 
-This project tracks work, plans, documents, and decisions with Backlog.md. Before searching, creating, planning, implementing, or finishing tracked work, run `backlog agent-instructions` and read only the guide for your current step. Change Backlog records exclusively through the `backlog` CLI (`backlog <command> --help`), not by editing files under `backlog/` directly.
+This project uses Backlog.md for tasks (plans, acceptance criteria, Q&A), drafts, milestones, docs and project decisions.
+
+- `backlog agent-instructions` — Start here for Backlog work.
+- `backlog <command> --help` — Commands and options (record changes via CLI only).
 <!-- BACKLOG.MD GUIDELINES END -->
 
 <!-- groma:start -->
-## Groma
+<!-- groma-instructions-version: 2.0.0 -->
+## Architecture map (Groma)
 
-This project uses Groma. Before you scan, inspect, or curate architecture, or change files for a Backlog task, run `groma agent-instructions` and read the guide it names for that job. When it reports a first scan, ask the user whether they want you to curate the architecture. Do not edit Groma-owned architecture files directly.
+This map covers the project's parts, files, connections, and flows. It can be incomplete or out of date; then the code is right.
+
+- Before searching code for structure, flows, or where changes go, use a separate shell call to run alone (no pipe or chain): `groma view --plain`.
+- That starts at the top level; open any listed system, container, group, part, or flow with `groma view <id> --plain`.
+- See a file's part and connections with `groma view <path> --plain`.
+- Skip it for local edits in known files or unrelated work.
+- Change `groma/` only with the `groma` CLI (see `groma agent-instructions`).
 <!-- groma:end -->
