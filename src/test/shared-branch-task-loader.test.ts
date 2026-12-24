@@ -27,13 +27,13 @@ const config: BacklogConfig = {
 	prefixes: { task: "task" },
 };
 
-function taskMarkdown(id: string, title: string): string {
+function taskMarkdown(id: string, title: string, createdDate = "2026-08-10"): string {
 	return `---
 id: ${id}
 title: ${title}
 status: To Do
 assignee: []
-created_date: 2026-08-10
+created_date: ${createdDate}
 labels: []
 dependencies: []
 ---
@@ -69,9 +69,12 @@ describe("shared immutable branch task loading", () => {
 		}
 	}
 
-	async function branch(root: string, name: string, id: number, title: string): Promise<void> {
+	async function branch(root: string, name: string, id: number, title: string, createdDate?: string): Promise<void> {
 		await $`git switch -c ${name} main`.cwd(root).quiet();
-		await Bun.write(join(root, "backlog", "tasks", `task-${id} - Shared.md`), taskMarkdown(`TASK-${id}`, title));
+		await Bun.write(
+			join(root, "backlog", "tasks", `task-${id} - Shared.md`),
+			taskMarkdown(`TASK-${id}`, title, createdDate),
+		);
 		await $`git add backlog`.cwd(root).quiet();
 		await $`git commit -m ${name}`.cwd(root).quiet();
 		await $`git switch main`.cwd(root).quiet();
@@ -82,12 +85,15 @@ describe("shared immutable branch task loading", () => {
 			await branch(root, "first", 1, "Independent one");
 			await branch(root, "second", 1, "Independent two");
 			await branch(root, "other", 2, "Ready to start");
+			await branch(root, "third", 3, "Independent three", "2026-08-10T10:00:00Z");
+			await branch(root, "fourth", 3, "Independent one second later", "2026-08-10T10:00:01Z");
 			const listed = await $`bun ${getTestCliPath()} task list --json`.cwd(root).quiet();
 			expect(listed.json().tasks).toContainEqual(expect.objectContaining({ id: "TASK-1", isReady: false }));
 			expect(listed.stderr.toString()).toMatch(/TASK-1.*backlog doctor/);
 			const ready = await $`bun ${getTestCliPath()} task list --ready --json`.cwd(root).quiet();
 			expect(ready.json().tasks).toMatchObject([{ id: "TASK-2", isReady: true }]);
 			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
+			await expect(core.getTask("3")).rejects.toThrow(/ambiguous/i);
 			await $`git switch first`.cwd(root).quiet();
 			await expect(core.getTask("1")).rejects.toThrow(/ambiguous/i);
 			await expect(core.updateTaskFromInput("1", { status: "Done" }, false)).rejects.toThrow(/ambiguous/i);

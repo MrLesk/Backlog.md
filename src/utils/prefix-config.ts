@@ -360,7 +360,7 @@ export function generateNextId(existingIds: string[], prefix: string, zeroPaddin
  * Generates the next subtask ID for a parent task.
  *
  * @param existingIds - Array of existing IDs (including subtasks)
- * @param parentId - The parent task ID (e.g., "task-5")
+ * @param parentId - The parent task ID as its own file spells it (e.g., "task-5"); the new ID copies its zero padding
  * @param prefix - The prefix being used
  * @param zeroPadding - Optional zero padding width for subtask number
  * @returns Next subtask ID (e.g., "task-5.3")
