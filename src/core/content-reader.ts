@@ -26,7 +26,7 @@ import { documentIdKey } from "../utils/document-id.ts";
 import { RecordRefusedError } from "../utils/entity-id.ts";
 import { getTaskRevision } from "../utils/task-revision.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
-import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { creationSecond, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { normalizeLineEndings, recordHistory } from "./record-history.ts";
 import { recordFolders } from "./record-ids.ts";
 import { parseTaskFile, taskFolders } from "./task-loader.ts";
@@ -107,30 +107,56 @@ function libraryHistory(steps: RecordCommit[], paths: string[], locations: Recor
 			return {
 				...item,
 				origin: origin ?? item.revision,
-				time: inherited?.time ?? editTime(item.record, previous?.record, time),
+				edited: inherited?.edited ?? editTime(item.record, previous?.record, time),
 			};
 		},
 	);
 }
 
+interface EditTime {
+	time: number;
+	/** When the commit or file with this text was written. A hand edit can leave the stored updated_date unchanged. */
+	recorded: number;
+}
+
 interface Version {
 	record: RecordItem;
-	time: number;
+	edited: EditTime;
 	revision: string;
 	origin: string;
+}
+
+/** Copies are one record when all were created in the same second. Two files in one checkout are separate claims. */
+function linkCreatedInSameSecond(candidates: Version[]): Version[] {
+	const checkouts = new Set(candidates.map(({ record }) => record.recordSource?.branch));
+	const seconds = new Set(
+		candidates.map(({ record }) => creationSecond("status" in record ? record.date : record.createdDate)),
+	);
+	if (checkouts.size < candidates.length || seconds.size > 1 || seconds.has(undefined)) return candidates;
+	return candidates.map((item) => ({ ...item, origin: "created in the same second" }));
+}
+
+function compareVersions(a: Version, b: Version): number {
+	if (a.edited.time !== b.edited.time) return a.edited.time - b.edited.time;
+	if (a.edited.recorded !== b.edited.recorded) return a.edited.recorded - b.edited.recorded;
+	return a.revision === b.revision ? 0 : a.revision < b.revision ? 1 : -1;
 }
 
 function selectVersions(candidates: Version[]): RecordItem[] {
 	const local = candidates.filter((item) => !item.record.recordSource);
 	if (local.length > 1) return local.map((item) => item.record);
+	const versions = linkCreatedInSameSecond(candidates);
+	const here = versions.find((item) => !item.record.recordSource);
 	const byOrigin = new Map<string, Version>();
-	for (const item of candidates) {
-		const here = local[0];
+	for (const item of versions) {
 		if (here && item.origin === here.origin && !!here.record.archived !== !!item.record.archived) continue;
 		const best = byOrigin.get(item.origin);
-		if (!best || item.time > best.time || (item.time === best.time && item.revision < best.revision)) {
-			byOrigin.set(item.origin, item);
-		}
+		if (!best || compareVersions(item, best) > 0) byOrigin.set(item.origin, item);
+	}
+	// Prefer the editable copy over an identical one, so an unchanged file stays editable here.
+	const winner = here && byOrigin.get(here.origin);
+	if (winner && winner.revision === here.revision && winner.edited.time === here.edited.time) {
+		byOrigin.set(here.origin, here);
 	}
 	return [...byOrigin.values()].map((item) => item.record);
 }
@@ -223,8 +249,8 @@ export class ContentReader {
 					const versions = groups.get(id) ?? [];
 					const initial = history(tip.commit, id);
 					const modified = file.mtime ?? tip.timestamp ?? 0;
-					const time =
-						initial?.revision === revision ? initial.time : editTime(item, initial?.record ?? base, modified);
+					const edited =
+						initial?.revision === revision ? initial.edited : editTime(item, initial?.record ?? base, modified);
 
 					// Copies of one record have a shared origin. A second claim in
 					// the same checkout stays separate so lookup reports ambiguity.
@@ -232,7 +258,7 @@ export class ContentReader {
 					if (base) origin = "shared";
 					else if (wasPending) origin = pending;
 					if (claimed.has(id)) origin = `${tip.name}:${file.path}`;
-					versions.push({ record, time, origin, revision });
+					versions.push({ record, edited, origin, revision });
 					groups.set(id, versions);
 					claimed.add(id);
 				}
@@ -259,7 +285,9 @@ export class ContentReader {
 					const initial = history(head, id);
 					const prior = initial?.record ?? (stored ? parseFile({ path, key: "", content: stored }, paths) : undefined);
 					const unchanged = stored !== undefined && normalizeLineEndings(stored) === normalizeLineEndings(raw);
-					const time = unchanged ? (initial?.time ?? 0) : editTime(record, prior, (await stat(file)).mtimeMs);
+					const edited = unchanged
+						? (initial?.edited ?? { time: 0, recorded: 0 })
+						: editTime(record, prior, (await stat(file)).mtimeMs);
 					// Before adoption the original tracked path was the document's
 					// only identity. Distinct paths can claim the same number offline.
 					const matching = versions.find(
@@ -270,7 +298,7 @@ export class ContentReader {
 					let origin = initial?.origin ?? revision;
 					if (versions.some((version) => version.origin === "shared")) origin = "shared";
 					if (matching) origin = matching.origin;
-					versions.unshift({ record, revision, time, origin });
+					versions.unshift({ record, revision, edited, origin });
 				}
 			}
 			for (const group of groups.values()) for (const item of selectVersions(group)) add(item);
@@ -321,8 +349,8 @@ export class ContentReader {
 	}
 }
 
-function editTime(item: RecordItem, base: RecordItem | undefined, fallback: number): number {
+function editTime(item: RecordItem, base: RecordItem | undefined, recorded: number): EditTime {
 	const updated = item.updatedDate && parseStoredUtcDate(item.updatedDate)?.getTime();
 	const previous = base?.updatedDate && parseStoredUtcDate(base.updatedDate)?.getTime();
-	return updated && updated > (previous || 0) ? updated : fallback;
+	return { time: updated && updated > (previous || 0) ? updated : recorded, recorded };
 }

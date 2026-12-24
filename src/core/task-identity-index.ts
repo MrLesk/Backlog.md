@@ -4,7 +4,7 @@ import { taskWithDetails } from "../markdown/task-body.ts";
 import type { RecordSource, Task } from "../types/index.ts";
 import { canonicalTaskId, extractTaskIdFromFilename, taskIdsEqual } from "../utils/task-path.ts";
 import { sortByTaskId } from "../utils/task-sorting.ts";
-import { parseStoredUtcDate } from "../utils/utc-timestamp.ts";
+import { creationSecond, parseStoredUtcDate } from "../utils/utc-timestamp.ts";
 import { resolveTaskFields, type TaskVersion } from "./task-fields.ts";
 
 export type TaskDirectoryType = "task" | "draft" | "archived";
@@ -161,14 +161,10 @@ function filenameTitle(path: string): string {
 	return separator === -1 ? filename : filename.slice(separator + 3);
 }
 
-function creationSecond(record: TaskIdentityRecord): number | undefined {
+function taskCreationSecond(record: TaskIdentityRecord): number | undefined {
 	if (!record.task || !taskIdsEqual(record.task.id, record.id) || !filenameHasId(record.path, record.id))
 		return undefined;
-	const value = record.task.createdDate;
-	// A day-only date has no creation time. Legacy timestamps without a zone use UTC.
-	if (!value?.includes(":")) return undefined;
-	const date = parseStoredUtcDate(value);
-	return date ? Math.floor(date.getTime() / 1000) : undefined;
+	return creationSecond(record.task.createdDate);
 }
 
 function duplicatePathsInOneBranch(records: TaskIdentityRecord[]): Set<string> {
@@ -191,7 +187,7 @@ function mergeRenamedIdentities(group: TaskIdentityGroup): void {
 	const bySecond = new Map<number, { paths: Set<string>; records: TaskIdentityRecord[] }>();
 	for (const identity of paths) {
 		for (const record of liveRecords(identity)) {
-			const second = creationSecond(record);
+			const second = taskCreationSecond(record);
 			if (second === undefined) continue;
 			const copies = bySecond.get(second) ?? { paths: new Set<string>(), records: [] };
 			copies.paths.add(identity.path);
@@ -215,12 +211,18 @@ function mergeRenamedIdentities(group: TaskIdentityGroup): void {
 	}
 }
 
-/** Independent additions can use the same path and creation second.
- * Only link their histories if they share a revision, including after a squash. */
+function createdInSameSecond(records: TaskIdentityRecord[]): boolean {
+	const seconds = new Set(records.map(taskCreationSecond));
+	return seconds.size === 1 && !seconds.has(undefined);
+}
+
+/** Independent additions can use the same ID and path. Copies are one task when all were created in the same second,
+ * even if a squash merge or an amended commit also edited the file. Otherwise link them only if they share a revision. */
 function separateIndependentAdditions(group: TaskIdentityGroup): void {
 	for (const [path, identity] of group.identities) {
 		const records = liveRecords(identity);
 		if (records.length < 2 || !records.some((row) => row.source && !row.baseline)) continue;
+		if (createdInSameSecond(records)) continue;
 		const local = records.find((row) => row.workingCopy);
 		const headOrigin = records.find((row) => row.head?.introduced)?.head?.introduced;
 		// A legacy local archive may predate any tracked copy. Without proof of
@@ -228,7 +230,7 @@ function separateIndependentAdditions(group: TaskIdentityGroup): void {
 		if (
 			local?.type === "archived" &&
 			!headOrigin &&
-			records.every((row) => creationSecond(row) === creationSecond(local))
+			records.every((row) => taskCreationSecond(row) === taskCreationSecond(local))
 		)
 			continue;
 		const localOrigin = headOrigin ?? local?.task?.revision;
