@@ -185,6 +185,7 @@ function createHeadlessHarness(cols = 148, rows = 38): HeadlessHarness {
 }
 
 const [LEFT, RIGHT, UP, DOWN, HOME, END] = ["\x1b[D", "\x1b[C", "\x1b[A", "\x1b[B", "\x1b[H", "\x1b[F"];
+const CTRL_C = "\x03";
 
 const findText = (harness: HeadlessHarness, text: string) => {
 	const y = harness.getLines().findIndex((line) => line.includes(text));
@@ -1879,8 +1880,8 @@ describe("The Kanban of a project with milestone lanes", () => {
 		try {
 			await harness.waitFor(() => harness.getText().includes("Clean up logs"));
 			await run(harness);
-			// Not in finally: an open popup ignores Ctrl+C, so after a failed step the shell would never end.
-			harness.typeText("\x03");
+			// Not in finally: Ctrl+C does not quit while a popup is open, so after a failed step the shell would never end.
+			harness.typeText(CTRL_C);
 			await shell;
 		} finally {
 			harness.destroy();
@@ -1950,7 +1951,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 		});
 	});
 
-	it("opens a task with a click and with Enter and comes back to it", async () => {
+	it("opens a task with a click or Enter and comes back to it with q or Ctrl+C", async () => {
 		await withBoard(true, async (harness) => {
 			expect(isSelected(harness, "Clean up logs")).toBe(true);
 			const task = findText(harness, "Offer a code");
@@ -1959,7 +1960,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 			await harness.waitFor(() => isSelected(harness, "Reject codes"));
 			harness.click(task.x, task.y);
 			await harness.waitFor(() => harness.getText().includes("Acceptance Criteria"));
-			harness.press("escape");
+			harness.typeText("q");
 			await harness.waitFor(() => isSelected(harness, "Offer a code"));
 
 			// The lane has nothing in the middle column. The next lane has its only task there.
@@ -1978,7 +1979,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 			await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
 			harness.press("enter");
 			await harness.waitFor(() => harness.getText().includes("Acceptance Criteria"));
-			harness.press("escape");
+			harness.typeText(CTRL_C);
 			await harness.waitFor(() => isSelected(harness, "Allow {bold} text"));
 		});
 	});
@@ -2270,7 +2271,6 @@ describe("The Kanban of a project with milestone lanes", () => {
 });
 
 describe("The Kanban of a workspace shows the tasks of all projects on one board", () => {
-	const CTRL_C = "\x03";
 	let testDir: string;
 	let shop: Core;
 	let billing: Core;

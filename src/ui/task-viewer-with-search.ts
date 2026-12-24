@@ -1642,7 +1642,6 @@ export async function viewTaskEnhanced(
 					onDismiss: dismissed.resolve,
 				});
 				if (!popup) return;
-				popup.contentArea.key(["q"], () => dismissed.resolve());
 				await dismissed.promise;
 				popup.close();
 			});
@@ -2171,7 +2170,6 @@ export async function browseTaskOutline(
 				onDismiss: dismissed.resolve,
 			});
 			if (!preview) return;
-			preview.contentArea.key(["q"], () => dismissed.resolve());
 			preview.contentArea.key(["o", "O"], async () => {
 				await browseTaskOutline(screen, related, options);
 				preview.contentArea.focus();
@@ -2218,7 +2216,6 @@ export async function createTaskPopup(
 			bg: "default",
 			border: { fg: theme.borderFocus },
 		},
-		keys: true,
 		tags: true,
 		autoPadding: true,
 	}) as BoxInterface;
@@ -2263,6 +2260,7 @@ export async function createTaskPopup(
 		}
 	};
 
+	contentArea.key(["escape", "q", "C-c"], dismiss);
 	escBadge.on("click", dismiss);
 	background.on("click", (mouse: MouseEventData) => {
 		const bounds = popup.lpos;
@@ -2270,11 +2268,6 @@ export async function createTaskPopup(
 			return;
 		}
 		dismiss();
-	});
-
-	popup.key(["escape", "q", "C-c"], () => {
-		dismiss();
-		return false;
 	});
 
 	contentArea.on("focus", () => {
@@ -2287,11 +2280,6 @@ export async function createTaskPopup(
 		const popupStyle = popup.style as { border?: { fg?: string } };
 		popupStyle.border = { ...(popupStyle.border ?? {}), fg: theme.borderMuted };
 		screen.render();
-	});
-
-	contentArea.key(["escape"], () => {
-		dismiss();
-		return false;
 	});
 
 	setImmediate(() => {
