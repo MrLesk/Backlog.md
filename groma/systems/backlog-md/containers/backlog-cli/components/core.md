@@ -36,10 +36,18 @@ groma:
       file: src/utils/task-sorting.ts
     - scanner: typescript
       file: src/types/index.ts
+    - scanner: typescript
+      file: src/utils/list-values.ts
+    - scanner: typescript
+      file: src/core/mutation-state.ts
+    - scanner: typescript
+      file: src/utils/task-revision.ts
+    - scanner: typescript
+      file: src/utils/utc-timestamp.ts
 description: Shared domain API every surface uses to read and change Backlog data
 ---
 
-The CLI, terminal and web server each use a Core for the project. It validates changes to tasks, drafts, docs, decisions and milestones, keeps the content store current and opens the developer's editor for raw edits. It can also commit through Git and run the configured status change callback. The shared domain types live here too.
+The CLI, terminal and web server each use a Core for the project. It validates changes to tasks, drafts, docs, decisions and milestones, refuses a save when the file changed after it was read, keeps the content store current and opens the developer's editor for raw edits. It can also commit through Git and run the configured status change callback. The shared domain types live here too.
 
 ## Relationships
 
@@ -51,3 +59,10 @@ The CLI, terminal and web server each use a Core for the project. It validates c
 | [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/task-loader.ts](../../../../../../src/core/task-loader.ts) | Loads branch task state | In-process call |
 | [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/task-identity-index.ts](../../../../../../src/core/task-identity-index.ts) | Resolves task identities | In-process call |
 | [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/utils/status.ts](../../../../../../src/utils/status.ts) | Validates statuses | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/content-reader.ts](../../../../../../src/core/content-reader.ts) | Reads docs and decisions | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/workflow-history.ts](../../../../../../src/core/workflow-history.ts) | Records workflow history | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/assets.ts](../../../../../../src/core/assets.ts) | Saves uploaded files | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/record-backlinks.ts](../../../../../../src/core/record-backlinks.ts) | Finds linked records | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/core/search-service.ts](../../../../../../src/core/search-service.ts) | Creates the search index | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/utils/task-links.ts](../../../../../../src/utils/task-links.ts) | Updates links to records | In-process call |
+| [src/core/backlog.ts](../../../../../../src/core/backlog.ts) | [src/git/branch-watch.ts](../../../../../../src/git/branch-watch.ts) | Watches other branches | In-process call |

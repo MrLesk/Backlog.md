@@ -21,6 +21,7 @@ groma:
       file: src/ui/components/help-popup.ts
     - scanner: typescript
       file: src/ui/heading.ts
+      symbol: formatHeading
     - scanner: typescript
       file: src/ui/footer-content.ts
     - scanner: typescript
@@ -37,9 +38,6 @@ groma:
     - scanner: typescript
       file: src/ui/acceptance-criteria-progress.ts
     - scanner: typescript
-      file: src/ui/project.ts
-      symbol: formatProjectBadge
-    - scanner: typescript
       file: src/ui/task-type.ts
       symbol: formatTaskTypeBadge
     - scanner: typescript
@@ -47,8 +45,34 @@ groma:
     - scanner: typescript
       file: src/utils/clipboard.ts
       symbol: copyToClipboard
+    - scanner: typescript
+      file: src/ui/components/action-bar.ts
+    - scanner: typescript
+      file: src/ui/components/text-prompt-popup.ts
+    - scanner: typescript
+      file: src/ui/theme.ts
+    - scanner: typescript
+      file: src/ui/task-row.ts
+    - scanner: typescript
+      file: src/ui/priority-marker.ts
+      symbol: formatPriorityMarker
+    - scanner: typescript
+      file: src/ui/components/task-yank-popup.ts
+      symbol: openTaskYankPopup
   technology: neo-neo-bblessed
-description: Shared screens, lists, popups and status formatting for the terminal UI
+description: Shared screens, lists, popups and formatting for the terminal UI
 ---
 
-Building blocks the terminal views share: screen setup and input handling, scrollable lists, filter and confirmation popups, the help popup, loading screens, headings and footers, status icons, checklist and code-path styling, acceptance-criteria progress, clipboard copy and the complete-task action. Some of this formatting also appears in plain text output.
+Building blocks the terminal views share: screen setup and input handling, the color theme, scrollable lists, action bars, filter, text and confirmation popups, the help popup, loading screens, headings and footers, task rows, status and priority icons, checklist and code-path styling, acceptance-criteria progress, clipboard copy and the complete-task action. Some of this formatting also appears in plain text output.
+
+## Derived relationships
+
+| Source | Target | Description | Technology |
+| --- | --- | --- | --- |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/question-decision.ts](../../../../../../src/ui/components/question-decision.ts) | Invokes supplied callbacks: onDismiss, onHelpClick | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/splash-popup.ts](../../../../../../src/ui/components/splash-popup.ts) | Invokes supplied callback: onDismiss | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/task-architecture.ts](../../../../../../src/ui/components/task-architecture.ts) | Invokes supplied callback: onDismiss | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/task-comment.ts](../../../../../../src/ui/components/task-comment.ts) | Invokes supplied callbacks: onDismiss, onHelpClick | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/task-composer.ts](../../../../../../src/ui/components/task-composer.ts) | Invokes supplied callback: onDismiss | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/task-flow.ts](../../../../../../src/ui/components/task-flow.ts) | Invokes supplied callbacks: onDismiss, onHelpClick | typescript |
+| [src/ui/components/filter-popup.ts](../../../../../../src/ui/components/filter-popup.ts) | [src/ui/components/task-questions.ts](../../../../../../src/ui/components/task-questions.ts) | Invokes supplied callbacks: onDismiss, onHelpClick | typescript |

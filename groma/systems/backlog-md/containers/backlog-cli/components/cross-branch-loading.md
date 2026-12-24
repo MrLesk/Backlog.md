@@ -9,11 +9,15 @@ groma:
     - scanner: typescript
       file: src/core/task-loader.ts
     - scanner: typescript
-      file: src/core/cross-branch-tasks.ts
-description: Reads task state from other Git branches and remotes
+      file: src/git/record-reader.ts
+    - scanner: typescript
+      file: src/core/record-history.ts
+    - scanner: typescript
+      file: src/core/task-fields.ts
+description: Combines the copies of a task from branches, remotes and linked worktrees
 ---
 
-Lets the board show work that lives on recent feature branches. It indexes task files on local and remote branches changed within activeBranchDays, reads full files only where needed, and picks each task's most progressed copy. It is skipped when checkActiveBranches is off or the project has no Git.
+Lets every interface show work that is still on another branch. It reads the task files that differ on local and remote branches changed within activeBranchDays and in linked worktrees, and follows their history in Git. For each field of a task the newest change wins, so a new status on one branch and a new label on another both show. The combined task is only for reading: a save always goes to the file in the working copy. It is skipped when checkActiveBranches is off or the project has no Git.
 
 ## Relationships
 

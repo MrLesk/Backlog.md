@@ -3,6 +3,7 @@ type: Groma Group
 title: Storage
 groma:
   id: backlog-cli-storage
+description: Files on disk, their Markdown format and Git
 ---
 
 ## Members

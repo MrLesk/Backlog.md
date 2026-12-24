@@ -13,10 +13,12 @@ groma:
     - scanner: typescript
       file: src/utils/milestone-storage.ts
       symbol: resolveMilestoneInputForStorage
+    - scanner: typescript
+      file: src/core/milestone-lifecycle.ts
 description: Milestone records, and grouping tasks by milestone
 ---
 
-The CLI and web server use the same operations to add, rename, archive and remove milestones. These operations can update, clear or reassign links from tasks. The grouping helpers resolve names, IDs and aliases for milestone lanes and filters.
+The CLI, terminal and web server use the same operations to add, rename, archive, restore, remove and delete milestones. These operations can update, clear or reassign links from tasks. The grouping helpers resolve names, IDs and aliases for milestone lanes and filters.
 
 ## Relationships
 

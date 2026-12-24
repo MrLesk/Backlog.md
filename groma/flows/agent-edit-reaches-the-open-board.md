@@ -11,12 +11,12 @@ An agent edits a task from the command line while a developer has `backlog brows
 
 | From | To | Action |
 | --- | --- | --- |
-| [AI coding agent](../actors/ai-coding-agent.md) | [Commands](../systems/backlog-md/containers/backlog-cli/components/commands.md) | Runs backlog task edit |
-| [Commands](../systems/backlog-md/containers/backlog-cli/components/commands.md) | [Core](../systems/backlog-md/containers/backlog-cli/components/core.md) | Applies the edit |
-| [Core](../systems/backlog-md/containers/backlog-cli/components/core.md) | [File storage](../systems/backlog-md/containers/backlog-cli/components/file-storage.md) | Saves the task |
-| [File storage](../systems/backlog-md/containers/backlog-cli/components/file-storage.md) | [backlog/ folder](../externals/backlog-folder.md) | Rewrites the Markdown file |
-| [Content store](../systems/backlog-md/containers/backlog-cli/components/content-store.md) | [backlog/ folder](../externals/backlog-folder.md) | Notices the change in the web server process |
-| [Content store](../systems/backlog-md/containers/backlog-cli/components/content-store.md) | [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md) | Reports the changed task |
-| [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md) | [App shell](../systems/backlog-md/containers/web-ui/components/app-shell.md) | Pushes tasks-updated |
-| [App shell](../systems/backlog-md/containers/web-ui/components/app-shell.md) | [API client](../systems/backlog-md/containers/web-ui/components/api-client.md) | Refetches tasks |
-| [API client](../systems/backlog-md/containers/web-ui/components/api-client.md) | [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md) | Requests the fresh list |
+| [AI coding agent](../actors/ai-coding-agent.md) | [Commands](../systems/backlog-md/containers/backlog-cli/components/commands.md "commands") | Runs backlog task edit |
+| [Commands](../systems/backlog-md/containers/backlog-cli/components/commands.md "commands") | [Core](../systems/backlog-md/containers/backlog-cli/components/core.md "core") | Applies the edit |
+| [Core](../systems/backlog-md/containers/backlog-cli/components/core.md "core") | [File storage](../systems/backlog-md/containers/backlog-cli/components/file-storage.md "file-storage") | Saves the task |
+| [File storage](../systems/backlog-md/containers/backlog-cli/components/file-storage.md "file-storage") | [backlog/ folder](../externals/backlog-folder.md "backlog-folder") | Rewrites the Markdown file |
+| [Content store](../systems/backlog-md/containers/backlog-cli/components/content-store.md "content-store") | [backlog/ folder](../externals/backlog-folder.md "backlog-folder") | Notices the change in the web server process |
+| [Content store](../systems/backlog-md/containers/backlog-cli/components/content-store.md "content-store") | [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md "web-server") | Reports the changed task |
+| [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md "web-server") | [App shell](../systems/backlog-md/containers/web-ui/components/app-shell.md "app-shell") | Pushes tasks-updated |
+| [App shell](../systems/backlog-md/containers/web-ui/components/app-shell.md "app-shell") | [API client](../systems/backlog-md/containers/web-ui/components/api-client.md "api-client") | Refetches tasks |
+| [API client](../systems/backlog-md/containers/web-ui/components/api-client.md "api-client") | [Web server](../systems/backlog-md/containers/backlog-cli/components/web-server.md "web-server") | Requests the fresh list |

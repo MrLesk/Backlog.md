@@ -21,11 +21,6 @@ groma:
       file: src/web/components/Layout.tsx
       symbol: Layout
     - scanner: react
-      file: src/web/components/Navigation.tsx
-    - scanner: typescript
-      file: src/web/components/Navigation.tsx
-      symbol: Navigation
-    - scanner: react
       file: src/web/components/SideNavigation.tsx
     - scanner: typescript
       file: src/web/components/SideNavigation.tsx
@@ -40,16 +35,6 @@ groma:
     - scanner: typescript
       file: src/web/components/LoadingSpinner.tsx
     - scanner: react
-      file: src/web/components/SuccessToast.tsx
-    - scanner: typescript
-      file: src/web/components/SuccessToast.tsx
-      symbol: SuccessToast
-    - scanner: react
-      file: src/web/components/Modal.tsx
-    - scanner: typescript
-      file: src/web/components/Modal.tsx
-      symbol: Modal
-    - scanner: react
       file: src/web/contexts/ThemeContext.tsx
     - scanner: typescript
       file: src/web/contexts/ThemeContext.tsx
@@ -59,34 +44,20 @@ groma:
       file: src/web/components/ThemeToggle.tsx
       symbol: ThemeToggle
     - scanner: react
-      file: src/web/contexts/HealthCheckContext.tsx
-    - scanner: typescript
-      file: src/web/contexts/HealthCheckContext.tsx
-    - scanner: react
-      file: src/web/hooks/useHealthCheck.tsx
-    - scanner: typescript
-      file: src/web/hooks/useHealthCheck.tsx
-      symbol: useHealthCheck
-    - scanner: react
       file: src/web/components/HealthIndicator.tsx
     - scanner: typescript
       file: src/web/components/HealthIndicator.tsx
+      symbol: HealthIndicator
     - scanner: react
       file: src/web/components/BranchIndexingIndicator.tsx
     - scanner: typescript
       file: src/web/components/BranchIndexingIndicator.tsx
       symbol: BranchIndexingIndicator
     - scanner: typescript
-      file: src/web/utils/urlHelpers.ts
-    - scanner: typescript
       file: src/web/utils/reconcile.ts
     - scanner: typescript
       file: src/web/utils/version.ts
       symbol: getWebVersion
-    - scanner: typescript
-      file: src/web/utils/search-command-query.ts
-    - scanner: typescript
-      file: src/web/lib/docs-tree.ts
     - scanner: react
       file: src/web/components/DuplicateIdWarning.tsx
     - scanner: typescript
@@ -98,26 +69,36 @@ groma:
       file: src/web/components/DuplicateIdRepairModal.tsx
       symbol: DuplicateIdRepairModal
     - scanner: react
-      file: src/web/components/StoredDate.tsx
+      file: src/web/components/BrowserFrame.tsx
     - scanner: typescript
-      file: src/web/components/StoredDate.tsx
-      symbol: StoredDate
-    - scanner: typescript
-      file: src/web/utils/date-display.ts
+      file: src/web/components/BrowserFrame.tsx
+      symbol: BrowserFrame
     - scanner: react
-      file: src/web/components/LabelFilterDropdown.tsx
+      file: src/web/components/BrandMark.tsx
     - scanner: typescript
-      file: src/web/components/LabelFilterDropdown.tsx
-      symbol: LabelFilterDropdown
+      file: src/web/components/BrandMark.tsx
+      symbol: BrandMark
     - scanner: react
-      file: src/web/components/CleanupModal.tsx
+      file: src/web/components/PageHeader.tsx
     - scanner: typescript
-      file: src/web/components/CleanupModal.tsx
-      symbol: CleanupModal
-description: Routing, live updates, navigation and shared widgets for the web UI
+      file: src/web/components/PageHeader.tsx
+    - scanner: typescript
+      file: src/web/lib/app-pages.ts
+    - scanner: typescript
+      file: src/web/hooks/useBrowserConnection.ts
+      symbol: useBrowserConnection
+    - scanner: react
+      file: src/web/contexts/ProjectContext.tsx
+    - scanner: typescript
+      file: src/web/contexts/ProjectContext.tsx
+    - scanner: react
+      file: src/web/hooks/useDependencyCleanupNotice.tsx
+    - scanner: typescript
+      file: src/web/hooks/useDependencyCleanupNotice.tsx
+description: Routing, live updates and the frame around every page of the web UI
 ---
 
-Mounts the React app, routes between the board, task lists, milestones, docs, decisions, statistics and settings, and loads tasks, config and milestones. It listens on a WebSocket for tasks-updated, milestones-updated and config-updated and refreshes data in place. The sidebar holds search and the docs tree. The shell also shows connection health, cross-branch indexing progress and duplicate ID warnings, and provides the shared modals, toasts, dates, label filter and cleanup dialog.
+Starts the React app and picks the project or workspace pages from the address. In a project it routes between Overview, Tasks, Milestones, Drafts, Docs, Decisions, Architecture, Statistics and Settings, loads the data and hands it to the pages. It listens on a WebSocket for tasks-updated, milestones-updated and config-updated and refreshes the data in place. The frame holds the sidebar, the page header and the theme switch, and shows a lost connection, branches still being read and duplicate IDs.
 
 ## Relationships
 
@@ -125,17 +106,21 @@ Mounts the React app, routes between the board, task lists, milestones, docs, de
 | --- | --- | --- | --- |
 | [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/lib/api.ts](../../../../../../src/web/lib/api.ts) | Loads tasks and config | In-process call |
 | [src/web/utils/version.ts](../../../../../../src/web/utils/version.ts) | [src/server/index.ts](../../../../../../src/server/index.ts) | Reads the server version | HTTP |
-| [src/web/components/CleanupModal.tsx](../../../../../../src/web/components/CleanupModal.tsx) | [src/web/components/Board.tsx](../../../../../../src/web/components/Board.tsx) | Reports cleanup results | React props |
-| [src/web/components/CleanupModal.tsx](../../../../../../src/web/components/CleanupModal.tsx) | [src/web/components/TaskList.tsx](../../../../../../src/web/components/TaskList.tsx) | Reports cleanup results | React props |
-| [src/web/components/LabelFilterDropdown.tsx](../../../../../../src/web/components/LabelFilterDropdown.tsx) | [src/web/components/Board.tsx](../../../../../../src/web/components/Board.tsx) | Reports label filter changes | React props |
-| [src/web/components/LabelFilterDropdown.tsx](../../../../../../src/web/components/LabelFilterDropdown.tsx) | [src/web/components/TaskList.tsx](../../../../../../src/web/components/TaskList.tsx) | Reports label filter changes | React props |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/ProjectOverview.tsx](../../../../../../src/web/components/ProjectOverview.tsx) | Shows the Overview page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/TasksPage.tsx](../../../../../../src/web/components/TasksPage.tsx) | Shows the Tasks page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/TaskSession.tsx](../../../../../../src/web/components/TaskSession.tsx) | Shows the open task | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/MilestonesPage.tsx](../../../../../../src/web/components/MilestonesPage.tsx) | Shows the Milestones page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/DocumentationIndex.tsx](../../../../../../src/web/components/DocumentationIndex.tsx) | Shows docs and decisions | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/ArchitecturePage.tsx](../../../../../../src/web/components/ArchitecturePage.tsx) | Shows the Architecture page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/Statistics.tsx](../../../../../../src/web/components/Statistics.tsx) | Shows the Statistics page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/components/Settings.tsx](../../../../../../src/web/components/Settings.tsx) | Shows the Settings page | In-process call |
+| [src/web/App.tsx](../../../../../../src/web/App.tsx) | [src/web/lib/task-links.ts](../../../../../../src/web/lib/task-links.ts) | Reads the open record | In-process call |
+| [src/web/main.tsx](../../../../../../src/web/main.tsx) | [src/web/components/WorkspacePage.tsx](../../../../../../src/web/components/WorkspacePage.tsx) | Shows the workspace pages | In-process call |
+| [src/web/components/SideNavigation.tsx](../../../../../../src/web/components/SideNavigation.tsx) | [src/web/components/SearchDialog.tsx](../../../../../../src/web/components/SearchDialog.tsx) | Opens the search | In-process call |
+| [src/web/components/SideNavigation.tsx](../../../../../../src/web/components/SideNavigation.tsx) | [src/web/components/LanguageSwitcher.tsx](../../../../../../src/web/components/LanguageSwitcher.tsx) | Changes the language | In-process call |
 
 ## Derived relationships
 
 | Source | Target | Description | Technology |
 | --- | --- | --- | --- |
-| [src/web/components/CleanupModal.tsx](../../../../../../src/web/components/CleanupModal.tsx) | [src/web/components/Board.tsx](../../../../../../src/web/components/Board.tsx) | Invokes supplied callbacks: onClose, onSuccess | react |
-| [src/web/components/CleanupModal.tsx](../../../../../../src/web/components/CleanupModal.tsx) | [src/web/components/TaskList.tsx](../../../../../../src/web/components/TaskList.tsx) | Invokes supplied callbacks: onClose, onSuccess | react |
-| [src/web/components/LabelFilterDropdown.tsx](../../../../../../src/web/components/LabelFilterDropdown.tsx) | [src/web/components/Board.tsx](../../../../../../src/web/components/Board.tsx) | Invokes supplied callback: onChange | react |
-| [src/web/components/LabelFilterDropdown.tsx](../../../../../../src/web/components/LabelFilterDropdown.tsx) | [src/web/components/TaskList.tsx](../../../../../../src/web/components/TaskList.tsx) | Invokes supplied callback: onChange | react |
-| [src/web/utils/version.ts](../../../../../../src/web/utils/version.ts) | [src/server/index.ts](../../../../../../src/server/index.ts) | Calls HTTP endpoint: GET /api/version | typescript |
+| [src/web/components/BrowserFrame.tsx](../../../../../../src/web/components/BrowserFrame.tsx) | [src/web/components/WorkspacePage.tsx](../../../../../../src/web/components/WorkspacePage.tsx) | Invokes supplied callback: navigation | react |

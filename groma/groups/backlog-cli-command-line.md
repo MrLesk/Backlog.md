@@ -3,6 +3,7 @@ type: Groma Group
 title: Command line
 groma:
   id: backlog-cli-command-line
+description: Commands, their output, the built-in guides and project setup
 ---
 
 ## Members
