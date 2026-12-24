@@ -466,7 +466,7 @@ export default function TasksPage({
 							<p className="panel-gutter py-10 text-center text-sm text-ink-2">{t("tasks.noTasksMatch")}</p>
 						)}
 						{/* Hidden rather than removed while nothing matches, so groups and lanes keep their open state. */}
-						<div hidden={showsNoMatches} className="flex grow flex-col">
+						<div hidden={showsNoMatches} className="flex grow flex-col md:min-h-0">
 							{layout === "flow" ? (
 								!effectiveLoading && !showsEmptyOnboarding && (
 									<TaskFlowView

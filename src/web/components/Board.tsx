@@ -337,9 +337,12 @@ const Board: React.FC<BoardProps> = ({
     onQuickCreateTask: handleQuickCreateTask,
   } : undefined;
 
+  // Each column scrolls on its own. Milestone lanes stack several boards, so there the page scrolls instead.
+  const scrollColumns = laneMode !== 'milestone';
+
   // On a phone, a search result or a completed card can otherwise be several empty columns off screen.
   const renderColumns = (laneKey: string, targetMilestone?: string | null, stackOnMobile = false) => (
-    <BoardColumnGrid stackOnMobile={stackOnMobile}>
+    <BoardColumnGrid stackOnMobile={stackOnMobile} scrollColumns={scrollColumns}>
       {visibleStatuses.map((status) => (
         <TaskColumn
           key={status}
@@ -352,6 +355,7 @@ const Board: React.FC<BoardProps> = ({
           laneId={laneKey}
           targetMilestone={targetMilestone}
           compactEmptyOnMobile={stackOnMobile}
+          scrollCards={scrollColumns}
           priorityOrder={availablePriorities}
           dateFormat={dateFormat}
           onCleanup={status === terminalStatus ? onCleanup : undefined}
@@ -383,7 +387,7 @@ const Board: React.FC<BoardProps> = ({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape already clears the selection for keyboard users.
     <div
-      className="flex w-full grow flex-col panel-gutter pt-2"
+      className={`flex w-full grow flex-col panel-gutter pt-2 ${scrollColumns ? 'md:min-h-0' : ''}`}
       onClick={(event) => {
         if (selectedTaskIds.length > 0 && event.target === event.currentTarget) clearSelection();
       }}
