@@ -954,13 +954,10 @@ export class BrowserProject {
 			this.broadcastDataUpdated("milestones");
 			return Response.json(result.milestone, { status: 201 });
 		} catch (error) {
-			if (error instanceof MilestoneOperationError && error.code === "VALIDATION_ERROR") {
-				const message =
-					error.reason === "alias-conflict" ? "A milestone with this title or ID already exists" : error.message;
-				return Response.json({ error: message }, { status: 400 });
+			if (error instanceof MilestoneOperationError && error.reason === "alias-conflict") {
+				return Response.json({ error: "A milestone with this title or ID already exists" }, { status: 400 });
 			}
-			console.error("Error creating milestone:", error);
-			return Response.json({ error: "Failed to create milestone" }, { status: 500 });
+			return this.milestoneMutationErrorResponse(error, "Error creating milestone");
 		}
 	}
 

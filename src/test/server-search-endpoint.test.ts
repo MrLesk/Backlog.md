@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_STATUSES } from "../constants/index.ts";
+import { Core } from "../core/backlog.ts";
 import type { StatisticsSnapshot } from "../core/statistics-model.ts";
 import { FileSystem } from "../file-system/operations.ts";
 import { BacklogServer } from "../server/index.ts";
@@ -771,6 +772,23 @@ Milestone: m-0
 			}),
 		});
 		expect(numericAliasConflict.status).toBe(400);
+	});
+
+	it("tells why a milestone could not be added", async () => {
+		const create = spyOn(Core.prototype, "createMilestone").mockRejectedValue(new Error("Cannot check origin"));
+		const logged = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const response = await fetch(`http://127.0.0.1:${serverPort}/api/milestones`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "Release" }),
+			});
+			expect(response.status).toBe(500);
+			expect(((await response.json()) as { error: string }).error).toBe("Cannot check origin");
+		} finally {
+			create.mockRestore();
+			logged.mockRestore();
+		}
 	});
 
 	it("renames milestones via the Web API and keeps tasks on the canonical milestone ID", async () => {
