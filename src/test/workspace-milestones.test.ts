@@ -265,7 +265,6 @@ describe("milestones of a workspace", () => {
 		expect(await linesOf("milestone", "list", "--archived")).toEqual([
 			"Archived milestones (1):",
 			"  [.] m-0: Release 1.0",
-			...linkedRows,
 		]);
 		await linesOf("milestone", "restore", "Release 1.0");
 		expect((await linesOf("milestone", "list")).slice(1, 4)).toEqual([

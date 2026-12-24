@@ -1,9 +1,9 @@
 import {
+	type ArchivedMilestoneRow,
 	type LinkedMilestoneRow,
 	listArchivedMilestones,
 	listMilestones,
 	type MilestoneListScope,
-	type MilestoneRow,
 } from "../core/milestone-progress.ts";
 import { formatScopeTag } from "../core/superproject-queries.ts";
 import {
@@ -39,7 +39,7 @@ async function printArchivedMilestones(
 		return;
 	}
 	printListWindow(milestones, listWindow, (listed) => {
-		const rows = listed.flatMap((milestone) => formatRows(scope, milestone, formatArchivedMilestoneListRow(milestone)));
+		const rows = listed.map((milestone) => formatRow(scope, milestone, formatArchivedMilestoneListRow(milestone)));
 		console.log(formatSection("Archived", milestones.length, rows));
 	});
 }
@@ -63,7 +63,10 @@ async function printMilestones(
 		const formatListed = (isCompleted: boolean) =>
 			listed
 				.filter((milestone) => milestone.isCompleted === isCompleted)
-				.flatMap((milestone) => formatRows(scope, milestone, formatMilestoneListRow(milestone)));
+				.flatMap((milestone) => [
+					formatRow(scope, milestone, formatMilestoneListRow(milestone)),
+					...formatLinkedRows(milestone.linkedMilestones, "    "),
+				]);
 		const sections: string[] = [];
 		if (prints.active) sections.push(formatSection("Active", active.length, formatListed(false)));
 		if (prints.completed) {
@@ -78,16 +81,15 @@ function formatSection(name: string, count: number, rows: string[]): string {
 	return [`${name} milestones (${count}):`, ...(count === 0 ? ["  (none)"] : rows)].join("\n");
 }
 
-function toEntryJson<Entry extends object>(scope: MilestoneListScope, milestone: MilestoneRow, entry: Entry): Entry {
-	return scope.ownRecordsOnly ? entry : toWorkspaceEntryJson(milestone, entry);
+function toEntryJson<Entry extends object>(scope: MilestoneListScope, row: ArchivedMilestoneRow, entry: Entry): Entry {
+	return scope.ownRecordsOnly ? entry : toWorkspaceEntryJson(row, entry);
 }
 
-/** The row of a listed milestone and, below it, the rows of its linked milestones. */
-function formatRows(scope: MilestoneListScope, milestone: MilestoneRow, row: string): string[] {
-	const tag = scope.ownRecordsOnly ? "" : `${projectTag(milestone)} `;
-	return [`  ${tag}${row}`, ...formatLinkedRows(milestone.linkedMilestones, "    ")];
+function formatRow(scope: MilestoneListScope, milestone: ArchivedMilestoneRow, text: string): string {
+	return scope.ownRecordsOnly ? `  ${text}` : `  ${projectTag(milestone)} ${text}`;
 }
 
+/** The rows of the milestones linked to a listed one, each with its own linked milestones below it. */
 function formatLinkedRows(links: LinkedMilestoneRow[], indent: string): string[] {
 	return links.flatMap((link) => {
 		if ("error" in link) return [`${indent}${projectTag(link)} ${link.id}: ${link.error}`];
@@ -96,6 +98,6 @@ function formatLinkedRows(links: LinkedMilestoneRow[], indent: string): string[]
 	});
 }
 
-function projectTag({ subproject, treePath }: Pick<MilestoneRow, "subproject" | "treePath">): string {
+function projectTag({ subproject, treePath }: Pick<ArchivedMilestoneRow, "subproject" | "treePath">): string {
 	return formatScopeTag({ id: subproject, treePath });
 }

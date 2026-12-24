@@ -5,7 +5,7 @@
  * after the project tag (and, in `search`, the record type), so a row shows the same facts at both
  * levels.
  */
-import type { MilestoneRow } from "../core/milestone-progress.ts";
+import type { ArchivedMilestoneRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type {
 	Decision,
 	DecisionSearchResult,
@@ -41,7 +41,7 @@ export function formatMilestoneListRow(milestone: MilestoneRow): string {
 }
 
 /** A row of `milestone list --archived`, which shows no progress. */
-export function formatArchivedMilestoneListRow({ id, title, dueDate }: MilestoneRow): string {
+export function formatArchivedMilestoneListRow({ id, title, dueDate }: ArchivedMilestoneRow): string {
 	return `${id}: ${title}${dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : ""}`;
 }
 
