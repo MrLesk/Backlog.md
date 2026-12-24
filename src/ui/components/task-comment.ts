@@ -86,14 +86,15 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 				screen.render();
 				return;
 			}
-			// Keep the field reading: once it stops, it still has the keys, and then "e" opens the external editor.
-			busy = true;
+			// Ignore keys and clicks until the comment is saved. Some of them would open the external editor.
+			screen.lockKeys = true;
 			try {
 				finish(await core.updateTaskFromInput(task.id, { appendComments: [comment] }));
 			} catch (err) {
-				busy = false;
 				error.setContent(err instanceof Error ? err.message : String(err));
-				focus(current);
+				screen.render();
+			} finally {
+				screen.lockKeys = false;
 			}
 		}
 

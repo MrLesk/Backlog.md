@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24T22:40:06Z'
-updated_date: '2026-12-24T23:11:55Z'
+updated_date: '2026-12-24T23:37:44Z'
 field_updated_at:
   status: '2026-12-24T23:11:55.430Z'
-  content: '2026-12-24T23:11:48.924Z'
+  content: '2026-12-24T23:37:44.631Z'
 labels: []
 dependencies: []
 references:
@@ -21,6 +21,7 @@ modified_files:
   - src/ui/components/text-prompt-popup.ts
   - src/test/tui-app-shell.test.ts
   - src/test/tui-task-composer.test.ts
+  - src/ui/tui.ts
 priority: high
 type: bug
 ordinal: 694000
@@ -68,7 +69,7 @@ These parts accept clicks for a good reason: hints work with the mouse, and the 
 2. Extend the comment test in tui-app-shell.test.ts: switch the field, type there, close, and go back to the comment, all with clicks. Let the Kanban popup test also click the text of the help popup. See both fail.
 3. Fix it with one rule in `createPopupChrome`: a click on a part of the popup ends at the popup, so the library does not give that part the keyboard. All popups in the acceptance criteria use this function, and a new part cannot bring the bug back.
 4. Remove the workarounds that this rule makes unnecessary: `autoFocus: false` in the yes/no popup and in the one-line prompt, and `return false` in the comment popup and in the new task form.
-5. Keep the keys harmless during a save, as before. In the new task form, a click on "Create task" moves the keys to that button. In the comment popup, the text field goes on reading until the comment is saved.
+5. Keep the keys harmless during a save, as before. In the new task form, a click on "Create task" moves the keys to that button. The comment popup ignores keys and clicks until the comment is saved.
 6. Measure all popups again, headless and in a real terminal, and also the wheel, the hints, clicks into text fields, clicks outside and keys during a slow save.
 7. Run types, Biome, all tests and scripts/run-tui-interactive-tests.sh.
 <!-- SECTION:PLAN:END -->
@@ -84,7 +85,9 @@ In the comment popup, `[Tab]Switch field` moved the keyboard to the other text f
 
 `autoFocus: false` on five parts repairs the same clicks. But then every new clickable part needs this option too, and nobody notices a missing one until somebody clicks there. With the rule, four older workarounds were no longer needed and are gone.
 
-**During a save.** A text field that has the keyboard but does not read text opens the external editor on `e`. After a click on a save button, the library's own move had prevented this. Now the popups do it themselves: a click on "Create task" moves the keyboard to that button, and the comment field goes on reading until the comment is saved. This also repairs `e` after Ctrl+S in the comment popup, which opened the editor before. It matters only when a save is slow, for example with auto-commit and a commit hook.
+**During a save.** A text field can open the external editor: on `Ctrl+E`, and on `e` when it has the keyboard but does not read text. After a click on a save button, the library's own move had prevented this. Now the popups do it themselves. A click on "Create task" moves the keyboard to that button. The comment popup ignores keys and clicks until the comment is saved (`screen.lockKeys`). The new task form cannot use this lock, because a question about open items can appear during its save.
+
+This also repairs Ctrl+S in the comment popup, after which `e` opened the editor before. It matters only when a save is slow, for example with auto-commit and a commit hook.
 
 **Proof.** 81 clicks on all parts of 15 popups in a headless terminal, each followed by Escape, before and after the change.
 
@@ -96,9 +99,9 @@ In the comment popup, `[Tab]Switch field` moved the keyboard to the other text f
 | Text field for a question or an answer, question text above an answer | typed text is lost | typed text arrives |
 | All other parts | the keys work, or the click closes the popup | the same |
 
-A built program gives the same results in a real terminal on macOS. The mouse works as before: the wheel on 93 parts, all hints, 26 clicks into text fields and 19 clicks outside. With a commit hook of two seconds, `e` during the save of a comment does nothing, after a click on `[Ctrl+S]Save` and after the key.
+A built program gives the same results in a real terminal on macOS. The mouse works as before: the wheel on 93 parts, all hints, 26 clicks into text fields and 19 clicks outside. During the save of a comment, no key and no click opens the editor: 72 cases in a headless terminal, and `e`, Escape with `e`, and `Ctrl+E` in a real terminal with a commit hook of two seconds. The comment is saved once, and the keys work again afterwards. `Ctrl+C` does nothing during this save, as before.
 
-**Tests.** The comment test now also does the reported steps with the mouse. On the old code it stops with `done is not a function`. The Kanban test that opens and closes popups with clicks now also clicks the text of the help popup. The test for a new finished task checks that "Create task" has the keyboard during the save.
+**Tests.** The comment test now also does the reported steps with the mouse. On the old code it stops with `done is not a function`. It also presses Escape and `e` during the save, and it fails when this opens the editor or when the keys stay locked. The Kanban test that opens and closes popups with clicks now also clicks the text of the help popup. The test for a new finished task checks that "Create task" has the keyboard during the save.
 
 **Not part of this task.** `backlog doc view` shows a plain Markdown file in a full-screen viewer, which is not a popup. After a click on the empty part of its footer, the scroll keys do nothing until you click the text. The cause is the same. `q` and Escape still close it.
 <!-- SECTION:NOTES:END -->
@@ -110,5 +113,5 @@ After a click on any part inside a popup of the terminal UI, the keys of the pop
 
 The terminal library gave the keyboard to every part that was clicked. Now `createPopupChrome`, which builds these popups, ends each click at the popup. So a new clickable part cannot bring the bug back. The wheel, the hints, clicks into text fields and clicks outside work as before.
 
-Pressing `e` while a comment is being saved no longer opens the external editor.
+While a comment is being saved, keys and clicks do nothing. Before, `e` after Ctrl+S opened the external editor.
 <!-- SECTION:FINAL_SUMMARY:END -->

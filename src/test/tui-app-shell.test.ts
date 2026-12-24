@@ -720,8 +720,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.typeText("\x1b[D"); // Switch fields with the cursor inside a word.
 			harness.press("tab");
 			await harness.waitFor(() => harness.getText().includes("--- notes"));
+			// Keys do nothing during the save. Without the lock, "e" after Escape would open the external editor.
+			const screen = harness.screen as ScreenInterface & { readEditor(): void };
+			const openEditor = spyOn(screen, "readEditor").mockImplementation(() => {});
 			harness.typeText("\x13");
+			harness.press("escape");
+			harness.typeText("e");
 			await harness.waitFor(() => harness.getText().includes("Comments") && !harness.getText().includes("Add comment"));
+			expect(openEditor).not.toHaveBeenCalled();
 			expect(harness.getText()).toContain("Checked invoices");
 			expect((await core.filesystem.loadTask(task.id))?.comments).toEqual([
 				expect.objectContaining({ body: "Checked invoices\n--- notes", author: "Alex" }),
