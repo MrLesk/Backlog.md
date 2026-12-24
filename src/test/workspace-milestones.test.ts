@@ -12,6 +12,9 @@ import { readWorkspaceProjects } from "../file-system/workspace.ts";
 import { formatStatisticsPlainText } from "../formatters/statistics-plain-text.ts";
 import { BacklogServer } from "../server/index.ts";
 import { buildDeliveryGridRows } from "../ui/statistics-tui-model.ts";
+import { subtreeProjectsOfScope } from "../utils/subproject-tree.ts";
+import { projectField } from "../web/lib/workspace-milestones.ts";
+import type { WorkspaceProjectView } from "../web/lib/workspace-overview.ts";
 import { getTestCliPath } from "./test-cli.ts";
 import { createTestDirOutsideRepository, safeCleanup } from "./test-utils.ts";
 
@@ -383,6 +386,79 @@ describe("milestones of a workspace", () => {
 			["platform"],
 		]);
 		expect(await changedFiles()).toBe("");
+	});
+
+	it("changes title, due date and linked projects in one edit, or nothing at all", async () => {
+		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web", "shop"] });
+		await milestonesOf("platform/shop").linkMilestone({ name: "Release 1.0", projects: ["web"] });
+		await milestonesOf("platform/shop").addMilestone({ name: "Release 2.0" });
+		await milestonesOf("billing").addMilestone({ name: "Release 2.0" });
+		const edit = { from: "Release 1.0", to: "Release 2.0", dueDate: "2027-03-01" };
+
+		const base = await headCommit();
+		const refusals: [string[], string][] = [
+			[["shop", "billing"], "[shop] Milestone alias conflict"],
+			[["billing", "nope"], 'Unknown project "nope"'],
+		];
+		for (const [linkedProjects, message] of refusals) {
+			await expect(milestonesOf("platform").editMilestone({ ...edit, linkedProjects })).rejects.toThrow(message);
+		}
+		expect(await headCommit()).toBe(base);
+		expect(await changedFiles()).toBe("");
+
+		await milestonesOf("platform/shop").archiveMilestone({ name: "Release 2.0" });
+		await milestonesOf("platform").editMilestone({ ...edit, linkedProjects: ["shop", "billing", "shop/pay"] });
+		const [release] = await new Core(platform).filesystem.listMilestones();
+		expect(release).toMatchObject({ title: "Release 2.0", dueDate: "2027-03-01" });
+		expect(release?.projectMilestones).toEqual(["shop::m-0", "billing::m-0", "pay::m-0"]);
+		// Web is not linked any more, so its milestone stays. Shop's own link to its web still follows the rename.
+		expect(await milestoneTitles("platform/web")).toEqual(["m-0 Release 1.0"]);
+		expect(await milestoneTitles("platform/shop")).toEqual(["m-0 Release 2.0 2027-03-01"]);
+		expect(await milestoneTitles("platform/shop/web")).toEqual(["m-0 Release 2.0 2027-03-01"]);
+		expect(await milestoneTitles("platform/shop/pay")).toEqual(["m-0 Release 2.0 2027-03-01"]);
+		expect(await milestoneTitles("billing")).toEqual(["m-0 Release 2.0"]);
+	});
+
+	it("links the projects that a browser page of a nested workspace names", async () => {
+		await milestonesOf("platform/shop").addMilestone({ name: "Release 1.0", linkProjects: ["web"] });
+		await milestonesOf("platform/shop").addMilestone({ name: "Old plan" });
+		await milestonesOf("platform/shop").archiveMilestone({ name: "Old plan" });
+		for (const _ of ["m-0", "m-1"]) await new Core(join(root, "billing")).createMilestone("Release 3.0");
+		const file = join(platform, "backlog", "config.yml");
+		const server = new BacklogServer({ root: platform, file, projects: await readWorkspaceProjects(platform) });
+		await server.start(0, false);
+		const origin = `http://127.0.0.1:${server.getPort()}`;
+		const read = async (path: string) => (await fetch(origin + path)).json();
+		const send = async (method: string, path: string, body: object) =>
+			await fetch(origin + path, { method, body: JSON.stringify(body) });
+		try {
+			const { projects }: { projects: WorkspaceProjectView[] } = await read("/api/workspace");
+			const [release]: MilestoneRow[] = await read("/workspace/api/milestones?scope=shop");
+			const pageProjects = subtreeProjectsOfScope(projects, "shop");
+			const { choices, linked } = projectField(pageProjects, "shop", release?.linkedMilestones);
+			// Not the workspace's own project called web, which is not a project of the shop.
+			const [pay, shopWeb] = [join(platform, "shop/pay"), join(platform, "shop/web")];
+			expect(choices.map(({ value }) => value)).toEqual([pay, shopWeb]);
+			expect(linked).toEqual([shopWeb]);
+
+			const edit = { title: "Release 2.0", linkedProjects: [pay] };
+			const edited = await send("PUT", "/projects/shop/api/milestones/m-0", edit);
+			expect(edited.status, await edited.text()).toBe(200);
+			const [shopRelease] = await new Core(join(platform, "shop")).filesystem.listMilestones();
+			expect(shopRelease).toMatchObject({ title: "Release 2.0", projectMilestones: ["pay::m-0"] });
+			expect(await milestoneTitles("platform/shop/pay")).toEqual(["m-0 Release 2.0"]);
+			expect(await milestoneTitles("platform/shop/web")).toEqual(["m-0 Release 1.0"]);
+			expect(await milestoneTitles("platform/web")).toEqual([]);
+			const archived = await read("/workspace/api/milestones?scope=shop&archived=true");
+			expect(archived).toMatchObject([{ treePath: "shop", title: "Old plan" }]);
+
+			const inBilling = { title: "Release 3.0", linkedProjects: [join(root, "billing")] };
+			const refused = await send("POST", "/projects/@root/api/milestones", inBilling);
+			expect(refused.status).toBe(400);
+			expect(await refused.text()).toContain("[billing] Several milestones have the title");
+		} finally {
+			await server.stop();
+		}
 	});
 
 	it("archives and restores a workspace milestone with its links and leaves the projects unchanged", async () => {

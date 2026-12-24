@@ -1,6 +1,6 @@
 import { DEFAULT_DECISION_STATUSES } from "../../constants/index.ts";
 import type { DuplicateRepairPlan, DuplicateRepairResult } from "../../core/duplicate-task-repair.ts";
-import type { MilestoneRow } from "../../core/milestone-progress.ts";
+import type { ArchivedMilestoneRow, MilestoneRow } from "../../core/milestone-progress.ts";
 import {
 	type DemotionFailureCause,
 	type MutationProgressState,
@@ -987,13 +987,19 @@ export class ApiClient {
 		return response.json();
 	}
 
-	async createMilestone(title: string, description?: string, dueDate?: string): Promise<Milestone> {
+	/** `linkedProjects` are the choices of the field "Projects", see `projectField` (workspace-milestones.ts). */
+	async createMilestone(
+		title: string,
+		description?: string,
+		dueDate?: string,
+		linkedProjects?: string[],
+	): Promise<Milestone> {
 		const response = await this.fetchLive(`${API_BASE}/milestones`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title, description, dueDate }),
+			body: JSON.stringify({ title, description, dueDate, linkedProjects }),
 		});
 		if (!response.ok) {
 			const data = await response.json().catch(() => ({}));
@@ -1002,17 +1008,19 @@ export class ApiClient {
 		return response.json();
 	}
 
+	/** Without `linkedProjects`, the milestone keeps its links. */
 	async updateMilestone(
 		id: string,
 		title: string,
 		dueDate?: string | null,
+		linkedProjects?: string[],
 	): Promise<{ success: boolean; milestone?: Milestone | null; message?: string }> {
 		const response = await this.fetchLive(`${API_BASE}/milestones/${encodeURIComponent(id)}`, {
 			method: "PUT",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ title, dueDate }),
+			body: JSON.stringify({ title, dueDate, linkedProjects }),
 		});
 		if (!response.ok) {
 			const data = await response.json().catch(() => ({}));
@@ -1129,6 +1137,12 @@ export class ApiClient {
 	async fetchWorkspaceMilestones(scopeId?: string): Promise<MilestoneRow[]> {
 		const query = scopeId ? `?${new URLSearchParams({ scope: scopeId })}` : "";
 		return this.fetchJson<MilestoneRow[]>(`/workspace/api/milestones${query}`);
+	}
+
+	/** The rows of `backlog milestone list --archived` for the same workspace. */
+	async fetchArchivedWorkspaceMilestones(scopeId?: string): Promise<ArchivedMilestoneRow[]> {
+		const query = new URLSearchParams({ archived: "true", ...(scopeId && { scope: scopeId }) });
+		return this.fetchJson<ArchivedMilestoneRow[]>(`/workspace/api/milestones?${query}`);
 	}
 
 	async checkStatus(): Promise<InitializationStatus> {

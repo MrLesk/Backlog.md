@@ -84,6 +84,13 @@ function parseOptionalBoolean(value: unknown): boolean | undefined {
 	return undefined;
 }
 
+/** The projects a milestone is linked to, or undefined when the request does not change them. */
+function parseLinkedProjects(value: unknown): string[] | undefined {
+	if (value === undefined) return undefined;
+	if (Array.isArray(value) && value.every((project) => typeof project === "string" && project.trim())) return value;
+	throw new MilestoneOperationError("linkedProjects must be a list of projects.", "VALIDATION_ERROR");
+}
+
 export interface ProjectSocketData {
 	project: BrowserProject;
 	overview: boolean;
@@ -937,7 +944,12 @@ export class BrowserProject {
 
 	private async handleCreateMilestone(req: Request): Promise<Response> {
 		try {
-			const body = (await req.json()) as { title?: string; description?: string; dueDate?: unknown };
+			const body = (await req.json()) as {
+				title?: string;
+				description?: string;
+				dueDate?: unknown;
+				linkedProjects?: unknown;
+			};
 			const title = body.title?.trim();
 
 			if (!title) {
@@ -950,6 +962,7 @@ export class BrowserProject {
 				name: title,
 				description: body.description,
 				dueDate: dueDate.value ?? undefined,
+				linkProjects: parseLinkedProjects(body.linkedProjects),
 			});
 			this.broadcastDataUpdated("milestones");
 			return Response.json(result.milestone, { status: 201 });
@@ -973,11 +986,12 @@ export class BrowserProject {
 				return Response.json({ error: "Milestone title is required" }, { status: 400 });
 			}
 
-			const result = await new MilestoneHandlers(this.core).renameMilestone({
+			const result = await new MilestoneHandlers(this.core).editMilestone({
 				from: milestoneId,
 				to: title,
 				updateTasks,
 				dueDate: "dueDate" in body ? (dueDate.value ?? null) : undefined,
+				linkedProjects: parseLinkedProjects(body.linkedProjects),
 			});
 			this.broadcastDataUpdated("milestones");
 			return Response.json({

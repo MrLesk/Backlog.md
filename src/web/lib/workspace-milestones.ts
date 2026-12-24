@@ -1,22 +1,28 @@
 /**
- * The milestones of the page All tasks, which are the rows of `backlog milestone list` for the open workspace. The core
- * decides which tasks belong to a milestone (src/core/milestone-progress.ts). This file finds the tasks and projects of
- * the page that the rows name, for the milestone filter, its value in the address and the milestone lanes.
+ * The milestones of the pages All tasks and All milestones, which are the rows of `backlog milestone list` for the open
+ * workspace. The core decides which tasks belong to a milestone (src/core/milestone-progress.ts). This file finds the
+ * tasks and projects of the page that the rows name: for the milestone filter, its value in the address and the
+ * milestone lanes of All tasks, and for the project names and the projects to link of All milestones.
  */
 
 import { laneKeyFromMilestone, type MilestoneLane } from "../../core/milestone-lanes.ts";
 import { milestoneProgress } from "../../core/milestone-lifecycle.ts";
-import type { MilestoneRow } from "../../core/milestone-progress.ts";
+import type { LinkedMilestoneRow, MilestoneRow } from "../../core/milestone-progress.ts";
 import { projectReference, splitProjectReference } from "../../utils/record-reference.ts";
+import { relativeLineageLabel } from "../../utils/subproject-tree.ts";
 import { milestoneKey } from "../utils/milestones.ts";
 import type { WorkspaceProjectView, WorkspaceTaskRow } from "./workspace-overview.ts";
 
-export interface WorkspaceMilestone {
+/** How the pages of the workspace name a milestone, next to its title. */
+export interface MilestoneName {
 	/** Its value in the address: `m-0` for a milestone of the open workspace, `web::m-0` for one of another project. */
 	reference: string;
-	title: string;
 	/** The project to name after the title. A milestone of the open workspace needs none. */
 	project?: { id: string; name: string };
+}
+
+export interface WorkspaceMilestone extends MilestoneName {
+	title: string;
 	progress: number;
 	isCompleted: boolean;
 	/** The tasks it counts, also those of its linked milestones; see workspaceTaskKey. */
@@ -35,35 +41,50 @@ function workspaceTaskKey(projectId: string, taskId: string): string {
 	return `${projectId}:${taskId}`;
 }
 
-/** `workspaceId` is the project whose page is open: `.` for the workspace root, or the key of a nested workspace. */
+/** Names a project of the page as the project filter of All tasks does. */
+function projectNamer(projects: WorkspaceProjectView[], scopeId?: string) {
+	const byId = new Map(projects.map((project) => [project.id, project]));
+	return (project: WorkspaceProjectView) => relativeLineageLabel(project, scopeId, byId);
+}
+
+/** The projects the page can show. Two projects can have the same key, but each one has its own tree path. */
+function projectsByTreePath(projects: WorkspaceProjectView[]): Map<string, WorkspaceProjectView> {
+	return new Map(
+		projects.filter((project) => !project.error).map((project) => [project.treePath ?? project.id, project]),
+	);
+}
+
+/**
+ * Names the milestones of rows. `projects` are the projects of the page, and `scopeId` is the nested workspace it shows,
+ * if any. A row of a project that the page cannot show has no name.
+ */
+export function milestoneNamer(projects: WorkspaceProjectView[], scopeId?: string) {
+	const projectAt = projectsByTreePath(projects);
+	const projectName = projectNamer(projects, scopeId);
+	return ({ treePath, id }: { treePath: string; id: string }): MilestoneName | undefined => {
+		const project = projectAt.get(treePath);
+		if (!project) return undefined;
+		const owner = project.id === (scopeId ?? ".") ? undefined : { id: project.id, name: projectName(project) };
+		return { reference: projectReference(owner?.id, id), project: owner };
+	};
+}
+
 export function readWorkspaceMilestones(
 	rows: MilestoneRow[],
 	projects: WorkspaceProjectView[],
-	projectName: (project: WorkspaceProjectView) => string,
-	workspaceId: string,
+	scopeId?: string,
 ): WorkspaceMilestones {
-	// The key of a project the page cannot show can be the key of another project too. Its tree path is its own.
-	const projectAt = new Map(
-		projects.filter((project) => !project.error).map((project) => [project.treePath ?? project.id, project]),
-	);
+	const projectAt = projectsByTreePath(projects);
+	const nameOf = milestoneNamer(projects, scopeId);
 	const toMilestone = (row: MilestoneRow): WorkspaceMilestone[] => {
-		const project = projectAt.get(row.treePath);
-		if (!project) return [];
-		const owner = project.id === workspaceId ? undefined : { id: project.id, name: projectName(project) };
+		const name = nameOf(row);
+		if (!name) return [];
 		const taskKeys = row.tasks.flatMap(({ treePath, ids }) => {
 			const taskProject = projectAt.get(treePath);
 			return taskProject ? ids.map((id) => workspaceTaskKey(taskProject.id, id)) : [];
 		});
-		return [
-			{
-				reference: projectReference(owner?.id, row.id),
-				title: row.title,
-				project: owner,
-				progress: row.progress,
-				isCompleted: row.isCompleted,
-				taskKeys: new Set(taskKeys),
-			},
-		];
+		const { title, progress, isCompleted } = row;
+		return [{ ...name, title, progress, isCompleted, taskKeys: new Set(taskKeys) }];
 	};
 	return { listed: rows.flatMap(toMilestone), linked: rows.flatMap(linkedRows).flatMap(toMilestone) };
 }
@@ -126,4 +147,54 @@ export function buildWorkspaceMilestoneLanes(rows: WorkspaceTaskRow[], listed: W
 			// Two projects can use the same milestone ID, so the lanes of a workspace use the reference as ID.
 			return { key, milestone: { id: reference, title }, tasks, progress, isCompleted };
 		});
+}
+
+/** The field "Projects" of the milestone dialog. */
+export interface ProjectField {
+	choices: ProjectChoice[];
+	/** The values of the choices that the milestone is linked to. */
+	linked: string[];
+}
+
+export interface ProjectChoice {
+	/** Names the project in a request. */
+	value: string;
+	/** The project's key, for its color. */
+	id: string;
+	name: string;
+}
+
+/**
+ * The projects that a milestone of the open workspace can be linked to, and those it is linked to, also when the link is
+ * broken. `links` are the linked milestones of its row.
+ *
+ * The server finds a project in the workspace that owns the milestone. There, a key or a tree path can name another
+ * project than on this page: `shop/web` is `web` in the workspace `shop`. The folder of a project is the same in both,
+ * so the folder names it. Only a link to a project that is not in the workspace any more has no folder, so its key is
+ * used.
+ */
+export function projectField(
+	projects: WorkspaceProjectView[],
+	scopeId?: string,
+	links: LinkedMilestoneRow[] = [],
+): ProjectField {
+	const projectName = projectNamer(projects, scopeId);
+	const projectOf = (link: LinkedMilestoneRow) => projects.find((project) => project.treePath === link.treePath);
+	const linkedProjects = new Set(links.map(projectOf));
+	// Two levels can have a project with the same key. A page of a nested workspace has both among its projects.
+	const isBelowScope = ({ ancestors }: WorkspaceProjectView) => ancestors?.some(({ id }) => id === scopeId);
+	const isOfAnotherLevel = (project: WorkspaceProjectView) =>
+		!isBelowScope(project) && projects.some((other) => other.id === project.id && isBelowScope(other));
+	const canBeLinked = (project: WorkspaceProjectView) =>
+		!project.error && project.id !== (scopeId ?? ".") && !isOfAnotherLevel(project);
+	const choices = projects
+		.filter((project) => linkedProjects.has(project) || canBeLinked(project))
+		.map((project) => ({ value: project.path, id: project.id, name: projectName(project) }));
+	const withoutProject = links
+		.filter((link) => !projectOf(link))
+		.map(({ subproject, projectName: name }) => ({ value: subproject, id: subproject, name }));
+	return {
+		choices: [...choices, ...withoutProject],
+		linked: links.map((link) => projectOf(link)?.path ?? link.subproject),
+	};
 }

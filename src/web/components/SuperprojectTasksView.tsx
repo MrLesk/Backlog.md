@@ -143,7 +143,7 @@ function WorkspaceMilestoneFilter({
 			label={t("tasks.filterByMilestone")}
 			value={value}
 			choices={[
-				{ value: "", label: t("superproject.allMilestones") },
+				{ value: "", label: t("nav.allMilestones") },
 				{ value: NO_MILESTONE, label: t("tasks.noMilestone"), dividerAfter: true },
 				...active.map((milestone, index) => ({
 					...toChoice(milestone),
@@ -275,18 +275,18 @@ export default function SuperprojectTasksView({
 		return list;
 	}, [activeProjects]);
 
-	const milestoneRows = useWorkspaceMilestones(projects, scopeId);
-	const workspaceId = scopeId ?? ".";
-	const milestones = useMemo(() => {
-		const projectName = (project: WorkspaceProjectView) => relativeLineageLabel(project, scopeId, byId);
-		return readWorkspaceMilestones(milestoneRows ?? [], projects, projectName, workspaceId);
-	}, [milestoneRows, projects, scopeId, byId, workspaceId]);
+	const { rows: milestoneRows, error: milestonesError } = useWorkspaceMilestones(projects, scopeId);
+	const milestones = useMemo(
+		() => readWorkspaceMilestones(milestoneRows ?? [], projects, scopeId),
+		[milestoneRows, projects, scopeId],
+	);
 	const milestoneInAddress = searchParams.get("milestone")?.trim() ?? "";
-	const selectedMilestone = findWorkspaceMilestone(milestones, milestoneInAddress, workspaceId);
+	const selectedMilestone = findWorkspaceMilestone(milestones, milestoneInAddress, scopeId ?? ".");
 	const milestoneFilter = milestoneInAddress === NO_MILESTONE ? NO_MILESTONE : (selectedMilestone?.reference ?? "");
 	const hasLanes = layout === "board" && laneMode === "milestone";
-	// Until the milestones are loaded, every task would seem to have none.
-	const isWaitingForMilestones = milestoneRows === undefined && (milestoneInAddress !== "" || hasLanes);
+	// Until the milestones are loaded, every task would seem to have none. The page works without them, so a failed
+	// request must not hide its tasks.
+	const isWaitingForMilestones = !milestoneRows && !milestonesError && (milestoneInAddress !== "" || hasLanes);
 
 	const filtered = useMemo(() => {
 		if (isWaitingForMilestones) return [];

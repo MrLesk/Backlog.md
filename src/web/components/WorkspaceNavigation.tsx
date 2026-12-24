@@ -8,6 +8,7 @@ import type { TranslationKey } from "../i18n";
 import { projectPageBase } from "../lib/workspace";
 import type { WorkspaceProjectView } from "../lib/workspace-overview";
 import { ProjectMark } from "./ProjectMark";
+import { MilestoneIcon } from "./ui/icons";
 
 const recordPages: Array<{ labelKey: TranslationKey; path: string; icon: string }> = [
 	{ labelKey: "nav.allDocs", path: "/documentation", icon: "M4 2h5l3 3v9H4z M9 2v3h3 M6 8h4 M6 10h4" },
@@ -138,6 +139,7 @@ function ScopedSuperprojectLinks({
 	const base = projectPageBase(scopeId);
 	const inScopeOverview = !workspaceRecords && (pathname === base || pathname === `${base}/`);
 	const inScopeTasks = !workspaceRecords && pathname === `${base}/tasks`;
+	const inScopeMilestones = !workspaceRecords && pathname === `${base}/milestones`;
 	const inScopeArch = !workspaceRecords && pathname === `${base}/architecture`;
 	const inScopeStats = !workspaceRecords && pathname === `${base}/statistics`;
 	const subRow =
@@ -166,6 +168,15 @@ function ScopedSuperprojectLinks({
 				>
 					<span>{t("nav.allTasks")}</span>
 					{openTasks > 0 && <span className="ml-auto font-mono text-[11px] text-ink-3">{openTasks}</span>}
+				</a>
+			</li>
+			<li>
+				<a
+					href={`${base}/milestones`}
+					aria-current={inScopeMilestones ? "page" : undefined}
+					className={subRow + (inScopeMilestones ? activeSubRow : "")}
+				>
+					<span>{t("nav.allMilestones")}</span>
 				</a>
 			</li>
 			{recordPages.map(({ labelKey, path }) => (
@@ -213,6 +224,8 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 
 	const inTopOverview = !workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/";
 	const inAllTasks = !workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/tasks";
+	const inAllMilestones =
+		!workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/milestones";
 	const inArchitecture =
 		!workspace.selectedId && !workspace.scopeId && !workspaceRecords && pathname === "/architecture";
 	const inStatistics =
@@ -368,6 +381,16 @@ export default function WorkspaceNavigation({ collapsed, children }: WorkspaceNa
 				{!collapsed && totalOpenTasks > 0 && (
 					<span className="ml-auto font-mono text-[11.5px] text-ink-3">{totalOpenTasks}</span>
 				)}
+			</a>
+
+			<a
+				href="/milestones"
+				aria-current={inAllMilestones ? "page" : undefined}
+				title={t("nav.allMilestones")}
+				className={row + (inAllMilestones ? activeRow : "")}
+			>
+				<MilestoneIcon />
+				<span className={collapsed ? "sr-only" : ""}>{t("nav.allMilestones")}</span>
 			</a>
 
 			{recordPages.map(({ labelKey, path, icon }) => {

@@ -288,13 +288,13 @@ describe("workspace browser server", () => {
 	});
 
 	it("sends a page address without a project to the Overview and keeps JSON errors for API addresses", async () => {
-		for (const address of ["/docs", "/milestones", "/settings", "/workspace/settings", "/workspace/drafts"]) {
+		for (const address of ["/docs", "/settings", "/workspace/settings", "/workspace/drafts"]) {
 			const response = await fetch(origin + address, { redirect: "manual" });
 			expect(response.status).toBe(302);
 			expect(response.headers.get("location")).toBe("/");
 		}
 		expect((await fetch(`${origin}/docs`, { method: "HEAD", redirect: "manual" })).status).toBe(302);
-		for (const address of ["/statistics", "/workspace/decisions/decision-1"]) {
+		for (const address of ["/statistics", "/milestones", "/workspace/decisions/decision-1"]) {
 			const page = await fetch(origin + address, { redirect: "manual" });
 			expect(page.status).toBe(200);
 			expect(page.headers.get("content-type")).toContain("text/html");
