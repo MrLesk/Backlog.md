@@ -49,7 +49,7 @@ async function printMilestones(
 	showCompleted: boolean,
 	{ outputMode, listWindow }: ListExecutionMode,
 ): Promise<void> {
-	const { active, completed } = await listMilestones(scope, { showCompleted });
+	const { active, completed } = await listMilestones(scope);
 	const milestones = showCompleted ? [...active, ...completed] : active;
 	if (outputMode === "json") {
 		const page = selectListWindow(milestones, listWindow);

@@ -172,6 +172,10 @@ describe("milestones of a workspace", () => {
 	it("lists completed work under the workspace milestone and shows archived and broken links with the reason", async () => {
 		await milestonesOf("platform").addMilestone({ name: "Release 1.0", linkProjects: ["web", "shop", "billing"] });
 		await addTasks("platform/web", "m-0", ["Done"]);
+		// The release is complete. Shop and billing have no tasks, but they are not active milestones of their own.
+		for (const flags of [[], ["--show-completed"]]) {
+			expect(await linesOf("milestone", "list", ...flags)).toContain("Active milestones (0):");
+		}
 		await addTasks("platform/shop", "m-0", ["Done"]);
 		await addTasks("billing", "m-0", ["To Do"]);
 		await milestonesOf("platform/web").archiveMilestone({ name: "m-0" });
@@ -232,10 +236,10 @@ describe("milestones of a workspace", () => {
 		const base = await headCommit();
 		const renamed = await linesOf("milestone", "rename", "Release 1.0", "Release 2.0", "--due-date", "2027-03-01");
 		expect(renamed.slice(-4)).toEqual([
-			'[web] m-0: renamed to "Release 2.0", keeps its own due date (2027-02-01).',
+			'[web] m-0: renamed to "Release 2.0", keeps its due date (2027-02-01).',
 			'[shop] m-0: renamed to "Release 2.0", due date changed to 2027-03-01.',
 			'[shop/web] m-0: renamed to "Release 2.0", due date changed to 2027-03-01.',
-			'[billing] m-0: keeps its own title "Invoices", due date changed to 2027-03-01.',
+			'[billing] m-0: keeps its title "Invoices", due date changed to 2027-03-01.',
 		]);
 		expect(await milestoneTitles("platform")).toEqual(["m-0 Release 2.0 2027-03-01"]);
 		expect(await milestoneTitles("platform/web")).toEqual(["m-0 Release 2.0 2027-02-01"]);

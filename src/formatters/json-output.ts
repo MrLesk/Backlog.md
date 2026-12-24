@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
-import type { LinkedMilestoneRow, MilestoneProgressRow, MilestoneRow } from "../core/milestone-progress.ts";
+import type { LinkedMilestoneRow, MilestoneRow } from "../core/milestone-progress.ts";
 import type { RankedTaskGroup, StatisticsSection, StatisticsSnapshot } from "../core/statistics.ts";
 import {
 	getAcceptanceCriteriaProgressCounts,
@@ -370,13 +370,13 @@ function linkedMilestonesJson(links: LinkedMilestoneRow[]): Pick<MilestoneMetada
 	return links.length > 0 ? { linkedMilestones: links.map(toLinkedMilestoneJson) } : {};
 }
 
-/** A milestone in `milestone list --archived`, which shows no progress of its own. */
+/** A milestone in `milestone list --archived`, which shows no progress for the archived milestone itself. */
 export function toMilestoneMetadataJson(milestone: MilestoneRow): MilestoneMetadataJson {
 	const { id, title, dueDate, linkedMilestones } = milestone;
 	return { id, title, dueDate: dueDate ?? null, ...linkedMilestonesJson(linkedMilestones) };
 }
 
-export function toMilestoneSummaryJson(milestone: MilestoneProgressRow): MilestoneSummaryJson {
+export function toMilestoneSummaryJson(milestone: MilestoneRow): MilestoneSummaryJson {
 	const { id, title, dueDate, total, doneCount, progress, isCompleted, linkedMilestones } = milestone;
 	const summary = { id, title, dueDate: dueDate ?? null, total, doneCount, progress, isCompleted };
 	return { ...summary, ...linkedMilestonesJson(linkedMilestones) };

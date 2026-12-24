@@ -5,7 +5,7 @@
  * after the project tag (and, in `search`, the record type), so a row shows the same facts at both
  * levels.
  */
-import type { MilestoneProgressRow, MilestoneRow } from "../core/milestone-progress.ts";
+import type { MilestoneRow } from "../core/milestone-progress.ts";
 import type {
 	Decision,
 	DecisionSearchResult,
@@ -34,7 +34,7 @@ export function formatDraftListRow(draft: Task): string {
 }
 
 /** A row of `milestone list`, or of a linked milestone, which can be archived. */
-export function formatMilestoneListRow(milestone: MilestoneProgressRow): string {
+export function formatMilestoneListRow(milestone: MilestoneRow): string {
 	const { id, title, doneCount, total, dueDate, archived } = milestone;
 	const due = dueDate ? `, due ${formatUtcDateForDisplay(dueDate)}` : "";
 	return `${id}: ${title} (${doneCount}/${total} done${due}${archived ? ", archived" : ""})`;

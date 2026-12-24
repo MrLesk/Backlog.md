@@ -15,17 +15,34 @@ import { milestoneKey } from "./milestone-lifecycle.ts";
 
 /** One entry of `project_milestones`. */
 export interface MilestoneLink {
-	/** The project's key and tree path in the workspace that owns the link. */
+	/** The same for every link to one milestone, see {@link milestoneLinkKey}. */
+	key: string;
+	/** The project's key in the workspace that owns the link. */
 	projectKey: string;
+	/** The project's path in the workspace tree. */
 	treePath: string;
 	milestoneId: string;
 	/** Missing when the workspace has no project with that key. */
 	project?: WorkspaceProject;
 	target: LinkTarget;
+	/** The links of the linked milestone, when its project is a workspace too. */
+	links: MilestoneLink[];
 }
 
 /** The linked milestone, or why the link cannot be followed. */
 type LinkTarget = { root: string; milestone: Milestone; archived: boolean } | { error: string };
+
+interface ReadLinksOptions {
+	/** The tree path of the workspace that owns the links. The tree paths of its projects start with it. */
+	ownerPath?: string;
+	/** Fails for a project folder the caller cannot use. The link then has the error and is not followed. */
+	checkProject?: (root: string) => Promise<unknown>;
+}
+
+/** Identifies a milestone by its project folder and ID, wherever it is linked from. */
+export function milestoneLinkKey(root: string, milestoneId: string): string {
+	return `${root}::${milestoneKey(milestoneId)}`;
+}
 
 /** The project a stored link names. A project that cannot be read never hides a readable one with the same key. */
 export function findLinkedProject(projects: WorkspaceProject[], projectKey: string): WorkspaceProject | undefined {
@@ -33,51 +50,63 @@ export function findLinkedProject(projects: WorkspaceProject[], projectKey: stri
 	return sameKey.find((project) => !project.error) ?? sameKey[0];
 }
 
-/** Reads the milestones that `milestone`, a milestone of the project at `ownerRoot`, is linked to. */
+/**
+ * Reads the links of `milestone`, a milestone of the project at `ownerRoot`, each with the links of the milestone it
+ * leads to. `above` holds the milestones on the way down. A link that leads back to one of them is left out, so
+ * links in a circle end.
+ */
 export async function readMilestoneLinks(
 	ownerRoot: string,
-	milestone: Pick<Milestone, "projectMilestones">,
+	milestone: Pick<Milestone, "id" | "projectMilestones">,
+	{ ownerPath = ".", checkProject }: ReadLinksOptions = {},
+	above: string[] = [],
 ): Promise<MilestoneLink[]> {
 	if (!milestone.projectMilestones?.length) return [];
+	const path = [...above, milestoneLinkKey(ownerRoot, milestone.id)];
 	const projects = await resolveSubprojectTree(ownerRoot);
-	return await mapWorkspaceProjects(milestone.projectMilestones, async (reference) => {
+	const links = await mapWorkspaceProjects(milestone.projectMilestones, async (reference) => {
 		const { project: projectKey = "", id: milestoneId } = splitProjectReference(reference);
 		const project = findLinkedProject(projects, projectKey);
-		const treePath = project?.treePath ?? projectKey;
-		return { projectKey, treePath, milestoneId, project, target: await readLinkTarget(project, milestoneId) };
+		const pathInOwner = project?.treePath ?? projectKey;
+		const treePath = ownerPath === "." ? pathInOwner : `${ownerPath}/${pathInOwner}`;
+		const key = milestoneLinkKey(project?.path ?? treePath, milestoneId);
+		if (path.includes(key)) return [];
+		const target = await readLinkTarget(project, milestoneId, checkProject);
+		const links =
+			"error" in target
+				? []
+				: await readMilestoneLinks(target.root, target.milestone, { ownerPath: treePath, checkProject }, path);
+		return [{ key, projectKey, treePath, milestoneId, project, target, links }];
 	});
+	return links.flat();
 }
 
-/**
- * Reads everything `milestone` is linked to, also through the milestones of nested workspaces, each milestone once.
- * The tree paths start at `ownerRoot`.
- */
-export async function readAllMilestoneLinks(
-	ownerRoot: string,
-	milestone: Pick<Milestone, "projectMilestones">,
-	found = new Map<string, MilestoneLink>(),
-	ownerPath = "",
-): Promise<MilestoneLink[]> {
-	for (const link of await readMilestoneLinks(ownerRoot, milestone)) {
-		const { target, milestoneId } = link;
-		const treePath = `${ownerPath}${link.treePath}`;
-		const key = `${link.project?.path ?? treePath}::${milestoneKey(milestoneId)}`;
-		if (found.has(key)) continue;
-		found.set(key, { ...link, treePath });
-		if ("milestone" in target) await readAllMilestoneLinks(target.root, target.milestone, found, `${treePath}/`);
+/** Every link in a tree of links, also below nested workspaces. A milestone with several links to it counts once. */
+export function uniqueMilestoneLinks(links: MilestoneLink[]): MilestoneLink[] {
+	const found = new Map<string, MilestoneLink>();
+	for (const link of links.flatMap((top) => [top, ...uniqueMilestoneLinks(top.links)])) {
+		if (!found.has(link.key)) found.set(link.key, link);
 	}
 	return [...found.values()];
 }
 
-async function readLinkTarget(project: WorkspaceProject | undefined, milestoneId: string): Promise<LinkTarget> {
+async function readLinkTarget(
+	project: WorkspaceProject | undefined,
+	milestoneId: string,
+	checkProject: ReadLinksOptions["checkProject"],
+): Promise<LinkTarget> {
 	if (!project) return { error: "The project is not in this workspace." };
 	if (!existsSync(project.path)) return { error: "The project folder is missing." };
 	if (project.error) return { error: project.error };
 	const files = new FileSystem(project.path);
 	const isLinked = (milestone: Milestone) => milestoneKey(milestone.id) === milestoneKey(milestoneId);
 	const active = (await files.listMilestones()).find(isLinked);
-	if (active) return { root: project.path, milestone: active, archived: false };
-	const archived = (await files.listArchivedMilestones()).find(isLinked);
-	if (archived) return { root: project.path, milestone: archived, archived: true };
-	return { error: "The project has no milestone with this ID." };
+	const milestone = active ?? (await files.listArchivedMilestones()).find(isLinked);
+	if (!milestone) return { error: "The project has no milestone with this ID." };
+	try {
+		await checkProject?.(project.path);
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+	return { root: project.path, milestone, archived: !active };
 }

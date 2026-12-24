@@ -14,7 +14,7 @@ import {
 	milestoneKey,
 	normalizeMilestoneName,
 } from "./milestone-lifecycle.ts";
-import { findLinkedProject, readAllMilestoneLinks } from "./milestone-links.ts";
+import { findLinkedProject, readMilestoneLinks, uniqueMilestoneLinks } from "./milestone-links.ts";
 import { findWorkspaceProject, requireWorkspaceProject } from "./workspace.ts";
 
 export {
@@ -152,8 +152,8 @@ interface PlannedLink {
 	existing?: Milestone;
 }
 
-/** Runs one step of a change over several projects. Its error names the project. */
-async function inProject<T>(treePath: string, step: () => Promise<T>, errorHint = ""): Promise<T> {
+/** Runs one step of a change over several projects and adds the project to its error message. */
+async function withProjectInError<T>(treePath: string, step: () => Promise<T>, errorHint = ""): Promise<T> {
 	try {
 		return await step();
 	} catch (error) {
@@ -173,16 +173,16 @@ function formatTaskIdList(taskIds: string[], limit = 20): string {
 	return `${shown.join(", ")}${suffix}`;
 }
 
-/** Says what a linked milestone takes over from the rename `plan` and what it keeps, because its project changed it. */
+/** Says what a linked milestone takes over from the rename `plan` and what it keeps. */
 function describeLinkedRename(plan: RenamePlan, linkedPlan: RenamePlan): string {
 	const { source, titleChanged, dueDateChanged } = linkedPlan;
 	const outcomes: string[] = [];
 	if (plan.titleChanged) {
-		outcomes.push(titleChanged ? `renamed to "${linkedPlan.title}"` : `keeps its own title "${source.title}"`);
+		outcomes.push(titleChanged ? `renamed to "${linkedPlan.title}"` : `keeps its title "${source.title}"`);
 	}
 	if (plan.dueDateChanged) {
 		const dueDate = linkedPlan.dueDate ? formatUtcDateForDisplay(linkedPlan.dueDate) : "none";
-		outcomes.push(dueDateChanged ? `due date changed to ${dueDate}` : `keeps its own due date (${dueDate})`);
+		outcomes.push(dueDateChanged ? `due date changed to ${dueDate}` : `keeps its due date (${dueDate})`);
 	}
 	return `${outcomes.join(", ")}.`;
 }
@@ -377,7 +377,9 @@ export class MilestoneHandlers {
 				return key === selector.toLowerCase() || (project && findLinkedProject(projects, key) === project);
 			});
 			if (references.length === 0) {
-				messages.push(`${requireWorkspaceProject(projects, selector, root).treePath} is not linked.`);
+				// Refuses a name that is neither linked nor a project of the workspace.
+				const { treePath } = requireWorkspaceProject(projects, selector, root);
+				messages.push(`${treePath} is not linked.`);
 			}
 			for (const reference of references) {
 				const { id } = splitProjectReference(reference);
@@ -458,7 +460,7 @@ export class MilestoneHandlers {
 			}
 			const create = async () =>
 				(await new MilestoneHandlers(new Core(project.path)).addMilestone({ name: title, dueDate })).milestone;
-			const { id } = existing ?? (await inProject(name, create, FINISH_HINT));
+			const { id } = existing ?? (await withProjectInError(name, create, FINISH_HINT));
 			references.push(projectReference(project.id, id));
 			messages.push(`Linked ${name}: ${existing ? "existing" : "created"} milestone ${id}.`);
 		}
@@ -493,7 +495,7 @@ export class MilestoneHandlers {
 		}
 		const linkedRenames = await this.planLinkedRenames(plan);
 		for (const { treePath, write } of linkedRenames) {
-			if (write) await inProject(treePath, write, FINISH_HINT);
+			if (write) await withProjectInError(treePath, write, FINISH_HINT);
 		}
 		const result = await this.writeRename(plan);
 		return { ...result, message: [result.message, ...linkedRenames.map(({ message }) => message)].join("\n") };
@@ -501,7 +503,8 @@ export class MilestoneHandlers {
 
 	private async planLinkedRenames(plan: RenamePlan): Promise<LinkedRename[]> {
 		const linkedRenames: LinkedRename[] = [];
-		for (const link of await readAllMilestoneLinks(this.core.filesystem.rootDir, plan.source)) {
+		const links = await readMilestoneLinks(this.core.filesystem.rootDir, plan.source);
+		for (const link of uniqueMilestoneLinks(links)) {
 			const { treePath, target } = link;
 			const label = `[${treePath}] ${link.milestoneId}:`;
 			if ("error" in target) {
@@ -516,7 +519,7 @@ export class MilestoneHandlers {
 			const hasOldTitle = milestoneKey(milestone.title) === milestoneKey(plan.source.title);
 			const hasOldDueDate = milestone.dueDate === plan.source.dueDate;
 			const handlers = new MilestoneHandlers(new Core(target.root));
-			const linkedPlan = await inProject(treePath, () =>
+			const linkedPlan = await withProjectInError(treePath, () =>
 				handlers.planRename({
 					from: milestone.id,
 					to: plan.titleChanged && hasOldTitle ? plan.title : milestone.title,

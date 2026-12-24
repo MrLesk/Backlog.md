@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24T19:16:56Z'
-updated_date: '2026-12-24T19:44:51Z'
+updated_date: '2026-12-24T20:06:24Z'
 field_updated_at:
-  content: '2026-12-24T19:44:51.283Z'
   status: '2026-12-24T19:44:51.283Z'
+  content: '2026-12-24T20:06:24.094Z'
 labels: []
 dependencies: []
 references:
@@ -94,12 +94,15 @@ This task covers the command line and the shared core. The browser, the terminal
 <!-- SECTION:NOTES:BEGIN -->
 Decisions made while building:
 - A link is always read with the projects of the workspace that owns the file. Two levels can use the same key for different projects.
-- The list first loads every milestone with its links and then counts, so a milestone shows the same number wherever it appears, links in a circle end, and a milestone on two paths counts once.
+- `readMilestoneLinks` is the only walk over the links. It returns a tree and leaves out a link that leads back to a milestone above it, so links in a circle end. `uniqueMilestoneLinks` returns every link of the tree once. The rename and the progress both use it.
+- The progress follows the links from the milestone it counts, so a milestone shows the same number in every row.
+- A milestone linked from a listed one never has its own row, also when the one above it is completed and not shown.
 - The projects are written before the workspace milestone (add, link and rename). After a failure in the middle, the same command can run again and finish.
 - A milestone with a link that cannot be followed is not complete, because the tasks behind the link are unknown.
 - Archived linked milestones keep their title and due date in a rename. The output names them.
+- `milestone list --archived` also reads the tasks, so it fails where `milestone list` fails, for example in a submodule that is not set up.
 
-Verification: tests over a nested workspace with auto-commit, the full suite, and the compiled build in scratch workspaces with three levels, a project outside the folder, two projects called web, a missing folder, archived and deleted linked milestones, and a project opened alone. The list output of a single project is the same as in 2.0.2 for nine flag combinations.
+Verification: tests over a nested workspace with auto-commit, the full suite, and the compiled build in scratch workspaces with three levels, a project outside the folder, two projects called web, a project shared by two workspaces, two workspaces that list each other, a missing folder, archived and deleted linked milestones, and a project opened alone. The list output of a single project is the same as in 2.0.2 for nine flag combinations.
 
 The test "hard-kills a timed-out Git process group" fails sometimes on this Mac. It fails on main too and does not use the changed code.
 <!-- SECTION:NOTES:END -->

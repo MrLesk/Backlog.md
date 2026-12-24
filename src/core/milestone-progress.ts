@@ -1,9 +1,6 @@
 /**
  * The milestones `milestone list` shows, for one project or for every project of a workspace. The progress of a
  * milestone counts its own tasks and those of every milestone it is linked to (src/core/milestone-links.ts).
- *
- * A milestone can be linked from several places and must show the same number in all of them. So a list first loads
- * every milestone with everything it is linked to (MilestoneReader.load) and only then counts and builds the rows.
  */
 import { DEFAULT_STATUSES } from "../constants/index.ts";
 import type { Milestone, MilestoneBucket } from "../types/index.ts";
@@ -14,7 +11,7 @@ import {
 	milestoneKey,
 	milestoneProgress,
 } from "./milestone-lifecycle.ts";
-import { type MilestoneLink, readMilestoneLinks } from "./milestone-links.ts";
+import { type MilestoneLink, milestoneLinkKey, readMilestoneLinks, uniqueMilestoneLinks } from "./milestone-links.ts";
 import {
 	collectRows,
 	loadReadableScopes,
@@ -36,9 +33,6 @@ export interface MilestoneRow extends RowProject {
 	dueDate?: string;
 	archived: boolean;
 	linkedMilestones: LinkedMilestoneRow[];
-}
-
-export interface MilestoneProgressRow extends MilestoneRow {
 	total: number;
 	doneCount: number;
 	progress: number;
@@ -51,7 +45,7 @@ export interface BrokenMilestoneLinkRow extends RowProject {
 	error: string;
 }
 
-export type LinkedMilestoneRow = MilestoneProgressRow | BrokenMilestoneLinkRow;
+export type LinkedMilestoneRow = MilestoneRow | BrokenMilestoneLinkRow;
 
 /** What a list covers: every project of the workspace, or only the project at `workspace.root` itself. */
 export interface MilestoneListScope {
@@ -59,220 +53,151 @@ export interface MilestoneListScope {
 	ownRecordsOnly: boolean;
 }
 
-/**
- * The rows of `milestone list`. `completed` always has all completed milestones, because the list prints their
- * number. Without `showCompleted` they are not listed, so a milestone linked only to them is a row in `active`.
- */
+/** The rows of `milestone list`. */
 export async function listMilestones(
 	scope: MilestoneListScope,
-	options: { showCompleted: boolean },
-): Promise<{ active: MilestoneProgressRow[]; completed: MilestoneProgressRow[] }> {
-	const reader = await openMilestoneReader(scope);
-	const milestones = await reader.loadAll(await readProjects(scope, (project) => reader.readActive(project)));
-	const isCompleted = (milestone: LoadedMilestone) => reader.countTasks(milestone).isCompleted;
-	const isActive = (milestone: LoadedMilestone) => !isCompleted(milestone);
-	const listed = options.showCompleted ? milestones : milestones.filter(isActive);
-	const toRow = (milestone: LoadedMilestone) => reader.toProgressRow(milestone);
-	return {
-		active: withoutLinked(listed).filter(isActive).map(toRow),
-		completed: withoutLinked(milestones).filter(isCompleted).map(toRow),
-	};
+): Promise<{ active: MilestoneRow[]; completed: MilestoneRow[] }> {
+	const rows = await readRows(scope, { archived: false });
+	return { active: rows.filter((row) => !row.isCompleted), completed: rows.filter((row) => row.isCompleted) };
 }
 
-/** The rows of `milestone list --archived`. They show no progress of their own, so their tasks are not read. */
+/** The rows of `milestone list --archived`. */
 export async function listArchivedMilestones(scope: MilestoneListScope): Promise<MilestoneRow[]> {
-	const reader = await openMilestoneReader(scope);
-	const milestones = await reader.loadAll(await readProjects(scope, readArchived));
-	return withoutLinked(milestones).map((milestone) => reader.toRow(milestone));
+	return await readRows(scope, { archived: true });
 }
 
-/** A milestone of one project. An active one can also be a value that only tasks name, without a milestone file. */
+/** A milestone of a listed project. */
 interface ProjectMilestone extends RowProject {
 	/** The project's folder. */
 	root: string;
-	milestone: Pick<Milestone, "id" | "title" | "dueDate" | "projectMilestones">;
+	milestone: ListedMilestone;
 	archived: boolean;
+	links: MilestoneLink[];
 }
 
-interface LoadedMilestone extends ProjectMilestone {
-	links: (LoadedMilestone | BrokenMilestoneLinkRow)[];
-}
+type ListedMilestone = Pick<Milestone, "id" | "title" | "dueDate" | "projectMilestones">;
 
-async function openMilestoneReader({ workspace }: MilestoneListScope): Promise<MilestoneReader> {
-	return new MilestoneReader(await projectNamer(workspace.namedFrom ?? workspace.root));
-}
-
-/** Reads each project the list covers. In a workspace, a project that cannot be read is left out with a warning. */
-async function readProjects<T>(
+/** In a workspace, a project that cannot be read is left out with a warning. */
+async function readRows(
 	{ workspace, ownRecordsOnly }: MilestoneListScope,
-	read: (project: ReadableSubprojectScope) => Promise<T[]>,
-): Promise<T[]> {
-	if (!ownRecordsOnly) return await collectRows(await loadReadableScopes(workspace), read);
-	const [project] = await loadReadableScopes(workspace, { subprojectFilter: "." });
-	return project ? await read(project) : [];
-}
-
-async function readArchived(project: ReadableSubprojectScope): Promise<ProjectMilestone[]> {
-	const { filesystem } = new Core(project.root);
-	const [archived, config] = await Promise.all([filesystem.listArchivedMilestones(), filesystem.loadConfig()]);
-	const rowProject = toRowProject(project, config?.projectName);
-	return archived.map((milestone) => ({ ...rowProject, root: project.root, milestone, archived: true }));
-}
-
-function toRowProject({ id, treePath, name }: ReadableSubprojectScope, configuredName?: string): RowProject {
-	return { subproject: id, treePath, projectName: name ?? configuredName ?? id };
-}
-
-function isBrokenLink(link: LoadedMilestone | BrokenMilestoneLinkRow): link is BrokenMilestoneLinkRow {
-	return "error" in link;
-}
-
-/** A milestone and every milestone it is linked to, also through nested workspaces, each once. */
-function withLinkedMilestones(milestone: LoadedMilestone, found = new Set<LoadedMilestone>()): Set<LoadedMilestone> {
-	if (found.has(milestone)) return found;
-	found.add(milestone);
-	for (const link of milestone.links) {
-		if (!isBrokenLink(link)) withLinkedMilestones(link, found);
-	}
-	return found;
+	{ archived }: { archived: boolean },
+): Promise<MilestoneRow[]> {
+	const reader = new MilestoneReader(await projectNamer(workspace.namedFrom ?? workspace.root));
+	const read = (project: ReadableSubprojectScope) => reader.readMilestones(project, archived);
+	const projects = await loadReadableScopes(workspace, { subprojectFilter: ownRecordsOnly ? "." : undefined });
+	const milestones = ownRecordsOnly
+		? (await Promise.all(projects.map(read))).flat()
+		: await collectRows(projects, read);
+	return await Promise.all(withoutLinked(milestones).map((milestone) => reader.toRow(milestone)));
 }
 
 /** Leaves out the milestones that are shown below another one of the list. */
-function withoutLinked(milestones: LoadedMilestone[]): LoadedMilestone[] {
-	const shownBelow = new Set<LoadedMilestone>();
+function withoutLinked(milestones: ProjectMilestone[]): ProjectMilestone[] {
+	const shownBelow = new Set<string>();
+	const isShownBelow = ({ root, milestone }: ProjectMilestone) => shownBelow.has(milestoneLinkKey(root, milestone.id));
 	for (const milestone of milestones) {
 		// Two milestones can be linked to each other. Then the first one stays.
-		if (shownBelow.has(milestone)) continue;
-		for (const linked of withLinkedMilestones(milestone)) {
-			if (linked !== milestone) shownBelow.add(linked);
-		}
+		if (isShownBelow(milestone)) continue;
+		for (const { key } of uniqueMilestoneLinks(milestone.links)) shownBelow.add(key);
 	}
-	return milestones.filter((milestone) => !shownBelow.has(milestone));
+	return milestones.filter((milestone) => !isShownBelow(milestone));
 }
 
-interface ProjectMilestones {
+interface ProjectRecords {
 	projectName?: string;
-	active: Milestone[];
-	archived: Milestone[];
+	/** As the project lists them on its own. One can also be a value that only tasks name, without a milestone file. */
+	active: ListedMilestone[];
+	archived: ListedMilestone[];
 	/** The project's tasks grouped by milestone. Archived milestones that have tasks have a group too. */
 	buckets: MilestoneBucket[];
 }
 
-/** Loads the milestones of one list, then builds their rows. */
+/** Reads the milestones of one list and builds their rows. */
 class MilestoneReader {
 	/** By project folder, so the tasks of a project are read once. */
-	private readonly projects = new Map<string, ProjectMilestones>();
-	/** By project folder and milestone ID. */
-	private readonly loaded = new Map<string, LoadedMilestone>();
+	private readonly projects = new Map<string, Promise<ProjectRecords>>();
 
 	constructor(private readonly nameProject: Awaited<ReturnType<typeof projectNamer>>) {}
 
-	/** The active milestones of a project, as it lists them on its own. */
-	async readActive(project: ReadableSubprojectScope): Promise<ProjectMilestone[]> {
-		const { projectName, active, archived, buckets } = await this.readProject(project.root);
-		const rowProject = toRowProject(project, projectName);
-		const archivedKeys = new Set(collectArchivedMilestoneKeys(archived, active));
-		return buckets
-			.filter((bucket) => !bucket.isNoMilestone && !archivedKeys.has(bucket.key))
-			.map(({ key, milestone: id, label }) => {
-				const milestone = active.find((candidate) => milestoneKey(candidate.id) === key);
-				return {
-					...rowProject,
-					root: project.root,
-					milestone: { ...milestone, id: id ?? label, title: label },
-					archived: false,
-				};
-			});
-	}
-
-	/** Loads one milestone after the other, so one that is linked from several places is loaded once. */
-	async loadAll(milestones: ProjectMilestone[]): Promise<LoadedMilestone[]> {
-		const loaded: LoadedMilestone[] = [];
-		for (const milestone of milestones) loaded.push(await this.load(milestone));
-		return loaded;
-	}
-
-	private async load(source: ProjectMilestone): Promise<LoadedMilestone> {
-		const key = `${source.root}::${milestoneKey(source.milestone.id)}`;
-		const known = this.loaded.get(key);
-		if (known) return known;
-		const loaded: LoadedMilestone = { ...source, links: [] };
-		// Stored before its links are followed, so links that lead back to this milestone end here.
-		this.loaded.set(key, loaded);
-		for (const link of await readMilestoneLinks(source.root, source.milestone)) {
-			loaded.links.push(await this.loadLink(source, link));
+	async readMilestones(project: ReadableSubprojectScope, archived: boolean): Promise<ProjectMilestone[]> {
+		const { id: subproject, treePath, root } = project;
+		const records = await this.readProject(root);
+		const projectName = project.name ?? records.projectName ?? subproject;
+		const milestones: ProjectMilestone[] = [];
+		for (const milestone of archived ? records.archived : records.active) {
+			const links = await this.readLinks(root, milestone, treePath);
+			milestones.push({ subproject, treePath, projectName, root, milestone, archived, links });
 		}
-		return loaded;
+		return milestones;
 	}
 
-	private async loadLink(
-		owner: ProjectMilestone,
-		{ projectKey, treePath: pathInOwner, milestoneId, project, target }: MilestoneLink,
-	): Promise<LoadedMilestone | BrokenMilestoneLinkRow> {
-		const ownerPath = owner.treePath === "." ? "" : `${owner.treePath}/`;
-		const nameInOwner = { id: projectKey, treePath: `${ownerPath}${pathInOwner}` };
+	async toRow({ root, milestone, links, ...row }: ProjectMilestone): Promise<MilestoneRow> {
+		const { id, title, dueDate } = milestone;
+		const linkedMilestones = await Promise.all(links.map((link) => this.toLinkedRow(link)));
+		return { ...row, id, title, dueDate, linkedMilestones, ...(await this.countTasks(root, milestone)) };
+	}
+
+	private async toLinkedRow(link: MilestoneLink): Promise<LinkedMilestoneRow> {
+		const { project, target, links } = link;
+		const nameInOwner = { id: link.projectKey, treePath: link.treePath };
 		const { id, treePath } = project ? await this.nameProject(project.path, nameInOwner) : nameInOwner;
 		const rowProject = { subproject: id, treePath, projectName: project?.name ?? id };
-		if ("error" in target) return { ...rowProject, id: milestoneId, error: target.error };
-		try {
-			await this.readProject(target.root);
-		} catch (error) {
-			return { ...rowProject, id: milestoneId, error: error instanceof Error ? error.message : String(error) };
+		if ("error" in target) return { ...rowProject, id: link.milestoneId, error: target.error };
+		return await this.toRow({ ...rowProject, ...target, links });
+	}
+
+	/**
+	 * The progress rule. A milestone with a broken link is never complete, because the tasks behind it are unknown.
+	 * It reads the links from this milestone on, because a row inside a circle of links does not have all of them.
+	 */
+	private async countTasks(root: string, milestone: ListedMilestone) {
+		const counted = [{ root, milestone }];
+		let hasBrokenLink = false;
+		for (const { target } of uniqueMilestoneLinks(await this.readLinks(root, milestone))) {
+			if ("error" in target) hasBrokenLink = true;
+			else counted.push(target);
 		}
-		return await this.load({ ...rowProject, ...target });
-	}
-
-	private async readProject(root: string): Promise<ProjectMilestones> {
-		const known = this.projects.get(root);
-		if (known) return known;
-		const core = new Core(root);
-		await core.ensureConfigLoaded();
-		const [tasks, active, archived, config] = await Promise.all([
-			core.queryTasks(),
-			core.filesystem.listMilestones(),
-			core.filesystem.listArchivedMilestones(),
-			core.filesystem.loadConfig(),
-		]);
-		const statuses = config?.statuses ?? [...DEFAULT_STATUSES];
-		const buckets = buildMilestoneBuckets(tasks, active, statuses, { archivedMilestones: archived });
-		const project = { projectName: config?.projectName, active, archived, buckets };
-		this.projects.set(root, project);
-		return project;
-	}
-
-	/** The progress rule. A milestone with a broken link is never complete, because the tasks behind it are unknown. */
-	countTasks(milestone: LoadedMilestone) {
 		let total = 0;
 		let doneCount = 0;
-		let hasBrokenLink = false;
-		for (const counted of withLinkedMilestones(milestone)) {
-			const key = milestoneKey(counted.milestone.id);
-			const bucket = this.projects.get(counted.root)?.buckets.find((candidate) => candidate.key === key);
+		for (const source of counted) {
+			const { buckets } = await this.readProject(source.root);
+			const bucket = buckets.find(({ key }) => key === milestoneKey(source.milestone.id));
 			total += bucket?.total ?? 0;
 			doneCount += bucket?.doneCount ?? 0;
-			hasBrokenLink ||= counted.links.some(isBrokenLink);
 		}
 		const isCompleted = total > 0 && doneCount === total && !hasBrokenLink;
 		return { total, doneCount, progress: milestoneProgress(doneCount, total), isCompleted };
 	}
 
-	/** `above` holds the milestones this row is shown below. One that is linked back to them does not repeat its links. */
-	toRow(loaded: LoadedMilestone, above: LoadedMilestone[] = []): MilestoneRow {
-		const { subproject, treePath, projectName, milestone, archived } = loaded;
-		const links = above.includes(loaded) ? [] : loaded.links;
-		return {
-			subproject,
-			treePath,
-			projectName,
-			id: milestone.id,
-			title: milestone.title,
-			dueDate: milestone.dueDate,
-			archived,
-			linkedMilestones: links.map((link) => (isBrokenLink(link) ? link : this.toProgressRow(link, [...above, loaded]))),
-		};
+	/** A link to a project whose tasks cannot be read counts as broken. */
+	private async readLinks(root: string, milestone: ListedMilestone, ownerPath?: string): Promise<MilestoneLink[]> {
+		return await readMilestoneLinks(root, milestone, { ownerPath, checkProject: (linked) => this.readProject(linked) });
 	}
 
-	toProgressRow(loaded: LoadedMilestone, above: LoadedMilestone[] = []): MilestoneProgressRow {
-		return { ...this.toRow(loaded, above), ...this.countTasks(loaded) };
+	private readProject(root: string): Promise<ProjectRecords> {
+		const records = this.projects.get(root) ?? loadProject(root);
+		this.projects.set(root, records);
+		return records;
 	}
+}
+
+async function loadProject(root: string): Promise<ProjectRecords> {
+	const core = new Core(root);
+	await core.ensureConfigLoaded();
+	const [tasks, milestones, archived, config] = await Promise.all([
+		core.queryTasks(),
+		core.filesystem.listMilestones(),
+		core.filesystem.listArchivedMilestones(),
+		core.filesystem.loadConfig(),
+	]);
+	const statuses = config?.statuses ?? [...DEFAULT_STATUSES];
+	const buckets = buildMilestoneBuckets(tasks, milestones, statuses, { archivedMilestones: archived });
+	const archivedKeys = new Set(collectArchivedMilestoneKeys(archived, milestones));
+	const active = buckets
+		.filter((bucket) => !bucket.isNoMilestone && !archivedKeys.has(bucket.key))
+		.map(({ key, milestone: id, label }) => {
+			const milestone = milestones.find((candidate) => milestoneKey(candidate.id) === key);
+			return { ...milestone, id: id ?? label, title: label };
+		});
+	return { projectName: config?.projectName, active, archived, buckets };
 }
