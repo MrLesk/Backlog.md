@@ -142,6 +142,28 @@ describe("atomic task creation", () => {
 		await rm(dirname(result.recoveryPath), { recursive: true });
 	});
 
+	it("refuses a milestone that does not exist when a terminal editor closes, and keeps the edited copy", async () => {
+		const core = new Core(testDir);
+		await core.createTaskFromInput({ title: "Task" }, false);
+		await core.createTaskFromInput({ title: "Idea", status: "Draft" }, false);
+		core.openEditor = async (path) => {
+			const raw = await Bun.file(path).text();
+			await Bun.write(path, raw.replace("labels: []", "labels: []\nmilestone: m-77"));
+			return true;
+		};
+
+		for (const id of ["TASK-1", "DRAFT-1"]) {
+			const result = await core.editTaskInTui(id, undefined);
+			expect(result).toMatchObject({ changed: false, reason: "unsaved" });
+			expect(result.error).toStartWith('Milestone "m-77" was not found in this project.');
+			if (!result.recoveryPath) throw new Error("Missing recovery copy");
+			expect(await Bun.file(result.recoveryPath).text()).toContain("milestone: m-77");
+			await rm(dirname(result.recoveryPath), { recursive: true });
+		}
+		expect((await core.fs.loadTask("TASK-1"))?.milestone).toBeUndefined();
+		expect((await core.fs.loadDraft("DRAFT-1"))?.milestone).toBeUndefined();
+	});
+
 	it("checks the assignment outside the editor, stamps a confirmed save and preserves raw YAML", async () => {
 		const core = new Core(testDir);
 		await core.createTaskFromInput({ title: "Editor", assignee: ["@original"] }, false);

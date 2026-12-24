@@ -527,24 +527,27 @@ describe("BacklogServer search endpoint", () => {
 		expect(results.some((result) => result.task?.id === created.id)).toBe(true);
 	});
 
+	it("answers a milestone that does not exist with a client error and writes nothing", async () => {
+		const existing = await fetchJson<Task>("/api/tasks", postJson({ title: "Existing", status: "To Do" }));
+		const taskCount = (await filesystem.listTasks()).length;
+		const send = (method: string, path: string, body: unknown) =>
+			fetch(`http://127.0.0.1:${serverPort}${path}`, { ...postJson(body), method });
+
+		for (const response of [
+			await send("POST", "/api/tasks", { title: "Typo", status: "To Do", milestone: "m-77" }),
+			await send("PUT", `/api/tasks/${existing.id}`, { title: "Renamed", milestone: "m-77" }),
+		]) {
+			expect(response.status).toBe(400);
+			expect((await response.json()).error).toStartWith('Milestone "m-77" was not found in this project. Run ');
+		}
+
+		expect(await filesystem.listTasks()).toHaveLength(taskCount);
+		const stored = await filesystem.loadTask(existing.id);
+		expect(stored?.title).toBe("Existing");
+		expect(stored?.milestone).toBeUndefined();
+	});
+
 	it("persists milestone when creating tasks via POST", async () => {
-		const createResponse = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: "Milestone create",
-				status: "To Do",
-				milestone: "m-2",
-			}),
-		});
-		expect(createResponse.ok).toBe(true);
-		const created = (await createResponse.json()) as Task;
-		expect(created.milestone).toBe("m-2");
-
-		const shortId = created.id.replace(/^task-/i, "");
-		const fetched = await fetchJson<Task>(`/api/task/${shortId}`);
-		expect(fetched.milestone).toBe("m-2");
-
 		const milestoneCreate = await fetch(`http://127.0.0.1:${serverPort}/api/milestones`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -554,6 +557,24 @@ describe("BacklogServer search endpoint", () => {
 		});
 		expect(milestoneCreate.status).toBe(201);
 		const createdMilestone = (await milestoneCreate.json()) as { id: string };
+
+		const createResponse = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "Milestone create",
+				status: "To Do",
+				milestone: createdMilestone.id,
+			}),
+		});
+		expect(createResponse.ok).toBe(true);
+		const created = (await createResponse.json()) as Task;
+		expect(created.milestone).toBe(createdMilestone.id);
+
+		const shortId = created.id.replace(/^task-/i, "");
+		const fetched = await fetchJson<Task>(`/api/task/${shortId}`);
+		expect(fetched.milestone).toBe(createdMilestone.id);
+
 		const numericAlias = createdMilestone.id.replace(/^m-/i, "");
 
 		const numericAliasTaskCreate = await fetch(`http://127.0.0.1:${serverPort}/api/tasks`, {

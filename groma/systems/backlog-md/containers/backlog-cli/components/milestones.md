@@ -11,9 +11,6 @@ groma:
     - scanner: typescript
       file: src/utils/milestone-filter.ts
     - scanner: typescript
-      file: src/utils/milestone-storage.ts
-      symbol: resolveMilestoneInputForStorage
-    - scanner: typescript
       file: src/core/milestone-lifecycle.ts
 description: Milestone records, and grouping tasks by milestone
 ---

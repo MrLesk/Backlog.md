@@ -2132,7 +2132,7 @@ describe("The Kanban of a project with milestone lanes", () => {
 			]);
 			const tasks = await loadTasks();
 			expect(tasks.get("Reject codes")?.milestone).toBeUndefined();
-			expect(tasks.get("Print flyers")?.milestone).toBe("Fair");
+			expect(tasks.get("Print flyers")?.milestone).toBe(fair.id);
 			expect(Number(tasks.get("Print flyers")?.ordinal)).toBeLessThan(Number(tasks.get("Clean up logs")?.ordinal));
 		});
 	});

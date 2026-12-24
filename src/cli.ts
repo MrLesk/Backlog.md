@@ -191,7 +191,6 @@ import {
 	readPositiveIntegerOption,
 	selectListWindow,
 } from "./utils/list-window.ts";
-import { resolveMilestoneInputForStorage } from "./utils/milestone-storage.ts";
 import {
 	DRAFT_PREFIX,
 	getTaskPrefixError,
@@ -751,14 +750,6 @@ function validateTaskListFlags(options: Record<string, unknown>, mode: "create" 
 		}
 	}
 	return undefined;
-}
-
-async function resolveCliMilestoneInput(core: Core, milestone: string): Promise<string> {
-	const [activeMilestones, archivedMilestones] = await Promise.all([
-		core.filesystem.listMilestones(),
-		core.filesystem.listArchivedMilestones(),
-	]);
-	return resolveMilestoneInputForStorage(milestone, activeMilestones, archivedMilestones);
 }
 
 // Helper function to process multiple AC operations
@@ -1748,7 +1739,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 		'assign one or more @names (comma-separated or repeatable; "" leaves unassigned)',
 		createMultiValueAccumulator(),
 	)
-	.option("-m, --milestone <milestone>", "assign to milestone by ID or title")
+	.option("-m, --milestone <milestone>", "assign to an existing milestone by ID or title")
 	.option("--due-date <date>", "set due date (YYYY-MM-DD)")
 	.option("--ordinal <number>", "set non-negative manual ordering value")
 	.option("--draft", "create in drafts instead of on the board")
@@ -1862,8 +1853,6 @@ addHelpSchema(taskCmd.command("create [title]"), {
 
 		try {
 			const criteria = processAcceptanceCriteriaOptions(options);
-			const milestone =
-				typeof options.milestone === "string" ? await resolveCliMilestoneInput(core, options.milestone) : undefined;
 			const { task, filePath } = await core.createTaskFromInput({
 				title: title ?? "",
 				description: options.description || options.desc ? String(options.description || options.desc) : undefined,
@@ -1881,7 +1870,7 @@ addHelpSchema(taskCmd.command("create [title]"), {
 				priority: options.priority ? String(options.priority) : undefined,
 				type: options.type !== undefined ? String(options.type) : undefined,
 				...(ordinalValue !== undefined ? { ordinal: ordinalValue } : {}),
-				milestone,
+				milestone: options.milestone,
 				implementationPlan: options.plan ? String(options.plan) : undefined,
 				implementationNotes: options.notes ? String(options.notes) : undefined,
 				finalSummary: options.finalSummary ? String(options.finalSummary) : undefined,
@@ -2837,13 +2826,6 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 		return;
 	}
 
-	let milestoneValue: string | null | undefined;
-	if (typeof options.milestone === "string") {
-		milestoneValue = await resolveCliMilestoneInput(core, options.milestone);
-	} else if (options.clearMilestone) {
-		milestoneValue = null;
-	}
-
 	let removeCriteria: number[] | undefined;
 	let checkCriteria: number[] | undefined;
 	let uncheckCriteria: number[] | undefined;
@@ -2936,8 +2918,10 @@ async function performEdit(target: EditCommandTarget, requestedIds: string[] | u
 	if (ordinalValue !== undefined) {
 		editArgs.ordinal = ordinalValue;
 	}
-	if (milestoneValue !== undefined) {
-		editArgs.milestone = milestoneValue;
+	if (typeof options.milestone === "string") {
+		editArgs.milestone = options.milestone;
+	} else if (options.clearMilestone) {
+		editArgs.milestone = null;
 	}
 	if (typeof options.dueDate === "string") {
 		editArgs.dueDate = options.dueDate;
@@ -3128,7 +3112,7 @@ function configureEditCommand(cmd: Command) {
 			createMultiValueAccumulator(),
 		)
 		.option("--clear-assignees", "remove all assignees")
-		.option("-m, --milestone <milestone>", "assign to milestone by ID or title")
+		.option("-m, --milestone <milestone>", "assign to an existing milestone by ID or title")
 		.option("--clear-milestone", "clear milestone assignment")
 		.option("--due-date <date>", "set due date (YYYY-MM-DD)")
 		.option("--clear-due-date", "clear due date")

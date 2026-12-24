@@ -28,6 +28,19 @@ async function setupProject(dir: string, projectName: string): Promise<Core> {
 	return core;
 }
 
+/** Run `backlog <args>` in the test project and return what a caller of the CLI sees. */
+async function backlog(...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+	const result = await $`bun ${[cliPath, ...args]}`.cwd(TEST_DIR).quiet().nothrow();
+	return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+}
+
+/** Store a title or an unknown milestone in a task file, as older versions did, instead of a milestone ID. */
+async function storeMilestoneText(core: Core, taskId: string, milestone: string): Promise<void> {
+	const task = await core.filesystem.loadTask(taskId);
+	if (!task) throw new Error(`Expected ${taskId} to exist`);
+	await core.filesystem.saveTask({ ...task, milestone });
+}
+
 describe("CLI milestone management", () => {
 	beforeEach(async () => {
 		TEST_DIR = createUniqueTestDir("test-cli-milestone-management");
@@ -90,7 +103,7 @@ describe("CLI milestone management", () => {
 
 		await $`bun ${cliPath} milestone add "Release A"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Task A" --milestone "Release A" --plain`.cwd(TEST_DIR).quiet();
-		await core.editTask("task-1", { milestone: "Release A" }, false);
+		await storeMilestoneText(core, "task-1", "Release A");
 
 		const rename = await $`bun ${cliPath} milestone rename "Release A" "Release Prime"`.cwd(TEST_DIR).quiet();
 
@@ -110,7 +123,7 @@ describe("CLI milestone management", () => {
 
 		await $`bun ${cliPath} milestone add "Legacy Release"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Legacy task" --milestone "Legacy Release" --plain`.cwd(TEST_DIR).quiet();
-		await core.editTask("task-1", { milestone: "Legacy Release" }, false);
+		await storeMilestoneText(core, "task-1", "Legacy Release");
 
 		const rename = await $`bun ${cliPath} milestone rename "Legacy Release" "Renamed Release" --no-update-tasks`
 			.cwd(TEST_DIR)
@@ -132,7 +145,8 @@ describe("CLI milestone management", () => {
 		await $`bun ${cliPath} milestone add "Beta"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Ship it" -m "Release 1.0"`.cwd(TEST_DIR).quiet();
 		await $`bun ${cliPath} task create "Try it" -m Beta`.cwd(TEST_DIR).quiet();
-		await $`bun ${cliPath} task create "Lost milestone" -m m-9`.cwd(TEST_DIR).quiet();
+		await $`bun ${cliPath} task create "Lost milestone"`.cwd(TEST_DIR).quiet();
+		await storeMilestoneText(core, "task-3", "m-9");
 		await $`bun ${cliPath} task create "Plan it" --draft -m "Release 1.0"`.cwd(TEST_DIR).quiet();
 
 		expect(await plainView("task", "view", "TASK-1")).toContain("Milestone: Release 1.0 (m-0)");
@@ -310,26 +324,108 @@ describe("CLI milestone management", () => {
 		expect(await core.filesystem.listArchivedMilestones()).toHaveLength(0);
 	});
 
-	describe("deleting a milestone that tasks and drafts name", () => {
-		/** Run `backlog <args>` in the test project and return what a caller of the CLI sees. */
-		async function backlog(...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-			const result = await $`bun ${[cliPath, ...args]}`.cwd(TEST_DIR).quiet().nothrow();
-			return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-		}
+	describe("saving a milestone that does not exist", () => {
+		const unknownMilestone = (value: string) =>
+			`Milestone "${value}" was not found in this project. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`;
 
+		it("refuses to create a task or draft with it and writes nothing", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+
+			const task = await backlog("task", "create", "Typo", "-m", "m-77");
+			const draft = await backlog("task", "create", "Typo", "--draft", "-m", "Betta");
+
+			expect(task).toEqual({ exitCode: 1, stdout: "", stderr: `${unknownMilestone("m-77")}\n` });
+			expect(draft).toEqual({ exitCode: 1, stdout: "", stderr: `${unknownMilestone("Betta")}\n` });
+			expect(await core.filesystem.listTasks()).toEqual([]);
+			expect(await core.filesystem.listDrafts()).toEqual([]);
+		});
+
+		it("refuses to edit a task or draft with it and writes nothing", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "On the board", "-m", "Beta");
+			await backlog("task", "create", "Idea", "--draft", "-m", "Beta");
+			const files = [
+				(await core.filesystem.loadTask("task-1"))?.filePath ?? "",
+				(await core.filesystem.loadDraft("draft-1"))?.filePath ?? "",
+			];
+			const readFiles = () => Promise.all(files.map((file) => Bun.file(file).text()));
+			const before = await readFiles();
+
+			for (const [command, id] of [
+				["task", "1"],
+				["draft", "1"],
+			] as const) {
+				const edit = await backlog(command, "edit", id, "-m", "m-77", "--priority", "high");
+				expect(edit.exitCode).toBe(1);
+				expect(edit.stderr).toContain(unknownMilestone("m-77"));
+			}
+			expect(await readFiles()).toEqual(before);
+		});
+
+		it("names the milestones that share a title, and accepts the ID of one of them", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+			// `milestone add` refuses a second Beta, but a merge can bring in a file with the same title.
+			await writeFile(join(TEST_DIR, "backlog", "milestones", "m-5 - beta.md"), "---\nid: m-5\ntitle: Beta\n---\n");
+
+			const byTitle = await backlog("task", "create", "Which Beta", "-m", "beta");
+			expect(byTitle.exitCode).toBe(1);
+			expect(byTitle.stderr).toBe(
+				'Several milestones have the title "beta": m-0, m-5. Use the ID of the one you mean.\n',
+			);
+
+			expect((await backlog("task", "create", "This Beta", "-m", "5")).exitCode).toBe(0);
+			expect((await core.filesystem.listTasks()).map((task) => task.milestone)).toEqual(["m-5"]);
+		});
+
+		it("keeps a stored one through other edits, and lets it be cleared or replaced", async () => {
+			const core = new Core(TEST_DIR);
+			await backlog("milestone", "add", "Beta");
+			await backlog("task", "create", "Old typo");
+			await storeMilestoneText(core, "task-1", "m-77");
+			const storedMilestone = async () => (await core.filesystem.loadTask("task-1"))?.milestone;
+
+			expect((await backlog("task", "edit", "1", "--title", "Old task")).exitCode).toBe(0);
+			expect(await storedMilestone()).toBe("m-77");
+
+			expect((await backlog("task", "edit", "1", "-m", "Beta")).exitCode).toBe(0);
+			expect(await storedMilestone()).toBe("m-0");
+
+			await storeMilestoneText(core, "task-1", "m-77");
+			expect((await backlog("task", "edit", "1", "--clear-milestone")).exitCode).toBe(0);
+			expect(await storedMilestone()).toBeUndefined();
+		});
+	});
+
+	it("puts the milestone and its tasks back when a rename cannot be committed", async () => {
+		const core = new Core(TEST_DIR);
+		const config = await core.filesystem.loadConfig();
+		if (!config) throw new Error("Expected test project config to exist");
+		await core.filesystem.saveConfig({ ...config, autoCommit: true });
+		await backlog("milestone", "add", "Beta");
+		await backlog("task", "create", "Names it by title", "-m", "Beta");
+		await storeMilestoneText(core, "task-1", "Beta");
+		await $`git add -A`.cwd(TEST_DIR).quiet();
+		await $`git commit -m "Set up the project"`.cwd(TEST_DIR).quiet();
+		await writeFile(join(TEST_DIR, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+		const rename = await backlog("milestone", "rename", "Beta", "Gamma");
+
+		expect(rename.exitCode).toBe(1);
+		expect(rename.stderr).toBe('Failed while finalizing milestone rename "Beta".\n');
+		expect((await core.filesystem.listMilestones()).map((milestone) => milestone.title)).toEqual(["Beta"]);
+		expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe("Beta");
+	});
+
+	describe("deleting a milestone that tasks and drafts name", () => {
 		/** The stored milestone of every task and draft, active or not, by record ID; null when it has none. */
 		async function storedMilestones(core: Core): Promise<Record<string, string | null>> {
 			const { activeTasks, archivedTasks } = await core.filesystem.readWorkingCopyTaskLists();
 			const drafts = [...(await core.filesystem.listDrafts()), ...(await core.filesystem.listArchivedDrafts())];
 			const records = [...activeTasks, ...archivedTasks, ...drafts];
 			return Object.fromEntries(records.map((record) => [record.id, record.milestone ?? null]));
-		}
-
-		/** Store a milestone title in a task file, as older versions did, instead of the milestone ID. */
-		async function storeMilestoneTitle(core: Core, taskId: string, title: string): Promise<void> {
-			const task = await core.filesystem.loadTask(taskId);
-			if (!task) throw new Error(`Expected ${taskId} to exist`);
-			await core.filesystem.saveTask({ ...task, milestone: title });
 		}
 
 		it("removes it from every task and draft that names it by ID or title, so a new milestone with its ID starts empty", async () => {
@@ -342,7 +438,7 @@ describe("CLI milestone management", () => {
 			await backlog("task", "create", "Parked", "-m", "Beta");
 			await backlog("task", "archive", "3");
 			await backlog("task", "create", "Older file");
-			await storeMilestoneTitle(core, "task-4", "Beta");
+			await storeMilestoneText(core, "task-4", "Beta");
 			await backlog("task", "create", "Similar title", "-m", "Beta 2");
 			await backlog("task", "create", "Idea", "--draft", "-m", "Beta");
 			await backlog("task", "create", "Shelved idea", "--draft", "-m", "Beta");
@@ -375,7 +471,7 @@ describe("CLI milestone management", () => {
 			await backlog("milestone", "archive", "m-0");
 			await backlog("milestone", "add", "Beta");
 			await backlog("task", "create", "Planned for the new Beta");
-			await storeMilestoneTitle(core, "task-2", "Beta");
+			await storeMilestoneText(core, "task-2", "Beta");
 
 			const deleted = await backlog("milestone", "delete", "m-0");
 
@@ -393,9 +489,9 @@ describe("CLI milestone management", () => {
 				'---\nid: m-0\ntitle: "Other"\n---\n\n## Description\n\nMilestone: Other\n',
 			);
 			await backlog("task", "create", "Planned for Other");
-			await storeMilestoneTitle(core, "task-2", "Other");
+			await storeMilestoneText(core, "task-2", "Other");
 			await backlog("task", "create", "Planned for Beta by title");
-			await storeMilestoneTitle(core, "task-3", "Beta");
+			await storeMilestoneText(core, "task-3", "Beta");
 
 			const deleted = await backlog("milestone", "delete", "Other");
 
@@ -414,7 +510,7 @@ describe("CLI milestone management", () => {
 			const first = await core.filesystem.findArchivedMilestone("m-0");
 			const remove = first?.milestone.title === "Beta" ? "Other" : "Beta";
 			await backlog("task", "create", "Release work");
-			await storeMilestoneTitle(core, "task-1", remove);
+			await storeMilestoneText(core, "task-1", remove);
 
 			const deleted = await backlog("milestone", "delete", remove);
 			expect(deleted.stdout).toContain(`Deleted archived milestone "${remove}"`);

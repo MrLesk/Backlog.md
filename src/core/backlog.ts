@@ -154,7 +154,7 @@ import {
 	previewDuplicateTaskIdRepair,
 } from "./duplicate-task-repair.ts";
 import { createLaneMilestoneResolver, laneKeyFromMilestone } from "./milestone-lanes.ts";
-import { deletedMilestoneRemover } from "./milestone-lifecycle.ts";
+import { deletedMilestoneRemover, requireMilestoneId } from "./milestone-lifecycle.ts";
 import { attachMutationState, type DemotionFailureCause, type MutationStateKey } from "./mutation-state.ts";
 import { computeRecordBacklinks } from "./record-backlinks.ts";
 import { RecordIds } from "./record-ids.ts";
@@ -1483,6 +1483,16 @@ export class Core {
 		throw new Error(`Invalid status: ${status}. Valid statuses are: ${validStatuses.join(", ")}`);
 	}
 
+	/**
+	 * The milestone ID to store when a task or draft is created or edited, or undefined for a blank value, which
+	 * clears it. The CLI, the terminal UI and the browser all get this check from core, so none of them needs its own.
+	 * A board move does not use it. It takes the milestone of the target lane, see {@link resolveMilestoneAfterDrop}.
+	 */
+	private async normalizeMilestone(value: string | null | undefined): Promise<string | undefined> {
+		if (!value?.trim()) return undefined;
+		return requireMilestoneId(value, await this.fs.listMilestones(), await this.fs.listArchivedMilestones());
+	}
+
 	private async normalizePriority(value: string | undefined): Promise<string | undefined> {
 		if (value === undefined || value.trim() === "") {
 			return undefined;
@@ -2565,6 +2575,7 @@ export class Core {
 
 		const priority = await this.normalizePriority(input.priority);
 		const type = await this.normalizeTaskType(input.type);
+		const milestone = await this.normalizeMilestone(input.milestone);
 		const createdDate = formatUtcTimestamp();
 		if (
 			input.ordinal !== undefined &&
@@ -2639,10 +2650,7 @@ export class Core {
 				...(priority && { priority }),
 				...(type && { type }),
 				...(typeof ordinal === "number" && { ordinal }),
-				...(typeof input.milestone === "string" &&
-					input.milestone.trim().length > 0 && {
-						milestone: input.milestone.trim(),
-					}),
+				...(milestone && { milestone }),
 				...(typeof input.description === "string" && { description: input.description }),
 				...(typeof input.implementationPlan === "string" && { implementationPlan: input.implementationPlan }),
 				...(typeof input.implementationNotes === "string" && { implementationNotes: input.implementationNotes }),
@@ -2924,14 +2932,10 @@ export class Core {
 		}
 
 		if (input.milestone !== undefined) {
-			const normalizedMilestone =
-				input.milestone === null ? undefined : input.milestone.trim().length > 0 ? input.milestone.trim() : undefined;
-			if ((task.milestone ?? undefined) !== normalizedMilestone) {
-				if (normalizedMilestone === undefined) {
-					delete task.milestone;
-				} else {
-					task.milestone = normalizedMilestone;
-				}
+			const milestone = await this.normalizeMilestone(input.milestone);
+			if (task.milestone !== milestone) {
+				if (milestone) task.milestone = milestone;
+				else delete task.milestone;
 				mutated = true;
 			}
 		}
@@ -6133,6 +6137,8 @@ export class Core {
 			if (!taskFilePath) {
 				// Validate the private copy by the same filename rules as the original.
 				const draft = await this.fs.draftReferenceFromPath(copy);
+				// Only a check: the file keeps the milestone as typed.
+				if (draft.task.milestone !== parseTask(before).milestone) await this.normalizeMilestone(draft.task.milestone);
 				const stamped = upsertTaskUpdatedDate(after, formatUtcTimestamp());
 				saved = await this.fs.withDraftLock({ filePath, canonicalId: draft.canonicalId }, async () => {
 					await verifyCheckout();
@@ -6149,6 +6155,8 @@ export class Core {
 				if (!sameField(previous, next, "assignee")) input.assignee = next.assignee;
 				if (!sameField(previous, next, "status")) input.status = await this.requireCanonicalStatus(next.status);
 				if (!sameField(previous, next, "labels")) input.labels = next.labels;
+				// Only a check: the file keeps the milestone as typed.
+				if (next.milestone !== previous.milestone) await this.normalizeMilestone(next.milestone);
 				const dependenciesChanged = JSON.stringify(previous.dependencies) !== JSON.stringify(next.dependencies);
 				const save = async () => {
 					const config = await this.fs.loadConfig();

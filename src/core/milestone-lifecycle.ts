@@ -1,4 +1,5 @@
 import type { Milestone, MilestoneBucket, MilestoneSummary, Task } from "../types/index.ts";
+import { RecordRefusedError } from "../utils/entity-id.ts";
 import { createStatusResolver, isTerminalStatus } from "../utils/terminal-status.ts";
 
 const NO_MILESTONE_KEY = "__none";
@@ -185,6 +186,8 @@ export function findActiveMilestoneByAlias<T extends MilestoneRef>(name: string,
 /**
  * Resolve user or task milestone input (ID, numeric alias, or unique title) to the stored milestone ID.
  * Active milestones take precedence over archived milestones, and ambiguous active titles are left unresolved.
+ * Input that names no milestone comes back as it is, so an old value in a task can still be shown and compared.
+ * To create or edit a task or draft, use {@link requireMilestoneId}.
  */
 export function resolveMilestoneId(
 	value: string | null | undefined,
@@ -227,6 +230,33 @@ export function resolveMilestoneId(
 		findUniqueMilestoneTitleMatch(normalized, archivedMilestones) ??
 		findMilestoneByIdAlias(normalized, archivedMilestones);
 	return archivedMatch?.id ?? normalized;
+}
+
+/**
+ * The milestone ID to save when a task or draft is created or edited. It follows the lookup of
+ * {@link resolveMilestoneId}, but refuses input that does not name exactly one existing milestone.
+ */
+export function requireMilestoneId(
+	value: string,
+	activeMilestones: MilestoneRef[],
+	archivedMilestones: MilestoneRef[],
+): string {
+	const id = resolveMilestoneId(value, activeMilestones, archivedMilestones);
+	if ([...activeMilestones, ...archivedMilestones].some((milestone) => milestone.id === id)) return id;
+
+	const name = normalizeMilestoneName(value);
+	const hasTitle = (milestone: MilestoneRef) => milestoneKey(milestone.title) === milestoneKey(name);
+	const activeMatches = activeMilestones.filter(hasTitle);
+	const matches = activeMatches.length > 0 ? activeMatches : archivedMilestones.filter(hasTitle);
+	if (matches.length > 0) {
+		const ids = matches.map((milestone) => milestone.id).join(", ");
+		throw new RecordRefusedError(
+			`Several milestones have the title "${name}": ${ids}. Use the ID of the one you mean.`,
+		);
+	}
+	throw new RecordRefusedError(
+		`Milestone "${name}" was not found in this project. Run 'backlog milestone list' to see the existing milestones, or 'backlog milestone add "<title>"' to create one.`,
+	);
 }
 
 /**

@@ -35,7 +35,6 @@ import { backgroundRefresh } from "../git/refresh.ts";
 import type { Task } from "../types/index.ts";
 import type { BrowserLoadingState } from "../utils/browser-loading-state.ts";
 import { isAmbiguousIdError } from "../utils/entity-id.ts";
-import { resolveMilestoneInputForStorage } from "../utils/milestone-storage.ts";
 import { getTaskPrefixError, isDraftId } from "../utils/prefix-config.ts";
 import { getValidStatuses } from "../utils/status.ts";
 import { isValidTaskId } from "../utils/task-id.ts";
@@ -116,14 +115,6 @@ export class BrowserProject {
 		this.core = new Core(projectPath, { enableWatchers: !id, workspaceRoot, mountedProject });
 		if (id) this.core.filesystem.pinBacklogDirectory();
 		this.basePath = id ? projectPageBase(id) : "";
-	}
-
-	private async resolveMilestoneInput(milestone: string): Promise<string> {
-		const [activeMilestones, archivedMilestones] = await Promise.all([
-			this.core.filesystem.listMilestones(),
-			this.core.filesystem.listArchivedMilestones(),
-		]);
-		return resolveMilestoneInputForStorage(milestone, activeMilestones, archivedMilestones);
 	}
 
 	private async ensureServicesReady(): Promise<void> {
@@ -522,12 +513,7 @@ export class BrowserProject {
 		}
 
 		try {
-			const createInput = { ...normalized.input };
-			if (typeof createInput.milestone === "string") {
-				createInput.milestone = await this.resolveMilestoneInput(createInput.milestone);
-			}
-
-			const { task: createdTask } = await this.core.createTaskFromInput(createInput);
+			const { task: createdTask } = await this.core.createTaskFromInput(normalized.input);
 			return Response.json(createdTask, { status: 201 });
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) return completionConflict(error);
@@ -603,14 +589,10 @@ export class BrowserProject {
 		if (!normalized.ok) {
 			return Response.json({ error: normalized.error }, { status: 400 });
 		}
-		const updateInput = { ...normalized.input };
-		if (typeof updateInput.milestone === "string") {
-			updateInput.milestone = await this.resolveMilestoneInput(updateInput.milestone);
-		}
 
 		let result: TaskEditResult;
 		try {
-			result = await this.core.editTaskOrDraft(taskId, updateInput);
+			result = await this.core.editTaskOrDraft(taskId, normalized.input);
 		} catch (error) {
 			if (error instanceof TaskCompletionConflict) return completionConflict(error);
 			if (error instanceof TaskAssignmentConflict) {

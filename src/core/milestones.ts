@@ -149,11 +149,17 @@ export class MilestoneHandlers {
 		return await this.core.filesystem.listArchivedMilestones();
 	}
 
+	/**
+	 * Write back what the tasks stored before. This replaces the whole task instead of editing it, because an edit
+	 * stores milestone IDs only, and an old task can store a title.
+	 */
 	private async rollbackTaskMilestones(previousMilestones: Map<string, string | undefined>): Promise<string[]> {
 		const failedTaskIds: string[] = [];
 		for (const [taskId, milestone] of previousMilestones.entries()) {
 			try {
-				await this.core.editTask(taskId, { milestone: milestone ?? null }, false);
+				const task = await this.core.filesystem.loadTask(taskId);
+				if (!task) throw new Error(`Task not found: ${taskId}`);
+				await this.core.updateTask({ ...task, milestone }, false);
 			} catch {
 				failedTaskIds.push(taskId);
 			}
