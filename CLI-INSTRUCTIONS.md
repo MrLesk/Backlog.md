@@ -172,7 +172,7 @@ During periodic cleanup, Archive moves finished tasks to `backlog/completed/` (`
 
 Deleting a task takes two steps: move it off the board with `backlog task archive`, then run `backlog task delete`. Unfinished tasks in `backlog/archive/tasks/` delete without a prompt, while completed records in `backlog/completed/` require `--force` so completed project history is not erased accidentally. Delete permanently removes the file and releases its ID once no other branch or worktree still holds the task, so a later task can receive it. It removes the dependencies and references other tasks and drafts hold to the deleted task and prints the tasks and drafts it changed. A task that is still on the board is not deleted, and neither is a task whose subtasks still exist, as tasks or as drafts.
 
-If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board always keeps its ID.
+If two records claim one task ID, `backlog doctor` reports the pair and `--fix` gives one of them a new ID; a task on the board keeps its ID over a completed or archived one.
 
 ### Workflow history
 
@@ -578,7 +578,7 @@ The four section flags replace content; an empty value clears that section and o
 
 | Action      | Example                                                                                      |
 |-------------|----------------------------------------------------------------------------------------------|
-| Diagnose duplicate IDs & defects | `backlog doctor` (add `--fix` to repair duplicate record IDs while preserving board task IDs) |
+| Diagnose duplicate IDs & defects | `backlog doctor` (includes completed and archived records; add `--fix` to repair duplicate IDs) |
 | Cleanup done tasks | `backlog cleanup` (move old finished tasks to Completed, `backlog/completed/`; asks for an age, so its input and its output must both be an interactive terminal) |
 
 Full help: `backlog --help`
