@@ -95,6 +95,16 @@ export function statisticsRecordLink(
 	return { to: workspacePageAddress(page, scope.scopeId), reloadDocument: WORKSPACE_PAGE_ROUTERS[page] !== "overview" };
 }
 
+/** A link to the tasks of a milestone, on the page of the project that has it. */
+export function statisticsMilestoneLink(
+	{ id, projectId = "." }: Pick<MilestoneStatisticsRow, "id" | "projectId">,
+	scope?: StatisticsRouteScope,
+): StatisticsLinkTarget {
+	const isInScope = !scope?.workspaceMode || projectId === (scope.scopeId ?? ".");
+	if (isInScope) return { to: statisticsTasksHref({ milestone: id }, scope) };
+	return { to: statisticsTasksHref({ milestone: id }, { ...scope, scopeId: projectId }), reloadDocument: true };
+}
+
 /** A link to the decisions that wait for a review: the decision list filtered by status (`DecisionLog` reads it). */
 export function statisticsProposedDecisionsLink(scope?: StatisticsRouteScope): StatisticsLinkTarget {
 	const decisions = statisticsRecordLink("/decisions", scope);
@@ -179,6 +189,15 @@ function refToMinimalTask(ref: StatisticsTaskRef): Task {
 	};
 }
 
+function ProjectChip({ id, name }: { id: string; name?: string }) {
+	return (
+		<span className="inline-flex shrink-0 items-center gap-1 rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+			{id !== "." && <ProjectMark id={id} />}
+			<span>{name ?? id}</span>
+		</span>
+	);
+}
+
 export function RefTaskList({
 	items,
 	statuses,
@@ -220,12 +239,7 @@ export function RefTaskList({
 					</span>
 					<StatusMark status={item.status} statuses={statuses} />
 					<span className="flex min-w-0 items-center gap-2">
-						{showProjectChip && (
-							<span className="inline-flex shrink-0 items-center gap-1 rounded-chip bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
-								<ProjectMark id={item.projectId!} />
-								<span>{item.projectName ?? item.projectId}</span>
-							</span>
-						)}
+						{showProjectChip && <ProjectChip id={item.projectId!} name={item.projectName} />}
 						<TaskLink
 							task={taskObj}
 							overviewProject={overviewProject}
@@ -793,12 +807,15 @@ function MilestoneProgressItem({ row, routeScope }: { row: MilestoneStatisticsRo
 	return (
 		<li className="space-y-2 panel-gutter py-3">
 			<div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-				<Link
-					to={statisticsTasksHref({ milestone: row.id }, routeScope)}
-					className="font-medium text-ink hover:underline focus-ring"
-				>
-					{row.title} <span className="font-mono text-xs text-ink-3">{`(${row.done}/${row.total})`}</span>
-				</Link>
+				<span className="flex min-w-0 items-center gap-2">
+					{routeScope.workspaceMode && row.projectId && <ProjectChip id={row.projectId} name={row.projectName} />}
+					<Link
+						{...statisticsMilestoneLink(row, routeScope)}
+						className="font-medium text-ink hover:underline focus-ring"
+					>
+						{row.title} <span className="font-mono text-xs text-ink-3">{`(${row.done}/${row.total})`}</span>
+					</Link>
+				</span>
 				<span className="flex items-center gap-2 font-mono text-xs">
 					{row.dueDate && <span className="text-ink-3">{row.dueDate}</span>}
 					{row.projectedWeeksRemaining !== null && row.projectedWeeksRemaining > 0 && (
@@ -872,6 +889,8 @@ export function DeliveryAndRigorTabView({
 
 	const populatedMilestones = delivery.milestones.filter((m) => m.total > 0);
 	const emptyMilestones = delivery.milestones.filter((m) => m.total === 0);
+	const emptyMilestoneName = (m: MilestoneStatisticsRow) =>
+		`${workspaceMode ? `[${m.projectName}] ` : ""}${m.title} (${m.id})`;
 	const audit = rigor.finishedCoreLoopAudit;
 
 	return (
@@ -889,7 +908,7 @@ export function DeliveryAndRigorTabView({
 							</ul>
 							{emptyMilestones.length > 0 && (
 								<p className="border-t border-line-soft panel-gutter py-2.5 text-xs text-ink-3">
-									{`No assigned tasks: ${emptyMilestones.map((m) => `${m.title} (${m.id})`).join(", ")}`}
+									{`No assigned tasks: ${emptyMilestones.map(emptyMilestoneName).join(", ")}`}
 								</p>
 							)}
 						</>

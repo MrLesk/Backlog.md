@@ -563,8 +563,10 @@ export function buildDeliveryGridRows(snapshot: StatisticsSnapshot): {
 
 	const emptyMilestoneLabels: string[] = [];
 	for (const m of delivery.milestones) {
+		const projectTag = snapshot.scope.kind === "workspace" ? `[${m.projectId}] ` : "";
+		const label = `${projectTag}${m.title} (${m.id})`;
 		if (m.total === 0) {
-			emptyMilestoneLabels.push(`${m.title} (${m.id})`);
+			emptyMilestoneLabels.push(label);
 			continue;
 		}
 		const forecast =
@@ -584,7 +586,7 @@ export function buildDeliveryGridRows(snapshot: StatisticsSnapshot): {
 			targetId: m.id,
 			projectId: m.projectId ?? "",
 			kind: "MILESTONE",
-			title: `${m.title} (${m.id})`,
+			title: label,
 			progress: `${m.done}/${m.total} (${m.progressPercentage}%)`,
 			forecast,
 			signal: signals.join(" · ") || `${m.ready} ready · ${m.inProgress} active`,

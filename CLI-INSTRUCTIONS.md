@@ -422,7 +422,9 @@ Active milestones (2):
 - A link that cannot be followed, for example because the project folder is missing, stays in the list with the reason. The workspace milestone is not complete until the link works again or is removed.
 - `milestone rename` on a workspace milestone also changes its linked milestones that still have the old title or the old due date. A title or date that a project changed itself stays. Archived linked milestones do not change.
 - `milestone unlink` and archiving, restoring or deleting a workspace milestone change nothing in the projects.
-- The links are stored only in the workspace milestone, as `project_milestones`. The browser, the terminal UI and the other commands do not show them yet and count only the tasks of the milestone's own project. A rename in the browser or the terminal UI also changes linked milestones.
+- In a workspace, `task list -m` and `task flow -m` also read the tasks of the milestones that are linked to the one they find. They use the closest title only when no project has a milestone with exactly this ID or title.
+- In the statistics of a workspace, the row of a milestone counts the tasks of its linked milestones too. Its forecast uses the pace of the projects these tasks are in.
+- The links are stored only in the workspace milestone, as `project_milestones`. Some commands and views, such as `backlog board` and the Milestones tab, do not show them yet and count only the tasks of the milestone's own project. A rename in the browser or the terminal UI also changes linked milestones.
 
 ## Search
 

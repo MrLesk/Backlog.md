@@ -8,6 +8,7 @@ import { canonicalTaskId } from "../utils/task-id.ts";
 import { unansweredQuestions } from "../utils/task-questions.ts";
 import { getTaskTypeValues } from "../utils/task-type-config.ts";
 import { isInitialStatus } from "../utils/terminal-status.ts";
+import { milestoneLinkKey } from "./milestone-lifecycle.ts";
 import { countWaiting } from "./overview.ts";
 import {
 	emptyStageBreakdown,
@@ -18,6 +19,7 @@ import {
 import type {
 	EpicStatisticsRow,
 	MilestoneStatisticsRow,
+	MilestoneTaskSource,
 	PortfolioOwnOpenTasks,
 	ProjectArchetype,
 	ProjectStatisticsInput,
@@ -39,8 +41,10 @@ import { collectStatisticsTasks, compareTaskRefsDeterministically } from "./stat
 import {
 	buildHumanResponseTime,
 	buildTrendSeries,
+	combinedPace,
 	DAY_MS,
 	diffDaysFloor,
+	forecastPace,
 	isDateWithinBounds,
 	mergeTrends,
 	parseDateSafe,
@@ -55,6 +59,7 @@ export type {
 	AgeDistribution,
 	DailyActivityPoint,
 	MilestoneStatisticsRow,
+	MilestoneTaskSource,
 	PortfolioOwnOpenTasks,
 	ProjectArchetype,
 	ProjectStatisticsInput,
@@ -353,92 +358,86 @@ function classifyProjectArchetype(metrics: {
 	};
 }
 
-type MilestoneCounts = Pick<MilestoneStatisticsRow, "total" | "done" | "inProgress" | "ready" | "blocked">;
+/** The tasks of a project by the milestone they name, in lower case. */
+type TasksByMilestone = ReadonlyMap<string, readonly StatisticsTask[]>;
 
-function indexMilestones(rows: readonly StatisticsTask[]) {
-	const byKey = new Map<string, MilestoneCounts>();
-	let unassignedMilestoneOpenCount = 0;
-	for (const { ref, completed, contested, inProgress } of rows) {
-		const key = ref.milestone?.toLowerCase();
-		if (!key) {
-			if (!completed) unassignedMilestoneOpenCount++;
-			continue;
-		}
-		const counts = byKey.get(key) ?? { total: 0, done: 0, inProgress: 0, ready: 0, blocked: 0 };
-		counts.total++;
+function groupByMilestone(rows: readonly StatisticsTask[]): TasksByMilestone {
+	const groups = new Map<string, StatisticsTask[]>();
+	for (const row of rows) {
+		const key = row.ref.milestone?.toLowerCase();
+		if (!key) continue;
+		const group = groups.get(key) ?? [];
+		group.push(row);
+		groups.set(key, group);
+	}
+	return groups;
+}
+
+/** Tasks can name a milestone by ID or title. A title equal to the ID gives the same tasks twice. */
+function tasksOfMilestone(tasks: TasksByMilestone, { id, title }: Pick<Milestone, "id" | "title">): StatisticsTask[] {
+	return [id, title].flatMap((name) => tasks.get(name.trim().toLowerCase()) ?? []);
+}
+
+function countMilestoneTasks(tasks: ReadonlySet<StatisticsTask>) {
+	const counts = { total: tasks.size, done: 0, inProgress: 0, ready: 0, blocked: 0 };
+	for (const { ref, completed, contested, inProgress } of tasks) {
 		if (completed) counts.done++;
 		else if (!contested && ref.isBlocked) counts.blocked++;
 		else if (inProgress) counts.inProgress++;
 		else if (ref.isReady) counts.ready++;
-		byKey.set(key, counts);
 	}
-	return { byKey, unassignedMilestoneOpenCount };
+	return counts;
 }
 
-function milestoneProgress(
-	input: ProjectStatisticsInput,
-	rows: readonly StatisticsTask[],
+/** The row of a milestone. `tasks` are all tasks it counts and `pace` is how many tasks their projects finish per week. */
+function milestoneRow(
+	milestone: { id: string; title: string; dueDate?: string | null },
+	tasks: ReadonlySet<StatisticsTask>,
+	pace: number,
 	now: Date,
-	forecastPace: number,
-) {
-	const { byKey, unassignedMilestoneOpenCount } = indexMilestones(rows);
-	const milestones: MilestoneStatisticsRow[] = (input.milestones ?? []).map((milestone) => {
-		// Tasks can name a milestone by ID or title. A title equal to the ID must count once.
-		const id = milestone.id.trim().toLowerCase();
-		const title = milestone.title.trim().toLowerCase();
-		const byId = byKey.get(id);
-		const byTitle = id === title ? undefined : byKey.get(title);
-		const total = (byId?.total ?? 0) + (byTitle?.total ?? 0);
-		const done = (byId?.done ?? 0) + (byTitle?.done ?? 0);
-		const inProgress = (byId?.inProgress ?? 0) + (byTitle?.inProgress ?? 0);
-		const ready = (byId?.ready ?? 0) + (byTitle?.ready ?? 0);
-		const blocked = (byId?.blocked ?? 0) + (byTitle?.blocked ?? 0);
-		const remaining = Math.max(0, total - done);
-		const progressPercentage = total > 0 ? Math.round((done / total) * 100) : 0;
-		const cleanDue = milestone.dueDate?.trim().slice(0, 10) || null;
-		let daysUntilDue: number | null = null;
-		let isOverdue = false;
-		if (cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
-			const dueParsed = parseDateSafe(cleanDue);
-			if (dueParsed) {
-				daysUntilDue = Math.floor((dueParsed.getTime() - startOfUtcDay(now).getTime()) / DAY_MS);
-				isOverdue = remaining > 0 && daysUntilDue < 0;
-			}
+): MilestoneStatisticsRow {
+	const { total, done, inProgress, ready, blocked } = countMilestoneTasks(tasks);
+	const remaining = Math.max(0, total - done);
+	const progressPercentage = total > 0 ? Math.round((done / total) * 100) : 0;
+	const cleanDue = milestone.dueDate?.trim().slice(0, 10) || null;
+	let daysUntilDue: number | null = null;
+	let isOverdue = false;
+	if (cleanDue && /^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
+		const dueParsed = parseDateSafe(cleanDue);
+		if (dueParsed) {
+			daysUntilDue = Math.floor((dueParsed.getTime() - startOfUtcDay(now).getTime()) / DAY_MS);
+			isOverdue = remaining > 0 && daysUntilDue < 0;
 		}
-		let projectedWeeksRemaining: number | null = null;
-		if (remaining === 0) {
-			projectedWeeksRemaining = 0;
-		} else if (forecastPace > 0) {
-			projectedWeeksRemaining = Number((remaining / forecastPace).toFixed(1));
-		}
-		const atRisk =
-			isOverdue ||
-			(remaining > 0 && blocked / Math.max(1, remaining) >= 0.5) ||
-			(daysUntilDue !== null &&
-				daysUntilDue >= 0 &&
-				projectedWeeksRemaining !== null &&
-				projectedWeeksRemaining * 7 > daysUntilDue);
+	}
+	let projectedWeeksRemaining: number | null = null;
+	if (remaining === 0) {
+		projectedWeeksRemaining = 0;
+	} else if (pace > 0) {
+		projectedWeeksRemaining = Number((remaining / pace).toFixed(1));
+	}
+	const atRisk =
+		isOverdue ||
+		(remaining > 0 && blocked / Math.max(1, remaining) >= 0.5) ||
+		(daysUntilDue !== null &&
+			daysUntilDue >= 0 &&
+			projectedWeeksRemaining !== null &&
+			projectedWeeksRemaining * 7 > daysUntilDue);
 
-		return {
-			id: milestone.id,
-			title: milestone.title,
-			dueDate: cleanDue,
-			daysUntilDue,
-			isOverdue,
-			total,
-			done,
-			inProgress,
-			ready,
-			blocked,
-			progressPercentage,
-			projectedWeeksRemaining,
-			atRisk,
-			...(input.projectId ? { projectId: input.projectId } : {}),
-			...(input.projectName ? { projectName: input.projectName } : {}),
-		};
-	});
-
-	return { milestones, unassignedMilestoneOpenCount };
+	return {
+		id: milestone.id,
+		title: milestone.title,
+		dueDate: cleanDue,
+		daysUntilDue,
+		isOverdue,
+		total,
+		done,
+		inProgress,
+		ready,
+		blocked,
+		progressPercentage,
+		projectedWeeksRemaining,
+		atRisk,
+	};
 }
 
 function epicProgress(input: ProjectStatisticsInput, rows: readonly StatisticsTask[]) {
@@ -667,7 +666,9 @@ export function computeProjectStatistics(input: ProjectStatisticsInput): Statist
 
 // Keep the full counts for workspace health. The public snapshot's totals cover the selected period.
 interface ProjectReport {
+	input: ProjectStatisticsInput;
 	snapshot: StatisticsSnapshot;
+	tasksByMilestone: TasksByMilestone;
 	weeklyCompletions: number[];
 	liveTaskCount: number;
 	liveOpenTasks: number;
@@ -737,10 +738,16 @@ function projectReport(input: ProjectStatisticsInput): ProjectReport {
 		windowDays,
 		currentOpenCount: liveOpenTasks,
 	});
-	const forecastPace = trends.trailingPace.avgPerWeek > 0 ? trends.trailingPace.avgPerWeek : trends.avgCompletedPerWeek;
-	trends.estimatedWipWeeks = forecastPace > 0 ? Number((liveStages.inProgress / forecastPace).toFixed(1)) : null;
+	const pace = forecastPace(trends);
+	trends.estimatedWipWeeks = pace > 0 ? Number((liveStages.inProgress / pace).toFixed(1)) : null;
 
-	const { milestones, unassignedMilestoneOpenCount } = milestoneProgress(input, rows, now, forecastPace);
+	const tasksByMilestone = groupByMilestone(rows);
+	const milestones = (input.milestones ?? []).map((milestone) => ({
+		...milestoneRow(milestone, new Set(tasksOfMilestone(tasksByMilestone, milestone)), pace, now),
+		...(input.projectId ? { projectId: input.projectId } : {}),
+		...(input.projectName ? { projectName: input.projectName } : {}),
+	}));
+	const unassignedMilestoneOpenCount = rows.filter(({ ref, completed }) => !completed && !ref.milestone).length;
 	const { epics, readyToCloseParents } = epicProgress(input, rows);
 	const snapshot: StatisticsSnapshot = {
 		schemaVersion: 2,
@@ -797,7 +804,7 @@ function projectReport(input: ProjectStatisticsInput): ProjectReport {
 		recentActivity: activity.recentActivity,
 		projectHealth: activity.projectHealth,
 	};
-	return { snapshot, weeklyCompletions, liveTaskCount: rows.length, liveOpenTasks };
+	return { input, snapshot, tasksByMilestone, weeklyCompletions, liveTaskCount: rows.length, liveOpenTasks };
 }
 
 function buildErrorPortfolioNode(node: WorkspaceNodeInput, lineage: string): WorkspacePortfolioNode {
@@ -843,7 +850,7 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 	}
 	const scopedNodes = subtreeProjectsOfScope(input.nodes, input.scopeId);
 
-	const records: StatisticsSnapshot[] = [];
+	const projects: ProjectReport[] = [];
 	const owners: TaskOwner[] = [];
 	if (!input.scopeId && input.rootInput) {
 		const root = projectReport({
@@ -855,7 +862,7 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 			windowDays,
 			referenceDate: now,
 		});
-		records.push(root.snapshot);
+		projects.push(root);
 		owners.push({ id: ".", name: input.scopeName, lineage: input.scopeName, report: root });
 	}
 
@@ -874,13 +881,51 @@ function collectWorkspaceReports(input: WorkspaceStatisticsInput, now: Date, win
 			referenceDate: now,
 		});
 		reportsByNode.set(node, report);
-		// A parent can own docs and decisions without owning any tasks.
-		records.push(report.snapshot);
+		// A parent can own docs, decisions and milestones without owning any tasks.
+		projects.push(report);
 		if (!node.isSuperproject || node.hasOwnRecords) {
 			owners.push({ id: node.id, name: node.name ?? node.id, lineage, report });
 		}
 	}
-	return { byId, scopedNodes, reportsByNode, records, owners };
+	return { byId, scopedNodes, reportsByNode, projects, owners };
+}
+
+/** The milestones of all projects. The row of a milestone with links also counts the tasks of its linked milestones. */
+function workspaceMilestones(
+	reports: readonly ProjectReport[],
+	taskSources: WorkspaceStatisticsInput["milestoneTaskSources"],
+	windowDays: number | null,
+	now: Date,
+): MilestoneStatisticsRow[] {
+	const reportsByPath = new Map(reports.map((report) => [report.input.projectPath, report]));
+	const reportOf = (project: ProjectStatisticsInput) => {
+		// The second project with the same name is not in the workspace, but a nested workspace can link to it.
+		const report =
+			reportsByPath.get(project.projectPath) ?? projectReport({ ...project, windowDays, referenceDate: now });
+		reportsByPath.set(project.projectPath, report);
+		return report;
+	};
+	const countSources = (row: MilestoneStatisticsRow, sources: readonly MilestoneTaskSource[]) => {
+		const tasks = new Set<StatisticsTask>();
+		const projects = new Set<ProjectReport>();
+		for (const { project, milestone } of sources) {
+			const report = reportOf(project);
+			for (const task of tasksOfMilestone(report.tasksByMilestone, milestone)) {
+				tasks.add(task);
+				projects.add(report);
+			}
+		}
+		const snapshots = [...projects].map((report) => report.snapshot);
+		const projectWeeks = [...projects].map((report) => report.weeklyCompletions);
+		const pace = forecastPace(combinedPace(snapshots, projectWeeks, windowDays));
+		return { ...row, ...milestoneRow(row, tasks, pace, now) };
+	};
+	return reports.flatMap(({ input, snapshot }) =>
+		snapshot.delivery.milestones.map((row) => {
+			const sources = taskSources?.get(milestoneLinkKey(input.projectPath ?? "", row.id));
+			return sources ? countSources(row, sources) : row;
+		}),
+	);
 }
 
 function liveWork(projects: readonly ProjectReport[]) {
@@ -1126,7 +1171,8 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 
 	const windowDays = reportingWindow(input.windowDays);
 	const reports = collectWorkspaceReports(input, now, windowDays);
-	const { scopedNodes, owners, records, byId } = reports;
+	const { scopedNodes, owners, projects, byId } = reports;
+	const records = projects.map((report) => report.snapshot);
 	const ownerReports = owners.map((owner) => owner.report);
 	const snapshots = ownerReports.map((report) => report.snapshot);
 	if (snapshots.length === 0) {
@@ -1224,7 +1270,7 @@ export function computeWorkspaceStatistics(input: WorkspaceStatisticsInput): Sta
 		bottlenecks,
 		distributions,
 		delivery: {
-			milestones: snapshots.flatMap((s) => s.delivery.milestones),
+			milestones: workspaceMilestones(projects, input.milestoneTaskSources, windowDays, now),
 			unassignedMilestoneOpenCount: snapshots.reduce((s, snap) => s + snap.delivery.unassignedMilestoneOpenCount, 0),
 			epics: snapshots.flatMap((s) => s.delivery.epics).sort((a, b) => b.totalSubtasks - a.totalSubtasks),
 		},

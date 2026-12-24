@@ -325,6 +325,30 @@ function workspacePace(projectWeeks: readonly number[][]): TrailingPaceStats {
 	return summarizePace(totals);
 }
 
+/** The pace a forecast uses: the trailing weeks, or the reporting window when no task was finished in them. */
+export function forecastPace({
+	trailingPace,
+	avgCompletedPerWeek,
+}: Pick<StatisticsSnapshot["trends"], "trailingPace" | "avgCompletedPerWeek">): number {
+	return trailingPace.avgPerWeek > 0 ? trailingPace.avgPerWeek : avgCompletedPerWeek;
+}
+
+/** The pace of several projects together. `projectWeeks` holds the trailing weekly completions of each project. */
+export function combinedPace(
+	snapshots: readonly StatisticsSnapshot[],
+	projectWeeks: readonly number[][],
+	windowDays: number | null,
+) {
+	const completedInWindow = snapshots.reduce((s, snap) => s + snap.trends.completedInWindow, 0);
+	const effectiveDays = windowDays ?? Math.max(7, ...snapshots.map((snap) => snap.trends.effectiveDays));
+	return {
+		completedInWindow,
+		effectiveDays,
+		avgCompletedPerWeek: Number((completedInWindow / Math.max(1 / 7, effectiveDays / 7)).toFixed(1)),
+		trailingPace: workspacePace(projectWeeks),
+	};
+}
+
 export function mergeTrends(options: {
 	snapshots: readonly StatisticsSnapshot[];
 	projectWeeks: readonly number[][];
@@ -335,16 +359,14 @@ export function mergeTrends(options: {
 	const { snapshots, projectWeeks, windowDays, liveOpenTotal, liveInProgressTotal } = options;
 	const bucketGranularity: "day" | "week" = snapshots[0]?.trends.bucketGranularity ?? trendInterval(windowDays);
 	const createdInWindow = snapshots.reduce((s, snap) => s + snap.trends.createdInWindow, 0);
-	const completedInWindow = snapshots.reduce((s, snap) => s + snap.trends.completedInWindow, 0);
 	const updatedInWindow = snapshots.reduce((s, snap) => s + snap.trends.updatedInWindow, 0);
-	const workspaceEffectiveDays = windowDays ?? Math.max(7, ...snapshots.map((snap) => snap.trends.effectiveDays));
-	const avgCompletedPerWeek = Number((completedInWindow / Math.max(1 / 7, workspaceEffectiveDays / 7)).toFixed(1));
-	const trailingPace = workspacePace(projectWeeks);
-	const workspaceForecastPace = trailingPace.avgPerWeek > 0 ? trailingPace.avgPerWeek : avgCompletedPerWeek;
+	const pace = combinedPace(snapshots, projectWeeks, windowDays);
+	const { completedInWindow, effectiveDays, avgCompletedPerWeek, trailingPace } = pace;
+	const workspaceForecastPace = forecastPace(pace);
 
 	return {
 		windowDays,
-		effectiveDays: workspaceEffectiveDays,
+		effectiveDays,
 		bucketGranularity,
 		createdInWindow,
 		completedInWindow,

@@ -9,9 +9,10 @@ import {
 	buildMilestoneBuckets,
 	collectArchivedMilestoneKeys,
 	milestoneKey,
+	milestoneLinkKey,
 	milestoneProgress,
 } from "./milestone-lifecycle.ts";
-import { type MilestoneLink, milestoneLinkKey, readMilestoneLinks, uniqueMilestoneLinks } from "./milestone-links.ts";
+import { countedMilestones, type MilestoneLink, readMilestoneLinks, uniqueMilestoneLinks } from "./milestone-links.ts";
 import {
 	collectRows,
 	loadReadableScopes,
@@ -181,24 +182,20 @@ class MilestoneReader {
 	}
 
 	/** The progress rule. A milestone with a broken link is never complete, because the tasks behind it are unknown. */
-	private async countTasks({ root, treePath, milestone, links }: ProjectMilestone) {
-		const counted = [{ root, treePath, milestone }];
-		let hasBrokenLink = false;
-		for (const link of uniqueMilestoneLinks(links)) {
-			if ("error" in link.target) hasBrokenLink = true;
-			else counted.push({ ...link.target, treePath: (await this.toLinkedProject(link)).treePath });
-		}
+	private async countTasks(listed: ProjectMilestone) {
 		const tasks: CountedTasks[] = [];
 		let total = 0;
 		let doneCount = 0;
-		for (const source of counted) {
-			const { buckets } = await this.readProject(source.root);
-			const bucket = buckets.find(({ key }) => key === milestoneKey(source.milestone.id));
+		for (const { root, milestone, link } of countedMilestones(listed.root, listed.milestone, listed.links)) {
+			const { buckets } = await this.readProject(root);
+			const bucket = buckets.find(({ key }) => key === milestoneKey(milestone.id));
 			if (!bucket) continue;
-			tasks.push({ treePath: source.treePath, ids: bucket.tasks.map((task) => task.id) });
+			const { treePath } = link ? await this.toLinkedProject(link) : listed;
+			tasks.push({ treePath, ids: bucket.tasks.map((task) => task.id) });
 			total += bucket.total;
 			doneCount += bucket.doneCount;
 		}
+		const hasBrokenLink = uniqueMilestoneLinks(listed.links).some(({ target }) => "error" in target);
 		const isCompleted = total > 0 && doneCount === total && !hasBrokenLink;
 		return { tasks, total, doneCount, progress: milestoneProgress(doneCount, total), isCompleted };
 	}

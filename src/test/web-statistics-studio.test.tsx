@@ -461,6 +461,71 @@ describe("Web Statistics Studio 2.0", () => {
 		}
 	});
 
+	it("names the project of each milestone and opens the tasks of that project", async () => {
+		const milestone = (id: string, title: string) => ({ id, title, description: "", rawContent: "" });
+		const task = (id: string): Task => ({
+			id,
+			title: "Release work",
+			status: "To Do",
+			assignee: [],
+			labels: [],
+			dependencies: [],
+			createdDate: new Date().toISOString().slice(0, 10),
+			milestone: "m-0",
+		});
+		const wsSnapshot = computeWorkspaceStatistics({
+			scopeName: "Acme",
+			scopePath: "/ws",
+			rootInput: { tasks: [task("TASK-1")], milestones: [milestone("m-0", "Release 1.0")] },
+			nodes: [
+				{
+					id: "web",
+					name: "Web app",
+					path: "/ws/web",
+					projectInput: {
+						tasks: [task("TASK-1")],
+						milestones: [milestone("m-0", "Web launch"), milestone("m-1", "Redesign")],
+					},
+				},
+			],
+		});
+		const wsFetchSpy = spyOn(apiClient, "fetchWorkspaceStatistics").mockResolvedValue(wsSnapshot);
+
+		try {
+			setupDom();
+			await act(async () => {
+				activeRoot?.render(
+					<MemoryRouter initialEntries={["/statistics?tab=delivery"]}>
+						<Statistics workspaceMode statuses={["To Do", "Done"]} />
+					</MemoryRouter>,
+				);
+			});
+			const milestoneRow = (title: string) => {
+				const link = [...document.querySelectorAll("a")].find((a) => a.textContent?.startsWith(title));
+				return { link, text: link?.closest("li")?.textContent };
+			};
+			const release = milestoneRow("Release 1.0");
+			const launch = milestoneRow("Web launch");
+			expect(release.text).toStartWith("Acme");
+			expect(launch.text).toStartWith("Web app");
+			expect(document.body.textContent).toContain("No assigned tasks: [Web app] Redesign (m-1)");
+			expect(release.link?.getAttribute("href")).toBe("/tasks?milestone=m-0");
+			expect(launch.link?.getAttribute("href")).toBe("/projects/web/tasks?milestone=m-0");
+
+			// The page of another project has its own router, so the browser must load it.
+			const loadedByBrowser: boolean[] = [];
+			document.addEventListener("click", (event) => {
+				loadedByBrowser.push(!event.defaultPrevented);
+				event.preventDefault();
+			});
+			await act(async () => launch.link?.click());
+			await act(async () => release.link?.click());
+			expect(loadedByBrowser).toEqual([true, false]);
+		} finally {
+			wsFetchSpy.mockRestore();
+		}
+	});
+
 	it("separates Now live cards from Selected period, auto-hides/collapses Drafts, syncs URL params, shows error banner on failed window switch, and toggles tabular chart data", async () => {
 		let failThirtyDay = true;
 		const drafts = [

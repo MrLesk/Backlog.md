@@ -2420,6 +2420,7 @@ addHelpSchema(taskCmd.command("flow"), {
 	notes: [
 		"Each step waits for every prerequisite. Outside blockers stay visible when filtering.",
 		"Flow compares priority, immediate unlocks, then total dependent tasks. Tied leaders get no recommendation.",
+		"In a workspace, -m also selects the tasks of milestones that are linked to the one it finds.",
 	],
 	examples: ["backlog task flow", "backlog task flow -m m-1 --json"],
 })
@@ -2448,6 +2449,7 @@ const taskListCommand = addHelpSchema(taskCmd.command("list"), {
 	notes: [
 		"Includes eligible Git branches and uncommitted changes in linked worktrees. Set checkActiveBranches to false for this checkout only.",
 		"Status, labels and assignment follow their latest individual changes. A local task can stay blocked until a finished dependency reaches this checkout.",
+		"In a workspace, -m also lists the tasks of milestones that are linked to the one it finds.",
 	],
 	options: [
 		{ flag: "--status", description: () => `filter by status: ${statusType({ multiple: true })}` },
