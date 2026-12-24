@@ -342,6 +342,27 @@ describe("duplicate task repair", () => {
 		expect(plan.changes[0]?.newId).toBe("TASK-002");
 	});
 
+	it("keeps the zero padding of the parent when it renumbers a duplicate subtask", async () => {
+		const config = await core.filesystem.loadConfig();
+		if (!config) throw new Error("Missing test config");
+		config.zeroPaddedIds = 4;
+		await core.filesystem.saveConfig(config);
+		await writeTask(core.filesystem.tasksDir, "task-0002 - Parent.md", makeTask("TASK-0002", "Parent"));
+		for (const title of ["First", "Second"]) {
+			await writeTask(core.filesystem.tasksDir, `task-0002.01 - ${title}.md`, {
+				...makeTask("TASK-0002.01", title),
+				parentTaskId: "TASK-0002",
+			});
+		}
+
+		const plan = await core.previewDuplicateTaskIdRepair();
+		expect(plan.changes).toHaveLength(1);
+		expect(plan.changes[0]).toMatchObject({
+			newId: "TASK-0002.02",
+			targetPath: "backlog/tasks/task-0002.02 - Second.md",
+		});
+	});
+
 	it("allocates adjacent, padded, and dotted huge repair IDs without precision loss", async () => {
 		await writeTask(
 			core.filesystem.tasksDir,
