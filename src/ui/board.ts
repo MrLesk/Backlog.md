@@ -1431,8 +1431,6 @@ export async function renderBoardTui(
 			const { contentArea, close } = popup;
 			openPopup = { task: displayed, terminal, relations: relationPreview(displayed, outline).join("\n"), close };
 
-			contentArea.key(["escape", "q"], dismissFromPopup);
-
 			contentArea.key(["e", "E", "S-e"], async () => {
 				await openTaskEditor(task);
 			});
