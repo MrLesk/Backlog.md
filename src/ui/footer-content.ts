@@ -14,14 +14,13 @@ interface TaskFooterOptions {
 }
 
 export function getBoardFooterContent(
-	options: TaskFooterOptions & { hasStats: boolean; hasOutline?: boolean; canMove: boolean; hasLaneLine: boolean },
+	options: TaskFooterOptions & { hasStats: boolean; hasOutline?: boolean; hasLaneLine: boolean },
 ): string {
 	const repoPart = options.hasRepoSwitcher ? " | {cyan-fg}[R]{/}Project" : "";
 	const statsPart = options.hasStats ? " | {cyan-fg}[S]{/}Stats" : "";
 	const outline = options.hasOutline ? " | {cyan-fg}[O]{/}Outline" : "";
-	const move = options.canMove ? " | {cyan-fg}[M]{/}Move" : "";
 	const taskActions = options.hasSelection
-		? ` | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit${move} | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank`
+		? " | {cyan-fg}[Enter]{/}Details | {cyan-fg}[E]{/}Edit | {cyan-fg}[M]{/}Move | {cyan-fg}[A]{/}Archive | {cyan-fg}[Y]{/}Yank"
 		: "";
 	const laneActions = options.hasLaneLine ? " | {cyan-fg}[Enter]{/}Open/Fold" : "";
 	return ` {cyan-fg}[Tab]{/}View${repoPart}${statsPart} | {cyan-fg}[N]{/}New | {cyan-fg}[V]{/}Flow | {cyan-fg}[G]{/}Lanes | {cyan-fg}[/]{/}Search | {cyan-fg}[T/P/I/F/U]{/}Filter | {cyan-fg}[←→/↑↓]{/}Nav${taskActions}${laneActions}${outline} | {cyan-fg}[?]{/}Help | {cyan-fg}[q]{/}Quit`;

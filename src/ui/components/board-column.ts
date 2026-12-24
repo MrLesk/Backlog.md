@@ -62,6 +62,13 @@ export function setColumnTitle(frame: BoxInterface, title: string, taskCount: nu
 	frame.setLabel?.(icon + clipTitle(title || "No Status", room) + count);
 }
 
+/** How a board marks the selected row. During a move it has the accent colors. */
+export function selectedRowStyle(isMoving: boolean): ListSelectedStyle {
+	const theme = getTuiTheme();
+	if (isMoving) return { inverse: true, bold: false, bg: theme.accentPillBg, fg: theme.accentPillFg };
+	return { inverse: true, bold: true };
+}
+
 /** The frame of a column and the list of its rows. */
 export interface BoardColumn {
 	readonly box: BoxInterface;
@@ -144,7 +151,7 @@ export function createBoardColumn(options: {
 			// Blessed keeps drawing the old rows after the last new one. Hide them until they are used again.
 			for (const [row, item] of rowList.items.entries()) item.hidden = row >= rows.length;
 		},
-		setActive(active, selectedStyle = { inverse: true, bold: true }) {
+		setActive(active, selectedStyle = selectedRowStyle(false)) {
 			const theme = getTuiTheme();
 			const unmarked = { inverse: false, bold: false, bg: undefined, fg: undefined };
 			Object.assign(rowList.style.selected ?? {}, unmarked, active ? selectedStyle : undefined);

@@ -298,6 +298,33 @@ describe("Core.moveTasksToStatus", () => {
 			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBeUndefined();
 		});
 
+		it("keeps an archived milestone in the lane without a milestone, where its tasks stand", async () => {
+			const fair = await core.filesystem.createMilestone("Fair");
+			await core.archiveMilestone(fair.id, false);
+			await core.createTask(buildTask("task-1", "To Do", 1000, { milestone: fair.id }), false);
+			await core.createTask(buildTask("task-2", "To Do", 2000, { milestone: fair.id }), false);
+			await core.createTask(buildTask("task-3", "To Do", 3000, { milestone: "Release 1" }), false);
+
+			await core.reorderTask({
+				taskId: "task-1",
+				targetStatus: "In Progress",
+				orderedTaskIds: ["task-1"],
+				targetMilestone: null,
+				autoCommit: false,
+			});
+			expect((await core.filesystem.loadTask("task-1"))?.milestone).toBe(fair.id);
+
+			// Only task-3 comes from another lane.
+			await core.moveTasksToStatus({
+				taskIds: ["task-2", "task-3"],
+				targetStatus: "In Progress",
+				targetMilestone: null,
+				autoCommit: false,
+			});
+			expect((await core.filesystem.loadTask("task-2"))?.milestone).toBe(fair.id);
+			expect((await core.filesystem.loadTask("task-3"))?.milestone).toBeUndefined();
+		});
+
 		it("scopes append ordering to the target lane instead of the whole status", async () => {
 			await createTasks([["task-1", "To Do", 1000]]);
 			await core.createTask(buildTask("task-3", "In Progress", 1000, { milestone: "Release 1" }), false);
