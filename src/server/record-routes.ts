@@ -105,6 +105,17 @@ function runContentRecordLifecycle(
 	return core.deleteContentRecord(kind, id);
 }
 
+/**
+ * Answers a read that failed, so that the page can show the reason. An ID that matches several files answers 409,
+ * and the pages recognize that case only by this status. A 404 would tell the page that the record is gone, and an
+ * empty list would tell it that there are no records.
+ */
+function failedReadResponse(error: unknown, logMessage: string): Response {
+	if (isAmbiguousIdError(error)) return Response.json({ error: error.message }, { status: 409 });
+	console.error(`${logMessage}:`, error);
+	return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+}
+
 /** Bind document, decision, and asset operations to the scope that owns the requested URL. */
 export class BrowserRecords {
 	constructor(
@@ -229,8 +240,7 @@ export class BrowserRecords {
 			}));
 			return Response.json(docFiles);
 		} catch (error) {
-			console.error("Error listing documents:", error);
-			return Response.json([]);
+			return failedReadResponse(error, "Error listing documents");
 		}
 	}
 
@@ -247,11 +257,7 @@ export class BrowserRecords {
 				referencedBy: detail.referencedBy,
 			});
 		} catch (error) {
-			if (isAmbiguousIdError(error)) {
-				return Response.json({ error: error.message }, { status: 409 });
-			}
-			console.error("Error loading document:", error);
-			return Response.json({ error: "Document not found" }, { status: 404 });
+			return failedReadResponse(error, "Error loading document");
 		}
 	}
 
@@ -357,8 +363,7 @@ export class BrowserRecords {
 			}));
 			return Response.json(decisionFiles);
 		} catch (error) {
-			console.error("Error listing decisions:", error);
-			return Response.json([]);
+			return failedReadResponse(error, "Error listing decisions");
 		}
 	}
 
@@ -376,11 +381,7 @@ export class BrowserRecords {
 				referencedBy: detail.referencedBy,
 			});
 		} catch (error) {
-			if (isAmbiguousIdError(error)) {
-				return Response.json({ error: error.message }, { status: 409 });
-			}
-			console.error("Error loading decision:", error);
-			return Response.json({ error: "Decision not found" }, { status: 404 });
+			return failedReadResponse(error, "Error loading decision");
 		}
 	}
 
