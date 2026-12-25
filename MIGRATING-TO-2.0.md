@@ -97,7 +97,9 @@ If Backlog shows a workspace you didn’t expect, run `backlog workspace list` a
 
 Run `backlog doctor` to inspect the project without starting the upgrade. If the old categories make Backlog ask for a project, use `backlog --project . doctor`.
 
-If two records claim the ID of a task due to move, Backlog stops and names both files. Keep them until you have identified which work each represents. Review the repair preview before using `backlog doctor --fix` in the same project. If the filename and the ID inside a task disagree, check which ID belongs to that task and correct the mismatch. The upgrade never replaces another completed record.
+If a finished task in `archive/tasks/` has the same ID as another task, it stays there. Backlog upgrades all other records and your configuration, and shows a warning with the ID until you repair it. Commands for other tasks and for documents keep working, but `backlog task list` and `backlog search` end with an error. Keep both files until you have identified which work each represents. If both are the same task, delete the extra copy. Otherwise, review the repair preview from `backlog doctor` before using `backlog doctor --fix` in the same project. The next command in that project then moves the task and finishes the upgrade.
+
+If the filename and the ID inside a task disagree, or the filename is already taken in `completed/`, the warning also names the files. Check which ID belongs to each task and correct the filename or the ID. The upgrade never replaces another record.
 
 An unreadable document stays in place. You can still open other documents. Fix the file or its permissions, then run the original command again. Backlog retries the upgrade automatically.
 

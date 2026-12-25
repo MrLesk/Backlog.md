@@ -191,25 +191,46 @@ Keep our rules.
 		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
 	});
 
-	it("leaves a conflicting completed ID and the upgrade marker untouched until the conflict is resolved", async () => {
+	it("leaves only a task with a shared ID in the archive and moves it after the repair", async () => {
 		const archived = "backlog/archive/tasks/task-2 - Shipped.md";
 		const existing = "backlog/completed/task-02 - Different.md";
-		await Bun.write(file("backlog/config.yml"), config);
-		await Bun.write(file(archived), finished);
-		await Bun.write(file(existing), finished.replace("Shipped", "Different"));
-		const result = await cli("task", "list").nothrow();
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain("TASK-2");
-		expect(await read(archived)).toBe(finished);
-		expect(await read(existing)).toContain("Different");
-		const doctor = await cli("doctor").nothrow();
+		const different = finished.replace("Shipped", "Different");
+		const broken = "backlog/docs/doc-1 - Broken.md";
+		await Bun.write(file("backlog/config.yml"), `${config}projects: [Storefront]\n`);
+		await Bun.write(
+			file("backlog/tasks/task-1 - Receipt.md"),
+			"---\nid: TASK-1\ntitle: Receipt\nstatus: Open\nproject: Storefront\n---\n",
+		);
+		await Bun.write(file("backlog/archive/tasks/task-3 - Paid.md"), finished.replace("TASK-2", "TASK-3"));
+		await Bun.write(file(archived), finished.replace("title:", "project: Storefront\ntitle:"));
+		await Bun.write(file(existing), different);
+		await Bun.write(file(broken), "---\nid: doc-1\ntitle: [broken\n---\n");
+
+		// Init stops before it converts the config. Its message must name a doctor command that works at this point.
+		const init = await cli("init", "Receipts", "--defaults", "--no-git").nothrow();
+		expect(init.stderr.toString()).toContain(`Cannot finish the 2.0 upgrade in ${root}.`);
+		expect(init.stderr.toString()).toContain(
+			"Run 'backlog --project . doctor' there to check duplicate task IDs: TASK-2.",
+		);
+		const doctor = await cli("--project", ".", "doctor").nothrow();
 		expect(doctor.stdout.toString()).toContain("Repair preview");
-		expect(await read("backlog/config.yml")).toBe(config);
-		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
+
+		const view = await cli("task", "view", "1", "--json");
+		expect(view.json().task).toMatchObject({ id: "TASK-1", labels: ["Storefront"] });
+		expect(view.stderr.toString()).toContain("unreadable documents: doc-1 - Broken.md");
+		expect(view.stderr.toString()).toContain("duplicate task IDs: TASK-2.");
+		expect(await read("backlog/completed/task-3 - Paid.md")).toContain("TASK-3");
+		// The task stays, but its category becomes a label. Without that, the config keeps a category that only this task uses.
+		expect(await read(archived)).toBe(finished.replace("---\n", "---\nlabels:\n  - Storefront\n"));
+		expect(await read(existing)).toBe(different);
+		const converted = { ...(Bun.YAML.parse(config) as object), labels: ["Storefront"] };
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toEqual(converted);
+
 		await unlink(file(existing));
+		await unlink(file(broken));
 		const completed = await cli("task", "list", "--completed", "--json");
-		expect(completed.json().tasks).toMatchObject([{ id: "TASK-2" }]);
-		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
+		expect(completed.json().tasks).toMatchObject([{ id: "TASK-2" }, { id: "TASK-3" }]);
+		expect(Bun.YAML.parse(await read("backlog/config.yml"))).toMatchObject({ backlog_data_version: "v2.0.2" });
 	});
 
 	it("keeps explicitly configured offline mounts alongside a legacy category", async () => {
@@ -223,17 +244,41 @@ Keep our rules.
 		expect(updated).toMatchObject({ projects: ["offline/", "api\\"], labels: ["Checkout"] });
 	});
 
-	it("rejects a move when the archive filename claims another completed ID", async () => {
-		const archived = "backlog/archive/tasks/task-1 - Shipped.md";
-		const existing = "backlog/completed/task-01 - First.md";
+	it("names the ID and the files of finished tasks that cannot move and moves them after the repair", async () => {
+		const ids = {
+			// The filename has another ID.
+			"backlog/archive/tasks/task-1 - Shipped.md": "TASK-2",
+			// Another file has this ID in its filename.
+			"backlog/archive/tasks/task-3 - Paid.md": "TASK-3",
+			"backlog/completed/task-3 - Refund.md": "TASK-4",
+			// The filename is taken in `completed`.
+			"backlog/archive/tasks/task-5.md": "TASK-5",
+			"backlog/completed/task-5.md": "TASK-6",
+		};
 		await Bun.write(file("backlog/config.yml"), config);
-		await Bun.write(file(archived), finished);
-		await Bun.write(file(existing), finished.replace("TASK-2", "TASK-1"));
-		const result = await cli("task", "list").nothrow();
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain("TASK-1");
-		expect(await read(archived)).toBe(finished);
-		expect(await Bun.file(file("AGENTS.md")).exists()).toBe(false);
+		for (const [path, id] of Object.entries(ids)) await Bun.write(file(path), finished.replace("TASK-2", id));
+
+		const result = await cli("task", "list", "--json");
+		expect(result.json().tasks).toEqual([]);
+		for (const [path, id] of Object.entries(ids)) {
+			expect(await read(path)).toBe(finished.replace("TASK-2", id));
+		}
+		for (const [id, ...paths] of [
+			["TASK-2", "backlog/archive/tasks/task-1 - Shipped.md"],
+			["TASK-3", "backlog/archive/tasks/task-3 - Paid.md", "backlog/completed/task-3 - Refund.md"],
+			["TASK-5", "backlog/archive/tasks/task-5.md", "backlog/completed/task-5.md"],
+		]) {
+			expect(result.stderr.toString()).toContain(`${id} (${paths.map(file).join(", ")})`);
+		}
+		expect(await read("backlog/config.yml")).toBe(config);
+
+		await rename(file("backlog/archive/tasks/task-1 - Shipped.md"), file("backlog/archive/tasks/task-2 - Shipped.md"));
+		await rename(file("backlog/completed/task-3 - Refund.md"), file("backlog/completed/task-4 - Refund.md"));
+		await rename(file("backlog/completed/task-5.md"), file("backlog/completed/task-6.md"));
+		const completed = await cli("task", "list", "--completed", "--json");
+		const completedIds = completed.json().tasks.map((task: { id: string }) => task.id);
+		expect(completedIds).toEqual(["TASK-2", "TASK-3", "TASK-4", "TASK-5", "TASK-6"]);
+		expect(await read("backlog/config.yml")).toContain("backlog_data_version");
 	});
 
 	it("does not mistake current agent instructions for an upgraded project", async () => {
