@@ -41,6 +41,7 @@ export function projectTasksPage(projectId: string, tasksPath: string): string {
 export const WORKSPACE_PAGE_ROUTERS = {
 	"/": "overview",
 	"/tasks": "overview",
+	"/milestones": "overview",
 	"/architecture": "overview",
 	"/statistics": "overview",
 	"/documentation": "records",

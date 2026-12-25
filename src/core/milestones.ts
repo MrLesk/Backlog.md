@@ -48,6 +48,7 @@ export {
 } from "./milestone-lifecycle.ts";
 
 export type MilestoneErrorCode = "VALIDATION_ERROR" | "NOT_FOUND" | "INTERNAL_ERROR";
+/** Why the project refuses a change to its own milestone. An error in a linked project has no reason. */
 export type MilestoneErrorReason = "alias-conflict" | "active-milestone";
 
 export class MilestoneOperationError extends Error {
@@ -82,6 +83,14 @@ export type MilestoneRenameArgs = {
 	dueDate?: string | null;
 };
 
+export type MilestoneEditArgs = MilestoneRenameArgs & {
+	/**
+	 * Every project the milestone is linked to after the edit, named as `--project` names them. Without this list the
+	 * links stay as they are.
+	 */
+	linkedProjects?: string[];
+};
+
 export type MilestoneRemoveArgs = {
 	name: string;
 	taskHandling?: "clear" | "keep" | "reassign";
@@ -112,6 +121,8 @@ export interface MilestoneRenameResult {
 	changed: boolean;
 	message: string;
 }
+
+export type MilestoneEditResult = Pick<MilestoneRenameResult, "milestone" | "updatedTaskIds" | "message">;
 
 export interface MilestoneRemoveResult {
 	milestone: Milestone;
@@ -158,13 +169,52 @@ async function withProjectInError<T>(treePath: string, step: () => Promise<T>, e
 		return await step();
 	} catch (error) {
 		const message = `[${treePath}] ${error instanceof Error ? error.message : String(error)}${errorHint}`;
-		if (error instanceof MilestoneOperationError) throw new MilestoneOperationError(message, error.code, error.reason);
-		throw new MilestoneOperationError(message, "INTERNAL_ERROR");
+		throw new MilestoneOperationError(message, errorCodeOf(error));
 	}
 }
 
-/** For an error while the projects are written. Running the command again leaves the finished ones as they are. */
-const FINISH_HINT = " Other projects may already be changed. Run the command again to finish.";
+/** For an error while the projects are written. Trying again leaves the finished ones as they are. */
+const FINISH_HINT = " Other projects may already be changed. Try again to finish.";
+
+/** Adds the hint to an error that does not have it from {@link withProjectInError}. */
+function addFinishHint(error: unknown): MilestoneOperationError {
+	const message = error instanceof Error ? error.message : String(error);
+	return new MilestoneOperationError(
+		message.endsWith(FINISH_HINT) ? message : message + FINISH_HINT,
+		errorCodeOf(error),
+	);
+}
+
+function errorCodeOf(error: unknown): MilestoneErrorCode {
+	return error instanceof MilestoneOperationError ? error.code : "INTERNAL_ERROR";
+}
+
+function requireProjectToLink(projects: WorkspaceProject[], selector: string, workspaceRoot: string): WorkspaceProject {
+	try {
+		return requireWorkspaceProject(projects, selector, workspaceRoot);
+	} catch (error) {
+		throw new MilestoneOperationError(error instanceof Error ? error.message : String(error), "VALIDATION_ERROR");
+	}
+}
+
+/**
+ * The links to the project that `selector` names. The key in a link goes first: it is the only name of a project that
+ * left the workspace, and another project can be called the same.
+ */
+function linksToProject(
+	references: string[],
+	projects: WorkspaceProject[],
+	selector: string,
+	workspaceRoot: string,
+): string[] {
+	const keyOf = (reference: string) => splitProjectReference(reference).project ?? "";
+	const withThisKey = references.filter((reference) => keyOf(reference) === selector.toLowerCase());
+	if (withThisKey.length > 0) return withThisKey;
+
+	const project = findWorkspaceProject(projects, selector, workspaceRoot);
+	if (!project) return [];
+	return references.filter((reference) => findLinkedProject(projects, keyOf(reference)) === project);
+}
 
 function formatTaskIdList(taskIds: string[], limit = 20): string {
 	if (taskIds.length === 0) return "";
@@ -371,20 +421,17 @@ export class MilestoneHandlers {
 		const removed = new Set<string>();
 		const messages: string[] = [];
 		for (const selector of args.projects) {
-			const project = findWorkspaceProject(projects, selector, root);
-			const references = (milestone.projectMilestones ?? []).filter((reference) => {
-				const key = splitProjectReference(reference).project ?? "";
-				return key === selector.toLowerCase() || (project && findLinkedProject(projects, key) === project);
-			});
+			const references = linksToProject(milestone.projectMilestones ?? [], projects, selector, root);
 			if (references.length === 0) {
 				// Refuses a name that is neither linked nor a project of the workspace.
 				const { treePath } = requireWorkspaceProject(projects, selector, root);
 				messages.push(`${treePath} is not linked.`);
 			}
 			for (const reference of references) {
-				const { id } = splitProjectReference(reference);
+				const { project: key = "", id } = splitProjectReference(reference);
+				const name = findLinkedProject(projects, key)?.treePath ?? key;
 				removed.add(reference);
-				messages.push(`Unlinked ${project?.treePath ?? selector}: milestone ${id}. The project itself is not changed.`);
+				messages.push(`Unlinked ${name}: milestone ${id}. The project itself is not changed.`);
 			}
 		}
 		if (removed.size > 0) {
@@ -416,7 +463,7 @@ export class MilestoneHandlers {
 		selectors: string[],
 	): Promise<PlannedLink[]> {
 		const root = this.core.filesystem.rootDir;
-		const selected = new Set(selectors.map((selector) => requireWorkspaceProject(projects, selector, root)));
+		const selected = new Set(selectors.map((selector) => requireProjectToLink(projects, selector, root)));
 		const links = (milestone.projectMilestones ?? []).map(splitProjectReference);
 		const plannedLinks: PlannedLink[] = [];
 		for (const project of selected) {
@@ -438,11 +485,7 @@ export class MilestoneHandlers {
 			matches.length > 1
 				? `Several milestones have the title "${title}": ${matches.map(({ id }) => id).join(", ")}. Rename all but one first.`
 				: `Milestone alias conflict: "${title}" matches existing milestone "${conflict.title}" (${conflict.id}).`;
-		throw new MilestoneOperationError(
-			`[${project.treePath ?? project.id}] ${reason}`,
-			"VALIDATION_ERROR",
-			"alias-conflict",
-		);
+		throw new MilestoneOperationError(`[${project.treePath ?? project.id}] ${reason}`, "VALIDATION_ERROR");
 	}
 
 	/** Creates the missing milestones in their projects and returns the links to store in this workspace. */
@@ -499,6 +542,60 @@ export class MilestoneHandlers {
 		}
 		const result = await this.writeRename(plan);
 		return { ...result, message: [result.message, ...linkedRenames.map(({ message }) => message)].join("\n") };
+	}
+
+	/**
+	 * Changes the title, the due date and the linked projects in one step, for an interface that edits them in one form.
+	 * All of it is checked before the first write. A project that is unlinked keeps its milestone as it is, so this
+	 * happens before the rename. A project that is linked gets a milestone with the new title, so this happens after it.
+	 */
+	async editMilestone({ linkedProjects, ...rename }: MilestoneEditArgs): Promise<MilestoneEditResult> {
+		if (!linkedProjects) return await this.renameMilestone(rename);
+
+		const plan = await this.planRename(rename);
+		const { id, projectMilestones = [] } = plan.source;
+		const { kept, unlinked, added } = await this.compareLinks(projectMilestones, linkedProjects);
+		if (unlinked.length === 0 && added.length === 0) return await this.renameMilestone(rename);
+
+		// These two only check: they throw when a project refuses the edit. The steps below plan again.
+		await this.planLinkedRenames({ ...plan, source: { ...plan.source, projectMilestones: kept } });
+		if (added.length > 0) {
+			const target = { title: plan.title, projectMilestones: kept };
+			await this.planLinks(await this.requireWorkspaceProjects(), target, added);
+		}
+
+		const messages: string[] = [];
+		try {
+			if (unlinked.length > 0) messages.push((await this.unlinkMilestone({ name: id, projects: unlinked })).message);
+			const { updatedTaskIds, changed, message } = await this.renameMilestone({ ...rename, from: id });
+			if (changed) messages.push(message);
+			if (added.length > 0) messages.push((await this.linkMilestone({ name: id, projects: added })).message);
+			return { milestone: await this.requireActiveMilestone(id), updatedTaskIds, message: messages.join("\n") };
+		} catch (error) {
+			throw addFinishHint(error);
+		}
+	}
+
+	/**
+	 * Compares the links of a milestone with the projects it should have. `kept` are the links to keep, `unlinked` the
+	 * project keys of the other links, and `added` the selectors of the projects that have no link yet.
+	 */
+	private async compareLinks(references: string[], selectors: string[]) {
+		const root = this.core.filesystem.rootDir;
+		const projects = await resolveSubprojectTree(root);
+		const kept = new Set<string>();
+		const added: string[] = [];
+		for (const selector of selectors) {
+			const links = linksToProject(references, projects, selector, root);
+			if (links.length === 0) added.push(selector);
+			for (const link of links) kept.add(link);
+		}
+		const removed = references.filter((reference) => !kept.has(reference));
+		return {
+			kept: [...kept],
+			unlinked: removed.map((reference) => splitProjectReference(reference).project ?? ""),
+			added,
+		};
 	}
 
 	private async planLinkedRenames(plan: RenamePlan): Promise<LinkedRename[]> {

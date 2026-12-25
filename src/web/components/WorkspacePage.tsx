@@ -28,16 +28,15 @@ import { PageHeader } from "./PageHeader";
 import SideNavigation from "./SideNavigation";
 import Statistics from "./Statistics";
 import SuperprojectTasksView from "./SuperprojectTasksView";
+import WorkspaceMilestones from "./WorkspaceMilestones";
 import WorkspaceOverview from "./WorkspaceOverview";
 import WorkspaceRecords from "./WorkspaceRecords";
 
-function ScopeBreadcrumbBar({
-	scopeId,
-	subTabSuffix,
-}: {
-	scopeId?: string;
-	subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics";
-}) {
+/** The pages that `OverviewScreen` shows besides the Overview. */
+const TAB_PATHS = ["/tasks", "/milestones", "/architecture", "/statistics"] as const;
+
+/** The parent workspaces of a nested one. Each link opens the same tab there. */
+function ScopeBreadcrumbBar({ scopeId, tab = "" }: { scopeId?: string; tab?: (typeof TAB_PATHS)[number] | "" }) {
 	const { t } = useI18n();
 	const { projects, rootName } = useWorkspace()!;
 	const trail = sessionScopeBreadcrumbs(projects, rootName ?? t("nav.overview"), scopeId);
@@ -50,10 +49,7 @@ function ScopeBreadcrumbBar({
 		>
 			{trail.map((crumb, index) => {
 				const isCurrent = index === trail.length - 1;
-				const targetHref =
-					crumb.href === "/"
-						? subTabSuffix || "/"
-						: `${crumb.href}${subTabSuffix}`;
+				const targetHref = crumb.href === "/" ? tab || "/" : `${crumb.href}${tab}`;
 				return (
 					<span key={crumb.id ?? "root"} className="inline-flex min-w-0 items-center gap-1.5">
 						{index > 0 && <span aria-hidden="true" className="text-ink-3">/</span>}
@@ -148,16 +144,7 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 	const scopeEntry = projectsWithRoot.find((entry) => entry.id === (scopeId ?? "."));
 	const scopeBase = scopeId ? projectPageBase(scopeId) : "";
 	const page = route ? pageBeneath(location, selectedId) : location;
-	const isAllTasks = !workspaceRecords && page.pathname === `${scopeBase}/tasks`;
-	const isArchitecture = !workspaceRecords && page.pathname === `${scopeBase}/architecture`;
-	const isStatistics = !workspaceRecords && page.pathname === `${scopeBase}/statistics`;
-	const subTabSuffix: "" | "/tasks" | "/architecture" | "/statistics" = isAllTasks
-		? "/tasks"
-		: isArchitecture
-			? "/architecture"
-			: isStatistics
-				? "/statistics"
-				: "";
+	const tab = workspaceRecords ? undefined : TAB_PATHS.find((path) => page.pathname === scopeBase + path);
 	const scopedDescendants = descendantProjectsOfScope(projects, scopeId);
 	const scopedSubtree = subtreeProjectsOfScope(projectsWithRoot, scopeId);
 	const leafCount = countLeafReposInSubtree(projects, scopeId);
@@ -166,8 +153,8 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 		<BrowserFrame navigation={(drawer) => <SideNavigation {...drawer} />}>
 			<main tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col focus-ring">
 				<div inert={Boolean((hasValidOwner && route) || hasOverlayPanel)} className="flex min-h-0 flex-1 flex-col">
-					<ScopeBreadcrumbBar scopeId={scopeId} subTabSuffix={subTabSuffix} />
-					{!workspaceRecords && !isAllTasks && !isArchitecture && !isStatistics && (
+					<ScopeBreadcrumbBar scopeId={scopeId} tab={tab} />
+					{!workspaceRecords && !tab && (
 						<PageHeader
 							title={headerName ? t("nav.namedOverview", { name: headerName }) : t("nav.overview")}
 							count={tPlural(leafCount, "overview.projectOne", "overview.projectOther")}
@@ -176,13 +163,15 @@ function OverviewScreen({ scopeId }: { scopeId?: string }) {
 					<div className="min-h-0 flex-1 overflow-auto">
 						{workspaceRecords ? (
 							<WorkspaceRecords onDependencyCleanup={onDependencyCleanup} />
-						) : isAllTasks ? (
+						) : tab === "/tasks" ? (
 							<Routes location={page}>
 								<Route path="*" element={<SuperprojectTasksView projects={scopedSubtree} scopeId={scopeId} />} />
 							</Routes>
-						) : isArchitecture ? (
+						) : tab === "/milestones" ? (
+							<WorkspaceMilestones projects={scopedSubtree} scopeId={scopeId} />
+						) : tab === "/architecture" ? (
 							<ArchitecturePage projectId={scopeId} />
-						) : isStatistics ? (
+						) : tab === "/statistics" ? (
 							<Statistics
 								workspaceMode
 								scopeId={scopeId}

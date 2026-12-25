@@ -39,6 +39,11 @@ groma:
       file: src/web/lib/workspace.ts
     - scanner: typescript
       file: src/web/lib/workspace-overview.ts
+    - scanner: react
+      file: src/web/components/WorkspaceMilestones.tsx
+    - scanner: typescript
+      file: src/web/components/WorkspaceMilestones.tsx
+      symbol: WorkspaceMilestones
 description: Pages that show all projects of a workspace together
 ---
 

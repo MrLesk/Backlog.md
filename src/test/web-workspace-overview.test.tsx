@@ -34,8 +34,8 @@ function localDaysAgo(days: number): string {
 	return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** An empty browser page at an address of All tasks, with the globals that WorkspacePage reads. */
-function openAllTasksPage(address = "/tasks") {
+/** An empty browser page at an address of the workspace, with the globals that WorkspacePage reads. */
+function openWorkspacePage(address = "/tasks") {
 	const dom = new JSDOM("<div id='app'></div>", { url: `http://localhost${address}` });
 	const sockets: Array<{ onmessage?: (message: { data: string }) => void }> = [];
 	const previous = {
@@ -82,6 +82,12 @@ function openAllTasksPage(address = "/tasks") {
 		},
 	};
 }
+
+/** A row of `backlog milestone list`. */
+const milestoneRow = (treePath: string, id: string, title: string, changes: Partial<MilestoneRow>): MilestoneRow => ({
+	...{ treePath, id, title, subproject: treePath, projectName: treePath, archived: false, linkedMilestones: [] },
+	...{ tasks: [], total: 0, doneCount: 0, progress: 0, isCompleted: false, ...changes },
+});
 
 it("shows working-copy counts and keeps tasks, open questions, proposed decisions and drafts in their own project", async () => {
 	globalThis.localStorage = new JSDOM("", { url: "http://localhost" }).window.localStorage;
@@ -193,7 +199,7 @@ it("shows working-copy counts and keeps tasks, open questions, proposed decision
 });
 
 it("keeps root and child links distinct in All Tasks, including independent rows next to Flow paths", async () => {
-	const { mount, root, close } = openAllTasksPage();
+	const { mount, root, close } = openWorkspacePage();
 	let projects = [{ id: "root", path: "./root" }];
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
 		const url = new URL(String(input), "http://localhost");
@@ -278,7 +284,7 @@ it("keeps root and child links distinct in All Tasks, including independent rows
 });
 
 it("shows the tasks of all projects on one read-only board with merged columns", async () => {
-	const { mount, root, close } = openAllTasksPage();
+	const { mount, root, close } = openWorkspacePage();
 	const workflows: Record<string, string[]> = {
 		Platform: ["To Do", "Review", "Done"],
 		Api: ["Inbox", "Building", "REVIEW"],
@@ -379,7 +385,7 @@ it("shows the tasks of all projects on one read-only board with merged columns",
 });
 
 it("filters All tasks by milestone and groups the board in milestone lanes", async () => {
-	const { mount, root, announceTasksOf, close } = openAllTasksPage("/tasks?milestone=shop::m-0");
+	const { mount, root, announceTasksOf, close } = openWorkspacePage("/tasks?milestone=shop::m-0");
 	// Every project has a TASK-1. The page must follow the rows of the core and not the milestone stored in a task.
 	const task = (id: string, status: string) => ({ id, status, title: `Task ${id}`, milestone: "Release 1.0" });
 	const records: Record<string, ReturnType<typeof task>[]> = {
@@ -393,19 +399,15 @@ it("filters All tasks by milestone and groups the board in milestone lanes", asy
 		{ id: "shop", path: "./shop", treePath: "shop", isSuperproject: true, hasOwnRecords: true },
 		{ id: "pay", path: "./shop/pay", treePath: "shop/pay", parentId: "shop" },
 	];
-	const row = (treePath: string, id: string, title: string, changes: Partial<MilestoneRow>): MilestoneRow => ({
-		...{ treePath, id, title, subproject: treePath, projectName: treePath, archived: false, linkedMilestones: [] },
-		...{ tasks: [], total: 0, doneCount: 0, progress: 0, isCompleted: false, ...changes },
-	});
-	const payments = row("shop/pay", "m-3", "Payments", { tasks: [{ treePath: "shop/pay", ids: ["TASK-1"] }] });
+	const payments = milestoneRow("shop/pay", "m-3", "Payments", { tasks: [{ treePath: "shop/pay", ids: ["TASK-1"] }] });
 	let rows = [
-		row(".", "m-0", "Release 1.0", {
+		milestoneRow(".", "m-0", "Release 1.0", {
 			tasks: [{ treePath: ".", ids: ["TASK-1"] }, { treePath: "shop/pay", ids: ["TASK-1"] }],
 			linkedMilestones: [payments],
 			progress: 50,
 		}),
-		row("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-2"] }], progress: 100, isCompleted: true }),
-		row("shop", "m-0", "Release 1.0", { tasks: [{ treePath: "shop", ids: ["TASK-1"] }] }),
+		milestoneRow("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-2"] }], progress: 100, isCompleted: true }),
+		milestoneRow("shop", "m-0", "Release 1.0", { tasks: [{ treePath: "shop", ids: ["TASK-1"] }] }),
 	];
 	let milestoneRequests = 0;
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -503,11 +505,140 @@ it("filters All tasks by milestone and groups the board in milestone lanes", asy
 		await act(async () => window.dispatchEvent(new Event("focus")));
 		expect(milestoneRequests).toBe(1);
 		// A task that moves to another milestone moves on the open page too.
-		rows = [row("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-1", "TASK-2"] }], progress: 50 })];
+		rows = [milestoneRow("web", "m-0", "Old site", { tasks: [{ treePath: "web", ids: ["TASK-1", "TASK-2"] }], progress: 50 })];
 		await act(async () => announceTasksOf("web"));
 		await waitFor(() => lanes()[0]!.includes("web TASK-1"));
 		expect(milestoneRequests).toBe(2);
 		expect(lanes()).toEqual([["Old site, web", "true", "web TASK-1", "web TASK-2"]]);
+	} finally {
+		close();
+	}
+});
+
+it("lists all milestones of a workspace, and creates and edits one with its projects", async () => {
+	const { mount, root, close } = openWorkspacePage("/milestones");
+	const children = [
+		{ id: "web", path: "/platform/web", treePath: "web" },
+		{ id: "lab", path: "/platform/lab", treePath: "lab", error: "Directory missing" },
+	];
+	const rows = [
+		milestoneRow(".", "m-0", "Release 1.0", {
+			...{ dueDate: "2027-01-15", total: 4, doneCount: 1, progress: 25 },
+			linkedMilestones: [
+				milestoneRow("web", "m-0", "Web launch", { total: 2, doneCount: 1, progress: 50, archived: true }),
+				{ subproject: "lab", treePath: "lab", projectName: "lab", id: "m-3", error: "The folder is missing." },
+			],
+		}),
+		milestoneRow("web", "m-1", "Redesign", { total: 1 }),
+		milestoneRow(".", "m-1", "Kick-off", { total: 1, doneCount: 1, progress: 100, isCompleted: true }),
+	];
+	const archivedRows = [milestoneRow(".", "m-2", "Old plan", {}), milestoneRow("web", "m-2", "Old site", {})];
+	let isServerFailing = true;
+	const saved: Array<{ request: string; body: unknown }> = [];
+	globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
+		const url = new URL(String(input), "http://localhost");
+		if (url.pathname === "/api/workspace") {
+			return Response.json({ mode: "workspace", rootName: "Platform", projects: children });
+		}
+		if (url.pathname === "/workspace/api/milestones") {
+			if (isServerFailing) return Response.json({ error: "Cannot read the milestones" }, { status: 400 });
+			return Response.json(url.searchParams.get("archived") === "true" ? archivedRows : rows);
+		}
+		if (url.pathname === "/projects/@root/api/milestones/m-2/delete") {
+			archivedRows.shift();
+			return Response.json({ success: true, cleanedRecordIds: [], notCleaned: [] });
+		}
+		if (options?.method) {
+			saved.push({ request: `${options.method} ${url.pathname}`, body: JSON.parse(String(options.body)) });
+			return Response.json({ success: true });
+		}
+		const projectName = projectIdFromPath(url.pathname) === "." ? "Platform" : "Web app";
+		const records = { tasks: [], decisions: [], drafts: [], statusCounts: [], openTasks: 0 };
+		return Response.json({ config: { projectName, statuses: ["To Do", "Done"] }, ...records });
+	}) as typeof fetch;
+
+	const main = () => mount.querySelector("main")!;
+	const dialog = () => mount.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
+	const waitFor = (isShown: () => boolean) => act(() => waitUntil(isShown, "the page to change", 2000));
+	const click = (scope: ParentNode, name: string) => {
+		const buttons = [...scope.querySelectorAll<HTMLButtonElement>("button")];
+		const button = buttons.find((item) => (item.getAttribute("aria-label") ?? item.textContent)?.startsWith(name))!;
+		return act(async () => button.click());
+	};
+	const all = (selector: string) => [...main().querySelectorAll(selector)];
+	/** Each milestone as the text of its line, without the lines below it. */
+	const lines = () => all("li").map((item) => (item.querySelector("div") ?? item).textContent);
+	const projectBoxes = () =>
+		[...dialog()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => ({
+			box,
+			label: `${box.checked ? "x" : "-"} ${box.closest("label")!.textContent}`,
+		}));
+
+	try {
+		await act(async () => {
+			root.render(
+				<WorkspaceProvider rootName="Platform" projects={children}>
+					<WorkspacePage />
+				</WorkspaceProvider>,
+			);
+		});
+		await waitFor(() => main().querySelector('[role="alert"]') !== null);
+		expect(main().textContent).toContain("Cannot read the milestones");
+		expect(main().textContent).not.toContain("No milestones yet");
+		isServerFailing = false;
+		await click(main(), "Retry");
+		await waitFor(() => lines().length > 0);
+		expect(lines()).toEqual([
+			"Release 1.01/425%Due 2027-01-15",
+			"Web launchWeb appArchived1/250%",
+			"m-3labThe folder is missing.",
+			"RedesignWeb app0/10%",
+		]);
+		expect(all("li a").map((link) => decodeURIComponent(link.getAttribute("href")!))).toEqual([
+			"/tasks?milestone=m-0",
+			"/tasks?milestone=web::m-0",
+			"/tasks?milestone=web::m-1",
+		]);
+		await click(main(), "Completed milestones");
+		await click(main(), "Archived milestones");
+		expect(lines().slice(4)).toEqual(["Kick-off1/1100%", "m-2Old plan", "m-2Old siteWeb app"]);
+		// Only the milestones of the workspace itself can be changed here.
+		expect(all('button[aria-label="More actions"]')).toHaveLength(2);
+		expect(all("button").filter((button) => button.textContent === "Restore")).toHaveLength(1);
+		// The server does not announce a change in the archive, so the page has to read the rows again by itself.
+		window.confirm = () => true;
+		await click(main(), "Delete");
+		await waitFor(() => !lines().includes("m-2Old plan"));
+
+		await click(main(), "New milestone");
+		expect(projectBoxes().map(({ label }) => label)).toEqual(["- Web app"]);
+		await act(async () => setNativeInputValue(dialog()!.querySelector("input")!, "Release 2.0"));
+		await act(async () => projectBoxes()[0]!.box.click());
+		await click(dialog()!, "Create");
+		expect(dialog()).toBeNull();
+
+		await click(main(), "More actions");
+		await click(main(), "Edit");
+		// The link to the project that cannot be read can be removed.
+		expect(projectBoxes().map(({ label }) => label)).toEqual(["x Web app", "x lab"]);
+		await click(dialog()!, "Save");
+		expect(dialog()).toBeNull();
+		expect(saved).toHaveLength(1);
+
+		await click(main(), "More actions");
+		await click(main(), "Edit");
+		await act(async () => projectBoxes()[1]!.box.click());
+		await click(dialog()!, "Save");
+		expect(saved).toEqual([
+			{
+				request: "POST /projects/@root/api/milestones",
+				body: { title: "Release 2.0", linkedProjects: ["/platform/web"] },
+			},
+			{
+				request: "PUT /projects/@root/api/milestones/m-0",
+				body: { title: "Release 1.0", dueDate: "2027-01-15", linkedProjects: ["/platform/web"] },
+			},
+		]);
 	} finally {
 		close();
 	}

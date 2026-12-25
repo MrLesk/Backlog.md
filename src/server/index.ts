@@ -5,7 +5,12 @@ import { join, resolve } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import pc from "picocolors";
 import { RecordRefusedError } from "../core/backlog.ts";
-import { listMilestones, type MilestoneRow } from "../core/milestone-progress.ts";
+import {
+	type ArchivedMilestoneRow,
+	listArchivedMilestones,
+	listMilestones,
+	type MilestoneRow,
+} from "../core/milestone-progress.ts";
 import { parseStatisticsWindowParam } from "../core/statistics.ts";
 import { loadWorkspaceStatistics } from "../core/statistics-loader.ts";
 import { collectSuperprojectDecisions, collectSuperprojectDocuments } from "../core/superproject-queries.ts";
@@ -325,18 +330,22 @@ export class BacklogServer {
 	}
 
 	/**
-	 * The rows of `backlog milestone list` for the workspace, or for the nested workspace `scope`, with the projects named
-	 * as All tasks names them. The page asks for them after it has loaded every changed project (BrowserProject.overview),
-	 * so the open projects have their current tasks and none of them is read again here.
+	 * The rows of `backlog milestone list`, or with `archived` those of `milestone list --archived`, for the workspace or
+	 * for the nested workspace `scope`, with the projects named as All tasks names them. The page asks for them after it
+	 * has loaded every changed project (BrowserProject.overview), so the open projects have their current tasks and none
+	 * of them is read again here.
 	 */
-	private async listWorkspaceMilestones(workspaceRoot: string, scope?: string): Promise<MilestoneRow[]> {
+	private async listWorkspaceMilestones(
+		workspaceRoot: string,
+		{ scope, archived }: { scope?: string; archived: boolean },
+	): Promise<MilestoneRow[] | ArchivedMilestoneRow[]> {
 		const root = scope
 			? requireWorkspaceProject(await readWorkspaceProjects(workspaceRoot), scope, workspaceRoot).path
 			: workspaceRoot;
+		const listed = { workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false };
+		if (archived) return await listArchivedMilestones(listed);
 		const openProjects = new Map([...this.projects.values()].map(({ core }) => [core.filesystem.rootDir, core]));
-		return await backgroundRefresh.run(true, () =>
-			listMilestones({ workspace: { root, namedFrom: workspaceRoot }, ownRecordsOnly: false }, openProjects),
-		);
+		return await backgroundRefresh.run(true, () => listMilestones(listed, openProjects));
 	}
 
 	/** A tab can outlive its membership. Never send its edit to a replacement checkout. */
@@ -423,8 +432,10 @@ export class BacklogServer {
 			addHandlers("/workspace/api/milestones", {
 				GET: async (req) => {
 					try {
-						const scope = new URL(req.url).searchParams.get("scope")?.trim() || undefined;
-						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, scope));
+						const params = new URL(req.url).searchParams;
+						const scope = params.get("scope")?.trim() || undefined;
+						const archived = params.get("archived") === "true";
+						return Response.json(await this.listWorkspaceMilestones(workspaceTarget, { scope, archived }));
 					} catch (error) {
 						console.error("Error getting workspace milestones:", error);
 						return Response.json(
