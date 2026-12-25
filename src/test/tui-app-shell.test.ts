@@ -2637,8 +2637,8 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 		await rm(testDir, { recursive: true, force: true });
 	});
 
-	const withBoard = async (milestoneMode: boolean, run: (harness: HeadlessHarness) => Promise<void>) => {
-		const harness = createHeadlessHarness(148, 38);
+	const withBoard = async (milestoneMode: boolean, run: (harness: HeadlessHarness) => Promise<void>, cols = 148) => {
+		const harness = createHeadlessHarness(cols, 38);
 		const shell = runBacklogTuiShell({
 			core: new Core(testDir),
 			workspaceRoot: testDir,
@@ -2745,6 +2745,7 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 			await waitForMilestoneList(harness);
 			await chooseMilestone(harness, "Old {fast} invoices · Billing");
 			await waitForLanes(harness, ["▾ Old {fast} invoices · Billing 1 100%", "Billing", "Print receipts"]);
+			expect(harness.getText()).toContain("Milestone: Old {fast}… ▼");
 
 			// The filter works together with the search.
 			harness.typeText("i");
@@ -2760,6 +2761,23 @@ describe("The Kanban of a workspace groups and filters the tasks of all projects
 			await chooseMilestone(harness, "No milestone");
 			await waitForLanes(harness, ["▾ No milestone 1 0%", "Shop Web", "Clean up logs"]);
 		});
+	});
+
+	it("shows the columns around the selected task when not all of them fit", async () => {
+		await shop.updateTaskFromInput("TASK-3", { status: "In Progress" }, false);
+		const showTwoColumns = async (harness: HeadlessHarness) => {
+			// The first task is in the second column, and the first column fits beside it.
+			await harness.waitFor(() => isSelected(harness, "Clean up logs"));
+			expect(harness.getText()).toContain("Columns 1-2 of 3");
+
+			harness.typeText(RIGHT);
+			await harness.waitFor(() => isSelected(harness, "Send invoice"));
+			expect(harness.getText()).toContain("Columns 2-3 of 3");
+
+			clickText(harness, "Show discount");
+			await harness.waitFor(() => harness.getText().includes("TASK-1 - Show discount"));
+		};
+		await withBoard(true, showTwoColumns, 70);
 	});
 
 	it("keeps the selected task in its lane, the folds and the open list while files change", async () => {

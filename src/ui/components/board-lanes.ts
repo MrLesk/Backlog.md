@@ -246,7 +246,7 @@ export function createLaneBoard<Card>(options: {
 		);
 
 		const sameLine = selectedLine && !cardId ? findLine(selectedLine.key) : undefined;
-		if (cardId) lastSelected = { cardId, laneKey: lastSelected?.laneKey };
+		if (cardId && cardId !== lastSelected?.cardId) lastSelected = { cardId };
 		const sameCard = lastSelected
 			? (findPlaceOf(lastSelected.cardId, lastSelected.laneKey) ?? findFoldedLineOf(lastSelected.cardId))
 			: undefined;
@@ -283,15 +283,13 @@ export function createLaneBoard<Card>(options: {
 		return laneRow.index === 0 && hasProjectNames ? 1 : content.cardHeight;
 	};
 
-	const getShownColumns = () => {
-		shownColumns = fitColumns(shownColumns, {
+	const getShownColumns = () =>
+		fitColumns(shownColumns, {
 			boardWidth: Number(area.width),
 			minColumnWidth,
 			columnCount: content.columns.length,
 			selected: place.column,
 		});
-		return shownColumns;
-	};
 
 	/** Scrolls only as far as needed to show the selected row, and leaves no empty lines below the last row. */
 	const scrollToSelection = () => {
@@ -392,7 +390,8 @@ export function createLaneBoard<Card>(options: {
 		for (const child of [...(area.children ?? [])]) child.destroy();
 		if (area.hidden) return;
 		scrollToSelection();
-		const { first, count } = getShownColumns();
+		shownColumns = getShownColumns();
+		const { first, count } = shownColumns;
 		frames = content.columns.slice(first, first + count).map((column, index) => drawColumn(column, first + index));
 		for (const { row, line } of shownRows) {
 			const laneRow = rows[row];

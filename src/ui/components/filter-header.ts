@@ -3,9 +3,10 @@
  * Filter items flow left-to-right and wrap to new rows when they don't fit.
  */
 
-import blessed, { box, textinput, truncateTaggedText } from "neo-neo-bblessed";
+import blessed, { box, textinput } from "neo-neo-bblessed";
 import { formatLabelSummary } from "../../utils/label-filter.ts";
 import { NO_MILESTONE_FILTER_LABEL, NO_MILESTONE_FILTER_VALUE } from "../../utils/milestone-filter.ts";
+import { clipTitle } from "../task-row.ts";
 import { getTuiTheme, ROUNDED_BORDER } from "../theme.ts";
 import type { BoxInterface, ListSelectedStyle, ScreenInterface, TextInputInterface } from "../tui.ts";
 
@@ -472,7 +473,7 @@ export class FilterHeader {
 	}
 
 	private getPopupButtonContent(field: Exclude<FilterControlId, "search">, width: number): string {
-		const label = truncateTaggedText(this.getPopupButtonLabel(field), width - 2);
+		const label = clipTitle(this.getPopupButtonLabel(field), width - 2);
 		return `${label} ▼`;
 	}
 

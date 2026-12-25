@@ -5,10 +5,10 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25T08:06:04Z'
-updated_date: '2026-12-25T09:23:37Z'
+updated_date: '2026-12-25T10:13:33Z'
 field_updated_at:
-  content: '2026-12-25T09:23:37.506Z'
   status: '2026-12-25T09:23:37.506Z'
+  content: '2026-12-25T10:13:33.144Z'
 labels: []
 dependencies: []
 references:
@@ -113,5 +113,5 @@ Limit: the filter list is about 56 columns wide, so a very long title hides the 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The Kanban of a workspace in the terminal UI now has milestone lanes (G, or backlog board -m) and a milestone filter (I, or a click on Milestone), with the same rules as the page All tasks in the browser and the same look and keys as the Kanban of one project. Tasks of linked milestones stand together in one lane, and a milestone of another project names that project. The board still only reads.
 
-Verified with three new tests that fail without the change (lanes and folding, filter with and without lanes, live updates), the interactive terminal checks, and by hand in scratch workspaces at 80x24, 110x30 and 170x48, light, dark and without color. The screens of the Kanban of one project were identical before and after. In the full test run on a very busy Mac, 2157 tests passed and 29 failed in 11 other files, 27 of them at the 10 second limit. All 11 files passed in a second run with a longer limit.
+Verified with four new tests that fail without the change (lanes and folding, filter with and without lanes, more columns than fit, live updates), the interactive terminal checks, and by hand in scratch workspaces at 80x24, 110x30 and 170x48, light, dark and without color. The screens of the Kanban of one project were identical before and after. In the full test run on a very busy Mac, 2157 tests passed and 29 failed in 11 other files, 27 of them at the 10 second limit. All 11 files passed in a second run with a longer limit.
 <!-- SECTION:FINAL_SUMMARY:END -->

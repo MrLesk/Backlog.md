@@ -52,6 +52,8 @@ export function fitColumns(
 		selected,
 	}: { boardWidth: number; minColumnWidth: number; columnCount: number; selected: number },
 ): ShownColumns {
+	// Before the first task is loaded, a board has no columns.
+	if (columnCount === 0) return { first: 0, count: 0 };
 	const count = Math.min(columnCount, Math.max(1, Math.floor(boardWidth / minColumnWidth)));
 	const first = Math.max(selected - count + 1, Math.min(shown.first, selected, columnCount - count));
 	return { first, count };

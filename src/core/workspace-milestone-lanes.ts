@@ -14,6 +14,7 @@ import type { MilestoneRow } from "./milestone-progress.ts";
 
 /** A task on the board. Two projects can use the same task ID and even the same key, but never the same tree path. */
 export interface WorkspaceTask {
+	/** In the browser, the workspace itself has no tree path. Its ID `.` is also its tree path. */
 	project: { id: string; treePath?: string };
 	task: Task;
 }

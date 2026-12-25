@@ -21,7 +21,7 @@ export const CARD_HEIGHT = 2;
 
 /** A project that has tasks. Its statuses and task IDs only have a meaning inside this project. */
 export interface BoardProject {
-	/** The key that opens the project from the workspace. Two projects can have the same one. */
+	/** The key that opens the project from the workspace. */
 	id: string;
 	/** Identifies the project in the workspace. */
 	treePath: string;
