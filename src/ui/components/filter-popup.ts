@@ -18,6 +18,11 @@ export interface FilterPopupChoice {
 	key?: string;
 }
 
+/** The choices of a list whose values are also what the person reads, such as labels. */
+export function textChoices(values: readonly string[]): FilterPopupChoice[] {
+	return values.map((value) => ({ label: value, value }));
+}
+
 export interface PopupChromeOptions {
 	screen: ScreenInterface;
 	title: string;
@@ -296,14 +301,15 @@ export async function openSingleSelectFilterPopup(options: {
 	});
 }
 
+/** Resolves to the values of the checked choices, or to null after Esc. Without choices there is nothing to ask. */
 export async function openMultiSelectFilterPopup(options: {
 	screen: ScreenInterface;
 	title: string;
-	items: string[];
-	selectedItems: string[];
+	choices: FilterPopupChoice[];
+	selectedValues: string[];
 	helpText?: string;
 }): Promise<string[] | null> {
-	if (options.items.length === 0) {
+	if (options.choices.length === 0) {
 		return [];
 	}
 
@@ -331,8 +337,8 @@ export async function openMultiSelectFilterPopup(options: {
 			},
 		});
 
-		const selectedSet = new Set(options.selectedItems.map((item) => item.toLowerCase()));
-		const selectableItems = options.items.map((label) => ({ id: label, title: label }));
+		const selectedSet = new Set(options.selectedValues.map((value) => value.toLowerCase()));
+		const selectableItems = options.choices.map(({ label, value }) => ({ id: value, title: label }));
 		const selectedIndices = selectableItems
 			.map((item, index) => (selectedSet.has(item.id.toLowerCase()) ? index : -1))
 			.filter((index) => index >= 0);
@@ -429,8 +435,8 @@ export async function openSharedTaskFilterPicker(ctx: SharedFilterPickerContext)
 		const values = await openMultiSelectFilterPopup({
 			screen: ctx.screen,
 			title: "Status Filter",
-			items: [...(ctx.statuses ?? [])],
-			selectedItems: [...(ctx.selectedStatuses ?? [])],
+			choices: textChoices(ctx.statuses ?? []),
+			selectedValues: [...(ctx.selectedStatuses ?? [])],
 		});
 		return values === null ? { kind: "cancelled" } : { kind: "status", values };
 	}
@@ -439,8 +445,8 @@ export async function openSharedTaskFilterPicker(ctx: SharedFilterPickerContext)
 		const values = await openMultiSelectFilterPopup({
 			screen: ctx.screen,
 			title: "Task Type Filter",
-			items: [...ctx.taskTypes],
-			selectedItems: [...ctx.selectedTypes],
+			choices: textChoices(ctx.taskTypes),
+			selectedValues: [...ctx.selectedTypes],
 		});
 		return values === null ? { kind: "cancelled" } : { kind: "type", values };
 	}
@@ -449,8 +455,8 @@ export async function openSharedTaskFilterPicker(ctx: SharedFilterPickerContext)
 		const values = await openMultiSelectFilterPopup({
 			screen: ctx.screen,
 			title: "Label Filter",
-			items: [...ctx.labels].sort((a, b) => a.localeCompare(b)),
-			selectedItems: [...ctx.selectedLabels],
+			choices: textChoices([...ctx.labels].sort((a, b) => a.localeCompare(b))),
+			selectedValues: [...ctx.selectedLabels],
 		});
 		return values === null ? { kind: "cancelled" } : { kind: "labels", values };
 	}

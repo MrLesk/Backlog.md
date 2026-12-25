@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { $ } from "bun";
 import { Core } from "../core/backlog.ts";
+import { MilestoneHandlers } from "../core/milestones.ts";
 import { addConfiguredSubprojects } from "../file-system/workspace.ts";
 import { runBacklogTuiShell } from "../ui/app-shell.ts";
 import { editTaskQuestions } from "../ui/components/task-questions.ts";
@@ -1811,7 +1812,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 		}
 	});
 
-	it("lists [?]Help on the workspace Overview, Kanban and Statistics at 80x24 and opens the keyboard shortcuts with ?", async () => {
+	it("lists [?]Help on the workspace Overview, Kanban, Milestones and Statistics at 80x24 and opens the keyboard shortcuts with ?", async () => {
 		const harness = createHeadlessHarness(80, 24);
 		const shell = runBacklogTuiShell({
 			core,
@@ -1824,6 +1825,7 @@ describe("Project tabs at a workspace root ask which project to open", () => {
 			for (const [key, tab] of [
 				["1", "[1]Overview"],
 				["2", "[2]Kanban"],
+				["4", "[4]Miles"],
 				["8", "[8]Stats"],
 			] as const) {
 				harness.typeText(key);
@@ -2561,6 +2563,259 @@ describe("The Kanban of a workspace shows the tasks of all projects on one board
 			harness.typeText("q");
 			await shell;
 			harness.destroy();
+		}
+	});
+});
+
+describe("The Milestones tab of a workspace shows and changes the milestones of all projects", () => {
+	/**
+	 * The workspace has the projects Shop and Billing, and Shop is a workspace with the project Pay. The milestone
+	 * Release 1.0 of the workspace is linked to Billing and Shop, and the one of Shop is linked to Pay.
+	 */
+	let testDir: string;
+	let studio: Core;
+	let shop: Core;
+	let pay: Core;
+	let billing: Core;
+
+	const createProject = async (root: string, name: string) => {
+		await mkdir(root, { recursive: true });
+		const core = new Core(root);
+		await initializeFilesystemTestProject(core, name);
+		return core;
+	};
+
+	beforeEach(async () => {
+		testDir = await mkdtemp(join(tmpdir(), "tui-app-shell-workspace-milestones-"));
+		studio = await createProject(testDir, "Apollo Studio");
+		shop = await createProject(join(testDir, "shop"), "Shop");
+		pay = await createProject(join(testDir, "shop", "pay"), "Pay");
+		billing = await createProject(join(testDir, "billing"), "Billing");
+		await addConfiguredSubprojects(join(testDir, "shop"), ["./pay"]);
+		await addConfiguredSubprojects(testDir, ["./billing", "./shop"]);
+		await new MilestoneHandlers(shop).addMilestone({ name: "Release 1.0", linkProjects: ["pay"] });
+		await new MilestoneHandlers(studio).addMilestone({ name: "Release 1.0", linkProjects: ["billing", "shop"] });
+		await new MilestoneHandlers(billing).addMilestone({ name: "Redesign" });
+		// Every task is TASK-1 of its project.
+		await shop.createTaskFromInput({ title: "Show discount", milestone: "Release 1.0", status: "Done" });
+		await pay.createTaskFromInput({ title: "Take cards", milestone: "Release 1.0" });
+		await billing.createTaskFromInput({ title: "Send invoice", milestone: "Release 1.0" });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	const openMilestones = async (cols = 148, rows = 38) => {
+		const harness = createHeadlessHarness(cols, rows);
+		const shell = runBacklogTuiShell({
+			core: new Core(testDir),
+			workspaceRoot: testDir,
+			initialTab: "overview",
+			screen: harness.screen,
+			exitOnQuit: false,
+		});
+		await harness.waitFor(() => harness.isTopTabActive("[1]Overview") && harness.getText().includes("Billing"));
+		harness.typeText("4");
+		await harness.waitFor(() => harness.getText().includes("Milestones ("));
+		const close = async () => {
+			harness.typeText("q");
+			await shell;
+			harness.destroy();
+		};
+		return { harness, close };
+	};
+
+	/** The rows of one pane without progress bars and lines, below the strip with the filters or actions. */
+	const readPane = (harness: HeadlessHarness, pane: "milestones" | "details"): string[] => {
+		const rows = harness.getLines().filter((line) => line.includes("││"));
+		const texts = rows.map((row) => (row.split("││")[pane === "milestones" ? 0 : 1] ?? "").replace(/[│─░█-▏]/g, ""));
+		return texts
+			.slice(1)
+			.map((text) => text.trim())
+			.filter(Boolean);
+	};
+	const readActions = (harness: HeadlessHarness) =>
+		harness
+			.getLine(2)
+			.split("││")[1]
+			?.match(/\[\w\]\w+/g);
+
+	const answer = async (harness: HeadlessHarness, question: string, text = "") => {
+		await harness.waitFor(() => harness.getText().includes(question));
+		harness.typeText(text);
+		harness.press("enter");
+		await harness.waitFor(() => !harness.getText().includes(question));
+	};
+
+	const linksOf = async (id: string) => (await studio.fs.loadMilestone(id))?.projectMilestones;
+
+	it("lists linked milestones on every level and opens a counted task in its project", async () => {
+		const openWithEnter = async (harness: HeadlessHarness) => {
+			harness.typeText(RIGHT);
+			// The first row is the name of a project, which cannot be selected.
+			await harness.waitFor(() => isSelected(harness, "Send invoice"));
+			harness.typeText(DOWN);
+			await harness.waitFor(() => isSelected(harness, "Show discount"));
+			harness.press("enter");
+		};
+		const openWithClick = async (harness: HeadlessHarness) => {
+			const row = findText(harness, "Release 1.0 · Shop / Pay");
+			harness.click(row.x, row.y);
+			await harness.waitFor(() => !harness.getText().includes("Show discount"));
+			expect(readPane(harness, "details")).toEqual([
+				"m-0 · Release 1.0",
+				"Shop / Pay",
+				"0% (0/1 done)",
+				"Shop / Pay",
+				"○ TASK-1 - Take cards [To Do]",
+			]);
+			const task = findText(harness, "Take cards");
+			harness.click(task.x, task.y);
+		};
+		for (const { open, project, title } of [
+			{ open: openWithEnter, project: "Shop (shop)", title: "Show discount" },
+			{ open: openWithClick, project: "Pay (pay)", title: "Take cards" },
+		]) {
+			const { harness, close } = await openMilestones();
+			try {
+				expect(readPane(harness, "milestones")).toEqual([
+					"Release 1.0 (1/3)",
+					"Release 1.0 · Billing (0/1)",
+					"Release 1.0 · Shop (1/2)",
+					"Release 1.0 · Shop / Pay (0/1)",
+					"Redesign · Billing (0/0)",
+				]);
+				expect(readPane(harness, "details")).toEqual([
+					"m-0 · Release 1.0",
+					"Apollo Studio",
+					"33% (1/3 done)",
+					"Billing",
+					"○ TASK-1 - Send invoice [To Do]",
+					"Shop",
+					"✔ TASK-1 - Show discount [Done]",
+					"Shop / Pay",
+					"○ TASK-1 - Take cards [To Do]",
+				]);
+				await open(harness);
+				await harness.waitFor(() => harness.isTopTabActive("[3]Tasks") && harness.getText().includes("[E]Edit"));
+				expect(harness.getLine(0)).toContain(project);
+				expect(harness.getText()).toContain(`TASK-1 - ${title}`);
+			} finally {
+				await close();
+			}
+		}
+	});
+
+	it("creates a milestone with linked projects, and an edit can remove a link that is broken", async () => {
+		const { harness, close } = await openMilestones(80, 24);
+		try {
+			harness.typeText("n");
+			await answer(harness, "New Milestone", "Beta");
+			await answer(harness, "Milestone Due Date (Optional)");
+			await harness.waitFor(() => harness.getText().includes("Linked Projects"));
+			expect(harness.getText()).toContain("[ ] Shop / Pay");
+			harness.typeText(` ${DOWN} `);
+			await harness.waitFor(() => harness.getText().includes("[✓] Billing") && harness.getText().includes("[✓] Shop"));
+			harness.press("enter");
+			// The answer has one line for each project and stays open.
+			await answer(harness, "Linked shop: created milestone m-1.");
+			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop::m-1"]);
+
+			await billing.archiveMilestone("m-2", false);
+			await rm(join(testDir, "billing", "backlog", "archive", "milestones"), { recursive: true });
+			await harness.waitFor(() => harness.getText().includes("Billing m-2 · "));
+			const beta = findText(harness, "Beta (0/0)");
+			harness.click(beta.x, beta.y);
+			await harness.waitFor(() => isSelected(harness, "Beta (0/0)"));
+
+			const editUntilProjects = async () => {
+				harness.typeText("e");
+				await answer(harness, "Edit Milestone (Beta)");
+				await answer(harness, "Edit Due Date");
+				await harness.waitFor(() => harness.getText().includes("[✓] Billing"));
+				expect(harness.getText()).toContain("[✓] Shop");
+			};
+			await editUntilProjects();
+			harness.typeText(" ");
+			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("Linked Projects"));
+			expect(await linksOf("m-1")).toEqual(["billing::m-2", "shop::m-1"]);
+
+			await editUntilProjects();
+			harness.typeText(" ");
+			await harness.waitFor(() => harness.getText().includes("[ ] Billing"));
+			harness.press("enter");
+			await harness.waitFor(() => !harness.getText().includes("Billing m-2 · "));
+			expect(await linksOf("m-1")).toEqual(["shop::m-1"]);
+		} finally {
+			await close();
+		}
+	});
+
+	it("keeps the selected milestone and an open question while milestones of other projects come and go", async () => {
+		// Without colors an open question hides the tab behind it.
+		setTuiColorMode("dark");
+		const { harness, close } = await openMilestones();
+		try {
+			harness.typeText(DOWN.repeat(4));
+			await harness.waitFor(() => isSelected(harness, "Redesign · Billing"));
+			await new MilestoneHandlers(studio).addMilestone({ name: "Beta" });
+			await harness.waitFor(() => harness.getText().includes("Beta (0/0)"));
+			expect(isSelected(harness, "Redesign · Billing")).toBe(true);
+
+			harness.typeText("n");
+			await harness.waitFor(() => harness.getText().includes("New Milestone"));
+			harness.typeText("Gam");
+			await new MilestoneHandlers(billing).archiveMilestone({ name: "Redesign" });
+			await harness.waitFor(() => !harness.getText().includes("Redesign · Billing"));
+			harness.typeText("ma");
+			await harness.waitFor(() => harness.getText().includes("Gamma"));
+			await answer(harness, "New Milestone");
+			harness.press("escape");
+			await harness.waitFor(() => !harness.getText().includes("Milestone Due Date"));
+			// The last row is gone, so the one above it is selected.
+			expect(isSelected(harness, "Beta (0/0)")).toBe(true);
+		} finally {
+			setTuiColorMode("auto");
+			await close();
+		}
+	});
+
+	it("archives and restores only the milestones of the workspace itself and switches to a project with R", async () => {
+		const { harness, close } = await openMilestones();
+		try {
+			expect(readActions(harness)).toEqual(["[N]New", "[E]Edit", "[A]Archive", "[X]Remove"]);
+			harness.typeText("a");
+			await answer(harness, 'Archive "Release 1.0"?');
+			// The linked milestones are listed on their own again.
+			await harness.waitFor(() => harness.getText().includes("Milestones (3)"));
+			expect(readPane(harness, "milestones")).toEqual([
+				"Release 1.0 · Billing (0/1)",
+				"Redesign · Billing (0/0)",
+				"Release 1.0 · Shop (1/2)",
+				"Release 1.0 · Shop / Pay (0/1)",
+			]);
+			expect(readActions(harness)).toEqual(["[N]New"]);
+
+			harness.typeText("vv");
+			await harness.waitFor(() => harness.getText().includes("▣ Release 1.0"));
+			expect(readActions(harness)).toEqual(["[N]New", "[R]Restore", "[X]Delete"]);
+			harness.typeText("r");
+			await harness.waitFor(() => harness.getText().includes("No archived milestones."));
+			harness.typeText("v");
+			await harness.waitFor(() => harness.getText().includes("Release 1.0 (1/3)"));
+
+			harness.typeText("r");
+			await harness.waitFor(() => harness.getText().includes("Switch Project"));
+			harness.typeText(DOWN + DOWN);
+			harness.press("enter");
+			await harness.waitFor(() => harness.getLine(0).includes("Billing (billing)"));
+			expect(harness.isTopTabActive("[4]Miles")).toBe(true);
+			expect(harness.getText()).toContain("m-1 Redesign (0/0)");
+		} finally {
+			await close();
 		}
 	});
 });

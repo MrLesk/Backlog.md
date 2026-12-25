@@ -54,6 +54,7 @@ import { mountOverviewTab } from "./views/overview-view.ts";
 import { mountSettingsTab } from "./views/settings-view.ts";
 import type { MountedTabController, ShellNavigateRequest, ShellTabContext } from "./views/view-types.ts";
 import { mountWorkspaceBoardTab } from "./views/workspace-board-view.ts";
+import { mountWorkspaceMilestonesTab } from "./views/workspace-milestones-view.ts";
 
 export interface BacklogTuiShellOptions {
 	core: Core;
@@ -150,7 +151,7 @@ interface TabMountParams {
 
 // The tabs that can show a whole workspace. Every other tab shows one project, so at a workspace
 // scope with no project open the shell asks which project to open (see needsProjectChoice).
-const WORKSPACE_SCOPE_TABS: ReadonlySet<TuiTabId> = new Set(["overview", "kanban", "statistics"]);
+const WORKSPACE_SCOPE_TABS: ReadonlySet<TuiTabId> = new Set(["overview", "kanban", "milestones", "statistics"]);
 
 const THEME_MODES: ReadonlyArray<{ mode: TuiColorMode; label: string }> = [
 	{ mode: "auto", label: "Auto (Terminal Polarity)" },
@@ -1081,7 +1082,10 @@ export async function runBacklogTuiShell(options: BacklogTuiShellOptions): Promi
 						onSwitchSubproject,
 						onQuit: quitShell,
 					}),
-				milestones: () => mountMilestonesTab(ctx),
+				milestones: async () => {
+					const workspace = getOpenWorkspaceRoot();
+					return workspace ? mountWorkspaceMilestonesTab(ctx, workspace) : mountMilestonesTab(ctx);
+				},
 				drafts: () => mountDraftsTab(ctx, { initialDraftId: params.selectedDraftId }),
 				docs: () => mountDocsTab(ctx, { initialDocId: params.selectedDocId }),
 				decisions: () => mountDecisionsTab(ctx, { initialDecisionId: params.selectedDecisionId }),
