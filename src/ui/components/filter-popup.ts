@@ -123,6 +123,10 @@ export function createPopupChrome(options: PopupChromeOptions): {
 		content: options.helpText,
 	}) as BoxInterface;
 
+	// Blessed gives the keyboard to any part that is clicked, and then the popup's own keys do nothing. Returning false
+	// ends the click here, after the clicked part has handled it. A popup with several fields moves the keyboard itself.
+	popup.on("element click", () => false);
+
 	if (options.onDismiss) {
 		escBadge.on("click", () => {
 			options.onDismiss?.();

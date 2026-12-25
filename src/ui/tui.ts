@@ -111,6 +111,8 @@ export interface ScreenInterface {
 	height: number;
 	emit(event: string, ...args: unknown[]): void;
 	title?: string;
+	/** While true, keys, clicks and the wheel do nothing. */
+	lockKeys: boolean;
 	leave(): void;
 	enter(): void;
 }

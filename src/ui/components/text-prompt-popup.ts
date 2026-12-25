@@ -85,7 +85,6 @@ export async function openTextPromptPopup(options: TextPromptPopupOptions): Prom
 			height: 1,
 			tags: true,
 			mouse: true,
-			autoFocus: false,
 			content: `${tuiPill(confirmPillText, true, theme)}  ${tuiFg("[Esc]", theme.accentText)}${tuiFg("Cancel", theme.muted)}`,
 		}) as BoxInterface;
 

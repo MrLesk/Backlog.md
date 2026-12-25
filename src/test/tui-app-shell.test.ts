@@ -193,6 +193,11 @@ const findText = (harness: HeadlessHarness, text: string) => {
 	return { x: harness.getLine(y).indexOf(text), y };
 };
 
+const clickText = (harness: HeadlessHarness, text: string) => {
+	const { x, y } = findText(harness, text);
+	harness.click(x, y);
+};
+
 const isSelected = (harness: HeadlessHarness, title: string) => {
 	const { x, y } = findText(harness, title);
 	return y !== -1 && harness.hasCellPillBg(x, y);
@@ -694,6 +699,17 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			await harness.waitFor(() => harness.getText().includes("Keep editing"));
 			harness.typeText("n");
 			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
+
+			// The same with the mouse: switch the field, type there, close, keep editing and go back to the comment.
+			clickText(harness, "[Tab]Switch field");
+			await harness.waitFor(() => harness.getText().includes("Add comment"));
+			harness.typeText("Alex");
+			clickText(harness, "[Esc]Close");
+			await harness.waitFor(() => harness.getText().includes("Keep editing"));
+			harness.typeText("n");
+			await harness.waitFor(() => !harness.getText().includes("Keep editing"));
+			clickText(harness, "Checked invoices");
+			await harness.waitFor(() => harness.getText().includes("Add comment"));
 			harness.press("enter");
 			harness.typeText("---");
 			harness.typeText("\x13");
@@ -705,9 +721,14 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.typeText("\x1b[D"); // Switch fields with the cursor inside a word.
 			harness.press("tab");
 			await harness.waitFor(() => harness.getText().includes("--- notes"));
-			harness.typeText("Alex");
+			// Keys do nothing during the save. Without the lock, "e" after Escape would open the external editor.
+			const screen = harness.screen as ScreenInterface & { readEditor(): void };
+			const openEditor = spyOn(screen, "readEditor").mockImplementation(() => {});
 			harness.typeText("\x13");
+			harness.press("escape");
+			harness.typeText("e");
 			await harness.waitFor(() => harness.getText().includes("Comments") && !harness.getText().includes("Add comment"));
+			expect(openEditor).not.toHaveBeenCalled();
 			expect(harness.getText()).toContain("Checked invoices");
 			expect((await core.filesystem.loadTask(task.id))?.comments).toEqual([
 				expect.objectContaining({ body: "Checked invoices\n--- notes", author: "Alex" }),
@@ -1432,15 +1453,15 @@ describe("Backlog TUI 2.0 9-tab shell, mouse parity, and terminal-adaptive theme
 			harness.click(1, 2);
 			await harness.waitFor(() => !harness.getText().includes("First card detailed body"));
 
-			// Click the title of the task popup and of the help popup -> popup stays open -> Escape still closes it
-			for (const [key, title] of [
+			// Click a popup's title or the help popup's text -> popup stays open -> Escape still closes it
+			for (const [key, target] of [
 				[KEY_SEQUENCES.enter, "First Kanban card"],
 				["?", "Keyboard Shortcuts"],
+				["?", "Show this help menu"],
 			] as const) {
 				harness.typeText(key);
 				await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
-				const { x, y } = findText(harness, title);
-				harness.click(x, y);
+				clickText(harness, target);
 				await harness.waitFor(() => harness.getText().includes("[Esc]Close"));
 				harness.press("escape");
 				await harness.waitFor(() => !harness.getText().includes("[Esc]Close"));

@@ -743,9 +743,6 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			widgets[field].on("click", () => {
 				focusField(field);
 				if (field === "status" || field === "type" || field === "priority") void openPicker(field);
-				// The screen otherwise auto-focuses clickable widgets after this event bubbles,
-				// which blurs a text field immediately after readInput starts.
-				return false;
 			});
 		}
 
@@ -763,7 +760,10 @@ export async function openTaskComposer(options: TaskComposerOptions): Promise<Ta
 			void submit();
 			return false;
 		});
-		createAction.on("click", () => void submit());
+		createAction.on("click", () => {
+			focusField("create");
+			void submit();
+		});
 		cancelAction.key(["enter", "space"], () => {
 			void cancel();
 			return false;

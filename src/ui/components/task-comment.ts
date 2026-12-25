@@ -86,14 +86,15 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 				screen.render();
 				return;
 			}
-			busy = true;
-			current.cancel();
+			// Ignore keys and clicks until the comment is saved. Some of them would open the external editor.
+			screen.lockKeys = true;
 			try {
 				finish(await core.updateTaskFromInput(task.id, { appendComments: [comment] }));
 			} catch (err) {
-				busy = false;
 				error.setContent(err instanceof Error ? err.message : String(err));
-				focus(current);
+				screen.render();
+			} finally {
+				screen.lockKeys = false;
 			}
 		}
 
@@ -104,7 +105,6 @@ export function addTaskComment(screen: ScreenInterface, core: Core, task: Task):
 			input.key(["escape"], () => void cancel());
 			input.on("click", () => {
 				if (!busy) focus(input);
-				return false;
 			});
 		}
 		author.key(["enter"], () => focus(text));
